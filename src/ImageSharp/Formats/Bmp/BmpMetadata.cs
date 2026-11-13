@@ -95,6 +95,8 @@ public class BmpMetadata : IFormatMetadata<BmpMetadata>
             _ => bpp < 32 ? PixelAlphaRepresentation.None : PixelAlphaRepresentation.Unassociated
         };
 
+        // A bitmap stores blue first: in the first byte, or in the least significant bits of a 16-bit pixel. The color
+        // type is BGR, and the component precisions follow the same order.
         PixelComponentInfo info;
         PixelColorType color;
         switch (this.BitsPerPixel)
@@ -116,19 +118,18 @@ public class BmpMetadata : IFormatMetadata<BmpMetadata>
                 color = PixelColorType.Indexed;
                 break;
 
-            // Could be 555 with padding but 565 is more common in newer bitmaps and offers
-            // greater accuracy due to extra green precision.
+            // The encoder writes 16-bit pixels with the 5-5-5 layout.
             case BmpBitsPerPixel.Bit16:
-                info = PixelComponentInfo.Create(3, bpp, 5, 6, 5);
-                color = PixelColorType.RGB;
+                info = PixelComponentInfo.Create(3, bpp, 5, 5, 5);
+                color = PixelColorType.BGR;
                 break;
             case BmpBitsPerPixel.Bit24:
                 info = PixelComponentInfo.Create(3, bpp, 8, 8, 8);
-                color = PixelColorType.RGB;
+                color = PixelColorType.BGR;
                 break;
             case BmpBitsPerPixel.Bit32 or _:
                 info = PixelComponentInfo.Create(4, bpp, 8, 8, 8, 8);
-                color = PixelColorType.RGB | PixelColorType.Alpha;
+                color = PixelColorType.BGR | PixelColorType.Alpha;
                 break;
         }
 

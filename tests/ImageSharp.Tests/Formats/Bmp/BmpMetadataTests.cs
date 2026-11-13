@@ -95,4 +95,30 @@ public class BmpMetadataTests
 
     private static byte[] CreateBmpWithMalformedIccProfile()
         => CorruptedMetadataImageFactory.CreateImageWithMalformedIccProfile(new BmpEncoder());
+
+    [Theory]
+    [InlineData(BmpBitsPerPixel.Bit8, PixelColorType.Indexed)]
+    [InlineData(BmpBitsPerPixel.Bit16, PixelColorType.BGR)]
+    [InlineData(BmpBitsPerPixel.Bit24, PixelColorType.BGR)]
+    [InlineData(BmpBitsPerPixel.Bit32, PixelColorType.BGR | PixelColorType.Alpha)]
+    public void GetPixelTypeInfo_ReportsStorageOrder(BmpBitsPerPixel bitsPerPixel, PixelColorType expected)
+    {
+        // A bitmap stores blue first, so each direct color depth reports BGR.
+        BmpMetadata metadata = new() { BitsPerPixel = bitsPerPixel };
+
+        Assert.Equal(expected, metadata.GetPixelTypeInfo().ColorType);
+    }
+
+    [Fact]
+    public void GetPixelTypeInfo_Bit16_ReportsEncodedLayout()
+    {
+        // The encoder writes 16-bit pixels with the 5-5-5 layout.
+        BmpMetadata metadata = new() { BitsPerPixel = BmpBitsPerPixel.Bit16 };
+        PixelComponentInfo info = metadata.GetPixelTypeInfo().ComponentInfo.Value;
+
+        Assert.Equal(3, info.ComponentCount);
+        Assert.Equal(5, info.GetComponentPrecision(0));
+        Assert.Equal(5, info.GetComponentPrecision(1));
+        Assert.Equal(5, info.GetComponentPrecision(2));
+    }
 }

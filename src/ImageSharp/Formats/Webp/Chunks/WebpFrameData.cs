@@ -111,7 +111,10 @@ internal readonly struct WebpFrameData
         WebpChunkParsingUtils.WriteUInt24LittleEndian(stream, (uint)Math.Round(this.Y / 2f));
         WebpChunkParsingUtils.WriteUInt24LittleEndian(stream, this.Width - 1);
         WebpChunkParsingUtils.WriteUInt24LittleEndian(stream, this.Height - 1);
-        WebpChunkParsingUtils.WriteUInt24LittleEndian(stream, this.Duration);
+
+        // The duration field has 24 bits. A longer duration is written as the longest one that the field holds, as the other
+        // encoders saturate a frame delay that their format cannot hold.
+        WebpChunkParsingUtils.WriteUInt24LittleEndian(stream, Math.Min(this.Duration, (1U << 24) - 1));
         stream.WriteByte(flags);
 
         return pos;

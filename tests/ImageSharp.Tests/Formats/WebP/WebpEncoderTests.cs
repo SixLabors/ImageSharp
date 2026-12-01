@@ -959,4 +959,25 @@ public class WebpEncoderTests
 
         return ImageComparer.Tolerant(tolerance);
     }
+
+    /// <summary>
+    /// The duration field of the ANMF chunk has 24 bits, in milliseconds. A longer duration is written as the longest duration that the
+    /// field holds. See the WebP Container Specification, the ANMF chunk: https://developers.google.com/speed/webp/docs/riff_container.
+    /// </summary>
+    [Fact]
+    public void Encode_FrameDurationOutsideField_IsSaturated()
+    {
+        using Image<Rgba32> image = new(8, 8);
+        image.Frames.AddFrame(image.Frames.RootFrame);
+        image.Frames.RootFrame.Metadata.GetWebpMetadata().FrameDelay = 1U << 25;
+        image.Frames[1].Metadata.GetWebpMetadata().FrameDelay = 100;
+
+        using MemoryStream stream = new();
+        image.Save(stream, new WebpEncoder { FileFormat = WebpFileFormatType.Lossless });
+        stream.Position = 0;
+        using Image<Rgba32> decoded = Image.Load<Rgba32>(stream);
+
+        Assert.Equal((1U << 24) - 1, decoded.Frames.RootFrame.Metadata.GetWebpMetadata().FrameDelay);
+        Assert.Equal(100U, decoded.Frames[1].Metadata.GetWebpMetadata().FrameDelay);
+    }
 }

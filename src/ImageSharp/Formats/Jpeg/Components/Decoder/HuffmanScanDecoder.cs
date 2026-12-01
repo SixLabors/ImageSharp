@@ -2,9 +2,12 @@
 // Licensed under the Six Labors Split License.
 #nullable disable
 
+using System.Buffers;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
+using SixLabors.ImageSharp.Formats.Jpeg.Components.Encoder;
 using SixLabors.ImageSharp.IO;
+using SixLabors.ImageSharp.Memory;
 using SixLabors.ImageSharp.Metadata.Profiles.Icc;
 
 namespace SixLabors.ImageSharp.Formats.Jpeg.Components.Decoder;
@@ -57,6 +60,12 @@ internal class HuffmanScanDecoder : IJpegScanDecoder
     /// The AC Huffman tables.
     /// </summary>
     private readonly HuffmanTable[] acHuffmanTables;
+
+    /// <summary>
+    /// The tables that a DHT segment or <see cref="InitDecodingTables"/> built. Bit (type * 4) + index is set for each built table. Type 0 is DC and type 1
+    /// is AC.
+    /// </summary>
+    private int definedTables;
 
     private JpegBitReader scanBuffer;
 
@@ -789,5 +798,75 @@ internal class HuffmanScanDecoder : IJpegScanDecoder
     {
         HuffmanTable[] tables = type == 0 ? this.dcHuffmanTables : this.acHuffmanTables;
         tables[index] = new HuffmanTable(codeLengths, values, workspace);
+        this.definedTables |= 1 << ((type * 4) + index);
+    }
+
+    /// <summary>
+    /// Makes sure that each Huffman table that the next scan uses is built. The decoder calls this method after it reads the scan header and before
+    /// <see cref="ParseEntropyCodedData"/>.
+    /// </summary>
+    /// <remarks>
+    /// A sequential scan uses the DC and AC tables of each scan component. A progressive scan uses the DC tables in a first DC scan, no table in a DC
+    /// refinement scan, and the AC table in an AC scan. A sequential frame uses the standard table of ITU T.81, K.3 for an undefined table 0 or 1, as
+    /// libjpeg-turbo does. Motion JPEG frames often omit these tables. Each other undefined table is an error.
+    /// </remarks>
+    /// <param name="scanComponentCount">The number of components in the scan.</param>
+    /// <param name="allocator">The allocator for the workspace of a standard table.</param>
+    /// <exception cref="InvalidImageContentException">The scan uses a table that is not defined.</exception>
+    public void InitDecodingTables(int scanComponentCount, MemoryAllocator allocator)
+    {
+        bool progressive = this.frame.Progressive;
+        bool usesDc = !progressive || (this.SpectralStart == 0 && this.SuccessiveHigh == 0);
+        bool usesAc = !progressive || this.SpectralStart != 0;
+        for (int k = 0; k < scanComponentCount; k++)
+        {
+            IJpegComponent component = this.components[this.frame.ComponentOrder[k]];
+            if (usesDc)
+            {
+                this.InitDecodingTable(0, component.DcTableId, allocator);
+            }
+
+            if (usesAc)
+            {
+                this.InitDecodingTable(1, component.AcTableId, allocator);
+            }
+        }
+    }
+
+    /// <summary>
+    /// Makes sure that a Huffman table is built. For an undefined table 0 or 1 of a sequential frame, the method builds the standard table.
+    /// </summary>
+    /// <param name="type">The table type. 0 is DC, 1 is AC.</param>
+    /// <param name="index">The table index. The SOS parse makes sure that it is less than 4.</param>
+    /// <param name="allocator">The allocator for the workspace of a standard table.</param>
+    /// <exception cref="InvalidImageContentException">The table is not defined, and no standard table replaces it.</exception>
+    private void InitDecodingTable(int type, int index, MemoryAllocator allocator)
+    {
+        if ((this.definedTables & (1 << ((type * 4) + index))) != 0)
+        {
+            return;
+        }
+
+        // The decoder adds the standard tables only to a sequential frame, as libjpeg-turbo does. A progressive frame requires a DHT segment for each
+        // table. Table 0 is for luminance and table 1 is for chrominance (ITU T.81, K.3).
+        if (this.frame.Progressive || index > 1)
+        {
+            JpegThrowHelper.ThrowInvalidImageContentException($"Huffman table {index} of type {type} is not defined.");
+        }
+
+        HuffmanSpec spec = type == 0
+            ? index == 0 ? HuffmanSpec.LuminanceDC : HuffmanSpec.ChrominanceDC
+            : index == 0 ? HuffmanSpec.LuminanceAC : HuffmanSpec.ChrominanceAC;
+
+        // The table build reads the code length counts at indexes 1 to 16. The specification stores them at 0 to 15. The workspace is first in the buffer,
+        // so it has the alignment of uint.
+        const int codeLengthsByteSize = 17;
+        using IMemoryOwner<byte> buffer = allocator.Allocate<byte>(HuffmanTable.WorkspaceByteSize + codeLengthsByteSize);
+        Span<byte> bufferSpan = buffer.GetSpan();
+        Span<uint> workspace = MemoryMarshal.Cast<byte, uint>(bufferSpan[..HuffmanTable.WorkspaceByteSize]);
+        Span<byte> codeLengths = bufferSpan.Slice(HuffmanTable.WorkspaceByteSize, codeLengthsByteSize);
+        spec.Count.CopyTo(codeLengths[1..]);
+
+        this.BuildHuffmanTable(type, index, codeLengths, spec.Values, workspace);
     }
 }

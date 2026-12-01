@@ -365,6 +365,9 @@ internal sealed class WebpLosslessDecoder
         int numHTreeGroups = 1;
         int numHTreeGroupsMax = 1;
 
+        // Maps each group index of the entropy image to the index of its kept group, or -1 for an index that the image does not use.
+        int[] mapping = null;
+
         // If the next bit is zero, there is only one meta Huffman code used everywhere in the image. No more data is stored.
         // If this bit is one, the image uses multiple meta Huffman codes. These meta Huffman codes are stored as an entropy image.
         if (allowRecursion && this.bitReader.ReadBit())
@@ -391,7 +394,30 @@ internal sealed class WebpLosslessDecoder
                 }
             }
 
-            numHTreeGroups = numHTreeGroupsMax;
+            // The entropy image can name group indices up to 65535, also when it uses only a few of them. The tables of all groups up to the
+            // largest index need about 1.5 GB. As libwebp does, a large or sparse index range is remapped to the used groups only.
+            // The value 200 is the libwebp limit. The encoder seldom writes more groups.
+            if (numHTreeGroupsMax > 200 || numHTreeGroupsMax > huffmanPixels)
+            {
+                mapping = new int[numHTreeGroupsMax];
+                mapping.AsSpan().Fill(-1);
+                numHTreeGroups = 0;
+                for (int i = 0; i < huffmanPixels; i++)
+                {
+                    ref int mappedGroup = ref mapping[huffmanImageSpan[i]];
+                    if (mappedGroup == -1)
+                    {
+                        mappedGroup = numHTreeGroups++;
+                    }
+
+                    huffmanImageSpan[i] = (uint)mappedGroup;
+                }
+            }
+            else
+            {
+                numHTreeGroups = numHTreeGroupsMax;
+            }
+
             decoder.Metadata.HuffmanImage = huffmanImage;
         }
 
@@ -410,15 +436,44 @@ internal sealed class WebpLosslessDecoder
             }
         }
 
+        // Each Huffman group has five codes, and each code needs at least 4 bits.
+        // libwebp rejects a stream with fewer bits left before it allocates the tables.
+        if (this.bitReader.MaxBitsLeft < (ulong)numHTreeGroupsMax * 20)
+        {
+            WebpThrowHelper.ThrowImageFormatException("The WebP lossless data ends before the Huffman codes of each group.");
+        }
+
         int tableSize = TableSize[colorCacheBits];
         HuffmanCode[] huffmanTables = new HuffmanCode[numHTreeGroups * tableSize];
         HTreeGroup[] hTreeGroups = new HTreeGroup[numHTreeGroups];
         Span<HuffmanCode> huffmanTable = huffmanTables.AsSpan();
         int[] codeLengths = new int[maxAlphabetSize];
+
+        // The codes of an unused group are built in this table only to check them. libwebp also checks them.
+        HuffmanCode[] unusedTable = mapping != null ? new HuffmanCode[tableSize] : null;
         for (int i = 0; i < numHTreeGroupsMax; i++)
         {
-            hTreeGroups[i] = new HTreeGroup(HuffmanUtils.HuffmanPackedTableSize);
-            HTreeGroup hTreeGroup = hTreeGroups[i];
+            if (mapping != null && mapping[i] == -1)
+            {
+                for (int j = 0; j < WebpConstants.HuffmanCodesPerMetaCode; j++)
+                {
+                    int alphabetSize = WebpConstants.AlphabetSize[j];
+                    if (j == 0 && colorCacheBits > 0)
+                    {
+                        alphabetSize += 1 << colorCacheBits;
+                    }
+
+                    if (this.ReadHuffmanCode(alphabetSize, codeLengths, unusedTable) == 0)
+                    {
+                        WebpThrowHelper.ThrowImageFormatException("Huffman table size is zero");
+                    }
+                }
+
+                continue;
+            }
+
+            HTreeGroup hTreeGroup = new(HuffmanUtils.HuffmanPackedTableSize);
+            hTreeGroups[mapping == null ? i : mapping[i]] = hTreeGroup;
             int totalSize = 0;
             bool isTrivialLiteral = true;
             int maxBits = 0;
@@ -558,6 +613,12 @@ internal sealed class WebpLosslessDecoder
         {
             int lengthNBits = 2 + (2 * (int)this.bitReader.ReadValue(3));
             maxSymbol = 2 + (int)this.bitReader.ReadValue(lengthNBits);
+
+            // The code lengths cannot name more symbols than the alphabet has. libwebp rejects the stream.
+            if (maxSymbol > numSymbols)
+            {
+                WebpThrowHelper.ThrowImageFormatException("The maximum symbol of the code lengths is larger than the alphabet size");
+            }
         }
         else
         {
@@ -594,7 +655,8 @@ internal sealed class WebpLosslessDecoder
                 int repeat = (int)(this.bitReader.ReadValue(extraBits) + repeatOffset);
                 if (symbol + repeat > numSymbols)
                 {
-                    return;
+                    // A repeat past the alphabet leaves the code lengths incomplete. libwebp rejects the stream.
+                    WebpThrowHelper.ThrowImageFormatException("A repeated code length runs past the alphabet size");
                 }
 
                 int length = usePrev ? prevCodeLen : 0;

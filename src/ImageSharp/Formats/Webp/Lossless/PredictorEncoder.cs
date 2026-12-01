@@ -220,7 +220,7 @@ internal static unsafe class PredictorEncoder
 
         // Position and size of the strip covering the tile and adjacent columns if they exist.
         int contextStartX = startX - haveLeft;
-        int contextWidth = maxX + haveLeft + (maxX < width ? 1 : 0) - startX;
+        int contextWidth = maxX + haveLeft + (maxX < width - startX ? 1 : 0);
         int tilesPerRow = LosslessUtils.SubSampleSize(width, bits);
 
         // Prediction modes of the left and above neighbor tiles.
@@ -329,6 +329,11 @@ internal static unsafe class PredictorEncoder
     /// the deviation further to pixels which depend on the current pixel for their
     /// predictions.
     /// </summary>
+    /// <remarks>
+    /// <see cref="TransparentColorMode.Preserve"/> keeps every residual exact, also in a near-lossless encode. With
+    /// <see cref="TransparentColorMode.Clear"/>, the encoder has already set all components of each pixel with zero alpha
+    /// to zero. Near-lossless does not quantize a pixel with zero alpha, so the decoded pixel stays zero, as the clear contract requires.
+    /// </remarks>
     private static void GetResidual(
         int width,
         int height,
@@ -346,7 +351,8 @@ internal static unsafe class PredictorEncoder
         Span<uint> output,
         Span<short> scratch)
     {
-        if (transparentColorMode == TransparentColorMode.Preserve)
+        // Without near-lossless quantization every residual is exact, so the batch predictor gives the full row.
+        if (transparentColorMode == TransparentColorMode.Preserve || !nearLossless)
         {
             PredictBatch(mode, xStart, y, xEnd - xStart, currentRowSpan, upperRowSpan, output, scratch);
         }
@@ -418,48 +424,19 @@ internal static unsafe class PredictorEncoder
                         }
                     }
 
-                    if (nearLossless)
-                    {
-                        if (maxQuantization == 1 || mode == 0 || y == 0 || y == height - 1 || x == 0 || x == width - 1)
-                        {
-                            residual = LosslessUtils.SubPixels(currentRow[x], predict);
-                        }
-                        else
-                        {
-                            residual = NearLossless(currentRow[x], predict, maxQuantization, maxDiffs[x], usedSubtractGreen);
-
-                            // Update the source image.
-                            currentRow[x] = LosslessUtils.AddPixels(predict, residual);
-
-                            // x is never 0 here so we do not need to update upperRow like below.
-                        }
-                    }
-                    else
+                    // The border pixels, mode 0 and a pixel with zero alpha keep the exact residual.
+                    if (maxQuantization == 1 || mode == 0 || y == 0 || y == height - 1 || x == 0 || x == width - 1 || (currentRow[x] & MaskAlpha) == 0)
                     {
                         residual = LosslessUtils.SubPixels(currentRow[x], predict);
                     }
-
-                    if ((currentRow[x] & MaskAlpha) == 0)
+                    else
                     {
-                        // If alpha is 0, cleanup RGB. We can choose the RGB values of the
-                        // residual for best compression. The prediction of alpha itself can be
-                        // non-zero and must be kept though. We choose RGB of the residual to be
-                        // 0.
-                        residual &= MaskAlpha;
+                        residual = NearLossless(currentRow[x], predict, maxQuantization, maxDiffs[x], usedSubtractGreen);
 
                         // Update the source image.
-                        currentRow[x] = predict & ~MaskAlpha;
+                        currentRow[x] = LosslessUtils.AddPixels(predict, residual);
 
-                        // The prediction for the rightmost pixel in a row uses the leftmost
-                        // pixel
-                        // in that row as its top-right context pixel. Hence if we change the
-                        // leftmost pixel of current_row, the corresponding change must be
-                        // applied
-                        // to upperRow as well where top-right context is being read from.
-                        if (x == 0 && y != 0)
-                        {
-                            upperRow[width] = currentRow[0];
-                        }
+                        // x is never 0 here so we do not need to update upperRow.
                     }
 
                     output[x - xStart] = residual;

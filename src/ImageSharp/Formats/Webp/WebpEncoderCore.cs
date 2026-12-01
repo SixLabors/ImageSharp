@@ -243,7 +243,8 @@ internal sealed class WebpEncoderCore
                 this.entropyPasses,
                 this.filterStrength,
                 this.spatialNoiseShaping,
-                this.alphaCompression);
+                this.alphaCompression,
+                this.transparentColorMode);
 
             long initialPosition = stream.Position;
             bool hasAlpha = false;
@@ -300,7 +301,8 @@ internal sealed class WebpEncoderCore
                         this.entropyPasses,
                         this.filterStrength,
                         this.spatialNoiseShaping,
-                        this.alphaCompression);
+                        this.alphaCompression,
+                        this.transparentColorMode);
 
                     hasAlpha |= animatedEncoder.EncodeAnimation(encodingFrame, stream, bounds, frameMetadata);
 

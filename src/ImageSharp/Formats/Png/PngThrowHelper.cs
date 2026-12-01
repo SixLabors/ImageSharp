@@ -49,6 +49,14 @@ internal static class PngThrowHelper
     [DoesNotReturn]
     public static void ThrowNotSupportedColor() => throw new NotSupportedException("Unsupported PNG color type.");
 
+    /// <summary>
+    /// Throws the exception for a critical chunk that the decoder does not know.
+    /// </summary>
+    /// <param name="chunkTypeName">The four-letter type of the chunk.</param>
+    [DoesNotReturn]
+    public static void ThrowUnknownCriticalChunk(string chunkTypeName)
+        => throw new NotSupportedException($"The PNG {chunkTypeName} chunk is critical, and the decoder does not know it.");
+
     [DoesNotReturn]
     public static void ThrowUnknownFilter() => throw new InvalidImageContentException("Unknown filter type.");
 }

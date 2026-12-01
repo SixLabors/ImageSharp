@@ -571,6 +571,115 @@ public class GifDecoderTests
         Assert.Equal(new Rgba32(255, 255, 255), image.Frames[1][0, 0]);
     }
 
+    /// <summary>
+    /// An extension with an unknown label comes before the frame. The decoder skips its data sub-blocks, as GIF89a section 12 requires, and decodes the frame
+    /// in each integrity mode.
+    /// </summary>
+    [Fact]
+    public void Decode_UnknownExtensionLabel_SkipsExtension()
+    {
+        // GIF89a, sections 12, 15 and 18 to 22. https://www.w3.org/Graphics/GIF/spec-gif89a.txt
+        // The 4 x 4 screen has a global color table with 4 colors: black, red, green and blue. The extension with label 0x99 holds one sub-block with an image
+        // separator and two zero bytes. If the decoder reads the sub-block size as a block label, it reads that separator as the start of a frame. That frame
+        // has a width of 0. The real frame covers the screen. Its LZW data holds the codes of 16 green pixels and the end code.
+        byte[] data =
+        [
+            (byte)'G', (byte)'I', (byte)'F', (byte)'8', (byte)'9', (byte)'a',
+            0x04, 0x00, 0x04, 0x00, 0x81, 0x00, 0x00,
+            0x00, 0x00, 0x00, 0xFF, 0x00, 0x00, 0x00, 0xFF, 0x00, 0x00, 0x00, 0xFF,
+            0x21, 0x99, 0x03, 0x2C, 0x00, 0x00, 0x00,
+            0x2C, 0x00, 0x00, 0x00, 0x00, 0x04, 0x00, 0x04, 0x00, 0x00,
+            0x02, 0x0A, 0x94, 0x28, 0x51, 0xA2, 0x44, 0x89, 0x12, 0x25, 0x4A, 0x05, 0x00,
+            0x3B
+        ];
+
+        using Image<Rgba32> expected = new(4, 4, new Rgba32(0, 255, 0));
+
+        foreach (SegmentIntegrityHandling integrity in Enum.GetValues<SegmentIntegrityHandling>())
+        {
+            DecoderOptions options = new() { SegmentIntegrityHandling = integrity };
+            ImageInfo info = Image.Identify(options, data);
+            Assert.Single(info.FrameMetadataCollection);
+
+            using Image<Rgba32> actual = Image.Load<Rgba32>(options, data);
+            Assert.Single(actual.Frames);
+            ImageComparer.Exact.VerifySimilarity(expected, actual);
+        }
+    }
+
+    /// <summary>
+    /// The first frame has no color table. The decoder reads its LZW minimum code size and skips its data sub-blocks, so it decodes the second frame in each
+    /// integrity mode.
+    /// </summary>
+    [Fact]
+    public void Decode_FrameWithoutColorTable_DecodesNextFrame()
+    {
+        // GIF89a, sections 18 to 22. https://www.w3.org/Graphics/GIF/spec-gif89a.txt
+        // The 4 x 4 screen has no global color table. Each frame covers the screen and holds the LZW codes of 16 pixels with index 2 and the end code. The
+        // first frame has no local color table, so it has no colors and keeps its transparent pixels. The second frame has a local color table with 4 colors:
+        // black, red, green and blue. If the decoder reads the minimum code size as a sub-block size, it loses the block alignment.
+        byte[] data =
+        [
+            (byte)'G', (byte)'I', (byte)'F', (byte)'8', (byte)'9', (byte)'a',
+            0x04, 0x00, 0x04, 0x00, 0x00, 0x00, 0x00,
+            0x2C, 0x00, 0x00, 0x00, 0x00, 0x04, 0x00, 0x04, 0x00, 0x00,
+            0x02, 0x0A, 0x94, 0x28, 0x51, 0xA2, 0x44, 0x89, 0x12, 0x25, 0x4A, 0x05, 0x00,
+            0x2C, 0x00, 0x00, 0x00, 0x00, 0x04, 0x00, 0x04, 0x00, 0x81,
+            0x00, 0x00, 0x00, 0xFF, 0x00, 0x00, 0x00, 0xFF, 0x00, 0x00, 0x00, 0xFF,
+            0x02, 0x0A, 0x94, 0x28, 0x51, 0xA2, 0x44, 0x89, 0x12, 0x25, 0x4A, 0x05, 0x00,
+            0x3B
+        ];
+
+        // The second frame starts from a copy of the first frame, and its green pixels cover the screen.
+        using Image<Rgba32> expected = new(4, 4);
+        using (Image<Rgba32> secondFrame = new(4, 4, new Rgba32(0, 255, 0)))
+        {
+            expected.Frames.AddFrame(secondFrame.Frames.RootFrame);
+        }
+
+        foreach (SegmentIntegrityHandling integrity in Enum.GetValues<SegmentIntegrityHandling>())
+        {
+            DecoderOptions options = new() { SegmentIntegrityHandling = integrity };
+            ImageInfo info = Image.Identify(options, data);
+            Assert.Equal(2, info.FrameMetadataCollection.Count);
+
+            using Image<Rgba32> actual = Image.Load<Rgba32>(options, data);
+            Assert.Equal(2, actual.Frames.Count);
+            ImageComparer.Exact.VerifySimilarity(expected, actual);
+        }
+    }
+
+    /// <summary>
+    /// Verifies that the decoder returns one frame when MaxFrames is 1 and the first frame uses the RestoreToPrevious disposal method.
+    /// </summary>
+    [Fact]
+    public void Decode_MaxFramesAfterRestoreToPreviousFrame_ReturnsMaxFrames()
+    {
+        // GIF89a, sections 18 to 23. https://www.w3.org/Graphics/GIF/spec-gif89a.txt
+        // The 4 x 4 screen has a global color table with 4 colors: black, red, green and blue. The graphic control extension of the first frame has the
+        // packed value 0x0C. Bits 2 to 4 hold the disposal method 3, Restore to Previous. Each frame covers the screen. Its LZW data holds the codes of 16
+        // green pixels and the end code.
+        byte[] data =
+        [
+            (byte)'G', (byte)'I', (byte)'F', (byte)'8', (byte)'9', (byte)'a',
+            0x04, 0x00, 0x04, 0x00, 0x81, 0x00, 0x00,
+            0x00, 0x00, 0x00, 0xFF, 0x00, 0x00, 0x00, 0xFF, 0x00, 0x00, 0x00, 0xFF,
+            0x21, 0xF9, 0x04, 0x0C, 0x00, 0x00, 0x00, 0x00,
+            0x2C, 0x00, 0x00, 0x00, 0x00, 0x04, 0x00, 0x04, 0x00, 0x00,
+            0x02, 0x0A, 0x94, 0x28, 0x51, 0xA2, 0x44, 0x89, 0x12, 0x25, 0x4A, 0x05, 0x00,
+            0x2C, 0x00, 0x00, 0x00, 0x00, 0x04, 0x00, 0x04, 0x00, 0x00,
+            0x02, 0x0A, 0x94, 0x28, 0x51, 0xA2, 0x44, 0x89, 0x12, 0x25, 0x4A, 0x05, 0x00,
+            0x3B
+        ];
+
+        DecoderOptions options = new() { MaxFrames = 1 };
+        using Image<Rgba32> expected = new(4, 4, new Rgba32(0, 255, 0));
+        using Image<Rgba32> actual = Image.Load<Rgba32>(options, data);
+
+        Assert.Single(actual.Frames);
+        ImageComparer.Exact.VerifySimilarity(expected, actual);
+    }
+
     private static byte[] CreateGifWithMalformedApplicationExtension()
     {
         // The application extension declares a 5-byte application block (0x05), but GIF application

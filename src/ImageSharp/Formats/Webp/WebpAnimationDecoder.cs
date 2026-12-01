@@ -306,6 +306,11 @@ internal class WebpAnimationDecoder : IDisposable
 
         Span<byte> buffer = stackalloc byte[4];
 
+        // The lossy decoder decodes alpha when alpha data exists. Only the ALPH chunk of this frame gives alpha to this frame, so the data of the
+        // previous frame is released here.
+        this.alphaData?.Dispose();
+        this.alphaData = null;
+
         WebpChunkType chunkType = WebpChunkParsingUtils.ReadChunkType(stream, buffer);
         bool hasAlpha = false;
         byte alphaChunkHeader = 0;
@@ -450,8 +455,6 @@ internal class WebpAnimationDecoder : IDisposable
     /// <param name="containerEnd">The end of the ANMF payload.</param>
     private byte ReadAlphaData(BufferedReadStream stream, long containerEnd)
     {
-        this.alphaData?.Dispose();
-
         uint alphaChunkSize = WebpChunkParsingUtils.ReadChunkSize(stream, stackalloc byte[4], containerEnd, 1, false);
         long chunkEnd = stream.Position + alphaChunkSize + (alphaChunkSize & 1);
         int alphaDataSize = (int)(alphaChunkSize - 1);

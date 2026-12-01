@@ -43,6 +43,62 @@ public class LzwTiffCompressionTests
         Assert.Equal(data, buffer);
     }
 
+    /// <summary>
+    /// A Clear code can follow a Clear code. The decoder skips the second Clear code, as libtiff does.
+    /// </summary>
+    [Fact]
+    public void Decompress_RepeatedClearCodes_DecodesData()
+    {
+        // The data holds the 9-bit codes Clear, Clear, 1, 2, 3 and EndOfInformation. The first bit is the most significant bit.
+        byte[] inputData = [0x80, 0x40, 0x00, 0x20, 0x20, 0x1C, 0x04];
+        using MemoryStream memoryStream = new(inputData);
+        using BufferedReadStream stream = new(Configuration.Default, memoryStream);
+        byte[] buffer = new byte[3];
+
+        using LzwTiffCompression decompressor = new(
+            Configuration.Default.MemoryAllocator,
+            3,
+            8,
+            TiffColorType.BlackIsZero8,
+            TiffPredictor.None,
+            false,
+            false,
+            0,
+            0);
+
+        decompressor.Decompress(stream, 0, (uint)inputData.Length, 1, buffer, default);
+
+        Assert.Equal(new byte[] { 1, 2, 3 }, buffer);
+    }
+
+    /// <summary>
+    /// A code must be in the current table, or be the next table entry. After a Clear code, the table has only the 256 single-byte entries. A code that
+    /// is not in the table is not valid data, as in libtiff.
+    /// </summary>
+    /// <param name="inputData">The 9-bit codes. The first bit is the most significant bit.</param>
+    [Theory]
+    [InlineData(new byte[] { 0x80, 0x00, 0x40, 0x50, 0x28, 0x04, 0x0A, 0x02 })] // Clear, 1, 2, 258, Clear, 258, EndOfInformation.
+    [InlineData(new byte[] { 0x80, 0x00, 0x40, 0x52, 0xC8, 0x08 })] // Clear, 1, 2, 300, EndOfInformation. The next table entry is 259.
+    public void Decompress_CodeNotInTable_Throws(byte[] inputData)
+    {
+        using MemoryStream memoryStream = new(inputData);
+        using BufferedReadStream stream = new(Configuration.Default, memoryStream);
+        byte[] buffer = new byte[8];
+
+        using LzwTiffCompression decompressor = new(
+            Configuration.Default.MemoryAllocator,
+            8,
+            8,
+            TiffColorType.BlackIsZero8,
+            TiffPredictor.None,
+            false,
+            false,
+            0,
+            0);
+
+        Assert.Throws<ImageFormatException>(() => decompressor.Decompress(stream, 0, (uint)inputData.Length, 1, buffer, default));
+    }
+
     private static BufferedReadStream CreateCompressedStream(byte[] inputData)
     {
         Stream compressedStream = new MemoryStream();

@@ -96,6 +96,11 @@ internal readonly struct FrameControl
     /// <summary>
     /// Validates the APng fcTL.
     /// </summary>
+    /// <remarks>
+    /// The region must have pixels and must be inside the canvas. The sums use 64-bit values, so a large offset cannot wrap and pass the check. The blend_op
+    /// value is 0 or 1. <see cref="Parse"/> maps each dispose_op value to a valid disposal mode, so the method does not check it. See PNG Third Edition,
+    /// section 11.3.6.2 "fcTL Frame Control Chunk": https://www.w3.org/TR/png-3/#fcTL-chunk.
+    /// </remarks>
     /// <param name="header">The header.</param>
     /// <exception cref="NotSupportedException">
     /// Thrown if the image does pass validation.
@@ -112,14 +117,19 @@ internal readonly struct FrameControl
             PngThrowHelper.ThrowInvalidParameter(this.Height, "Expected > 0");
         }
 
-        if (this.XMax > header.Width)
+        if ((ulong)this.XOffset + this.Width > (uint)header.Width)
         {
             PngThrowHelper.ThrowInvalidParameter(this.XOffset, this.Width, $"The x-offset plus width > {nameof(PngHeader)}.{nameof(PngHeader.Width)}");
         }
 
-        if (this.YMax > header.Height)
+        if ((ulong)this.YOffset + this.Height > (uint)header.Height)
         {
             PngThrowHelper.ThrowInvalidParameter(this.YOffset, this.Height, $"The y-offset plus height > {nameof(PngHeader)}.{nameof(PngHeader.Height)}");
+        }
+
+        if (this.BlendMode is not FrameBlendMode.Source and not FrameBlendMode.Over)
+        {
+            PngThrowHelper.ThrowInvalidParameter(this.BlendMode, "Expected 0 or 1");
         }
     }
 
@@ -137,13 +147,21 @@ internal readonly struct FrameControl
         BinaryPrimitives.WriteUInt16BigEndian(buffer[20..22], this.DelayNumerator);
         BinaryPrimitives.WriteUInt16BigEndian(buffer[22..24], this.DelayDenominator);
 
-        buffer[24] = (byte)(this.DisposalMode - 1);
+        // APNG has no unspecified disposal. The method writes dispose_op 0, APNG_DISPOSE_OP_NONE, the same value as for DoNotDispose. See PNG Third Edition,
+        // section 11.3.6.2 "fcTL Frame Control Chunk". Older ImageSharp versions wrote 255, which is not valid. Parse still reads that value from their files.
+        buffer[24] = (byte)(this.DisposalMode is FrameDisposalMode.Unspecified ? 0 : this.DisposalMode - 1);
         buffer[25] = (byte)this.BlendMode;
     }
 
     /// <summary>
     /// Parses the APngFrameControl from the given data buffer.
     /// </summary>
+    /// <remarks>
+    /// The dispose_op values 0, 1 and 2 map to <see cref="FrameDisposalMode.DoNotDispose"/>, <see cref="FrameDisposalMode.RestoreToBackground"/> and
+    /// <see cref="FrameDisposalMode.RestoreToPrevious"/>. Older ImageSharp versions wrote dispose_op 255 for <see cref="FrameDisposalMode.Unspecified"/>, and
+    /// decoded each value more than 2 as no disposal. Thus a value more than 2 maps to <see cref="FrameDisposalMode.DoNotDispose"/>, so the files of these
+    /// versions decode with the same pixels.
+    /// </remarks>
     /// <param name="data">The data to parse.</param>
     /// <returns>The parsed fcTL.</returns>
     public static FrameControl Parse(ReadOnlySpan<byte> data)
@@ -161,7 +179,7 @@ internal readonly struct FrameControl
             yOffset: BinaryPrimitives.ReadUInt32BigEndian(data[16..20]),
             delayNumerator: BinaryPrimitives.ReadUInt16BigEndian(data[20..22]),
             delayDenominator: BinaryPrimitives.ReadUInt16BigEndian(data[22..24]),
-            disposalMode: (FrameDisposalMode)(data[24] + 1),
+            disposalMode: data[24] <= 2 ? (FrameDisposalMode)(data[24] + 1) : FrameDisposalMode.DoNotDispose,
             blendMode: (FrameBlendMode)data[25]);
     }
 }

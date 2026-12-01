@@ -140,6 +140,12 @@ internal sealed class PbmDecoderCore : ImageDecoderCore
             ThrowInvalidHeader();
         }
 
+        // An image needs at least one pixel.
+        if (width == 0 || height == 0)
+        {
+            throw new InvalidImageContentException($"Invalid PBM image size: width = {width}, height = {height}.");
+        }
+
         // ReadDecimal consumed the separator after height. Only PBM's binary raster starts here;
         // other formats still need a Maxval token, and plain PBM still needs to skip token whitespace.
         if ((this.colorType != PbmColorType.BlackAndWhite || this.encoding == PbmEncoding.Plain) && !stream.SkipWhitespaceAndComments())

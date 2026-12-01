@@ -227,14 +227,21 @@ internal class ArithmeticScanDecoder : IJpegScanDecoder
     /// <inheritdoc/>
     public int SuccessiveLow { get; set; }
 
+    /// <summary>
+    /// Sets the conditioning tables and the statistics bins that the components select for the next scan.
+    /// </summary>
+    /// <remarks>
+    /// The decode loops read the tables by the table selectors of the components. Thus the method stores each table at its selector.
+    /// </remarks>
+    /// <param name="arithmeticDecodingTables">The conditioning tables of the DAC segments.</param>
     public void InitDecodingTables(List<ArithmeticDecodingTable> arithmeticDecodingTables)
     {
         for (int i = 0; i < this.components.Length; i++)
         {
             ArithmeticDecodingComponent component = this.components[i] as ArithmeticDecodingComponent;
-            this.dcDecodingTables[i] = GetArithmeticTable(arithmeticDecodingTables, true, component.DcTableId);
+            this.dcDecodingTables[component.DcTableId] = GetArithmeticTable(arithmeticDecodingTables, true, component.DcTableId);
             component.DcStatistics = this.CreateOrGetStatisticsBin(true, component.DcTableId);
-            this.acDecodingTables[i] = GetArithmeticTable(arithmeticDecodingTables, false, component.AcTableId);
+            this.acDecodingTables[component.AcTableId] = GetArithmeticTable(arithmeticDecodingTables, false, component.AcTableId);
             component.AcStatistics = this.CreateOrGetStatisticsBin(false, component.AcTableId);
         }
     }
@@ -273,8 +280,10 @@ internal class ArithmeticScanDecoder : IJpegScanDecoder
         this.frame = frame;
         this.components = frame.Components;
 
-        this.dcDecodingTables = new ArithmeticDecodingTable[this.components.Length];
-        this.acDecodingTables = new ArithmeticDecodingTable[this.components.Length];
+        // The decode loops read the tables by the table selectors of the components, not by the component index. The SOS parse limits the
+        // selectors to 0 to 3 (ITU T.81, B.2.3).
+        this.dcDecodingTables = new ArithmeticDecodingTable[4];
+        this.acDecodingTables = new ArithmeticDecodingTable[4];
 
         this.spectralConverter.InjectFrameData(frame, jpegData);
     }

@@ -80,6 +80,11 @@ internal class Vp8Encoder : IDisposable
 
     private readonly bool alphaCompression;
 
+    /// <summary>
+    /// The handling of transparent pixels.
+    /// </summary>
+    private readonly TransparentColorMode transparentColorMode;
+
     private const int NumMbSegments = 4;
 
     private const int MaxItersKMeans = 6;
@@ -110,6 +115,7 @@ internal class Vp8Encoder : IDisposable
     /// <param name="filterStrength">The filter the strength of the deblocking filter, between 0 (no filtering) and 100 (maximum filtering).</param>
     /// <param name="spatialNoiseShaping">The spatial noise shaping. 0=off, 100=maximum.</param>
     /// <param name="alphaCompression">If true, the alpha channel will be compressed with the lossless compression.</param>
+    /// <param name="transparentColorMode">The handling of transparent pixels.</param>
     public Vp8Encoder(
         MemoryAllocator memoryAllocator,
         Configuration configuration,
@@ -121,7 +127,8 @@ internal class Vp8Encoder : IDisposable
         int entropyPasses,
         int filterStrength,
         int spatialNoiseShaping,
-        bool alphaCompression)
+        bool alphaCompression,
+        TransparentColorMode transparentColorMode)
     {
         this.memoryAllocator = memoryAllocator;
         this.configuration = configuration;
@@ -134,6 +141,7 @@ internal class Vp8Encoder : IDisposable
         this.filterStrength = Numerics.Clamp(filterStrength, 0, 100);
         this.spatialNoiseShaping = Numerics.Clamp(spatialNoiseShaping, 0, 100);
         this.alphaCompression = alphaCompression;
+        this.transparentColorMode = transparentColorMode;
         if (method is WebpEncodingMethod.BestQuality)
         {
             this.rdOptLevel = Vp8RdLevel.RdOptTrellisAll;
@@ -406,7 +414,7 @@ internal class Vp8Encoder : IDisposable
         Span<byte> v = this.V.GetSpan();
 
         Buffer2DRegion<TPixel> pixels = frame.PixelBuffer.GetRegion(bounds);
-        bool hasAlpha = YuvConversion.ConvertRgbToYuv(pixels, this.configuration, this.memoryAllocator, y, u, v);
+        bool hasAlpha = YuvConversion.ConvertRgbToYuv(pixels, this.configuration, this.memoryAllocator, this.transparentColorMode, y, u, v);
 
         if (!hasAnimation)
         {
@@ -419,7 +427,7 @@ internal class Vp8Encoder : IDisposable
         Vp8EncIterator it = new(this);
         Span<int> alphas = stackalloc int[WebpConstants.MaxAlpha + 1];
         this.alpha = this.MacroBlockAnalysis(width, height, it, y, u, v, yStride, uvStride, alphas, out this.uvAlpha);
-        int totalMb = this.Mbw * this.Mbw;
+        int totalMb = this.Mbw * this.Mbh;
         this.alpha /= totalMb;
         this.uvAlpha /= totalMb;
 

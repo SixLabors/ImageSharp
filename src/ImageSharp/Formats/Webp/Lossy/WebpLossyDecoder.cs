@@ -55,10 +55,17 @@ internal sealed class WebpLossyDecoder
     /// <param name="width">The width of the image.</param>
     /// <param name="height">The height of the image.</param>
     /// <param name="info">Information about the image.</param>
-    /// <param name="alphaData">The ALPH chunk data.</param>
+    /// <param name="alphaData">The ALPH chunk data, or <see langword="null"/> when the image has no ALPH chunk.</param>
     public void Decode<TPixel>(Buffer2D<TPixel> pixels, int width, int height, WebpImageInfo info, IMemoryOwner<byte> alphaData)
         where TPixel : unmanaged, IPixel<TPixel>
     {
+        // RFC 6386, section 7.2, keeps the bool decoder value less than the range at all times. The range starts at 255, so a first partition
+        // that starts with 0xFF is not valid.
+        if (!this.bitReader.IsStartValid)
+        {
+            WebpThrowHelper.ThrowImageFormatException("The VP8 first partition starts with a value that is not valid.");
+        }
+
         // Paragraph 9.2: color space and clamp type follow.
         sbyte colorSpace = (sbyte)this.bitReader.ReadValue(1);
         sbyte clampType = (sbyte)this.bitReader.ReadValue(1);
@@ -103,7 +110,9 @@ internal sealed class WebpLossyDecoder
         // Decode image data.
         this.ParseFrame(decoder, io);
 
-        if (info.Features?.Alpha == true)
+        // As in libwebp, only ALPH data adds alpha, and the VP8X alpha flag does not change the pixels. A VP8X alpha flag without an ALPH chunk
+        // gives opaque pixels, and an ALPH chunk without the flag gives alpha.
+        if (alphaData is not null)
         {
             using AlphaDecoder alphaDecoder = new(
                 width,
@@ -1077,29 +1086,30 @@ internal sealed class WebpLossyDecoder
         {
             vp8SegmentHeader.UpdateMap = this.bitReader.ReadBool();
             bool updateData = this.bitReader.ReadBool();
+            bool hasValue;
             if (updateData)
             {
-                vp8SegmentHeader.Delta = this.bitReader.ReadBool();
-                bool hasValue;
+                vp8SegmentHeader.AbsoluteDelta = this.bitReader.ReadBool();
                 for (int i = 0; i < vp8SegmentHeader.Quantizer.Length; i++)
                 {
                     hasValue = this.bitReader.ReadBool();
-                    vp8SegmentHeader.Quantizer[i] = (byte)(hasValue ? this.bitReader.ReadSignedValue(7) : 0);
+                    vp8SegmentHeader.Quantizer[i] = (sbyte)(hasValue ? this.bitReader.ReadSignedValue(7) : 0);
                 }
 
                 for (int i = 0; i < vp8SegmentHeader.FilterStrength.Length; i++)
                 {
                     hasValue = this.bitReader.ReadBool();
-                    vp8SegmentHeader.FilterStrength[i] = (byte)(hasValue ? this.bitReader.ReadSignedValue(6) : 0);
+                    vp8SegmentHeader.FilterStrength[i] = (sbyte)(hasValue ? this.bitReader.ReadSignedValue(6) : 0);
                 }
+            }
 
-                if (vp8SegmentHeader.UpdateMap)
+            // The segment map probabilities follow update_map, with or without new segment data. See RFC 6386, section 9.3.
+            if (vp8SegmentHeader.UpdateMap)
+            {
+                for (int s = 0; s < proba.Segments.Length; ++s)
                 {
-                    for (int s = 0; s < proba.Segments.Length; ++s)
-                    {
-                        hasValue = this.bitReader.ReadBool();
-                        proba.Segments[s] = hasValue ? this.bitReader.ReadValue(8) : 255;
-                    }
+                    hasValue = this.bitReader.ReadBool();
+                    proba.Segments[s] = hasValue ? this.bitReader.ReadValue(8) : 255;
                 }
             }
         }
@@ -1180,6 +1190,15 @@ internal sealed class WebpLossyDecoder
         }
 
         dec.Vp8BitReaders[lastPart] = new Vp8BitReader(this.bitReader.Data, (uint)sizeLeft, partStart);
+
+        // RFC 6386, section 7.2, keeps the bool decoder value less than the range at all times. A partition that starts with 0xFF is not valid.
+        for (int p = 0; p <= lastPart; ++p)
+        {
+            if (!dec.Vp8BitReaders[p].IsStartValid)
+            {
+                WebpThrowHelper.ThrowImageFormatException("A VP8 token partition starts with a value that is not valid.");
+            }
+        }
     }
 
     private void ParseDequantizationIndices(Vp8Decoder decoder)
@@ -1203,7 +1222,7 @@ internal sealed class WebpLossyDecoder
             if (vp8SegmentHeader.UseSegment)
             {
                 q = vp8SegmentHeader.Quantizer[i];
-                if (!vp8SegmentHeader.Delta)
+                if (!vp8SegmentHeader.AbsoluteDelta)
                 {
                     q += baseQ0;
                 }

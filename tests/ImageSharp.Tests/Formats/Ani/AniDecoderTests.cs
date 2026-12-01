@@ -5,6 +5,7 @@ using System.Buffers.Binary;
 using SixLabors.ImageSharp.Formats;
 using SixLabors.ImageSharp.Formats.Ani;
 using SixLabors.ImageSharp.PixelFormats;
+using SixLabors.ImageSharp.Tests.TestUtilities.ImageComparison;
 using static SixLabors.ImageSharp.Tests.TestImages.Ani;
 
 namespace SixLabors.ImageSharp.Tests.Formats.Ani;
@@ -63,6 +64,32 @@ public class AniDecoderTests
         {
             Assert.True(info.FrameMetadataCollection[i].GetAniMetadata().SequenceNumber > 0);
         }
+    }
+
+    /// <summary>
+    /// Verifies that the frame count in the anih header does not set an allocation size.
+    /// The frame list chunks give the resources, so a file with a very large declared count decodes as the original file.
+    /// </summary>
+    [Fact]
+    public void AniDecoder_LargeHeaderFrameCount_DecodesFrameListResources()
+    {
+        byte[] source = TestFile.Create(Work).Bytes;
+        byte[] data = source.ToArray();
+
+        // The anih header holds cFrames at byte 4 of the chunk data.
+        int headerOffset = data.AsSpan().IndexOf("anih"u8);
+        Assert.True(headerOffset >= 0);
+        BinaryPrimitives.WriteUInt32LittleEndian(data.AsSpan(headerOffset + AniConstants.ChunkHeaderSize + sizeof(uint)), uint.MaxValue);
+
+        using Image<Rgba32> expected = Image.Load<Rgba32>(source);
+        using MemoryStream decodeStream = new(data, false);
+        using Image<Rgba32> actual = AniDecoder.Instance.Decode<Rgba32>(DecoderOptions.Default, decodeStream);
+        Assert.Equal(expected.Frames.Count, actual.Frames.Count);
+        ImageComparer.Exact.VerifySimilarity(expected, actual);
+
+        using MemoryStream identifyStream = new(data, false);
+        ImageInfo info = AniDecoder.Instance.Identify(DecoderOptions.Default, identifyStream);
+        Assert.Equal(expected.Frames.Count, info.FrameMetadataCollection.Count);
     }
 
     /// <summary>

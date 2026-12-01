@@ -25,6 +25,14 @@ internal static class TiffDecoderOptionsParser
     /// <returns>True, if the image uses tiles. Otherwise the images has strip's.</returns>
     public static bool VerifyAndParse(this TiffDecoderCore options, ExifProfile exifProfile, TiffFrameMetadata frameMetadata)
     {
+        // DecodeFrame uses this core for each IFD. Reset the optional tags before the parser reads the next IFD, as libtiff does for each directory.
+        // Thus an IFD without one of these tags cannot use the value of the IFD before it.
+        options.ExtraSamplesType = null;
+        options.ReferenceBlackAndWhite = null;
+        options.YcbcrCoefficients = null;
+        options.JpegTables = null;
+        options.OldJpegCompressionStartOfImageMarker = null;
+
         if (exifProfile.TryGetValue(ExifTag.ExtraSamples, out IExifValue<ushort[]> samples))
         {
             // We only support a single sample pertaining to alpha data.
@@ -78,7 +86,8 @@ internal static class TiffDecoderOptionsParser
             }
         }
 
-        ushort[] ycbcrSubSampling = null;
+        // The default YCbCrSubSampling value is 2, 2. See TIFF 6.0 specification, section 21, YCbCrSubSampling, page 92.
+        ushort[] ycbcrSubSampling = [2, 2];
         if (exifProfile.TryGetValue(ExifTag.YCbCrSubsampling, out IExifValue<ushort[]> subSamplingValue))
         {
             ycbcrSubSampling = subSamplingValue.Value;
@@ -99,7 +108,9 @@ internal static class TiffDecoderOptionsParser
             TiffThrowHelper.ThrowNotSupported("Variable-sized strips are not supported.");
         }
 
-        if (exifProfile.TryGetValue(ExifTag.PlanarConfiguration, out IExifValue<ushort> planarValue))
+        // "If SamplesPerPixel is 1, PlanarConfiguration is irrelevant, and need not be included." See TIFF 6.0 specification, section 8, PlanarConfiguration,
+        // page 38. The two layouts store one sample in the same way. Thus the decoder reads a one-sample image as chunky.
+        if (exifProfile.TryGetValue(ExifTag.PlanarConfiguration, out IExifValue<ushort> planarValue) && frameMetadata.BitsPerSample.Channels > 1)
         {
             options.PlanarConfiguration = (TiffPlanarConfiguration)planarValue.Value;
         }
@@ -124,11 +135,7 @@ internal static class TiffDecoderOptionsParser
             options.YcbcrCoefficients = coefficientsValue.Value;
         }
 
-        if (exifProfile.TryGetValue(ExifTag.YCbCrSubsampling, out IExifValue<ushort[]> ycbrSubSamplingValue))
-        {
-            options.YcbcrSubSampling = ycbrSubSamplingValue.Value;
-        }
-
+        options.YcbcrSubSampling = ycbcrSubSampling;
         options.FillOrder = fillOrder;
 
         if (exifProfile.TryGetValue(ExifTag.JPEGTables, out IExifValue<byte[]> jpegTablesValue))
@@ -143,6 +150,12 @@ internal static class TiffDecoderOptionsParser
 
         options.ParseCompression(frameMetadata.Compression, exifProfile);
         options.ParseColorType(exifProfile);
+
+        // A frame must have pixels. The check occurs before the frame allocation. The frame allocation requires a positive size.
+        if (frameMetadata.EncodingWidth <= 0 || frameMetadata.EncodingHeight <= 0)
+        {
+            TiffThrowHelper.ThrowImageFormatException("The TIFF image frame width and height must be greater than zero.");
+        }
 
         return VerifyRequiredFieldsArePresent(exifProfile, frameMetadata, options.PlanarConfiguration);
     }
@@ -167,6 +180,18 @@ internal static class TiffDecoderOptionsParser
             if (planarConfiguration == TiffPlanarConfiguration.Chunky && exifProfile.GetValueInternal(ExifTag.TileOffsets) is null && exifProfile.GetValueInternal(ExifTag.StripOffsets) is null)
             {
                 TiffThrowHelper.ThrowImageFormatException("TileOffsets are missing and are required for decoding the TIFF image!");
+            }
+
+            // Each tile offset needs a byte count. A chunky tiled image can store its tile layout in the strip tags, as libtiff reads it.
+            // Then the strip byte counts are the tile byte counts.
+            if (exifProfile.GetValueInternal(ExifTag.TileOffsets) is not null && exifProfile.GetValueInternal(ExifTag.TileByteCounts) is null)
+            {
+                TiffThrowHelper.ThrowImageFormatException("TileByteCounts are missing and are required for decoding the TIFF image!");
+            }
+
+            if (exifProfile.GetValueInternal(ExifTag.TileOffsets) is null && exifProfile.GetValueInternal(ExifTag.StripByteCounts) is null)
+            {
+                TiffThrowHelper.ThrowImageFormatException("StripByteCounts are missing and are required for decoding the TIFF image!");
             }
 
             if (exifProfile.GetValueInternal(ExifTag.TileWidth) is null)
@@ -440,6 +465,13 @@ internal static class TiffDecoderOptionsParser
                     TiffThrowHelper.ThrowNotSupported("Only 8 bits per channel is supported for YCbCr images.");
                 }
 
+                // The TIFF YCbCr readers divide the image width and height by the subsampling factors. TIFF 6.0 allows only the values 1, 2 and 4 (section 21,
+                // YCbCrSubSampling, page 92). Thus a zero factor is not valid. For JPEG data, ParseCompression has already set the factors to 1.
+                if (options.YcbcrSubSampling != null && (options.YcbcrSubSampling[0] == 0 || options.YcbcrSubSampling[1] == 0))
+                {
+                    TiffThrowHelper.ThrowImageFormatException("YCbCrSubsampling factors must be greater than zero.");
+                }
+
                 options.ColorType = options.PlanarConfiguration == TiffPlanarConfiguration.Chunky ? TiffColorType.YCbCr : TiffColorType.YCbCrPlanar;
 
                 break;
@@ -590,10 +622,10 @@ internal static class TiffDecoderOptionsParser
 
                 // Some tiff encoder set this to values different from [1, 1]. The jpeg decoder already handles this,
                 // so we set this always to [1, 1], see: https://github.com/SixLabors/ImageSharp/issues/2679
-                if (options.PhotometricInterpretation is TiffPhotometricInterpretation.YCbCr && options.YcbcrSubSampling != null)
+                // Use a new array. The tag value belongs to the frame metadata and must keep the value of the file.
+                if (options.PhotometricInterpretation is TiffPhotometricInterpretation.YCbCr)
                 {
-                    options.YcbcrSubSampling[0] = 1;
-                    options.YcbcrSubSampling[1] = 1;
+                    options.YcbcrSubSampling = [1, 1];
                 }
 
                 // JPEG strips without JPEGTables use the same JPEG decoder path as strips with shared tables.

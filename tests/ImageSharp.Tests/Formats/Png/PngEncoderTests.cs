@@ -2,6 +2,7 @@
 // Licensed under the Six Labors Split License.
 
 // ReSharper disable InconsistentNaming
+using System.Buffers.Binary;
 using SixLabors.ImageSharp.Formats;
 using SixLabors.ImageSharp.Formats.Gif;
 using SixLabors.ImageSharp.Formats.Png;
@@ -442,6 +443,43 @@ public partial class PngEncoderTests
         }
     }
 
+    /// <summary>
+    /// Verifies that the encoder writes dispose_op 0 (APNG_DISPOSE_OP_NONE) for a frame with the disposal mode Unspecified. The values 0, 1 and 2 are the
+    /// only valid dispose_op values. See PNG Third Edition, section 11.3.6.2 "fcTL Frame Control Chunk".
+    /// </summary>
+    [Fact]
+    public void Encode_UnspecifiedDisposalMode_WritesDisposeOpNone()
+    {
+        // The frames of a new image have the disposal mode Unspecified. The second frame has a different color, so the encoder writes it.
+        using Image<Rgba32> image = new(2, 2, new Rgba32(255, 0, 0));
+        using (Image<Rgba32> frame = new(2, 2, new Rgba32(0, 0, 255)))
+        {
+            image.Frames.AddFrame(frame.Frames.RootFrame);
+        }
+
+        using MemoryStream stream = new();
+        image.Save(stream, PngEncoder);
+        byte[] data = stream.ToArray();
+
+        // The 8-byte signature comes first. Each chunk holds a 4-byte big-endian data length, the 4-byte type, the data and a 4-byte CRC. The dispose_op
+        // byte is at offset 24 of the fcTL data.
+        int frameControlCount = 0;
+        int offset = 8;
+        while (offset < data.Length)
+        {
+            int length = BinaryPrimitives.ReadInt32BigEndian(data.AsSpan(offset, 4));
+            if (data.AsSpan(offset + 4, 4).SequenceEqual("fcTL"u8))
+            {
+                Assert.Equal(0, data[offset + 8 + 24]);
+                frameControlCount++;
+            }
+
+            offset += length + 12;
+        }
+
+        Assert.Equal(2, frameControlCount);
+    }
+
     [Theory]
     [WithFile(TestImages.Gif.Leo, PixelTypes.Rgba32)]
     [WithFile(TestImages.Gif.Issues.Issue2866, PixelTypes.Rgba32)]
@@ -766,5 +804,29 @@ public partial class PngEncoderTests
         using Image<Rgba32> output = Image.Load<Rgba32>(stream);
 
         ImageComparer.Exact.VerifySimilarity(image, output);
+    }
+
+    /// <summary>
+    /// The fcTL delay is a fraction of two 16-bit values. A delay that the fraction cannot hold is written as the nearest delay that it
+    /// holds: 65535/1 for a delay of 65535 seconds or more, and the largest denominator with a rounded numerator for a short delay.
+    /// See the APNG specification, the fcTL chunk: https://wiki.mozilla.org/APNG_Specification.
+    /// </summary>
+    [Fact]
+    public void Encode_FrameDelayOutsideFraction_IsNearestFraction()
+    {
+        using Image<Rgba32> image = new(8, 8);
+        image.Frames.AddFrame(image.Frames.RootFrame);
+        image.Frames.RootFrame.Metadata.GetPngMetadata().FrameDelay = new Rational(100000, 1);
+
+        // 1/100000 second times 65535 is 0.65535, which rounds to 1. Thus the nearest fraction is 1/65535.
+        image.Frames[1].Metadata.GetPngMetadata().FrameDelay = new Rational(1, 100000);
+
+        using MemoryStream stream = new();
+        image.Save(stream, new PngEncoder());
+        stream.Position = 0;
+        using Image<Rgba32> decoded = Image.Load<Rgba32>(stream);
+
+        Assert.Equal(new Rational(ushort.MaxValue, 1), decoded.Frames.RootFrame.Metadata.GetPngMetadata().FrameDelay);
+        Assert.Equal(new Rational(1, ushort.MaxValue), decoded.Frames[1].Metadata.GetPngMetadata().FrameDelay);
     }
 }

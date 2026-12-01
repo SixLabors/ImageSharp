@@ -110,7 +110,6 @@ internal sealed class GifDecoderCore : ImageDecoderCore
     /// <inheritdoc />
     protected override Image<TPixel> Decode<TPixel>(BufferedReadStream stream, CancellationToken cancellationToken)
     {
-        uint frameCount = 0;
         Image<TPixel>? image = null;
         ImageFrame<TPixel>? previousFrame = null;
         FrameDisposalMode? previousDisposalMode = null;
@@ -127,7 +126,9 @@ internal sealed class GifDecoderCore : ImageDecoderCore
             {
                 if (nextFlag == GifConstants.ImageLabel)
                 {
-                    if (previousFrame != null && ++frameCount == this.maxFrames)
+                    // The decoder counts the frames that it added to the image. The previous frame cannot show this count, because it is
+                    // null after a first frame with the RestoreToPrevious disposal method.
+                    if (image is not null && image.Frames.Count == this.maxFrames)
                     {
                         break;
                     }
@@ -151,8 +152,11 @@ internal sealed class GifDecoderCore : ImageDecoderCore
                         case GifConstants.ApplicationExtensionLabel:
                             this.ExecuteAncillarySegmentAction(() => this.ReadApplicationExtension(stream));
                             break;
-                        case GifConstants.PlainTextLabel:
-                            SkipBlock(stream); // Not supported by any known decoder.
+                        default:
+                            // The decoder does not use a plain text extension (GIF89a section 25) or an extension with an unknown label.
+                            // Each extension holds data sub-blocks, so the decoder skips them through the block terminator (GIF89a sections 12
+                            // and 15). At the end of the stream the label is -1, and the skip reads nothing.
+                            SkipBlock(stream);
                             break;
                     }
                 }
@@ -237,8 +241,11 @@ internal sealed class GifDecoderCore : ImageDecoderCore
                         case GifConstants.ApplicationExtensionLabel:
                             this.ExecuteAncillarySegmentAction(() => this.ReadApplicationExtension(stream));
                             break;
-                        case GifConstants.PlainTextLabel:
-                            SkipBlock(stream); // Not supported by any known decoder.
+                        default:
+                            // The decoder does not use a plain text extension (GIF89a section 25) or an extension with an unknown label.
+                            // Each extension holds data sub-blocks, so the decoder skips them through the block terminator (GIF89a sections 12
+                            // and 15). At the end of the stream the label is -1, and the skip reads nothing.
+                            SkipBlock(stream);
                             break;
                     }
                 }
@@ -716,6 +723,11 @@ internal sealed class GifDecoderCore : ImageDecoderCore
             this.restoreArea = Rectangle.Intersect(image.Bounds, new Rectangle(descriptor.Left, descriptor.Top, descriptor.Width, descriptor.Height));
         }
 
+        // GIF89a section 22. The LZW minimum code size follows the color table, also in a frame without a color table. The decoder reads it
+        // before any return, so the caller skips only the data sub-blocks and the block terminator.
+        int minCodeSize = stream.ReadByte();
+
+        // A frame without a color table has no colors for its indices. The caller skips its image data.
         if (colorTable.Length == 0)
         {
             return;
@@ -738,7 +750,6 @@ internal sealed class GifDecoderCore : ImageDecoderCore
 
         // A frame that starts at or beyond the right or bottom edge of the logical screen has nothing to draw.
         // Its image data is then left to the caller, which skips the remaining data sub-blocks.
-        int minCodeSize = stream.ReadByte();
         if (descriptorTop < imageHeight && descriptorLeft < imageWidth && LzwDecoder.IsValidMinCodeSize(minCodeSize))
         {
             using LzwDecoder lzwDecoder = new(this.configuration.MemoryAllocator, stream, minCodeSize);

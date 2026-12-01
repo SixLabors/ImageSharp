@@ -1,6 +1,7 @@
 // Copyright (c) Six Labors.
 // Licensed under the Six Labors Split License.
 
+using System.Buffers.Binary;
 using SixLabors.ImageSharp.Formats;
 using SixLabors.ImageSharp.Formats.Gif;
 using SixLabors.ImageSharp.Formats.Jpeg;
@@ -178,9 +179,11 @@ public class WebpEncoderTests
     }
 
     [Theory]
+
     // [WithFile(AlphaBlend, PixelTypes.Rgba32)]
     // [WithFile(AlphaBlend2, PixelTypes.Rgba32)]
     [WithFile(AlphaBlend3, PixelTypes.Rgba32)]
+
     // [WithFile(AlphaBlend4, PixelTypes.Rgba32)]
     public void Encode_AlphaBlended<TPixel>(TestImageProvider<TPixel> provider)
         where TPixel : unmanaged, IPixel<TPixel>
@@ -651,8 +654,18 @@ public class WebpEncoderTests
             Quality = 100
         };
 
+        // The default transparent color mode is Clear, so the encoded image has zero RGB in each pixel with zero alpha.
+        // The reference is the source with the same pixels cleared. The lossy error of this encode is 0.0996%.
         using Image<TPixel> image = provider.GetImage();
-        image.VerifyEncoder(provider, "webp", string.Empty, encoder, ImageComparer.TolerantPercentage(0.0994F));
+        using Image<TPixel> expected = image.Clone();
+        EncodingUtilities.ReplaceTransparentPixels(expected.Frames.RootFrame);
+
+        using MemoryStream stream = new();
+        image.Save(stream, encoder);
+        stream.Position = 0;
+        using Image<TPixel> actual = Image.Load<TPixel>(stream);
+
+        ImageComparer.TolerantPercentage(0.1F).VerifySimilarity(expected, actual);
     }
 
     public static void RunEncodeLossy_WithPeakImage()
@@ -708,6 +721,140 @@ public class WebpEncoderTests
         Assert.True(seekable.ToArray().SequenceEqual(memoryStream.ToArray()));
     }
 
+    /// <summary>
+    /// With the best method and quality 100, the lossless encoder tries each transform config and keeps the smallest result, as libwebp does.
+    /// The first config uses no transform. A photo has spatial correlation, so a config with transforms gives the smallest result, and the
+    /// bitstream starts with a transform. See the WebP Lossless Bitstream Specification, section 4:
+    /// https://developers.google.com/speed/webp/docs/webp_lossless_bitstream_specification.
+    /// </summary>
+    /// <param name="provider">The source image provider.</param>
+    /// <typeparam name="TPixel">The pixel type.</typeparam>
+    [Theory]
+    [WithFile(Lossy.NoFilter06, PixelTypes.Rgba32)]
+    public void Encode_Lossless_WithBestQuality_KeepsSmallestConfig<TPixel>(TestImageProvider<TPixel> provider)
+        where TPixel : unmanaged, IPixel<TPixel>
+    {
+        using Image<TPixel> image = provider.GetImage();
+        using MemoryStream stream = new();
+        image.Save(stream, new WebpEncoder { FileFormat = WebpFileFormatType.Lossless, Method = WebpEncodingMethod.BestQuality, Quality = 100 });
+
+        // The VP8L payload has the 1-byte signature and 4 bytes of size, alpha and version. Bit 0 of the next byte is the transform present bit.
+        Assert.Equal(1, GetChunk(stream.ToArray(), "VP8L"u8)[5] & 1);
+
+        stream.Position = 0;
+        using Image<TPixel> decoded = Image.Load<TPixel>(stream);
+        ImageComparer.Exact.VerifySimilarity(image, decoded);
+    }
+
+    /// <summary>
+    /// <see cref="TransparentColorMode.Clear"/> sets all components of each pixel with zero alpha to zero before the lossless encode. Thus, the
+    /// result is the result of an encode of the cleared image with <see cref="TransparentColorMode.Preserve"/>.
+    /// </summary>
+    /// <param name="provider">The source image provider.</param>
+    /// <param name="method">The encoding method.</param>
+    /// <typeparam name="TPixel">The pixel type.</typeparam>
+    [Theory]
+    [WithFile(Lossy.Issue2801, PixelTypes.Rgba32, WebpEncodingMethod.Fastest)]
+    [WithFile(Lossy.Issue2801, PixelTypes.Rgba32, WebpEncodingMethod.Default)]
+    [WithFile(Lossy.Issue2801, PixelTypes.Rgba32, WebpEncodingMethod.BestQuality)]
+    public void Encode_Lossless_WithClearTransparentColor_EncodesClearedPixels<TPixel>(TestImageProvider<TPixel> provider, WebpEncodingMethod method)
+        where TPixel : unmanaged, IPixel<TPixel>
+    {
+        using Image<TPixel> source = provider.GetImage();
+        using Image<TPixel> cleared = source.Clone();
+        EncodingUtilities.ReplaceTransparentPixels(cleared.Frames.RootFrame);
+
+        using MemoryStream reference = new();
+        cleared.Save(reference, new WebpEncoder { FileFormat = WebpFileFormatType.Lossless, Method = method, TransparentColorMode = TransparentColorMode.Preserve });
+        reference.Position = 0;
+        using Image<Rgba32> expected = Image.Load<Rgba32>(reference);
+
+        using MemoryStream encoded = new();
+        source.Save(encoded, new WebpEncoder { FileFormat = WebpFileFormatType.Lossless, Method = method, TransparentColorMode = TransparentColorMode.Clear });
+        encoded.Position = 0;
+        using Image<Rgba32> actual = Image.Load<Rgba32>(encoded);
+
+        ImageComparer.Exact.VerifySimilarity(expected, actual);
+    }
+
+    /// <summary>
+    /// With near-lossless, the other pixels can change, but each decoded pixel with zero alpha stays zero, as the
+    /// <see cref="TransparentColorMode.Clear"/> contract requires. A clear of the decoded image thus changes no pixel.
+    /// </summary>
+    /// <param name="provider">The source image provider.</param>
+    /// <typeparam name="TPixel">The pixel type.</typeparam>
+    [Theory]
+    [WithFile(Lossy.Issue2801, PixelTypes.Rgba32)]
+    public void Encode_NearLossless_WithClearTransparentColor_KeepsTransparentPixelsZero<TPixel>(TestImageProvider<TPixel> provider)
+        where TPixel : unmanaged, IPixel<TPixel>
+    {
+        using Image<TPixel> source = provider.GetImage();
+        using MemoryStream encoded = new();
+        source.Save(
+            encoded,
+            new WebpEncoder
+            {
+                FileFormat = WebpFileFormatType.Lossless,
+                NearLossless = true,
+                NearLosslessQuality = 40,
+                TransparentColorMode = TransparentColorMode.Clear
+            });
+
+        encoded.Position = 0;
+        using Image<Rgba32> actual = Image.Load<Rgba32>(encoded);
+        using Image<Rgba32> cleared = actual.Clone();
+        EncodingUtilities.ReplaceTransparentPixels(cleared.Frames.RootFrame);
+
+        ImageComparer.Exact.VerifySimilarity(cleared, actual);
+    }
+
+    [Theory]
+    [WithFile(Lossy.Issue2801, PixelTypes.Rgba32)]
+    public void Encode_Lossy_WithClearTransparentColor_EncodesClearedPixels<TPixel>(TestImageProvider<TPixel> provider)
+        where TPixel : unmanaged, IPixel<TPixel>
+    {
+        using Image<TPixel> source = provider.GetImage();
+        using Image<TPixel> unchanged = source.Clone();
+
+        // Clear a copy through the existing pixel API. Encoding it with Preserve defines the expected Clear output.
+        using Image<TPixel> expected = source.Clone();
+        EncodingUtilities.ReplaceTransparentPixels(expected.Frames.RootFrame);
+
+        using MemoryStream reference = new();
+        expected.Save(reference, new WebpEncoder { FileFormat = WebpFileFormatType.Lossy, TransparentColorMode = TransparentColorMode.Preserve });
+        reference.Position = 0;
+        using Image<Rgba32> expectedPixels = Image.Load<Rgba32>(reference);
+
+        using MemoryStream encoded = new();
+        source.Save(encoded, new WebpEncoder { FileFormat = WebpFileFormatType.Lossy, TransparentColorMode = TransparentColorMode.Clear });
+        encoded.Position = 0;
+        using Image<Rgba32> actual = Image.Load<Rgba32>(encoded);
+
+        ImageComparer.Exact.VerifySimilarity(expectedPixels, actual);
+
+        // The encoder clears a staged copy of each row. The source pixels do not change.
+        ImageComparer.Exact.VerifySimilarity(unchanged, source);
+    }
+
+    /// <summary>
+    /// Gets the payload of the first chunk of a type. RIFF chunks start after the 12-byte file header. Each chunk has a 4-byte type, a
+    /// 4-byte size, and a payload with padding to an even length.
+    /// </summary>
+    /// <param name="data">The WebP file.</param>
+    /// <param name="type">The chunk type.</param>
+    /// <returns>The chunk payload.</returns>
+    private static ReadOnlySpan<byte> GetChunk(byte[] data, ReadOnlySpan<byte> type)
+    {
+        int offset = 12;
+        while (!data.AsSpan(offset, 4).SequenceEqual(type))
+        {
+            int size = BinaryPrimitives.ReadInt32LittleEndian(data.AsSpan(offset + 4));
+            offset += 8 + size + (size & 1);
+        }
+
+        return data.AsSpan(offset + 8, BinaryPrimitives.ReadInt32LittleEndian(data.AsSpan(offset + 4)));
+    }
+
     private static ImageComparer GetComparer(int quality)
     {
         float tolerance = 0.01f; // ~1.0%
@@ -718,5 +865,26 @@ public class WebpEncoderTests
         }
 
         return ImageComparer.Tolerant(tolerance);
+    }
+
+    /// <summary>
+    /// The duration field of the ANMF chunk has 24 bits, in milliseconds. A longer duration is written as the longest duration that the
+    /// field holds. See the WebP Container Specification, the ANMF chunk: https://developers.google.com/speed/webp/docs/riff_container.
+    /// </summary>
+    [Fact]
+    public void Encode_FrameDurationOutsideField_IsSaturated()
+    {
+        using Image<Rgba32> image = new(8, 8);
+        image.Frames.AddFrame(image.Frames.RootFrame);
+        image.Frames.RootFrame.Metadata.GetWebpMetadata().FrameDelay = 1U << 25;
+        image.Frames[1].Metadata.GetWebpMetadata().FrameDelay = 100;
+
+        using MemoryStream stream = new();
+        image.Save(stream, new WebpEncoder { FileFormat = WebpFileFormatType.Lossless });
+        stream.Position = 0;
+        using Image<Rgba32> decoded = Image.Load<Rgba32>(stream);
+
+        Assert.Equal((1U << 24) - 1, decoded.Frames.RootFrame.Metadata.GetWebpMetadata().FrameDelay);
+        Assert.Equal(100U, decoded.Frames[1].Metadata.GetWebpMetadata().FrameDelay);
     }
 }

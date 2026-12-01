@@ -127,6 +127,22 @@ public class TgaEncoderTests
 
     // Run length encoded pixels should not exceed row boundaries.
     // https://github.com/SixLabors/ImageSharp/pull/2172
+    /// <summary>
+    /// The header stores the width and the height as unsigned 16-bit values, so a larger image cannot be encoded. See TGA 2.0, fields 5.3 and 5.4.
+    /// </summary>
+    /// <param name="width">The image width.</param>
+    /// <param name="height">The image height.</param>
+    [Theory]
+    [InlineData(65536, 1)]
+    [InlineData(1, 65536)]
+    public void TgaEncoder_SizeAbove65535_ThrowsImageFormatException(int width, int height)
+    {
+        using Image<L8> image = new(width, height);
+        using MemoryStream stream = new();
+
+        Assert.Throws<ImageFormatException>(() => image.Save(stream, new TgaEncoder()));
+    }
+
     [Fact]
     public void TgaEncoder_RunLengthDoesNotCrossRowBoundaries()
     {

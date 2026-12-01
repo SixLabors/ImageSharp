@@ -600,8 +600,9 @@ internal class Vp8EncIterator
     {
         for (int ch = 0; ch <= 1; ++ch)
         {
-            Span<sbyte> top = this.TopDerr.AsSpan((this.X * 4) + ch, 2);
-            Span<sbyte> left = this.LeftDerr.AsSpan(ch, 2);
+            // The errors have the layout [x][channel][2], as libwebp has. Each channel has 2 values.
+            Span<sbyte> top = this.TopDerr.AsSpan((this.X * 4) + (ch * 2), 2);
+            Span<sbyte> left = this.LeftDerr.AsSpan(ch * 2, 2);
 
             // restore err1
             left[0] = (sbyte)rd.Derr[ch, 0];

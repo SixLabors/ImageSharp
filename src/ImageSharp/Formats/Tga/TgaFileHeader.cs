@@ -22,13 +22,13 @@ internal readonly struct TgaFileHeader
         byte idLength,
         byte colorMapType,
         TgaImageType imageType,
-        short cMapStart,
-        short cMapLength,
+        ushort cMapStart,
+        ushort cMapLength,
         byte cMapDepth,
         short xOffset,
         short yOffset,
-        short width,
-        short height,
+        ushort width,
+        ushort height,
         byte pixelDepth,
         byte imageDescriptor)
     {
@@ -73,13 +73,14 @@ internal readonly struct TgaFileHeader
     /// Gets the start of the color map.
     /// This field and its sub-fields describe the color map (if any) used for the image. If the Color Map Type field
     /// is set to zero, indicating that no color map exists, then these 5 bytes should be set to zero.
+    /// The value is the color map index of the first stored entry, not a byte offset. TGA 2.0, field 4.1, page 7, stores it as an unsigned 16-bit value.
     /// </summary>
-    public short CMapStart { get; }
+    public ushort CMapStart { get; }
 
     /// <summary>
-    /// Gets the total number of color map entries included.
+    /// Gets the total number of color map entries included. TGA 2.0, field 4.2, page 7, stores it as an unsigned 16-bit value.
     /// </summary>
-    public short CMapLength { get; }
+    public ushort CMapLength { get; }
 
     /// <summary>
     /// Gets the number of bits per entry. Typically 15, 16, 24 or 32-bit values are used.
@@ -103,14 +104,14 @@ internal readonly struct TgaFileHeader
     public short YOffset { get; }
 
     /// <summary>
-    /// Gets the width of the image in pixels.
+    /// Gets the width of the image in pixels. TGA 2.0, field 5.3, stores it as an unsigned 16-bit value.
     /// </summary>
-    public short Width { get; }
+    public ushort Width { get; }
 
     /// <summary>
-    /// Gets the height of the image in pixels.
+    /// Gets the height of the image in pixels. TGA 2.0, field 5.4, stores it as an unsigned 16-bit value.
     /// </summary>
-    public short Height { get; }
+    public ushort Height { get; }
 
     /// <summary>
     /// Gets the number of bits per pixel. This number includes

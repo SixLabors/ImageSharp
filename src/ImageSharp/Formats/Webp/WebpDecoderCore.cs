@@ -259,35 +259,44 @@ internal sealed class WebpDecoderCore : ImageDecoderCore, IDisposable
                     while (Math.Min(this.riffEnd, stream.Length) - stream.Position >= WebpConstants.ChunkHeaderSize)
                     {
                         chunkType = WebpChunkParsingUtils.ReadChunkType(stream, buffer);
-                        if (chunkType == WebpChunkType.Vp8)
+                        if (chunkType is WebpChunkType.Vp8 or WebpChunkType.Vp8L)
                         {
-                            WebpImageInfo imageInfo = WebpChunkParsingUtils.ReadVp8Header(
-                                this.memoryAllocator,
-                                stream,
-                                buffer,
-                                features,
-                                this.riffEnd,
-                                allowTruncatedPayload);
+                            // libwebp uses the first image chunk.
+                            bool isLossless = chunkType == WebpChunkType.Vp8L;
+                            WebpImageInfo imageInfo = isLossless
+                                ? WebpChunkParsingUtils.ReadVp8LHeader(this.memoryAllocator, stream, buffer, features, this.riffEnd, allowTruncatedPayload)
+                                : WebpChunkParsingUtils.ReadVp8Header(this.memoryAllocator, stream, buffer, features, this.riffEnd, allowTruncatedPayload);
 
+                            uint canvasWidth = info.Width;
+                            uint canvasHeight = info.Height;
                             info.Dispose();
                             info = imageInfo;
-                            webpMetadata.FileFormat = WebpFileFormatType.Lossy;
-                            webpMetadata.ColorType = info.Features?.Alpha == true ? WebpColorType.Rgba : WebpColorType.Rgb;
-                        }
-                        else if (chunkType == WebpChunkType.Vp8L)
-                        {
-                            WebpImageInfo imageInfo = WebpChunkParsingUtils.ReadVp8LHeader(
-                                this.memoryAllocator,
-                                stream,
-                                buffer,
-                                features,
-                                this.riffEnd,
-                                allowTruncatedPayload);
 
-                            info.Dispose();
-                            info = imageInfo;
-                            webpMetadata.FileFormat = WebpFileFormatType.Lossless;
+                            // libwebp rejects a still image whose size is not the canvas size.
+                            if (info.Width != canvasWidth || info.Height != canvasHeight)
+                            {
+                                WebpThrowHelper.ThrowInvalidImageContentException("The WebP image size is not the VP8X canvas size.");
+                            }
+
+                            webpMetadata.FileFormat = isLossless ? WebpFileFormatType.Lossless : WebpFileFormatType.Lossy;
                             webpMetadata.ColorType = info.Features?.Alpha == true ? WebpColorType.Rgba : WebpColorType.Rgb;
+
+                            // The chunks after the image chunk hold only metadata. As in libwebp, the decoder does not use an ALPH, ANIM or image chunk
+                            // after the image chunk, so it skips each chunk that is not ICCP, EXIF or XMP.
+                            while (Math.Min(this.riffEnd, stream.Length) - stream.Position >= WebpConstants.ChunkHeaderSize)
+                            {
+                                chunkType = WebpChunkParsingUtils.ReadChunkType(stream, buffer);
+                                if (chunkType is WebpChunkType.Iccp or WebpChunkType.Exif or WebpChunkType.Xmp)
+                                {
+                                    _ = this.ParseOptionalExtendedChunks(stream, metadata, chunkType, features, ignoreAlpha, buffer);
+                                }
+                                else
+                                {
+                                    WebpChunkParsingUtils.SkipChunk(stream, buffer, this.riffEnd);
+                                }
+                            }
+
+                            return info;
                         }
                         else if (WebpChunkParsingUtils.IsOptionalVp8XChunk(chunkType))
                         {

@@ -1251,6 +1251,36 @@ internal sealed class PngEncoderCore : IDisposable
     }
 
     /// <summary>
+    /// Gets the fcTL delay fraction of a frame delay. Both parts of the fraction have 16 bits. A delay that the fraction cannot hold
+    /// exactly is written as the nearest delay that it holds, as the other encoders saturate a frame delay that their format cannot hold.
+    /// </summary>
+    /// <remarks>
+    /// A delay whose parts fit is written as it is, so a zero denominator keeps its meaning of 1/100 second. See the APNG specification,
+    /// the fcTL chunk: https://wiki.mozilla.org/APNG_Specification. Another delay keeps its value in seconds: the denominator is the
+    /// largest one for which the rounded numerator fits. A delay of 65535 seconds or more is 65535/1.
+    /// </remarks>
+    /// <param name="delay">The frame delay in seconds.</param>
+    /// <returns>The numerator and the denominator of the fcTL delay.</returns>
+    private static (ushort Numerator, ushort Denominator) GetFrameDelayFraction(Rational delay)
+    {
+        if (delay.Numerator <= ushort.MaxValue && delay.Denominator <= ushort.MaxValue)
+        {
+            return ((ushort)delay.Numerator, (ushort)delay.Denominator);
+        }
+
+        // A zero denominator means 1/100 second, as in the fcTL chunk. The parts are 32-bit, so the value is exact in double.
+        double seconds = (double)delay.Numerator / (delay.Denominator == 0 ? 100U : delay.Denominator);
+        if (seconds >= ushort.MaxValue)
+        {
+            return (ushort.MaxValue, 1);
+        }
+
+        // seconds * denominator stays at or below 65535, so the rounded numerator fits.
+        uint denominator = seconds == 0 ? 1U : (uint)Math.Min(ushort.MaxValue, Math.Floor(ushort.MaxValue / seconds));
+        return ((ushort)Math.Round(seconds * denominator), (ushort)denominator);
+    }
+
+    /// <summary>
     /// Writes the animation control chunk to the stream.
     /// </summary>
     /// <param name="stream">The <see cref="Stream"/> containing image data.</param>
@@ -1259,14 +1289,15 @@ internal sealed class PngEncoderCore : IDisposable
     /// <param name="sequenceNumber">The frame sequence number.</param>
     private FrameControl WriteFrameControlChunk(Stream stream, PngFrameMetadata frameMetadata, Rectangle bounds, uint sequenceNumber)
     {
+        (ushort delayNumerator, ushort delayDenominator) = GetFrameDelayFraction(frameMetadata.FrameDelay);
         FrameControl fcTL = new(
             sequenceNumber: sequenceNumber,
             width: (uint)bounds.Width,
             height: (uint)bounds.Height,
             xOffset: (uint)bounds.Left,
             yOffset: (uint)bounds.Top,
-            delayNumerator: (ushort)frameMetadata.FrameDelay.Numerator,
-            delayDenominator: (ushort)frameMetadata.FrameDelay.Denominator,
+            delayNumerator: delayNumerator,
+            delayDenominator: delayDenominator,
             disposalMode: frameMetadata.DisposalMode,
             blendMode: frameMetadata.BlendMode);
 

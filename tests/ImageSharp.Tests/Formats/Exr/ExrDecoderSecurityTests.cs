@@ -37,7 +37,7 @@ public class ExrDecoderSecurityTests
     {
         // XMin = -1073741825, XMax = 1073741823
         // Width = 1073741823 - (-1073741825) + 1 = 2^31 + 1 → wraps to -2147483647
-        byte[] data = BuildMinimalExr(xMin: -1073741825, yMin: 0, xMax: 1073741823, yMax: 0);
+        byte[] data = BuildMinimalExr(-1073741825, 0, 1073741823, 0);
 
         using var stream = new MemoryStream(data);
         Assert.Throws<InvalidImageContentException>(
@@ -70,9 +70,7 @@ public class ExrDecoderSecurityTests
         BinaryPrimitives.WriteUInt64LittleEndian(invalidOffsets, 0xFFFFFFFFFFFFFFFF);
         BinaryPrimitives.WriteUInt64LittleEndian(invalidOffsets.AsSpan(8), 0xFFFFFFFFFFFFFFFF);
 
-        byte[] data = BuildMinimalExr(
-            xMin: 0, yMin: 0, xMax: 1, yMax: 1,
-            rowOffsetTableAppend: invalidOffsets);
+        byte[] data = BuildMinimalExr(0, 0, 1, 1, invalidOffsets);
 
         using var stream = new MemoryStream(data);
         Assert.Throws<InvalidImageContentException>(
@@ -86,9 +84,7 @@ public class ExrDecoderSecurityTests
         // before the decoder seeks to attacker-controlled non-pixel data.
         byte[] headerOffsets = new byte[16];
 
-        byte[] data = BuildMinimalExr(
-            xMin: 0, yMin: 0, xMax: 1, yMax: 1,
-            rowOffsetTableAppend: headerOffsets);
+        byte[] data = BuildMinimalExr(0, 0, 1, 1, headerOffsets);
 
         using var stream = new MemoryStream(data);
         Assert.Throws<InvalidImageContentException>(
@@ -98,9 +94,7 @@ public class ExrDecoderSecurityTests
     [Fact]
     public void Decode_CraftedRowOffsets_IntoOffsetTable_Throws()
     {
-        byte[] data = BuildMinimalExr(
-            xMin: 0, yMin: 0, xMax: 1, yMax: 1,
-            rowOffsetTableAppend: new byte[16]);
+        byte[] data = BuildMinimalExr(0, 0, 1, 1, new byte[16]);
 
         // Point the first row offset at the second row offset entry.
         BinaryPrimitives.WriteUInt64LittleEndian(data.AsSpan(data.Length - 16), (ulong)(data.Length - 8));
@@ -138,11 +132,43 @@ public class ExrDecoderSecurityTests
     {
         // A single HALF channel keeps bytesPerBlock below int.MaxValue, but the decoder
         // still stages four color planes and must reject widths that overflow width × 4.
-        byte[] data = BuildMinimalExr(xMin: 0, yMin: 0, xMax: int.MaxValue / 4, yMax: 0);
+        byte[] data = BuildMinimalExr(0, 0, int.MaxValue / 4, 0);
 
         using var stream = new MemoryStream(data);
         Assert.Throws<InvalidImageContentException>(
             () => ExrDecoder.Instance.Decode<Rgba32>(DecoderOptions.Default, stream));
+    }
+
+    /// <summary>
+    /// OpenEXR defines only the pixel types 0 (UINT), 1 (HALF) and 2 (FLOAT). Another pixel type is not valid image content, for Identify and Decode.
+    /// </summary>
+    [Fact]
+    public void Decode_InvalidPixelType_ThrowsInvalidImageContentException()
+    {
+        // One "R" channel with pixel type 7.
+        byte[] channelData = [0x52, 0x00, 0x07, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x00];
+
+        // The offset table holds one 8-byte entry for the one row.
+        byte[] data = BuildExrWithChannels(0, 0, 0, 0, channelData, new byte[sizeof(ulong)]);
+
+        using MemoryStream identifyStream = new(data);
+        Assert.Throws<InvalidImageContentException>(() => ExrDecoder.Instance.Identify(DecoderOptions.Default, identifyStream));
+
+        using MemoryStream decodeStream = new(data);
+        Assert.Throws<InvalidImageContentException>(() => ExrDecoder.Instance.Decode<Rgba32>(DecoderOptions.Default, decodeStream));
+    }
+
+    /// <summary>
+    /// The 4-byte version field follows the magic number. See "OpenEXR File Layout", section "Version Field". A file that ends in the version field is not
+    /// valid image content.
+    /// </summary>
+    [Fact]
+    public void Identify_TruncatedVersionField_ThrowsInvalidImageContentException()
+    {
+        byte[] data = [0x76, 0x2F, 0x31, 0x01, 0x02];
+
+        using MemoryStream stream = new(data);
+        Assert.Throws<InvalidImageContentException>(() => ExrDecoder.Instance.Identify(DecoderOptions.Default, stream));
     }
 
     [Fact]
@@ -150,7 +176,7 @@ public class ExrDecoderSecurityTests
     {
         // Identify parses the header only, so this verifies the offset table bound is
         // validated before scanline decoding reads from the table.
-        byte[] data = BuildMinimalExr(xMin: 0, yMin: 0, xMax: 1, yMax: 1);
+        byte[] data = BuildMinimalExr(0, 0, 1, 1);
 
         using var stream = new MemoryStream(data);
         Assert.Throws<InvalidImageContentException>(
@@ -164,10 +190,7 @@ public class ExrDecoderSecurityTests
     //   channels, compression, dataWindow, displayWindow,
     //   lineOrder, pixelAspectRatio, screenWindowCenter, screenWindowWidth
     // -------------------------------------------------------------------------
-
-    private static byte[] BuildMinimalExr(
-        int xMin, int yMin, int xMax, int yMax,
-        byte[] rowOffsetTableAppend = null)
+    private static byte[] BuildMinimalExr(int xMin, int yMin, int xMax, int yMax, byte[] rowOffsetTableAppend = null)
     {
         // channels: single "R" HALF channel with xSampling=1, ySampling=1
         // Layout per ReadChannelInfo: name\0 (2) + pixelType (4) + pLinear+reserved (4)
@@ -218,10 +241,7 @@ public class ExrDecoderSecurityTests
         return BuildExrWithChannels(xMin, yMin, xMax, yMax, channelData);
     }
 
-    private static byte[] BuildExrWithChannels(
-        int xMin, int yMin, int xMax, int yMax,
-        byte[] channelData,
-        byte[] rowOffsetTableAppend = null)
+    private static byte[] BuildExrWithChannels(int xMin, int yMin, int xMax, int yMax, byte[] channelData, byte[] rowOffsetTableAppend = null)
     {
         using var ms = new MemoryStream();
         using var bw = new BinaryWriter(ms, System.Text.Encoding.ASCII, leaveOpen: true);
@@ -231,9 +251,17 @@ public class ExrDecoderSecurityTests
 
         void WriteAttr(string name, string type, byte[] payload)
         {
-            foreach (char c in name) bw.Write((byte)c);
+            foreach (char c in name)
+            {
+                bw.Write((byte)c);
+            }
+
             bw.Write((byte)0);
-            foreach (char c in type) bw.Write((byte)c);
+            foreach (char c in type)
+            {
+                bw.Write((byte)c);
+            }
+
             bw.Write((byte)0);
             bw.Write(payload.Length);
             bw.Write(payload);
@@ -267,7 +295,9 @@ public class ExrDecoderSecurityTests
         bw.Write((byte)0x00); // end-of-header sentinel
 
         if (rowOffsetTableAppend is not null)
+        {
             bw.Write(rowOffsetTableAppend);
+        }
 
         return ms.ToArray();
     }

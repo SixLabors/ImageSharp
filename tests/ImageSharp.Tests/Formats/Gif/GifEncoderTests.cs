@@ -482,4 +482,25 @@ public class GifEncoderTests
 
         ImageComparer.Exact.VerifySimilarity(image, output);
     }
+
+    /// <summary>
+    /// The delay field of the graphic control extension has 16 bits, in units of 1/100 second. A delay outside the field is written as
+    /// the nearest delay that the field holds: 65535 for a longer delay and 0 for a negative delay.
+    /// </summary>
+    [Fact]
+    public void Encode_FrameDelayOutsideField_IsSaturated()
+    {
+        using Image<Rgba32> image = new(8, 8);
+        image.Frames.AddFrame(image.Frames.RootFrame);
+        image.Frames.RootFrame.Metadata.GetGifMetadata().FrameDelay = 70000;
+        image.Frames[1].Metadata.GetGifMetadata().FrameDelay = -5;
+
+        using MemoryStream stream = new();
+        image.Save(stream, new GifEncoder());
+        stream.Position = 0;
+        using Image<Rgba32> decoded = Image.Load<Rgba32>(stream);
+
+        Assert.Equal(ushort.MaxValue, decoded.Frames.RootFrame.Metadata.GetGifMetadata().FrameDelay);
+        Assert.Equal(0, decoded.Frames[1].Metadata.GetGifMetadata().FrameDelay);
+    }
 }

@@ -135,7 +135,13 @@ internal sealed class TiffLzwDecoder
             if (code == ClearCode)
             {
                 this.Init();
-                code = this.GetNextCode();
+
+                // A Clear code can follow a Clear code. The decoder skips these codes, as libtiff does.
+                do
+                {
+                    code = this.GetNextCode();
+                }
+                while (code == ClearCode);
 
                 if (code == EoiCode)
                 {

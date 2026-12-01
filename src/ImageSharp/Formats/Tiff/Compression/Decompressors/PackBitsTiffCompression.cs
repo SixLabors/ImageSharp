@@ -45,12 +45,14 @@ internal sealed class PackBitsTiffCompression : TiffBaseDecompressor
         int compressedOffset = 0;
         int decompressedOffset = 0;
 
-        while (compressedOffset < byteCount)
+        // A run that is longer than the rest of the strip or tile writes the part that fits, as libtiff does. The decode stops when the buffer is full.
+        while (compressedOffset < byteCount && decompressedOffset < buffer.Length)
         {
             byte headerByte = compressedData[compressedOffset];
 
             if (headerByte <= 127)
             {
+                // A literal run of n + 1 bytes.
                 int literalOffset = compressedOffset + 1;
                 int literalLength = compressedData[compressedOffset] + 1;
 
@@ -59,10 +61,11 @@ internal sealed class PackBitsTiffCompression : TiffBaseDecompressor
                     TiffThrowHelper.ThrowImageFormatException("Tiff packbits compression error: not enough data.");
                 }
 
-                compressedData.Slice(literalOffset, literalLength).CopyTo(buffer[decompressedOffset..]);
+                int length = Math.Min(literalLength, buffer.Length - decompressedOffset);
+                compressedData.Slice(literalOffset, length).CopyTo(buffer[decompressedOffset..]);
 
                 compressedOffset += literalLength + 1;
-                decompressedOffset += literalLength;
+                decompressedOffset += length;
             }
             else if (headerByte == 0x80)
             {
@@ -70,8 +73,9 @@ internal sealed class PackBitsTiffCompression : TiffBaseDecompressor
             }
             else
             {
+                // A repeat run of 257 - n copies of the next byte.
                 byte repeatData = compressedData[compressedOffset + 1];
-                int repeatLength = 257 - headerByte;
+                int repeatLength = Math.Min(257 - headerByte, buffer.Length - decompressedOffset);
 
                 buffer.Slice(decompressedOffset, repeatLength).Fill(repeatData);
 

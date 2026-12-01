@@ -442,6 +442,13 @@ internal static class HuffmanUtils
             }
         }
 
+        // An incomplete code leaves table entries that the loops above do not write. A complete code tree with n leaves has 2n - 1 nodes.
+        // libwebp rejects an incomplete code.
+        if (numNodes != (2 * offsets[WebpConstants.MaxAllowedCodeLength]) - 1)
+        {
+            return 0;
+        }
+
         return totalSize;
     }
 

@@ -3,10 +3,10 @@
 
 using System.Diagnostics;
 
-namespace SixLabors.ImageSharp.Formats.Webp.Lossless;
+namespace SixLabors.ImageSharp.Compression;
 
 /// <summary>
-/// The GetLengthCost(costModel, k) are cached in a CostCacheInterval.
+/// A run of cost cache entries with the same copy length cost. See <see cref="CostManager"/>.
 /// </summary>
 [DebuggerDisplay("Start: {Start}, End: {End}, Cost: {Cost}")]
 internal struct CostCacheInterval

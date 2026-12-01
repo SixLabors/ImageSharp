@@ -96,7 +96,7 @@ internal static class JxlIccReader
 
             // The first 129 bytes use context zero. Later contexts classify the two preceding bytes;
             // the stored output also supplies LZ77 history, without an additional one-megavalue buffer.
-            int context = i <= HeaderSize ? 0 : 1 + ByteKind1(encoded[i - 1]) + (8 * ByteKind2(encoded[i - 2]));
+            int context = JxlIccPrediction.GetContext(i, encoded);
             encoded[i] = symbols.ReadByte(ref reader, context, encoded[..i]);
         }
 
@@ -631,35 +631,4 @@ internal static class JxlIccReader
         source = source[count..];
         return true;
     }
-
-    /// <summary>
-    /// Classifies the immediately preceding prediction byte into one of eight entropy contexts.
-    /// </summary>
-    /// <param name="value">The preceding byte.</param>
-    /// <returns>The first context contribution.</returns>
-    private static int ByteKind1(byte value) => value switch
-    {
-        >= (byte)'a' and <= (byte)'z' or >= (byte)'A' and <= (byte)'Z' => 0,
-        >= (byte)'0' and <= (byte)'9' or (byte)'.' or (byte)',' => 1,
-        0 => 2,
-        1 => 3,
-        < 16 => 4,
-        255 => 6,
-        > 240 => 5,
-        _ => 7
-    };
-
-    /// <summary>
-    /// Classifies the second preceding prediction byte into one of five entropy contexts.
-    /// </summary>
-    /// <param name="value">The second preceding byte.</param>
-    /// <returns>The second context contribution.</returns>
-    private static int ByteKind2(byte value) => value switch
-    {
-        >= (byte)'a' and <= (byte)'z' or >= (byte)'A' and <= (byte)'Z' => 0,
-        >= (byte)'0' and <= (byte)'9' or (byte)'.' or (byte)',' => 1,
-        < 16 => 2,
-        > 240 => 3,
-        _ => 4
-    };
 }

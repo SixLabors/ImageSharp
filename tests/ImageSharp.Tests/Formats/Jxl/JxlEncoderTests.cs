@@ -105,24 +105,36 @@ public class JxlEncoderTests
     /// <param name="provider">The stored reference image.</param>
     /// <param name="bits">The declared sample precision.</param>
     /// <param name="progressive">Whether to split the encoded components across two resolution passes.</param>
+    /// <param name="effort">
+    /// The encoding effort. Each step of the libjxl effort ladder changes the entropy coding: the fast lossless mode at 1, ANS from 2,
+    /// run copies and the hybrid integer search from 5, greedy copies and the best clustering at 8, and optimal copies from 9.
+    /// </param>
     [Theory]
-    [WithFile(TestImages.Jxl.LossyRgb3x3, PixelTypes.Rgba32 | PixelTypes.L8, 8, false)]
-    [WithFile(TestImages.Jxl.LosslessFloat, PixelTypes.Rgba64 | PixelTypes.L16, 16, false)]
-    [WithFile(TestImages.Jxl.LosslessFloat, PixelTypes.RgbaVector, 32, false)]
-    [WithFile(TestImages.Jxl.LossyRgb3x3, PixelTypes.Rgba32, 12, false)]
-    [WithFile(TestImages.Jxl.LossyRgb3x3, PixelTypes.Rgba32, 24, false)]
-    [WithFile(TestImages.Jxl.LosslessFloat, PixelTypes.Rgba32, 24, false)]
-    [WithFile(TestImages.Jxl.LosslessFloat, PixelTypes.Rgba32, 31, false)]
-    [WithFile(TestImages.Jxl.Dice, PixelTypes.Rgba32, 8, false)]
-    [WithFile(TestImages.Jxl.PermutedSections, PixelTypes.Rgb24, 8, false)]
-    [WithFile(TestImages.Jxl.OddSizeUpsampling, PixelTypes.Rgba32 | PixelTypes.L8, 8, true)]
-    [WithFile(TestImages.Jxl.PermutedSections, PixelTypes.Rgb24, 8, true)]
-    [WithFile(TestImages.Jxl.PermutedSections, PixelTypes.Rgba64, 16, true)]
-    [WithFile(TestImages.Jxl.LosslessFloat, PixelTypes.RgbaVector, 32, true)]
-    [WithFile(TestImages.Jxl.LosslessFloat, PixelTypes.Rgba32, 31, true)]
-    public void EncodeLosslessMatchesNativePixels<TPixel>(TestImageProvider<TPixel> provider, int bits, bool progressive)
+    [WithFile(TestImages.Jxl.LossyRgb3x3, PixelTypes.Rgba32 | PixelTypes.L8, 8, false, 7)]
+    [WithFile(TestImages.Jxl.LosslessFloat, PixelTypes.Rgba64 | PixelTypes.L16, 16, false, 7)]
+    [WithFile(TestImages.Jxl.LosslessFloat, PixelTypes.RgbaVector, 32, false, 7)]
+    [WithFile(TestImages.Jxl.LossyRgb3x3, PixelTypes.Rgba32, 12, false, 7)]
+    [WithFile(TestImages.Jxl.LossyRgb3x3, PixelTypes.Rgba32, 24, false, 7)]
+    [WithFile(TestImages.Jxl.LosslessFloat, PixelTypes.Rgba32, 24, false, 7)]
+    [WithFile(TestImages.Jxl.LosslessFloat, PixelTypes.Rgba32, 31, false, 7)]
+    [WithFile(TestImages.Jxl.Dice, PixelTypes.Rgba32, 8, false, 7)]
+    [WithFile(TestImages.Jxl.PermutedSections, PixelTypes.Rgb24, 8, false, 7)]
+    [WithFile(TestImages.Jxl.OddSizeUpsampling, PixelTypes.Rgba32 | PixelTypes.L8, 8, true, 7)]
+    [WithFile(TestImages.Jxl.PermutedSections, PixelTypes.Rgb24, 8, true, 7)]
+    [WithFile(TestImages.Jxl.PermutedSections, PixelTypes.Rgba64, 16, true, 7)]
+    [WithFile(TestImages.Jxl.LosslessFloat, PixelTypes.RgbaVector, 32, true, 7)]
+    [WithFile(TestImages.Jxl.LosslessFloat, PixelTypes.Rgba32, 31, true, 7)]
+    [WithFile(TestImages.Jxl.Dice, PixelTypes.Rgba32, 8, false, 1)]
+    [WithFile(TestImages.Jxl.Dice, PixelTypes.Rgba32, 8, false, 2)]
+    [WithFile(TestImages.Jxl.Dice, PixelTypes.Rgba32, 8, false, 5)]
+    [WithFile(TestImages.Jxl.Dice, PixelTypes.Rgba32, 8, false, 8)]
+    [WithFile(TestImages.Jxl.Dice, PixelTypes.Rgba32, 8, false, 9)]
+    [WithFile(TestImages.Jxl.PermutedSections, PixelTypes.Rgb24, 8, true, 2)]
+    [WithFile(TestImages.Jxl.PermutedSections, PixelTypes.Rgb24, 8, true, 10)]
+    [WithFile(TestImages.Jxl.LosslessFloat, PixelTypes.RgbaVector, 32, false, 9)]
+    public void EncodeLosslessMatchesNativePixels<TPixel>(TestImageProvider<TPixel> provider, int bits, bool progressive, int effort)
         where TPixel : unmanaged, IPixel<TPixel>
-        => PixelTests<TPixel>.ValidateEncodedPixels(provider, bits, progressive);
+        => PixelTests<TPixel>.ValidateEncodedPixels(provider, bits, progressive, effort);
 
     /// <summary>
     /// Checks native reconstruction of lossy XYB output and partial coding groups.
@@ -131,19 +143,28 @@ public class JxlEncoderTests
     /// <param name="distance">The requested reconstruction distance.</param>
     /// <param name="progressive">Whether to split the AC frequencies across three progressive passes.</param>
     /// <param name="bufferCapacity">The allocator segment capacity used only during encoding.</param>
+    /// <param name="effort">
+    /// The encoding effort. The AC tokens use prefix codes with at most 4 clusters at efforts 1 and 2, ANS from 3, and run copies with the
+    /// best clustering and the hybrid integer search from 9.
+    /// </param>
     [Theory]
-    [WithFile(TestImages.Jxl.LossyRgb3x3, PixelTypes.RgbaVector, 1F, false, int.MaxValue)]
-    [WithFile(TestImages.Jxl.LossyRgb3x3, PixelTypes.RgbaVector, .01F, false, int.MaxValue)]
-    [WithFile(TestImages.Jxl.LossyRgb3x3, PixelTypes.RgbaVector, 3F, false, int.MaxValue)]
-    [WithFile(TestImages.Jxl.LosslessFloat, PixelTypes.RgbaVector, 1F, false, int.MaxValue)]
-    [WithFile(TestImages.Jxl.LosslessFloat, PixelTypes.RgbaVector, 3F, false, int.MaxValue)]
-    [WithFile(TestImages.Jxl.LossyRgb3x3, PixelTypes.RgbaVector, 1F, true, int.MaxValue)]
-    [WithFile(TestImages.Jxl.LosslessFloat, PixelTypes.RgbaVector, 1F, true, int.MaxValue)]
-    [WithFile(TestImages.Jxl.Dice, PixelTypes.RgbaVector, 1F, false, 1024)]
-    [WithFile(TestImages.Jxl.Dice, PixelTypes.RgbaVector, 1F, true, 1024)]
-    [WithFile(TestImages.Jxl.PermutedSections, PixelTypes.RgbaVector, 1F, false, 1024)]
-    public void EncodeLossyMatchesNativePixels(TestImageProvider<RgbaVector> provider, float distance, bool progressive, int bufferCapacity)
-        => ValidateLossyPixels(provider, distance, progressive, bufferCapacity);
+    [WithFile(TestImages.Jxl.LossyRgb3x3, PixelTypes.RgbaVector, 1F, false, int.MaxValue, 7)]
+    [WithFile(TestImages.Jxl.LossyRgb3x3, PixelTypes.RgbaVector, .01F, false, int.MaxValue, 7)]
+    [WithFile(TestImages.Jxl.LossyRgb3x3, PixelTypes.RgbaVector, 3F, false, int.MaxValue, 7)]
+    [WithFile(TestImages.Jxl.LosslessFloat, PixelTypes.RgbaVector, 1F, false, int.MaxValue, 7)]
+    [WithFile(TestImages.Jxl.LosslessFloat, PixelTypes.RgbaVector, 3F, false, int.MaxValue, 7)]
+    [WithFile(TestImages.Jxl.LossyRgb3x3, PixelTypes.RgbaVector, 1F, true, int.MaxValue, 7)]
+    [WithFile(TestImages.Jxl.LosslessFloat, PixelTypes.RgbaVector, 1F, true, int.MaxValue, 7)]
+    [WithFile(TestImages.Jxl.Dice, PixelTypes.RgbaVector, 1F, false, 1024, 7)]
+    [WithFile(TestImages.Jxl.Dice, PixelTypes.RgbaVector, 1F, true, 1024, 7)]
+    [WithFile(TestImages.Jxl.PermutedSections, PixelTypes.RgbaVector, 1F, false, 1024, 7)]
+    [WithFile(TestImages.Jxl.Dice, PixelTypes.RgbaVector, 1F, false, int.MaxValue, 1)]
+    [WithFile(TestImages.Jxl.Dice, PixelTypes.RgbaVector, 1F, false, int.MaxValue, 3)]
+    [WithFile(TestImages.Jxl.Dice, PixelTypes.RgbaVector, 1F, true, int.MaxValue, 3)]
+    [WithFile(TestImages.Jxl.Dice, PixelTypes.RgbaVector, 1F, false, int.MaxValue, 9)]
+    [WithFile(TestImages.Jxl.Dice, PixelTypes.RgbaVector, 1F, true, 1024, 10)]
+    public void EncodeLossyMatchesNativePixels(TestImageProvider<RgbaVector> provider, float distance, bool progressive, int bufferCapacity, int effort)
+        => ValidateLossyPixels(provider, distance, progressive, bufferCapacity, effort);
 
     /// <summary>
     /// Checks binary16 rounding against native output and checks other float layouts with both decoders through the public encoder.
@@ -847,7 +868,8 @@ public class JxlEncoderTests
     /// <param name="distance">The reconstruction distance.</param>
     /// <param name="progressive">Whether progressive encoding is enabled.</param>
     /// <param name="bufferCapacity">The encoder allocator buffer capacity in bytes.</param>
-    private static void ValidateLossyPixels(TestImageProvider<RgbaVector> provider, float distance, bool progressive, int bufferCapacity)
+    /// <param name="effort">The encoding effort.</param>
+    private static void ValidateLossyPixels(TestImageProvider<RgbaVector> provider, float distance, bool progressive, int bufferCapacity, int effort)
     {
         provider.Configuration = new(new JxlConfigurationModule());
         DecoderOptions options = new(provider.Configuration) { MaxFrames = 1, ColorProfileHandling = ColorProfileHandling.Convert, SkipMetadata = true };
@@ -864,7 +886,7 @@ public class JxlEncoderTests
         JxlMetadata metadata = source.Metadata.GetFormatMetadata(JxlFormat.Instance);
         JxlColorType sourceColorType = metadata.ColorType;
         JxlBitDepth sourceBitDepth = metadata.BitDepth;
-        JxlEncoder encoder = new() { Distance = distance, Progressive = progressive, BitDepth = new JxlBitDepth(32, 8), SkipMetadata = true };
+        JxlEncoder encoder = new() { Distance = distance, Effort = effort, Progressive = progressive, BitDepth = new JxlBitDepth(32, 8), SkipMetadata = true };
         MemoryAllocator allocator = source.Configuration.MemoryAllocator;
         string path;
 
@@ -1337,7 +1359,8 @@ public class JxlEncoderTests
         /// <param name="provider">The original file provider.</param>
         /// <param name="bits">The requested sample precision.</param>
         /// <param name="progressive">Whether progressive encoding is enabled.</param>
-        public static void ValidateEncodedPixels(TestImageProvider<TPixel> provider, int bits, bool progressive)
+        /// <param name="effort">The encoding effort.</param>
+        public static void ValidateEncodedPixels(TestImageProvider<TPixel> provider, int bits, bool progressive, int effort)
         {
             provider.Configuration = new(new JxlConfigurationModule());
             DecoderOptions options = new(provider.Configuration) { MaxFrames = 1, ColorProfileHandling = ColorProfileHandling.Convert, SkipMetadata = true };
@@ -1351,7 +1374,7 @@ public class JxlEncoderTests
             JxlMetadata metadata = source.Metadata.GetFormatMetadata(JxlFormat.Instance);
             metadata.ColorType = colorType;
             metadata.BitDepth = depth;
-            JxlEncoder encoder = new() { Progressive = progressive, SkipMetadata = true };
+            JxlEncoder encoder = new() { Effort = effort, Progressive = progressive, SkipMetadata = true };
 
             // Keep the emitted file in the normal test output location for independent jxl-rs verification.
             string path = provider.Utility.SaveTestOutputFile(source, "jxl", encoder, FormattableString.Invariant($"{bits}_{progressive}"));

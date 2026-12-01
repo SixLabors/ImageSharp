@@ -1217,7 +1217,7 @@ internal sealed partial class JxlEncoderCore
             lengths[FastRawSymbolCount + i] = copyLengths[i] == 0 ? (byte)0 : (byte)(levelLengths[rawCount] + copyLengths[i]);
         }
 
-        BuildCodes(lengths, codeBits);
+        this.BuildCodes(lengths, codeBits);
         for (int i = 0; i < FastRawSymbolCount; i++)
         {
             code.Raw[i] = (int)(codeBits[i] | ((uint)lengths[i] << 16));
@@ -1560,7 +1560,7 @@ internal sealed partial class JxlEncoderCore
         Span<uint> codes = codeStorage;
         maximum.Fill(5);
         this.BuildBoundedCodeLengths(counts, minimumStorage, maximum, lengths);
-        BuildCodes(lengths, codes);
+        this.BuildCodes(lengths, codes);
 
         // No skipped lengths. The trailing unused lengths in the storage order are not stored.
         ReadOnlySpan<byte> order = CodeLengthCodeOrder;

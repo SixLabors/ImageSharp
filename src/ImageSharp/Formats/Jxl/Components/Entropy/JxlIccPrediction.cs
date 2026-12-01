@@ -48,4 +48,45 @@ internal static class JxlIccPrediction
             _ => 0
         };
     }
+
+    /// <summary>
+    /// Gets the entropy context of a byte of the ICC stream. The bytes of the header and the first byte after it use context 0. Each
+    /// later byte uses one of 40 contexts from the kinds of the two bytes before it (ISO/IEC 18181-1).
+    /// </summary>
+    /// <param name="index">The position of the byte in the stream.</param>
+    /// <param name="bytes">The stream bytes before the byte, or more. The method reads the two bytes before <paramref name="index"/>.</param>
+    /// <returns>The context, from 0 to 40.</returns>
+    public static int GetContext(int index, ReadOnlySpan<byte> bytes)
+        => index <= HeaderSize ? 0 : 1 + ByteKind1(bytes[index - 1]) + (8 * ByteKind2(bytes[index - 2]));
+
+    /// <summary>
+    /// Classifies the immediately preceding prediction byte into one of eight entropy contexts.
+    /// </summary>
+    /// <param name="value">The preceding byte.</param>
+    /// <returns>The first context contribution.</returns>
+    private static int ByteKind1(byte value) => value switch
+    {
+        >= (byte)'a' and <= (byte)'z' or >= (byte)'A' and <= (byte)'Z' => 0,
+        >= (byte)'0' and <= (byte)'9' or (byte)'.' or (byte)',' => 1,
+        0 => 2,
+        1 => 3,
+        < 16 => 4,
+        255 => 6,
+        > 240 => 5,
+        _ => 7
+    };
+
+    /// <summary>
+    /// Classifies the second preceding prediction byte into one of five entropy contexts.
+    /// </summary>
+    /// <param name="value">The second preceding byte.</param>
+    /// <returns>The second context contribution.</returns>
+    private static int ByteKind2(byte value) => value switch
+    {
+        >= (byte)'a' and <= (byte)'z' or >= (byte)'A' and <= (byte)'Z' => 0,
+        >= (byte)'0' and <= (byte)'9' or (byte)'.' or (byte)',' => 1,
+        < 16 => 2,
+        > 240 => 3,
+        _ => 4
+    };
 }

@@ -24,6 +24,11 @@ public sealed class JxlEncoder : AlphaAwareImageEncoder
     private float distance;
 
     /// <summary>
+    /// The selected encoding effort, as the effort scale of libjxl.
+    /// </summary>
+    private int effort = 7;
+
+    /// <summary>
     /// The supplied extra channels in encoded order.
     /// </summary>
     private IReadOnlyList<JxlExtraChannel> extraChannels = [];
@@ -61,6 +66,22 @@ public sealed class JxlEncoder : AlphaAwareImageEncoder
             Guard.MustBeBetweenOrEqualTo(value, 0F, 25F, nameof(value));
 
             this.distance = value;
+        }
+    }
+
+    /// <summary>
+    /// Gets the encoding effort from 1 through 10, on the effort scale of libjxl. A higher effort writes smaller files and takes more time.
+    /// The default is 7.
+    /// </summary>
+    /// <exception cref="ArgumentOutOfRangeException">The effort is outside the supported interval.</exception>
+    public int Effort
+    {
+        get => this.effort;
+        init
+        {
+            Guard.MustBeBetweenOrEqualTo(value, 1, 10, nameof(value));
+
+            this.effort = value;
         }
     }
 

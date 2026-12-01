@@ -261,9 +261,9 @@ internal sealed partial class JxlEncoderCore : IDisposable
     private readonly bool narrowSamples;
 
     /// <summary>
-    /// Whether the frames use the fast lossless mode: lossless, not progressive, and only color and alpha channels of the same depth:
-    /// integers of at most 16 bits, or binary16 floats as their 16-bit patterns. libjxl uses its fast lossless mode at effort 1 for these
-    /// frames, except for animation frames. An animation frame replaces the full canvas, so the mode is valid for it too.
+    /// Whether the frames use the fast lossless mode: effort 1, lossless, not progressive, and only color and alpha channels of the same
+    /// depth: integers of at most 16 bits, or binary16 floats as their 16-bit patterns. libjxl uses its fast lossless mode only at effort 1
+    /// for these frames, except for animation frames. An animation frame replaces the full canvas, so the mode is valid for it too.
     /// </summary>
     private readonly bool fastLossless;
 
@@ -539,7 +539,7 @@ internal sealed partial class JxlEncoderCore : IDisposable
         // Unsqueezed integers need one sign bit. Squeeze reserves two further arithmetic bits.
         // The libjxl limit of bit depth + 2 < 16 includes that original sign bit.
         this.narrowSamples = !this.usesXyb && bitDepth.ExponentBits == 0 && bitDepth.BitsPerSample <= (encoder.Progressive ? 12 : 14);
-        this.fastLossless = !this.usesXyb && !encoder.Progressive && !this.hasBlack && encoder.ExtraChannels.Count == 0
+        this.fastLossless = encoder.Effort == 1 && !this.usesXyb && !encoder.Progressive && !this.hasBlack && encoder.ExtraChannels.Count == 0
             && ((bitDepth.ExponentBits == 0 && bitDepth.BitsPerSample <= 16) || (bitDepth.ExponentBits == 5 && bitDepth.BitsPerSample == 16))
             && this.alphaBitDepth == bitDepth;
         bool hasBlackChannel = false;
@@ -1530,6 +1530,12 @@ internal sealed partial class JxlEncoderCore : IDisposable
         Span<byte> acClusters = acByteOwner.GetSpan().Slice(codeCount, passes * AcHistogramCount);
         Span<byte> acBytes = acByteOwner.GetSpan()[(codeCount + acClusters.Length)..];
 
+        // Efforts 3 to 10 store the AC tokens of each pass and code them with the shared entropy code, as libjxl does. The AC global
+        // section writes the codes of all passes before the first AC group, so each pass keeps its code, its tokens and the first token
+        // of each group until the groups are written.
+        bool storesAcTokens = this.encoder.Effort > 2;
+        using IMemoryOwner<int> acGroupTokenOwner = this.memoryAllocator.Allocate<int>(passes * (this.groupCount + 1));
+
         foreach (ImageFrame<TPixel> image in source.Frames)
         {
             this.sourceFrameIndex = frameIndex;
@@ -1581,15 +1587,18 @@ internal sealed partial class JxlEncoderCore : IDisposable
                 this.WriteBits(1, 1, output); // Default weighted-predictor parameters.
                 this.WriteBits(2, 0, output); // No channel transforms.
                 int count = 0;
+                int rowWidth = 0;
 
                 for (int c = 0; c < this.globalPrefixCount; c++)
                 {
                     JxlModularChannelLayout layout = this.GetExtraChannelLayout(c);
                     count += this.PackVarDctExtraChannel(
                         varDct, c, new Rectangle(0, 0, layout.Width, layout.Height), gradient, values[count..], cancellationToken);
+
+                    rowWidth = layout.Width == 0 || layout.Height == 0 ? rowWidth : Math.Max(rowWidth, layout.Width);
                 }
 
-                this.WriteLocalStream(values[..count], gradient, false, output);
+                this.WriteLocalStream(values[..count], rowWidth, gradient, false, output);
             }
 
             if (!combined)
@@ -1641,7 +1650,7 @@ internal sealed partial class JxlEncoderCore : IDisposable
                     }
                 }
 
-                this.WriteLocalStream(values[..count], gradient, true, output);
+                this.WriteLocalStream(values[..count], rectangle.Width, gradient, true, output);
                 Rectangle pixels = new(rectangle.X * 8, rectangle.Y * 8, 8 * GroupDimension, 8 * GroupDimension);
                 this.WriteVarDctExtras(varDct, pixels, 3, 1000, gradient, values, output, cancellationToken);
 
@@ -1655,7 +1664,7 @@ internal sealed partial class JxlEncoderCore : IDisposable
                 count += PackConstantChannel(new Size(area, 1), 0, gradient, values[count..]);
                 count += PackConstantChannel(new Size(area, 1), varDct.AcQuantizer - 1, gradient, values[count..]);
                 count += PackConstantChannel(rectangle.Size, 4, gradient, values[count..]);
-                this.WriteLocalStream(values[..count], gradient, true, output);
+                this.WriteLocalStream(values[..count], area, gradient, true, output);
 
                 if (!combined)
                 {
@@ -1668,10 +1677,31 @@ internal sealed partial class JxlEncoderCore : IDisposable
             this.WriteBits(1, 1, output); // Default AC quantization matrices.
             this.WriteBits(32 - BitOperations.LeadingZeroCount((uint)this.groupCount - 1), 0, output); // One AC histogram set.
 
+            InlineArray4<EntropyCode> acEntropyStorage = default;
+            InlineArray4<IMemoryOwner<uint>> acTokenStorage = default;
+            Span<EntropyCode> acEntropy = acEntropyStorage;
+            Span<IMemoryOwner<uint>> acTokens = acTokenStorage;
             for (int pass = 0; pass < passes; pass++)
             {
                 this.WriteU32(0, (0, 0x5F), (0, 0x13), (0, 0), (13, 0), output); // Natural coefficient orders.
                 int codeOffset = pass * MaximumClusterCount * TokenAlphabetSize;
+                if (storesAcTokens)
+                {
+                    acEntropy[pass] = this.WriteAcCode(
+                        varDct,
+                        blocks,
+                        pass,
+                        passes,
+                        order,
+                        acCountOwner.GetSpan()[..(AcHistogramCount * TokenAlphabetSize)],
+                        acBytes.Slice(AcContextCount + (2 * MaximumClusterCount), 3 * AcGroupBlocks),
+                        acGroupTokenOwner.GetSpan().Slice(pass * (this.groupCount + 1), this.groupCount + 1),
+                        out acTokens[pass],
+                        output,
+                        cancellationToken);
+
+                    continue;
+                }
 
                 this.WriteAcHistograms(
                     varDct,
@@ -1713,8 +1743,38 @@ internal sealed partial class JxlEncoderCore : IDisposable
                     cancellationToken.ThrowIfCancellationRequested();
                     long start = combined ? 0 : this.payload.Position;
                     Rectangle rectangle = this.GetAcGroupBlocks(group, blocks);
-                    this.TokenizeAcGroup<AcTokenWrite>(
-                        varDct, rectangle, pass, passes, order, nonzeros, [], passClusters, passLengths, passCodes, output, cancellationToken);
+                    if (storesAcTokens)
+                    {
+                        // The group writes its stored tokens as one stream with the code of the pass. The values come first in the
+                        // token buffer, then the contexts.
+                        ReadOnlySpan<int> groupTokens = acGroupTokenOwner.GetSpan().Slice(pass * (this.groupCount + 1), this.groupCount + 1);
+                        int first = groupTokens[group];
+                        int tokenCount = groupTokens[group + 1] - first;
+                        Span<uint> tokens = acTokens[pass].GetSpan();
+                        ReadOnlySpan<uint> groupValues = tokens.Slice(first, tokenCount);
+                        ReadOnlySpan<uint> groupContexts = tokens.Slice(groupTokens[this.groupCount] + first, tokenCount);
+                        this.WriteEntropyTokens(acEntropy[pass], groupValues, groupContexts, output);
+                    }
+                    else
+                    {
+                        int unused = 0;
+                        this.TokenizeAcGroup<AcTokenWrite>(
+                            varDct,
+                            rectangle,
+                            pass,
+                            passes,
+                            order,
+                            nonzeros,
+                            [],
+                            passClusters,
+                            passLengths,
+                            passCodes,
+                            [],
+                            [],
+                            ref unused,
+                            output,
+                            cancellationToken);
+                    }
 
                     Rectangle pixels = new(rectangle.X * 8, rectangle.Y * 8, GroupDimension, GroupDimension);
                     this.WriteVarDctExtras(
@@ -1722,6 +1782,16 @@ internal sealed partial class JxlEncoderCore : IDisposable
 
                     this.FlushBits(output);
                     sectionSizes[combined ? 0 : 2 + this.dcGroupCount + (pass * this.groupCount) + group] = GetSectionSize(this.payload.Position - start);
+                }
+            }
+
+            // The codes and the tokens of the passes return to the pool.
+            if (storesAcTokens)
+            {
+                for (int pass = 0; pass < passes; pass++)
+                {
+                    acEntropy[pass].Dispose();
+                    acTokens[pass].Dispose();
                 }
             }
 
@@ -1756,6 +1826,7 @@ internal sealed partial class JxlEncoderCore : IDisposable
         CancellationToken cancellationToken)
     {
         int count = 0;
+        int rowWidth = 0;
 
         for (int c = this.globalPrefixCount; c < this.extraChannels.Length; c++)
         {
@@ -1774,10 +1845,11 @@ internal sealed partial class JxlEncoderCore : IDisposable
             }
 
             count += this.PackVarDctExtraChannel(varDct, c, region, gradient, values[count..], cancellationToken);
+            rowWidth = Math.Max(rowWidth, region.Width);
         }
 
         // A stream without selected channel samples has no header and occupies zero bytes.
-        this.WriteLocalStream(values[..count], gradient, true, output);
+        this.WriteLocalStream(values[..count], rowWidth, gradient, true, output);
     }
 
     /// <summary>
@@ -1894,11 +1966,16 @@ internal sealed partial class JxlEncoderCore : IDisposable
     private void WriteSingleLeafTree(bool gradient, Span<byte> output)
     {
         // The tree tokens of one leaf: property zero marks a leaf, then the predictor, no signed prediction offset, multiplier exponent
-        // zero, and the unit residual multiplier, stored minus one. The tree stream has 6 contexts and no row width.
+        // zero, and the unit residual multiplier, stored minus one. The tree stream has 6 contexts and no row width. Each field has its
+        // own context: 1 for the property, 2 for the predictor, 3 for the offset, 4 for the multiplier exponent and 5 for the multiplier.
         InlineArray5<uint> treeStorage = default;
         Span<uint> tree = treeStorage;
         tree[1] = gradient ? 5U : 0U;
-        this.WriteSampleStream(tree, JxlConstants.TreeContextCount, 0, output);
+        ReadOnlySpan<uint> contexts = [1, 2, 3, 4, 5];
+
+        // libjxl codes the tree with the options of the modular streams. The zero predictor makes the residuals the samples.
+        JxlEntropyOptions options = JxlEntropyOptions.ForModular(this.encoder.Effort, !gradient);
+        this.WriteSampleStream(options, tree, contexts, JxlConstants.TreeContextCount, 0, output);
     }
 
     /// <summary>
@@ -1955,6 +2032,7 @@ internal sealed partial class JxlEncoderCore : IDisposable
         // The residuals of all components go to the group buffer in stream order: each component, row by row.
         Span<uint> values = this.groupValues!.GetSpan();
         int count = 0;
+        int rowWidth = 0;
 
         // Select the predictor outside sample traversal. Both workers borrow the same completed component planes.
         for (int component = 0; component < this.componentCount; component++)
@@ -1988,9 +2066,10 @@ internal sealed partial class JxlEncoderCore : IDisposable
             }
 
             count += destination.Length;
+            rowWidth = destination.IsEmpty ? rowWidth : Math.Max(rowWidth, componentSize.Width);
         }
 
-        this.WriteLocalStream(values[..count], useGradient, true, output);
+        this.WriteLocalStream(values[..count], rowWidth, useGradient, true, output);
     }
 
     /// <summary>
@@ -2173,6 +2252,7 @@ internal sealed partial class JxlEncoderCore : IDisposable
             // The residuals of all reduced channels go to the group buffer in stream order. A reduced region fits the buffer of a group.
             Span<uint> values = this.groupValues!.GetSpan();
             int count = 0;
+            int rowWidth = 0;
 
             for (int c = 0; c < this.encoder.ExtraChannels.Count; c++)
             {
@@ -2205,9 +2285,10 @@ internal sealed partial class JxlEncoderCore : IDisposable
                 }
 
                 count += destination.Length;
+                rowWidth = Math.Max(rowWidth, region.Width);
             }
 
-            this.WriteLocalStream(values[..count], gradient, true, output);
+            this.WriteLocalStream(values[..count], rowWidth, gradient, true, output);
 
             this.FlushBits(output);
             sectionSizes[1 + group] = GetSectionSize(this.payload.Position - start);
@@ -2476,6 +2557,7 @@ internal sealed partial class JxlEncoderCore : IDisposable
         // histogram. LF-global wrote the header of the global stream, so its tree follows directly.
         Span<uint> values = this.groupValues!.GetSpan();
         int count = 0;
+        int rowWidth = 0;
         for (int c = 0; c < this.globalPrefixCount; c++)
         {
             JxlModularChannel channel = this.progressiveChannels[c];
@@ -2487,9 +2569,10 @@ internal sealed partial class JxlEncoderCore : IDisposable
             }
 
             count += PackProgressiveChannel(channel, new Rectangle(Point.Empty, channel.Size), gradient, values[count..], cancellationToken);
+            rowWidth = Math.Max(rowWidth, channel.Width);
         }
 
-        this.WriteLocalStream(values[..count], gradient, false, output);
+        this.WriteLocalStream(values[..count], rowWidth, gradient, false, output);
         this.FlushBits(output);
         sectionSizes[0] = GetSectionSize(this.payload.Position);
 
@@ -2499,6 +2582,7 @@ internal sealed partial class JxlEncoderCore : IDisposable
         {
             long start = this.payload.Position;
             count = 0;
+            rowWidth = 0;
             int groupX = (group % dcColumns) * (8 * GroupDimension);
             int groupY = (group / dcColumns) * (8 * GroupDimension);
 
@@ -2523,9 +2607,10 @@ internal sealed partial class JxlEncoderCore : IDisposable
                 }
 
                 count += PackProgressiveChannel(channel, new Rectangle(x, y, width, height), gradient, values[count..], cancellationToken);
+                rowWidth = Math.Max(rowWidth, width);
             }
 
-            this.WriteLocalStream(values[..count], gradient, true, output);
+            this.WriteLocalStream(values[..count], rowWidth, gradient, true, output);
             this.FlushBits(output);
             sectionSizes[1 + group] = GetSectionSize(this.payload.Position - start);
         }
@@ -2537,6 +2622,7 @@ internal sealed partial class JxlEncoderCore : IDisposable
                 cancellationToken.ThrowIfCancellationRequested();
                 long start = this.payload.Position;
                 count = 0;
+                rowWidth = 0;
                 int groupX = (group % this.groupColumns) * GroupDimension;
                 int groupY = (group / this.groupColumns) * GroupDimension;
 
@@ -2563,10 +2649,11 @@ internal sealed partial class JxlEncoderCore : IDisposable
                     }
 
                     count += PackProgressiveChannel(channel, new Rectangle(x, y, width, height), gradient, values[count..], cancellationToken);
+                    rowWidth = Math.Max(rowWidth, width);
                 }
 
                 // A stream without selected channel samples has no header and occupies zero bytes.
-                this.WriteLocalStream(values[..count], gradient, true, output);
+                this.WriteLocalStream(values[..count], rowWidth, gradient, true, output);
                 this.FlushBits(output);
                 sectionSizes[2 + this.dcGroupCount + (pass * this.groupCount) + group] = GetSectionSize(this.payload.Position - start);
             }
@@ -2578,6 +2665,10 @@ internal sealed partial class JxlEncoderCore : IDisposable
     /// samples writes nothing, because the decoder reads no tree and no samples for it.
     /// </summary>
     /// <param name="values">The packed residuals of the stream, in stream order.</param>
+    /// <param name="rowWidth">
+    /// The largest width of the nonempty channels of the stream. The decoder resolves the short copy distances with it, so the copy search
+    /// uses the same width.
+    /// </param>
     /// <param name="gradient">Whether the leaf uses the clamped gradient predictor instead of the zero predictor.</param>
     /// <param name="writeHeader">
     /// Whether to write the stream header first: a local tree, the default weighted predictor and no local transforms. The global stream
@@ -2586,6 +2677,7 @@ internal sealed partial class JxlEncoderCore : IDisposable
     /// <param name="output">The output byte workspace.</param>
     private void WriteLocalStream(
         ReadOnlySpan<uint> values,
+        int rowWidth,
         bool gradient,
         bool writeHeader,
         Span<byte> output)
@@ -2602,9 +2694,10 @@ internal sealed partial class JxlEncoderCore : IDisposable
             this.WriteBits(2, 0, output);
         }
 
-        // A modular stream has a row width, so a copy from the value before uses the short distance symbol 1.
+        // A one-leaf tree gives the residuals one context. libjxl codes them with the options of the modular streams.
         this.WriteSingleLeafTree(gradient, output);
-        this.WriteSampleStream(values, 1, 1, output);
+        JxlEntropyOptions options = JxlEntropyOptions.ForModular(this.encoder.Effort, !gradient);
+        this.WriteSampleStream(options, values, [], 1, rowWidth, output);
     }
 
     /// <summary>
@@ -2928,8 +3021,21 @@ internal sealed partial class JxlEncoderCore : IDisposable
             values[count++] = value;
         }
 
-        // The ICC stream has 41 contexts and no row width.
-        this.WriteSampleStream(values, JxlConstants.IccContextCount, 0, output);
+        // The ICC stream has 41 contexts and no row width. The context of each byte comes from the two stream bytes before it, as the
+        // decoder computes it. The values are the stream bytes, so a byte copy of them gives the context input.
+        using IMemoryOwner<byte> byteOwner = this.memoryAllocator.Allocate<byte>(values.Length);
+        using IMemoryOwner<uint> contextOwner = this.memoryAllocator.Allocate<uint>(values.Length);
+        Span<byte> bytes = byteOwner.GetSpan()[..values.Length];
+        Span<uint> contexts = contextOwner.GetSpan()[..values.Length];
+        for (int i = 0; i < values.Length; i++)
+        {
+            bytes[i] = (byte)values[i];
+            contexts[i] = (uint)JxlIccPrediction.GetContext(i, bytes);
+        }
+
+        // libjxl codes the ICC stream with forced prefix codes and the optimal copy search at every effort.
+        JxlEntropyOptions options = JxlEntropyOptions.ForIcc(values.Length);
+        this.WriteSampleStream(options, values, contexts, JxlConstants.IccContextCount, 0, output);
     }
 
     /// <summary>

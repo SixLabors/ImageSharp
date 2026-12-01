@@ -1,6 +1,8 @@
 // Copyright (c) Six Labors.
 // Licensed under the Six Labors Split License.
 
+using SixLabors.ImageSharp.Compression;
+
 namespace SixLabors.ImageSharp.Formats.Webp.Lossless;
 
 /// <summary>
@@ -116,7 +118,7 @@ internal struct Vp8LBitEntropy
                 this.Sum += array[i];
                 this.NoneZeroCode = (uint)i;
                 this.NoneZeros++;
-                this.Entropy -= LosslessUtils.FastSLog2(array[i]);
+                this.Entropy -= EntropyEstimates.FastSLog2(array[i]);
                 if (this.MaxVal < array[i])
                 {
                     this.MaxVal = array[i];
@@ -124,7 +126,7 @@ internal struct Vp8LBitEntropy
             }
         }
 
-        this.Entropy += LosslessUtils.FastSLog2(this.Sum);
+        this.Entropy += EntropyEstimates.FastSLog2(this.Sum);
     }
 
     /// <summary>
@@ -152,7 +154,7 @@ internal struct Vp8LBitEntropy
 
         this.GetEntropyUnrefined(0, i, ref xPrev, ref iPrev, ref stats);
 
-        this.Entropy += LosslessUtils.FastSLog2(this.Sum);
+        this.Entropy += EntropyEstimates.FastSLog2(this.Sum);
     }
 
     /// <summary>
@@ -181,7 +183,7 @@ internal struct Vp8LBitEntropy
 
         this.GetEntropyUnrefined(0, i, ref xyPrev, ref iPrev, ref stats);
 
-        this.Entropy += LosslessUtils.FastSLog2(this.Sum);
+        this.Entropy += EntropyEstimates.FastSLog2(this.Sum);
     }
 
     /// <summary>
@@ -202,7 +204,7 @@ internal struct Vp8LBitEntropy
             this.Sum += (uint)(valPrev * streak);
             this.NoneZeros += streak;
             this.NoneZeroCode = (uint)iPrev;
-            this.Entropy -= LosslessUtils.FastSLog2(valPrev) * streak;
+            this.Entropy -= EntropyEstimates.FastSLog2(valPrev) * streak;
             if (this.MaxVal < valPrev)
             {
                 this.MaxVal = valPrev;

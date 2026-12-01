@@ -1,18 +1,17 @@
 // Copyright (c) Six Labors.
 // Licensed under the Six Labors Split License.
 
-namespace SixLabors.ImageSharp.Formats.Webp.Lossless;
+namespace SixLabors.ImageSharp.Compression;
 
 /// <summary>
-/// The CostManager is in charge of managing intervals and costs.
-/// It caches the different CostCacheInterval, caches the different
-/// GetLengthCost(costModel, k) in costCache and the CostInterval's.
+/// The CostManager is in charge of managing intervals and costs for the optimal LZ77 parse of <see cref="Lz77Parser"/>.
+/// It caches the different CostCacheInterval, caches the cost of each copy length in costCache and the CostInterval's.
 /// The number of stored CostInterval's is limited by <see cref="CostCacheIntervalSizeMax"/>.
 /// </summary>
 /// <remarks>
 /// <para>
 /// The caller owns the pooled buffers for one cost search. It gets each span one time and passes the spans to these methods,
-/// so the calls for each pixel use the spans directly.
+/// so the calls for each position use the spans directly.
 /// </para>
 /// <para>
 /// The stored intervals live in the interval pool. Each link is the index of an interval in the pool, or <see cref="None"/>.
@@ -39,42 +38,47 @@ internal static class CostManager
     private const int SkipDistance = 10;
 
     /// <summary>
-    /// The number of entries of the cost ring and of the token length ring of the trace-backwards search. The entry of pixel p is at
+    /// The number of entries of the cost ring and of the token length ring of the trace-backwards search. The entry of position p is at
     /// p &amp; <see cref="RingMask"/>.
     /// </summary>
     /// <remarks>
-    /// The step of pixel i reads the cost of pixel i - 1 and of pixels after it. It writes pixels up to i + 2 * MaxLength - 2:
-    /// a copy that continues the previous copy starts at most at i + MaxLength - 1 and covers at most MaxLength pixels, and the stored
-    /// intervals and the costs that this class writes are inside such a copy. The search resets the entry of pixel i + <see cref="RingAhead"/>
-    /// at the start of step i. Thus each pixel gets the start cost before its first write, and the reset never reaches a pixel that a
+    /// The step of position i reads the cost of position i - 1 and of positions after it. It writes positions up to i + 2 * MaxLength - 2:
+    /// a copy that continues the previous copy starts at most at i + MaxLength - 1 and covers at most MaxLength positions, and the stored
+    /// intervals and the costs that this class writes are inside such a copy. The search resets the entry of position i + <see cref="RingAhead"/>
+    /// at the start of step i. Thus each position gets the start cost before its first write, and the reset never reaches a position that a
     /// later step reads, because <see cref="RingAhead"/> + 1 is less than the ring size.
     /// </remarks>
     public const int RingSize = 1 << 14;
 
     /// <summary>
-    /// The mask that gives the ring entry of a pixel. See <see cref="RingSize"/>.
+    /// The mask that gives the ring entry of a position. See <see cref="RingSize"/>.
     /// </summary>
     public const int RingMask = RingSize - 1;
 
     /// <summary>
-    /// The distance from the current pixel to the pixel whose ring entry gets the start cost. It is not less than the farthest pixel that
+    /// The distance from the current position to the position whose ring entry gets the start cost. It is not less than the farthest position that
     /// a step writes. See <see cref="RingSize"/>.
     /// </summary>
-    public const int RingAhead = 2 * BackwardReferenceEncoder.MaxLength;
+    public const int RingAhead = 2 * Lz77HashChain.MaxLength;
 
     /// <summary>
-    /// Fills the cost cache with GetLengthCost(costModel, k) for each length k.
+    /// Fills the cost cache. Entry k holds the cost of a copy of length k + 1. The entries for the lengths below the shortest copy length
+    /// are not written, because no copy has such a length.
     /// </summary>
-    /// <param name="literalCosts">The literal cost table of the cost model.</param>
-    /// <param name="costCache">Receives the cost of each length. The length is the smaller of the pixel count and the maximum copy length.</param>
+    /// <typeparam name="TCost">The type of the cost operator.</typeparam>
+    /// <param name="cost">The cost operator that gives the cost of each copy length.</param>
+    /// <param name="minCopyLength">The shortest copy length. It is one or more, and at most the cost cache length.</param>
+    /// <param name="costCache">Receives the cost of each length. The length is the smaller of the value count and the maximum copy length.</param>
     /// <returns>The number of runs of equal values in <paramref name="costCache"/>. This is the length of the cache intervals.</returns>
-    public static int BuildCostCache(ReadOnlySpan<double> literalCosts, Span<double> costCache)
+    public static int BuildCostCache<TCost>(ref TCost cost, int minCopyLength, Span<double> costCache)
+        where TCost : struct, ILz77CostOperator, allows ref struct
     {
-        costCache[0] = CostModel.GetLengthCost(literalCosts, 0);
+        int first = minCopyLength - 1;
+        costCache[first] = cost.GetLengthCost(minCopyLength);
         int intervalsSize = 1;
-        for (int i = 1; i < costCache.Length; i++)
+        for (int i = first + 1; i < costCache.Length; i++)
         {
-            costCache[i] = CostModel.GetLengthCost(literalCosts, i);
+            costCache[i] = cost.GetLengthCost(i + 1);
             if (costCache[i] != costCache[i - 1])
             {
                 intervalsSize++;
@@ -86,17 +90,20 @@ internal static class CostManager
 
 #pragma warning disable CA1517 // False positive: https://github.com/dotnet/sdk/issues/53388
     /// <summary>
-    /// Fills the cache intervals. Each interval holds one run of equal values in the cost cache.
+    /// Fills the cache intervals. Each interval holds one run of equal values in the cost cache. The first interval starts at the entry of the
+    /// shortest copy length, so <see cref="PushInterval"/> reads the shortest copy length from it.
     /// </summary>
     /// <param name="costCache">The cost cache that <see cref="BuildCostCache"/> filled.</param>
+    /// <param name="minCopyLength">The shortest copy length that <see cref="BuildCostCache"/> used.</param>
     /// <param name="cacheIntervals">Receives the runs. The length is the value that <see cref="BuildCostCache"/> returned.</param>
-    public static void BuildCacheIntervals(ReadOnlySpan<double> costCache, Span<CostCacheInterval> cacheIntervals)
+    public static void BuildCacheIntervals(ReadOnlySpan<double> costCache, int minCopyLength, Span<CostCacheInterval> cacheIntervals)
     {
+        int first = minCopyLength - 1;
         int current = 0;
-        cacheIntervals[0].Start = 0;
-        cacheIntervals[0].End = 1;
-        cacheIntervals[0].Cost = costCache[0];
-        for (int i = 1; i < costCache.Length; i++)
+        cacheIntervals[0].Start = first;
+        cacheIntervals[0].End = first + 1;
+        cacheIntervals[0].Cost = costCache[first];
+        for (int i = first + 1; i < costCache.Length; i++)
         {
             double costVal = costCache[i];
             if (costVal != cacheIntervals[current].Cost)
@@ -136,8 +143,8 @@ internal static class CostManager
     /// <param name="intervals">The interval pool.</param>
     /// <param name="head">The first stored interval, or <see cref="None"/>. A removed interval can change it.</param>
     /// <param name="freeIntervals">The head of the free list. A removed interval changes it.</param>
-    /// <param name="costs">The ring of the minimum cost found so far for each pixel. See <see cref="RingSize"/>.</param>
-    /// <param name="distArray">The ring of the length of the token that ends at each pixel with the minimum cost.</param>
+    /// <param name="costs">The ring of the minimum cost found so far for each position. See <see cref="RingSize"/>.</param>
+    /// <param name="distArray">The ring of the length of the token that ends at each position with the minimum cost.</param>
     /// <param name="i">The index to update.</param>
     /// <param name="doCleanIntervals">If 'doCleanIntervals' is true, intervals that end before 'i' will be popped.</param>
     public static void UpdateCostAtIndex(
@@ -158,7 +165,7 @@ internal static class CostManager
             {
                 if (doCleanIntervals)
                 {
-                    // We have an outdated interval, remove it.
+                    // The range ends before the position, so it is of no use. Remove it.
                     PopInterval(intervals, ref head, ref freeIntervals, current);
                 }
             }
@@ -182,11 +189,11 @@ internal static class CostManager
     /// <param name="freeIntervals">The head of the free list. The changes to the list can change it.</param>
     /// <param name="cacheIntervals">The cache intervals that <see cref="BuildCacheIntervals"/> filled.</param>
     /// <param name="costCache">The cost cache that <see cref="BuildCostCache"/> filled.</param>
-    /// <param name="costs">The ring of the minimum cost found so far for each pixel. See <see cref="RingSize"/>.</param>
-    /// <param name="distArray">The ring of the length of the token that ends at each pixel with the minimum cost.</param>
-    /// <param name="distanceCost">The cost of the distance plus the cost of the pixel before position.</param>
-    /// <param name="position">The first pixel that the copy covers.</param>
-    /// <param name="len">The length of the copy.</param>
+    /// <param name="costs">The ring of the minimum cost found so far for each position. See <see cref="RingSize"/>.</param>
+    /// <param name="distArray">The ring of the length of the token that ends at each position with the minimum cost.</param>
+    /// <param name="distanceCost">The cost of the distance plus the cost to reach the value before <paramref name="position"/>.</param>
+    /// <param name="position">The first position that the copy covers.</param>
+    /// <param name="len">The length of the match. The method tries each copy length from the shortest copy length to this length.</param>
     public static void PushInterval(
         Span<CostInterval> intervals,
         ref int head,
@@ -201,9 +208,10 @@ internal static class CostManager
     {
         // If the interval is small enough, no need to deal with the heavy
         // interval logic, just serialize it right away.
+        // The first cache interval starts at the entry of the shortest copy length, so a shorter copy is not written.
         if (len < SkipDistance)
         {
-            for (int j = position; j < position + len; j++)
+            for (int j = position + cacheIntervals[0].Start; j < position + len; j++)
             {
                 int k = j - position;
                 float costTmp = (float)(distanceCost + costCache[k]);
@@ -234,7 +242,7 @@ internal static class CostManager
                 ref CostInterval interval = ref intervals[current];
                 next = interval.Next;
 
-                // Make sure we have some overlap.
+                // Skip a range that ends before the new range starts.
                 if (start >= interval.End)
                 {
                     continue;
@@ -242,7 +250,7 @@ internal static class CostManager
 
                 if (cost >= interval.Cost)
                 {
-                    // If we are worse than what we already have, add whatever we have so far up to interval.
+                    // The old range has the smaller cost. Add the part of the new range before the old range.
                     int startNew = interval.End;
                     InsertInterval(intervals, ref head, ref freeIntervals, costs, distArray, current, cost, position, start, interval.Start);
                     start = startNew;
@@ -258,7 +266,7 @@ internal static class CostManager
                 {
                     if (interval.End <= end)
                     {
-                        // We can safely remove the old interval as it is fully included.
+                        // The new range covers the old range, so remove the old range.
                         PopInterval(intervals, ref head, ref freeIntervals, current);
                     }
                     else
@@ -271,7 +279,7 @@ internal static class CostManager
                 {
                     if (end < interval.End)
                     {
-                        // We have to split the old interval as it fully contains the new one.
+                        // The old range covers the new range, so split the old range.
                         int endOriginal = interval.End;
                         interval.End = start;
                         InsertInterval(intervals, ref head, ref freeIntervals, costs, distArray, current, interval.Cost, interval.Index, end, endOriginal);
@@ -310,13 +318,13 @@ internal static class CostManager
     /// <param name="intervals">The interval pool.</param>
     /// <param name="head">The first stored interval, or <see cref="None"/>. It changes when the new interval becomes the head.</param>
     /// <param name="freeIntervals">The head of the free list. It changes when the interval is stored.</param>
-    /// <param name="costs">The ring of the minimum cost found so far for each pixel. See <see cref="RingSize"/>.</param>
-    /// <param name="distArray">The ring of the length of the token that ends at each pixel with the minimum cost.</param>
+    /// <param name="costs">The ring of the minimum cost found so far for each position. See <see cref="RingSize"/>.</param>
+    /// <param name="distArray">The ring of the length of the token that ends at each position with the minimum cost.</param>
     /// <param name="intervalIn">The pool index of a stored interval near the insert position, or <see cref="None"/>.</param>
     /// <param name="cost">The cost of the interval.</param>
-    /// <param name="position">The pixel that generated the interval.</param>
-    /// <param name="start">The first pixel of the interval.</param>
-    /// <param name="end">The pixel after the last pixel of the interval.</param>
+    /// <param name="position">The position that generated the interval.</param>
+    /// <param name="start">The first position of the interval.</param>
+    /// <param name="end">The position after the last position of the interval.</param>
     private static void InsertInterval(
         Span<CostInterval> intervals,
         ref int head,
@@ -338,7 +346,7 @@ internal static class CostManager
         // So the free list is empty exactly when CostCacheIntervalSizeMax intervals are stored.
         if (freeIntervals == None)
         {
-            // Serialize the interval if we cannot store it.
+            // The pool is full, so apply the range cost to each position now.
             for (int i = start; i < end; i++)
             {
                 UpdateCost(costs, distArray, i, position, cost);
@@ -417,12 +425,12 @@ internal static class CostManager
 
     /// <summary>
     /// Given the cost and the position that define an interval, update the cost at
-    /// pixel 'i' if it is smaller than the previously computed value.
+    /// position 'i' if it is smaller than the previously computed value.
     /// </summary>
-    /// <param name="costs">The ring of the minimum cost found so far for each pixel. See <see cref="RingSize"/>.</param>
-    /// <param name="distArray">The ring of the length of the token that ends at each pixel with the minimum cost.</param>
-    /// <param name="i">The pixel to update.</param>
-    /// <param name="position">The pixel that generated the interval.</param>
+    /// <param name="costs">The ring of the minimum cost found so far for each position. See <see cref="RingSize"/>.</param>
+    /// <param name="distArray">The ring of the length of the token that ends at each position with the minimum cost.</param>
+    /// <param name="i">The position to update.</param>
+    /// <param name="position">The position that generated the interval.</param>
     /// <param name="cost">The cost of the interval.</param>
     private static void UpdateCost(Span<float> costs, Span<ushort> distArray, int i, int position, float cost)
     {

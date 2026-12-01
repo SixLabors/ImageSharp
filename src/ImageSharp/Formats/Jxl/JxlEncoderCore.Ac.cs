@@ -1,10 +1,12 @@
 // Copyright (c) Six Labors.
 // Licensed under the Six Labors Split License.
 
+using System.Buffers;
 using System.Runtime.CompilerServices;
 using SixLabors.ImageSharp.Formats.Jxl.Components.Entropy;
 using SixLabors.ImageSharp.Formats.Jxl.Components.Modular;
 using SixLabors.ImageSharp.Formats.Jxl.Components.VarDct;
+using SixLabors.ImageSharp.Memory;
 
 namespace SixLabors.ImageSharp.Formats.Jxl;
 
@@ -47,14 +49,20 @@ internal sealed partial class JxlEncoderCore
     private const int AcGroupBlocks = (GroupDimension / 8) * (GroupDimension / 8);
 
     /// <summary>
-    /// Selects whether the AC tokenizer counts the tokens or writes them.
+    /// Selects whether the AC tokenizer counts the tokens, writes them, or stores them.
     /// </summary>
     private interface IAcTokenOperation
     {
         /// <summary>
-        /// Gets a value indicating whether the operation writes the tokens. Otherwise it counts them in the histograms.
+        /// Gets a value indicating whether the operation writes the tokens with the prefix codes of efforts 1 and 2.
         /// </summary>
         public static abstract bool Writes { get; }
+
+        /// <summary>
+        /// Gets a value indicating whether the operation stores the tokens for the entropy code of efforts 3 to 10. An operation that
+        /// neither writes nor stores counts the tokens in the histograms.
+        /// </summary>
+        public static abstract bool Stores { get; }
     }
 
     /// <summary>
@@ -71,6 +79,9 @@ internal sealed partial class JxlEncoderCore
     /// <param name="clusterOf">The cluster of each counted histogram. It is empty to count.</param>
     /// <param name="lengths">The code lengths of the clusters, with <see cref="TokenAlphabetSize"/> entries each. It is empty to count.</param>
     /// <param name="codes">The codes of the clusters, with <see cref="TokenAlphabetSize"/> entries each. It is empty to count.</param>
+    /// <param name="storedValues">Receives the value of each token to store. It is empty to count or write.</param>
+    /// <param name="storedContexts">Receives the counted histogram of each token to store. It is empty to count or write.</param>
+    /// <param name="storedCount">The number of stored tokens. The method adds the tokens that it stores.</param>
     /// <param name="output">The retained byte buffer.</param>
     /// <param name="cancellationToken">The token checked between block rows.</param>
     private void TokenizeAcGroup<TOperation>(
@@ -84,6 +95,9 @@ internal sealed partial class JxlEncoderCore
         ReadOnlySpan<byte> clusterOf,
         ReadOnlySpan<byte> lengths,
         ReadOnlySpan<uint> codes,
+        Span<uint> storedValues,
+        Span<uint> storedContexts,
+        ref int storedCount,
         Span<byte> output,
         CancellationToken cancellationToken)
         where TOperation : struct, IAcTokenOperation
@@ -196,6 +210,9 @@ internal sealed partial class JxlEncoderCore
                         clusterOf,
                         lengths,
                         codes,
+                        storedValues,
+                        storedContexts,
+                        ref storedCount,
                         ref bits,
                         ref pendingBits,
                         ref bufferedBytes,
@@ -225,6 +242,9 @@ internal sealed partial class JxlEncoderCore
                             clusterOf,
                             lengths,
                             codes,
+                            storedValues,
+                            storedContexts,
+                            ref storedCount,
                             ref bits,
                             ref pendingBits,
                             ref bufferedBytes,
@@ -243,7 +263,7 @@ internal sealed partial class JxlEncoderCore
     }
 
     /// <summary>
-    /// Counts one AC token in its histogram, or writes it with the prefix code of its cluster.
+    /// Counts one AC token in its histogram, writes it with the prefix code of its cluster, or stores it with its counted histogram.
     /// </summary>
     /// <typeparam name="TOperation">Counts the token, or writes it.</typeparam>
     /// <param name="histogram">The counted histogram of the context.</param>
@@ -252,6 +272,9 @@ internal sealed partial class JxlEncoderCore
     /// <param name="clusterOf">The cluster of each counted histogram. It is empty to count.</param>
     /// <param name="lengths">The code lengths of the clusters. It is empty to count.</param>
     /// <param name="codes">The codes of the clusters. It is empty to count.</param>
+    /// <param name="storedValues">Receives the value of each token to store.</param>
+    /// <param name="storedContexts">Receives the counted histogram of each token to store.</param>
+    /// <param name="storedCount">The number of stored tokens.</param>
     /// <param name="bits">The bit reservoir of the writer.</param>
     /// <param name="pendingBits">The number of pending bits of the writer.</param>
     /// <param name="bufferedBytes">The number of bytes in the output buffer.</param>
@@ -264,12 +287,23 @@ internal sealed partial class JxlEncoderCore
         ReadOnlySpan<byte> clusterOf,
         ReadOnlySpan<byte> lengths,
         ReadOnlySpan<uint> codes,
+        Span<uint> storedValues,
+        Span<uint> storedContexts,
+        ref int storedCount,
         ref ulong bits,
         ref int pendingBits,
         ref int bufferedBytes,
         Span<byte> output)
         where TOperation : struct, IAcTokenOperation
     {
+        // The stored tokens keep their value. The entropy code chooses the configuration of each cluster later.
+        if (TOperation.Stores)
+        {
+            storedValues[storedCount] = value;
+            storedContexts[storedCount++] = (uint)histogram;
+            return;
+        }
+
         JxlHybridUint.Encode420(value, out uint token, out int bitCount, out uint extraBits);
         if (TOperation.Writes)
         {
@@ -328,29 +362,21 @@ internal sealed partial class JxlEncoderCore
         for (int group = 0; group < this.groupCount; group++)
         {
             Rectangle rectangle = this.GetAcGroupBlocks(group, blocks);
-            this.TokenizeAcGroup<AcTokenCount>(varDct, rectangle, pass, passes, order, nonzeros, histograms, [], [], [], output, cancellationToken);
+            int unused = 0;
+            this.TokenizeAcGroup<AcTokenCount>(
+                varDct, rectangle, pass, passes, order, nonzeros, histograms, [], [], [], [], [], ref unused, output, cancellationToken);
         }
 
-        int clusterCount = ClusterHistograms(histograms, clusterOf, clusters, totals, floats);
+        int clusterCount = ClusterHistograms(histograms, TokenAlphabetSize, MaximumClusterCount, false, clusterOf, clusters, totals, floats);
 
         // The full context map. The AC contexts of the block contexts that DCT8 blocks do not use have no tokens. They use cluster 0, like
         // the empty histograms.
-        ReadOnlySpan<byte> blockContextMap = JxlAcContexts.DefaultBlockContextMap;
-        int yBlockContext = blockContextMap[0];
-        int xbBlockContext = blockContextMap[JxlCoefficientOrder.OrderCount];
-        const int countContexts = JxlConstants.DefaultBlockContextCount * JxlConstants.NonzeroContextCount;
+        using IMemoryOwner<int> mappedOwner = this.memoryAllocator.Allocate<int>(AcContextCount);
+        Span<int> mappedContexts = mappedOwner.GetSpan()[..AcContextCount];
+        GetAcHistogramOfContexts(mappedContexts);
         for (int context = 0; context < AcContextCount; context++)
         {
-            int blockContext = context < countContexts
-                ? context % JxlConstants.DefaultBlockContextCount
-                : (context - countContexts) / JxlConstants.ZeroDensityContextCount;
-
-            int local = context < countContexts
-                ? context / JxlConstants.DefaultBlockContextCount
-                : JxlConstants.NonzeroContextCount + ((context - countContexts) % JxlConstants.ZeroDensityContextCount);
-
-            int histogram = blockContext == yBlockContext ? local : blockContext == xbBlockContext ? AcBlockContextSize + local : -1;
-            contextMap[context] = histogram < 0 ? (byte)0 : clusterOf[histogram];
+            contextMap[context] = mappedContexts[context] < 0 ? (byte)0 : clusterOf[mappedContexts[context]];
         }
 
         this.WriteHistogramCodes(contextMap, clusters, clusterCount, renumber, values, lengths, codes, output);
@@ -376,12 +402,217 @@ internal sealed partial class JxlEncoderCore
     }
 
     /// <summary>
+    /// Stores the AC tokens of one pass of all AC groups, and writes the entropy code of the pass with the options of the effort, as
+    /// libjxl codes the AC tokens at efforts 3 to 10. The AC groups write their stored tokens with the code later.
+    /// </summary>
+    /// <remarks>
+    /// The AC groups share the code of the pass, and each group writes its tokens as a separate stream. A count pass gives the exact token
+    /// count before the store pass. Efforts 9 and 10 copy runs of equal tokens in each group. libjxl keeps the copies of all groups only
+    /// when they save more than 0.2 bits for each token plus 16 bits.
+    /// </remarks>
+    /// <param name="varDct">The retained quantized coefficients.</param>
+    /// <param name="blocks">The block grid size of the frame.</param>
+    /// <param name="pass">The spectral pass index.</param>
+    /// <param name="passes">One full pass or three spectral passes.</param>
+    /// <param name="order">The natural DCT8 coefficient order.</param>
+    /// <param name="histograms">Scratch for the counted histograms, with <see cref="TokenAlphabetSize"/> counts each.</param>
+    /// <param name="nonzeros">Scratch for the nonzero counts of the blocks of one group.</param>
+    /// <param name="groupTokens">Receives the first token of each group, then the token count. The length is the group count plus one.</param>
+    /// <param name="tokenOwner">Receives the stored tokens: the values, then the contexts, each with the token count.</param>
+    /// <param name="output">The retained byte buffer.</param>
+    /// <param name="cancellationToken">The token checked between block rows.</param>
+    /// <returns>The entropy code of the pass. The caller disposes it.</returns>
+    private EntropyCode WriteAcCode(
+        JxlVarDctEncoder varDct,
+        Size blocks,
+        int pass,
+        int passes,
+        ReadOnlySpan<uint> order,
+        Span<uint> histograms,
+        Span<byte> nonzeros,
+        Span<int> groupTokens,
+        out IMemoryOwner<uint> tokenOwner,
+        Span<byte> output,
+        CancellationToken cancellationToken)
+    {
+        // The count pass gives the exact number of tokens, so the store pass needs no bound.
+        int unused = 0;
+        histograms.Clear();
+        for (int group = 0; group < this.groupCount; group++)
+        {
+            Rectangle rectangle = this.GetAcGroupBlocks(group, blocks);
+            this.TokenizeAcGroup<AcTokenCount>(
+                varDct, rectangle, pass, passes, order, nonzeros, histograms, [], [], [], [], [], ref unused, output, cancellationToken);
+        }
+
+        int tokenCount = 0;
+        foreach (uint count in histograms)
+        {
+            tokenCount += (int)count;
+        }
+
+        // The store pass keeps the value and the counted histogram of each token, in group order.
+        tokenOwner = this.memoryAllocator.Allocate<uint>(2 * tokenCount);
+        Span<uint> values = tokenOwner.GetSpan()[..tokenCount];
+        Span<uint> contexts = tokenOwner.GetSpan().Slice(tokenCount, tokenCount);
+        int stored = 0;
+        for (int group = 0; group < this.groupCount; group++)
+        {
+            groupTokens[group] = stored;
+            Rectangle rectangle = this.GetAcGroupBlocks(group, blocks);
+            this.TokenizeAcGroup<AcTokenStore>(
+                varDct, rectangle, pass, passes, order, nonzeros, [], [], [], [], values, contexts, ref stored, output, cancellationToken);
+        }
+
+        groupTokens[this.groupCount] = stored;
+
+        JxlEntropyOptions options = JxlEntropyOptions.ForAc(this.encoder.Effort);
+        bool useCopies = options.Lz77Method == JxlLz77Method.Rle && this.ApplyAcRunCopies(histograms, groupTokens, ref tokenOwner);
+        if (useCopies)
+        {
+            tokenCount = groupTokens[this.groupCount];
+            values = tokenOwner.GetSpan()[..tokenCount];
+            contexts = tokenOwner.GetSpan().Slice(tokenCount, tokenCount);
+        }
+
+        // The stored context map covers all AC contexts. A context of a block context that DCT8 blocks do not use has no tokens.
+        using IMemoryOwner<int> mappedOwner = this.memoryAllocator.Allocate<int>(AcContextCount);
+        Span<int> mappedContexts = mappedOwner.GetSpan()[..AcContextCount];
+        GetAcHistogramOfContexts(mappedContexts);
+        return this.WriteEntropyCode(options, values, contexts, AcHistogramCount, useCopies, mappedContexts, output);
+    }
+
+    /// <summary>
+    /// Copies the runs of equal tokens of each AC group, as the libjxl run-length search does for the AC tokens at efforts 9 and 10. The
+    /// AC tokens have no row width, so a copy from the token before has distance symbol 0.
+    /// </summary>
+    /// <param name="histograms">The counted histograms of the tokens. They give the token costs.</param>
+    /// <param name="groupTokens">The first token of each group, then the token count. It receives the new offsets when the copies stay.</param>
+    /// <param name="tokenOwner">The stored tokens. It receives the tokens with the copies when the copies stay.</param>
+    /// <returns><see langword="true"/> when the copies stay.</returns>
+    private bool ApplyAcRunCopies(ReadOnlySpan<uint> histograms, Span<int> groupTokens, ref IMemoryOwner<uint> tokenOwner)
+    {
+        int tokenCount = groupTokens[this.groupCount];
+        ReadOnlySpan<uint> values = tokenOwner.GetSpan()[..tokenCount];
+        ReadOnlySpan<uint> contexts = tokenOwner.GetSpan().Slice(tokenCount, tokenCount);
+
+        // The token costs come from the counts of all groups, as libjxl estimates them from all streams of the code.
+        using IMemoryOwner<float> bitOwner = this.memoryAllocator.Allocate<float>(histograms.Length);
+        Span<float> tokenBits = bitOwner.GetSpan()[..histograms.Length];
+        GetTokenBits(histograms, TokenAlphabetSize, false, tokenBits);
+
+        // A copy covers at least 3 tokens, so each group has at most n / 3 + 1 copies, and fewer than n / 4 + 1 runs.
+        int copyCapacity = 3 * ((tokenCount / CopyMinimumLength) + this.groupCount);
+        int runCapacity = 2 * ((tokenCount / (CopyMinimumLength + 1)) + this.groupCount);
+        using IMemoryOwner<int> copyOwner = this.memoryAllocator.Allocate<int>(copyCapacity + runCapacity + this.groupCount + 1);
+        using IMemoryOwner<uint> partialOwner = this.memoryAllocator.Allocate<uint>(4 * TokenAlphabetSize);
+        Span<int> copies = copyOwner.GetSpan()[..copyCapacity];
+        Span<int> runs = copyOwner.GetSpan().Slice(copyCapacity, runCapacity);
+        Span<int> groupCopies = copyOwner.GetSpan().Slice(copyCapacity + runCapacity, this.groupCount + 1);
+        float saving = 0;
+        int copyEntries = 0;
+        int copiedTokens = 0;
+        for (int group = 0; group < this.groupCount; group++)
+        {
+            groupCopies[group] = copyEntries;
+            int start = groupTokens[group];
+            int length = groupTokens[group + 1] - start;
+            if (length == 0)
+            {
+                continue;
+            }
+
+            // The run search of the stream writer finds the runs. Its partial histograms are not used here.
+            ReadOnlySpan<uint> groupValues = values.Slice(start, length);
+            partialOwner.GetSpan().Clear();
+            int runCount = CountTokens(groupValues, partialOwner.GetSpan(), runs);
+            ReadOnlySpan<uint> groupContexts = contexts.Slice(start, length);
+            int copyCount = SelectRunCopies(groupValues, groupContexts, tokenBits, runs[..(2 * runCount)], 0, copies[copyEntries..], out float groupSaving);
+            saving += groupSaving;
+            for (int c = 0; c < copyCount; c++)
+            {
+                copiedTokens += copies[copyEntries + (3 * c) + 1];
+            }
+
+            copyEntries += 3 * copyCount;
+        }
+
+        groupCopies[this.groupCount] = copyEntries;
+        if (saving <= (tokenCount * 0.2F) + 16)
+        {
+            return false;
+        }
+
+        // The tokens with the copies: each copy replaces its tokens with a length token and a distance token.
+        int newCount = tokenCount - copiedTokens + (2 * (copyEntries / 3));
+        IMemoryOwner<uint> newOwner = this.memoryAllocator.Allocate<uint>(2 * newCount);
+        Span<uint> newValues = newOwner.GetSpan()[..newCount];
+        Span<uint> newContexts = newOwner.GetSpan().Slice(newCount, newCount);
+        int written = 0;
+        for (int group = 0; group < this.groupCount; group++)
+        {
+            int start = groupTokens[group];
+            int length = groupTokens[group + 1] - start;
+            ReadOnlySpan<int> copyRange = copies[groupCopies[group]..groupCopies[group + 1]];
+            int groupNewCount = length;
+            for (int c = 0; c < copyRange.Length; c += 3)
+            {
+                groupNewCount += 2 - copyRange[c + 1];
+            }
+
+            groupTokens[group] = written;
+            GetTokens(
+                values.Slice(start, length),
+                contexts.Slice(start, length),
+                copyRange,
+                AcHistogramCount,
+                newValues.Slice(written, groupNewCount),
+                newContexts.Slice(written, groupNewCount));
+            written += groupNewCount;
+        }
+
+        groupTokens[this.groupCount] = written;
+        tokenOwner.Dispose();
+        tokenOwner = newOwner;
+        return true;
+    }
+
+    /// <summary>
+    /// Gets the counted histogram of each AC context with the default block context map, or -1 for a context that DCT8 blocks do not use.
+    /// </summary>
+    /// <param name="mappedContexts">Receives the counted histogram of each AC context.</param>
+    private static void GetAcHistogramOfContexts(Span<int> mappedContexts)
+    {
+        // The contexts are the nonzero-count contexts of each block context, then the coefficient contexts of each block context. The
+        // counted histograms of the Y block context come first, then those of the shared X and B block context.
+        ReadOnlySpan<byte> blockContextMap = JxlAcContexts.DefaultBlockContextMap;
+        int yBlockContext = blockContextMap[0];
+        int xbBlockContext = blockContextMap[JxlCoefficientOrder.OrderCount];
+        const int countContexts = JxlConstants.DefaultBlockContextCount * JxlConstants.NonzeroContextCount;
+        for (int context = 0; context < mappedContexts.Length; context++)
+        {
+            int blockContext = context < countContexts
+                ? context % JxlConstants.DefaultBlockContextCount
+                : (context - countContexts) / JxlConstants.ZeroDensityContextCount;
+
+            int local = context < countContexts
+                ? context / JxlConstants.DefaultBlockContextCount
+                : JxlConstants.NonzeroContextCount + ((context - countContexts) % JxlConstants.ZeroDensityContextCount);
+
+            mappedContexts[context] = blockContext == yBlockContext ? local : blockContext == xbBlockContext ? AcBlockContextSize + local : -1;
+        }
+    }
+
+    /// <summary>
     /// Counts the AC tokens in the histograms.
     /// </summary>
     private readonly struct AcTokenCount : IAcTokenOperation
     {
         /// <inheritdoc/>
         public static bool Writes => false;
+
+        /// <inheritdoc/>
+        public static bool Stores => false;
     }
 
     /// <summary>
@@ -391,5 +622,20 @@ internal sealed partial class JxlEncoderCore
     {
         /// <inheritdoc/>
         public static bool Writes => true;
+
+        /// <inheritdoc/>
+        public static bool Stores => false;
+    }
+
+    /// <summary>
+    /// Stores the AC tokens with their counted histograms for the entropy code of efforts 3 to 10.
+    /// </summary>
+    private readonly struct AcTokenStore : IAcTokenOperation
+    {
+        /// <inheritdoc/>
+        public static bool Writes => false;
+
+        /// <inheritdoc/>
+        public static bool Stores => true;
     }
 }

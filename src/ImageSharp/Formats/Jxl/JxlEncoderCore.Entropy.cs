@@ -88,241 +88,99 @@ internal sealed partial class JxlEncoderCore
     private static ReadOnlySpan<byte> CodeLengthLengthBits => [2, 4, 3, 2, 2, 4];
 
     /// <summary>
-    /// Writes one entropy-coded stream of values with one cluster for all its contexts: the stream header and the values.
+    /// Gets the estimated cost in bits of each token of each context, as the libjxl copy search estimates it before the codes exist.
     /// </summary>
     /// <remarks>
-    /// The method counts the 4/2/0 tokens of the values. A run of values equal to the value before it becomes a copy with distance 1
-    /// when the copy costs fewer bits than the literals, by the token costs of the count. The copies are used only when they save more
-    /// than 0.2 bits for each value plus 16 bits, as in libjxl. Then the method builds one length-limited prefix code for the literals and
-    /// the copy lengths, and one for the copy distances.
+    /// A used token costs -log2 of its share of the count of its context, rounded up to whole bits for forced prefix codes. The only token
+    /// of a context costs nothing. An unused token costs 12 bits, the largest cost of an ANS symbol.
     /// </remarks>
-    /// <param name="values">
-    /// The unsigned values, in stream order. The stream has at least one value: the callers write no stream for an empty modular channel,
-    /// and the other streams always have values.
-    /// </param>
-    /// <param name="contextCount">The number of contexts of the stream syntax. All contexts use the one cluster of the values.</param>
-    /// <param name="distanceSymbol">
-    /// The distance symbol of a copy from the value before: 1 for a stream with a row width, where symbol 1 is the short distance (1, 0);
-    /// 0 for a stream without one.
-    /// </param>
-    /// <param name="output">The retained output buffer.</param>
-    private void WriteSampleStream(ReadOnlySpan<uint> values, int contextCount, uint distanceSymbol, Span<byte> output)
+    /// <param name="counts">The token counts, with <paramref name="stride"/> counts for each context.</param>
+    /// <param name="stride">The number of counts of each context.</param>
+    /// <param name="forcePrefixCodes">Whether the stream always uses prefix codes.</param>
+    /// <param name="tokenBits">Receives the cost of each token of each context, in the layout of <paramref name="counts"/>.</param>
+    private static void GetTokenBits(ReadOnlySpan<uint> counts, int stride, bool forcePrefixCodes, Span<float> tokenBits)
     {
-        // One pass gives the token counts and the runs of values equal to the value before them. A run has at least 3 values, and a
-        // different value ends it, so the stream has fewer than n / 4 + 1 runs.
-        using IMemoryOwner<int> copyOwner = this.memoryAllocator.Allocate<int>(2 * ((values.Length / (CopyMinimumLength + 1)) + 1));
-        using IMemoryOwner<uint> histogramOwner = this.memoryAllocator.Allocate<uint>(4 * TokenAlphabetSize, AllocationOptions.Clean);
-        Span<int> copies = copyOwner.GetSpan();
-        Span<uint> histograms = histogramOwner.GetSpan();
-        int runCount = CountTokens(values, histograms, copies);
-
-        // The four partial histograms give the token counts.
-        InlineArray256<uint> literalCountStorage = default;
-        Span<uint> literalCounts = literalCountStorage;
-        for (int token = 0; token < TokenAlphabetSize; token++)
+        for (int offset = 0; offset < counts.Length; offset += stride)
         {
-            literalCounts[token] = histograms[token]
-                + histograms[TokenAlphabetSize + token]
-                + histograms[(2 * TokenAlphabetSize) + token]
-                + histograms[(3 * TokenAlphabetSize) + token];
-        }
+            ReadOnlySpan<uint> context = counts.Slice(offset, stride);
+            Span<float> bits = tokenBits.Slice(offset, stride);
+            uint total = 0;
+            foreach (uint count in context)
+            {
+                total += count;
+            }
 
-        // The cost of a token is -log2 of its share of the count. A copy costs about the bits of its length plus one bit.
-        InlineArray256<float> tokenBitsStorage = default;
-        Span<float> tokenBits = tokenBitsStorage;
-        float totalInverse = 1F / values.Length;
-        for (int token = 0; token < literalCounts.Length; token++)
-        {
-            uint count = literalCounts[token];
-            tokenBits[token] = count == 0 || count == (uint)values.Length ? 0F : -MathF.Log2(count * totalInverse);
+            // -log2(c / t) is log2(t) less log2(c), from the shared estimate of log2.
+            float totalBits = EntropyEstimates.FastLog2(total);
+            for (int token = 0; token < context.Length; token++)
+            {
+                uint count = context[token];
+                float cost = count == 0 ? JxlAnsDecoder.ProbabilityBits : count == total ? 0F : totalBits - EntropyEstimates.FastLog2(count);
+                bits[token] = forcePrefixCodes ? MathF.Ceiling(cost) : cost;
+            }
         }
+    }
 
-        // A run becomes a copy with distance 1 when the copy costs fewer bits than its literals. The copies keep the run order.
+    /// <summary>
+    /// Selects the runs that become copies from the value before, as the libjxl run-length search does. A run becomes a copy when its
+    /// literals cost more than the copy: about the bits of the copy length plus one bit. libjxl keeps the copies of all streams of a code
+    /// only when they save more than 0.2 bits for each value plus 16 bits, so the caller compares the saving.
+    /// </summary>
+    /// <param name="values">The values of the stream.</param>
+    /// <param name="contexts">The context of each value, or empty when all values use context 0.</param>
+    /// <param name="tokenBits">The cost of each 4/2/0 token of each context, with <see cref="TokenAlphabetSize"/> costs for each context.</param>
+    /// <param name="runs">
+    /// The runs of at least <see cref="CopyMinimumLength"/> values equal to the value before them: the start, then the length of each run,
+    /// in order.
+    /// </param>
+    /// <param name="distanceSymbol">The distance symbol of distance 1.</param>
+    /// <param name="copies">Receives the start, the length and the distance symbol of each selected run, in order.</param>
+    /// <param name="saving">Receives the estimated saving of the selected copies in bits.</param>
+    /// <returns>The number of selected copies.</returns>
+    private static int SelectRunCopies(
+        ReadOnlySpan<uint> values,
+        ReadOnlySpan<uint> contexts,
+        ReadOnlySpan<float> tokenBits,
+        ReadOnlySpan<int> runs,
+        int distanceSymbol,
+        Span<int> copies,
+        out float saving)
+    {
         int copyCount = 0;
-        float saving = 0;
-        for (int r = 0; r < runCount; r++)
+        saving = 0;
+        for (int r = 0; r < runs.Length; r += 2)
         {
-            int start = copies[2 * r];
-            int run = copies[(2 * r) + 1];
+            int start = runs[r];
+            int run = runs[r + 1];
+
+            // All values of a run have the token of the value before the run. Without contexts, all of them have the same cost.
             JxlHybridUint.Encode420(values[start - 1], out uint token, out int bitCount, out _);
-            float literalCost = run * (tokenBits[(int)token] + bitCount);
+            float literalCost = run * bitCount;
+            if (contexts.IsEmpty)
+            {
+                literalCost += run * tokenBits[(int)token];
+            }
+            else
+            {
+                foreach (uint context in contexts.Slice(start, run))
+                {
+                    literalCost += tokenBits[((int)context * TokenAlphabetSize) + (int)token];
+                }
+            }
+
+            // The copy length token has about the bits of the length less the shortest copy, and one more bit for the token itself.
             float copyCost = (32 - BitOperations.LeadingZeroCount((uint)(run - CopyMinimumLength))) + 1;
             if (literalCost > copyCost)
             {
-                copies[2 * copyCount] = start;
-                copies[(2 * copyCount) + 1] = run;
+                copies[3 * copyCount] = start;
+                copies[(3 * copyCount) + 1] = run;
+                copies[(3 * copyCount) + 2] = distanceSymbol;
                 copyCount++;
                 saving += literalCost - copyCost;
             }
         }
 
-        bool useCopies = saving > (values.Length * 0.2F) + 16;
-        copyCount = useCopies ? copyCount : 0;
-        copies = copies[..(2 * copyCount)];
-
-        // The counts of the coded symbols. The copied values are not literals. Each copy adds a length symbol and a distance symbol.
-        // The 4/2/0 tokens of 32-bit values are less than 128. A copy of fewer than 2^31 values has a length token of at most 32, so
-        // the last symbol is at most 256 and 264 counts hold all symbols.
-        InlineArray264<uint> symbolCountStorage = default;
-        Span<uint> symbolCounts = symbolCountStorage;
-        literalCounts.CopyTo(symbolCounts);
-        uint distanceCount = 0;
-        for (int c = 0; c < copyCount; c++)
-        {
-            int start = copies[2 * c];
-            int run = copies[(2 * c) + 1];
-            JxlHybridUint.Encode420(values[start - 1], out uint token, out _, out _);
-            symbolCounts[(int)token] -= (uint)run;
-            JxlHybridUint.Zero.Encode((uint)(run - CopyMinimumLength), out uint lengthToken, out _, out _);
-            symbolCounts[CopySymbolStart + (int)lengthToken]++;
-            distanceCount++;
-        }
-
-        // The stream header. With copies, the distances have one more context after the contexts of the syntax. The context map gives
-        // the distances cluster 1 and all other contexts cluster 0.
-        this.WriteBits(1, useCopies ? 1U : 0U, output);
-        if (useCopies)
-        {
-            this.WriteBits(2, 0, output); // The first copy symbol is 224.
-            this.WriteBits(2, 0, output); // The shortest copy is 3.
-            this.WriteBits(4, 0, output); // The copy lengths use the hybrid integer configuration 0/0/0 (an 8-bit alphabet).
-            this.WriteBits(1, 1, output); // Simple context map.
-            this.WriteBits(2, 1, output); // One bit for each entry.
-            for (int c = 0; c < contextCount; c++)
-            {
-                this.WriteBits(1, 0, output); // The values use cluster 0.
-            }
-
-            this.WriteBits(1, 1, output); // The distances use cluster 1.
-        }
-        else if (contextCount > 1)
-        {
-            this.WriteBits(1, 1, output); // Simple context map.
-            this.WriteBits(2, 0, output); // Zero bits for each entry: every context uses cluster 0.
-        }
-
-        InlineArray2<uint> distanceCountStorage = default;
-        Span<uint> distanceCounts = distanceCountStorage;
-        JxlHybridUint.Zero.Encode(distanceSymbol, out uint distanceToken, out _, out _);
-        distanceCounts[(int)distanceToken] = distanceCount;
-
-        this.WriteBits(1, 1, output); // Prefix codes.
-
-        // The hybrid integer configuration of each cluster, with the 15-bit prefix alphabet. The copy distances use the configuration
-        // 0/0/0: a split of zero with 4 bits.
-        this.WriteSplit420Configuration(MaximumPrefixCodeLength, output);
-        if (useCopies)
-        {
-            this.WriteBits(4, 0, output);
-        }
-
-        // The alphabet size of each cluster, then its code lengths. The codes are least-significant bit first.
-        int symbolAlphabet = GetAlphabetSize(symbolCounts);
-        int distanceAlphabet = GetAlphabetSize(distanceCounts);
-        this.WriteAlphabetSize(symbolAlphabet, output);
-        if (useCopies)
-        {
-            this.WriteAlphabetSize(distanceAlphabet, output);
-        }
-
-        InlineArray264<byte> symbolLengthStorage = default;
-        InlineArray264<uint> symbolCodeStorage = default;
-        Span<byte> symbolLengths = symbolLengthStorage[..symbolAlphabet];
-        Span<uint> symbolCodes = symbolCodeStorage[..symbolAlphabet];
-        this.WritePrefixCode(symbolCounts[..symbolAlphabet], symbolLengths, symbolCodes, output);
-
-        InlineArray2<byte> distanceLengthStorage = default;
-        InlineArray2<uint> distanceCodeStorage = default;
-        Span<byte> distanceLengths = distanceLengthStorage[..distanceAlphabet];
-        Span<uint> distanceCodes = distanceCodeStorage[..distanceAlphabet];
-        if (useCopies)
-        {
-            this.WritePrefixCode(distanceCounts[..distanceAlphabet], distanceLengths, distanceCodes, output);
-        }
-
-        // The symbol table of the field operator: the code in the low 16 bits and the code length in the high 16 bits.
-        for (int symbol = 0; symbol < symbolAlphabet; symbol++)
-        {
-            symbolCodes[symbol] |= (uint)symbolLengths[symbol] << 16;
-        }
-
-        // The values. A copy writes its length symbol and its distance symbol in place of its run. The literals between the copies go
-        // through the field operator. The bit state stays in locals as a 64-bit buffer, and each batch checks the buffer capacity once.
-        ulong buffer = this.bits;
-        int bufferBits = this.pendingBits;
-        int bufferedBytes = this.bufferedBytes;
-        ref int table = ref Unsafe.As<uint, int>(ref MemoryMarshal.GetReference(symbolCodes));
-        int nextCopy = 0;
-        int nextCopyStart = copyCount > 0 ? copies[0] : int.MaxValue;
-
-        // A stream without copies has no distance code.
-        uint distanceCode = useCopies ? distanceCodes[(int)distanceToken] : 0;
-        int distanceLength = useCopies ? distanceLengths[(int)distanceToken] : 0;
-        for (int i = 0; i < values.Length;)
-        {
-            if (bufferedBytes > output.Length - SymbolBatchBytes)
-            {
-                this.outputStream.Write(output[..bufferedBytes]);
-                bufferedBytes = 0;
-            }
-
-            // A copy can end after the batch. The batch still has at most one copy or literal for each of its values.
-            int end = Math.Min(values.Length, i + SymbolBatchSize);
-            while (i < end)
-            {
-                if (i == nextCopyStart)
-                {
-                    int run = copies[(2 * nextCopy) + 1];
-                    JxlHybridUint.Zero.Encode((uint)(run - CopyMinimumLength), out uint lengthToken, out int lengthBitCount, out uint lengthBits);
-                    int lengthEntry = Unsafe.Add(ref table, CopySymbolStart + lengthToken);
-                    int lengthCodeLength = lengthEntry >> 16;
-                    ulong lengthField = (uint)(lengthEntry & 0xFFFF) | ((ulong)lengthBits << lengthCodeLength);
-                    AppendField(lengthField, lengthCodeLength + lengthBitCount, ref buffer, ref bufferBits, ref bufferedBytes, output);
-                    AppendField(distanceCode, distanceLength, ref buffer, ref bufferBits, ref bufferedBytes, output);
-                    i += run;
-                    nextCopy++;
-                    nextCopyStart = nextCopy < copyCount ? copies[2 * nextCopy] : int.MaxValue;
-                    continue;
-                }
-
-                // A short literal segment between copies has no complete vector block, so it skips the vector traversal.
-                int literalEnd = Math.Min(end, nextCopyStart);
-                if (literalEnd - i < Vector128<uint>.Count)
-                {
-                    for (; i < literalEnd; i++)
-                    {
-                        ulong field = PrefixFieldOperator.GetField(values[i], ref table, out int fieldBits);
-                        AppendField(field, fieldBits, ref buffer, ref bufferBits, ref bufferedBytes, output);
-                    }
-
-                    continue;
-                }
-
-                // The traversal is not inlined, and a local that a call takes by reference stays in memory for the whole method. So the
-                // traversal takes copies of the bit state, and the bit state of this loop stays in registers.
-                ulong segmentBuffer = buffer;
-                int segmentBufferBits = bufferBits;
-                int segmentBufferedBytes = bufferedBytes;
-                AppendLiterals(values[i..literalEnd], ref table, ref segmentBuffer, ref segmentBufferBits, ref segmentBufferedBytes, output);
-                buffer = segmentBuffer;
-                bufferBits = segmentBufferBits;
-                bufferedBytes = segmentBufferedBytes;
-                i = literalEnd;
-            }
-        }
-
-        // The other writers keep fewer than 32 pending bits. The buffer bytes are already stored, so a complete low word only moves on.
-        BinaryPrimitives.WriteUInt64LittleEndian(output[bufferedBytes..], buffer);
-        if (bufferBits >= 32)
-        {
-            bufferedBytes += sizeof(uint);
-            buffer >>= 32;
-            bufferBits -= 32;
-        }
-
-        this.bits = buffer;
-        this.pendingBits = bufferBits;
-        this.bufferedBytes = bufferedBytes;
+        return copyCount;
     }
 
     /// <summary>
@@ -753,19 +611,6 @@ internal sealed partial class JxlEncoderCore
     }
 
     /// <summary>
-    /// Writes the hybrid integer configuration 4/2/0 for an alphabet of 2^logAlphabetSize symbols: the split exponent, then the
-    /// leading and the trailing token bit counts, each with the bits that the remaining width needs.
-    /// </summary>
-    /// <param name="logAlphabetSize">The base-2 logarithm of the alphabet size: 15 for prefix codes.</param>
-    /// <param name="output">The retained output buffer.</param>
-    private void WriteSplit420Configuration(int logAlphabetSize, Span<byte> output)
-    {
-        this.WriteBits(32 - BitOperations.LeadingZeroCount((uint)logAlphabetSize), 4, output);
-        this.WriteBits(3, 2, output);
-        this.WriteBits(2, 0, output);
-    }
-
-    /// <summary>
     /// Gets the alphabet size of a cluster: one more than its last used symbol, and at least 1.
     /// </summary>
     /// <param name="counts">The symbol counts.</param>
@@ -851,7 +696,7 @@ internal sealed partial class JxlEncoderCore
         }
 
         this.BuildCodeLengths(counts, MaximumPrefixCodeLength, lengths);
-        BuildCodes(lengths, codes);
+        this.BuildCodes(lengths, codes);
 
         if (usedCount <= 4)
         {
@@ -928,7 +773,7 @@ internal sealed partial class JxlEncoderCore
         Span<byte> tokenLengths = tokenLengthStorage;
         Span<uint> tokenCodes = tokenCodeStorage;
         this.BuildCodeLengths(histogram, 5, tokenLengths);
-        BuildCodes(tokenLengths, tokenCodes);
+        this.BuildCodes(tokenLengths, tokenCodes);
 
         // Skip the trailing unused entries in the storage order, and 2 or 3 leading unused entries.
         ReadOnlySpan<byte> order = CodeLengthCodeOrder;
@@ -1174,35 +1019,46 @@ internal sealed partial class JxlEncoderCore
     /// </summary>
     /// <param name="lengths">The code lengths. The code is complete.</param>
     /// <param name="codes">Receives the code of each used symbol.</param>
-    private static void BuildCodes(ReadOnlySpan<byte> lengths, Span<uint> codes)
+    private void BuildCodes(ReadOnlySpan<byte> lengths, Span<uint> codes)
     {
-        InlineArray264<int> lengthStorage = default;
-        InlineArray264<int> sortedStorage = default;
-        Span<int> intLengths = lengthStorage[..lengths.Length];
+        // The table builder takes integer lengths and a sort buffer of the alphabet size. A prefix alphabet has up to 2^15 symbols, so
+        // the two work arrays come from the pool.
+        using IMemoryOwner<int> workOwner = this.memoryAllocator.Allocate<int>(2 * lengths.Length);
+        Span<int> intLengths = workOwner.GetSpan()[..lengths.Length];
+        Span<int> sorted = workOwner.GetSpan().Slice(lengths.Length, lengths.Length);
         for (int i = 0; i < lengths.Length; i++)
         {
             intLengths[i] = lengths[i];
         }
 
-        _ = HuffmanTableBuilder.Build([], 8, intLengths, sortedStorage[..lengths.Length], codes);
+        _ = HuffmanTableBuilder.Build([], 8, intLengths, sorted, codes);
     }
 
     /// <summary>
-    /// Groups histograms into clusters with the fast clustering of libjxl for prefix codes. The histogram with the largest count starts
-    /// the first cluster. Then the histogram farthest from all clusters starts the next cluster, until all histograms are near a cluster.
-    /// Each other histogram then joins its nearest cluster.
+    /// Groups histograms into clusters with the fast clustering of libjxl. The histogram with the largest count starts the first cluster.
+    /// Then the histogram farthest from all clusters starts the next cluster, until all histograms are near a cluster or the cluster limit
+    /// is reached. Each other histogram then joins its nearest cluster.
     /// </summary>
-    /// <param name="histograms">The histograms, with <see cref="TokenAlphabetSize"/> counts each.</param>
+    /// <param name="histograms">The histograms, with <paramref name="stride"/> counts each.</param>
+    /// <param name="stride">The number of counts of each histogram and cluster.</param>
+    /// <param name="maximumClusters">The largest number of clusters, at most 255.</param>
+    /// <param name="prefixCodes">
+    /// Whether the stream always uses prefix codes. Then a merge costs at least one bit for each value of a histogram with one used
+    /// symbol, as libjxl measures it for forced prefix codes.
+    /// </param>
     /// <param name="clusterOf">Receives the cluster of each histogram. An empty histogram gets cluster 0. The length is the histogram count.</param>
-    /// <param name="clusters">Receives the counts of each cluster, with <see cref="TokenAlphabetSize"/> counts each.</param>
+    /// <param name="clusters">Receives the counts of each cluster, with <paramref name="stride"/> counts each.</param>
     /// <param name="totals">
-    /// Scratch for the totals and the used token lengths of the histograms and of the clusters. The length is twice the histogram count
-    /// plus the cluster limit.
+    /// Scratch for the totals and the used symbol lengths of the histograms and of the clusters. The length is twice the histogram count
+    /// plus twice the cluster limit.
     /// </param>
     /// <param name="scratch">Scratch for the entropies and the distances. The length is twice the histogram count plus the cluster limit.</param>
     /// <returns>The number of clusters.</returns>
     private static int ClusterHistograms(
         ReadOnlySpan<uint> histograms,
+        int stride,
+        int maximumClusters,
+        bool prefixCodes,
         Span<byte> clusterOf,
         Span<uint> clusters,
         Span<uint> totals,
@@ -1210,20 +1066,20 @@ internal sealed partial class JxlEncoderCore
     {
         const byte unassigned = byte.MaxValue;
         int count = clusterOf.Length;
-        Span<uint> clusterTotals = totals.Slice(count, MaximumClusterCount);
+        Span<uint> clusterTotals = totals.Slice(count, maximumClusters);
         Span<float> entropies = scratch[..count];
         Span<float> distances = scratch.Slice(count, count);
-        Span<float> clusterEntropies = scratch.Slice(2 * count, MaximumClusterCount);
-        int maximum = Math.Min(MaximumClusterCount, count);
+        Span<float> clusterEntropies = scratch.Slice(2 * count, maximumClusters);
+        int maximum = Math.Min(maximumClusters, count);
 
-        // Each histogram and cluster keeps the length of its used tokens: one more than its last used token. The distance loops stop
-        // there, because most contexts use few tokens.
-        Span<int> lengths = MemoryMarshal.Cast<uint, int>(totals.Slice(count + MaximumClusterCount, count + MaximumClusterCount));
-        Span<int> clusterLengths = lengths.Slice(count, MaximumClusterCount);
+        // Each histogram and cluster keeps the length of its used symbols: one more than its last used symbol. The distance loops stop
+        // there, because most contexts use few symbols.
+        Span<int> lengths = MemoryMarshal.Cast<uint, int>(totals.Slice(count + maximumClusters, count + maximumClusters));
+        Span<int> clusterLengths = lengths.Slice(count, maximumClusters);
         int largest = 0;
         for (int i = 0; i < count; i++)
         {
-            ReadOnlySpan<uint> histogram = histograms.Slice(i * TokenAlphabetSize, TokenAlphabetSize);
+            ReadOnlySpan<uint> histogram = histograms.Slice(i * stride, stride);
             lengths[i] = histogram.LastIndexOfAnyExcept(0U) + 1;
             histogram = histogram[..lengths[i]];
             uint total = 0;
@@ -1247,8 +1103,8 @@ internal sealed partial class JxlEncoderCore
         int clusterCount = 0;
         while (clusterCount < maximum)
         {
-            Span<uint> cluster = clusters.Slice(clusterCount * TokenAlphabetSize, TokenAlphabetSize);
-            histograms.Slice(largest * TokenAlphabetSize, TokenAlphabetSize).CopyTo(cluster);
+            Span<uint> cluster = clusters.Slice(clusterCount * stride, stride);
+            histograms.Slice(largest * stride, stride).CopyTo(cluster);
             clusterLengths[clusterCount] = lengths[largest];
             clusterTotals[clusterCount] = totals[largest];
             clusterEntropies[clusterCount] = entropies[largest];
@@ -1266,12 +1122,13 @@ internal sealed partial class JxlEncoderCore
 
                 int length = Math.Max(lengths[i], clusterLengths[clusterCount]);
                 float distance = GetClusterDistance(
-                    histograms.Slice(i * TokenAlphabetSize, length),
+                    histograms.Slice(i * stride, length),
                     totals[i],
                     entropies[i],
                     cluster[..length],
                     clusterTotals[clusterCount],
-                    clusterEntropies[clusterCount]);
+                    clusterEntropies[clusterCount],
+                    prefixCodes);
 
                 distances[i] = Math.Min(distance, distances[i]);
                 if (distances[i] > distances[largest])
@@ -1294,7 +1151,7 @@ internal sealed partial class JxlEncoderCore
                 continue;
             }
 
-            ReadOnlySpan<uint> histogram = histograms.Slice(i * TokenAlphabetSize, TokenAlphabetSize);
+            ReadOnlySpan<uint> histogram = histograms.Slice(i * stride, stride);
             int best = 0;
             float bestDistance = float.MaxValue;
             for (int j = 0; j < clusterCount; j++)
@@ -1304,9 +1161,10 @@ internal sealed partial class JxlEncoderCore
                     histogram[..length],
                     totals[i],
                     entropies[i],
-                    clusters.Slice(j * TokenAlphabetSize, length),
+                    clusters.Slice(j * stride, length),
                     clusterTotals[j],
-                    clusterEntropies[j]);
+                    clusterEntropies[j],
+                    prefixCodes);
 
                 if (distance < bestDistance)
                 {
@@ -1315,7 +1173,7 @@ internal sealed partial class JxlEncoderCore
                 }
             }
 
-            Span<uint> cluster = clusters.Slice(best * TokenAlphabetSize, TokenAlphabetSize);
+            Span<uint> cluster = clusters.Slice(best * stride, stride);
             for (int k = 0; k < lengths[i]; k++)
             {
                 cluster[k] += histogram[k];
@@ -1339,23 +1197,21 @@ internal sealed partial class JxlEncoderCore
     /// <returns>The entropy.</returns>
     private static float GetEntropy(ReadOnlySpan<uint> histogram, uint total)
     {
-        float entropy = 0F;
-        float inverseTotal = 1F / total;
+        // The sum of -c * log2(c / t) is t * log2(t) less the sum of c * log2(c). The shared estimate of v * log2(v) gives both terms, as
+        // the WebP lossless encoder computes its entropy. A zero count adds nothing, and one used symbol gives zero.
+        float entropy = EntropyEstimates.FastSLog2(total);
         foreach (uint count in histogram)
         {
-            if (count != 0 && count != total)
-            {
-                entropy -= count * MathF.Log2(count * inverseTotal);
-            }
+            entropy -= EntropyEstimates.FastSLog2(count);
         }
 
         return entropy;
     }
 
     /// <summary>
-    /// Gets the cost in bits of the merge of two histograms, as libjxl measures it for prefix codes: the entropy of the merged histogram
-    /// minus the entropies of the two histograms. A prefix code gives a symbol at least one bit when it has two or more symbols, so the
-    /// merge costs at least one bit for each value of a histogram with one used symbol.
+    /// Gets the cost in bits of the merge of two histograms, as libjxl measures it: the entropy of the merged histogram minus the
+    /// entropies of the two histograms. For forced prefix codes, a code gives a symbol at least one bit when it has two or more symbols,
+    /// so the merge costs at least one bit for each value of a histogram with one used symbol.
     /// </summary>
     /// <param name="a">The counts of the first histogram.</param>
     /// <param name="totalA">The total of the first histogram.</param>
@@ -1363,6 +1219,7 @@ internal sealed partial class JxlEncoderCore
     /// <param name="b">The counts of the second histogram.</param>
     /// <param name="totalB">The total of the second histogram.</param>
     /// <param name="entropyB">The entropy of the second histogram.</param>
+    /// <param name="prefixCodes">Whether the stream always uses prefix codes.</param>
     /// <returns>The merge cost.</returns>
     private static float GetClusterDistance(
         ReadOnlySpan<uint> a,
@@ -1370,7 +1227,8 @@ internal sealed partial class JxlEncoderCore
         float entropyA,
         ReadOnlySpan<uint> b,
         uint totalB,
-        float entropyB)
+        float entropyB,
+        bool prefixCodes)
     {
         if (totalA == 0 || totalB == 0)
         {
@@ -1378,8 +1236,7 @@ internal sealed partial class JxlEncoderCore
         }
 
         uint total = totalA + totalB;
-        float inverseTotal = 1F / total;
-        float entropy = 0F;
+        float entropy = EntropyEstimates.FastSLog2(total);
         int symbolsA = 0;
         int symbolsB = 0;
         int symbols = 0;
@@ -1394,14 +1251,11 @@ internal sealed partial class JxlEncoderCore
             symbols++;
             symbolsA += a[k] != 0 ? 1 : 0;
             symbolsB += b[k] != 0 ? 1 : 0;
-            if (count != total)
-            {
-                entropy -= count * MathF.Log2(count * inverseTotal);
-            }
+            entropy -= EntropyEstimates.FastSLog2(count);
         }
 
         float distance = entropy - entropyA - entropyB;
-        if (symbols <= 1)
+        if (!prefixCodes || symbols <= 1)
         {
             return distance;
         }
@@ -1448,20 +1302,21 @@ internal sealed partial class JxlEncoderCore
             contextMap[i] = renumber[cluster];
         }
 
-        this.WriteBits(1, 0, output); // No copies.
+        this.WriteStreamHeader(false, CopySymbolStart, output);
         this.WriteContextMap(contextMap, clusterCount, values, output);
 
         // The old number of each new number. Each cluster has a context, so each old number has a new number.
-        Span<byte> inverse = renumber.Slice(MaximumClusterCount, clusterCount);
+        Span<byte> inverse = renumber.Slice(renumber.Length / 2, clusterCount);
         for (int c = 0; c < clusterCount; c++)
         {
             inverse[renumber[c]] = (byte)c;
         }
 
         this.WriteBits(1, 1, output); // Prefix codes.
+        uint configuration = JxlHybridUint.Split420.GetConfigurationBits(MaximumPrefixCodeLength, out int configurationBits);
         for (int c = 0; c < clusterCount; c++)
         {
-            this.WriteSplit420Configuration(MaximumPrefixCodeLength, output);
+            this.WriteBits(configurationBits, configuration, output);
         }
 
         // The alphabet sizes come before all codes, so each size is kept for the code of its cluster.
@@ -1567,8 +1422,9 @@ internal sealed partial class JxlEncoderCore
         this.WriteBits(1, 0, output); // Entropy-coded context map.
         this.WriteBits(1, moveToFront ? 1U : 0U, output);
 
-        // The entries have one context and no row width, so a copy from the entry before uses distance symbol 0.
-        this.WriteSampleStream(entries, 1, 0, output);
+        // The entries have one context and no row width. A context map of 2 or fewer entries cannot have copies.
+        JxlEntropyOptions options = JxlEntropyOptions.ForContextMap(entries.Length);
+        this.WriteSampleStream(options, entries, [], 1, 0, output);
     }
 
     /// <summary>

@@ -956,6 +956,42 @@ public class WebpDecoderTests
     }
 
     /// <summary>
+    /// A VP8X file with an ALPH chunk and no alpha flag decodes with the alpha of the ALPH chunk. libwebp decodes alpha from ALPH data, and the alpha
+    /// flag does not change the pixels.
+    /// </summary>
+    [Fact]
+    public void Decode_AlphaChunkWithoutAlphaFlag_DecodesAlpha()
+    {
+        byte[] data = TestFile.Create(Lossy.AlphaNoCompression).Bytes;
+
+        // The VP8X payload starts after the 12-byte RIFF header and the 8-byte chunk header. Bit 4 of its first byte is the alpha flag.
+        // See the WebP Container Specification, section "Extended File Format" (https://developers.google.com/speed/webp/docs/riff_container).
+        Assert.Equal("VP8X", System.Text.Encoding.ASCII.GetString(data, 12, 4));
+        Assert.True(FindChunks(data, "ALPH").Count > 0);
+        byte[] withoutFlag = [.. data];
+        withoutFlag[20] &= 0xEF;
+
+        using Image<Rgba32> expected = Image.Load<Rgba32>(data);
+        using Image<Rgba32> actual = Image.Load<Rgba32>(withoutFlag);
+
+        // The source image has transparent pixels. Thus an opaque decode does not match it.
+        bool hasTransparency = false;
+        expected.ProcessPixelRows(accessor =>
+        {
+            for (int y = 0; y < accessor.Height && !hasTransparency; y++)
+            {
+                foreach (Rgba32 pixel in accessor.GetRowSpan(y))
+                {
+                    hasTransparency |= pixel.A < byte.MaxValue;
+                }
+            }
+        });
+
+        Assert.True(hasTransparency);
+        ImageComparer.Exact.VerifySimilarity(expected, actual);
+    }
+
+    /// <summary>
     /// The entropy image of a VP8L stream uses 256 Huffman groups, but the stream ends after the entropy image. Each group needs at least 20 bits, and
     /// libwebp rejects the stream before it allocates the tables. See the WebP Lossless Bitstream Specification, section 6.2.2 "Decoding of Meta Prefix
     /// Codes": https://developers.google.com/speed/webp/docs/webp_lossless_bitstream_specification.

@@ -110,8 +110,9 @@ internal sealed class WebpLossyDecoder
         // Decode image data.
         this.ParseFrame(decoder, io);
 
-        // As in libwebp, only ALPH data adds alpha. A VP8X alpha flag without an ALPH chunk gives opaque pixels.
-        if (info.Features?.Alpha == true && alphaData is not null)
+        // As in libwebp, only ALPH data adds alpha, and the VP8X alpha flag does not change the pixels. A VP8X alpha flag without an ALPH chunk
+        // gives opaque pixels, and an ALPH chunk without the flag gives alpha.
+        if (alphaData is not null)
         {
             using AlphaDecoder alphaDecoder = new(
                 width,

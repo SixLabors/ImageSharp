@@ -1020,6 +1020,67 @@ public class WebpDecoderTests
     }
 
     /// <summary>
+    /// An animation has two frames that cover the canvas and do not blend. The first frame has an ALPH chunk, and the second frame has none. Each frame
+    /// uses only its own ALPH chunk, so the second frame is the opaque VP8 image. See the WebP Container Specification, section "Animation"
+    /// (https://developers.google.com/speed/webp/docs/riff_container#animation).
+    /// </summary>
+    [Fact]
+    public void Decode_AnimationFrameWithoutAlphaChunk_DoesNotUseAlphaOfPreviousFrame()
+    {
+        byte[] data = TestFile.Create(Lossy.AlphaNoCompression).Bytes;
+        int alpha = FindChunks(data, "ALPH")[0];
+        int vp8 = FindChunks(data, "VP8 ")[0];
+        int vp8Size = (int)BinaryPrimitives.ReadUInt32LittleEndian(data.AsSpan(vp8 + 4));
+        int vp8End = vp8 + 8 + vp8Size + (vp8Size & 1);
+
+        // The ALPH chunk is the chunk before the VP8 chunk.
+        int alphaSize = (int)BinaryPrimitives.ReadUInt32LittleEndian(data.AsSpan(alpha + 4));
+        Assert.Equal(vp8, alpha + 8 + alphaSize + (alphaSize & 1));
+        byte[] alphaChunk = data.AsSpan(alpha, vp8 - alpha).ToArray();
+        byte[] vp8Chunk = data.AsSpan(vp8, vp8End - vp8).ToArray();
+
+        // The VP8X payload starts at offset 20. Bytes 4 to 9 of the payload are the 24-bit canvas width minus one and height minus one.
+        Assert.Equal("VP8X", System.Text.Encoding.ASCII.GetString(data, 12, 4));
+        byte[] canvasSize = data.AsSpan(24, 6).ToArray();
+
+        // The VP8X chunk sets the alpha flag (bit 4) and the animation flag (bit 1). The ANIM chunk has a transparent background color and a loop
+        // count of 0.
+        byte[] vp8X = [.. "VP8X"u8, 10, 0, 0, 0, 0x12, 0, 0, 0, .. canvasSize];
+        byte[] anim = [.. "ANIM"u8, 6, 0, 0, 0, 0, 0, 0, 0, 0, 0];
+
+        // Each ANMF payload has the frame X and Y offsets of 0, the frame width and height minus one, a duration of 100 ms, and the flags. The flags
+        // value 2 sets "do not blend" and "do not dispose". The image chunks follow.
+        static byte[] CreateFrame(byte[] canvasSize, byte[] imageChunks)
+        {
+            byte[] frame = [.. "ANMF"u8, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, .. canvasSize, 100, 0, 0, 2, .. imageChunks];
+            BinaryPrimitives.WriteUInt32LittleEndian(frame.AsSpan(4), (uint)(frame.Length - 8));
+            return frame;
+        }
+
+        byte[] animation =
+        [
+            .. "RIFF"u8, 0, 0, 0, 0, .. "WEBP"u8, .. vp8X, .. anim,
+            .. CreateFrame(canvasSize, [.. alphaChunk, .. vp8Chunk]),
+            .. CreateFrame(canvasSize, vp8Chunk)
+        ];
+        BinaryPrimitives.WriteUInt32LittleEndian(animation.AsSpan(4), (uint)(animation.Length - 8));
+
+        // The first frame is the image with alpha. The second frame is the opaque image of the same VP8 bitstream.
+        byte[] simple = [.. "RIFF"u8, 0, 0, 0, 0, .. "WEBP"u8, .. vp8Chunk];
+        BinaryPrimitives.WriteUInt32LittleEndian(simple.AsSpan(4), (uint)(simple.Length - 8));
+
+        using Image<Rgba32> withAlpha = Image.Load<Rgba32>(data);
+        using Image<Rgba32> opaque = Image.Load<Rgba32>(simple);
+        using Image<Rgba32> actual = Image.Load<Rgba32>(animation);
+        Assert.Equal(2, actual.Frames.Count);
+
+        using Image<Rgba32> firstFrame = actual.Frames.CloneFrame(0);
+        using Image<Rgba32> secondFrame = actual.Frames.CloneFrame(1);
+        ImageComparer.Exact.VerifySimilarity(withAlpha, firstFrame);
+        ImageComparer.Exact.VerifySimilarity(opaque, secondFrame);
+    }
+
+    /// <summary>
     /// The entropy image of a VP8L stream uses 256 Huffman groups, but the stream ends after the entropy image. Each group needs at least 20 bits, and
     /// libwebp rejects the stream before it allocates the tables. See the WebP Lossless Bitstream Specification, section 6.2.2 "Decoding of Meta Prefix
     /// Codes": https://developers.google.com/speed/webp/docs/webp_lossless_bitstream_specification.

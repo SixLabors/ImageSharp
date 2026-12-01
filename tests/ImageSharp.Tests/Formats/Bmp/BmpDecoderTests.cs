@@ -1,6 +1,7 @@
 // Copyright (c) Six Labors.
 // Licensed under the Six Labors Split License.
 
+using System.Buffers.Binary;
 using Microsoft.DotNet.RemoteExecutor;
 using SixLabors.ImageSharp.Formats;
 using SixLabors.ImageSharp.Formats.Bmp;
@@ -21,6 +22,9 @@ namespace SixLabors.ImageSharp.Tests.Formats.Bmp;
 [ValidateDisposedMemoryAllocations]
 public class BmpDecoderTests
 {
+    private const int RgbCompression = 0;
+    private const int BitFieldsCompression = 3;
+
     public const PixelTypes CommonNonDefaultPixelTypes = PixelTypes.Rgba32 | PixelTypes.Bgra32 | PixelTypes.RgbaVector;
 
     public static readonly string[] MiscBmpFiles = Miscellaneous;
@@ -793,5 +797,145 @@ public class BmpDecoderTests
         Assert.Equal(new Size(1, 2), actual.Size);
         Assert.Equal(new Rgb24(255, 0, 0), actual[0, 0]);
         Assert.Equal(new Rgb24(0, 0, 255), actual[0, 1]);
+    }
+
+    /// <summary>
+    /// The decoder throws in each mode for header data that ends before the header is complete. It throws before it allocates the pixels. In this test, the
+    /// file ends before the three BI_BITFIELDS masks that come after the info header.
+    /// </summary>
+    [Fact]
+    public void BmpDecoder_HeaderDataEndsEarly_ThrowsInvalidImageContentException()
+    {
+        byte[] data = CreateBitmap(1, 1, 32, BitFieldsCompression, [], [], []);
+
+        foreach (SegmentIntegrityHandling integrity in Enum.GetValues<SegmentIntegrityHandling>())
+        {
+            DecoderOptions options = new() { SegmentIntegrityHandling = integrity };
+            Assert.Throws<InvalidImageContentException>(() => Image.Identify(options, data));
+            Assert.Throws<InvalidImageContentException>(() =>
+            {
+                using Image<Rgba32> image = Image.Load<Rgba32>(options, data);
+            });
+        }
+    }
+
+    /// <summary>
+    /// The pixel data starts after the headers. The decoder throws in each mode for an offset inside the headers.
+    /// </summary>
+    [Fact]
+    public void BmpDecoder_PixelOffsetInsideHeaders_ThrowsInvalidImageContentException()
+    {
+        byte[] data = CreateBitmap(1, 1, 24, RgbCompression, [], [], [0, 0, 255, 0]);
+
+        // The file header stores the pixel data offset at byte 10. Offset 34 is inside the 40-byte info header.
+        BinaryPrimitives.WriteInt32LittleEndian(data.AsSpan(10), 34);
+
+        foreach (SegmentIntegrityHandling integrity in Enum.GetValues<SegmentIntegrityHandling>())
+        {
+            DecoderOptions options = new() { SegmentIntegrityHandling = integrity };
+            Assert.Throws<InvalidImageContentException>(() => Image.Identify(options, data));
+            Assert.Throws<InvalidImageContentException>(() =>
+            {
+                using Image<Rgba32> image = Image.Load<Rgba32>(options, data);
+            });
+        }
+    }
+
+    /// <summary>
+    /// BI_BITFIELDS is valid only at 16 and 32 bits. The decoder throws in each mode for a 24-bit BI_BITFIELDS header.
+    /// </summary>
+    [Fact]
+    public void BmpDecoder_BitFields24Bit_ThrowsInvalidImageContentException()
+    {
+        uint[] masks = [0x00FF0000, 0x0000FF00, 0x000000FF];
+        byte[] data = CreateBitmap(1, 1, 24, BitFieldsCompression, masks, [], [0, 0, 255, 0]);
+
+        foreach (SegmentIntegrityHandling integrity in Enum.GetValues<SegmentIntegrityHandling>())
+        {
+            DecoderOptions options = new() { SegmentIntegrityHandling = integrity };
+            Assert.Throws<InvalidImageContentException>(() => Image.Identify(options, data));
+            Assert.Throws<InvalidImageContentException>(() =>
+            {
+                using Image<Rgba32> image = Image.Load<Rgba32>(options, data);
+            });
+        }
+    }
+
+    /// <summary>
+    /// Verifies that a Windows BITMAPINFOHEADER with the compression value 100 or 101 is not supported. ImageSharp uses these values for the OS/2 RLE24 and
+    /// Huffman 1D compressions. A Windows header does not define them.
+    /// </summary>
+    /// <param name="compression">The compression value of the header.</param>
+    /// <param name="bitsPerPixel">The bit count that the OS/2 header allows for the compression.</param>
+    [Theory]
+    [InlineData(100, 24)]
+    [InlineData(101, 1)]
+    public void BmpDecoder_WindowsHeaderWithOs2Compression_ThrowsNotSupportedException(int compression, short bitsPerPixel)
+    {
+        // A 1x1 bitmap. As RLE24 data, the bytes are a run of 1 red pixel and the end of bitmap command. The header check occurs before the decoder reads the
+        // pixel data.
+        byte[] data = CreateBitmap(1, 1, bitsPerPixel, compression, [], [], [1, 0, 0, 255, 0, 1]);
+
+        Assert.Throws<NotSupportedException>(() => Image.Identify(data));
+        Assert.Throws<NotSupportedException>(() =>
+        {
+            using Image<Rgba32> image = Image.Load<Rgba32>(data);
+        });
+    }
+
+    /// <summary>
+    /// Creates a bitmap with a 40-byte BITMAPINFOHEADER. A positive height stores the bottom row first.
+    /// </summary>
+    /// <param name="width">The image width.</param>
+    /// <param name="height">The image height.</param>
+    /// <param name="bitsPerPixel">The bit count of one pixel.</param>
+    /// <param name="compression">The compression value of the header.</param>
+    /// <param name="masks">
+    /// The channel masks after the header: R, G, B for BI_BITFIELDS, or R, G, B, A for BI_ALPHABITFIELDS. Empty for
+    /// the other compressions.
+    /// </param>
+    /// <param name="palette">The palette entries as B, G, R and a reserved byte. Empty for no palette.</param>
+    /// <param name="data">The pixel data.</param>
+    /// <returns>The encoded bitmap.</returns>
+    private static byte[] CreateBitmap(int width, int height, short bitsPerPixel, int compression, uint[] masks, byte[] palette, byte[] data)
+    {
+        const int fileHeaderSize = 14;
+        const int infoHeaderSize = 40;
+        int pixelOffset = fileHeaderSize + infoHeaderSize + (masks.Length * 4) + palette.Length;
+
+        using MemoryStream stream = new();
+        using BinaryWriter writer = new(stream);
+
+        // File header: signature, file size, two reserved words, pixel data offset.
+        writer.Write((byte)'B');
+        writer.Write((byte)'M');
+        writer.Write(pixelOffset + data.Length);
+        writer.Write(0);
+        writer.Write(pixelOffset);
+
+        // BITMAPINFOHEADER: size, width, height, planes, bit count, compression, image size, two resolutions, the
+        // palette color count and the important color count.
+        writer.Write(infoHeaderSize);
+        writer.Write(width);
+        writer.Write(height);
+        writer.Write((short)1);
+        writer.Write(bitsPerPixel);
+        writer.Write(compression);
+        writer.Write(data.Length);
+        writer.Write(0);
+        writer.Write(0);
+        writer.Write(palette.Length / 4);
+        writer.Write(0);
+
+        foreach (uint mask in masks)
+        {
+            writer.Write(mask);
+        }
+
+        writer.Write(palette);
+        writer.Write(data);
+        writer.Flush();
+
+        return stream.ToArray();
     }
 }

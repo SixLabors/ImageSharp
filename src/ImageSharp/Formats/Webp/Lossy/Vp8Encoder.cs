@@ -427,7 +427,7 @@ internal class Vp8Encoder : IDisposable
         Vp8EncIterator it = new(this);
         Span<int> alphas = stackalloc int[WebpConstants.MaxAlpha + 1];
         this.alpha = this.MacroBlockAnalysis(width, height, it, y, u, v, yStride, uvStride, alphas, out this.uvAlpha);
-        int totalMb = this.Mbw * this.Mbw;
+        int totalMb = this.Mbw * this.Mbh;
         this.alpha /= totalMb;
         this.uvAlpha /= totalMb;
 

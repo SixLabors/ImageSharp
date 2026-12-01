@@ -393,7 +393,9 @@ internal class Vp8LEncoder : IDisposable
         CrunchConfig[] crunchConfigs = this.EncoderAnalyze(bgra, width, height, out bool redAndBlueAlwaysZero);
 
         int bestSize = 0;
-        Vp8LBitWriter bitWriterInit = this.bitWriter;
+
+        // Each config restarts at the same write position. The writers swap, so the start is kept as a value, not as a writer.
+        (ulong Bits, int Used, int Cur) bitWriterInit = this.bitWriter.Position;
         Vp8LBitWriter bitWriterBest = this.bitWriter.Clone();
         bool isFirstConfig = true;
         foreach (CrunchConfig crunchConfig in crunchConfigs)
@@ -425,7 +427,9 @@ internal class Vp8LEncoder : IDisposable
                 if (useNearLossless)
                 {
                     this.AllocateTransformBuffer(width, height);
-                    NearLosslessEnc.ApplyNearLossless(width, height, this.nearLosslessQuality, bgra, bgra, width);
+
+                    // The encoder reads the working copy, so the adjusted pixels go there. The source stays unchanged for the next config.
+                    NearLosslessEnc.ApplyNearLossless(width, height, this.nearLosslessQuality, bgra, encodedData, width);
                 }
             }
 
@@ -548,8 +552,8 @@ internal class Vp8LEncoder : IDisposable
         {
             doNotCache = true;
 
-            // Go brute force on all transforms.
-            foreach (EntropyIx entropyIx in Enum.GetValues<EntropyIx>())
+            // Go brute force on all transforms. NumEntropyIx is the count, not a transform.
+            for (EntropyIx entropyIx = EntropyIx.Direct; entropyIx < EntropyIx.NumEntropyIx; entropyIx++)
             {
                 // We can only apply kPalette or kPaletteAndSpatial if we can indeed use a palette.
                 if ((entropyIx != EntropyIx.Palette && entropyIx != EntropyIx.PaletteAndSpatial) || usePalette)
@@ -614,18 +618,24 @@ internal class Vp8LEncoder : IDisposable
         // Calculate backward references from BGRA image.
         this.HashChain.Fill(bgra, this.quality, width, height, lowEffort);
 
+        // The histogram image has its own hash chain, so the hash chain of the image stays valid for the next sub-config.
+        using Vp8LHashChain histogramHashChain = new(this.memoryAllocator, histogramImageXySize);
+
+        // Each sub-config restarts at the same write position. The writers swap, so the start is kept as a value, not as a writer.
         Vp8LBitWriter bitWriterBest = config.SubConfigs.Count > 1 ? this.bitWriter.Clone() : this.bitWriter;
-        Vp8LBitWriter bwInit = this.bitWriter;
+        (ulong Bits, int Used, int Cur) bwInit = this.bitWriter.Position;
         bool isFirstIteration = true;
         foreach (CrunchSubConfig subConfig in config.SubConfigs)
         {
+            // Each sub-config starts from the same maximum cache size. GetBackwardReferences sets the best cache size of this sub-config.
+            int subConfigCacheBits = cacheBits;
             Vp8LBackwardRefs refsBest = BackwardReferenceEncoder.GetBackwardReferences(
                 width,
                 height,
                 bgra,
                 this.quality,
                 subConfig.Lz77,
-                ref cacheBits,
+                ref subConfigCacheBits,
                 this.memoryAllocator,
                 this.HashChain,
                 this.Refs[0],
@@ -636,8 +646,8 @@ internal class Vp8LEncoder : IDisposable
             Vp8LBackwardRefs refsTmp = this.Refs[refsBest.Equals(this.Refs[0]) ? 1 : 0];
 
             this.bitWriter.Reset(bwInit);
-            using OwnedVp8LHistogram tmpHisto = OwnedVp8LHistogram.Create(this.memoryAllocator, cacheBits);
-            using Vp8LHistogramSet histogramImage = new(this.memoryAllocator, histogramImageXySize, cacheBits);
+            using OwnedVp8LHistogram tmpHisto = OwnedVp8LHistogram.Create(this.memoryAllocator, subConfigCacheBits);
+            using Vp8LHistogramSet histogramImage = new(this.memoryAllocator, histogramImageXySize, subConfigCacheBits);
 
             // Build histogram image and symbols from backward references.
             HistogramEncoder.GetHistoImageSymbols(
@@ -647,7 +657,7 @@ internal class Vp8LEncoder : IDisposable
                 refsBest,
                 this.quality,
                 this.HistoBits,
-                cacheBits,
+                subConfigCacheBits,
                 histogramImage,
                 tmpHisto,
                 histogramSymbols);
@@ -660,10 +670,10 @@ internal class Vp8LEncoder : IDisposable
             GetHuffBitLengthsAndCodes(histogramImage, huffmanCodes);
 
             // Color Cache parameters.
-            if (cacheBits > 0)
+            if (subConfigCacheBits > 0)
             {
                 this.bitWriter.PutBits(1, 1);
-                this.bitWriter.PutBits((uint)cacheBits, 4);
+                this.bitWriter.PutBits((uint)subConfigCacheBits, 4);
             }
             else
             {
@@ -693,7 +703,7 @@ internal class Vp8LEncoder : IDisposable
                 this.bitWriter.PutBits((uint)(this.HistoBits - 2), 3);
                 this.EncodeImageNoHuffman(
                     histogramBgra,
-                    this.HashChain,
+                    histogramHashChain,
                     refsTmp,
                     this.Refs[2],
                     LosslessUtils.SubSampleSize(width, this.HistoBits),

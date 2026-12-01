@@ -220,7 +220,7 @@ internal static unsafe class PredictorEncoder
 
         // Position and size of the strip covering the tile and adjacent columns if they exist.
         int contextStartX = startX - haveLeft;
-        int contextWidth = maxX + haveLeft + (maxX < width ? 1 : 0) - startX;
+        int contextWidth = maxX + haveLeft + (maxX < width - startX ? 1 : 0);
         int tilesPerRow = LosslessUtils.SubSampleSize(width, bits);
 
         // Prediction modes of the left and above neighbor tiles.

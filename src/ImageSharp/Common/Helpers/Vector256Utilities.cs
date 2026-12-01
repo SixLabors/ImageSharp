@@ -139,6 +139,7 @@ internal static class Vector256_
         Vector256<uint> ordinary = Vector256.LessThan(
             value.AsUInt32() - Vector256.Create(SmallestNormalBits),
             Vector256.Create(InfinityBits - SmallestNormalBits));
+
         bool special = (ordinary | zero.AsUInt32()) != Vector256<uint>.AllBitsSet;
 
         Vector256<uint> small = default;
@@ -208,6 +209,61 @@ internal static class Vector256_
         // (a | b) - ((a ^ b) >> 1) equals (a + b + 1) >> 1 without the carry into a wider lane:
         // a + b = 2 * (a & b) + (a ^ b), and the shared and differing bits round up together.
         return (left | right) - ((left ^ right) >>> 1);
+    }
+
+    /// <summary>
+    /// Average packed unsigned 8-bit integers in <paramref name="left"/> and <paramref name="right"/>, rounding down, and store the results.
+    /// </summary>
+    /// <param name="left">
+    /// The first vector containing packed unsigned 8-bit integers to average.
+    /// </param>
+    /// <param name="right">
+    /// The second vector containing packed unsigned 8-bit integers to average.
+    /// </param>
+    /// <returns>
+    /// A vector containing (<paramref name="left"/> + <paramref name="right"/>) &gt;&gt; 1 in each of its 32 lanes.
+    /// </returns>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public static Vector256<byte> AverageRoundDown(Vector256<byte> left, Vector256<byte> right)
+    {
+        if (Avx2.IsSupported)
+        {
+            // VPAVGB rounds up. The complement of both inputs and of the result gives the average rounded down:
+            // 255 - ((255 - a) + (255 - b) + 1) / 2, rounded down, is (a + b) / 2, rounded down.
+            return ~Avx2.Average(~left, ~right);
+        }
+
+        // (a & b) + ((a ^ b) >> 1) equals (a + b) >> 1 without the carry into a wider lane:
+        // a + b = 2 * (a & b) + (a ^ b), and the shift drops the low bit of the differing bits.
+        return (left & right) + ((left ^ right) >>> 1);
+    }
+
+    /// <summary>
+    /// Multiply the packed 16-bit unsigned integers in <paramref name="left"/> and <paramref name="right"/>, producing
+    /// intermediate unsigned 32-bit integers, and store the high 16 bits of the intermediate integers in the result.
+    /// </summary>
+    /// <param name="left">
+    /// The first vector containing packed 16-bit unsigned integers to multiply.
+    /// </param>
+    /// <param name="right">
+    /// The second vector containing packed 16-bit unsigned integers to multiply.
+    /// </param>
+    /// <returns>
+    /// A vector containing the high 16 bits of the products of the packed 16-bit unsigned integers
+    /// from <paramref name="left"/> and <paramref name="right"/>, in each of its 16 lanes.
+    /// </returns>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public static Vector256<ushort> MultiplyHigh(Vector256<ushort> left, Vector256<ushort> right)
+    {
+        if (Avx2.IsSupported)
+        {
+            return Avx2.MultiplyHigh(left, right);
+        }
+
+        // Each 32-bit lane holds the full product of two 16-bit values, so the shift gives the exact high half.
+        (Vector256<uint> leftLow, Vector256<uint> leftHigh) = Vector256.Widen(left);
+        (Vector256<uint> rightLow, Vector256<uint> rightHigh) = Vector256.Widen(right);
+        return Vector256.Narrow((leftLow * rightLow) >>> 16, (leftHigh * rightHigh) >>> 16);
     }
 
     /// <summary>
@@ -807,6 +863,44 @@ internal static class Vector256_
         return Vector256.Create(
             Vector128_.Gather(ref table, indices.GetLower()),
             Vector128_.Gather(ref table, indices.GetUpper()));
+    }
+
+    /// <summary>
+    /// Shifts eight unsigned 32-bit lanes left by their corresponding lane counts, inserting zero bits.
+    /// </summary>
+    /// <param name="value">The eight unsigned words.</param>
+    /// <param name="count">The per-lane shift counts. Each count must be from zero through 31.</param>
+    /// <returns>The shifted unsigned words in the same lane order.</returns>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public static Vector256<uint> ShiftLeftLogicalVariable(Vector256<uint> value, Vector256<uint> count)
+    {
+        if (Avx2.IsSupported)
+        {
+            return Avx2.ShiftLeftLogicalVariable(value, count);
+        }
+
+        return Vector256.Create(
+            Vector128_.ShiftLeftLogicalVariable(value.GetLower(), count.GetLower()),
+            Vector128_.ShiftLeftLogicalVariable(value.GetUpper(), count.GetUpper()));
+    }
+
+    /// <summary>
+    /// Shifts four unsigned 64-bit lanes left by their corresponding lane counts, inserting zero bits.
+    /// </summary>
+    /// <param name="value">The four unsigned 64-bit words.</param>
+    /// <param name="count">The per-lane shift counts. Each count must be from zero through 63.</param>
+    /// <returns>The shifted unsigned 64-bit words in the same lane order.</returns>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public static Vector256<ulong> ShiftLeftLogicalVariable(Vector256<ulong> value, Vector256<ulong> count)
+    {
+        if (Avx2.IsSupported)
+        {
+            return Avx2.ShiftLeftLogicalVariable(value, count);
+        }
+
+        return Vector256.Create(
+            Vector128_.ShiftLeftLogicalVariable(value.GetLower(), count.GetLower()),
+            Vector128_.ShiftLeftLogicalVariable(value.GetUpper(), count.GetUpper()));
     }
 
     /// <summary>

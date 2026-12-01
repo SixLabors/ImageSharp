@@ -21,6 +21,9 @@ namespace SixLabors.ImageSharp.Formats.Gif;
 /// </summary>
 internal sealed class GifEncoderCore
 {
+    /// <summary>
+    /// The encoder options.
+    /// </summary>
     private readonly GifEncoder encoder;
 
     /// <summary>
@@ -269,6 +272,13 @@ internal sealed class GifEncoderCore
         }
     }
 
+    /// <summary>
+    /// Gets a copy of the GIF metadata of a frame. A frame of the global color table gets the transparency index of that table.
+    /// </summary>
+    /// <typeparam name="TPixel">The pixel format.</typeparam>
+    /// <param name="frame">The frame.</param>
+    /// <param name="transparencyIndex">The transparency index of the global color table, or -1 when it has none.</param>
+    /// <returns>The metadata copy.</returns>
     private static GifFrameMetadata GetGifFrameMetadata<TPixel>(ImageFrame<TPixel> frame, int transparencyIndex)
         where TPixel : unmanaged, IPixel<TPixel>
     {
@@ -475,6 +485,20 @@ internal sealed class GifEncoderCore
         this.WriteImageData(indices, stream, quantized.Palette.Length, metadata.TransparencyIndex);
     }
 
+    /// <summary>
+    /// Quantizes the area of a frame with a local or the global palette, and sets the transparency of the frame metadata.
+    /// </summary>
+    /// <typeparam name="TPixel">The pixel format.</typeparam>
+    /// <param name="encodingFrame">The frame to quantize.</param>
+    /// <param name="globalQuantizer">The quantizer of the global color table.</param>
+    /// <param name="globalFrameQuantizer">The frame quantizer of the global palette.</param>
+    /// <param name="bounds">The area of the frame to quantize.</param>
+    /// <param name="metadata">The metadata of the frame. It gets the transparency.</param>
+    /// <param name="useLocal">Whether the frame uses a local color table.</param>
+    /// <param name="requiresTransparency">Whether the frame needs a transparent index.</param>
+    /// <param name="transparencyIndex">The transparency index of the global palette, or -1 when it has none.</param>
+    /// <param name="transparentColor">The color of the transparent index.</param>
+    /// <returns>The indexed frame.</returns>
     private IndexedImageFrame<TPixel> QuantizeFrameAndUpdateMetadata<TPixel>(
         ImageFrame<TPixel> encodingFrame,
         IQuantizer globalQuantizer,
@@ -598,6 +622,11 @@ internal sealed class GifEncoderCore
         return quantized;
     }
 
+    /// <summary>
+    /// Limits a palette index to the byte range.
+    /// </summary>
+    /// <param name="value">The index.</param>
+    /// <returns>The index from 0 to 255.</returns>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     private static byte ClampIndex(int value) => (byte)Math.Clamp(value, byte.MinValue, byte.MaxValue);
 
@@ -826,9 +855,11 @@ internal sealed class GifEncoderCore
             disposalMode: metadata.DisposalMode,
             transparencyFlag: hasTransparency);
 
+        // The delay field has 16 bits. A delay outside the field is written as the nearest delay that the field holds. The other
+        // encoders also saturate a frame delay that their format cannot hold.
         GifGraphicControlExtension extension = new(
             packed: packedValue,
-            delayTime: (ushort)metadata.FrameDelay,
+            delayTime: (ushort)Math.Clamp(metadata.FrameDelay, 0, ushort.MaxValue),
             transparencyIndex: hasTransparency ? metadata.TransparencyIndex : byte.MinValue);
 
         this.WriteExtension(extension, stream);

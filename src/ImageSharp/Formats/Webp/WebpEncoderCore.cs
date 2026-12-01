@@ -55,8 +55,8 @@ internal sealed class WebpEncoderCore
     private readonly int filterStrength;
 
     /// <summary>
-    /// Flag indicating whether to preserve the exact RGB values under transparent area. Otherwise, discard this invisible
-    /// RGB information for better compression.
+    /// The mode for the RGB values of transparent pixels. <see cref="TransparentColorMode.Clear"/> sets all components
+    /// of each source pixel with zero alpha to zero before the encode.
     /// </summary>
     private readonly TransparentColorMode transparentColorMode;
 
@@ -165,10 +165,12 @@ internal sealed class WebpEncoderCore
         ushort repeatCount = this.repeatCount ?? webpMetadata.RepeatCount;
 
         // Borrow the same row scratch for every frame and both compression paths. Direct sRGB packing needs no scratch.
-        using IMemoryOwner<Vector4>? vectorBuffer = converter is null ? null : this.memoryAllocator.Allocate<Vector4>(image.Width);
-        using IMemoryOwner<Rgb>? rgbBuffer = converter is null ? null : this.memoryAllocator.Allocate<Rgb>(image.Width);
+        // The clear of transparent pixels also uses the vector row, as in the other encoders.
+        bool clearTransparentPixels = EncodingUtilities.ShouldReplaceTransparentPixels<TPixel>(this.transparentColorMode);
+        using IMemoryOwner<Vector4>? vectorBuffer =
+            converter is null && !clearTransparentPixels ? null : this.memoryAllocator.Allocate<Vector4>(image.Width);
+
         Span<Vector4> vectors = vectorBuffer is null ? default : vectorBuffer.GetSpan();
-        Span<Rgb> rgb = rgbBuffer is null ? default : rgbBuffer.GetSpan();
 
         if (lossless)
         {
@@ -194,7 +196,7 @@ internal sealed class WebpEncoderCore
 
             cancellationToken.ThrowIfCancellationRequested();
 
-            hasAlpha |= encoder.Encode(previousFrame, previousFrame.Bounds, frameMetadata, stream, hasAnimation, converter, vectors, rgb);
+            hasAlpha |= encoder.Encode(previousFrame, previousFrame.Bounds, frameMetadata, stream, hasAnimation, converter, vectors);
 
             if (hasAnimation)
             {
@@ -229,19 +231,9 @@ internal sealed class WebpEncoderCore
                             blend,
                             ClampingMode.Even);
 
-                    using Vp8LEncoder animatedEncoder = new(
-                        this.memoryAllocator,
-                        this.configuration,
-                        bounds.Width,
-                        bounds.Height,
-                        this.quality,
-                        this.skipMetadata,
-                        this.method,
-                        this.transparentColorMode,
-                        this.nearLossless,
-                        this.nearLosslessQuality);
-
-                    hasAlpha |= animatedEncoder.Encode(encodingFrame, bounds, frameMetadata, stream, hasAnimation, converter, vectors, rgb);
+                    // The root encoder has buffers for the whole canvas, and the bounds of a frame are inside the canvas. Each encode derives
+                    // all transforms, palettes and references again, so the frames reuse the root encoder and its buffers.
+                    hasAlpha |= encoder.Encode(encodingFrame, bounds, frameMetadata, stream, hasAnimation, converter, vectors);
 
                     previousFrame = currentFrame;
                     previousDisposal = frameMetadata.DisposalMode;
@@ -263,7 +255,8 @@ internal sealed class WebpEncoderCore
                 this.entropyPasses,
                 this.filterStrength,
                 this.spatialNoiseShaping,
-                this.alphaCompression);
+                this.alphaCompression,
+                this.transparentColorMode);
 
             long initialPosition = stream.Position;
             bool hasAlpha = false;
@@ -278,7 +271,7 @@ internal sealed class WebpEncoderCore
                 WebpFrameMetadata frameMetadata = previousFrame.Metadata.GetWebpMetadata();
                 FrameDisposalMode previousDisposal = frameMetadata.DisposalMode;
 
-                hasAlpha |= encoder.EncodeAnimation(previousFrame, stream, previousFrame.Bounds, frameMetadata, outputIccProfile, converter, vectors, rgb);
+                hasAlpha |= encoder.EncodeAnimation(previousFrame, stream, previousFrame.Bounds, frameMetadata, outputIccProfile, converter, vectors);
 
                 // Encode additional frames
                 // This frame is reused to store de-duplicated pixel buffers.
@@ -309,20 +302,9 @@ internal sealed class WebpEncoderCore
                             blend,
                             ClampingMode.Even);
 
-                    using Vp8Encoder animatedEncoder = new(
-                        this.memoryAllocator,
-                        this.configuration,
-                        bounds.Width,
-                        bounds.Height,
-                        this.quality,
-                        this.skipMetadata,
-                        this.method,
-                        this.entropyPasses,
-                        this.filterStrength,
-                        this.spatialNoiseShaping,
-                        this.alphaCompression);
-
-                    hasAlpha |= animatedEncoder.EncodeAnimation(encodingFrame, stream, bounds, frameMetadata, outputIccProfile, converter, vectors, rgb);
+                    // The frame bounds are inside the image, so the buffers of the image-size encoder hold every frame.
+                    // Each frame starts from the state of a new encoder, so the output is the same as with an encoder for each frame.
+                    hasAlpha |= encoder.EncodeAnimation(encodingFrame, stream, bounds, frameMetadata, outputIccProfile, converter, vectors);
 
                     previousFrame = currentFrame;
                     previousDisposal = frameMetadata.DisposalMode;
@@ -333,7 +315,7 @@ internal sealed class WebpEncoderCore
             else
             {
                 cancellationToken.ThrowIfCancellationRequested();
-                encoder.EncodeStatic(stream, image, outputIccProfile, converter, vectors, rgb);
+                encoder.EncodeStatic(stream, image, outputIccProfile, converter, vectors);
                 encoder.EncodeFooter(image, in vp8x, hasAlpha, stream, initialPosition);
             }
         }

@@ -8,446 +8,266 @@ using SixLabors.ImageSharp.Common.Helpers;
 
 namespace SixLabors.ImageSharp.Formats.Webp.Lossless;
 
+/// <summary>
+/// Collects the histograms of the color transform that the encoder uses to choose the color transform multipliers.
+/// </summary>
 internal static class ColorSpaceTransformUtils
 {
-    public static void CollectColorBlueTransforms(Span<uint> bgra, int stride, int tileWidth, int tileHeight, int greenToBlue, int redToBlue, Span<int> histo)
+    /// <summary>
+    /// Defines the transform of a packed ARGB pixel to one transformed color channel, the index of its histogram bin.
+    /// </summary>
+    /// <remarks>
+    /// Each pixel is one little-endian uint: blue in bits 0..7, green in bits 8..15, red in bits 16..23 and alpha in
+    /// bits 24..31. A delta is <c>(multiplier * color) &gt;&gt; 5</c>, with both values signed 8-bit. The vector forms put
+    /// the color in the high byte of the low 16-bit lane of each pixel, which is <c>color * 256</c>, and multiply by
+    /// <see cref="LosslessUtils.Cst5b(int)"/>, which is <c>multiplier * 8</c>. The signed high multiply then gives
+    /// <c>(color * multiplier) &gt;&gt; 5</c>. The high 16-bit lane of each pixel is zero, so its product is zero.
+    /// Only the low byte of the result is kept, so the vector forms give the same index as the scalar form.
+    /// </remarks>
+    private interface IColorIndexOperator
     {
-        if (Vector256.IsHardwareAccelerated && tileWidth >= 16)
-        {
-            const int span = 16;
-            Span<ushort> values = stackalloc ushort[span];
+        /// <summary>
+        /// Gets the transformed channel of one pixel.
+        /// </summary>
+        /// <param name="argb">The pixel.</param>
+        /// <returns>The transformed channel, from 0 to 255.</returns>
+        public int Index(uint argb);
 
-            // These shuffle masks are safe for use with Avx2.Shuffle because all indices are within their respective 128-bit lanes (0-15 for the low mask, 16-31 for the high mask),
-            // and all disabled lanes are set to 0xFF to zero those bytes per the vpshufb specification. This guarantees lane-local shuffling with no cross-lane violations.
-            Vector256<byte> collectColorBlueTransformsShuffleLowMask256 = Vector256.Create(
-                255,
-                2,
-                255,
-                6,
-                255,
-                10,
-                255,
-                14,
-                255,
-                255,
-                255,
-                255,
-                255,
-                255,
-                255,
-                255,
-                255,
-                18,
-                255,
-                22,
-                255,
-                26,
-                255,
-                30,
-                255,
-                255,
-                255,
-                255,
-                255,
-                255,
-                255,
-                255);
+        /// <summary>
+        /// Gets the transformed channel of four pixels.
+        /// </summary>
+        /// <param name="argb">The pixels.</param>
+        /// <returns>The transformed channels, from 0 to 255, one in each lane.</returns>
+        public Vector128<uint> Index(Vector128<uint> argb);
 
-            Vector256<byte> collectColorBlueTransformsShuffleHighMask256 = Vector256.Create(
-                255,
-                255,
-                255,
-                255,
-                255,
-                255,
-                255,
-                255,
-                255,
-                2,
-                255,
-                6,
-                255,
-                10,
-                255,
-                14,
-                255,
-                255,
-                255,
-                255,
-                255,
-                255,
-                255,
-                255,
-                255,
-                18,
-                255,
-                22,
-                255,
-                26,
-                255,
-                30);
+        /// <summary>
+        /// Gets the transformed channel of eight pixels.
+        /// </summary>
+        /// <param name="argb">The pixels.</param>
+        /// <returns>The transformed channels, from 0 to 255, one in each lane.</returns>
+        public Vector256<uint> Index(Vector256<uint> argb);
 
-            Vector256<byte> collectColorBlueTransformsGreenBlueMask256 = Vector256.Create(
-                255,
-                255,
-                0,
-                0,
-                255,
-                255,
-                0,
-                0,
-                255,
-                255,
-                0,
-                0,
-                255,
-                255,
-                0,
-                0,
-                255,
-                255,
-                0,
-                0,
-                255,
-                255,
-                0,
-                0,
-                255,
-                255,
-                0,
-                0,
-                255,
-                255,
-                0,
-                0);
-
-            Vector256<byte> collectColorBlueTransformsGreenMask256 = Vector256.Create(
-                0,
-                255,
-                0,
-                255,
-                0,
-                255,
-                0,
-                255,
-                0,
-                255,
-                0,
-                255,
-                0,
-                255,
-                0,
-                255,
-                0,
-                255,
-                0,
-                255,
-                0,
-                255,
-                0,
-                255,
-                0,
-                255,
-                0,
-                255,
-                0,
-                255,
-                0,
-                255);
-
-            Vector256<byte> collectColorBlueTransformsBlueMask256 = Vector256.Create(
-                255,
-                0,
-                255,
-                0,
-                255,
-                0,
-                255,
-                0,
-                255,
-                0,
-                255,
-                0,
-                255,
-                0,
-                255,
-                0,
-                255,
-                0,
-                255,
-                0,
-                255,
-                0,
-                255,
-                0,
-                255,
-                0,
-                255,
-                0,
-                255,
-                0,
-                255,
-                0);
-
-            Vector256<short> multsr = Vector256.Create(LosslessUtils.Cst5b(redToBlue));
-            Vector256<short> multsg = Vector256.Create(LosslessUtils.Cst5b(greenToBlue));
-            for (int y = 0; y < tileHeight; y++)
-            {
-                Span<uint> srcSpan = bgra[(y * stride)..];
-                ref uint inputRef = ref MemoryMarshal.GetReference(srcSpan);
-                for (nuint x = 0; x <= (uint)tileWidth - span; x += span)
-                {
-                    nuint input0Idx = x;
-                    nuint input1Idx = x + (span / 2);
-                    Vector256<byte> input0 = Unsafe.As<uint, Vector256<uint>>(ref Unsafe.Add(ref inputRef, input0Idx)).AsByte();
-                    Vector256<byte> input1 = Unsafe.As<uint, Vector256<uint>>(ref Unsafe.Add(ref inputRef, input1Idx)).AsByte();
-                    Vector256<byte> r0 = Vector256_.ShufflePerLane(input0, collectColorBlueTransformsShuffleLowMask256);
-                    Vector256<byte> r1 = Vector256_.ShufflePerLane(input1, collectColorBlueTransformsShuffleHighMask256);
-                    Vector256<byte> r = r0 | r1;
-                    Vector256<byte> gb0 = input0 & collectColorBlueTransformsGreenBlueMask256;
-                    Vector256<byte> gb1 = input1 & collectColorBlueTransformsGreenBlueMask256;
-                    Vector256<ushort> gb = Vector256_.PackUnsignedSaturate(gb0.AsInt32(), gb1.AsInt32());
-                    Vector256<byte> g = gb.AsByte() & collectColorBlueTransformsGreenMask256;
-                    Vector256<short> a = Vector256_.MultiplyHigh(r.AsInt16(), multsr);
-                    Vector256<short> b = Vector256_.MultiplyHigh(g.AsInt16(), multsg);
-                    Vector256<byte> c = gb.AsByte() - b.AsByte();
-                    Vector256<byte> d = c - a.AsByte();
-                    Vector256<byte> e = d & collectColorBlueTransformsBlueMask256;
-
-                    ref ushort outputRef = ref MemoryMarshal.GetReference(values);
-                    Unsafe.As<ushort, Vector256<ushort>>(ref outputRef) = e.AsUInt16();
-
-                    for (int i = 0; i < span; i++)
-                    {
-                        ++histo[values[i]];
-                    }
-                }
-            }
-
-            int leftOver = tileWidth & (span - 1);
-            if (leftOver > 0)
-            {
-                CollectColorBlueTransformsScalar(bgra[(tileWidth - leftOver)..], stride, leftOver, tileHeight, greenToBlue, redToBlue, histo);
-            }
-        }
-        else if (Vector128.IsHardwareAccelerated)
-        {
-            const int span = 8;
-            Span<ushort> values = stackalloc ushort[span];
-            Vector128<byte> collectColorBlueTransformsShuffleLowMask = Vector128.Create(
-                255,
-                2,
-                255,
-                6,
-                255,
-                10,
-                255,
-                14,
-                255,
-                255,
-                255,
-                255,
-                255,
-                255,
-                255,
-                255);
-
-            Vector128<byte> collectColorBlueTransformsShuffleHighMask = Vector128.Create(
-                255,
-                255,
-                255,
-                255,
-                255,
-                255,
-                255,
-                255,
-                255,
-                2,
-                255,
-                6,
-                255,
-                10,
-                255,
-                14);
-
-            Vector128<byte> collectColorBlueTransformsGreenBlueMask = Vector128.Create(255, 255, 0, 0, 255, 255, 0, 0, 255, 255, 0, 0, 255, 255, 0, 0);
-            Vector128<byte> collectColorBlueTransformsGreenMask = Vector128.Create(0, 255, 0, 255, 0, 255, 0, 255, 0, 255, 0, 255, 0, 255, 0, 255);
-            Vector128<byte> collectColorBlueTransformsBlueMask = Vector128.Create(255, 0, 255, 0, 255, 0, 255, 0, 255, 0, 255, 0, 255, 0, 255, 0);
-            Vector128<short> multsr = Vector128.Create(LosslessUtils.Cst5b(redToBlue));
-            Vector128<short> multsg = Vector128.Create(LosslessUtils.Cst5b(greenToBlue));
-            for (int y = 0; y < tileHeight; y++)
-            {
-                Span<uint> srcSpan = bgra[(y * stride)..];
-                ref uint inputRef = ref MemoryMarshal.GetReference(srcSpan);
-                for (nuint x = 0; (int)x <= tileWidth - span; x += span)
-                {
-                    nuint input0Idx = x;
-                    nuint input1Idx = x + (span / 2);
-                    Vector128<byte> input0 = Unsafe.As<uint, Vector128<uint>>(ref Unsafe.Add(ref inputRef, input0Idx)).AsByte();
-                    Vector128<byte> input1 = Unsafe.As<uint, Vector128<uint>>(ref Unsafe.Add(ref inputRef, input1Idx)).AsByte();
-                    Vector128<byte> r0 = Vector128.ShuffleNative(input0, collectColorBlueTransformsShuffleLowMask);
-                    Vector128<byte> r1 = Vector128.ShuffleNative(input1, collectColorBlueTransformsShuffleHighMask);
-                    Vector128<byte> r = r0 | r1;
-                    Vector128<byte> gb0 = input0 & collectColorBlueTransformsGreenBlueMask;
-                    Vector128<byte> gb1 = input1 & collectColorBlueTransformsGreenBlueMask;
-                    Vector128<ushort> gb = Vector128_.PackUnsignedSaturate(gb0.AsInt32(), gb1.AsInt32());
-                    Vector128<byte> g = gb.AsByte() & collectColorBlueTransformsGreenMask;
-                    Vector128<short> a = Vector128_.MultiplyHigh(r.AsInt16(), multsr);
-                    Vector128<short> b = Vector128_.MultiplyHigh(g.AsInt16(), multsg);
-                    Vector128<byte> c = gb.AsByte() - b.AsByte();
-                    Vector128<byte> d = c - a.AsByte();
-                    Vector128<byte> e = d & collectColorBlueTransformsBlueMask;
-
-                    ref ushort outputRef = ref MemoryMarshal.GetReference(values);
-                    Unsafe.As<ushort, Vector128<ushort>>(ref outputRef) = e.AsUInt16();
-
-                    for (int i = 0; i < span; i++)
-                    {
-                        ++histo[values[i]];
-                    }
-                }
-            }
-
-            int leftOver = tileWidth & (span - 1);
-            if (leftOver > 0)
-            {
-                CollectColorBlueTransformsScalar(bgra[(tileWidth - leftOver)..], stride, leftOver, tileHeight, greenToBlue, redToBlue, histo);
-            }
-        }
-        else
-        {
-            CollectColorBlueTransformsScalar(bgra, stride, tileWidth, tileHeight, greenToBlue, redToBlue, histo);
-        }
+        /// <summary>
+        /// Gets the transformed channel of sixteen pixels.
+        /// </summary>
+        /// <param name="argb">The pixels.</param>
+        /// <returns>The transformed channels, from 0 to 255, one in each lane.</returns>
+        public Vector512<uint> Index(Vector512<uint> argb);
     }
 
-    private static void CollectColorBlueTransformsScalar(
-        ReadOnlySpan<uint> bgra,
+    /// <summary>
+    /// Adds the blue channel of each tile pixel after the color transform to a histogram.
+    /// </summary>
+    /// <param name="bgra">The first pixel of the tile.</param>
+    /// <param name="stride">The number of pixels between tile rows.</param>
+    /// <param name="tileWidth">The tile width.</param>
+    /// <param name="tileHeight">The tile height.</param>
+    /// <param name="greenToBlue">The green-to-blue multiplier.</param>
+    /// <param name="redToBlue">The red-to-blue multiplier.</param>
+    /// <param name="histo">The histogram with 256 bins.</param>
+    public static void CollectColorBlueTransforms(Span<uint> bgra, int stride, int tileWidth, int tileHeight, int greenToBlue, int redToBlue, Span<int> histo)
+        => CollectHistogram(bgra, stride, tileWidth, tileHeight, new BlueIndexOperator(greenToBlue, redToBlue), histo);
+
+    /// <summary>
+    /// Adds the red channel of each tile pixel after the color transform to a histogram.
+    /// </summary>
+    /// <param name="bgra">The first pixel of the tile.</param>
+    /// <param name="stride">The number of pixels between tile rows.</param>
+    /// <param name="tileWidth">The tile width.</param>
+    /// <param name="tileHeight">The tile height.</param>
+    /// <param name="greenToRed">The green-to-red multiplier.</param>
+    /// <param name="histo">The histogram with 256 bins.</param>
+    public static void CollectColorRedTransforms(Span<uint> bgra, int stride, int tileWidth, int tileHeight, int greenToRed, Span<int> histo)
+        => CollectHistogram(bgra, stride, tileWidth, tileHeight, new RedIndexOperator(greenToRed), histo);
+
+    /// <summary>
+    /// Adds the transformed channel of each tile pixel to a histogram.
+    /// </summary>
+    /// <typeparam name="TOperator">The channel transform.</typeparam>
+    /// <param name="bgra">The first pixel of the tile.</param>
+    /// <param name="stride">The number of pixels between tile rows.</param>
+    /// <param name="tileWidth">The tile width.</param>
+    /// <param name="tileHeight">The tile height.</param>
+    /// <param name="operation">The channel transform and its multipliers.</param>
+    /// <param name="histo">The histogram with 256 bins.</param>
+    private static void CollectHistogram<TOperator>(
+        Span<uint> bgra,
         int stride,
         int tileWidth,
         int tileHeight,
-        int greenToBlue,
-        int redToBlue,
+        TOperator operation,
         Span<int> histo)
+        where TOperator : struct, IColorIndexOperator
     {
-        int pos = 0;
-        while (tileHeight-- > 0)
-        {
-            for (int x = 0; x < tileWidth; x++)
-            {
-                int idx = LosslessUtils.TransformColorBlue((sbyte)greenToBlue, (sbyte)redToBlue, bgra[pos + x]);
-                ++histo[idx];
-            }
+        // The bin increments are scalar, so a vector form stores its indices here first. The 16 entries are the lane
+        // count of the widest vector.
+        InlineArray16<uint> indices = default;
+        ref uint indexBase = ref indices[0];
+        ref uint tileBase = ref MemoryMarshal.GetReference(bgra);
+        nuint width = (uint)tileWidth;
 
-            pos += stride;
-        }
-    }
-
-    public static void CollectColorRedTransforms(Span<uint> bgra, int stride, int tileWidth, int tileHeight, int greenToRed, Span<int> histo)
-    {
-        if (Vector256.IsHardwareAccelerated && tileWidth >= 16)
+        for (int y = 0; y < tileHeight; y++)
         {
-            Vector256<byte> collectColorRedTransformsGreenMask256 = Vector256.Create(0x00ff00).AsByte();
-            Vector256<byte> collectColorRedTransformsAndMask256 = Vector256.Create((short)0xff).AsByte();
-            Vector256<short> multsg = Vector256.Create(LosslessUtils.Cst5b(greenToRed));
-            const int span = 16;
-            Span<ushort> values = stackalloc ushort[span];
-            for (int y = 0; y < tileHeight; y++)
+            ref uint row = ref Unsafe.Add(ref tileBase, (uint)(y * stride));
+            nuint x = 0;
+
+            // The same column flows through descending widths, so a tile width that is not a multiple of the widest
+            // register keeps a vectorized tail. The bins count each pixel once, in any order.
+            if (Vector512.IsHardwareAccelerated)
             {
-                Span<uint> srcSpan = bgra[(y * stride)..];
-                ref uint inputRef = ref MemoryMarshal.GetReference(srcSpan);
-                for (nuint x = 0; x <= (uint)tileWidth - span; x += span)
+                for (; x + (uint)Vector512<uint>.Count <= width; x += (uint)Vector512<uint>.Count)
                 {
-                    nuint input0Idx = x;
-                    nuint input1Idx = x + (span / 2);
-                    Vector256<byte> input0 = Unsafe.As<uint, Vector256<uint>>(ref Unsafe.Add(ref inputRef, input0Idx)).AsByte();
-                    Vector256<byte> input1 = Unsafe.As<uint, Vector256<uint>>(ref Unsafe.Add(ref inputRef, input1Idx)).AsByte();
-                    Vector256<byte> g0 = input0 & collectColorRedTransformsGreenMask256; // 0 0  | g 0
-                    Vector256<byte> g1 = input1 & collectColorRedTransformsGreenMask256;
-                    Vector256<ushort> g = Vector256_.PackUnsignedSaturate(g0.AsInt32(), g1.AsInt32()); // g 0
-                    Vector256<int> a0 = Vector256.ShiftRightLogical(input0.AsInt32(), 16); // 0 0  | x r
-                    Vector256<int> a1 = Vector256.ShiftRightLogical(input1.AsInt32(), 16);
-                    Vector256<ushort> a = Vector256_.PackUnsignedSaturate(a0, a1); // x r
-                    Vector256<short> b = Vector256_.MultiplyHigh(g.AsInt16(), multsg); // x dr
-                    Vector256<byte> c = a.AsByte() - b.AsByte(); // x r'
-                    Vector256<byte> d = c & collectColorRedTransformsAndMask256; // 0 r'
-
-                    ref ushort outputRef = ref MemoryMarshal.GetReference(values);
-                    Unsafe.As<ushort, Vector256<ushort>>(ref outputRef) = d.AsUInt16();
-
-                    for (int i = 0; i < span; i++)
+                    operation.Index(Vector512.LoadUnsafe(ref row, x)).StoreUnsafe(ref indexBase);
+                    for (int i = 0; i < Vector512<uint>.Count; i++)
                     {
-                        ++histo[values[i]];
+                        ++histo[(int)indices[i]];
                     }
                 }
             }
 
-            int leftOver = tileWidth & (span - 1);
-            if (leftOver > 0)
+            if (Vector256.IsHardwareAccelerated)
             {
-                CollectColorRedTransformsScalar(bgra[(tileWidth - leftOver)..], stride, leftOver, tileHeight, greenToRed, histo);
-            }
-        }
-        else if (Vector128.IsHardwareAccelerated)
-        {
-            Vector128<byte> collectColorRedTransformsGreenMask = Vector128.Create(0x00ff00).AsByte();
-            Vector128<byte> collectColorRedTransformsAndMask = Vector128.Create((short)0xff).AsByte();
-            Vector128<short> multsg = Vector128.Create(LosslessUtils.Cst5b(greenToRed));
-            const int span = 8;
-            Span<ushort> values = stackalloc ushort[span];
-            for (int y = 0; y < tileHeight; y++)
-            {
-                Span<uint> srcSpan = bgra[(y * stride)..];
-                ref uint inputRef = ref MemoryMarshal.GetReference(srcSpan);
-                for (nuint x = 0; (int)x <= tileWidth - span; x += span)
+                for (; x + (uint)Vector256<uint>.Count <= width; x += (uint)Vector256<uint>.Count)
                 {
-                    nuint input0Idx = x;
-                    nuint input1Idx = x + (span / 2);
-                    Vector128<byte> input0 = Unsafe.As<uint, Vector128<uint>>(ref Unsafe.Add(ref inputRef, input0Idx)).AsByte();
-                    Vector128<byte> input1 = Unsafe.As<uint, Vector128<uint>>(ref Unsafe.Add(ref inputRef, input1Idx)).AsByte();
-                    Vector128<byte> g0 = input0 & collectColorRedTransformsGreenMask; // 0 0  | g 0
-                    Vector128<byte> g1 = input1 & collectColorRedTransformsGreenMask;
-                    Vector128<ushort> g = Vector128_.PackUnsignedSaturate(g0.AsInt32(), g1.AsInt32()); // g 0
-                    Vector128<int> a0 = Vector128.ShiftRightLogical(input0.AsInt32(), 16); // 0 0  | x r
-                    Vector128<int> a1 = Vector128.ShiftRightLogical(input1.AsInt32(), 16);
-                    Vector128<ushort> a = Vector128_.PackUnsignedSaturate(a0, a1); // x r
-                    Vector128<short> b = Vector128_.MultiplyHigh(g.AsInt16(), multsg); // x dr
-                    Vector128<byte> c = a.AsByte() - b.AsByte(); // x r'
-                    Vector128<byte> d = c & collectColorRedTransformsAndMask; // 0 r'
-
-                    ref ushort outputRef = ref MemoryMarshal.GetReference(values);
-                    Unsafe.As<ushort, Vector128<ushort>>(ref outputRef) = d.AsUInt16();
-
-                    for (int i = 0; i < span; i++)
+                    operation.Index(Vector256.LoadUnsafe(ref row, x)).StoreUnsafe(ref indexBase);
+                    for (int i = 0; i < Vector256<uint>.Count; i++)
                     {
-                        ++histo[values[i]];
+                        ++histo[(int)indices[i]];
                     }
                 }
             }
 
-            int leftOver = tileWidth & (span - 1);
-            if (leftOver > 0)
+            if (Vector128.IsHardwareAccelerated)
             {
-                CollectColorRedTransformsScalar(bgra[(tileWidth - leftOver)..], stride, leftOver, tileHeight, greenToRed, histo);
+                for (; x + (uint)Vector128<uint>.Count <= width; x += (uint)Vector128<uint>.Count)
+                {
+                    operation.Index(Vector128.LoadUnsafe(ref row, x)).StoreUnsafe(ref indexBase);
+                    for (int i = 0; i < Vector128<uint>.Count; i++)
+                    {
+                        ++histo[(int)indices[i]];
+                    }
+                }
             }
-        }
-        else
-        {
-            CollectColorRedTransformsScalar(bgra, stride, tileWidth, tileHeight, greenToRed, histo);
+
+            for (; x < width; x++)
+            {
+                ++histo[operation.Index(Unsafe.Add(ref row, x))];
+            }
         }
     }
 
-    private static void CollectColorRedTransformsScalar(ReadOnlySpan<uint> bgra, int stride, int tileWidth, int tileHeight, int greenToRed, Span<int> histo)
+    /// <summary>
+    /// Gets the blue channel after the color transform: blue - delta(green) - delta(red).
+    /// </summary>
+    private readonly struct BlueIndexOperator : IColorIndexOperator
     {
-        int pos = 0;
-        while (tileHeight-- > 0)
-        {
-            for (int x = 0; x < tileWidth; x++)
-            {
-                int idx = LosslessUtils.TransformColorRed((sbyte)greenToRed, bgra[pos + x]);
-                ++histo[idx];
-            }
+        /// <summary>
+        /// The green-to-blue multiplier.
+        /// </summary>
+        private readonly sbyte greenToBlue;
 
-            pos += stride;
+        /// <summary>
+        /// The red-to-blue multiplier.
+        /// </summary>
+        private readonly sbyte redToBlue;
+
+        /// <summary>
+        /// Initializes a new instance of the <see cref="BlueIndexOperator"/> struct.
+        /// </summary>
+        /// <param name="greenToBlue">The green-to-blue multiplier.</param>
+        /// <param name="redToBlue">The red-to-blue multiplier.</param>
+        public BlueIndexOperator(int greenToBlue, int redToBlue)
+        {
+            this.greenToBlue = (sbyte)greenToBlue;
+            this.redToBlue = (sbyte)redToBlue;
+        }
+
+        /// <inheritdoc/>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public int Index(uint argb) => LosslessUtils.TransformColorBlue(this.greenToBlue, this.redToBlue, argb);
+
+        /// <inheritdoc/>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public Vector128<uint> Index(Vector128<uint> argb)
+        {
+            // Green is in the high byte of the low 16-bit lane already. The shift by 8 moves red there.
+            Vector128<uint> highByte = Vector128.Create(0x0000ff00u);
+            Vector128<short> greenDelta = Vector128_.MultiplyHigh((argb & highByte).AsInt16(), Vector128.Create(LosslessUtils.Cst5b(this.greenToBlue)));
+            Vector128<short> redDelta = Vector128_.MultiplyHigh(((argb >>> 8) & highByte).AsInt16(), Vector128.Create(LosslessUtils.Cst5b(this.redToBlue)));
+            return (argb - greenDelta.AsUInt32() - redDelta.AsUInt32()) & Vector128.Create(0xffu);
+        }
+
+        /// <inheritdoc/>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public Vector256<uint> Index(Vector256<uint> argb)
+        {
+            // The same lane layout as the 128-bit form.
+            Vector256<uint> highByte = Vector256.Create(0x0000ff00u);
+            Vector256<short> greenDelta = Vector256_.MultiplyHigh((argb & highByte).AsInt16(), Vector256.Create(LosslessUtils.Cst5b(this.greenToBlue)));
+            Vector256<short> redDelta = Vector256_.MultiplyHigh(((argb >>> 8) & highByte).AsInt16(), Vector256.Create(LosslessUtils.Cst5b(this.redToBlue)));
+            return (argb - greenDelta.AsUInt32() - redDelta.AsUInt32()) & Vector256.Create(0xffu);
+        }
+
+        /// <inheritdoc/>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public Vector512<uint> Index(Vector512<uint> argb)
+        {
+            // The same lane layout as the 128-bit form.
+            Vector512<uint> highByte = Vector512.Create(0x0000ff00u);
+            Vector512<short> greenDelta = Vector512_.MultiplyHigh((argb & highByte).AsInt16(), Vector512.Create(LosslessUtils.Cst5b(this.greenToBlue)));
+            Vector512<short> redDelta = Vector512_.MultiplyHigh(((argb >>> 8) & highByte).AsInt16(), Vector512.Create(LosslessUtils.Cst5b(this.redToBlue)));
+            return (argb - greenDelta.AsUInt32() - redDelta.AsUInt32()) & Vector512.Create(0xffu);
+        }
+    }
+
+    /// <summary>
+    /// Gets the red channel after the color transform: red - delta(green).
+    /// </summary>
+    private readonly struct RedIndexOperator : IColorIndexOperator
+    {
+        /// <summary>
+        /// The green-to-red multiplier.
+        /// </summary>
+        private readonly sbyte greenToRed;
+
+        /// <summary>
+        /// Initializes a new instance of the <see cref="RedIndexOperator"/> struct.
+        /// </summary>
+        /// <param name="greenToRed">The green-to-red multiplier.</param>
+        public RedIndexOperator(int greenToRed) => this.greenToRed = (sbyte)greenToRed;
+
+        /// <inheritdoc/>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public int Index(uint argb) => LosslessUtils.TransformColorRed(this.greenToRed, argb);
+
+        /// <inheritdoc/>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public Vector128<uint> Index(Vector128<uint> argb)
+        {
+            // Green is in the high byte of the low 16-bit lane. The shift by 16 moves red to the low byte.
+            Vector128<uint> green = argb & Vector128.Create(0x0000ff00u);
+            Vector128<short> greenDelta = Vector128_.MultiplyHigh(green.AsInt16(), Vector128.Create(LosslessUtils.Cst5b(this.greenToRed)));
+            return ((argb >>> 16) - greenDelta.AsUInt32()) & Vector128.Create(0xffu);
+        }
+
+        /// <inheritdoc/>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public Vector256<uint> Index(Vector256<uint> argb)
+        {
+            // The same lane layout as the 128-bit form.
+            Vector256<uint> green = argb & Vector256.Create(0x0000ff00u);
+            Vector256<short> greenDelta = Vector256_.MultiplyHigh(green.AsInt16(), Vector256.Create(LosslessUtils.Cst5b(this.greenToRed)));
+            return ((argb >>> 16) - greenDelta.AsUInt32()) & Vector256.Create(0xffu);
+        }
+
+        /// <inheritdoc/>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public Vector512<uint> Index(Vector512<uint> argb)
+        {
+            // The same lane layout as the 128-bit form.
+            Vector512<uint> green = argb & Vector512.Create(0x0000ff00u);
+            Vector512<short> greenDelta = Vector512_.MultiplyHigh(green.AsInt16(), Vector512.Create(LosslessUtils.Cst5b(this.greenToRed)));
+            return ((argb >>> 16) - greenDelta.AsUInt32()) & Vector512.Create(0xffu);
         }
     }
 }

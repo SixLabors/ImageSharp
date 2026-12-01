@@ -404,18 +404,19 @@ public class PixelBlenderTests
     }
 
     [Fact]
-    public void AssociatedHardLightDestAtopRoundsExactMidpointAwayFromZero() =>
+    public void AssociatedHardLightDestAtopRoundsExactMidpointToEven() =>
         FeatureTestRunner.RunWithHwIntrinsicsFeature(
-            RunAssociatedHardLightDestAtopRoundsExactMidpointAwayFromZero,
+            RunAssociatedHardLightDestAtopRoundsExactMidpointToEven,
             HwIntrinsics.AllowAll | HwIntrinsics.DisableAVX512F | HwIntrinsics.DisableAVX | HwIntrinsics.DisableHWIntrinsic);
 
-    private static void RunAssociatedHardLightDestAtopRoundsExactMidpointAwayFromZero()
+    private static void RunAssociatedHardLightDestAtopRoundsExactMidpointToEven()
     {
         Rgba32P background = Rgba32P.FromRgba32(new Rgba32(220, 80, 40, 160));
         Rgba32P source = Rgba32P.FromRgba32(new Rgba32(20, 180, 120, 96));
         PixelBlender<Rgba32P> blender = PixelBlenders<Rgba32P>.GetPixelBlender(PixelColorBlendingMode.HardLight, PixelAlphaCompositionMode.DestAtop);
 
-        Assert.Equal(new Rgba32P(30, 33, 16, 60), blender.Blend(background, source, .625F));
+        // The green component is the exact midpoint 32.5. It rounds to the even byte, as the byte packers do.
+        Assert.Equal(new Rgba32P(30, 32, 16, 60), blender.Blend(background, source, .625F));
     }
 
     [Fact]

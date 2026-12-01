@@ -18,11 +18,6 @@ namespace SixLabors.ImageSharp.Formats.Jxl.Components.Modular;
 internal sealed class JxlModularTree : IDisposable
 {
     /// <summary>
-    /// The six entropy contexts encode split values, properties, predictors, offsets and two multiplier fields.
-    /// </summary>
-    private const int TreeContextCount = 6;
-
-    /// <summary>
     /// The entropy context for signed split thresholds.
     /// </summary>
     private const int SplitValueContext = 0;
@@ -97,7 +92,14 @@ internal sealed class JxlModularTree : IDisposable
     /// </summary>
     private const int SmallChannelSampleCount = 64;
 
+    /// <summary>
+    /// The tree nodes.
+    /// </summary>
     private readonly IMemoryOwner<Node> nodes;
+
+    /// <summary>
+    /// The number of nodes in use.
+    /// </summary>
     private readonly int nodeCount;
 
     /// <summary>
@@ -175,7 +177,7 @@ internal sealed class JxlModularTree : IDisposable
             int leaves = 0;
             int propertyCount = 0;
             Span<Node> nodes = nodeOwner.Memory.Span;
-            using (JxlEntropyDecoder treeCodes = JxlEntropyDecoder.Read(ref reader, allocator, TreeContextCount, true))
+            using (JxlEntropyDecoder treeCodes = JxlEntropyDecoder.Read(ref reader, allocator, JxlConstants.TreeContextCount, true))
             {
                 // A leaf uses five values and a split uses two. This bounds the complete history before parsing begins.
                 // Tree distances are linear, unlike modular sample distances. Retain a ring only when LZ77 is enabled.
@@ -884,11 +886,34 @@ internal sealed class JxlModularTree : IDisposable
     /// </summary>
     public readonly ref struct Lookup
     {
+        /// <summary>
+        /// The selected property IDs in ascending order.
+        /// </summary>
         private readonly ReadOnlySpan<byte> properties;
+
+        /// <summary>
+        /// The 2048-entry interval or leaf lookup of each selected property.
+        /// </summary>
         private readonly ReadOnlySpan<byte> tables;
+
+        /// <summary>
+        /// The first mask word of the intervals of each property.
+        /// </summary>
         private readonly ReadOnlySpan<int> offsets;
+
+        /// <summary>
+        /// The candidate leaf masks, with one, two or four words for each interval.
+        /// </summary>
         private readonly ReadOnlySpan<ulong> masks;
+
+        /// <summary>
+        /// The reduced tree node index of each candidate leaf.
+        /// </summary>
         private readonly ReadOnlySpan<int> leaves;
+
+        /// <summary>
+        /// The number of mask words of each interval.
+        /// </summary>
         private readonly int bucketStride;
 
         /// <summary>

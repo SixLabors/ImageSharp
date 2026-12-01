@@ -3,8 +3,6 @@
 
 using System.Runtime.CompilerServices;
 using System.Runtime.Intrinsics;
-using System.Runtime.Intrinsics.Arm;
-using System.Runtime.Intrinsics.X86;
 using SixLabors.ImageSharp.Common.Helpers;
 
 namespace SixLabors.ImageSharp.Formats.Png.Filters;
@@ -206,40 +204,17 @@ internal readonly struct AverageFilterOperator : IPngFilterOperator
     /// <inheritdoc />
     [MethodImpl(InliningOptions.AlwaysInline)]
     public static Vector128<byte> Predict(Vector128<byte> left, Vector128<byte> above, Vector128<byte> upperLeft)
-    {
-        if (Sse2.IsSupported)
-        {
-            // PAVG rounds upward. Complementing both inputs and the result converts
-            // that rounding into the floor((left + above) / 2) required by PNG.
-            return ~Sse2.Average(~left, ~above);
-        }
-
-        if (AdvSimd.IsSupported)
-        {
-            // ARM's halving add truncates directly and therefore needs no correction.
-            return AdvSimd.FusedAddHalving(left, above);
-        }
-
-        // Portable 128-bit backends use the carry-free average identity. Shared
-        // bits supply the integer part while differing bits supply half the remainder.
-        return (left & above) + Vector128.ShiftRightLogical(left ^ above, 1);
-    }
+        => Vector128_.AverageRoundDown(left, above);
 
     /// <inheritdoc />
     [MethodImpl(InliningOptions.AlwaysInline)]
     public static Vector256<byte> Predict(Vector256<byte> left, Vector256<byte> above, Vector256<byte> upperLeft)
-
-        // VPAVGB rounds (left + above) / 2 upward. Complementing both inputs and
-        // the result changes that to the truncated average required by PNG.
-        => ~Avx2.Average(~left, ~above);
+        => Vector256_.AverageRoundDown(left, above);
 
     /// <inheritdoc />
     [MethodImpl(InliningOptions.AlwaysInline)]
     public static Vector512<byte> Predict(Vector512<byte> left, Vector512<byte> above, Vector512<byte> upperLeft)
-
-        // AVX-512BW retains VPAVGB's upward rounding, so use the same complement
-        // identity as AVX2 to obtain floor((left + above) / 2) in every byte lane.
-        => ~Avx512BW.Average(~left, ~above);
+        => Vector512_.AverageRoundDown(left, above);
 }
 
 /// <summary>

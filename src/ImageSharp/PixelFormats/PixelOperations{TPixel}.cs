@@ -678,6 +678,46 @@ public partial class PixelOperations<TPixel>
     }
 
     /// <summary>
+    /// Bulk operation that packs 4 separate RGBA channels to <paramref name="destination"/>.
+    /// The destination must contain at least as many pixels as each source channel.
+    /// </summary>
+    /// <param name="configuration">The <see cref="Configuration"/> to configure internal operations.</param>
+    /// <param name="redChannel">The red values.</param>
+    /// <param name="greenChannel">The green values.</param>
+    /// <param name="blueChannel">The blue values.</param>
+    /// <param name="alphaChannel">The straight alpha values.</param>
+    /// <param name="destination">The destination pixels.</param>
+    internal virtual void PackFromRgbaPlanes(
+        Configuration configuration,
+        ReadOnlySpan<byte> redChannel,
+        ReadOnlySpan<byte> greenChannel,
+        ReadOnlySpan<byte> blueChannel,
+        ReadOnlySpan<byte> alphaChannel,
+        Span<TPixel> destination)
+    {
+        int count = redChannel.Length;
+        GuardPackFromRgbaPlanes(greenChannel, blueChannel, alphaChannel, destination, count);
+
+        // Pack each block of 64 pixels to straight Rgba32 with SIMD, then convert the block through the bulk FromRgba32 path.
+        // The 256-byte block is on the stack, so the method needs no row allocation.
+        InlineArray64<Rgba32> blockBuffer = default;
+        Span<Rgba32> block = blockBuffer;
+        for (int offset = 0; offset < count; offset += block.Length)
+        {
+            int length = Math.Min(block.Length, count - offset);
+            Span<Rgba32> pixels = block[..length];
+            SimdUtils.PackFromRgbaPlanes(
+                redChannel.Slice(offset, length),
+                greenChannel.Slice(offset, length),
+                blueChannel.Slice(offset, length),
+                alphaChannel.Slice(offset, length),
+                pixels);
+
+            this.FromRgba32(configuration, pixels, destination.Slice(offset, length));
+        }
+    }
+
+    /// <summary>
     /// Bulk operation that unpacks pixels from <paramref name="source"/>
     /// into 3 separate RGB channels.
     /// </summary>
@@ -729,12 +769,39 @@ public partial class PixelOperations<TPixel>
         Guard.IsTrue(source.Length <= redChannel.Length, nameof(source), "'source' span should not be bigger than the destination channels!");
     }
 
+    /// <summary>
+    /// Throws when the green or blue plane length is not <paramref name="count"/>, or when the destination is shorter.
+    /// </summary>
+    /// <param name="greenChannel">The green values.</param>
+    /// <param name="blueChannel">The blue values.</param>
+    /// <param name="destination">The destination pixels.</param>
+    /// <param name="count">The length of the red plane.</param>
     [MethodImpl(InliningOptions.ShortMethod)]
     internal static void GuardPackFromRgbPlanes(ReadOnlySpan<byte> greenChannel, ReadOnlySpan<byte> blueChannel, Span<TPixel> destination, int count)
     {
         Guard.IsTrue(greenChannel.Length == count, nameof(greenChannel), "Channels must be of same size!");
         Guard.IsTrue(blueChannel.Length == count, nameof(blueChannel), "Channels must be of same size!");
         Guard.IsTrue(destination.Length >= count, nameof(destination), "'destination' span should not be shorter than the source channels!");
+    }
+
+    /// <summary>
+    /// Throws when the green, blue or alpha plane length is not <paramref name="count"/>, or when the destination is shorter.
+    /// </summary>
+    /// <param name="greenChannel">The green values.</param>
+    /// <param name="blueChannel">The blue values.</param>
+    /// <param name="alphaChannel">The alpha values.</param>
+    /// <param name="destination">The destination pixels.</param>
+    /// <param name="count">The length of the red plane.</param>
+    [MethodImpl(InliningOptions.ShortMethod)]
+    internal static void GuardPackFromRgbaPlanes(
+        ReadOnlySpan<byte> greenChannel,
+        ReadOnlySpan<byte> blueChannel,
+        ReadOnlySpan<byte> alphaChannel,
+        Span<TPixel> destination,
+        int count)
+    {
+        GuardPackFromRgbPlanes(greenChannel, blueChannel, destination, count);
+        Guard.IsTrue(alphaChannel.Length == count, nameof(alphaChannel), "Channels must be of same size!");
     }
 
     /// <summary>

@@ -57,5 +57,20 @@ public partial struct Rgba32
 
             SimdUtils.PackFromRgbPlanes(redChannel, greenChannel, blueChannel, destination);
         }
+
+        /// <inheritdoc />
+        internal override void PackFromRgbaPlanes(
+            Configuration configuration,
+            ReadOnlySpan<byte> redChannel,
+            ReadOnlySpan<byte> greenChannel,
+            ReadOnlySpan<byte> blueChannel,
+            ReadOnlySpan<byte> alphaChannel,
+            Span<Rgba32> destination)
+        {
+            int count = redChannel.Length;
+            GuardPackFromRgbaPlanes(greenChannel, blueChannel, alphaChannel, destination, count);
+
+            SimdUtils.PackFromRgbaPlanes(redChannel, greenChannel, blueChannel, alphaChannel, destination);
+        }
     }
 }

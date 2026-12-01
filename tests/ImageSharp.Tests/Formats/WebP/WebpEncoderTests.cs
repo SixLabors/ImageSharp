@@ -1,6 +1,7 @@
 // Copyright (c) Six Labors.
 // Licensed under the Six Labors Split License.
 
+using System.Buffers.Binary;
 using SixLabors.ImageSharp.Formats;
 using SixLabors.ImageSharp.Formats.Gif;
 using SixLabors.ImageSharp.Formats.Heif;
@@ -374,6 +375,57 @@ public partial class WebpEncoderTests
     }
 
     [Theory]
+    [WithFile(TestImages.Bmp.Car, PixelTypes.Rgba32, WebpFileFormatType.Lossless, WebpEncodingMethod.Default, 75, false)]
+    [WithFile(TestImages.Bmp.Car, PixelTypes.Rgba32, WebpFileFormatType.Lossless, WebpEncodingMethod.BestQuality, 100, false)]
+    [WithFile(TestImages.Bmp.Car, PixelTypes.Rgba32, WebpFileFormatType.Lossless, WebpEncodingMethod.Default, 75, true)]
+    [WithFile(TestImages.Webp.Flag, PixelTypes.Rgba32, WebpFileFormatType.Lossless, WebpEncodingMethod.BestQuality, 100, false)]
+    [WithFile(Lossless.ThreeTransforms1, PixelTypes.Rgba32, WebpFileFormatType.Lossless, WebpEncodingMethod.Default, 75, false)]
+    [WithFile(Lossless.TwoTransforms4, PixelTypes.Rgba32, WebpFileFormatType.Lossless, WebpEncodingMethod.BestQuality, 100, false)]
+    [WithFile(Lossy.Alpha1, PixelTypes.Rgba32, WebpFileFormatType.Lossy, WebpEncodingMethod.Default, 75, false)]
+    [WithFile(TestImages.Bmp.Car, PixelTypes.Rgba32, WebpFileFormatType.Lossy, WebpEncodingMethod.BestQuality, 75, false)]
+    public void Encode_WorksWithDiscontiguousBuffers<TPixel>(
+        TestImageProvider<TPixel> provider,
+        WebpFileFormatType fileFormat,
+        WebpEncodingMethod method,
+        int quality,
+        bool nearLossless)
+        where TPixel : unmanaged, IPixel<TPixel>
+    {
+        // The encoder reads its pixel planes by flat position. The output must not depend on where the allocator splits a plane into
+        // buffers, so an encode with small buffers must give the same bytes as an encode with one buffer for each plane.
+        WebpEncoder encoder = new()
+        {
+            FileFormat = fileFormat,
+            Method = method,
+            Quality = quality,
+            NearLossless = nearLossless,
+            NearLosslessQuality = nearLossless ? 60 : 100
+        };
+
+        using MemoryStream contiguous = new();
+        using (Image<TPixel> image = provider.GetImage())
+        {
+            image.SaveAsWebp(contiguous, encoder);
+        }
+
+        // 100 x 100 bytes holds a few rows of these images in each buffer, so each plane has many buffer ends.
+        provider.LimitAllocatorBufferCapacity().InBytesSqrt(100);
+        using MemoryStream discontiguous = new();
+        using Image<TPixel> source = provider.GetImage();
+        source.SaveAsWebp(discontiguous, encoder);
+
+        Assert.Equal(contiguous.ToArray(), discontiguous.ToArray());
+
+        // A lossless encode without the near-lossless step must decode to the source pixels.
+        if (fileFormat == WebpFileFormatType.Lossless && !nearLossless)
+        {
+            discontiguous.Position = 0;
+            using Image<TPixel> decoded = Image.Load<TPixel>(discontiguous);
+            ImageComparer.Exact.VerifySimilarity(source, decoded);
+        }
+    }
+
+    [Theory]
     [WithFile(TestImages.Bmp.Car, PixelTypes.Rgba32, 100)]
     [WithFile(TestImages.Bmp.Car, PixelTypes.Rgba32, 80)]
     [WithFile(TestImages.Bmp.Car, PixelTypes.Rgba32, 20)]
@@ -641,6 +693,34 @@ public partial class WebpEncoderTests
         Assert.True(encodedBytes <= expectedFileSize, $"encoded bytes are {encodedBytes} and should be smaller then expected file size of {expectedFileSize}");
     }
 
+    /// <summary>
+    /// The lossy encoder selects the alpha filter as the fast filter selection of libwebp does. At effort 3 the encoder makes one trial,
+    /// so the ALPH header holds the selected filter. Each fixture has an alpha plane for which one filter wins. The alpha is lossless.
+    /// </summary>
+    /// <param name="provider">The image provider.</param>
+    /// <param name="expectedFilter">The expected filter in bits 2 and 3 of the ALPH header.</param>
+    /// <typeparam name="TPixel">The pixel type.</typeparam>
+    [Theory]
+    [WithFile(Lossy.AlphaFilterNone, PixelTypes.Rgba32, (int)WebpAlphaFilterType.None)]
+    [WithFile(Lossy.AlphaFilterHorizontal, PixelTypes.Rgba32, (int)WebpAlphaFilterType.Horizontal)]
+    [WithFile(Lossy.AlphaFilterVertical, PixelTypes.Rgba32, (int)WebpAlphaFilterType.Vertical)]
+    [WithFile(Lossy.AlphaFilterGradient, PixelTypes.Rgba32, (int)WebpAlphaFilterType.Gradient)]
+    public void Encode_Lossy_AlphaFilter_FollowsFastFilterSelection<TPixel>(TestImageProvider<TPixel> provider, int expectedFilter)
+        where TPixel : unmanaged, IPixel<TPixel>
+    {
+        using Image<TPixel> image = provider.GetImage();
+        using MemoryStream stream = new();
+        image.Save(stream, new WebpEncoder { FileFormat = WebpFileFormatType.Lossy, Method = WebpEncodingMethod.Level3 });
+        byte[] data = stream.ToArray();
+
+        // The first payload byte of ALPH is the alpha header.
+        Assert.Equal(expectedFilter, (GetChunk(data, "ALPH"u8)[0] >> 2) & 0x03);
+
+        using Image<A8> expected = image.CloneAs<A8>();
+        using Image<A8> actual = Image.Load<A8>(data);
+        ImageComparer.Exact.VerifySimilarity(expected, actual);
+    }
+
     [Theory]
     [WithFile(TestPatternOpaque, PixelTypes.Rgba32)]
     [WithFile(TestPatternOpaqueSmall, PixelTypes.Rgba32)]
@@ -693,8 +773,95 @@ public partial class WebpEncoderTests
             Quality = 100
         };
 
+        // The default transparent color mode is Clear, so the encoded image has zero RGB in each pixel with zero alpha.
+        // The reference is the source with the same pixels cleared.
         using Image<TPixel> image = provider.GetImage();
-        image.VerifyEncoder(provider, "webp", string.Empty, encoder, ImageComparer.TolerantPercentage(0.0994F));
+        using Image<TPixel> expected = image.Clone();
+        EncodingUtilities.ReplaceTransparentPixels(expected.Frames.RootFrame);
+
+        using MemoryStream stream = new();
+        image.Save(stream, encoder);
+        stream.Position = 0;
+        using Image<TPixel> actual = Image.Load<TPixel>(stream);
+
+        ImageComparer.TolerantPercentage(0.0994F).VerifySimilarity(expected, actual);
+    }
+
+    [Theory]
+    [WithFile(Lossy.Issue2801, PixelTypes.Rgba32)]
+    public void Encode_Lossy_WithClearTransparentColor_EncodesClearedPixels<TPixel>(TestImageProvider<TPixel> provider)
+        where TPixel : unmanaged, IPixel<TPixel>
+    {
+        using Image<TPixel> source = provider.GetImage();
+        using Image<TPixel> unchanged = source.Clone();
+
+        // Clear a copy through the existing pixel API. Encoding it with Preserve defines the expected Clear output.
+        using Image<TPixel> expected = source.Clone();
+        EncodingUtilities.ReplaceTransparentPixels(expected.Frames.RootFrame);
+
+        using MemoryStream reference = new();
+        expected.Save(reference, new WebpEncoder { FileFormat = WebpFileFormatType.Lossy, TransparentColorMode = TransparentColorMode.Preserve });
+        reference.Position = 0;
+        using Image<Rgba32> expectedPixels = Image.Load<Rgba32>(reference);
+
+        using MemoryStream encoded = new();
+        source.Save(encoded, new WebpEncoder { FileFormat = WebpFileFormatType.Lossy, TransparentColorMode = TransparentColorMode.Clear });
+        encoded.Position = 0;
+        using Image<Rgba32> actual = Image.Load<Rgba32>(encoded);
+
+        ImageComparer.Exact.VerifySimilarity(expectedPixels, actual);
+
+        // The encoder clears a staged copy of each row. The source pixels do not change.
+        ImageComparer.Exact.VerifySimilarity(unchanged, source);
+    }
+
+    /// <summary>
+    /// The lossy encoder writes the same VP8 bitstream as libwebp for the same source and settings. The libwebp file comes from the one-call
+    /// API (quality 75, method 4, the default preset). The non-square image checks that the chroma quantizer uses all macroblocks. The
+    /// image with flat 4x4 blocks checks the flat block test of the 4x4 mode search.
+    /// </summary>
+    /// <param name="provider">The source image provider.</param>
+    /// <param name="libwebpFile">The libwebp encode of the source.</param>
+    /// <typeparam name="TPixel">The pixel type.</typeparam>
+    [Theory]
+    [WithFile(Lossy.NonSquareSource, PixelTypes.Rgba32, Lossy.NonSquareLibwebp)]
+    [WithFile(Lossy.FlatBlocksSource, PixelTypes.Rgba32, Lossy.FlatBlocksLibwebp)]
+    public void Encode_Lossy_MatchesLibwebp<TPixel>(TestImageProvider<TPixel> provider, string libwebpFile)
+        where TPixel : unmanaged, IPixel<TPixel>
+    {
+        using Image<TPixel> image = provider.GetImage();
+        using MemoryStream stream = new();
+        image.Save(stream, new WebpEncoder
+        {
+            FileFormat = WebpFileFormatType.Lossy,
+            Quality = 75,
+            Method = WebpEncodingMethod.Level4,
+            SpatialNoiseShaping = 50,
+            FilterStrength = 60,
+            EntropyPasses = 1
+        });
+
+        byte[] expected = TestFile.Create(libwebpFile).Bytes;
+        Assert.Equal(GetChunk(expected, "VP8 "u8).ToArray(), GetChunk(stream.ToArray(), "VP8 "u8).ToArray());
+    }
+
+    /// <summary>
+    /// Gets the payload of the first chunk of a type. RIFF chunks start after the 12-byte file header. Each chunk has a 4-byte type, a
+    /// 4-byte size, and a payload with padding to an even length.
+    /// </summary>
+    /// <param name="data">The WebP file.</param>
+    /// <param name="type">The chunk type.</param>
+    /// <returns>The chunk payload.</returns>
+    private static ReadOnlySpan<byte> GetChunk(byte[] data, ReadOnlySpan<byte> type)
+    {
+        int offset = 12;
+        while (!data.AsSpan(offset, 4).SequenceEqual(type))
+        {
+            int size = BinaryPrimitives.ReadInt32LittleEndian(data.AsSpan(offset + 4));
+            offset += 8 + size + (size & 1);
+        }
+
+        return data.AsSpan(offset + 8, BinaryPrimitives.ReadInt32LittleEndian(data.AsSpan(offset + 4)));
     }
 
     public static void RunEncodeLossy_WithPeakImage()
@@ -747,7 +914,7 @@ public partial class WebpEncoderTests
         await using MemoryStream memoryStream = new();
         await using NonSeekableStream nonSeekable = new(memoryStream);
 
-        await image.SaveAsync(nonSeekable, encoder);
+        await image.SaveAsync(nonSeekable, encoder, TestContext.Current.CancellationToken);
 
         Assert.True(seekable.ToArray().SequenceEqual(memoryStream.ToArray()));
     }
@@ -762,5 +929,26 @@ public partial class WebpEncoderTests
         }
 
         return ImageComparer.Tolerant(tolerance);
+    }
+
+    /// <summary>
+    /// The duration field of the ANMF chunk has 24 bits, in milliseconds. A longer duration is written as the longest duration that the
+    /// field holds. See the WebP Container Specification, the ANMF chunk: https://developers.google.com/speed/webp/docs/riff_container.
+    /// </summary>
+    [Fact]
+    public void Encode_FrameDurationOutsideField_IsSaturated()
+    {
+        using Image<Rgba32> image = new(8, 8);
+        image.Frames.AddFrame(image.Frames.RootFrame);
+        image.Frames.RootFrame.Metadata.GetWebpMetadata().FrameDelay = 1U << 25;
+        image.Frames[1].Metadata.GetWebpMetadata().FrameDelay = 100;
+
+        using MemoryStream stream = new();
+        image.Save(stream, new WebpEncoder { FileFormat = WebpFileFormatType.Lossless });
+        stream.Position = 0;
+        using Image<Rgba32> decoded = Image.Load<Rgba32>(stream);
+
+        Assert.Equal((1U << 24) - 1, decoded.Frames.RootFrame.Metadata.GetWebpMetadata().FrameDelay);
+        Assert.Equal(100U, decoded.Frames[1].Metadata.GetWebpMetadata().FrameDelay);
     }
 }

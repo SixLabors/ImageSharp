@@ -46,6 +46,13 @@ internal static partial class PngFilterDecoder
             return;
         }
 
+        // The Sub predictor is the left pixel. For pixel sizes of 1, 2, 4 and 8 bytes, the shared prefix sum reconstructs 16 bytes for each step.
+        if (!TOperator.UsesAbove && bytesPerPixel is 1 or 2 or 4 or 8)
+        {
+            SimdUtils.AddLeft(scanline[1..], bytesPerPixel, 0);
+            return;
+        }
+
         if (!Vector128.IsHardwareAccelerated)
         {
             DecodeScalar<TOperator>(scanline, previousScanline, (uint)bytesPerPixel);
@@ -154,6 +161,7 @@ internal static partial class PngFilterDecoder
 
         // A predictor that does not read the row above is the left pixel itself. Its byte add wraps modulo 256 as
         // PNG requires, so the byte lanes need no 16-bit widening. The dependency chain is one byte add for each pixel.
+        // Decode uses this loop only for pixels of 3 and 6 bytes. The other sizes use the prefix sum.
         if (!TOperator.UsesAbove)
         {
             Vector128<byte> leftBytes = Vector128<byte>.Zero;

@@ -20,19 +20,39 @@ namespace SixLabors.ImageSharp.Formats.Webp.Lossless;
 /// Intervals are stored in a linked list and ordered by start. When a new
 /// interval has a better value, old intervals are split or removed. There are
 /// therefore no overlapping intervals.
+/// The intervals live in a pool that the caller of the <see cref="CostManager"/> methods owns, so the links are indices into that pool.
 /// </summary>
 [DebuggerDisplay("Start: {Start}, End: {End}, Cost: {Cost}")]
-internal class CostInterval
+internal struct CostInterval
 {
-    public float Cost { get; set; }
+    /// <summary>
+    /// The cost of the pixels in the interval.
+    /// </summary>
+    public float Cost;
 
-    public int Start { get; set; }
+    /// <summary>
+    /// The first pixel of the interval.
+    /// </summary>
+    public int Start;
 
-    public int End { get; set; }
+    /// <summary>
+    /// The pixel after the last pixel of the interval.
+    /// </summary>
+    public int End;
 
-    public int Index { get; set; }
+    /// <summary>
+    /// The pixel that generated the interval.
+    /// </summary>
+    public int Index;
 
-    public CostInterval? Previous { get; set; }
+    /// <summary>
+    /// The pool index of the previous interval in the list, or <see cref="CostManager.None"/> for the head.
+    /// </summary>
+    public int Previous;
 
-    public CostInterval? Next { get; set; }
+    /// <summary>
+    /// The pool index of the next interval in the list, or <see cref="CostManager.None"/> for the tail.
+    /// In the free list, the pool index of the next free interval.
+    /// </summary>
+    public int Next;
 }

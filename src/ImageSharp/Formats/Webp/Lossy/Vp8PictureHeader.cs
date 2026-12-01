@@ -16,16 +16,6 @@ internal class Vp8PictureHeader
     public uint Height { get; set; }
 
     /// <summary>
-    /// Gets or sets the horizontal scale.
-    /// </summary>
-    public sbyte XScale { get; set; }
-
-    /// <summary>
-    /// Gets or sets the vertical scale.
-    /// </summary>
-    public sbyte YScale { get; set; }
-
-    /// <summary>
     /// Gets or sets the colorspace.
     /// 0 - YUV color space similar to the YCrCb color space defined in.
     /// 1 - Reserved for future use.

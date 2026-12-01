@@ -22,13 +22,29 @@ namespace SixLabors.ImageSharp.Formats.Tiff.Readers;
 internal class YCbCrPlanarTiffColor<TPixel> : TiffBasePlanarColorDecoder<TPixel>
     where TPixel : unmanaged, IPixel<TPixel>
 {
+    /// <summary>
+    /// The conversion from YCbCr to RGB.
+    /// </summary>
     private readonly TiffYCbCrOperator colorOperator;
+
+    /// <summary>
+    /// The horizontal and vertical chroma subsampling factors.
+    /// </summary>
     private readonly ushort[] ycbcrSubSampling;
 
+    /// <summary>
+    /// The configuration of the pixel operations.
+    /// </summary>
     private readonly Configuration configuration;
 
+    /// <summary>
+    /// The ICC profile conversion, or null when the frame has no profile to apply.
+    /// </summary>
     private readonly ColorProfileConverter? iccConverter;
 
+    /// <summary>
+    /// The options of the RGB source of the ICC conversion, or null without a conversion.
+    /// </summary>
     private readonly ColorConversionOptions? rgbSourceOptions;
 
     /// <summary>
@@ -91,18 +107,15 @@ internal class YCbCrPlanarTiffColor<TPixel> : TiffBasePlanarColorDecoder<TPixel>
         Span<byte> cbData = data[1].GetSpan();
         Span<byte> crData = data[2].GetSpan();
 
-        if (this.ycbcrSubSampling != null && !(this.ycbcrSubSampling[0] == 1 && this.ycbcrSubSampling[1] == 1))
+        if (!(this.ycbcrSubSampling[0] == 1 && this.ycbcrSubSampling[1] == 1))
         {
             ReverseChromaSubSampling(width, height, this.ycbcrSubSampling[0], this.ycbcrSubSampling[1], cbData, crData);
         }
 
         int offset = 0;
-        int widthPadding = 0;
-        if (this.ycbcrSubSampling != null)
-        {
-            // Round to the next integer multiple of horizontalSubSampling.
-            widthPadding = TiffUtilities.PaddingToNextInteger(width, this.ycbcrSubSampling[0]);
-        }
+
+        // Round to the next integer multiple of horizontalSubSampling.
+        int widthPadding = TiffUtilities.PaddingToNextInteger(width, this.ycbcrSubSampling[0]);
 
         ColorProfileConverter? iccConverter = this.iccConverter;
 
@@ -185,6 +198,15 @@ internal class YCbCrPlanarTiffColor<TPixel> : TiffBasePlanarColorDecoder<TPixel>
         }
     }
 
+    /// <summary>
+    /// Expands the subsampled Cb and Cr planes in place to one sample for each pixel.
+    /// </summary>
+    /// <param name="width">The width of the region.</param>
+    /// <param name="height">The height of the region.</param>
+    /// <param name="horizontalSubSampling">The horizontal subsampling factor.</param>
+    /// <param name="verticalSubSampling">The vertical subsampling factor.</param>
+    /// <param name="planarCb">The Cb plane. It has space for the expanded samples.</param>
+    /// <param name="planarCr">The Cr plane. It has space for the expanded samples.</param>
     private static void ReverseChromaSubSampling(
         int width,
         int height,

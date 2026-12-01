@@ -52,7 +52,7 @@ internal static partial class PixelConverter
         /// <param name="pixels1">Pixels 4 to 7.</param>
         /// <param name="pixels2">Pixels 8 to 11.</param>
         /// <param name="pixels3">Pixels 12 to 15.</param>
-        static abstract void Load128(
+        static abstract void Load(
             ref byte row,
             nuint x,
             out Vector128<byte> pixels0,
@@ -69,7 +69,7 @@ internal static partial class PixelConverter
         /// <param name="pixels1">Pixels 8 to 15.</param>
         /// <param name="pixels2">Pixels 16 to 23.</param>
         /// <param name="pixels3">Pixels 24 to 31.</param>
-        static abstract void Load256(
+        static abstract void Load(
             ref byte row,
             nuint x,
             out Vector256<byte> pixels0,
@@ -86,7 +86,7 @@ internal static partial class PixelConverter
         /// <param name="pixels1">Pixels 16 to 31.</param>
         /// <param name="pixels2">Pixels 32 to 47.</param>
         /// <param name="pixels3">Pixels 48 to 63.</param>
-        static abstract void Load512(
+        static abstract void Load(
             ref byte row,
             nuint x,
             out Vector512<byte> pixels0,
@@ -223,7 +223,7 @@ internal static partial class PixelConverter
 
         /// <inheritdoc/>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        public static void Load128(
+        public static void Load(
             ref byte row,
             nuint x,
             out Vector128<byte> pixels0,
@@ -238,12 +238,15 @@ internal static partial class PixelConverter
             pixels0 = Vector128.ShuffleNative(
                 luminance,
                 Vector128.Create((byte)0, 0, 0, 0x80, 1, 1, 1, 0x80, 2, 2, 2, 0x80, 3, 3, 3, 0x80)) | opaque;
+
             pixels1 = Vector128.ShuffleNative(
                 luminance,
                 Vector128.Create((byte)4, 4, 4, 0x80, 5, 5, 5, 0x80, 6, 6, 6, 0x80, 7, 7, 7, 0x80)) | opaque;
+
             pixels2 = Vector128.ShuffleNative(
                 luminance,
                 Vector128.Create((byte)8, 8, 8, 0x80, 9, 9, 9, 0x80, 10, 10, 10, 0x80, 11, 11, 11, 0x80)) | opaque;
+
             pixels3 = Vector128.ShuffleNative(
                 luminance,
                 Vector128.Create((byte)12, 12, 12, 0x80, 13, 13, 13, 0x80, 14, 14, 14, 0x80, 15, 15, 15, 0x80)) | opaque;
@@ -251,7 +254,7 @@ internal static partial class PixelConverter
 
         /// <inheritdoc/>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        public static void Load256(
+        public static void Load(
             ref byte row,
             nuint x,
             out Vector256<byte> pixels0,
@@ -271,7 +274,7 @@ internal static partial class PixelConverter
 
         /// <inheritdoc/>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        public static void Load512(
+        public static void Load(
             ref byte row,
             nuint x,
             out Vector512<byte> pixels0,
@@ -313,7 +316,7 @@ internal static partial class PixelConverter
 
         /// <inheritdoc/>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        public static void Load128(
+        public static void Load(
             ref byte row,
             nuint x,
             out Vector128<byte> pixels0,
@@ -336,7 +339,7 @@ internal static partial class PixelConverter
 
         /// <inheritdoc/>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        public static void Load256(
+        public static void Load(
             ref byte row,
             nuint x,
             out Vector256<byte> pixels0,
@@ -357,7 +360,7 @@ internal static partial class PixelConverter
 
         /// <inheritdoc/>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        public static void Load512(
+        public static void Load(
             ref byte row,
             nuint x,
             out Vector512<byte> pixels0,
@@ -397,7 +400,7 @@ internal static partial class PixelConverter
 
         /// <inheritdoc/>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        public static void Load128(
+        public static void Load(
             ref byte row,
             nuint x,
             out Vector128<byte> pixels0,
@@ -418,7 +421,7 @@ internal static partial class PixelConverter
 
         /// <inheritdoc/>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        public static void Load256(
+        public static void Load(
             ref byte row,
             nuint x,
             out Vector256<byte> pixels0,
@@ -439,7 +442,7 @@ internal static partial class PixelConverter
 
         /// <inheritdoc/>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        public static void Load512(
+        public static void Load(
             ref byte row,
             nuint x,
             out Vector512<byte> pixels0,
@@ -482,7 +485,7 @@ internal static partial class PixelConverter
 
         /// <inheritdoc/>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        public static void Load128(
+        public static void Load(
             ref byte row,
             nuint x,
             out Vector128<byte> pixels0,
@@ -499,7 +502,7 @@ internal static partial class PixelConverter
 
         /// <inheritdoc/>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        public static void Load256(
+        public static void Load(
             ref byte row,
             nuint x,
             out Vector256<byte> pixels0,
@@ -516,7 +519,7 @@ internal static partial class PixelConverter
 
         /// <inheritdoc/>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        public static void Load512(
+        public static void Load(
             ref byte row,
             nuint x,
             out Vector512<byte> pixels0,
@@ -593,7 +596,7 @@ internal static partial class PixelConverter
 
         /// <inheritdoc/>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        public static void Load128(
+        public static void Load(
             ref byte row,
             nuint x,
             out Vector128<byte> pixels0,
@@ -621,7 +624,7 @@ internal static partial class PixelConverter
 
         /// <inheritdoc/>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        public static void Load256(
+        public static void Load(
             ref byte row,
             nuint x,
             out Vector256<byte> pixels0,
@@ -649,7 +652,7 @@ internal static partial class PixelConverter
 
         /// <inheritdoc/>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        public static void Load512(
+        public static void Load(
             ref byte row,
             nuint x,
             out Vector512<byte> pixels0,
@@ -702,7 +705,7 @@ internal static partial class PixelConverter
 
         /// <inheritdoc/>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        public static void Load128(
+        public static void Load(
             ref byte row,
             nuint x,
             out Vector128<byte> pixels0,
@@ -720,7 +723,7 @@ internal static partial class PixelConverter
 
         /// <inheritdoc/>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        public static void Load256(
+        public static void Load(
             ref byte row,
             nuint x,
             out Vector256<byte> pixels0,
@@ -738,7 +741,7 @@ internal static partial class PixelConverter
 
         /// <inheritdoc/>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        public static void Load512(
+        public static void Load(
             ref byte row,
             nuint x,
             out Vector512<byte> pixels0,
@@ -788,7 +791,7 @@ internal static partial class PixelConverter
             {
                 for (; x + 64 <= length; x += 64)
                 {
-                    TSource.Load512(
+                    TSource.Load(
                         ref sourceBase,
                         x,
                         out Vector512<byte> pixels0,
@@ -808,7 +811,7 @@ internal static partial class PixelConverter
             {
                 for (; x + 32 <= length; x += 32)
                 {
-                    TSource.Load256(
+                    TSource.Load(
                         ref sourceBase,
                         x,
                         out Vector256<byte> pixels0,
@@ -828,7 +831,7 @@ internal static partial class PixelConverter
             {
                 for (; x + 16 <= length; x += 16)
                 {
-                    TSource.Load128(
+                    TSource.Load(
                         ref sourceBase,
                         x,
                         out Vector128<byte> pixels0,
@@ -873,7 +876,7 @@ internal static partial class PixelConverter
             {
                 for (; x + 64 <= length; x += 64)
                 {
-                    TSource.Load512(
+                    TSource.Load(
                         ref sourceBase,
                         x,
                         out Vector512<byte> pixels0,
@@ -901,7 +904,7 @@ internal static partial class PixelConverter
             {
                 for (; x + 32 <= length; x += 32)
                 {
-                    TSource.Load256(
+                    TSource.Load(
                         ref sourceBase,
                         x,
                         out Vector256<byte> pixels0,
@@ -929,7 +932,7 @@ internal static partial class PixelConverter
             {
                 for (; x + 16 <= length; x += 16)
                 {
-                    TSource.Load128(
+                    TSource.Load(
                         ref sourceBase,
                         x,
                         out Vector128<byte> pixels0,

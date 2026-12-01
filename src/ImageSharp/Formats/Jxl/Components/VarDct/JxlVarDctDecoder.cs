@@ -51,10 +51,29 @@ internal sealed partial class JxlVarDctDecoder : IDisposable
     /// </summary>
     private const float MaximumBaseCorrelation = 4F;
 
+    /// <summary>
+    /// The DC thresholds of the block context map. Each channel starts at a multiple of <see cref="ThresholdStride"/>.
+    /// </summary>
     private InlineArray64<int> dcThresholds;
+
+    /// <summary>
+    /// The number of DC thresholds of each channel.
+    /// </summary>
     private InlineArray4<int> dcThresholdCounts;
+
+    /// <summary>
+    /// The quantization field thresholds of the block context map.
+    /// </summary>
     private InlineArray16<uint> quantizationThresholds;
+
+    /// <summary>
+    /// The number of quantization field thresholds.
+    /// </summary>
     private int quantizationThresholdCount;
+
+    /// <summary>
+    /// The block context map of the frame, or null for the default map.
+    /// </summary>
     private IMemoryOwner<byte>? blockContextMap;
 
     /// <summary>
@@ -120,7 +139,7 @@ internal sealed partial class JxlVarDctDecoder : IDisposable
     /// The index groups component, coefficient order, quantization bucket and DC bucket, from outermost to innermost.
     /// Component indices exchange X and Y because the encoded modular channel order is Y, X, B.
     /// </remarks>
-    public ReadOnlySpan<byte> BlockContextMap => this.blockContextMap is null ? DefaultBlockContextMap : this.blockContextMap.Memory.Span;
+    public ReadOnlySpan<byte> BlockContextMap => this.blockContextMap is null ? JxlAcContexts.DefaultBlockContextMap : this.blockContextMap.Memory.Span;
 
     /// <summary>
     /// Gets the AC quantization thresholds in encoded order. A sample enters the next bucket only when it exceeds a threshold.
@@ -151,16 +170,6 @@ internal sealed partial class JxlVarDctDecoder : IDisposable
     /// Gets the complete Y-to-B ratio for DC reconstruction.
     /// </summary>
     public float DcCorrelationB { get; private set; }
-
-    /// <summary>
-    /// Gets the format's default block map. The large coefficient-order families share the same context.
-    /// </summary>
-    private static ReadOnlySpan<byte> DefaultBlockContextMap =>
-    [
-        0, 1, 2, 2, 3, 3, 4, 5, 6, 6, 6, 6, 6,
-        7, 8, 9, 9, 10, 11, 12, 13, 14, 14, 14, 14, 14,
-        7, 8, 9, 9, 10, 11, 12, 13, 14, 14, 14, 14, 14
-    ];
 
     /// <summary>
     /// Reads the VarDCT fields between the frame's DC matrix factors and its global modular tree.

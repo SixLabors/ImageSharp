@@ -53,6 +53,9 @@ internal sealed class WebpDecoderCore : ImageDecoderCore, IDisposable
     /// </summary>
     private readonly BackgroundColorHandling backgroundColorHandling;
 
+    /// <summary>
+    /// The ICC profile of the containing format, or <see langword="null"/> to use the ICC profile of the WebP image.
+    /// </summary>
     private readonly IccProfile? sourceIccProfile;
 
     /// <summary>
@@ -93,7 +96,8 @@ internal sealed class WebpDecoderCore : ImageDecoderCore, IDisposable
         {
             // The containing format's profile takes precedence. ICCP parsing already skips a second profile while consuming its chunk.
             ImageMetadata metadata = new() { IccProfile = this.sourceIccProfile };
-            Span<byte> buffer = stackalloc byte[4];
+            InlineArray4<byte> bufferStorage = default;
+            Span<byte> buffer = bufferStorage;
 
             this.ReadImageHeader(stream, buffer);
 
@@ -101,7 +105,7 @@ internal sealed class WebpDecoderCore : ImageDecoderCore, IDisposable
             {
                 ColorProfileConverter? colorProfileConverter = WebpColorConverterBase.CreateIccConverter(this.configuration, metadata.IccProfile);
 
-                if (this.webImageInfo.Features is { Animation: true })
+                if (this.webImageInfo.Features?.Animation == true)
                 {
                     using WebpAnimationDecoder animationDecoder = new(
                         this.memoryAllocator,
@@ -128,8 +132,15 @@ internal sealed class WebpDecoderCore : ImageDecoderCore, IDisposable
                 _ = this.webImageInfo.TryReadImageHeaders(this.memoryAllocator, this.configuration, this.Options.SegmentIntegrityHandling, false);
 
                 // ReadVp8Info read the metadata chunks after the image chunk too, so the metadata is complete here.
-                image = new Image<TPixel>(this.configuration, (int)this.webImageInfo.Width, (int)this.webImageInfo.Height, metadata);
-                this.webImageInfo.Decode(image.GetRootFramePixelBuffer(), this.alphaData, colorProfileConverter, this.Options.SegmentIntegrityHandling);
+                // WebpImageInfo.Decode writes each row, so the buffer is not clean. A clean allocation of a 1920 x 1080 Rgba32 image clears 8 MB that the
+                // decode then writes again.
+                Buffer2D<TPixel> pixels = this.memoryAllocator.Allocate2D<TPixel>(
+                    (int)this.webImageInfo.Width,
+                    (int)this.webImageInfo.Height,
+                    this.configuration.PreferContiguousImageBuffers);
+
+                image = new Image<TPixel>(this.configuration, pixels, metadata);
+                this.webImageInfo.Decode(pixels.GetRegion(), this.alphaData, colorProfileConverter, this.Options.SegmentIntegrityHandling);
                 return image;
             }
         }
@@ -143,12 +154,13 @@ internal sealed class WebpDecoderCore : ImageDecoderCore, IDisposable
     /// <inheritdoc />
     protected override ImageInfo Identify(BufferedReadStream stream, CancellationToken cancellationToken)
     {
-        this.ReadImageHeader(stream, stackalloc byte[4]);
+        InlineArray4<byte> buffer = default;
+        this.ReadImageHeader(stream, buffer);
         ImageMetadata metadata = new();
 
         using (this.webImageInfo = this.ReadVp8Info(stream, metadata, true))
         {
-            if (this.webImageInfo.Features is { Animation: true })
+            if (this.webImageInfo.Features?.Animation == true)
             {
                 using WebpAnimationDecoder animationDecoder = new(
                     this.memoryAllocator,
@@ -200,7 +212,7 @@ internal sealed class WebpDecoderCore : ImageDecoderCore, IDisposable
 
         // Read file size.
         // The size of the file in bytes starting at offset 8.
-        // The file size in the header is the total size of the chunks that follow plus 4 bytes for the ‘WEBP’ FourCC.
+        // The file size in the header is the total size of the chunks that follow plus 4 bytes for the 'WEBP' FourCC.
         if (stream.Read(buffer) != 4)
         {
             WebpThrowHelper.ThrowInvalidImageContentException("Not enough data to read the RIFF size.");
@@ -237,7 +249,8 @@ internal sealed class WebpDecoderCore : ImageDecoderCore, IDisposable
     {
         WebpMetadata webpMetadata = metadata.GetFormatMetadata(WebpFormat.Instance);
 
-        Span<byte> buffer = stackalloc byte[4];
+        InlineArray4<byte> bufferStorage = default;
+        Span<byte> buffer = bufferStorage;
         WebpChunkType chunkType = WebpChunkParsingUtils.ReadChunkType(stream, buffer);
         WebpFeatures features = new();
         if (chunkType is WebpChunkType.Vp8 or WebpChunkType.Vp8L)

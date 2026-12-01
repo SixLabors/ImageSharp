@@ -22,16 +22,34 @@ namespace SixLabors.ImageSharp.Formats.Tiff.Readers;
 internal class YCbCrTiffColor<TPixel> : TiffBaseColorDecoder<TPixel>
     where TPixel : unmanaged, IPixel<TPixel>
 {
+    /// <summary>
+    /// The allocator for the chroma expansion buffer.
+    /// </summary>
     private readonly MemoryAllocator memoryAllocator;
 
+    /// <summary>
+    /// The conversion from YCbCr to RGB.
+    /// </summary>
     private readonly TiffYCbCrOperator colorOperator;
 
+    /// <summary>
+    /// The horizontal and vertical chroma subsampling factors.
+    /// </summary>
     private readonly ushort[] ycbcrSubSampling;
 
+    /// <summary>
+    /// The configuration of the pixel operations.
+    /// </summary>
     private readonly Configuration configuration;
 
+    /// <summary>
+    /// The ICC profile conversion, or null when the frame has no profile to apply.
+    /// </summary>
     private readonly ColorProfileConverter? iccConverter;
 
+    /// <summary>
+    /// The options of the RGB source of the ICC conversion, or null without a conversion.
+    /// </summary>
     private readonly ColorConversionOptions? rgbSourceOptions;
 
     /// <summary>
@@ -92,7 +110,7 @@ internal class YCbCrTiffColor<TPixel> : TiffBaseColorDecoder<TPixel>
     public override void Decode(ReadOnlySpan<byte> data, Buffer2D<TPixel> pixels, int left, int top, int width, int height)
     {
         ReadOnlySpan<byte> ycbcrData = data;
-        if (this.ycbcrSubSampling != null && !(this.ycbcrSubSampling[0] == 1 && this.ycbcrSubSampling[1] == 1))
+        if (!(this.ycbcrSubSampling[0] == 1 && this.ycbcrSubSampling[1] == 1))
         {
             // 4 extra rows and columns for possible padding.
             int paddedWidth = width + 4;
@@ -121,12 +139,9 @@ internal class YCbCrTiffColor<TPixel> : TiffBaseColorDecoder<TPixel>
     private void DecodeYCbCrData(Buffer2D<TPixel> pixels, int left, int top, int width, int height, ReadOnlySpan<byte> ycbcrData)
     {
         int offset = 0;
-        int widthPadding = 0;
-        if (this.ycbcrSubSampling != null)
-        {
-            // Round to the next integer multiple of horizontalSubSampling.
-            widthPadding = TiffUtilities.PaddingToNextInteger(width, this.ycbcrSubSampling[0]);
-        }
+
+        // Round to the next integer multiple of horizontalSubSampling.
+        int widthPadding = TiffUtilities.PaddingToNextInteger(width, this.ycbcrSubSampling[0]);
 
         ColorProfileConverter? iccConverter = this.iccConverter;
         ColorConversionOptions? rgbSourceOptions = this.rgbSourceOptions;
@@ -197,6 +212,15 @@ internal class YCbCrTiffColor<TPixel> : TiffBaseColorDecoder<TPixel>
         }
     }
 
+    /// <summary>
+    /// Expands the subsampled chroma of chunky YCbCr data to one Cb and one Cr sample for each pixel.
+    /// </summary>
+    /// <param name="width">The width of the region.</param>
+    /// <param name="height">The height of the region.</param>
+    /// <param name="horizontalSubSampling">The horizontal subsampling factor.</param>
+    /// <param name="verticalSubSampling">The vertical subsampling factor.</param>
+    /// <param name="source">The subsampled chunky data.</param>
+    /// <param name="destination">The data with three samples for each pixel.</param>
     private static void ReverseChromaSubSampling(
         int width,
         int height,

@@ -4,7 +4,6 @@
 using System.Numerics;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
-using System.Runtime.Intrinsics;
 
 namespace SixLabors.ImageSharp.PixelFormats;
 
@@ -18,9 +17,6 @@ namespace SixLabors.ImageSharp.PixelFormats;
 [StructLayout(LayoutKind.Sequential)]
 public partial struct Rgba32P : IPixel<Rgba32P>, IPackedVector<uint>
 {
-    private static readonly Vector4 Half = new(0.5F);
-    private static readonly Vector4 MaxBytes = new(byte.MaxValue);
-
     /// <summary>
     /// Gets or sets the associated red component.
     /// </summary>
@@ -290,16 +286,4 @@ public partial struct Rgba32P : IPixel<Rgba32P>, IPackedVector<uint>
 
     /// <inheritdoc />
     public override readonly string ToString() => $"Rgba32P({this.R}, {this.G}, {this.B}, {this.A})";
-
-    [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    private static Rgba32P Pack(Vector4 vector)
-    {
-        vector *= MaxBytes;
-        vector += Half;
-        vector = ColorNumerics.ClampToFinite(vector, Vector4.Zero, MaxBytes);
-
-        // Each converted component occupies one 32-bit lane. Reinterpreting those lanes as bytes exposes their low bytes at offsets 0, 4, 8, and 12.
-        Vector128<byte> result = Vector128.ConvertToInt32(vector.AsVector128()).AsByte();
-        return new Rgba32P(result.GetElement(0), result.GetElement(4), result.GetElement(8), result.GetElement(12));
-    }
 }

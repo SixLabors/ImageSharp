@@ -403,6 +403,11 @@ internal class TiffDecoderCore : ImageDecoderCore
         }
     }
 
+    /// <summary>
+    /// Creates the metadata of a frame from the tags of its directory.
+    /// </summary>
+    /// <param name="tags">The tags of the directory.</param>
+    /// <returns>The frame metadata and its TIFF metadata.</returns>
     private (ImageFrameMetadata FrameMetadata, TiffFrameMetadata TiffMetadata) CreateFrameMetadata(ExifProfile tags)
     {
         ImageFrameMetadata imageFrameMetaData = new();
@@ -1105,6 +1110,17 @@ internal class TiffDecoderCore : ImageDecoderCore
         }
     }
 
+    /// <summary>
+    /// Creates the decompressor of the compression of the current directory.
+    /// </summary>
+    /// <typeparam name="TPixel">The pixel format.</typeparam>
+    /// <param name="frameWidth">The width of the frame or the tile.</param>
+    /// <param name="bitsPerPixel">The bits per pixel of the stored data.</param>
+    /// <param name="metadata">The metadata of the frame.</param>
+    /// <param name="isTiled">Whether the data is tiled.</param>
+    /// <param name="tileWidth">The tile width.</param>
+    /// <param name="tileHeight">The tile height.</param>
+    /// <returns>The decompressor.</returns>
     private TiffBaseDecompressor CreateDecompressor<TPixel>(
         int frameWidth,
         int bitsPerPixel,
@@ -1131,6 +1147,12 @@ internal class TiffDecoderCore : ImageDecoderCore
             tileWidth,
             tileHeight);
 
+    /// <summary>
+    /// Copies the values of a numeric tag to a buffer of unsigned 64-bit values.
+    /// </summary>
+    /// <param name="array">The tag values.</param>
+    /// <param name="span">Receives the values.</param>
+    /// <returns>The buffer that owns the values.</returns>
     private IMemoryOwner<ulong> ConvertNumbers(Array array, out Span<ulong> span)
     {
         if (array is Number[] numbers)
@@ -1236,7 +1258,6 @@ internal class TiffDecoderCore : ImageDecoderCore
     {
         // Subsampled YCbCr groups can span rows. Read the complete strip before expanding its chroma samples.
         return this.PhotometricInterpretation != TiffPhotometricInterpretation.YCbCr
-            || this.YcbcrSubSampling is null
             || (this.YcbcrSubSampling[0] == 1 && this.YcbcrSubSampling[1] == 1);
     }
 

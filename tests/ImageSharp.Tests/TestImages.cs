@@ -827,6 +827,12 @@ public static class TestImages
 
         public static class Lossless
         {
+            public const string CodeLengthsMaxSymbol = "Webp/lossless_code_lengths_max_symbol.webp";
+            public const string CodeLengthsRepeatOverflow = "Webp/lossless_code_lengths_repeat_overflow.webp";
+            public const string CodeLengthsIncomplete = "Webp/lossless_code_lengths_incomplete.webp";
+            public const string SparseHuffmanGroups = "Webp/lossless_sparse_huffman_groups.webp";
+            public const string HuffmanGroups256Truncated = "Webp/lossless_huffman_groups_256_truncated.webp";
+            public const string HuffmanGroups65536 = "Webp/lossless_huffman_groups_65536.webp";
             public const string Animated = "Webp/leo_animated_lossless.webp";
             public const string Earth = "Webp/earth_lossless.webp";
             public const string Alpha = "Webp/lossless_alpha_small.webp";
@@ -900,6 +906,17 @@ public static class TestImages
 
         public static class Lossy
         {
+            public const string NonSquareSource = "Webp/lossy_non_square.png";
+            public const string NonSquareLibwebp = "Webp/lossy_non_square_libwebp.webp";
+            public const string FlatBlocksSource = "Webp/lossy_flat_blocks.png";
+            public const string FlatBlocksLibwebp = "Webp/lossy_flat_blocks_libwebp.webp";
+            public const string AlphaFilterNone = "Webp/alpha_filter_none.png";
+            public const string AlphaFilterHorizontal = "Webp/alpha_filter_horizontal.png";
+            public const string AlphaFilterVertical = "Webp/alpha_filter_vertical.png";
+            public const string AlphaFilterGradient = "Webp/alpha_filter_gradient.png";
+            public const string SegmentMapWithoutData = "Webp/lossy_segment_map_without_data.webp";
+            public const string SegmentNoUpdate = "Webp/lossy_segment_no_update.webp";
+            public const string SegmentRelativeDelta = "Webp/lossy_segment_relative_delta.webp";
             public const string AnimatedLandscape = "Webp/landscape.webp";
             public const string Earth = "Webp/earth_lossy.webp";
             public const string WithExif = "Webp/exif_lossy.webp";

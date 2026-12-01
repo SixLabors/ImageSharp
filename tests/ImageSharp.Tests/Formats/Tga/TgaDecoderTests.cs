@@ -1078,6 +1078,32 @@ public class TgaDecoderTests
     }
 
     /// <summary>
+    /// A color map index outside the stored entries is invalid image content. The stored entries start at index 2 and end at index 3. See TGA 2.0,
+    /// field 4.1, page 7.
+    /// </summary>
+    /// <param name="imageType">The image type at header byte 2.</param>
+    /// <param name="index">The color map index of the one pixel.</param>
+    [Theory]
+    [InlineData(1, 4)]
+    [InlineData(1, 1)]
+    [InlineData(9, 4)]
+    [InlineData(9, 1)]
+    public void TgaDecoder_IndexOutsideColorMap_ThrowsInvalidImageContentException(byte imageType, byte index)
+    {
+        // A 1x1 image with top-left origin, 8-bit indices and two 24-bit color map entries from index 2. The RLE data is one raw packet with one index.
+        byte[] headerAndColorMap = { 0, 1, imageType, 2, 0, 2, 0, 24, 0, 0, 0, 0, 1, 0, 1, 0, 8, 0x20, 0, 0, 255, 255, 0, 0 };
+        byte[] pixelData = imageType == 9 ? new byte[] { 0, index } : new byte[] { index };
+        byte[] data = new byte[headerAndColorMap.Length + pixelData.Length];
+        headerAndColorMap.CopyTo(data, 0);
+        pixelData.CopyTo(data, headerAndColorMap.Length);
+
+        Assert.Throws<InvalidImageContentException>(() =>
+        {
+            using Image<Rgba32> image = Image.Load<Rgba32>(data);
+        });
+    }
+
+    /// <summary>
     /// Identify and Decode both reject a zero width or height.
     /// </summary>
     /// <param name="width">The image width.</param>

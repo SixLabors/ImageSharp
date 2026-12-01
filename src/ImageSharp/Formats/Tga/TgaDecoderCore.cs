@@ -288,8 +288,7 @@ internal sealed class TgaDecoderCore : ImageDecoderCore
     /// </summary>
     /// <remarks>
     /// An index is a color map index. CMapStart is the index of the first stored entry, so the stored entry of an index is the index minus CMapStart.
-    /// An index outside the stored entries makes the span access throw <see cref="IndexOutOfRangeException"/>, which Decode reports as a format error.
-    /// See TGA 2.0, field 4.1, page 7.
+    /// See TGA 2.0, field 4.1, page 7. An index outside the stored entries is invalid image content.
     /// </remarks>
     /// <typeparam name="TPixel">The pixel type.</typeparam>
     /// <param name="indices">The color map indices of the row, in stream order. Each index is one byte.</param>
@@ -297,6 +296,7 @@ internal sealed class TgaDecoderCore : ImageDecoderCore
     /// <param name="palette">The stored color map entries.</param>
     /// <param name="colorMapPixelSizeInBytes">The size of one color map entry in bytes.</param>
     /// <param name="origin">The image origin.</param>
+    /// <exception cref="InvalidImageContentException">An index is outside the stored color map entries.</exception>
     private void ReadPalettedRow<TPixel>(
         ReadOnlySpan<byte> indices,
         Span<TPixel> pixelRow,
@@ -307,10 +307,19 @@ internal sealed class TgaDecoderCore : ImageDecoderCore
     {
         int width = pixelRow.Length;
         int firstEntry = this.fileHeader.CMapStart;
+        uint entryCount = this.fileHeader.CMapLength;
         TPixel color = default;
         for (int x = 0; x < width; x++)
         {
-            int offset = (indices[x] - firstEntry) * colorMapPixelSizeInBytes;
+            // The subtraction maps the index to a stored entry. An index less than CMapStart gives a negative value, which is a large unsigned value. Thus
+            // one unsigned compare rejects indices before the first stored entry and indices after the last stored entry.
+            uint entry = (uint)(indices[x] - firstEntry);
+            if (entry >= entryCount)
+            {
+                TgaThrowHelper.ThrowInvalidImageContentException("Tga color index is outside the color map");
+            }
+
+            int offset = (int)entry * colorMapPixelSizeInBytes;
             switch (colorMapPixelSizeInBytes)
             {
                 case 1:

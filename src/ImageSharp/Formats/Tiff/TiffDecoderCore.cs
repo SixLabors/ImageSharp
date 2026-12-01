@@ -455,8 +455,13 @@ internal class TiffDecoderCore : ImageDecoderCore
         CancellationToken cancellationToken)
         where TPixel : unmanaged, IPixel<TPixel>
     {
+        // Planar offsets are grouped by plane, StripsPerImage entries for each plane, and StripsPerImage comes from the image height. See TIFF 6.0
+        // specification, section 8, RowsPerStrip and StripOffsets, pages 39-40. libtiff also ignores the extra offsets of a file. A file can hold fewer
+        // offsets. Then the decode stops after the last strip that all planes have. The product uses 64-bit math, because the planes before the last plane
+        // can hold more strips than an int can count.
         int stripsPerPixel = this.BitsPerSample.Channels;
-        int stripsPerPlane = stripOffsets.Length / stripsPerPixel;
+        int stripsPerPlane = (int)(((long)height + rowsPerStrip - 1) / rowsPerStrip);
+        int stripCount = (int)Math.Clamp(stripOffsets.Length - ((long)(stripsPerPixel - 1) * stripsPerPlane), 0, stripsPerPlane);
         int bitsPerPixel = this.BitsPerPixel;
 
         Buffer2D<TPixel> pixels = frame.PixelBuffer;
@@ -497,11 +502,12 @@ internal class TiffDecoderCore : ImageDecoderCore
 
             TiffBasePlanarColorDecoder<TPixel> colorDecoder = this.CreatePlanarColorDecoder<TPixel>(frame.Metadata);
 
-            for (int i = 0; i < stripsPerPlane; i++)
+            for (int i = 0; i < stripCount; i++)
             {
                 cancellationToken.ThrowIfCancellationRequested();
 
-                int stripHeight = i < stripsPerPlane - 1 || height % rowsPerStrip == 0 ? rowsPerStrip : height % rowsPerStrip;
+                // Each strip has RowsPerStrip rows, except the last strip of the image.
+                int stripHeight = Math.Min(rowsPerStrip, height - (rowsPerStrip * i));
 
                 for (int row = 0; row < stripHeight; row += rowsPerRead)
                 {

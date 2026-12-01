@@ -25,6 +25,14 @@ internal static class TiffDecoderOptionsParser
     /// <returns>True, if the image uses tiles. Otherwise the images has strip's.</returns>
     public static bool VerifyAndParse(this TiffDecoderCore options, ExifProfile exifProfile, TiffFrameMetadata frameMetadata)
     {
+        // DecodeFrame uses this core for each IFD. Reset the optional tags before the parser reads the next IFD, as libtiff does for each directory.
+        // Thus an IFD without one of these tags cannot use the value of the IFD before it.
+        options.ExtraSamplesType = null;
+        options.ReferenceBlackAndWhite = null;
+        options.YcbcrCoefficients = null;
+        options.JpegTables = null;
+        options.OldJpegCompressionStartOfImageMarker = null;
+
         if (exifProfile.TryGetValue(ExifTag.ExtraSamples, out IExifValue<ushort[]> samples))
         {
             // We only support a single sample pertaining to alpha data.
@@ -78,7 +86,8 @@ internal static class TiffDecoderOptionsParser
             }
         }
 
-        ushort[] ycbcrSubSampling = null;
+        // The default YCbCrSubSampling value is 2, 2. See TIFF 6.0 specification, section 21, YCbCrSubSampling, page 92.
+        ushort[] ycbcrSubSampling = [2, 2];
         if (exifProfile.TryGetValue(ExifTag.YCbCrSubsampling, out IExifValue<ushort[]> subSamplingValue))
         {
             ycbcrSubSampling = subSamplingValue.Value;
@@ -126,11 +135,7 @@ internal static class TiffDecoderOptionsParser
             options.YcbcrCoefficients = coefficientsValue.Value;
         }
 
-        if (exifProfile.TryGetValue(ExifTag.YCbCrSubsampling, out IExifValue<ushort[]> ycbrSubSamplingValue))
-        {
-            options.YcbcrSubSampling = ycbrSubSamplingValue.Value;
-        }
-
+        options.YcbcrSubSampling = ycbcrSubSampling;
         options.FillOrder = fillOrder;
 
         if (exifProfile.TryGetValue(ExifTag.JPEGTables, out IExifValue<byte[]> jpegTablesValue))
@@ -617,10 +622,10 @@ internal static class TiffDecoderOptionsParser
 
                 // Some tiff encoder set this to values different from [1, 1]. The jpeg decoder already handles this,
                 // so we set this always to [1, 1], see: https://github.com/SixLabors/ImageSharp/issues/2679
-                if (options.PhotometricInterpretation is TiffPhotometricInterpretation.YCbCr && options.YcbcrSubSampling != null)
+                // Use a new array. The tag value belongs to the frame metadata and must keep the value of the file.
+                if (options.PhotometricInterpretation is TiffPhotometricInterpretation.YCbCr)
                 {
-                    options.YcbcrSubSampling[0] = 1;
-                    options.YcbcrSubSampling[1] = 1;
+                    options.YcbcrSubSampling = [1, 1];
                 }
 
                 // JPEG strips without JPEGTables use the same JPEG decoder path as strips with shared tables.

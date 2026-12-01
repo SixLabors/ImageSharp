@@ -90,6 +90,15 @@ internal struct InlineArray12<T>
 }
 
 /// <summary>
+/// Represents a safe, fixed sized buffer of 13 elements.
+/// </summary>
+[InlineArray(13)]
+internal struct InlineArray13<T>
+{
+    private T t;
+}
+
+/// <summary>
 /// Represents a safe, fixed sized buffer of 14 elements.
 /// </summary>
 [InlineArray(14)]
@@ -202,6 +211,15 @@ internal struct InlineArray128<T>
 /// </summary>
 [InlineArray(256)]
 internal struct InlineArray256<T>
+{
+    private T t;
+}
+
+/// <summary>
+/// Represents a safe, fixed sized buffer of 264 elements.
+/// </summary>
+[InlineArray(264)]
+internal struct InlineArray264<T>
 {
     private T t;
 }

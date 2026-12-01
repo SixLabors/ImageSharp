@@ -9,11 +9,20 @@ namespace SixLabors.ImageSharp.Formats.Webp.Lossless;
 /// The GetLengthCost(costModel, k) are cached in a CostCacheInterval.
 /// </summary>
 [DebuggerDisplay("Start: {Start}, End: {End}, Cost: {Cost}")]
-internal class CostCacheInterval
+internal struct CostCacheInterval
 {
-    public double Cost { get; set; }
+    /// <summary>
+    /// The length cost of all lengths in the interval.
+    /// </summary>
+    public double Cost;
 
-    public int Start { get; set; }
+    /// <summary>
+    /// The first length of the interval.
+    /// </summary>
+    public int Start;
 
-    public int End { get; set; } // Exclusive.
+    /// <summary>
+    /// The length after the last length of the interval.
+    /// </summary>
+    public int End;
 }

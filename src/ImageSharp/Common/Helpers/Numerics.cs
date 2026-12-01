@@ -2,7 +2,6 @@
 // Licensed under the Six Labors Split License.
 
 using System.Numerics;
-using System.Numerics.Tensors;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using System.Runtime.Intrinsics;
@@ -17,12 +16,23 @@ namespace SixLabors.ImageSharp;
 /// </summary>
 internal static class Numerics
 {
+    /// <summary>
+    /// The <see cref="Avx.Blend(Vector256{float}, Vector256{float}, byte)"/> control that takes lanes 3 and 7 (the W lanes) from the second operand.
+    /// All other lanes come from the first operand.
+    /// </summary>
     public const int BlendAlphaControl = 0b_10_00_10_00;
+
+    /// <summary>
+    /// The shuffle control that copies element 3 (W) of each four-lane group into all four lanes of that group.
+    /// </summary>
     private const int ShuffleAlphaControl = 0b_11_11_11_11;
 
     /// <summary>
     /// Determine the Greatest CommonDivisor (GCD) of two numbers.
     /// </summary>
+    /// <param name="a">The first value.</param>
+    /// <param name="b">The second value.</param>
+    /// <returns>The greatest common divisor, or zero when both values are zero.</returns>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public static int GreatestCommonDivisor(int a, int b)
     {
@@ -60,6 +70,9 @@ internal static class Numerics
     /// Determine the Least Common Multiple (LCM) of two numbers.
     /// See https://en.wikipedia.org/wiki/Least_common_multiple#Reduction_by_the_greatest_common_divisor.
     /// </summary>
+    /// <param name="a">The first value.</param>
+    /// <param name="b">The second value.</param>
+    /// <returns>The least common multiple of the two values.</returns>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public static int LeastCommonMultiple(int a, int b)
         => a / GreatestCommonDivisor(a, b) * b;
@@ -67,60 +80,93 @@ internal static class Numerics
     /// <summary>
     /// Calculates <paramref name="x"/> % 2
     /// </summary>
+    /// <param name="x">The value to divide.</param>
+    /// <returns>The non-negative remainder, in the range 0 to 1.</returns>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public static int Modulo2(int x) => x & 1;
 
     /// <summary>
     /// Calculates <paramref name="x"/> % 4
     /// </summary>
+    /// <param name="x">The value to divide.</param>
+    /// <returns>The non-negative remainder, in the range 0 to 3.</returns>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public static int Modulo4(int x) => x & 3;
 
     /// <summary>
+    /// Clamps a value to the range 0 to 255.
+    /// </summary>
+    /// <remarks>
+    /// A value in range passes the unsigned compare. A negative value has its high bits set, so its complement shifted down by 24 is 0. A value above 255
+    /// and less than 2^24 has its high 8 bits clear, so the same shift gives 255. The callers clamp sums and differences of a few bytes, which are in
+    /// that range.
+    /// </remarks>
+    /// <param name="value">The value.</param>
+    /// <returns>The clamped value.</returns>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public static byte ClampToByte(int value) => (uint)value < 256 ? (byte)value : (byte)(~(uint)value >> 24);
+
+    /// <summary>
     /// Calculates <paramref name="x"/> % 4
     /// </summary>
+    /// <param name="x">The value to divide.</param>
+    /// <returns>The non-negative remainder, in the range 0 to 3.</returns>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public static nint Modulo4(nint x) => x & 3;
 
     /// <summary>
     /// Calculates <paramref name="x"/> % 4
     /// </summary>
+    /// <param name="x">The value to divide.</param>
+    /// <returns>The remainder, in the range 0 to 3.</returns>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public static nuint Modulo4(nuint x) => x & 3;
 
     /// <summary>
     /// Calculates <paramref name="x"/> % 8
     /// </summary>
+    /// <param name="x">The value to divide.</param>
+    /// <returns>The non-negative remainder, in the range 0 to 7.</returns>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public static int Modulo8(int x) => x & 7;
 
     /// <summary>
     /// Calculates <paramref name="x"/> % 8
     /// </summary>
+    /// <param name="x">The value to divide.</param>
+    /// <returns>The non-negative remainder, in the range 0 to 7.</returns>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public static nint Modulo8(nint x) => x & 7;
 
     /// <summary>
     /// Calculates <paramref name="x"/> % 64
     /// </summary>
+    /// <param name="x">The value to divide.</param>
+    /// <returns>The non-negative remainder, in the range 0 to 63.</returns>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public static int Modulo64(int x) => x & 63;
 
     /// <summary>
     /// Calculates <paramref name="x"/> % 64
     /// </summary>
+    /// <param name="x">The value to divide.</param>
+    /// <returns>The non-negative remainder, in the range 0 to 63.</returns>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public static nint Modulo64(nint x) => x & 63;
 
     /// <summary>
     /// Calculates <paramref name="x"/> % 256
     /// </summary>
+    /// <param name="x">The value to divide.</param>
+    /// <returns>The non-negative remainder, in the range 0 to 255.</returns>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public static int Modulo256(int x) => x & 255;
 
     /// <summary>
     /// Calculates <paramref name="x"/> % 256
     /// </summary>
+    /// <param name="x">The value to divide.</param>
+    /// <returns>The non-negative remainder, in the range 0 to 255.</returns>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public static nint Modulo256(nint x) => x & 255;
 
@@ -128,6 +174,9 @@ internal static class Numerics
     /// Fast (x mod m) calculator, with the restriction that
     /// <paramref name="m"/> should be power of 2.
     /// </summary>
+    /// <param name="x">The value to divide.</param>
+    /// <param name="m">The divisor. The value must be a positive power of 2.</param>
+    /// <returns>The non-negative remainder, in the range 0 to <paramref name="m"/> - 1.</returns>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public static int ModuloP2(int x, int m) => x & (m - 1);
 
@@ -303,7 +352,7 @@ internal static class Numerics
             while (Unsafe.IsAddressLessThan(ref vectorsBase, ref vectorsEnd))
             {
                 vectorsBase = Premultiply(vectorsBase);
-                vectorsBase = ref Unsafe.Add(ref vectorsBase, 1);
+                vectorsBase = ref Unsafe.Add(ref vectorsBase, 1U);
             }
 
             vectors = vectors[(vectors.Length - (vectors.Length % vectorsPerVector))..];
@@ -318,7 +367,7 @@ internal static class Numerics
             while (Unsafe.IsAddressLessThan(ref vectorsBase, ref vectorsEnd))
             {
                 vectorsBase = Premultiply(vectorsBase);
-                vectorsBase = ref Unsafe.Add(ref vectorsBase, 1);
+                vectorsBase = ref Unsafe.Add(ref vectorsBase, 1U);
             }
 
             vectors = vectors[(vectors.Length - (vectors.Length % vectorsPerVector))..];
@@ -332,7 +381,7 @@ internal static class Numerics
         while (Unsafe.IsAddressLessThan(ref remainderBase, ref remainderEnd))
         {
             remainderBase = Premultiply(remainderBase);
-            remainderBase = ref Unsafe.Add(ref remainderBase, 1);
+            remainderBase = ref Unsafe.Add(ref remainderBase, 1U);
         }
     }
 
@@ -353,7 +402,7 @@ internal static class Numerics
             while (Unsafe.IsAddressLessThan(ref vectorsBase, ref vectorsEnd))
             {
                 vectorsBase = UnPremultiply(vectorsBase);
-                vectorsBase = ref Unsafe.Add(ref vectorsBase, 1);
+                vectorsBase = ref Unsafe.Add(ref vectorsBase, 1U);
             }
 
             vectors = vectors[(vectors.Length - (vectors.Length % vectorsPerVector))..];
@@ -368,7 +417,7 @@ internal static class Numerics
             while (Unsafe.IsAddressLessThan(ref vectorsBase, ref vectorsEnd))
             {
                 vectorsBase = UnPremultiply(vectorsBase);
-                vectorsBase = ref Unsafe.Add(ref vectorsBase, 1);
+                vectorsBase = ref Unsafe.Add(ref vectorsBase, 1U);
             }
 
             vectors = vectors[(vectors.Length - (vectors.Length % vectorsPerVector))..];
@@ -382,7 +431,7 @@ internal static class Numerics
         while (Unsafe.IsAddressLessThan(ref remainderBase, ref remainderEnd))
         {
             remainderBase = UnPremultiply(remainderBase);
-            remainderBase = ref Unsafe.Add(ref remainderBase, 1);
+            remainderBase = ref Unsafe.Add(ref remainderBase, 1U);
         }
     }
 
@@ -703,7 +752,7 @@ internal static class Numerics
                 // One source value supplies lane 3 of one complete vector. Unaligned access needs no row padding.
                 nuint offset = (nuint)(uint)i * (nuint)Vector128<float>.Count;
                 Vector128<float> value = Vector128.LoadUnsafe(ref output, offset);
-                WithW(value, Vector128.Create(Unsafe.Add(ref weights, i))).StoreUnsafe(ref output, offset);
+                WithW(value, Vector128.Create(Unsafe.Add(ref weights, (uint)i))).StoreUnsafe(ref output, offset);
             }
         }
 
@@ -869,31 +918,7 @@ internal static class Numerics
             v = WithW(v, a);
 
             baseRef = v;
-            baseRef = ref Unsafe.Add(ref baseRef, 1);
-        }
-    }
-
-    /// <summary>
-    /// Performs a linear interpolation between two values based on the given weighting.
-    /// </summary>
-    /// <param name="value1">The first value.</param>
-    /// <param name="value2">The second value.</param>
-    /// <param name="amount">Values between 0 and 1 that indicates the weight of <paramref name="value2"/>.</param>
-    /// <returns>The <see cref="Vector256{Single}"/>.</returns>
-    [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    public static Vector256<float> Lerp(
-        in Vector256<float> value1,
-        in Vector256<float> value2,
-        in Vector256<float> amount)
-    {
-        Vector256<float> diff = Avx.Subtract(value2, value1);
-        if (Fma.IsSupported)
-        {
-            return Fma.MultiplyAdd(diff, amount, value1);
-        }
-        else
-        {
-            return Avx.Add(Avx.Multiply(diff, amount), value1);
+            baseRef = ref Unsafe.Add(ref baseRef, 1U);
         }
     }
 
@@ -939,55 +964,6 @@ internal static class Numerics
     }
 
     /// <summary>
-    /// Reduces elements of the vector into one sum.
-    /// </summary>
-    /// <param name="accumulator">The accumulator to reduce.</param>
-    /// <returns>The sum of all elements.</returns>
-    [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    public static int ReduceSum(Vector256<int> accumulator)
-    {
-        // Add upper lane to lower lane.
-        Vector128<int> vsum = Sse2.Add(accumulator.GetLower(), accumulator.GetUpper());
-
-        // Add odd to even.
-        vsum = Sse2.Add(vsum, Sse2.Shuffle(vsum, 0b_11_11_01_01));
-
-        // Add high to low.
-        vsum = Sse2.Add(vsum, Sse2.Shuffle(vsum, 0b_11_10_11_10));
-
-        return Sse2.ConvertToInt32(vsum);
-    }
-
-    /// <summary>
-    /// Reduces even elements of the vector into one sum.
-    /// </summary>
-    /// <param name="accumulator">The accumulator to reduce.</param>
-    /// <returns>The sum of even elements.</returns>
-    [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    public static int EvenReduceSum(Vector128<int> accumulator)
-    {
-        // Add high to low.
-        Vector128<int> vsum = Sse2.Add(accumulator, Sse2.Shuffle(accumulator, 0b_11_10_11_10));
-
-        return Sse2.ConvertToInt32(vsum);
-    }
-
-    /// <summary>
-    /// Reduces even elements of the vector into one sum.
-    /// </summary>
-    /// <param name="accumulator">The accumulator to reduce.</param>
-    /// <returns>The sum of even elements.</returns>
-    [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    public static int EvenReduceSum(Vector256<int> accumulator)
-    {
-        Vector128<int> vsum = Sse2.Add(accumulator.GetLower(), accumulator.GetUpper()); // add upper lane to lower lane
-        vsum = Sse2.Add(vsum, Sse2.Shuffle(vsum, 0b_11_10_11_10));                      // add high to low
-
-        // Vector128<int>.ToScalar() isn't optimized pre-net5.0 https://github.com/dotnet/runtime/pull/37882
-        return Sse2.ConvertToInt32(vsum);
-    }
-
-    /// <summary>
     /// Fast division with ceiling for <see cref="uint"/> numbers.
     /// </summary>
     /// <param name="value">Divident value.</param>
@@ -1001,6 +977,7 @@ internal static class Numerics
     /// <param name="value">Value.</param>
     /// <param name="min">Minimum value, inclusive.</param>
     /// <param name="max">Maximum value, inclusive.</param>
+    /// <returns><see langword="true"/> if the value is outside the inclusive range; otherwise, <see langword="false"/>.</returns>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public static bool IsOutOfRange(int value, int min, int max)
         => (uint)(value - min) > (uint)(max - min);

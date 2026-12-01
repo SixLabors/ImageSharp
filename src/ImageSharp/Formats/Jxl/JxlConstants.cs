@@ -14,6 +14,17 @@ internal static class JxlConstants
     public const int QuantizationTableCount = 17;
 
     /// <summary>
+    /// The six entropy contexts of a modular tree stream: split values, properties, predictors, offsets and two multiplier fields.
+    /// </summary>
+    public const int TreeContextCount = 6;
+
+    /// <summary>
+    /// The entropy contexts of an ICC profile stream: the first-byte context plus eight preceding-byte classes times five
+    /// second-byte classes in native ICC prediction.
+    /// </summary>
+    public const int IccContextCount = 41;
+
+    /// <summary>
     /// The fifteen block contexts selected by the default VarDCT block map.
     /// </summary>
     public const int DefaultBlockContextCount = 15;

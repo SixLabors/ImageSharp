@@ -1,4 +1,4 @@
-﻿// Copyright (c) Six Labors.
+// Copyright (c) Six Labors.
 // Licensed under the Six Labors Split License.
 
 using System.Buffers;
@@ -6,8 +6,6 @@ using System.Diagnostics.CodeAnalysis;
 using System.Numerics.Tensors;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
-using System.Runtime.Intrinsics;
-using System.Runtime.Intrinsics.X86;
 using SixLabors.ImageSharp.Common.Helpers;
 using SixLabors.ImageSharp.Compression;
 using SixLabors.ImageSharp.Formats.Webp.BitReader;
@@ -21,12 +19,26 @@ namespace SixLabors.ImageSharp.Formats.Webp;
 /// </summary>
 internal class AlphaDecoder : IDisposable
 {
-    private readonly MemoryAllocator memoryAllocator;
-
     /// <summary>
     /// The image data integrity mode. It controls damaged or truncated alpha data.
     /// </summary>
     private readonly SegmentIntegrityHandling segmentIntegrityHandling;
+
+    /// <summary>
+    /// The memory allocator. <see cref="Decode"/> allocates the lossless pixel buffer after it reads the lossless headers, because the headers set its size.
+    /// </summary>
+    private readonly MemoryAllocator memoryAllocator;
+
+    /// <summary>
+    /// The alpha value of each palette index of the paletted path: the green channel of each palette entry. <see cref="Decode"/> builds it once.
+    /// </summary>
+    private InlineArray256<byte> alphaPalette;
+
+    /// <summary>
+    /// The expansion table of a palette with 1, 2 or 4 bits for each index: for each byte of packed indices, the alpha values of all its
+    /// indices. <see cref="Decode"/> builds it once from <see cref="alphaPalette"/>. It is null for 8-bit indices and for the other paths.
+    /// </summary>
+    private IMemoryOwner<ulong>? alphaTable;
 
     /// <summary>
     /// Initializes a new instance of the <see cref="AlphaDecoder"/> class.
@@ -53,20 +65,17 @@ internal class AlphaDecoder : IDisposable
         this.Width = width;
         this.Height = height;
         this.Data = data;
-        this.memoryAllocator = memoryAllocator;
         this.segmentIntegrityHandling = segmentIntegrityHandling;
-        this.LastRow = 0;
-        int totalPixels = width * height;
+        this.memoryAllocator = memoryAllocator;
 
         // Header bits 0 and 1 are the compression method, and bits 2 and 3 are the filter.
         this.Compressed = (WebpAlphaCompressionMethod)(alphaChunkHeader & 0x03) == WebpAlphaCompressionMethod.WebpLosslessCompression;
 
-        // The allocation is not clean. Decode() writes each decoded row and sets the other alpha values to 0, the
-        // transparent fill of the other codecs. A complete decode writes every value, so it clears nothing.
-        this.Alpha = memoryAllocator.Allocate<byte>(totalPixels);
+        // As in the JPEG decoder, the rows come from the pool in blocks of whole rows. The allocation is not clean. Decode() writes each decoded row and
+        // sets the other alpha values to 0, the transparent fill of the other codecs. A complete decode writes every value, so it clears nothing.
+        this.Alpha = memoryAllocator.Allocate2D<byte>(width, height);
         this.AlphaFilterType = (WebpAlphaFilterType)((alphaChunkHeader >> 2) & 0x03);
         this.Vp8LDec = new Vp8LDecoder(width, height);
-        this.Vp8LDec.AllocatePixels(memoryAllocator);
 
         if (this.Compressed)
         {
@@ -94,14 +103,9 @@ internal class AlphaDecoder : IDisposable
     public WebpAlphaFilterType AlphaFilterType { get; }
 
     /// <summary>
-    /// Gets or sets the last decoded row.
+    /// Gets the row after the last row that the paletted path converted to alpha values.
     /// </summary>
-    public int LastRow { get; set; }
-
-    /// <summary>
-    /// Gets or sets the row before the last decoded row.
-    /// </summary>
-    public int PrevRow { get; set; }
+    public int LastRow { get; private set; }
 
     /// <summary>
     /// Gets information for decoding Vp8L compressed alpha data.
@@ -109,9 +113,9 @@ internal class AlphaDecoder : IDisposable
     public Vp8LDecoder Vp8LDec { get; }
 
     /// <summary>
-    /// Gets the decoded alpha data.
+    /// Gets the decoded alpha values, one row for each image row.
     /// </summary>
-    public IMemoryOwner<byte> Alpha { get; }
+    public Buffer2D<byte> Alpha { get; }
 
     /// <summary>
     /// Gets a value indicating whether the alpha channel uses compression.
@@ -143,143 +147,121 @@ internal class AlphaDecoder : IDisposable
     /// </summary>
     public void Decode()
     {
+        int rows;
         if (!this.Compressed)
         {
-            Span<byte> dataSpan = this.Data.Memory.Span;
-            int rows = this.Height;
-            Span<byte> alphaSpan = this.Alpha.Memory.Span;
-            if (dataSpan.Length < this.Width * this.Height)
+            ReadOnlySpan<byte> data = this.Data.GetSpan();
+            rows = this.Height;
+            if (data.Length < this.Width * this.Height)
             {
                 // Raw alpha that is too short is truncated image data. The decoder keeps the complete rows.
                 this.segmentIntegrityHandling.ThrowOrIgnoreImageDataError("Not enough data in the ALPH chunk.");
-                rows = dataSpan.Length / this.Width;
-                alphaSpan[(rows * this.Width)..].Clear();
+                rows = data.Length / this.Width;
             }
 
-            if (this.AlphaFilterType == WebpAlphaFilterType.None)
-            {
-                dataSpan[..(rows * this.Width)].CopyTo(alphaSpan);
-                return;
-            }
-
-            Span<byte> deltas = dataSpan;
-            Span<byte> dst = alphaSpan;
-            Span<byte> prev = default;
+            // The filters work in place on the rows, so the raw rows are copied first.
             for (int y = 0; y < rows; y++)
             {
-                switch (this.AlphaFilterType)
-                {
-                    case WebpAlphaFilterType.Horizontal:
-                        HorizontalUnfilter(prev, deltas, dst, this.Width);
-                        break;
-                    case WebpAlphaFilterType.Vertical:
-                        VerticalUnfilter(prev, deltas, dst, this.Width);
-                        break;
-                    case WebpAlphaFilterType.Gradient:
-                        GradientUnfilter(prev, deltas, dst, this.Width);
-                        break;
-                }
-
-                prev = dst;
-                deltas = deltas[this.Width..];
-                dst = dst[this.Width..];
+                data.Slice(y * this.Width, this.Width).CopyTo(this.Alpha.DangerousGetRowSpan(y));
             }
+
+            this.UnfilterRows(0, rows);
+        }
+        else if (!this.LosslessDecoder.TryReadHeaders(this.Vp8LDec, this.segmentIntegrityHandling, true))
+        {
+            // The color image exists before the alpha data. Thus, in the IgnoreImageData mode, the decoder does not throw for damaged headers. The header is
+            // damaged, so the decoder cannot decode an alpha value, and all alpha values are 0.
+            rows = 0;
         }
         else
         {
-            // The color image exists before the alpha data. Thus, in the IgnoreImageData mode, the decoder does not throw for damaged headers, and the alpha
-            // values are 0.
-            if (!this.LosslessDecoder.TryReadHeaders(this.Vp8LDec, this.segmentIntegrityHandling, true))
-            {
-                // The header is damaged, so the decoder cannot decode an alpha value.
-                this.Alpha.Memory.Span.Clear();
-                return;
-            }
-
             // If the alpha data uses only the color indexing transform, no color cache and trivial red, blue and
             // alpha codes, DecodeAlphaData() decodes it. This frequent case needs only 1 byte per pixel.
             this.Use8BDecode = this.Vp8LDec.Transforms.Count is 1
                                && this.Vp8LDec.Transforms[0].TransformType == Vp8LTransformType.ColorIndexingTransform
                                && Is8BOptimizable(this.Vp8LDec.Metadata);
 
-            int rows;
             if (this.Use8BDecode)
             {
+                // The palette maps each index to the green channel of its entry. It has 1 << bitsPerIndex entries, one for each value of an index.
+                Vp8LTransform transform = this.Vp8LDec.Transforms[0];
+                ReadOnlySpan<uint> colorMap = transform.Data.GetSpan();
+                Span<byte> palette = this.alphaPalette;
+                int bitsPerIndex = 8 >> transform.Bits;
+                for (int i = 0; i < 1 << bitsPerIndex; i++)
+                {
+                    palette[i] = (byte)(colorMap[i] >> 8);
+                }
+
+                // With 1, 2 or 4 bits for each index, a table of the 256 values of a packed byte expands each byte with one load and one store.
+                // The table holds 256 values of 8 bytes, so it comes from the allocator.
+                if (bitsPerIndex < 8)
+                {
+                    this.alphaTable = this.memoryAllocator.Allocate<ulong>(256);
+                    PaletteExpander.BuildByteTableLowBitsFirst(bitsPerIndex, palette[..(1 << bitsPerIndex)], this.alphaTable.GetSpan());
+                }
+
+                // The paletted path stores one palette index byte for each pixel, so its buffer is a quarter of the ARGB buffer.
+                this.Vp8LDec.AllocatePaletteIndices(this.memoryAllocator);
                 this.LosslessDecoder.DecodeAlphaData(this, this.segmentIntegrityHandling);
                 rows = this.LastRow;
             }
             else
             {
+                this.Vp8LDec.AllocatePixels(this.memoryAllocator);
                 rows = this.LosslessDecoder.DecodeImageRows(
                     this.Vp8LDec,
                     this.segmentIntegrityHandling,
                     "The WebP alpha data is damaged or ends before the last value.");
 
-                this.ExtractAlphaRows(this.Vp8LDec, this.Width, rows);
+                this.ExtractAlphaRows(rows);
             }
+        }
 
-            // After damaged data, the rows after the decoded rows get 0.
-            this.Alpha.Memory.Span[(rows * this.Width)..].Clear();
+        // After damaged data, the rows after the decoded rows get 0.
+        for (int y = rows; y < this.Height; y++)
+        {
+            this.Alpha.DangerousGetRowSpan(y).Clear();
         }
     }
 
     /// <summary>
-    /// Applies filtering to a set of rows.
+    /// Converts the decoded palette indices of the rows from <see cref="LastRow"/> up to <paramref name="lastRow"/> to alpha values.
+    /// Then it reverses the alpha filter of these rows and sets <see cref="LastRow"/> to <paramref name="lastRow"/>.
     /// </summary>
-    /// <param name="firstRow">The first row index to start filtering.</param>
-    /// <param name="lastRow">The last row index for filtering.</param>
-    /// <param name="dst">The destination to store the filtered data.</param>
-    /// <param name="stride">The stride to use.</param>
-    public void AlphaApplyFilter(int firstRow, int lastRow, Span<byte> dst, int stride)
-    {
-        if (this.AlphaFilterType == WebpAlphaFilterType.None)
-        {
-            return;
-        }
-
-        Span<byte> alphaSpan = this.Alpha.Memory.Span;
-        Span<byte> prev = this.PrevRow == 0 ? null : alphaSpan[(this.Width * this.PrevRow)..];
-        for (int y = firstRow; y < lastRow; y++)
-        {
-            switch (this.AlphaFilterType)
-            {
-                case WebpAlphaFilterType.Horizontal:
-                    HorizontalUnfilter(prev, dst, dst, this.Width);
-                    break;
-                case WebpAlphaFilterType.Vertical:
-                    VerticalUnfilter(prev, dst, dst, this.Width);
-                    break;
-                case WebpAlphaFilterType.Gradient:
-                    GradientUnfilter(prev, dst, dst, this.Width);
-                    break;
-            }
-
-            prev = dst;
-            dst = dst[stride..];
-        }
-
-        this.PrevRow = lastRow - 1;
-    }
-
+    /// <remarks>
+    /// <see cref="Decode"/> uses this path only when <see cref="Use8BDecode"/> is <see langword="true"/>. Then the palette index buffer holds one
+    /// palette index byte for each value. Small palettes pack 2, 4 or 8 indices in one byte, the first pixel in the low bits, so
+    /// <see cref="PaletteExpander.ExpandLowBitsFirst"/> expands each row. See the WebP Lossless Bitstream Specification, section 4.4
+    /// "Color Indexing Transform": https://developers.google.com/speed/webp/docs/webp_lossless_bitstream_specification.
+    /// </remarks>
+    /// <param name="lastRow">The row after the last decoded row.</param>
     public void ExtractPalettedAlphaRows(int lastRow)
     {
-        // For vertical and gradient filtering, we need to decode the part above the
-        // cropTop row, in order to have the correct spatial predictors.
-        int topRow = this.AlphaFilterType is WebpAlphaFilterType.None or WebpAlphaFilterType.Horizontal ? 0 : this.LastRow;
-        int firstRow = this.LastRow < topRow ? topRow : this.LastRow;
+        int firstRow = this.LastRow;
         if (lastRow > firstRow)
         {
-            // Special method for paletted alpha data.
-            Span<byte> output = this.Alpha.Memory.Span;
-            Span<uint> pixelData = this.Vp8LDec.Pixels.Memory.Span;
-            Span<byte> pixelDataAsBytes = MemoryMarshal.Cast<uint, byte>(pixelData);
-            Span<byte> dst = output[(this.Width * firstRow)..];
-            Span<byte> input = pixelDataAsBytes[(this.Vp8LDec.Width * firstRow)..];
-
             // Decode() uses this path only for a stream with one transform, the color indexing transform.
-            Vp8LTransform transform = this.Vp8LDec.Transforms[0];
-            ColorIndexInverseTransformAlpha(transform, firstRow, lastRow, input, dst);
-            this.AlphaApplyFilter(firstRow, lastRow, dst, this.Width);
+            int bitsPerIndex = 8 >> this.Vp8LDec.Transforms[0].Bits;
+            ReadOnlySpan<byte> palette = ((ReadOnlySpan<byte>)this.alphaPalette)[..(1 << bitsPerIndex)];
+            Buffer2D<byte> indices = this.Vp8LDec.PaletteIndices;
+            if (this.alphaTable is null)
+            {
+                for (int y = firstRow; y < lastRow; y++)
+                {
+                    PaletteExpander.ExpandLowBitsFirst(indices.DangerousGetRowSpan(y), bitsPerIndex, palette, this.Alpha.DangerousGetRowSpan(y));
+                }
+            }
+            else
+            {
+                ReadOnlySpan<ulong> table = this.alphaTable.GetSpan();
+                for (int y = firstRow; y < lastRow; y++)
+                {
+                    PaletteExpander.ExpandBytesLowBitsFirst(indices.DangerousGetRowSpan(y), bitsPerIndex, palette, table, this.Alpha.DangerousGetRowSpan(y));
+                }
+            }
+
+            this.UnfilterRows(firstRow, lastRow);
         }
 
         this.LastRow = lastRow;
@@ -288,137 +270,128 @@ internal class AlphaDecoder : IDisposable
     /// <summary>
     /// Once the image-stream is decoded into ARGB color values, the transparency information will be extracted from the green channel of the ARGB quadruplet.
     /// </summary>
-    /// <param name="dec">The VP8L decoder.</param>
-    /// <param name="width">The image width.</param>
-    /// <param name="numRowsToProcess">The number of decoded rows. The alpha values of the other rows stay 0.</param>
-    private void ExtractAlphaRows(Vp8LDecoder dec, int width, int numRowsToProcess)
+    /// <remarks>
+    /// The inverse transforms run on batches of <see cref="WebpConstants.NumArgbCacheRows"/> rows, as for the main image, so each batch stays in the L2 cache.
+    /// The filter of a batch runs while the batch is in the cache too.
+    /// </remarks>
+    /// <param name="rowCount">The number of decoded rows. The caller clears the other rows.</param>
+    private void ExtractAlphaRows(int rowCount)
     {
-        Span<uint> input = dec.Pixels.Memory.Span;
-        Span<byte> output = this.Alpha.Memory.Span;
+        int width = this.Width;
+        using IMemoryOwner<uint> cacheOwner = WebpLosslessDecoder.AllocateTransformCache(this.memoryAllocator, width);
+        Span<uint> cache = cacheOwner.GetSpan();
+        for (int firstRow = 0; firstRow < rowCount; firstRow += WebpConstants.NumArgbCacheRows)
+        {
+            int batchRows = Math.Min(WebpConstants.NumArgbCacheRows, rowCount - firstRow);
+            ReadOnlySpan<uint> argb = WebpLosslessDecoder.ApplyInverseTransforms(this.Vp8LDec, firstRow, batchRows, cache, width);
 
-        // Extract alpha (which is stored in the green plane).
-        // the final width (!= dec->width_)
-        int pixelCount = width * numRowsToProcess;
-        WebpLosslessDecoder.ApplyInverseTransforms(dec, input, this.memoryAllocator);
-        ExtractGreen(input, output, pixelCount);
-        this.AlphaApplyFilter(0, numRowsToProcess, output, width);
+            // The green channel holds the alpha value.
+            for (int y = 0; y < batchRows; y++)
+            {
+                SimdUtils.ExtractBytes(argb.Slice(y * width, width), this.Alpha.DangerousGetRowSpan(firstRow + y), 1);
+            }
+
+            this.UnfilterRows(firstRow, firstRow + batchRows);
+        }
     }
 
-    private static void ColorIndexInverseTransformAlpha(
-        Vp8LTransform transform,
-        int yStart,
-        int yEnd,
-        ReadOnlySpan<byte> src,
-        Span<byte> dst)
+    /// <summary>
+    /// Reverses the alpha filter of the rows from <paramref name="firstRow"/> up to <paramref name="lastRow"/>, in place. The rows before
+    /// <paramref name="firstRow"/> are final.
+    /// </summary>
+    /// <remarks>
+    /// The filter of the image is chosen once, and each case runs its own row loop. See the WebP Container Specification, the ALPH chunk, filtering
+    /// method: https://developers.google.com/speed/webp/docs/riff_container. Each filter reads the final row above, and the first row has no row above.
+    /// The vertical and the gradient filters use the horizontal filter for the first row, and the horizontal filter predicts the first value of a row
+    /// from the value above it, or from 0 in the first row.
+    /// </remarks>
+    /// <param name="firstRow">The first row to unfilter.</param>
+    /// <param name="lastRow">The row after the last row to unfilter.</param>
+    private void UnfilterRows(int firstRow, int lastRow)
     {
-        int bitsPerPixel = 8 >> transform.Bits;
-        int width = transform.XSize;
-        Span<uint> colorMap = transform.Data.Memory.Span;
-        if (bitsPerPixel < 8)
+        Buffer2D<byte> alpha = this.Alpha;
+        switch (this.AlphaFilterType)
         {
-            int srcOffset = 0;
-            int dstOffset = 0;
-            int pixelsPerByte = 1 << transform.Bits;
-            int countMask = pixelsPerByte - 1;
-            int bitMask = (1 << bitsPerPixel) - 1;
-            for (int y = yStart; y < yEnd; y++)
-            {
-                int packedPixels = 0;
-                for (int x = 0; x < width; x++)
+            case WebpAlphaFilterType.Horizontal:
+                for (int y = firstRow; y < lastRow; y++)
                 {
-                    if ((x & countMask) == 0)
-                    {
-                        packedPixels = src[srcOffset];
-                        srcOffset++;
-                    }
-
-                    dst[dstOffset] = GetAlphaValue((int)colorMap[packedPixels & bitMask]);
-                    dstOffset++;
-                    packedPixels >>= bitsPerPixel;
+                    HorizontalUnfilter(y > 0 ? alpha.DangerousGetRowSpan(y - 1) : default, alpha.DangerousGetRowSpan(y));
                 }
-            }
-        }
-        else
-        {
-            MapAlpha(src, colorMap, dst, yStart, yEnd, width);
-        }
-    }
 
-    private static void HorizontalUnfilter(ReadOnlySpan<byte> prev, Span<byte> input, Span<byte> dst, int width)
-    {
-        if (Vector128.IsHardwareAccelerated && width >= 9)
-        {
-            dst[0] = (byte)(input[0] + (prev.IsEmpty ? 0 : prev[0]));
-            nuint i;
-            Vector128<int> last = Vector128<int>.Zero.WithElement(0, dst[0]);
-            ref byte srcRef = ref MemoryMarshal.GetReference(input);
-            ref byte dstRef = ref MemoryMarshal.GetReference(dst);
+                break;
+            case WebpAlphaFilterType.Vertical:
+                for (int y = firstRow; y < lastRow; y++)
+                {
+                    Span<byte> row = alpha.DangerousGetRowSpan(y);
+                    if (y == 0)
+                    {
+                        HorizontalUnfilter(default, row);
+                    }
+                    else
+                    {
+                        // Byte addition wraps modulo 256, as the filter requires.
+                        TensorPrimitives.Add(row, alpha.DangerousGetRowSpan(y - 1), row);
+                    }
+                }
 
-            for (i = 1; i <= (uint)width - 8; i += 8)
-            {
-                Vector128<long> a0 = Vector128.Create(Unsafe.As<byte, long>(ref Unsafe.Add(ref srcRef, i)), 0);
-                Vector128<byte> a1 = a0.AsByte() + last.AsByte();
-                Vector128<byte> a2 = Vector128_.ShiftLeftBytesInVector(a1, 1);
-                Vector128<byte> a3 = a1 + a2;
-                Vector128<byte> a4 = Vector128_.ShiftLeftBytesInVector(a3, 2);
-                Vector128<byte> a5 = a3 + a4;
-                Vector128<byte> a6 = Vector128_.ShiftLeftBytesInVector(a5, 4);
-                Vector128<byte> a7 = a5 + a6;
+                break;
+            case WebpAlphaFilterType.Gradient:
+                for (int y = firstRow; y < lastRow; y++)
+                {
+                    Span<byte> row = alpha.DangerousGetRowSpan(y);
+                    if (y == 0)
+                    {
+                        HorizontalUnfilter(default, row);
+                    }
+                    else
+                    {
+                        GradientUnfilter(alpha.DangerousGetRowSpan(y - 1), row);
+                    }
+                }
 
-                ref byte outputRef = ref Unsafe.Add(ref dstRef, i);
-                Unsafe.As<byte, Vector64<byte>>(ref outputRef) = a7.GetLower();
-                last = Vector128.ShiftRightLogical(a7.AsInt64(), 56).AsInt32();
-            }
-
-            for (; i < (uint)width; ++i)
-            {
-                dst[(int)i] = (byte)(input[(int)i] + dst[(int)i - 1]);
-            }
-        }
-        else
-        {
-            byte pred = (byte)(prev.IsEmpty ? 0 : prev[0]);
-
-            for (int i = 0; i < width; i++)
-            {
-                byte val = (byte)(pred + input[i]);
-                pred = val;
-                dst[i] = val;
-            }
+                break;
         }
     }
 
-    private static void VerticalUnfilter(Span<byte> prev, Span<byte> input, Span<byte> dst, int width)
+    /// <summary>
+    /// Reverses the horizontal filter for one row, in place. Each value adds the value to its left.
+    /// The first value adds the first value of the previous row, or 0 if there is no previous row.
+    /// </summary>
+    /// <remarks>
+    /// After the first value, the row is a run of left-predicted 1-byte pixels, so <see cref="SimdUtils.AddLeft"/> reconstructs it.
+    /// </remarks>
+    /// <param name="prev">The previous unfiltered row, or an empty span for the first row.</param>
+    /// <param name="row">The filtered row. On return, the unfiltered row.</param>
+    private static void HorizontalUnfilter(ReadOnlySpan<byte> prev, Span<byte> row)
     {
-        if (prev.IsEmpty)
-        {
-            HorizontalUnfilter(null, input, dst, width);
-        }
-        else
-        {
-            // Byte addition intentionally wraps modulo 256, matching the WebP alpha predictor.
-            TensorPrimitives.Add(input[..width], prev[..width], dst[..width]);
-        }
+        row[0] = (byte)(row[0] + (prev.IsEmpty ? 0 : prev[0]));
+        SimdUtils.AddLeft(row[1..], 1, row[0]);
     }
 
-    private static void GradientUnfilter(ReadOnlySpan<byte> prev, Span<byte> input, Span<byte> dst, int width)
+    /// <summary>
+    /// Reverses the gradient filter for one row, in place. Each value adds the clipped gradient of its left, top and top-left values.
+    /// The first value adds the value above it.
+    /// </summary>
+    /// <remarks>
+    /// The first value has no left or top-left value. With both set to the value above, the gradient is the value above. Each value waits for the value to
+    /// its left, so the row is one serial chain. The top and top-left values are final, so only the left value is on the chain.
+    /// </remarks>
+    /// <param name="prev">The previous unfiltered row.</param>
+    /// <param name="row">The filtered row. On return, the unfiltered row.</param>
+    private static void GradientUnfilter(ReadOnlySpan<byte> prev, Span<byte> row)
     {
-        if (prev.IsEmpty)
+        ref byte prevRef = ref MemoryMarshal.GetReference(prev);
+        ref byte rowRef = ref MemoryMarshal.GetReference(row);
+        nuint width = (uint)row.Length;
+        int topLeft = prevRef;
+        int left = prevRef;
+        for (nuint i = 0; i < width; i++)
         {
-            HorizontalUnfilter(null, input, dst, width);
-        }
-        else
-        {
-            byte prev0 = prev[0];
-            byte topLeft = prev0;
-            byte left = prev0;
-            for (int i = 0; i < width; i++)
-            {
-                byte top = prev[i];
-                left = (byte)(input[i] + GradientPredictor(left, top, topLeft));
-                topLeft = top;
-                dst[i] = left;
-            }
+            int top = Unsafe.Add(ref prevRef, i);
+            ref byte value = ref Unsafe.Add(ref rowRef, i);
+            left = (byte)(value + Numerics.ClampToByte(left + top - topLeft));
+            value = (byte)left;
+            topLeft = top;
         }
     }
 
@@ -435,20 +408,22 @@ internal class AlphaDecoder : IDisposable
             return false;
         }
 
+        Span<HuffmanCode> tables = hdr.HuffmanTables.GetSpan();
+        Span<HuffmanTreeGroup> groups = hdr.HTreeGroups.GetSpan();
         for (int i = 0; i < hdr.NumHTreeGroups; i++)
         {
-            List<HuffmanCode[]> htrees = hdr.HTreeGroups[i].HTrees;
-            if (htrees[HuffIndex.Red][0].BitsUsed > 0)
+            ref HuffmanTreeGroup group = ref groups[i];
+            if (tables[group.Red].BitsUsed > 0)
             {
                 return false;
             }
 
-            if (htrees[HuffIndex.Blue][0].BitsUsed > 0)
+            if (tables[group.Blue].BitsUsed > 0)
             {
                 return false;
             }
 
-            if (htrees[HuffIndex.Alpha][0].BitsUsed > 0)
+            if (tables[group.Alpha].BitsUsed > 0)
             {
                 return false;
             }
@@ -457,42 +432,11 @@ internal class AlphaDecoder : IDisposable
         return true;
     }
 
-    private static void MapAlpha(ReadOnlySpan<byte> src, ReadOnlySpan<uint> colorMap, Span<byte> dst, int yStart, int yEnd, int width)
-    {
-        int offset = 0;
-        for (int y = yStart; y < yEnd; y++)
-        {
-            for (int x = 0; x < width; x++)
-            {
-                dst[offset] = GetAlphaValue((int)colorMap[src[offset]]);
-                offset++;
-            }
-        }
-    }
-
-    [MethodImpl(InliningOptions.ShortMethod)]
-    private static byte GetAlphaValue(int val) => (byte)((val >> 8) & 0xff);
-
-    [MethodImpl(InliningOptions.ShortMethod)]
-    private static int GradientPredictor(byte a, byte b, byte c)
-    {
-        int g = a + b - c;
-        return (g & ~0xff) == 0 ? g : g < 0 ? 0 : 255;  // clip to 8bit.
-    }
-
-    [MethodImpl(InliningOptions.ShortMethod)]
-    private static void ExtractGreen(ReadOnlySpan<uint> argb, Span<byte> alpha, int size)
-    {
-        for (int i = 0; i < size; i++)
-        {
-            alpha[i] = (byte)(argb[i] >> 8);
-        }
-    }
-
     /// <inheritdoc/>
     public void Dispose()
     {
         this.Vp8LDec?.Dispose();
+        this.alphaTable?.Dispose();
         this.Data.Dispose();
         this.Alpha?.Dispose();
     }

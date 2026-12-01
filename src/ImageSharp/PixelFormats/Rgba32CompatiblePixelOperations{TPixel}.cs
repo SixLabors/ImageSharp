@@ -325,10 +325,13 @@ internal abstract class Rgba32CompatiblePixelOperations<TPixel> : PixelOperation
 
                 Unsafe.Add(ref destinationBase, (uint)i) =
                     Numerics.UnPremultiply(Vector128.ConvertToSingle(integers0), byte.MaxValue).AsVector4();
+
                 Unsafe.Add(ref destinationBase, (uint)i + 1u) =
                     Numerics.UnPremultiply(Vector128.ConvertToSingle(integers1), byte.MaxValue).AsVector4();
+
                 Unsafe.Add(ref destinationBase, (uint)i + 2u) =
                     Numerics.UnPremultiply(Vector128.ConvertToSingle(integers2), byte.MaxValue).AsVector4();
+
                 Unsafe.Add(ref destinationBase, (uint)i + 3u) =
                     Numerics.UnPremultiply(Vector128.ConvertToSingle(integers3), byte.MaxValue).AsVector4();
             }
@@ -369,15 +372,16 @@ internal abstract class Rgba32CompatiblePixelOperations<TPixel> : PixelOperation
     /// Converts a floating-point byte magnitude to a byte.
     /// </summary>
     /// <param name="value">The byte magnitude.</param>
-    /// <returns>The rounded and clamped byte.</returns>
+    /// <returns>The clamped byte, rounded to the nearest integer with ties to even.</returns>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    public static byte ConvertToByte(float value) => (byte)ColorNumerics.ClampToFinite(value + .5F, 0, byte.MaxValue);
+    public static byte ConvertToByte(float value) => (byte)MathF.Round(ColorNumerics.ClampToFinite(value, 0, byte.MaxValue));
 
     /// <summary>
     /// Converts unassociated scaled RGBA pixels to associated byte magnitudes, with the alpha byte that the destination stores.
     /// </summary>
     /// <remarks>
-    /// The components are bounded to [0, 1] first. NaN becomes zero. The alpha byte is floor(alpha * 255 + 0.5).
+    /// The components are bounded to [0, 1] first. NaN becomes zero.
+    /// The alpha byte is alpha * 255, rounded to the nearest integer with ties to even, as the byte packer rounds.
     /// RGB is multiplied by that alpha byte, so the result is associated and in byte units in one step.
     /// </remarks>
     private readonly struct AssociateToByteOperator : PixelFormats.PixelOperations.IAlphaOperator
@@ -388,7 +392,7 @@ internal abstract class Rgba32CompatiblePixelOperations<TPixel> : PixelOperation
         {
             source = ColorNumerics.ClampToFinite(source, Vector128<float>.Zero, Vector128<float>.One);
             Vector128<float> alpha = Vector128_.ShuffleNative(source, 0b_11_11_11_11);
-            Vector128<float> storedAlpha = Vector128.Floor((alpha * Vector128.Create((float)byte.MaxValue)) + Vector128.Create(.5F));
+            Vector128<float> storedAlpha = Vector128.Round(alpha * Vector128.Create((float)byte.MaxValue));
 
             // RGB is associated with the quantized alpha byte. The alpha lane stores that byte.
             Vector128<float> alphaMask = Vector128.Create(0, 0, 0, -1).AsSingle();
@@ -401,7 +405,7 @@ internal abstract class Rgba32CompatiblePixelOperations<TPixel> : PixelOperation
         {
             source = ColorNumerics.ClampToFinite(source, Vector256<float>.Zero, Vector256<float>.One);
             Vector256<float> alpha = Vector256_.ShuffleNative(source, 0b_11_11_11_11);
-            Vector256<float> storedAlpha = Vector256.Floor((alpha * Vector256.Create((float)byte.MaxValue)) + Vector256.Create(.5F));
+            Vector256<float> storedAlpha = Vector256.Round(alpha * Vector256.Create((float)byte.MaxValue));
 
             // Each four-lane group uses its own alpha byte, as in the 128-bit form.
             Vector256<float> alphaMask = Vector256.Create(0, 0, 0, -1, 0, 0, 0, -1).AsSingle();
@@ -414,7 +418,7 @@ internal abstract class Rgba32CompatiblePixelOperations<TPixel> : PixelOperation
         {
             source = ColorNumerics.ClampToFinite(source, Vector512<float>.Zero, Vector512<float>.One);
             Vector512<float> alpha = Vector512_.ShuffleNative(source, 0b_11_11_11_11);
-            Vector512<float> storedAlpha = Vector512.Floor((alpha * Vector512.Create((float)byte.MaxValue)) + Vector512.Create(.5F));
+            Vector512<float> storedAlpha = Vector512.Round(alpha * Vector512.Create((float)byte.MaxValue));
 
             // Each four-lane group uses its own alpha byte, as in the 128-bit form.
             Vector512<float> alphaMask = Vector512.Create(0, 0, 0, -1, 0, 0, 0, -1, 0, 0, 0, -1, 0, 0, 0, -1).AsSingle();
@@ -444,7 +448,7 @@ internal abstract class Rgba32CompatiblePixelOperations<TPixel> : PixelOperation
             Vector128<float> alpha = Vector128_.ShuffleNative(source, 0b_11_11_11_11);
             alpha = ColorNumerics.ClampToFinite(alpha, zero, Vector128.Create(float.MaxValue));
             Vector128<float> byteAlpha = alpha * byteMax;
-            Vector128<float> storedAlpha = Vector128.Floor(ColorNumerics.ClampToFinite(byteAlpha + Vector128.Create(.5F), zero, byteMax));
+            Vector128<float> storedAlpha = Vector128.Round(ColorNumerics.ClampToFinite(byteAlpha, zero, byteMax));
             Vector128<float> result = (source / alpha) * storedAlpha;
 
             Vector128<float> alphaMask = Vector128.Create(0, 0, 0, -1).AsSingle();
@@ -465,7 +469,7 @@ internal abstract class Rgba32CompatiblePixelOperations<TPixel> : PixelOperation
             Vector256<float> alpha = Vector256_.ShuffleNative(source, 0b_11_11_11_11);
             alpha = ColorNumerics.ClampToFinite(alpha, zero, Vector256.Create(float.MaxValue));
             Vector256<float> byteAlpha = alpha * byteMax;
-            Vector256<float> storedAlpha = Vector256.Floor(ColorNumerics.ClampToFinite(byteAlpha + Vector256.Create(.5F), zero, byteMax));
+            Vector256<float> storedAlpha = Vector256.Round(ColorNumerics.ClampToFinite(byteAlpha, zero, byteMax));
             Vector256<float> result = (source / alpha) * storedAlpha;
 
             Vector256<float> alphaMask = Vector256.Create(0, 0, 0, -1, 0, 0, 0, -1).AsSingle();
@@ -486,7 +490,7 @@ internal abstract class Rgba32CompatiblePixelOperations<TPixel> : PixelOperation
             Vector512<float> alpha = Vector512_.ShuffleNative(source, 0b_11_11_11_11);
             alpha = ColorNumerics.ClampToFinite(alpha, zero, Vector512.Create(float.MaxValue));
             Vector512<float> byteAlpha = alpha * byteMax;
-            Vector512<float> storedAlpha = Vector512.Floor(ColorNumerics.ClampToFinite(byteAlpha + Vector512.Create(.5F), zero, byteMax));
+            Vector512<float> storedAlpha = Vector512.Round(ColorNumerics.ClampToFinite(byteAlpha, zero, byteMax));
             Vector512<float> result = (source / alpha) * storedAlpha;
 
             Vector512<float> alphaMask = Vector512.Create(0, 0, 0, -1, 0, 0, 0, -1, 0, 0, 0, -1, 0, 0, 0, -1).AsSingle();

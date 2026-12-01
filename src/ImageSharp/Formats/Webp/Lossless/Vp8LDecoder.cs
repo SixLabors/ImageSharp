@@ -12,9 +12,6 @@ namespace SixLabors.ImageSharp.Formats.Webp.Lossless;
 /// </summary>
 internal class Vp8LDecoder : IDisposable
 {
-    // The header parse changes Width to the packed width of a color-indexed image. The pixel data needs the full image size.
-    private readonly int pixelCount;
-
     /// <summary>
     /// Initializes a new instance of the <see cref="Vp8LDecoder"/> class.
     /// </summary>
@@ -24,7 +21,6 @@ internal class Vp8LDecoder : IDisposable
     {
         this.Width = width;
         this.Height = height;
-        this.pixelCount = width * height;
         this.Metadata = new Vp8LMetadata();
     }
 
@@ -49,27 +45,56 @@ internal class Vp8LDecoder : IDisposable
     public List<Vp8LTransform> Transforms { get; set; }
 
     /// <summary>
-    /// Gets the pixel data.
+    /// Gets the decoded ARGB values of the image stream, one row for each image row. A row has <see cref="Width"/> values.
     /// </summary>
-    public IMemoryOwner<uint> Pixels { get; private set; }
+    public Buffer2D<uint> Pixels { get; private set; }
 
     /// <summary>
-    /// Allocates the pixel data for the decode of the image stream.
+    /// Gets the palette index bytes of the paletted alpha path, one row for each image row. A row has <see cref="Width"/> bytes.
+    /// </summary>
+    public Buffer2D<byte> PaletteIndices { get; private set; }
+
+    /// <summary>
+    /// Allocates the pixel data for the decode of the image stream. The headers set <see cref="Width"/> and <see cref="Height"/> before this call.
     /// </summary>
     /// <remarks>
-    /// The header parse needs no pixel data, and it runs before the decoder creates the image. The decoder calls this method after it creates
-    /// the image. Thus the pixel data comes after the image buffer.
+    /// <para>
+    /// As in the JPEG decoder, the rows are a <see cref="Buffer2D{T}"/> from the pool. The pool serves it in blocks of whole rows, so a decode reuses the
+    /// memory of the decode before it. A contiguous buffer of a large image is larger than a pool block, and the allocator then gets new memory for each
+    /// decode.
+    /// </para>
+    /// <para>
+    /// The color indexing transform packs several pixels in one value, so <see cref="Width"/> can be less than the image width. The transforms expand the
+    /// rows in the batch cache, so the pixel data needs only the stream size.
+    /// </para>
+    /// <para>
+    /// The allocation is not clean. The decode writes each pixel of the rows that it keeps, and the transforms of a row read only that row and the rows
+    /// above it. Thus no value of the other rows reaches the image.
+    /// </para>
     /// </remarks>
     /// <param name="memoryAllocator">The memory allocator.</param>
     public void AllocatePixels(MemoryAllocator memoryAllocator)
-        => this.Pixels = memoryAllocator.Allocate<uint>(this.pixelCount, AllocationOptions.Clean);
+        => this.Pixels = memoryAllocator.Allocate2D<uint>(this.Width, this.Height);
+
+    /// <summary>
+    /// Allocates the palette index bytes of the paletted alpha path. The headers set <see cref="Width"/> and <see cref="Height"/> before this call.
+    /// </summary>
+    /// <remarks>
+    /// The paletted path stores one palette index byte for each value, so it needs a quarter of the size of the ARGB pixel data. As for
+    /// <see cref="Pixels"/>, the rows come from the pool in blocks of whole rows. The allocation is not clean, because the decode writes each value of the
+    /// rows that it keeps.
+    /// </remarks>
+    /// <param name="memoryAllocator">The memory allocator.</param>
+    public void AllocatePaletteIndices(MemoryAllocator memoryAllocator)
+        => this.PaletteIndices = memoryAllocator.Allocate2D<byte>(this.Width, this.Height);
 
     /// <inheritdoc/>
     public void Dispose()
     {
-        // A damaged image can stop after the header parse, before AllocatePixels runs. Then the pixel data does not exist.
+        // A damaged image can stop after the header parse, before the allocation runs. Then the pixel data does not exist.
         this.Pixels?.Dispose();
-        this.Metadata?.HuffmanImage?.Dispose();
+        this.PaletteIndices?.Dispose();
+        this.Metadata?.Dispose();
 
         if (this.Transforms != null)
         {

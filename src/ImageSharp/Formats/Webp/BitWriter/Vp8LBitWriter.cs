@@ -3,6 +3,7 @@
 
 using System.Buffers.Binary;
 using SixLabors.ImageSharp.Formats.Webp.Lossless;
+using SixLabors.ImageSharp.Memory;
 
 namespace SixLabors.ImageSharp.Formats.Webp.BitWriter;
 
@@ -16,8 +17,14 @@ internal class Vp8LBitWriter : BitWriterBase
     /// </summary>
     private const int MinExtraSize = 32768;
 
+    /// <summary>
+    /// The number of bytes that one flush moves from the bit accumulator to the buffer.
+    /// </summary>
     private const int WriterBytes = 4;
 
+    /// <summary>
+    /// The number of bits that one flush moves from the bit accumulator to the buffer.
+    /// </summary>
     private const int WriterBits = 32;
 
     /// <summary>
@@ -38,31 +45,27 @@ internal class Vp8LBitWriter : BitWriterBase
     /// <summary>
     /// Initializes a new instance of the <see cref="Vp8LBitWriter"/> class.
     /// </summary>
+    /// <param name="memoryAllocator">The memory allocator for the buffer.</param>
     /// <param name="expectedSize">The expected size in bytes.</param>
-    public Vp8LBitWriter(int expectedSize)
-        : base(expectedSize)
+    public Vp8LBitWriter(MemoryAllocator memoryAllocator, int expectedSize)
+        : base(memoryAllocator, expectedSize)
     {
-    }
-
-    /// <summary>
-    /// Initializes a new instance of the <see cref="Vp8LBitWriter"/> class.
-    /// Used internally for cloning.
-    /// </summary>
-    private Vp8LBitWriter(byte[] buffer, ulong bits, int used, int cur)
-        : base(buffer)
-    {
-        this.bits = bits;
-        this.used = used;
-        this.cur = cur;
     }
 
     /// <inheritdoc/>
     public override int NumBytes => this.cur + ((this.used + 7) >> 3);
 
     /// <summary>
+    /// Gets the current write position: the pending bits, the number of pending bits, and the byte position.
+    /// </summary>
+    public (ulong Bits, int Used, int Cur) Position => (this.bits, this.used, this.cur);
+
+    /// <summary>
     /// This function writes bits into bytes in increasing addresses (little endian),
     /// and within a byte least-significant-bit first. This function can write up to 32 bits in one go.
     /// </summary>
+    /// <param name="bits">The bits to write. Only the low <paramref name="nBits"/> bits can be set.</param>
+    /// <param name="nBits">The number of bits to write, in the range 0 to 32. A value of 0 writes nothing.</param>
     public void PutBits(uint bits, int nBits)
     {
         if (nBits > 0)
@@ -77,32 +80,64 @@ internal class Vp8LBitWriter : BitWriterBase
         }
     }
 
-    public void Reset(Vp8LBitWriter bwInit)
+    /// <summary>
+    /// Moves the writer back to a position that <see cref="Position"/> returned earlier. The bytes before that position stay unchanged.
+    /// </summary>
+    /// <param name="position">The saved write position.</param>
+    public void Reset((ulong Bits, int Used, int Cur) position)
     {
-        this.bits = bwInit.bits;
-        this.used = bwInit.used;
-        this.cur = bwInit.cur;
+        this.bits = position.Bits;
+        this.used = position.Used;
+        this.cur = position.Cur;
     }
 
-    public void WriteHuffmanCode(HuffmanTreeCode code, int codeIndex)
+    /// <summary>
+    /// Writes the Huffman code of one symbol.
+    /// </summary>
+    /// <param name="codeLengths">The code lengths of the Huffman code.</param>
+    /// <param name="codes">The bit-reversed codes of the Huffman code.</param>
+    /// <param name="codeIndex">The index of the symbol in <paramref name="codeLengths"/> and <paramref name="codes"/>.</param>
+    public void WriteHuffmanCode(ReadOnlySpan<byte> codeLengths, ReadOnlySpan<short> codes, int codeIndex)
     {
-        int depth = code.CodeLengths[codeIndex];
-        int symbol = code.Codes[codeIndex];
+        int depth = codeLengths[codeIndex];
+        int symbol = codes[codeIndex];
         this.PutBits((uint)symbol, depth);
     }
 
-    public void WriteHuffmanCodeWithExtraBits(HuffmanTreeCode code, int codeIndex, int bits, int nBits)
+    /// <summary>
+    /// Writes the Huffman code of one symbol and then its extra bits, in one write.
+    /// </summary>
+    /// <param name="codeLengths">The code lengths of the Huffman code.</param>
+    /// <param name="codes">The bit-reversed codes of the Huffman code.</param>
+    /// <param name="codeIndex">The index of the symbol in <paramref name="codeLengths"/> and <paramref name="codes"/>.</param>
+    /// <param name="bits">The extra bits.</param>
+    /// <param name="nBits">The number of extra bits. The code length plus this number must be 32 or less.</param>
+    public void WriteHuffmanCodeWithExtraBits(ReadOnlySpan<byte> codeLengths, ReadOnlySpan<short> codes, int codeIndex, int bits, int nBits)
     {
-        int depth = code.CodeLengths[codeIndex];
-        int symbol = code.Codes[codeIndex];
+        int depth = codeLengths[codeIndex];
+        int symbol = codes[codeIndex];
         this.PutBits((uint)((bits << depth) | symbol), depth + nBits);
     }
 
+    /// <summary>
+    /// Creates a writer with the same written bytes and bit state.
+    /// </summary>
+    /// <remarks>
+    /// The clone has the same capacity, so it can write another encoding of the same image without growth.
+    /// Only the written bytes are copied. The caller disposes the clone.
+    /// </remarks>
+    /// <returns>The new writer.</returns>
     public Vp8LBitWriter Clone()
     {
-        byte[] clonedBuffer = new byte[this.Buffer.Length];
-        System.Buffer.BlockCopy(this.Buffer, 0, clonedBuffer, 0, this.cur);
-        return new Vp8LBitWriter(clonedBuffer, this.bits, this.used, this.cur);
+        Vp8LBitWriter clone = new(this.MemoryAllocator, this.Buffer.Length)
+        {
+            bits = this.bits,
+            used = this.used,
+            cur = this.cur
+        };
+
+        this.Buffer[..this.cur].CopyTo(clone.Buffer);
+        return clone;
     }
 
     /// <inheritdoc/>
@@ -126,7 +161,9 @@ internal class Vp8LBitWriter : BitWriterBase
         uint pad = size & 1;
 
         // Write magic bytes indicating its a lossless webp.
-        Span<byte> scratchBuffer = stackalloc byte[WebpConstants.TagSize];
+        // TagSize is 4, so the 4 byte inline array holds one tag or one size.
+        InlineArray4<byte> scratchStorage = default;
+        Span<byte> scratchBuffer = scratchStorage;
         BinaryPrimitives.WriteUInt32BigEndian(scratchBuffer, (uint)WebpChunkType.Vp8L);
         stream.Write(scratchBuffer);
 
@@ -148,16 +185,18 @@ internal class Vp8LBitWriter : BitWriterBase
     /// </summary>
     private void PutBitsFlushBits()
     {
-        // If needed, make some room by flushing some bits out.
-        if (this.cur + WriterBytes > this.Buffer.Length)
+        // The buffer span is read once. Only a resize replaces the buffer, so the span is read again only after a resize.
+        Span<byte> buffer = this.Buffer;
+        if (this.cur + WriterBytes > buffer.Length)
         {
-            int extraSize = this.Buffer.Length - this.cur + MinExtraSize;
-            this.BitWriterResize(extraSize);
+            // Ask for the current capacity plus MinExtraSize after the write position. The new capacity is then
+            // at least the write position plus MinExtraSize, so the next 4 bytes always fit, and a small buffer grows fast.
+            this.BitWriterResize(buffer.Length + MinExtraSize);
+            buffer = this.Buffer;
         }
 
-        Span<byte> scratchBuffer = stackalloc byte[8];
-        BinaryPrimitives.WriteUInt64LittleEndian(scratchBuffer, this.bits);
-        scratchBuffer[..4].CopyTo(this.Buffer.AsSpan(this.cur));
+        // The low 32 bits of the accumulator are the next 4 bytes of the stream, in little-endian order.
+        BinaryPrimitives.WriteUInt32LittleEndian(buffer[this.cur..], (uint)this.bits);
 
         this.cur += WriterBytes;
         this.bits >>= WriterBits;
@@ -170,8 +209,14 @@ internal class Vp8LBitWriter : BitWriterBase
     /// <param name="extraSize">The extra size in bytes needed.</param>
     public override void BitWriterResize(int extraSize)
     {
-        int maxBytes = this.Buffer.Length + this.Buffer.Length;
         int sizeRequired = this.cur + extraSize;
-        this.ResizeBuffer(maxBytes, sizeRequired);
+
+        // Grow only when the buffer is full. Finish calls this method for each image, and usually the bytes fit.
+        if (sizeRequired <= this.Buffer.Length)
+        {
+            return;
+        }
+
+        this.ResizeBuffer(this.Buffer.Length, sizeRequired);
     }
 }

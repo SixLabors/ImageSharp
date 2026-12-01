@@ -3,6 +3,8 @@
 
 using System.Numerics;
 using System.Runtime.CompilerServices;
+using System.Runtime.Intrinsics;
+using SixLabors.ImageSharp.Common.Helpers;
 using SixLabors.ImageSharp.Formats.Jxl.Components.Decoder;
 
 namespace SixLabors.ImageSharp.Formats.Jxl.Components.Entropy;
@@ -44,9 +46,195 @@ internal readonly struct JxlHybridUint
     public static JxlHybridUint Zero { get; } = new(0, 0, 0);
 
     /// <summary>
+    /// Gets the configuration that stores the values below 16 directly and splits larger values at their leading bit, with no value bits
+    /// in the token: the configuration 4/0/0.
+    /// </summary>
+    public static JxlHybridUint Split400 { get; } = new(4, 0, 0);
+
+    /// <summary>
     /// Gets a value indicating whether this configuration uses a four-bit split, two leading token bits and no trailing token bits.
     /// </summary>
     public bool Is420 => this.splitExponent == 4 && this.highBits == 2 && this.lowBits == 0;
+
+    /// <summary>
+    /// Splits one value with the configuration 4/2/0: a four-bit split, two leading token bits and no trailing token bits. It is the
+    /// libjxl default. The constant configuration gives the encoder loops a short path for the values below 16.
+    /// </summary>
+    /// <param name="value">The unsigned value to encode.</param>
+    /// <param name="token">The entropy-coded token, less than 128.</param>
+    /// <param name="bitCount">The number of following literal bits.</param>
+    /// <param name="extraBits">The literal bits below the two leading bits, with all higher bits clear.</param>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public static void Encode420(uint value, out uint token, out int bitCount, out uint extraBits)
+    {
+        if (value < 16)
+        {
+            token = value;
+            bitCount = 0;
+            extraBits = 0;
+            return;
+        }
+
+        // The token holds the position of the leading one after the split and the two bits below it. The rest follow the token.
+        int exponent = BitOperations.Log2(value);
+        token = 16 + ((uint)(exponent - 4) << 2) + ((value >> (exponent - 2)) & 3);
+        bitCount = exponent - 2;
+        extraBits = value & ((1U << bitCount) - 1);
+    }
+
+    /// <summary>
+    /// Splits four values with the configuration 4/2/0, one value in each lane. Each lane gives the same result as the scalar overload.
+    /// </summary>
+    /// <param name="value">The unsigned values to encode.</param>
+    /// <param name="token">The entropy-coded tokens, each less than 128.</param>
+    /// <param name="bitCount">The numbers of following literal bits.</param>
+    /// <param name="extraBits">The literal bits below the two leading bits, with all higher bits clear.</param>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public static void Encode420(Vector128<uint> value, out Vector128<uint> token, out Vector128<uint> bitCount, out Vector128<uint> extraBits)
+    {
+        // The float conversion gives the position of the leading one and the bits below it without a lane-wise bit scan. Half of the
+        // value fits a signed lane. A positive int below 2^24 converts exactly. From 2^24, half has its leading one at bit 24 to 30, so
+        // clearing the low 7 bits leaves at most 24 significant bits. Then the conversion is exact and keeps the leading three bits.
+        Vector128<int> half = (value >>> 1).AsInt32();
+        Vector128<int> exact = Vector128.AndNot(half, Vector128.GreaterThan(half, Vector128.Create(0xFFFFFF)) & Vector128.Create(0x7F));
+        Vector128<uint> floatBits = Vector128.ConvertToSingle(exact).AsUInt32();
+
+        // For a value of 16 or more with the leading one at bit e, the float of half has the biased exponent e - 1 + 127 and the two
+        // mantissa bits below the leading one. So floatBits >> 21 is 4 * (e + 126) plus those two bits, and the token
+        // 16 + 4 * (e - 4) plus the two bits is that minus 504. The bit count e - 2 is the biased exponent minus 128.
+        Vector128<uint> small = Vector128.LessThan(half, Vector128.Create(8)).AsUInt32();
+        token = Vector128.ConditionalSelect(small, value, (floatBits >>> 21) - Vector128.Create(504U));
+        bitCount = Vector128.AndNot((floatBits >>> 23) - Vector128.Create(128U), small);
+
+        // The float 2^(e - 2) has the biased exponent of half minus 1. It converts exactly to an int because e - 2 is at most 29.
+        // Minus one, it is the mask of the extra bits.
+        Vector128<int> power = Vector128.ConvertToInt32Native(((floatBits & Vector128.Create(0x7F800000U)) - Vector128.Create(0x00800000U)).AsSingle());
+        extraBits = Vector128.AndNot(value & (power - Vector128<int>.One).AsUInt32(), small);
+    }
+
+    /// <summary>
+    /// Splits eight values with the configuration 4/2/0, one value in each lane. Each lane gives the same result as the scalar overload.
+    /// </summary>
+    /// <param name="value">The unsigned values to encode.</param>
+    /// <param name="token">The entropy-coded tokens, each less than 128.</param>
+    /// <param name="bitCount">The numbers of following literal bits.</param>
+    /// <param name="extraBits">The literal bits below the two leading bits, with all higher bits clear.</param>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public static void Encode420(Vector256<uint> value, out Vector256<uint> token, out Vector256<uint> bitCount, out Vector256<uint> extraBits)
+    {
+        // The float conversion gives the position of the leading one and the bits below it without a lane-wise bit scan. Half of the
+        // value fits a signed lane. A positive int below 2^24 converts exactly. From 2^24, half has its leading one at bit 24 to 30, so
+        // clearing the low 7 bits leaves at most 24 significant bits. Then the conversion is exact and keeps the leading three bits.
+        Vector256<int> half = (value >>> 1).AsInt32();
+        Vector256<int> exact = Vector256.AndNot(half, Vector256.GreaterThan(half, Vector256.Create(0xFFFFFF)) & Vector256.Create(0x7F));
+        Vector256<uint> floatBits = Vector256.ConvertToSingle(exact).AsUInt32();
+
+        // For a value of 16 or more with the leading one at bit e, the float of half has the biased exponent e - 1 + 127 and the two
+        // mantissa bits below the leading one. So floatBits >> 21 is 4 * (e + 126) plus those two bits, and the token
+        // 16 + 4 * (e - 4) plus the two bits is that minus 504. The bit count e - 2 is the biased exponent minus 128.
+        Vector256<uint> small = Vector256.LessThan(half, Vector256.Create(8)).AsUInt32();
+        token = Vector256.ConditionalSelect(small, value, (floatBits >>> 21) - Vector256.Create(504U));
+        bitCount = Vector256.AndNot((floatBits >>> 23) - Vector256.Create(128U), small);
+
+        // The float 2^(e - 2) has the biased exponent of half minus 1. It converts exactly to an int because e - 2 is at most 29.
+        // Minus one, it is the mask of the extra bits.
+        Vector256<int> power = Vector256.ConvertToInt32Native(((floatBits & Vector256.Create(0x7F800000U)) - Vector256.Create(0x00800000U)).AsSingle());
+        extraBits = Vector256.AndNot(value & (power - Vector256<int>.One).AsUInt32(), small);
+    }
+
+    /// <summary>
+    /// Splits sixteen values with the configuration 4/2/0, one value in each lane. Each lane gives the same result as the scalar overload.
+    /// </summary>
+    /// <param name="value">The unsigned values to encode.</param>
+    /// <param name="token">The entropy-coded tokens, each less than 128.</param>
+    /// <param name="bitCount">The numbers of following literal bits.</param>
+    /// <param name="extraBits">The literal bits below the two leading bits, with all higher bits clear.</param>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public static void Encode420(Vector512<uint> value, out Vector512<uint> token, out Vector512<uint> bitCount, out Vector512<uint> extraBits)
+    {
+        // The float conversion gives the position of the leading one and the bits below it without a lane-wise bit scan. Half of the
+        // value fits a signed lane. A positive int below 2^24 converts exactly. From 2^24, half has its leading one at bit 24 to 30, so
+        // clearing the low 7 bits leaves at most 24 significant bits. Then the conversion is exact and keeps the leading three bits.
+        Vector512<int> half = (value >>> 1).AsInt32();
+        Vector512<int> exact = Vector512.AndNot(half, Vector512.GreaterThan(half, Vector512.Create(0xFFFFFF)) & Vector512.Create(0x7F));
+        Vector512<uint> floatBits = Vector512.ConvertToSingle(exact).AsUInt32();
+
+        // For a value of 16 or more with the leading one at bit e, the float of half has the biased exponent e - 1 + 127 and the two
+        // mantissa bits below the leading one. So floatBits >> 21 is 4 * (e + 126) plus those two bits, and the token
+        // 16 + 4 * (e - 4) plus the two bits is that minus 504. The bit count e - 2 is the biased exponent minus 128.
+        Vector512<uint> small = Vector512.LessThan(half, Vector512.Create(8)).AsUInt32();
+        token = Vector512.ConditionalSelect(small, value, (floatBits >>> 21) - Vector512.Create(504U));
+        bitCount = Vector512.AndNot((floatBits >>> 23) - Vector512.Create(128U), small);
+
+        // The float 2^(e - 2) has the biased exponent of half minus 1. It converts exactly to an int because e - 2 is at most 29.
+        // Minus one, it is the mask of the extra bits.
+        Vector512<int> power = Vector512.ConvertToInt32Native(((floatBits & Vector512.Create(0x7F800000U)) - Vector512.Create(0x00800000U)).AsSingle());
+        extraBits = Vector512.AndNot(value & (power - Vector512<int>.One).AsUInt32(), small);
+    }
+
+    /// <summary>
+    /// Splits four values with the configuration 0/0/0, one value in each lane. Each lane gives the result of <see cref="Zero"/>.
+    /// </summary>
+    /// <param name="value">The unsigned values to encode.</param>
+    /// <param name="token">The entropy-coded tokens: 0 for 0, else the bit length of the value.</param>
+    /// <param name="bitCount">The numbers of following literal bits: the bit length minus one, and 0 for 0.</param>
+    /// <param name="extraBits">The literal bits below the leading one, with all higher bits clear.</param>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public static void Encode000(Vector128<uint> value, out Vector128<uint> token, out Vector128<uint> bitCount, out Vector128<uint> extraBits)
+    {
+        // The float conversion gives the position of the leading one without a lane-wise bit scan, as in Encode420. Half of the value
+        // fits a signed lane, and the low bits that a conversion from 2^24 can round are clear, so the exponent is exact.
+        Vector128<int> half = (value >>> 1).AsInt32();
+        Vector128<int> exact = Vector128.AndNot(half, Vector128.GreaterThan(half, Vector128.Create(0xFFFFFF)) & Vector128.Create(0x7F));
+        Vector128<uint> exponent = Vector128.ConvertToSingle(exact).AsUInt32() >>> 23;
+
+        // For a value of 2 or more with the leading one at bit e, half has the biased exponent e - 1 + 127. The token e + 1 is that
+        // minus 125, and the bit count e is that minus 126. The values 0 and 1 are their own tokens and have no extra bits.
+        Vector128<uint> small = Vector128.Equals(half, Vector128<int>.Zero).AsUInt32();
+        token = Vector128.ConditionalSelect(small, value, exponent - Vector128.Create(125U));
+        bitCount = Vector128.AndNot(exponent - Vector128.Create(126U), small);
+        extraBits = value & (Vector128_.ShiftLeftLogicalVariable(Vector128<uint>.One, bitCount) - Vector128<uint>.One);
+    }
+
+    /// <summary>
+    /// Splits eight values with the configuration 0/0/0, one value in each lane. Each lane gives the result of <see cref="Zero"/>.
+    /// </summary>
+    /// <param name="value">The unsigned values to encode.</param>
+    /// <param name="token">The entropy-coded tokens: 0 for 0, else the bit length of the value.</param>
+    /// <param name="bitCount">The numbers of following literal bits: the bit length minus one, and 0 for 0.</param>
+    /// <param name="extraBits">The literal bits below the leading one, with all higher bits clear.</param>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public static void Encode000(Vector256<uint> value, out Vector256<uint> token, out Vector256<uint> bitCount, out Vector256<uint> extraBits)
+    {
+        // The steps are the same as in the 128-bit overload.
+        Vector256<int> half = (value >>> 1).AsInt32();
+        Vector256<int> exact = Vector256.AndNot(half, Vector256.GreaterThan(half, Vector256.Create(0xFFFFFF)) & Vector256.Create(0x7F));
+        Vector256<uint> exponent = Vector256.ConvertToSingle(exact).AsUInt32() >>> 23;
+        Vector256<uint> small = Vector256.Equals(half, Vector256<int>.Zero).AsUInt32();
+        token = Vector256.ConditionalSelect(small, value, exponent - Vector256.Create(125U));
+        bitCount = Vector256.AndNot(exponent - Vector256.Create(126U), small);
+        extraBits = value & (Vector256_.ShiftLeftLogicalVariable(Vector256<uint>.One, bitCount) - Vector256<uint>.One);
+    }
+
+    /// <summary>
+    /// Splits sixteen values with the configuration 0/0/0, one value in each lane. Each lane gives the result of <see cref="Zero"/>.
+    /// </summary>
+    /// <param name="value">The unsigned values to encode.</param>
+    /// <param name="token">The entropy-coded tokens: 0 for 0, else the bit length of the value.</param>
+    /// <param name="bitCount">The numbers of following literal bits: the bit length minus one, and 0 for 0.</param>
+    /// <param name="extraBits">The literal bits below the leading one, with all higher bits clear.</param>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public static void Encode000(Vector512<uint> value, out Vector512<uint> token, out Vector512<uint> bitCount, out Vector512<uint> extraBits)
+    {
+        // The steps are the same as in the 128-bit overload.
+        Vector512<int> half = (value >>> 1).AsInt32();
+        Vector512<int> exact = Vector512.AndNot(half, Vector512.GreaterThan(half, Vector512.Create(0xFFFFFF)) & Vector512.Create(0x7F));
+        Vector512<uint> exponent = Vector512.ConvertToSingle(exact).AsUInt32() >>> 23;
+        Vector512<uint> small = Vector512.Equals(half, Vector512<int>.Zero).AsUInt32();
+        token = Vector512.ConditionalSelect(small, value, exponent - Vector512.Create(125U));
+        bitCount = Vector512.AndNot(exponent - Vector512.Create(126U), small);
+        extraBits = value & (Vector512_.ShiftLeftLogicalVariable(Vector512<uint>.One, bitCount) - Vector512<uint>.One);
+    }
 
     /// <summary>
     /// Gets the conservative output width represented by an entropy token without consuming its middle bits.

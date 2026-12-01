@@ -29,30 +29,6 @@ internal sealed partial class JxlVarDctDecoder
     private int acGroupColumns;
 
     /// <summary>
-    /// Gets the format's frequency-position buckets, already multiplied by two for the previous-symbol context bit.
-    /// </summary>
-    private static ReadOnlySpan<byte> CoefficientFrequencyContexts =>
-    [
-
-        // These are the coefficient-frequency context buckets. Index zero is unused: AC scanning starts after the LLF prefix.
-        0, 0, 2, 4, 6, 8, 10, 12, 14, 16, 18, 20, 22, 24, 26, 28,
-        30, 30, 32, 32, 34, 34, 36, 36, 38, 38, 40, 40, 42, 42, 44, 44,
-        46, 46, 46, 46, 48, 48, 48, 48, 50, 50, 50, 50, 52, 52, 52, 52,
-        54, 54, 54, 54, 56, 56, 56, 56, 58, 58, 58, 58, 60, 60, 60, 60
-    ];
-
-    /// <summary>
-    /// Gets the format's remaining-nonzero buckets, already multiplied by two for the previous-symbol context bit.
-    /// </summary>
-    private static ReadOnlySpan<ushort> CoefficientNonzeroContexts =>
-    [
-        0, 0, 62, 124, 124, 186, 186, 186, 186, 246, 246, 246, 246, 304, 304, 304,
-        304, 304, 304, 304, 304, 360, 360, 360, 360, 360, 360, 360, 360, 360, 360, 360,
-        360, 412, 412, 412, 412, 412, 412, 412, 412, 412, 412, 412, 412, 412, 412, 412,
-        412, 412, 412, 412, 412, 412, 412, 412, 412, 412, 412, 412, 412, 412, 412, 412
-    ];
-
-    /// <summary>
     /// Borrows the current group's packed sixteen-bit coefficients for one component.
     /// </summary>
     /// <param name="component">The X, Y or B component index.</param>
@@ -366,7 +342,7 @@ internal sealed partial class JxlVarDctDecoder
                     int mapComponent = component < 2 ? component ^ 1 : component;
                     int mapIndex = (((mapComponent * JxlCoefficientOrder.OrderCount) + orderFamily) * (quantizerThresholds.Length + 1)) + quantizerBucket;
                     int blockContext = blockContexts[(mapIndex * dcContextCount) + dcRow[x]];
-                    int predictionBucket = predicted < 8 ? predicted : 4 + (predicted / 2);
+                    int predictionBucket = JxlAcContexts.GetPredictionBucket(predicted);
                     int countContext = histogramOffset + (predictionBucket * blockContextCount) + blockContext;
                     uint count = symbols.ReadUInt32<TOperator>(ref reader, countContext, history, decodedCount++, 0);
                     if (count > size - coveredBlocks)
@@ -484,8 +460,8 @@ internal sealed partial class JxlVarDctDecoder
     {
         int size = block.Length;
         int previous = remaining > size / 16 ? 0 : 1;
-        ref byte frequencyContexts = ref MemoryMarshal.GetReference(CoefficientFrequencyContexts);
-        ref ushort nonzeroContexts = ref MemoryMarshal.GetReference(CoefficientNonzeroContexts);
+        ref byte frequencyContexts = ref MemoryMarshal.GetReference(JxlAcContexts.CoefficientFrequencyContexts);
+        ref ushort nonzeroContexts = ref MemoryMarshal.GetReference(JxlAcContexts.CoefficientNonzeroContexts);
         ref uint firstOrder = ref MemoryMarshal.GetReference(order);
         ref TCoefficient firstCoefficient = ref MemoryMarshal.GetReference(block);
 

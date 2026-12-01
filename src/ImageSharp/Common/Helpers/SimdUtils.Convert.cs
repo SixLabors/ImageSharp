@@ -8,6 +8,9 @@ using SixLabors.ImageSharp.Common.Helpers;
 
 namespace SixLabors.ImageSharp;
 
+/// <content>
+/// Converts spans of normalized and scaled floating-point components to and from 8-bit and 16-bit samples.
+/// </content>
 internal static partial class SimdUtils
 {
     /// <summary>
@@ -262,7 +265,7 @@ internal static partial class SimdUtils
     }
 
     /// <summary>
-    /// Converts byte-magnitude floating-point values to bytes using saturating round-to-nearest with midpoint values away from zero.
+    /// Converts byte-magnitude floating-point values to bytes using saturating round-to-nearest with midpoint values to even.
     /// </summary>
     /// <param name="source">The source byte magnitudes.</param>
     /// <param name="destination">The destination bytes.</param>
@@ -272,7 +275,7 @@ internal static partial class SimdUtils
 
     /// <summary>
     /// Applies <typeparamref name="TAlpha"/> to each RGBA pixel, and converts the resulting byte magnitudes to bytes in the same
-    /// pass, with saturating round-to-nearest and midpoint values away from zero. The spans hold whole RGBA pixels, unless
+    /// pass, with saturating round-to-nearest and midpoint values to even. The spans hold whole RGBA pixels, unless
     /// <typeparamref name="TAlpha"/> is <see cref="PixelFormats.PixelOperations.NoAlphaOperator"/>.
     /// </summary>
     /// <typeparam name="TAlpha">The alpha step for each pixel. Its result is in byte magnitudes.</typeparam>
@@ -381,12 +384,12 @@ internal static partial class SimdUtils
     }
 
     /// <summary>
-    /// Scales a float, then rounds it to the nearest byte value. A value halfway between two bytes rounds up.
+    /// Scales a float, then rounds it to the nearest byte value. A value halfway between two bytes rounds to the even byte.
     /// A value outside the byte range clamps to 0 or 255.
     /// </summary>
     /// <param name="value">The float.</param>
     /// <param name="scale">The factor that multiplies the float.</param>
     /// <returns>The byte.</returns>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    private static byte ConvertToByte(float value, float scale) => (byte)ColorNumerics.ClampToFinite((value * scale) + .5F, 0, byte.MaxValue);
+    private static byte ConvertToByte(float value, float scale) => (byte)MathF.Round(ColorNumerics.ClampToFinite(value * scale, 0, byte.MaxValue));
 }

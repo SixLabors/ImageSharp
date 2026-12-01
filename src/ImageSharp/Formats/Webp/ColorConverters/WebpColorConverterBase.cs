@@ -4,56 +4,38 @@
 using System.Numerics;
 using SixLabors.ImageSharp.ColorProfiles;
 using SixLabors.ImageSharp.ColorProfiles.Icc;
-using SixLabors.ImageSharp.Memory;
 using SixLabors.ImageSharp.Metadata.Profiles.Icc;
 using SixLabors.ImageSharp.PixelFormats;
 
 namespace SixLabors.ImageSharp.Formats.Webp.ColorConverters;
 
 /// <summary>
-/// Selects the ordinary or ICC color path from the native WebP sample layout.
+/// Converts rows between RGB and the native samples of one WebP color type.
 /// </summary>
 internal abstract partial class WebpColorConverterBase
 {
-    private static readonly WebpColorConverterBase YCbCrConverter = new WebpColorConverter<YCbCrOperator>(WebpColorType.Yuv);
-    private static readonly WebpColorConverterBase YCbCrIccConverter = new WebpColorConverter<YCbCrIccOperator>(WebpColorType.Yuv);
-    private static readonly WebpColorConverterBase RgbConverter = new WebpColorConverter<RgbOperator>(WebpColorType.Rgb);
-    private static readonly WebpColorConverterBase RgbaConverter = new WebpColorConverter<RgbOperator>(WebpColorType.Rgba);
+    /// <summary>
+    /// The shared converter for lossy YCbCr samples.
+    /// </summary>
+    private static readonly WebpColorConverterBase YCbCrConverter = new WebpColorConverter<YCbCrOperator>();
 
     /// <summary>
-    /// Initializes a new instance of the <see cref="WebpColorConverterBase"/> class.
+    /// The shared converter for lossless RGB and RGBA samples.
     /// </summary>
-    /// <param name="colorSpace">The native decoded sample layout.</param>
-    protected WebpColorConverterBase(WebpColorType colorSpace) => this.ColorSpace = colorSpace;
+    private static readonly WebpColorConverterBase RgbConverter = new WebpColorConverter<RgbOperator>();
 
     /// <summary>
-    /// Gets the native WebP color space.
+    /// Gets the converter for a WebP color type.
     /// </summary>
-    public WebpColorType ColorSpace { get; }
-
-    /// <summary>
-    /// Gets the converter for the actual decoded sample layout.
-    /// </summary>
-    /// <param name="colorSpace">The native decoded sample layout.</param>
+    /// <param name="colorType">The color type of the native samples.</param>
     /// <returns>The matching converter.</returns>
-    public static WebpColorConverterBase GetConverter(WebpColorType colorSpace)
-        => colorSpace switch
+    public static WebpColorConverterBase GetConverter(WebpColorType colorType)
+        => colorType switch
         {
             WebpColorType.Yuv => YCbCrConverter,
-            WebpColorType.Rgb => RgbConverter,
-            WebpColorType.Rgba => RgbaConverter,
-            _ => throw new InvalidImageContentException($"Unsupported WebP color space {colorSpace}.")
+            WebpColorType.Rgb or WebpColorType.Rgba => RgbConverter,
+            _ => throw new InvalidImageContentException($"Unsupported WebP color type {colorType}.")
         };
-
-    /// <summary>
-    /// Gets the converter for native YCbCr samples and the selected source profile.
-    /// </summary>
-    /// <param name="converter">The configured ICC converter, if present.</param>
-    /// <returns>The converter that writes BGR or preserves YCbCr for its source profile.</returns>
-    public static WebpColorConverterBase GetYCbCrConverter(ColorProfileConverter? converter)
-        => converter?.Options.SourceIccProfile?.Header.DataColorSpace == IccColorSpaceType.YCbCr
-            ? YCbCrIccConverter
-            : YCbCrConverter;
 
     /// <summary>
     /// Creates the conversion from an embedded profile to sRGB when required.
@@ -79,112 +61,135 @@ internal abstract partial class WebpColorConverterBase
     }
 
     /// <summary>
-    /// Converts an image region to full-resolution luma and half-resolution chroma planes using the YCbCr converter.
+    /// Converts two rows of BGRA pixels to two luma rows and one half-resolution chroma row.
     /// </summary>
-    /// <typeparam name="TPixel">The source pixel format.</typeparam>
-    /// <param name="frame">The source image region.</param>
-    /// <param name="configuration">The pixel conversion configuration.</param>
-    /// <param name="memoryAllocator">The allocator for temporary row storage.</param>
-    /// <param name="converter">The return transform from sRGB to the encoded RGB profile, or null.</param>
-    /// <param name="vectors">Reusable straight RGBA row scratch, empty when no transform is required.</param>
-    /// <param name="rgb">Reusable RGB transform scratch, empty when no transform is required.</param>
-    /// <param name="y">The full-resolution luma plane.</param>
-    /// <param name="u">The half-resolution Cb chroma plane.</param>
-    /// <param name="v">The half-resolution Cr chroma plane.</param>
-    /// <returns>Whether any source pixel is non-opaque.</returns>
-    public abstract bool ConvertFromRgb<TPixel>(
-        Buffer2DRegion<TPixel> frame,
-        Configuration configuration,
-        MemoryAllocator memoryAllocator,
-        ColorProfileConverter? converter,
-        Span<Vector4> vectors,
-        Span<Rgb> rgb,
-        Span<byte> y,
+    /// <remarks>
+    /// Each chroma sample is the linear-light average of a 2x2 group of pixels. An odd width ends with a group of one column.
+    /// </remarks>
+    /// <param name="row0">The first source row.</param>
+    /// <param name="row1">The second source row. For the last row of an odd height, it is the first row again.</param>
+    /// <param name="weightByAlpha">Whether the chroma average weights each pixel by its alpha.</param>
+    /// <param name="y0">The luma of the first row.</param>
+    /// <param name="y1">The luma of the second row, or empty when the second row has no output.</param>
+    /// <param name="u">The U samples, one for each 2x2 group.</param>
+    /// <param name="v">The V samples, one for each 2x2 group.</param>
+    public abstract void ConvertFromRgb(
+        ReadOnlySpan<Bgra32> row0,
+        ReadOnlySpan<Bgra32> row1,
+        bool weightByAlpha,
+        Span<byte> y0,
+        Span<byte> y1,
         Span<byte> u,
-        Span<byte> v)
-        where TPixel : unmanaged, IPixel<TPixel>;
+        Span<byte> v);
 
     /// <summary>
-    /// Upsamples native lossy YCbCr rows into the converter's three-channel byte layout.
+    /// Converts one output row to red, green and blue planes. The second and third components are at half resolution:
+    /// the conversion interpolates them from the two nearest component rows in the same loop.
     /// </summary>
-    /// <param name="topY">The current luma row.</param>
-    /// <param name="bottomY">The next luma row, or empty for a single output row.</param>
-    /// <param name="topU">The preceding chroma row.</param>
-    /// <param name="topV">The preceding second chroma row.</param>
-    /// <param name="curU">The current chroma row.</param>
-    /// <param name="curV">The current second chroma row.</param>
-    /// <param name="topDestination">The first output row.</param>
-    /// <param name="bottomDestination">The second output row, or empty for a single output row.</param>
-    /// <param name="length">The number of luma samples in each row.</param>
-    /// <param name="uvBuffer">Scratch storage for four 64-byte interpolated chroma planes.</param>
-    public abstract void UpSample(
-        Span<byte> topY,
-        Span<byte> bottomY,
-        Span<byte> topU,
-        Span<byte> topV,
-        Span<byte> curU,
-        Span<byte> curV,
-        Span<byte> topDestination,
-        Span<byte> bottomDestination,
-        int length,
-        Span<byte> uvBuffer);
+    /// <param name="c0">The first native component of each pixel of the output row.</param>
+    /// <param name="nearC1">The half-resolution second component row nearer to the output row.</param>
+    /// <param name="nearC2">The half-resolution third component row nearer to the output row.</param>
+    /// <param name="farC1">The other half-resolution second component row.</param>
+    /// <param name="farC2">The other half-resolution third component row.</param>
+    /// <param name="red">The red codes.</param>
+    /// <param name="green">The green codes.</param>
+    /// <param name="blue">The blue codes.</param>
+    public abstract void ConvertToRgb(
+        ReadOnlySpan<byte> c0,
+        ReadOnlySpan<byte> nearC1,
+        ReadOnlySpan<byte> nearC2,
+        ReadOnlySpan<byte> farC1,
+        ReadOnlySpan<byte> farC2,
+        Span<byte> red,
+        Span<byte> green,
+        Span<byte> blue);
 
     /// <summary>
-    /// Converts an RGB source row and packs its destination pixels.
+    /// Converts full-resolution native rows through the source profile to straight RGBA vectors.
     /// </summary>
-    /// <typeparam name="TPixelFrom">The source RGB pixel format.</typeparam>
-    /// <typeparam name="TPixelTo">The destination pixel format.</typeparam>
-    /// <param name="configuration">The pixel conversion configuration.</param>
-    /// <param name="source">The source row in its pixel format's alpha representation.</param>
-    /// <param name="converter">The configured ICC converter, or null for direct conversion.</param>
-    /// <param name="vectors">Vector scratch for the row.</param>
-    /// <param name="rgb">RGB scratch for the row.</param>
-    /// <param name="destination">The destination pixels.</param>
-    public abstract void ConvertRgbRow<TPixelFrom, TPixelTo>(
-        Configuration configuration,
-        ReadOnlySpan<TPixelFrom> source,
-        ColorProfileConverter? converter,
-        Span<Vector4> vectors,
-        Span<Rgb> rgb,
-        Span<TPixelTo> destination)
-        where TPixelFrom : unmanaged, IPixel<TPixelFrom>
-        where TPixelTo : unmanaged, IPixel<TPixelTo>;
-
-    /// <summary>
-    /// Converts native lossy YCbCr output and packs the destination pixels.
-    /// </summary>
-    /// <typeparam name="TPixel">The destination pixel format.</typeparam>
-    /// <param name="configuration">The decoding configuration.</param>
-    /// <param name="source">The interpolated native three-channel row.</param>
-    /// <param name="alpha">The separate alpha row, or empty for opaque pixels.</param>
-    /// <param name="converter">The configured ICC converter, if present.</param>
-    /// <param name="vectors">Vector scratch for the row.</param>
-    /// <param name="rgb">RGB scratch for the row.</param>
-    /// <param name="destination">The destination pixels.</param>
-    public abstract void ConvertYuvRow<TPixel>(
-        Configuration configuration,
-        ReadOnlySpan<byte> source,
+    /// <param name="c0">The first native component of each pixel.</param>
+    /// <param name="c1">The second native component of each pixel.</param>
+    /// <param name="c2">The third native component of each pixel.</param>
+    /// <param name="alpha">The alpha codes, or empty for opaque pixels.</param>
+    /// <param name="converter">The configured ICC converter.</param>
+    /// <param name="destination">The straight RGBA vectors, one for each pixel.</param>
+    public abstract void ConvertToRgb(
+        ReadOnlySpan<byte> c0,
+        ReadOnlySpan<byte> c1,
+        ReadOnlySpan<byte> c2,
         ReadOnlySpan<byte> alpha,
-        ColorProfileConverter? converter,
-        Span<Vector4> vectors,
-        Span<Rgb> rgb,
-        Span<TPixel> destination)
-        where TPixel : unmanaged, IPixel<TPixel>;
+        ColorProfileConverter converter,
+        Span<Vector4> destination);
 
     /// <summary>
-    /// Converts between RGB pixels and native WebP samples using the selected operator.
+    /// Converts decoded BGRA pixels through the source profile to straight RGBA vectors.
     /// </summary>
-    /// <typeparam name="TOperator">The scalar and SIMD color conversion operator.</typeparam>
-    private sealed partial class WebpColorConverter<TOperator> : WebpColorConverterBase
-        where TOperator : struct, IWebpColorConverterOperator
+    /// <param name="source">The decoded BGRA pixels. Each pixel holds the native components and alpha.</param>
+    /// <param name="converter">The configured ICC converter.</param>
+    /// <param name="destination">The straight RGBA vectors, one for each pixel.</param>
+    public abstract void ConvertToRgb(ReadOnlySpan<Bgra32> source, ColorProfileConverter converter, Span<Vector4> destination);
+
+    /// <summary>
+    /// Converts straight source vectors through the encoded profile to the BGRA pixels that the encoders read.
+    /// </summary>
+    /// <param name="configuration">The configuration that the pixel packer uses.</param>
+    /// <param name="source">The straight RGBA vectors. The conversion changes them in place.</param>
+    /// <param name="converter">The return transform from sRGB to the encoded RGB profile.</param>
+    /// <param name="destination">The BGRA pixels, one for each vector.</param>
+    public static void ConvertFromRgb(Configuration configuration, Span<Vector4> source, ColorProfileConverter converter, Span<Bgra32> destination)
     {
-        /// <summary>
-        /// Initializes a new instance of the <see cref="WebpColorConverter{TOperator}"/> class.
-        /// </summary>
-        /// <param name="colorSpace">The native decoded sample layout.</param>
-        public WebpColorConverter(WebpColorType colorSpace)
-            : base(colorSpace)
+        // The encoder selects only RGB profiles, so the transform gives the R, G and B components that the encoders read.
+        // W stays alpha. Thus, no model transform is necessary, and the pixel packer scales and rounds each component to a byte.
+        converter.Convert(source);
+        PixelOperations<Bgra32>.Instance.FromUnassociatedScaledVector4Destructive(configuration, source, destination);
+    }
+
+    /// <summary>
+    /// Converts one row of source pixels to the BGRA pixels that the lossless and lossy encoders read.
+    /// </summary>
+    /// <remarks>
+    /// Without a profile transform and without the clear, the pixels convert directly to BGRA. Otherwise, they go through straight RGBA vectors.
+    /// As in the BMP, JPEG and JXL encoders, the clear tests the alpha of the source pixels, before the profile transform and before the
+    /// conversion to 8 bits. Thus a source alpha that is not zero keeps its RGB values, also when it rounds to zero in Bgra32.
+    /// </remarks>
+    /// <typeparam name="TPixel">The type of the source pixels.</typeparam>
+    /// <param name="configuration">The configuration that the pixel operations use.</param>
+    /// <param name="source">The source pixels.</param>
+    /// <param name="converter">The return transform from sRGB to the encoded RGB profile, or null.</param>
+    /// <param name="clearTransparentPixels">Whether pixels with zero alpha get all components set to zero.</param>
+    /// <param name="vectors">
+    /// Straight RGBA scratch with one vector for each source pixel. It can be empty when there is no transform and no clear.
+    /// </param>
+    /// <param name="destination">The BGRA pixels, one for each source pixel.</param>
+    public static void ConvertSourceToBgra<TPixel>(
+        Configuration configuration,
+        ReadOnlySpan<TPixel> source,
+        ColorProfileConverter? converter,
+        bool clearTransparentPixels,
+        Span<Vector4> vectors,
+        Span<Bgra32> destination)
+        where TPixel : unmanaged, IPixel<TPixel>
+    {
+        if (converter is null && !clearTransparentPixels)
         {
+            PixelOperations<TPixel>.Instance.ToBgra32(configuration, source, destination);
+            return;
+        }
+
+        Span<Vector4> row = vectors[..source.Length];
+        PixelOperations<TPixel>.Instance.ToUnassociatedScaledVector4(configuration, source, row);
+        if (clearTransparentPixels)
+        {
+            EncodingUtilities.ReplaceTransparentPixels(row);
+        }
+
+        if (converter is null)
+        {
+            PixelOperations<Bgra32>.Instance.FromUnassociatedScaledVector4Destructive(configuration, row, destination);
+        }
+        else
+        {
+            ConvertFromRgb(configuration, row, converter, destination);
         }
     }
 }

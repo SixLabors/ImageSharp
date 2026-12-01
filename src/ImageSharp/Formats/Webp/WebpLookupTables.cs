@@ -6,19 +6,149 @@ using System.Runtime.CompilerServices;
 namespace SixLabors.ImageSharp.Formats.Webp;
 
 #pragma warning disable SA1201 // Elements should appear in the correct order
+/// <summary>
+/// Lookup tables of the VP8 and VP8L encoders and decoders.
+/// </summary>
 internal static class WebpLookupTables
 {
-    public static readonly byte[,][] ModesProba = new byte[10, 10][];
+    /// <summary>
+    /// Gets the probabilities of the 4x4 luma mode tree for each pair of top and left modes. See RFC 6386, section 11.5:
+    /// https://www.rfc-editor.org/rfc/rfc6386#section-11.5.
+    /// </summary>
+    /// <remarks>
+    /// The 9 probabilities of top mode t and left mode l start at <c>((t * 10) + l) * 9</c>. The data comes from the static data of the assembly, so a read
+    /// is one load from a fixed address, without the two indirections of a jagged two-dimensional array.
+    /// </remarks>
+    public static ReadOnlySpan<byte> ModesProba =>
+    [
+        231, 120, 48, 89, 115, 113, 120, 152, 112,
+        152, 179, 64, 126, 170, 118, 46, 70, 95,
+        175, 69, 143, 80, 85, 82, 72, 155, 103,
+        56, 58, 10, 171, 218, 189, 17, 13, 152,
+        114, 26, 17, 163, 44, 195, 21, 10, 173,
+        121, 24, 80, 195, 26, 62, 44, 64, 85,
+        144, 71, 10, 38, 171, 213, 144, 34, 26,
+        170, 46, 55, 19, 136, 160, 33, 206, 71,
+        63, 20, 8, 114, 114, 208, 12, 9, 226,
+        81, 40, 11, 96, 182, 84, 29, 16, 36,
+        134, 183, 89, 137, 98, 101, 106, 165, 148,
+        72, 187, 100, 130, 157, 111, 32, 75, 80,
+        66, 102, 167, 99, 74, 62, 40, 234, 128,
+        41, 53, 9, 178, 241, 141, 26, 8, 107,
+        74, 43, 26, 146, 73, 166, 49, 23, 157,
+        65, 38, 105, 160, 51, 52, 31, 115, 128,
+        104, 79, 12, 27, 217, 255, 87, 17, 7,
+        87, 68, 71, 44, 114, 51, 15, 186, 23,
+        47, 41, 14, 110, 182, 183, 21, 17, 194,
+        66, 45, 25, 102, 197, 189, 23, 18, 22,
+        88, 88, 147, 150, 42, 46, 45, 196, 205,
+        43, 97, 183, 117, 85, 38, 35, 179, 61,
+        39, 53, 200, 87, 26, 21, 43, 232, 171,
+        56, 34, 51, 104, 114, 102, 29, 93, 77,
+        39, 28, 85, 171, 58, 165, 90, 98, 64,
+        34, 22, 116, 206, 23, 34, 43, 166, 73,
+        107, 54, 32, 26, 51, 1, 81, 43, 31,
+        68, 25, 106, 22, 64, 171, 36, 225, 114,
+        34, 19, 21, 102, 132, 188, 16, 76, 124,
+        62, 18, 78, 95, 85, 57, 50, 48, 51,
+        193, 101, 35, 159, 215, 111, 89, 46, 111,
+        60, 148, 31, 172, 219, 228, 21, 18, 111,
+        112, 113, 77, 85, 179, 255, 38, 120, 114,
+        40, 42, 1, 196, 245, 209, 10, 25, 109,
+        88, 43, 29, 140, 166, 213, 37, 43, 154,
+        61, 63, 30, 155, 67, 45, 68, 1, 209,
+        100, 80, 8, 43, 154, 1, 51, 26, 71,
+        142, 78, 78, 16, 255, 128, 34, 197, 171,
+        41, 40, 5, 102, 211, 183, 4, 1, 221,
+        51, 50, 17, 168, 209, 192, 23, 25, 82,
+        138, 31, 36, 171, 27, 166, 38, 44, 229,
+        67, 87, 58, 169, 82, 115, 26, 59, 179,
+        63, 59, 90, 180, 59, 166, 93, 73, 154,
+        40, 40, 21, 116, 143, 209, 34, 39, 175,
+        47, 15, 16, 183, 34, 223, 49, 45, 183,
+        46, 17, 33, 183, 6, 98, 15, 32, 183,
+        57, 46, 22, 24, 128, 1, 54, 17, 37,
+        65, 32, 73, 115, 28, 128, 23, 128, 205,
+        40, 3, 9, 115, 51, 192, 18, 6, 223,
+        87, 37, 9, 115, 59, 77, 64, 21, 47,
+        104, 55, 44, 218, 9, 54, 53, 130, 226,
+        64, 90, 70, 205, 40, 41, 23, 26, 57,
+        54, 57, 112, 184, 5, 41, 38, 166, 213,
+        30, 34, 26, 133, 152, 116, 10, 32, 134,
+        39, 19, 53, 221, 26, 114, 32, 73, 255,
+        31, 9, 65, 234, 2, 15, 1, 118, 73,
+        75, 32, 12, 51, 192, 255, 160, 43, 51,
+        88, 31, 35, 67, 102, 85, 55, 186, 85,
+        56, 21, 23, 111, 59, 205, 45, 37, 192,
+        55, 38, 70, 124, 73, 102, 1, 34, 98,
+        125, 98, 42, 88, 104, 85, 117, 175, 82,
+        95, 84, 53, 89, 128, 100, 113, 101, 45,
+        75, 79, 123, 47, 51, 128, 81, 171, 1,
+        57, 17, 5, 71, 102, 57, 53, 41, 49,
+        38, 33, 13, 121, 57, 73, 26, 1, 85,
+        41, 10, 67, 138, 77, 110, 90, 47, 114,
+        115, 21, 2, 10, 102, 255, 166, 23, 6,
+        101, 29, 16, 10, 85, 128, 101, 196, 26,
+        57, 18, 10, 102, 102, 213, 34, 20, 43,
+        117, 20, 15, 36, 163, 128, 68, 1, 26,
+        102, 61, 71, 37, 34, 53, 31, 243, 192,
+        69, 60, 71, 38, 73, 119, 28, 222, 37,
+        68, 45, 128, 34, 1, 47, 11, 245, 171,
+        62, 17, 19, 70, 146, 85, 55, 62, 70,
+        37, 43, 37, 154, 100, 163, 85, 160, 1,
+        63, 9, 92, 136, 28, 64, 32, 201, 85,
+        75, 15, 9, 9, 64, 255, 184, 119, 16,
+        86, 6, 28, 5, 64, 255, 25, 248, 1,
+        56, 8, 17, 132, 137, 255, 55, 116, 128,
+        58, 15, 20, 82, 135, 57, 26, 121, 40,
+        164, 50, 31, 137, 154, 133, 25, 35, 218,
+        51, 103, 44, 131, 131, 123, 31, 6, 158,
+        86, 40, 64, 135, 148, 224, 45, 183, 128,
+        22, 26, 17, 131, 240, 154, 14, 1, 209,
+        45, 16, 21, 91, 64, 222, 7, 1, 197,
+        56, 21, 39, 155, 60, 138, 23, 102, 213,
+        83, 12, 13, 54, 192, 255, 68, 47, 28,
+        85, 26, 85, 85, 128, 128, 32, 146, 171,
+        18, 11, 7, 63, 144, 171, 4, 4, 246,
+        35, 27, 10, 146, 174, 171, 12, 26, 128,
+        190, 80, 35, 99, 180, 80, 126, 54, 45,
+        85, 126, 47, 87, 176, 51, 41, 20, 32,
+        101, 75, 128, 139, 118, 146, 116, 128, 85,
+        56, 41, 15, 176, 236, 85, 37, 9, 62,
+        71, 30, 17, 119, 118, 255, 17, 18, 138,
+        101, 38, 60, 138, 55, 70, 43, 26, 142,
+        146, 36, 19, 30, 171, 255, 97, 27, 20,
+        138, 45, 61, 62, 219, 1, 81, 188, 64,
+        32, 41, 20, 117, 151, 142, 20, 21, 163,
+        112, 19, 12, 61, 195, 128, 48, 4, 24
+    ];
 
+    /// <summary>
+    /// The linear-light value of each gamma-encoded byte, from 0 to <see cref="WebpConstants.GammaScale"/>. The static constructor sets entry v to
+    /// ((v / 255)^Gamma) * GammaScale, rounded. The chroma downsampling of the encoder uses it.
+    /// </summary>
     public static readonly ushort[] GammaToLinearTab = new ushort[256];
 
+    /// <summary>
+    /// The gamma-encoded value, from 0 to 255, of each linear-light value v * <see cref="WebpConstants.GammaTabScale"/>, for v from 0 to
+    /// <see cref="WebpConstants.GammaTabSize"/>. The chroma downsampling of the encoder interpolates between the entries.
+    /// </summary>
     public static readonly int[] LinearToGammaTab = new int[WebpConstants.GammaTabSize + 1];
 
+    /// <summary>
+    /// The cost of each 4x4 luma intra mode in 1/256 bits, for each pair of top and left modes. The index is [top, left]. The costs come from the
+    /// fixed key frame probabilities of RFC 6386, section 11.5: https://www.rfc-editor.org/rfc/rfc6386#section-11.5.
+    /// </summary>
     public static readonly short[,][] Vp8FixedCostsI4 = new short[10, 10][];
 
-    // Compute susceptibility based on DCT-coeff histograms:
-    // the higher, the "easier" the macroblock is to compress.
-    public static readonly int[] Vp8DspScan =
+    /// <summary>
+    /// Gets the offset of each 4x4 block in a work buffer with a stride of <see cref="WebpConstants.Bps"/>: the 16 luma blocks, then the 4 U
+    /// blocks and the 4 V blocks. The analysis reads the blocks in this order to collect the histograms of the DCT coefficients.
+    /// </summary>
+    /// <remarks>
+    /// The data comes from the static data of the assembly, so the property allocates nothing.
+    /// </remarks>
+    public static ReadOnlySpan<int> Vp8DspScan =>
     [
 
         // Luma
@@ -31,7 +161,13 @@ internal static class WebpLookupTables
         8 + (0 * WebpConstants.Bps),  12 + (0 * WebpConstants.Bps), 8 + (4 * WebpConstants.Bps), 12 + (4 * WebpConstants.Bps) // V
     ];
 
-    public static readonly short[] Vp8Scan =
+    /// <summary>
+    /// Gets the offset of each of the 16 luma 4x4 blocks in a work buffer with a stride of <see cref="WebpConstants.Bps"/>, in raster order.
+    /// </summary>
+    /// <remarks>
+    /// The data comes from the static data of the assembly, so the property allocates nothing.
+    /// </remarks>
+    public static ReadOnlySpan<short> Vp8Scan =>
     [
 
         // Luma
@@ -41,27 +177,57 @@ internal static class WebpLookupTables
         0 + (12 * WebpConstants.Bps), 4 + (12 * WebpConstants.Bps), 8 + (12 * WebpConstants.Bps), 12 + (12 * WebpConstants.Bps)
     ];
 
-    public static readonly short[] Vp8ScanUv =
+    /// <summary>
+    /// Gets the offset of each of the 4 U and 4 V 4x4 blocks in a work buffer with a stride of <see cref="WebpConstants.Bps"/>.
+    /// </summary>
+    /// <remarks>
+    /// The data comes from the static data of the assembly, so the property allocates nothing.
+    /// </remarks>
+    public static ReadOnlySpan<short> Vp8ScanUv =>
     [
         0 + (0 * WebpConstants.Bps), 4 + (0 * WebpConstants.Bps), 0 + (4 * WebpConstants.Bps),  4 + (4 * WebpConstants.Bps), // U
         8 + (0 * WebpConstants.Bps), 12 + (0 * WebpConstants.Bps), 8 + (4 * WebpConstants.Bps), 12 + (4 * WebpConstants.Bps) // V
     ];
 
+    /// <summary>
+    /// Gets the absolute value of <paramref name="x"/>.
+    /// </summary>
+    /// <param name="x">The value, from -255 to 255.</param>
+    /// <returns>The absolute value.</returns>
     [MethodImpl(InliningOptions.ShortMethod)]
     public static byte Abs0(int x) => Abs0Table[x + 255];
 
+    /// <summary>
+    /// Clamps <paramref name="x"/> to the signed byte range [-128, 127].
+    /// </summary>
+    /// <param name="x">The value, from -1020 to 1020.</param>
+    /// <returns>The clamped value.</returns>
     [MethodImpl(InliningOptions.ShortMethod)]
     public static sbyte Sclip1(int x) => Sclip1Table[x + 1020];
 
+    /// <summary>
+    /// Clamps <paramref name="x"/> to the range [-16, 15].
+    /// </summary>
+    /// <param name="x">The value, from -112 to 112.</param>
+    /// <returns>The clamped value.</returns>
     [MethodImpl(InliningOptions.ShortMethod)]
     public static sbyte Sclip2(int x) => Sclip2Table[x + 112];
 
+    /// <summary>
+    /// Clamps <paramref name="x"/> to the byte range [0, 255].
+    /// </summary>
+    /// <param name="x">The value, from -255 to 510.</param>
+    /// <returns>The clamped value.</returns>
     [MethodImpl(InliningOptions.ShortMethod)]
     public static byte Clip1(int x) => Clip1Table[x + 255];
 
-    // fixed costs for coding levels, deduce from the coding tree.
-    // This is only the part that doesn't depend on the probability state.
-    public static readonly short[] Vp8LevelFixedCosts =
+    /// <summary>
+    /// Gets the fixed cost of coding each level, from the coding tree. It is the part of the cost that does not depend on the probability state.
+    /// </summary>
+    /// <remarks>
+    /// The data comes from the static data of the assembly, so the property allocates nothing.
+    /// </remarks>
+    public static ReadOnlySpan<short> Vp8LevelFixedCosts =>
     [
         0, 256, 256, 256, 256, 432, 618, 630, 731, 640, 640, 828, 901, 948, 1021, 1101, 1174, 1221, 1294, 1042,
         1085, 1115, 1158, 1202, 1245, 1275, 1318, 1337, 1380, 1410, 1453, 1497, 1540, 1570, 1613, 1280, 1295,
@@ -186,8 +352,10 @@ internal static class WebpLookupTables
         7729, 7735, 7744, 7750, 7761
     ];
 
-    // This table gives, for a given sharpness, the filtering strength to be
-    // used (at least) in order to filter a given edge step delta.
+    /// <summary>
+    /// The smallest loop filter level that smooths an edge step, for each sharpness from 0 to 7 and each step below
+    /// <see cref="WebpConstants.MaxDelzaSize"/>. The index is [sharpness, step]. The encoder uses it to select the filter level.
+    /// </summary>
     public static readonly byte[,] LevelsFromDelta =
     {
         {
@@ -240,7 +408,13 @@ internal static class WebpLookupTables
         }
     };
 
-    // This uses C#'s compiler optimization to refer to assembly's static data directly.
+    /// <summary>
+    /// Gets the number of bits that the VP8 bool encoder shifts out to renormalize the range. The index is the range minus 1. See RFC 6386,
+    /// section 7.2: https://www.rfc-editor.org/rfc/rfc6386#section-7.2.
+    /// </summary>
+    /// <remarks>
+    /// The data comes from the static data of the assembly, so the property allocates nothing.
+    /// </remarks>
     public static ReadOnlySpan<byte> Norm =>
     [
 
@@ -256,7 +430,13 @@ internal static class WebpLookupTables
         0
     ];
 
-    // This uses C#'s compiler optimization to refer to assembly's static data directly.
+    /// <summary>
+    /// Gets the range minus 1 after the renormalization shift of the VP8 bool encoder. The index is the range minus 1 before the shift. See RFC 6386,
+    /// section 7.2: https://www.rfc-editor.org/rfc/rfc6386#section-7.2.
+    /// </summary>
+    /// <remarks>
+    /// The data comes from the static data of the assembly, so the property allocates nothing.
+    /// </remarks>
     public static ReadOnlySpan<byte> NewRange =>
     [
 
@@ -272,7 +452,13 @@ internal static class WebpLookupTables
         241, 243, 245, 247, 249, 251, 253, 127
     ];
 
-    public static readonly ushort[] Vp8EntropyCost =
+    /// <summary>
+    /// Gets the cost of coding a zero bit with each probability from 0 to 255, in 1/256 bits. A one bit with probability p costs the value at 255 - p.
+    /// </summary>
+    /// <remarks>
+    /// The data comes from the static data of the assembly, so the property allocates nothing.
+    /// </remarks>
+    public static ReadOnlySpan<ushort> Vp8EntropyCost =>
     [
         1792, 1792, 1792, 1536, 1536, 1408, 1366, 1280, 1280, 1216,
         1178, 1152, 1110, 1076, 1061, 1024, 1024,  992,  968,  951,
@@ -302,6 +488,11 @@ internal static class WebpLookupTables
         10,    9,    7,    6,    4,    3
     ];
 
+    /// <summary>
+    /// The DCT token tree path of each coefficient level from 1 to <see cref="WebpConstants.MaxVariableLevel"/>. Entry level - 1 holds a pattern and
+    /// the bits. Bit k of the pattern is set when the path uses the tree probability k + 2. Bit k of the bits is the bit at that node.
+    /// See RFC 6386, section 13.2: https://www.rfc-editor.org/rfc/rfc6386#section-13.2.
+    /// </summary>
     public static readonly ushort[][] Vp8LevelCodes =
     [
         [0x001, 0x000], [0x007, 0x001], [0x00f, 0x005],
@@ -324,9 +515,12 @@ internal static class WebpLookupTables
     ];
 
     /// <summary>
-    /// Lookup table for small values of log2(int).
+    /// Gets log2(v) for the small values of v.
     /// </summary>
-    public static readonly float[] Log2Table =
+    /// <remarks>
+    /// The data comes from the static data of the assembly, so the property allocates nothing.
+    /// </remarks>
+    public static ReadOnlySpan<float> Log2Table =>
     [
         0.0000000000000000f, 0.0000000000000000f,
       1.0000000000000000f, 1.5849625007211560f,
@@ -458,7 +652,13 @@ internal static class WebpLookupTables
       7.9886846867721654f, 7.9943534368588577f
     ];
 
-    public static readonly float[] SLog2Table =
+    /// <summary>
+    /// Gets v * log2(v) for the small values of v.
+    /// </summary>
+    /// <remarks>
+    /// The data comes from the static data of the assembly, so the property allocates nothing.
+    /// </remarks>
+    public static ReadOnlySpan<float> SLog2Table =>
     [
         0.00000000f,    0.00000000f,  2.00000000f,   4.75488750f,
       8.00000000f,   11.60964047f,  15.50977500f,  19.65148445f,
@@ -526,7 +726,15 @@ internal static class WebpLookupTables
       2010.27454072f, 2019.69737440f, 2029.12591044f, 2038.56012640f
     ];
 
-    public static readonly uint[] PlaneToCodeLut =
+    /// <summary>
+    /// Gets the plane code minus one of each small two-dimensional distance. The index is yOffset * 16 + 8 - xOffset. See the WebP Lossless
+    /// Bitstream Specification, section 5.2.2 "LZ77 Backward Reference":
+    /// https://developers.google.com/speed/webp/docs/webp_lossless_bitstream_specification.
+    /// </summary>
+    /// <remarks>
+    /// The data comes from the static data of the assembly, so the property allocates nothing.
+    /// </remarks>
+    public static ReadOnlySpan<byte> PlaneToCodeLut =>
     [
         96,   73,  55,  39,  23,  13,   5,  1,  255, 255, 255, 255, 255, 255, 255, 255,
         101,  78,  58,  42,  26,  16,   8,  2,    0,   3,  9,   17,  27,  43,  59,  79,
@@ -538,7 +746,12 @@ internal static class WebpLookupTables
         119, 116, 111, 106,  97,  88,  84,  74,  72,  75,  85,  89,  98, 107, 112, 117
     ];
 
-    // 31 ^ clz(i)
+    /// <summary>
+    /// Gets the integer part of log2(i) for each byte value i. Entry 0 is 0.
+    /// </summary>
+    /// <remarks>
+    /// The data comes from the static data of the assembly, so the property allocates nothing.
+    /// </remarks>
     public static ReadOnlySpan<byte> LogTable8Bit =>
     [
         0, 0, 1, 1, 2, 2, 2, 2, 3, 3, 3, 3, 3, 3, 3, 3,
@@ -559,8 +772,12 @@ internal static class WebpLookupTables
         7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7
     ];
 
-    // Paragraph 14.1
-    // This uses C#'s compiler optimization to refer to assembly's static data directly.
+    /// <summary>
+    /// Gets the DC quantizer step of each quantizer index. See RFC 6386, section 14.1: https://www.rfc-editor.org/rfc/rfc6386#section-14.1.
+    /// </summary>
+    /// <remarks>
+    /// The data comes from the static data of the assembly, so the property allocates nothing.
+    /// </remarks>
     public static ReadOnlySpan<byte> DcTable =>
     [
         4,     5,   6,   7,   8,   9,  10,  10,
@@ -581,8 +798,13 @@ internal static class WebpLookupTables
         138, 140, 143, 145, 148, 151, 154, 157
     ];
 
-    // Paragraph 14.1
-    public static readonly ushort[] AcTable =
+    /// <summary>
+    /// Gets the AC quantizer step of each quantizer index. See RFC 6386, section 14.1.
+    /// </summary>
+    /// <remarks>
+    /// The data comes from the static data of the assembly, so the property allocates nothing.
+    /// </remarks>
+    public static ReadOnlySpan<ushort> AcTable =>
     [
         4,     5,   6,   7,   8,   9,  10,  11,
         12,   13,  14,  15,  16,  17,  18,  19,
@@ -602,7 +824,13 @@ internal static class WebpLookupTables
         249, 254, 259, 264, 269, 274, 279, 284
     ];
 
-    public static readonly ushort[] AcTable2 =
+    /// <summary>
+    /// Gets the AC quantizer step of the Y2 block for each quantizer index.
+    /// </summary>
+    /// <remarks>
+    /// The data comes from the static data of the assembly, so the property allocates nothing.
+    /// </remarks>
+    public static ReadOnlySpan<ushort> AcTable2 =>
     [
         8,     8,   9,  10,  12,  13,  15,  17,
         18,   20,  21,  23,  24,  26,  27,  29,
@@ -622,7 +850,10 @@ internal static class WebpLookupTables
         385, 393, 401, 409, 416, 424, 432, 440
     ];
 
-    // Paragraph 13
+    /// <summary>
+    /// The probability that the frame header updates each DCT token probability. The index is [block type, band, context, tree node].
+    /// See RFC 6386, section 13.4: https://www.rfc-editor.org/rfc/rfc6386#section-13.4.
+    /// </summary>
     public static readonly byte[,,,] CoeffsUpdateProba =
     {
       {
@@ -795,7 +1026,10 @@ internal static class WebpLookupTables
       }
     };
 
-    // Paragraph 13.5: Default Token Probability Table.
+    /// <summary>
+    /// The default DCT token probabilities. The index is [block type, band, context, tree node].
+    /// See RFC 6386, section 13.5: https://www.rfc-editor.org/rfc/rfc6386#section-13.5.
+    /// </summary>
     public static readonly byte[,,,] DefaultCoeffsProba =
     {
       {
@@ -968,6 +1202,10 @@ internal static class WebpLookupTables
       }
     };
 
+    /// <summary>
+    /// The prefix code and the number of extra bits of each LZ77 distance or length value below 512. The index is the value. Entry 0 is not used.
+    /// See the WebP Lossless Bitstream Specification, section 5.2.2: https://developers.google.com/speed/webp/docs/webp_lossless_bitstream_specification.
+    /// </summary>
     public static readonly (int Code, int ExtraBits)[] PrefixEncodeCode =
     [
         (0, 0), (0, 0), (1, 0), (2, 0), (3, 0), (4, 1), (4, 1), (5, 1),
@@ -1036,7 +1274,13 @@ internal static class WebpLookupTables
         (17, 7), (17, 7), (17, 7), (17, 7), (17, 7), (17, 7), (17, 7), (17, 7)
     ];
 
-    // This uses C#'s compiler optimization to refer to assembly's static data directly.
+    /// <summary>
+    /// Gets the value of the extra bits of each LZ77 distance or length value below 512. The index is the value. Entry 0 is not used.
+    /// See the WebP Lossless Bitstream Specification, section 5.2.2: https://developers.google.com/speed/webp/docs/webp_lossless_bitstream_specification.
+    /// </summary>
+    /// <remarks>
+    /// The data comes from the static data of the assembly, so the property allocates nothing.
+    /// </remarks>
     public static ReadOnlySpan<byte> PrefixEncodeExtraBitsValue =>
     [
         0,  0,  0,  0,  0,  0,  1,  0,  1,  0,  1,  2,  3,  0,  1,  2,  3,
@@ -1074,14 +1318,23 @@ internal static class WebpLookupTables
        118, 119, 120, 121, 122, 123, 124, 125, 126
     ];
 
-    // Following table is (1 << AlphaFix) / a. The (v * InvAlpha[a]) >> AlphaFix
-    // formula is then equal to v / a in most (99.6%) cases. Note that this table
-    // and constant are adjusted very tightly to fit 32b arithmetic.
-    // In particular, they use the fact that the operands for 'v / a' are actually
-    // derived as v = (a0.p0 + a1.p1 + a2.p2 + a3.p3) and a = a0 + a1 + a2 + a3
-    // with ai in [0..255] and pi in [0..1<<GammaFix). The constraint to avoid
-    // overflow is: GammaFix + AlphaFix <= 31.
-    public static readonly uint[] InvAlpha =
+    /// <summary>
+    /// Gets the inverse of each alpha sum, for the division of the gamma-corrected chroma sums.
+    /// </summary>
+    /// <remarks>
+    /// <para>
+    /// Entry a is (1 &lt;&lt; AlphaFix) / a. Thus (v * InvAlpha[a]) &gt;&gt; AlphaFix is equal to v / a in 99.6% of the cases.
+    /// </para>
+    /// <para>
+    /// The table and the constant fit 32-bit arithmetic only because of the range of the operands. The value is v = a0 * p0 + a1 * p1 + a2 * p2 + a3 * p3,
+    /// and the sum is a = a0 + a1 + a2 + a3, with each ai in [0, 255] and each pi in [0, 1 &lt;&lt; GammaFix). The products do not overflow when
+    /// GammaFix + AlphaFix is 31 or less.
+    /// </para>
+    /// <para>
+    /// The data comes from the static data of the assembly, so the property allocates nothing.
+    /// </para>
+    /// </remarks>
+    public static ReadOnlySpan<uint> InvAlpha =>
     [
         0,  /* alpha = 0 */
         524288, 262144, 174762, 131072, 104857, 87381, 74898, 65536,
@@ -1214,6 +1467,9 @@ internal static class WebpLookupTables
         515, 515, 514, 514
     ];
 
+    /// <summary>
+    /// Initializes static members of the <see cref="WebpLookupTables"/> class. It computes the gamma tables and sets the 4x4 mode costs.
+    /// </summary>
     static WebpLookupTables()
     {
         double scale = (double)(1 << WebpConstants.GammaTabFix) / WebpConstants.GammaScale;
@@ -1228,11 +1484,15 @@ internal static class WebpLookupTables
             LinearToGammaTab[v] = (int)((255.0d * Math.Pow(scale * v, 1.0d / WebpConstants.Gamma)) + .5);
         }
 
-        InitializeModesProbabilities();
         InitializeFixedCostsI4();
     }
 
-    // This uses C#'s compiler optimization to refer to assembly's static data directly.
+    /// <summary>
+    /// Gets the absolute value of each value from -255 to 255. The index is the value plus 255.
+    /// </summary>
+    /// <remarks>
+    /// The data comes from the static data of the assembly, so the property allocates nothing.
+    /// </remarks>
     private static ReadOnlySpan<byte> Abs0Table =>
     [
         0xff, 0xfe, 0xfd, 0xfc, 0xfb, 0xfa, 0xf9, 0xf8, 0xf7, 0xf6, 0xf5, 0xf4, 0xf3, 0xf2, 0xf1, 0xf0, 0xef,
@@ -1268,7 +1528,12 @@ internal static class WebpLookupTables
         0xff
     ];
 
-    // This uses C#'s compiler optimization to refer to assembly's static data directly.
+    /// <summary>
+    /// Gets each value from -255 to 510, clamped to [0, 255]. The index is the value plus 255.
+    /// </summary>
+    /// <remarks>
+    /// The data comes from the static data of the assembly, so the property allocates nothing.
+    /// </remarks>
     private static ReadOnlySpan<byte> Clip1Table =>
     [
         0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
@@ -1319,7 +1584,12 @@ internal static class WebpLookupTables
         0xff
     ];
 
-    // This uses C#'s compiler optimization to refer to assembly's static data directly.
+    /// <summary>
+    /// Gets each value from -1020 to 1020, clamped to [-128, 127]. The index is the value plus 1020.
+    /// </summary>
+    /// <remarks>
+    /// The data comes from the static data of the assembly, so the property allocates nothing.
+    /// </remarks>
     private static ReadOnlySpan<sbyte> Sclip1Table =>
     [
         -128, -128, -128, -128, -128, -128, -128, -128, -128, -128, -128, -128, -128, -128, -128, -128, -128,
@@ -1431,7 +1701,12 @@ internal static class WebpLookupTables
         127, 127, 127, 127, 127, 127, 127, 127, 127
     ];
 
-    // This uses C#'s compiler optimization to refer to assembly's static data directly.
+    /// <summary>
+    /// Gets each value from -112 to 112, clamped to [-16, 15]. The index is the value plus 112.
+    /// </summary>
+    /// <remarks>
+    /// The data comes from the static data of the assembly, so the property allocates nothing.
+    /// </remarks>
     private static ReadOnlySpan<sbyte> Sclip2Table =>
     [
         -16, -16, -16, -16, -16, -16, -16, -16, -16, -16, -16, -16, -16, -16, -16, -16, -16, -16, -16, -16, -16,
@@ -1446,111 +1721,9 @@ internal static class WebpLookupTables
         15, 15, 15, 15, 15, 15, 15, 15, 15, 15, 15, 15, 15, 15
     ];
 
-    private static void InitializeModesProbabilities()
-    {
-        // Paragraph 11.5
-        ModesProba[0, 0] = [231, 120, 48, 89, 115, 113, 120, 152, 112];
-        ModesProba[0, 1] = [152, 179, 64, 126, 170, 118, 46, 70, 95];
-        ModesProba[0, 2] = [175, 69, 143, 80, 85, 82, 72, 155, 103];
-        ModesProba[0, 3] = [56, 58, 10, 171, 218, 189, 17, 13, 152];
-        ModesProba[0, 4] = [114, 26, 17, 163, 44, 195, 21, 10, 173];
-        ModesProba[0, 5] = [121, 24, 80, 195, 26, 62, 44, 64, 85];
-        ModesProba[0, 6] = [144, 71, 10, 38, 171, 213, 144, 34, 26];
-        ModesProba[0, 7] = [170, 46, 55, 19, 136, 160, 33, 206, 71];
-        ModesProba[0, 8] = [63, 20, 8, 114, 114, 208, 12, 9, 226];
-        ModesProba[0, 9] = [81, 40, 11, 96, 182, 84, 29, 16, 36];
-        ModesProba[1, 0] = [134, 183, 89, 137, 98, 101, 106, 165, 148];
-        ModesProba[1, 1] = [72, 187, 100, 130, 157, 111, 32, 75, 80];
-        ModesProba[1, 2] = [66, 102, 167, 99, 74, 62, 40, 234, 128];
-        ModesProba[1, 3] = [41, 53, 9, 178, 241, 141, 26, 8, 107];
-        ModesProba[1, 4] = [74, 43, 26, 146, 73, 166, 49, 23, 157];
-        ModesProba[1, 5] = [65, 38, 105, 160, 51, 52, 31, 115, 128];
-        ModesProba[1, 6] = [104, 79, 12, 27, 217, 255, 87, 17, 7];
-        ModesProba[1, 7] = [87, 68, 71, 44, 114, 51, 15, 186, 23];
-        ModesProba[1, 8] = [47, 41, 14, 110, 182, 183, 21, 17, 194];
-        ModesProba[1, 9] = [66, 45, 25, 102, 197, 189, 23, 18, 22];
-        ModesProba[2, 0] = [88, 88, 147, 150, 42, 46, 45, 196, 205];
-        ModesProba[2, 1] = [43, 97, 183, 117, 85, 38, 35, 179, 61];
-        ModesProba[2, 2] = [39, 53, 200, 87, 26, 21, 43, 232, 171];
-        ModesProba[2, 3] = [56, 34, 51, 104, 114, 102, 29, 93, 77];
-        ModesProba[2, 4] = [39, 28, 85, 171, 58, 165, 90, 98, 64];
-        ModesProba[2, 5] = [34, 22, 116, 206, 23, 34, 43, 166, 73];
-        ModesProba[2, 6] = [107, 54, 32, 26, 51, 1, 81, 43, 31];
-        ModesProba[2, 7] = [68, 25, 106, 22, 64, 171, 36, 225, 114];
-        ModesProba[2, 8] = [34, 19, 21, 102, 132, 188, 16, 76, 124];
-        ModesProba[2, 9] = [62, 18, 78, 95, 85, 57, 50, 48, 51];
-        ModesProba[3, 0] = [193, 101, 35, 159, 215, 111, 89, 46, 111];
-        ModesProba[3, 1] = [60, 148, 31, 172, 219, 228, 21, 18, 111];
-        ModesProba[3, 2] = [112, 113, 77, 85, 179, 255, 38, 120, 114];
-        ModesProba[3, 3] = [40, 42, 1, 196, 245, 209, 10, 25, 109];
-        ModesProba[3, 4] = [88, 43, 29, 140, 166, 213, 37, 43, 154];
-        ModesProba[3, 5] = [61, 63, 30, 155, 67, 45, 68, 1, 209];
-        ModesProba[3, 6] = [100, 80, 8, 43, 154, 1, 51, 26, 71];
-        ModesProba[3, 7] = [142, 78, 78, 16, 255, 128, 34, 197, 171];
-        ModesProba[3, 8] = [41, 40, 5, 102, 211, 183, 4, 1, 221];
-        ModesProba[3, 9] = [51, 50, 17, 168, 209, 192, 23, 25, 82];
-        ModesProba[4, 0] = [138, 31, 36, 171, 27, 166, 38, 44, 229];
-        ModesProba[4, 1] = [67, 87, 58, 169, 82, 115, 26, 59, 179];
-        ModesProba[4, 2] = [63, 59, 90, 180, 59, 166, 93, 73, 154];
-        ModesProba[4, 3] = [40, 40, 21, 116, 143, 209, 34, 39, 175];
-        ModesProba[4, 4] = [47, 15, 16, 183, 34, 223, 49, 45, 183];
-        ModesProba[4, 5] = [46, 17, 33, 183, 6, 98, 15, 32, 183];
-        ModesProba[4, 6] = [57, 46, 22, 24, 128, 1, 54, 17, 37];
-        ModesProba[4, 7] = [65, 32, 73, 115, 28, 128, 23, 128, 205];
-        ModesProba[4, 8] = [40, 3, 9, 115, 51, 192, 18, 6, 223];
-        ModesProba[4, 9] = [87, 37, 9, 115, 59, 77, 64, 21, 47];
-        ModesProba[5, 0] = [104, 55, 44, 218, 9, 54, 53, 130, 226];
-        ModesProba[5, 1] = [64, 90, 70, 205, 40, 41, 23, 26, 57];
-        ModesProba[5, 2] = [54, 57, 112, 184, 5, 41, 38, 166, 213];
-        ModesProba[5, 3] = [30, 34, 26, 133, 152, 116, 10, 32, 134];
-        ModesProba[5, 4] = [39, 19, 53, 221, 26, 114, 32, 73, 255];
-        ModesProba[5, 5] = [31, 9, 65, 234, 2, 15, 1, 118, 73];
-        ModesProba[5, 6] = [75, 32, 12, 51, 192, 255, 160, 43, 51];
-        ModesProba[5, 7] = [88, 31, 35, 67, 102, 85, 55, 186, 85];
-        ModesProba[5, 8] = [56, 21, 23, 111, 59, 205, 45, 37, 192];
-        ModesProba[5, 9] = [55, 38, 70, 124, 73, 102, 1, 34, 98];
-        ModesProba[6, 0] = [125, 98, 42, 88, 104, 85, 117, 175, 82];
-        ModesProba[6, 1] = [95, 84, 53, 89, 128, 100, 113, 101, 45];
-        ModesProba[6, 2] = [75, 79, 123, 47, 51, 128, 81, 171, 1];
-        ModesProba[6, 3] = [57, 17, 5, 71, 102, 57, 53, 41, 49];
-        ModesProba[6, 4] = [38, 33, 13, 121, 57, 73, 26, 1, 85];
-        ModesProba[6, 5] = [41, 10, 67, 138, 77, 110, 90, 47, 114];
-        ModesProba[6, 6] = [115, 21, 2, 10, 102, 255, 166, 23, 6];
-        ModesProba[6, 7] = [101, 29, 16, 10, 85, 128, 101, 196, 26];
-        ModesProba[6, 8] = [57, 18, 10, 102, 102, 213, 34, 20, 43];
-        ModesProba[6, 9] = [117, 20, 15, 36, 163, 128, 68, 1, 26];
-        ModesProba[7, 0] = [102, 61, 71, 37, 34, 53, 31, 243, 192];
-        ModesProba[7, 1] = [69, 60, 71, 38, 73, 119, 28, 222, 37];
-        ModesProba[7, 2] = [68, 45, 128, 34, 1, 47, 11, 245, 171];
-        ModesProba[7, 3] = [62, 17, 19, 70, 146, 85, 55, 62, 70];
-        ModesProba[7, 4] = [37, 43, 37, 154, 100, 163, 85, 160, 1];
-        ModesProba[7, 5] = [63, 9, 92, 136, 28, 64, 32, 201, 85];
-        ModesProba[7, 6] = [75, 15, 9, 9, 64, 255, 184, 119, 16];
-        ModesProba[7, 7] = [86, 6, 28, 5, 64, 255, 25, 248, 1];
-        ModesProba[7, 8] = [56, 8, 17, 132, 137, 255, 55, 116, 128];
-        ModesProba[7, 9] = [58, 15, 20, 82, 135, 57, 26, 121, 40];
-        ModesProba[8, 0] = [164, 50, 31, 137, 154, 133, 25, 35, 218];
-        ModesProba[8, 1] = [51, 103, 44, 131, 131, 123, 31, 6, 158];
-        ModesProba[8, 2] = [86, 40, 64, 135, 148, 224, 45, 183, 128];
-        ModesProba[8, 3] = [22, 26, 17, 131, 240, 154, 14, 1, 209];
-        ModesProba[8, 4] = [45, 16, 21, 91, 64, 222, 7, 1, 197];
-        ModesProba[8, 5] = [56, 21, 39, 155, 60, 138, 23, 102, 213];
-        ModesProba[8, 6] = [83, 12, 13, 54, 192, 255, 68, 47, 28];
-        ModesProba[8, 7] = [85, 26, 85, 85, 128, 128, 32, 146, 171];
-        ModesProba[8, 8] = [18, 11, 7, 63, 144, 171, 4, 4, 246];
-        ModesProba[8, 9] = [35, 27, 10, 146, 174, 171, 12, 26, 128];
-        ModesProba[9, 0] = [190, 80, 35, 99, 180, 80, 126, 54, 45];
-        ModesProba[9, 1] = [85, 126, 47, 87, 176, 51, 41, 20, 32];
-        ModesProba[9, 2] = [101, 75, 128, 139, 118, 146, 116, 128, 85];
-        ModesProba[9, 3] = [56, 41, 15, 176, 236, 85, 37, 9, 62];
-        ModesProba[9, 4] = [71, 30, 17, 119, 118, 255, 17, 18, 138];
-        ModesProba[9, 5] = [101, 38, 60, 138, 55, 70, 43, 26, 142];
-        ModesProba[9, 6] = [146, 36, 19, 30, 171, 255, 97, 27, 20];
-        ModesProba[9, 7] = [138, 45, 61, 62, 219, 1, 81, 188, 64];
-        ModesProba[9, 8] = [32, 41, 20, 117, 151, 142, 20, 21, 163];
-        ModesProba[9, 9] = [112, 19, 12, 61, 195, 128, 48, 4, 24];
-    }
-
+    /// <summary>
+    /// Sets the cost arrays of <see cref="Vp8FixedCostsI4"/>.
+    /// </summary>
     private static void InitializeFixedCostsI4()
     {
         Vp8FixedCostsI4[0, 0] = [40, 1151, 1723, 1874, 2103, 2019, 1628, 1777, 2226, 2137];

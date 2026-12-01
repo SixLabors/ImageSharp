@@ -533,40 +533,40 @@ internal static class JxlSampleConverter
 
         /// <inheritdoc />
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        public int Invoke(float value) => (int)((ColorNumerics.ClampToFinite(value, 0F, 1F) * this.factor) + .5F);
+        public int Invoke(float value) => (int)MathF.Round(ColorNumerics.ClampToFinite(value, 0F, 1F) * this.factor);
 
         /// <inheritdoc />
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public Vector128<int> Invoke(Vector128<float> value)
         {
             // Integer samples use the unsigned interval [0,1]. Bound extended RGB before scaling so all carriers
-            // fit the declared precision. Add before truncation to retain the scalar midpoint rule.
+            // fit the declared precision. Round to nearest with ties to even, as the scalar operation does.
             value = ColorNumerics.ClampToFinite(value, Vector128<float>.Zero, Vector128<float>.One);
             Vector128<float> scaled = value * Vector128.Create(this.factor);
 
-            return Vector128.ConvertToInt32(scaled + Vector128.Create(.5F));
+            return Vector128_.ConvertToInt32RoundToEven(scaled);
         }
 
         /// <inheritdoc />
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public Vector256<int> Invoke(Vector256<float> value)
         {
-            // The bounds and add-before-truncation rule match the scalar and four-lane operations.
+            // The bounds and the rounding rule match the scalar and four-lane operations.
             value = ColorNumerics.ClampToFinite(value, Vector256<float>.Zero, Vector256<float>.One);
             Vector256<float> scaled = value * Vector256.Create(this.factor);
 
-            return Vector256.ConvertToInt32(scaled + Vector256.Create(.5F));
+            return Vector256_.ConvertToInt32RoundToEven(scaled);
         }
 
         /// <inheritdoc />
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public Vector512<int> Invoke(Vector512<float> value)
         {
-            // The bounds and add-before-truncation rule match the scalar and narrower operations.
+            // The bounds and the rounding rule match the scalar and narrower operations.
             value = ColorNumerics.ClampToFinite(value, Vector512<float>.Zero, Vector512<float>.One);
             Vector512<float> scaled = value * Vector512.Create(this.factor);
 
-            return Vector512.ConvertToInt32(scaled + Vector512.Create(.5F));
+            return Vector512_.ConvertToInt32RoundToEven(scaled);
         }
     }
 
@@ -588,7 +588,7 @@ internal static class JxlSampleConverter
 
         /// <inheritdoc />
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        public int Invoke(float value) => (int)((ColorNumerics.ClampToFinite(value, 0F, 1F) * this.factor) + .5D);
+        public int Invoke(float value) => (int)Math.Round(ColorNumerics.ClampToFinite(value, 0F, 1F) * this.factor);
 
         /// <inheritdoc />
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
@@ -599,14 +599,11 @@ internal static class JxlSampleConverter
             value = ColorNumerics.ClampToFinite(value, Vector128<float>.Zero, Vector128<float>.One);
             (Vector128<double> lower, Vector128<double> upper) = Vector128.Widen(value);
             Vector128<double> multiplier = Vector128.Create(this.factor);
-            lower *= multiplier;
-            upper *= multiplier;
-            Vector128<double> half = Vector128.Create(.5D);
+            lower = Vector128.Round(lower * multiplier);
+            upper = Vector128.Round(upper * multiplier);
 
-            // Bounded inputs produce unsigned sample codes. Int64 conversion holds the maximum plus one half;
-            // truncation removes the fraction before narrowing rejoins the original lane order.
-            lower += half;
-            upper += half;
+            // Round rounds to nearest with ties to even, as the scalar operation does. Bounded inputs give whole unsigned
+            // sample codes, so the Int64 conversion is exact, and narrowing rejoins the original lane order.
             return Vector128.Narrow(Vector128.ConvertToInt64(lower), Vector128.ConvertToInt64(upper));
         }
 
@@ -619,13 +616,10 @@ internal static class JxlSampleConverter
             value = ColorNumerics.ClampToFinite(value, Vector256<float>.Zero, Vector256<float>.One);
             (Vector256<double> lower, Vector256<double> upper) = Vector256.Widen(value);
             Vector256<double> multiplier = Vector256.Create(this.factor);
-            lower *= multiplier;
-            upper *= multiplier;
-            Vector256<double> half = Vector256.Create(.5D);
+            lower = Vector256.Round(lower * multiplier);
+            upper = Vector256.Round(upper * multiplier);
 
-            // Bounded inputs keep the truncated codes in int range. Narrowing retains the original lane order.
-            lower += half;
-            upper += half;
+            // Bounded inputs keep the rounded codes in int range. Narrowing retains the original lane order.
             return Vector256.Narrow(Vector256.ConvertToInt64(lower), Vector256.ConvertToInt64(upper));
         }
 
@@ -638,13 +632,10 @@ internal static class JxlSampleConverter
             value = ColorNumerics.ClampToFinite(value, Vector512<float>.Zero, Vector512<float>.One);
             (Vector512<double> lower, Vector512<double> upper) = Vector512.Widen(value);
             Vector512<double> multiplier = Vector512.Create(this.factor);
-            lower *= multiplier;
-            upper *= multiplier;
-            Vector512<double> half = Vector512.Create(.5D);
+            lower = Vector512.Round(lower * multiplier);
+            upper = Vector512.Round(upper * multiplier);
 
-            // Bounded inputs keep the truncated codes in int range. Narrowing retains the original lane order.
-            lower += half;
-            upper += half;
+            // Bounded inputs keep the rounded codes in int range. Narrowing retains the original lane order.
             return Vector512.Narrow(Vector512.ConvertToInt64(lower), Vector512.ConvertToInt64(upper));
         }
     }
@@ -1039,6 +1030,9 @@ internal static class JxlSampleConverter
     public readonly struct Int16Operator<TOperator> : IConversionOperator<short, float>
         where TOperator : struct, IConversionOperator<int, float>
     {
+        /// <summary>
+        /// The prepared operation over signed 32-bit carriers.
+        /// </summary>
         private readonly TOperator operation;
 
         /// <summary>
@@ -1091,6 +1085,9 @@ internal static class JxlSampleConverter
     /// </summary>
     public readonly struct IntegerOperator : IConversionOperator<int, float>
     {
+        /// <summary>
+        /// The single-precision reciprocal of the largest unsigned sample code at the declared precision.
+        /// </summary>
         private readonly float factor;
 
         /// <summary>
@@ -1121,6 +1118,9 @@ internal static class JxlSampleConverter
     /// </summary>
     public readonly struct AccurateIntegerOperator : IConversionOperator<int, float>
     {
+        /// <summary>
+        /// The double-precision reciprocal of the largest unsigned sample code at the declared precision.
+        /// </summary>
         private readonly double factor;
 
         /// <summary>
@@ -1210,7 +1210,14 @@ internal static class JxlSampleConverter
     /// </summary>
     public readonly struct Exponent8Operator : IConversionOperator<int, float>
     {
+        /// <summary>
+        /// The exponent and mantissa bits of the declared layout. A carrier above this mask has a negative sign.
+        /// </summary>
         private readonly uint magnitudeMask;
+
+        /// <summary>
+        /// The number of low binary32 mantissa bits omitted by the declared layout.
+        /// </summary>
         private readonly int mantissaShift;
 
         /// <summary>
@@ -1276,11 +1283,35 @@ internal static class JxlSampleConverter
     /// </summary>
     public readonly struct CustomFloatOperator : IConversionOperator<int, float>
     {
+        /// <summary>
+        /// The exponent and mantissa bits of the declared layout. A carrier above this mask has a negative sign.
+        /// </summary>
         private readonly uint magnitudeMask;
+
+        /// <summary>
+        /// The mantissa bits of the declared layout.
+        /// </summary>
         private readonly uint mantissaMask;
+
+        /// <summary>
+        /// The exponent bits of the declared layout, at their declared position.
+        /// </summary>
         private readonly uint exponentMask;
+
+        /// <summary>
+        /// The difference between the binary32 bias and the declared bias, at the binary32 exponent position.
+        /// Adding it to a shifted normal magnitude gives the binary32 exponent.
+        /// </summary>
         private readonly uint exponentOffset;
+
+        /// <summary>
+        /// The number of low binary32 mantissa bits omitted by the declared layout.
+        /// </summary>
         private readonly int mantissaShift;
+
+        /// <summary>
+        /// The power of two that scales an integer subnormal mantissa to its binary32 value.
+        /// </summary>
         private readonly float subnormalScale;
 
         /// <summary>

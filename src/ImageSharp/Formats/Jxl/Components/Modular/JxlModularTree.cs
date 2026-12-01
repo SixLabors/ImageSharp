@@ -18,11 +18,6 @@ namespace SixLabors.ImageSharp.Formats.Jxl.Components.Modular;
 internal sealed class JxlModularTree : IDisposable
 {
     /// <summary>
-    /// The six entropy contexts encode split values, properties, predictors, offsets and two multiplier fields.
-    /// </summary>
-    private const int TreeContextCount = 6;
-
-    /// <summary>
     /// The entropy context for signed split thresholds.
     /// </summary>
     private const int SplitValueContext = 0;
@@ -175,7 +170,7 @@ internal sealed class JxlModularTree : IDisposable
             int leaves = 0;
             int propertyCount = 0;
             Span<Node> nodes = nodeOwner.Memory.Span;
-            using (JxlEntropyDecoder treeCodes = JxlEntropyDecoder.Read(ref reader, allocator, TreeContextCount, true))
+            using (JxlEntropyDecoder treeCodes = JxlEntropyDecoder.Read(ref reader, allocator, JxlConstants.TreeContextCount, true))
             {
                 // A leaf uses five values and a split uses two. This bounds the complete history before parsing begins.
                 // Tree distances are linear, unlike modular sample distances. Retain a ring only when LZ77 is enabled.

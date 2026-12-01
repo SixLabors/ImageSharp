@@ -25,11 +25,6 @@ internal static class JxlIccReader
     /// </summary>
     private const int HeaderSize = JxlIccPrediction.HeaderSize;
 
-    /// <summary>
-    /// The first-byte context plus eight preceding-byte classes times five second-byte classes in native ICC prediction.
-    /// </summary>
-    private const int ContextCount = 41;
-
     // libjxl rejects a prediction stream more than 65536 bytes larger than its reconstructed profile, so this decoder rejects it too.
     // Combine that bound with the shared profile-size limit before allocating scratch.
     private const int MaximumPredictionOverhead = 65536;
@@ -71,7 +66,7 @@ internal static class JxlIccReader
             throw new InvalidImageContentException("The JPEG XL encoded ICC length is invalid.");
         }
 
-        using JxlEntropyDecoder codes = JxlEntropyDecoder.Read(ref reader, allocator, ContextCount, true);
+        using JxlEntropyDecoder codes = JxlEntropyDecoder.Read(ref reader, allocator, JxlConstants.IccContextCount, true);
         JxlEntropyDecoder.Reader symbols = codes.CreateReader(ref reader);
 
         // The declared prediction length is bounded above before renting. Retain the bytes as LZ77 history

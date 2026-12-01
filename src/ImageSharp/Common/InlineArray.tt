@@ -12,17 +12,16 @@ using System;
 using System.Runtime.CompilerServices;
 
 namespace SixLabors.ImageSharp;
-
 <#GenerateInlineArrays();#>
-
 <#+
-private static int[] Lengths = [2, 3, 4, 5, 6, 7, 8, 10, 12, 14, 16, 18, 19, 24, 25, 26, 32, 36, 64, 65, 128, 256];
+private static int[] Lengths = [2, 3, 4, 5, 6, 7, 8, 10, 12, 13, 14, 16, 18, 19, 24, 25, 26, 32, 36, 64, 65, 128, 256, 264];
 
 void GenerateInlineArrays()
 {
     foreach (int length in Lengths)
     {
 #>
+
 /// <summary>
 /// Represents a safe, fixed sized buffer of <#=length#> elements.
 /// </summary>
@@ -31,7 +30,6 @@ internal struct InlineArray<#=length#><T>
 {
     private T t;
 }
-
 <#+
     }
 }

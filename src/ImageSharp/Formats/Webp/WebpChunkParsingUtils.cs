@@ -16,6 +16,9 @@ using SixLabors.ImageSharp.Metadata.Profiles.Xmp;
 
 namespace SixLabors.ImageSharp.Formats.Webp;
 
+/// <summary>
+/// Reads and validates the RIFF chunks of a WebP stream: the image headers, the alpha data and the metadata profiles.
+/// </summary>
 internal static class WebpChunkParsingUtils
 {
     /// <summary>
@@ -144,20 +147,17 @@ internal static class WebpChunkParsingUtils
     /// <exception cref="InvalidDataException">
     /// Thrown if the data is not a valid unsigned 24 bit integer.
     /// </exception>
-    public static unsafe void WriteUInt24LittleEndian(Stream stream, uint data)
+    public static void WriteUInt24LittleEndian(Stream stream, uint data)
     {
         if (data >= 1 << 24)
         {
             throw new InvalidDataException($"Invalid data, {data} is not a unsigned 24 bit integer.");
         }
 
-        uint* ptr = &data;
-        byte* b = (byte*)ptr;
-
-        // Write the data in little endian.
-        stream.WriteByte(b[0]);
-        stream.WriteByte(b[1]);
-        stream.WriteByte(b[2]);
+        // Write the data in little endian: the low byte first.
+        stream.WriteByte((byte)data);
+        stream.WriteByte((byte)(data >> 8));
+        stream.WriteByte((byte)(data >> 16));
     }
 
     /// <summary>
@@ -411,11 +411,12 @@ internal static class WebpChunkParsingUtils
 
         stream.Read(buffer, 0, 4);
         uint tmp = BinaryPrimitives.ReadUInt16LittleEndian(buffer);
+
+        // The low 14 bits of each 16-bit field are the size. The top 2 bits are the upscale factor, which a decoder does not apply.
+        // See RFC 6386, section 9.2.
         uint width = tmp & 0x3fff;
-        sbyte xScale = (sbyte)(tmp >> 6);
         tmp = BinaryPrimitives.ReadUInt16LittleEndian(buffer[2..]);
         uint height = tmp & 0x3fff;
-        sbyte yScale = (sbyte)(tmp >> 6);
         if (width == 0 || height == 0)
         {
             segmentIntegrityHandling.ThrowOrIgnoreImageDataError(imageExists, "width or height can not be zero");
@@ -449,8 +450,6 @@ internal static class WebpChunkParsingUtils
             DataSize = dataSize,
             Width = width,
             Height = height,
-            XScale = xScale,
-            YScale = yScale,
 
             // The decoder can parse the Vp8 header while it processes the Vp8X header.
             BitsPerPixel = features?.Alpha == true ? WebpBitsPerPixel.Bit32 : WebpBitsPerPixel.Bit24,
@@ -779,6 +778,12 @@ internal static class WebpChunkParsingUtils
         return stream.Position + (long)Math.Min(paddedLength, (ulong)available);
     }
 
+    /// <summary>
+    /// Gets the value of an EXIF resolution tag.
+    /// </summary>
+    /// <param name="exifProfile">The EXIF profile.</param>
+    /// <param name="tag">The resolution tag to read.</param>
+    /// <returns>The resolution value, or 0 if the profile does not contain the tag.</returns>
     private static double GetExifResolutionValue(ExifProfile exifProfile, ExifTag<Rational> tag)
     {
         if (exifProfile.TryGetValue(tag, out IExifValue<Rational>? resolution))

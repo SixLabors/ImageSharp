@@ -152,6 +152,7 @@ internal static class Vector512_
         Vector512<uint> ordinary = Vector512.LessThan(
             value.AsUInt32() - Vector512.Create(SmallestNormalBits),
             Vector512.Create(InfinityBits - SmallestNormalBits));
+
         bool special = (ordinary | zero.AsUInt32()) != Vector512<uint>.AllBitsSet;
 
         Vector512<uint> small = default;
@@ -221,6 +222,90 @@ internal static class Vector512_
         // (a | b) - ((a ^ b) >> 1) equals (a + b + 1) >> 1 without the carry into a wider lane:
         // a + b = 2 * (a & b) + (a ^ b), and the shared and differing bits round up together.
         return (left | right) - ((left ^ right) >>> 1);
+    }
+
+    /// <summary>
+    /// Average packed unsigned 8-bit integers in <paramref name="left"/> and <paramref name="right"/>, rounding down, and store the results.
+    /// </summary>
+    /// <param name="left">
+    /// The first vector containing packed unsigned 8-bit integers to average.
+    /// </param>
+    /// <param name="right">
+    /// The second vector containing packed unsigned 8-bit integers to average.
+    /// </param>
+    /// <returns>
+    /// A vector containing (<paramref name="left"/> + <paramref name="right"/>) &gt;&gt; 1 in each of its 64 lanes.
+    /// </returns>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public static Vector512<byte> AverageRoundDown(Vector512<byte> left, Vector512<byte> right)
+    {
+        if (Avx512BW.IsSupported)
+        {
+            // VPAVGB rounds up. The complement of both inputs and of the result gives the average rounded down:
+            // 255 - ((255 - a) + (255 - b) + 1) / 2, rounded down, is (a + b) / 2, rounded down.
+            return ~Avx512BW.Average(~left, ~right);
+        }
+
+        // (a & b) + ((a ^ b) >> 1) equals (a + b) >> 1 without the carry into a wider lane:
+        // a + b = 2 * (a & b) + (a ^ b), and the shift drops the low bit of the differing bits.
+        return (left & right) + ((left ^ right) >>> 1);
+    }
+
+    /// <summary>
+    /// Multiply the packed 16-bit unsigned integers in <paramref name="left"/> and <paramref name="right"/>, producing
+    /// intermediate unsigned 32-bit integers, and store the high 16 bits of the intermediate integers in the result.
+    /// </summary>
+    /// <param name="left">
+    /// The first vector containing packed 16-bit unsigned integers to multiply.
+    /// </param>
+    /// <param name="right">
+    /// The second vector containing packed 16-bit unsigned integers to multiply.
+    /// </param>
+    /// <returns>
+    /// A vector containing the high 16 bits of the products of the packed 16-bit unsigned integers
+    /// from <paramref name="left"/> and <paramref name="right"/>, in each of its 32 lanes.
+    /// </returns>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public static Vector512<ushort> MultiplyHigh(Vector512<ushort> left, Vector512<ushort> right)
+    {
+        if (Avx512BW.IsSupported)
+        {
+            return Avx512BW.MultiplyHigh(left, right);
+        }
+
+        // Each 32-bit lane holds the full product of two 16-bit values, so the shift gives the exact high half.
+        (Vector512<uint> leftLow, Vector512<uint> leftHigh) = Vector512.Widen(left);
+        (Vector512<uint> rightLow, Vector512<uint> rightHigh) = Vector512.Widen(right);
+        return Vector512.Narrow((leftLow * rightLow) >>> 16, (leftHigh * rightHigh) >>> 16);
+    }
+
+    /// <summary>
+    /// Multiply the packed signed 16-bit integers in <paramref name="left"/> and <paramref name="right"/>, producing
+    /// intermediate signed 32-bit integers, and store the high 16 bits of the intermediate integers in the result.
+    /// </summary>
+    /// <param name="left">
+    /// The first vector containing packed 16-bit signed integers to multiply.
+    /// </param>
+    /// <param name="right">
+    /// The second vector containing packed 16-bit signed integers to multiply.
+    /// </param>
+    /// <returns>
+    /// A vector containing the high 16 bits of the products of the packed 16-bit signed integers
+    /// from <paramref name="left"/> and <paramref name="right"/>, in each of its 32 lanes.
+    /// </returns>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public static Vector512<short> MultiplyHigh(Vector512<short> left, Vector512<short> right)
+    {
+        if (Avx512BW.IsSupported)
+        {
+            return Avx512BW.MultiplyHigh(left, right);
+        }
+
+        // Each 32-bit lane holds the full signed product of two 16-bit values. The arithmetic shift gives the exact
+        // high half, which always fits in 16 bits, so the truncating narrow keeps it.
+        (Vector512<int> leftLow, Vector512<int> leftHigh) = Vector512.Widen(left);
+        (Vector512<int> rightLow, Vector512<int> rightHigh) = Vector512.Widen(right);
+        return Vector512.Narrow((leftLow * rightLow) >> 16, (leftHigh * rightHigh) >> 16);
     }
 
     /// <summary>
@@ -894,6 +979,44 @@ internal static class Vector512_
         {
             return Gather(pointer, indices);
         }
+    }
+
+    /// <summary>
+    /// Shifts sixteen unsigned 32-bit lanes left by their corresponding lane counts, inserting zero bits.
+    /// </summary>
+    /// <param name="value">The sixteen unsigned words.</param>
+    /// <param name="count">The per-lane shift counts. Each count must be from zero through 31.</param>
+    /// <returns>The shifted unsigned words in the same lane order.</returns>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public static Vector512<uint> ShiftLeftLogicalVariable(Vector512<uint> value, Vector512<uint> count)
+    {
+        if (Avx512F.IsSupported)
+        {
+            return Avx512F.ShiftLeftLogicalVariable(value, count);
+        }
+
+        return Vector512.Create(
+            Vector256_.ShiftLeftLogicalVariable(value.GetLower(), count.GetLower()),
+            Vector256_.ShiftLeftLogicalVariable(value.GetUpper(), count.GetUpper()));
+    }
+
+    /// <summary>
+    /// Shifts eight unsigned 64-bit lanes left by their corresponding lane counts, inserting zero bits.
+    /// </summary>
+    /// <param name="value">The eight unsigned 64-bit words.</param>
+    /// <param name="count">The per-lane shift counts. Each count must be from zero through 63.</param>
+    /// <returns>The shifted unsigned 64-bit words in the same lane order.</returns>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public static Vector512<ulong> ShiftLeftLogicalVariable(Vector512<ulong> value, Vector512<ulong> count)
+    {
+        if (Avx512F.IsSupported)
+        {
+            return Avx512F.ShiftLeftLogicalVariable(value, count);
+        }
+
+        return Vector512.Create(
+            Vector256_.ShiftLeftLogicalVariable(value.GetLower(), count.GetLower()),
+            Vector256_.ShiftLeftLogicalVariable(value.GetUpper(), count.GetUpper()));
     }
 
     /// <summary>

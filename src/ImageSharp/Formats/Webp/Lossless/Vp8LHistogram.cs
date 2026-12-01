@@ -4,56 +4,122 @@
 using System.Buffers;
 using System.Numerics.Tensors;
 using System.Runtime.CompilerServices;
+using System.Runtime.InteropServices;
+using System.Runtime.Intrinsics;
 using SixLabors.ImageSharp.Common.Helpers;
 using SixLabors.ImageSharp.Memory;
 
 namespace SixLabors.ImageSharp.Formats.Webp.Lossless;
 
-internal abstract unsafe class Vp8LHistogram
+/// <summary>
+/// Counts the symbols of the five lossless Huffman codes (literal, red, blue, alpha and distance) and caches their estimated costs.
+/// The counts are in a backing memory that the derived type provides.
+/// </summary>
+internal abstract class Vp8LHistogram
 {
+    /// <summary>
+    /// The trivial symbol value of a histogram that has no single trivial symbol.
+    /// </summary>
     private const uint NonTrivialSym = 0xffffffff;
-    private readonly uint* red;
-    private readonly uint* blue;
-    private readonly uint* alpha;
-    private readonly uint* distance;
-    private readonly uint* literal;
-    private readonly uint* isUsed;
 
+    /// <summary>
+    /// The number of entries of the red histogram.
+    /// </summary>
     private const int RedSize = WebpConstants.NumLiteralCodes;
+
+    /// <summary>
+    /// The number of entries of the blue histogram.
+    /// </summary>
     private const int BlueSize = WebpConstants.NumLiteralCodes;
+
+    /// <summary>
+    /// The number of entries of the alpha histogram.
+    /// </summary>
     private const int AlphaSize = WebpConstants.NumLiteralCodes;
+
+    /// <summary>
+    /// The number of entries of the distance histogram.
+    /// </summary>
     private const int DistanceSize = WebpConstants.NumDistanceCodes;
-    public const int LiteralSize = WebpConstants.NumLiteralCodes + WebpConstants.NumLengthCodes + (1 << WebpConstants.MaxColorCacheBits) + 1;
+
+    /// <summary>
+    /// The number of used flags.
+    /// </summary>
     private const int UsedSize = 5; // 5 for literal, red, blue, alpha, distance
-    public const int BufferSize = RedSize + BlueSize + AlphaSize + DistanceSize + LiteralSize + UsedSize;
+
+    // The channels are stored one after the other in the backing memory:
+    // red, blue, alpha, distance, literal, then the used flags.
+    // The literal size changes with the palette code bits, so the used flags have an offset for each instance.
+    // The offsets are public, so a caller that walks many histograms of one set can index one span of the set's memory.
+
+    /// <summary>
+    /// The offset of the red channel in the backing memory.
+    /// </summary>
+    public const int RedOffset = 0;
+
+    /// <summary>
+    /// The offset of the blue channel in the backing memory.
+    /// </summary>
+    public const int BlueOffset = RedOffset + RedSize;
+
+    /// <summary>
+    /// The offset of the alpha channel in the backing memory.
+    /// </summary>
+    public const int AlphaOffset = BlueOffset + BlueSize;
+
+    /// <summary>
+    /// The offset of the distance channel in the backing memory.
+    /// </summary>
+    public const int DistanceOffset = AlphaOffset + AlphaSize;
+
+    /// <summary>
+    /// The offset of the literal channel in the backing memory.
+    /// </summary>
+    public const int LiteralOffset = DistanceOffset + DistanceSize;
+
+    /// <summary>
+    /// The backing memory of <see cref="GetBufferSize"/> entries. The histogram does not own this memory.
+    /// </summary>
+    private readonly Memory<uint> buffer;
+
+    /// <summary>
+    /// The number of literal entries in the backing memory. It is the number of codes for the palette code bits
+    /// given at construction.
+    /// </summary>
+    private readonly int literalSize;
+
+    /// <summary>
+    /// The offset of the used flags in the backing memory. The flags come after the literal entries.
+    /// </summary>
+    private readonly int isUsedOffset;
 
     /// <summary>
     /// Initializes a new instance of the <see cref="Vp8LHistogram"/> class.
     /// </summary>
-    /// <param name="basePointer">The base pointer to the backing memory.</param>
+    /// <param name="buffer">The backing memory of <see cref="GetBufferSize"/> entries.</param>
     /// <param name="refs">The backward references to initialize the histogram with.</param>
     /// <param name="paletteCodeBits">The palette code bits.</param>
-    protected Vp8LHistogram(uint* basePointer, Vp8LBackwardRefs refs, int paletteCodeBits)
-        : this(basePointer, paletteCodeBits) => this.StoreRefs(refs);
+    protected Vp8LHistogram(Memory<uint> buffer, Vp8LBackwardReferences refs, int paletteCodeBits)
+        : this(buffer, paletteCodeBits) => this.StoreRefs(refs, false, 0);
 
     /// <summary>
     /// Initializes a new instance of the <see cref="Vp8LHistogram"/> class.
     /// </summary>
-    /// <param name="basePointer">The base pointer to the backing memory.</param>
-    /// <param name="paletteCodeBits">The palette code bits.</param>
-    protected Vp8LHistogram(uint* basePointer, int paletteCodeBits)
+    /// <param name="buffer">
+    /// The backing memory of <see cref="GetBufferSize"/> entries. The caller owns this memory and keeps it alive while the histogram is used.
+    /// </param>
+    /// <param name="paletteCodeBits">The palette code bits. It also sets the size of the literal histogram.</param>
+    protected Vp8LHistogram(Memory<uint> buffer, int paletteCodeBits)
     {
         this.PaletteCodeBits = paletteCodeBits;
-        this.red = basePointer;
-        this.blue = this.red + RedSize;
-        this.alpha = this.blue + BlueSize;
-        this.distance = this.alpha + AlphaSize;
-        this.literal = this.distance + DistanceSize;
-        this.isUsed = this.literal + LiteralSize;
+        this.literalSize = NumCodes(paletteCodeBits);
+        this.isUsedOffset = LiteralOffset + this.literalSize;
+        this.buffer = buffer;
     }
 
     /// <summary>
     /// Gets or sets the palette code bits.
+    /// The value must not be more than the palette code bits given at construction, because these set the literal size.
     /// </summary>
     public int PaletteCodeBits { get; set; }
 
@@ -77,25 +143,78 @@ internal abstract unsafe class Vp8LHistogram
     /// </summary>
     public double BlueCost { get; set; }
 
-    public Span<uint> Red => new(this.red, RedSize);
+    /// <summary>
+    /// Gets the red histogram.
+    /// </summary>
+    public Span<uint> Red => this.buffer.Span.Slice(RedOffset, RedSize);
 
-    public Span<uint> Blue => new(this.blue, BlueSize);
+    /// <summary>
+    /// Gets the blue histogram.
+    /// </summary>
+    public Span<uint> Blue => this.buffer.Span.Slice(BlueOffset, BlueSize);
 
-    public Span<uint> Alpha => new(this.alpha, AlphaSize);
+    /// <summary>
+    /// Gets the alpha histogram.
+    /// </summary>
+    public Span<uint> Alpha => this.buffer.Span.Slice(AlphaOffset, AlphaSize);
 
-    public Span<uint> Distance => new(this.distance, DistanceSize);
+    /// <summary>
+    /// Gets the distance histogram.
+    /// </summary>
+    public Span<uint> Distance => this.buffer.Span.Slice(DistanceOffset, DistanceSize);
 
-    public Span<uint> Literal => new(this.literal, LiteralSize);
+    /// <summary>
+    /// Gets the literal histogram. Its length is the number of codes for the palette code bits given at construction.
+    /// </summary>
+    public Span<uint> Literal => this.buffer.Span.Slice(LiteralOffset, this.literalSize);
 
+    /// <summary>
+    /// Gets or sets the trivial symbol: the alpha, red and blue values packed as an ARGB pixel with zero green, when each of these
+    /// histograms has exactly one nonzero symbol. Otherwise, the value is 0xffffffff.
+    /// </summary>
     public uint TrivialSymbol { get; set; }
 
-    private Span<uint> IsUsedSpan => new(this.isUsed, UsedSize);
+    /// <summary>
+    /// Gets the extra bit weights of 16 consecutive prefix code terms, from an even term: lane k has the weight 1 + (k / 2).
+    /// </summary>
+    /// <remarks>
+    /// The data comes from the static data of the assembly, so the property allocates no memory.
+    /// </remarks>
+    private static ReadOnlySpan<int> ExtraBitsWeights => [1, 1, 2, 2, 3, 3, 4, 4, 5, 5, 6, 6, 7, 7, 8, 8];
 
-    private Span<uint> TotalSpan => new(this.red, BufferSize);
+    /// <summary>
+    /// Gets the used flags of the literal, red, blue, alpha and distance histograms, in this order.
+    /// </summary>
+    private Span<uint> IsUsedSpan => this.buffer.Span.Slice(this.isUsedOffset, UsedSize);
 
+    /// <summary>
+    /// Gets the number of entries of the backing memory of one histogram.
+    /// </summary>
+    /// <param name="paletteCodeBits">The palette code bits. These set the size of the literal histogram.</param>
+    /// <returns>The number of <see cref="uint"/> entries.</returns>
+    public static int GetBufferSize(int paletteCodeBits) => RedSize + BlueSize + AlphaSize + DistanceSize + NumCodes(paletteCodeBits) + UsedSize;
+
+    /// <summary>
+    /// Gets the number of literal codes: the literals, the length prefix codes and the color cache codes.
+    /// </summary>
+    /// <param name="paletteCodeBits">The palette code bits. Zero means no color cache.</param>
+    /// <returns>The number of literal codes.</returns>
+    public static int NumCodes(int paletteCodeBits)
+        => WebpConstants.NumLiteralCodes + WebpConstants.NumLengthCodes + (paletteCodeBits > 0 ? 1 << paletteCodeBits : 0);
+
+    /// <summary>
+    /// Gets a value indicating whether a histogram has at least one nonzero count.
+    /// </summary>
+    /// <param name="index">The histogram index: 0 is literal, 1 is red, 2 is blue, 3 is alpha and 4 is distance.</param>
+    /// <returns><see langword="true"/> if the histogram is used; otherwise, <see langword="false"/>.</returns>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public bool IsUsed(int index) => this.IsUsedSpan[index] == 1u;
 
+    /// <summary>
+    /// Sets the used flag of a histogram.
+    /// </summary>
+    /// <param name="index">The histogram index: 0 is literal, 1 is red, 2 is blue, 3 is alpha and 4 is distance.</param>
+    /// <param name="value">Whether the histogram is used.</param>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public void IsUsed(int index, bool value) => this.IsUsedSpan[index] = value ? 1u : 0;
 
@@ -105,12 +224,14 @@ internal abstract unsafe class Vp8LHistogram
     /// <param name="other">The histogram to copy to.</param>
     public void CopyTo(Vp8LHistogram other)
     {
-        this.Red.CopyTo(other.Red);
-        this.Blue.CopyTo(other.Blue);
-        this.Alpha.CopyTo(other.Alpha);
-        this.Literal.CopyTo(other.Literal);
-        this.Distance.CopyTo(other.Distance);
-        this.IsUsedSpan.CopyTo(other.IsUsedSpan);
+        // Memory<T>.Span can call the memory manager. Get each backing span one time.
+        ReadOnlySpan<uint> source = this.buffer.Span;
+        Span<uint> destination = other.buffer.Span;
+
+        // Red, blue, alpha and distance have fixed sizes and come first, so one copy moves all of them.
+        source[..LiteralOffset].CopyTo(destination);
+        source.Slice(LiteralOffset, this.literalSize).CopyTo(destination.Slice(LiteralOffset, other.literalSize));
+        source.Slice(this.isUsedOffset, UsedSize).CopyTo(destination.Slice(other.isUsedOffset, UsedSize));
 
         other.LiteralCost = this.LiteralCost;
         other.RedCost = this.RedCost;
@@ -120,9 +241,12 @@ internal abstract unsafe class Vp8LHistogram
         other.PaletteCodeBits = this.PaletteCodeBits;
     }
 
+    /// <summary>
+    /// Sets all counts, used flags, cached costs, the trivial symbol and the palette code bits to zero.
+    /// </summary>
     public void Clear()
     {
-        this.TotalSpan.Clear();
+        this.buffer.Span.Clear();
         this.PaletteCodeBits = 0;
         this.BitCost = 0;
         this.LiteralCost = 0;
@@ -135,39 +259,51 @@ internal abstract unsafe class Vp8LHistogram
     /// Collect all the references into a histogram (without reset).
     /// </summary>
     /// <param name="refs">The backward references.</param>
-    public void StoreRefs(Vp8LBackwardRefs refs)
+    /// <param name="useDistanceModifier">Indicates whether to use the distance modifier.</param>
+    /// <param name="xSize">The image width. It is only used when <paramref name="useDistanceModifier"/> is true.</param>
+    public void StoreRefs(Vp8LBackwardReferences refs, bool useDistanceModifier, int xSize)
     {
-        foreach (PixOrCopy v in refs)
+        // Memory<T>.Span can call the memory manager, so get the backing span once for all tokens.
+        Span<uint> histogram = this.buffer.Span;
+        int blockCount = refs.BlockCount;
+        for (int block = 0; block < blockCount; block++)
         {
-            this.AddSinglePixOrCopy(in v, false);
+            foreach (PixelOrCopy v in refs.GetBlock(block))
+            {
+                AddToken(histogram, in v, useDistanceModifier, xSize);
+            }
         }
     }
 
     /// <summary>
     /// Accumulate a token 'v' into a histogram.
     /// </summary>
+    /// <param name="histogram">The backing memory of one histogram, with the channels at their offsets.</param>
     /// <param name="v">The token to add.</param>
     /// <param name="useDistanceModifier">Indicates whether to use the distance modifier.</param>
-    /// <param name="xSize">xSize is only used when useDistanceModifier is true.</param>
-    public void AddSinglePixOrCopy(in PixOrCopy v, bool useDistanceModifier, int xSize = 0)
+    /// <param name="xSize">The image width. It is only used when <paramref name="useDistanceModifier"/> is true.</param>
+    public static void AddToken(Span<uint> histogram, in PixelOrCopy v, bool useDistanceModifier, int xSize)
     {
         if (v.IsLiteral())
         {
-            this.Alpha[v.Literal(3)]++;
-            this.Red[v.Literal(2)]++;
-            this.Literal[v.Literal(1)]++;
-            this.Blue[v.Literal(0)]++;
+            // Literal(n) masks the component to 8 bits. Each index is less than 256, so it stays in its channel.
+            // The red, blue and alpha channels have 256 entries. The literal channel has more than 256 entries.
+            ref uint histogramRef = ref MemoryMarshal.GetReference(histogram);
+            Unsafe.Add(ref histogramRef, (uint)(AlphaOffset + v.Literal(3)))++;
+            Unsafe.Add(ref histogramRef, (uint)(RedOffset + v.Literal(2)))++;
+            Unsafe.Add(ref histogramRef, (uint)(LiteralOffset + v.Literal(1)))++;
+            Unsafe.Add(ref histogramRef, (uint)(BlueOffset + v.Literal(0)))++;
         }
         else if (v.IsCacheIdx())
         {
             int literalIx = (int)(WebpConstants.NumLiteralCodes + WebpConstants.NumLengthCodes + v.CacheIdx());
-            this.Literal[literalIx]++;
+            histogram[LiteralOffset + literalIx]++;
         }
         else
         {
             int extraBits = 0;
             int code = LosslessUtils.PrefixEncodeBits(v.Length(), ref extraBits);
-            this.Literal[WebpConstants.NumLiteralCodes + code]++;
+            histogram[LiteralOffset + WebpConstants.NumLiteralCodes + code]++;
             if (!useDistanceModifier)
             {
                 code = LosslessUtils.PrefixEncodeBits((int)v.Distance(), ref extraBits);
@@ -177,44 +313,62 @@ internal abstract unsafe class Vp8LHistogram
                 code = LosslessUtils.PrefixEncodeBits(BackwardReferenceEncoder.DistanceToPlaneCode(xSize, (int)v.Distance()), ref extraBits);
             }
 
-            this.Distance[code]++;
+            histogram[DistanceOffset + code]++;
         }
     }
 
-    public int NumCodes() => WebpConstants.NumLiteralCodes + WebpConstants.NumLengthCodes + (this.PaletteCodeBits > 0 ? 1 << this.PaletteCodeBits : 0);
+    /// <summary>
+    /// Gets the number of literal codes for the current palette code bits.
+    /// </summary>
+    /// <returns>The number of literal codes.</returns>
+    public int NumCodes() => NumCodes(this.PaletteCodeBits);
 
     /// <summary>
     /// Estimate how many bits the combined entropy of literals and distance approximately maps to.
     /// </summary>
     /// <returns>Estimated bits.</returns>
-    public double EstimateBits(Vp8LStreaks stats, Vp8LBitEntropy bitsEntropy)
+    public double EstimateBits()
     {
+        // Memory<T>.Span can call the memory manager. Get the backing span one time.
+        Span<uint> histogram = this.buffer.Span;
+        Span<uint> isUsed = histogram.Slice(this.isUsedOffset, UsedSize);
+        ReadOnlySpan<uint> literal = histogram.Slice(LiteralOffset, this.literalSize);
+        ReadOnlySpan<uint> distance = histogram.Slice(DistanceOffset, DistanceSize);
         uint notUsed = 0;
         return
-            this.PopulationCost(this.Literal, this.NumCodes(), ref notUsed, 0, stats, bitsEntropy)
-            + this.PopulationCost(this.Red, WebpConstants.NumLiteralCodes, ref notUsed, 1, stats, bitsEntropy)
-            + this.PopulationCost(this.Blue, WebpConstants.NumLiteralCodes, ref notUsed, 2, stats, bitsEntropy)
-            + this.PopulationCost(this.Alpha, WebpConstants.NumLiteralCodes, ref notUsed, 3, stats, bitsEntropy)
-            + this.PopulationCost(this.Distance, WebpConstants.NumDistanceCodes, ref notUsed, 4, stats, bitsEntropy)
-            + ExtraCost(this.Literal[WebpConstants.NumLiteralCodes..], WebpConstants.NumLengthCodes)
-            + ExtraCost(this.Distance, WebpConstants.NumDistanceCodes);
+            PopulationCost(literal, this.NumCodes(), ref notUsed, out isUsed[0])
+            + PopulationCost(histogram.Slice(RedOffset, RedSize), WebpConstants.NumLiteralCodes, ref notUsed, out isUsed[1])
+            + PopulationCost(histogram.Slice(BlueOffset, BlueSize), WebpConstants.NumLiteralCodes, ref notUsed, out isUsed[2])
+            + PopulationCost(histogram.Slice(AlphaOffset, AlphaSize), WebpConstants.NumLiteralCodes, ref notUsed, out isUsed[3])
+            + PopulationCost(distance, WebpConstants.NumDistanceCodes, ref notUsed, out isUsed[4])
+            + ExtraCost(literal[WebpConstants.NumLiteralCodes..], WebpConstants.NumLengthCodes)
+            + ExtraCost(distance, WebpConstants.NumDistanceCodes);
     }
 
-    public void UpdateHistogramCost(Vp8LStreaks stats, Vp8LBitEntropy bitsEntropy)
+    /// <summary>
+    /// Computes and caches the estimated costs of the histograms, the used flags and the trivial symbol.
+    /// </summary>
+    public void UpdateHistogramCost()
     {
+        // Memory<T>.Span can call the memory manager. Get the backing span one time.
+        Span<uint> histogram = this.buffer.Span;
+        Span<uint> isUsed = histogram.Slice(this.isUsedOffset, UsedSize);
+        ReadOnlySpan<uint> literal = histogram.Slice(LiteralOffset, this.literalSize);
+        ReadOnlySpan<uint> distance = histogram.Slice(DistanceOffset, DistanceSize);
         uint alphaSym = 0, redSym = 0, blueSym = 0;
         uint notUsed = 0;
 
-        double alphaCost = this.PopulationCost(this.Alpha, WebpConstants.NumLiteralCodes, ref alphaSym, 3, stats, bitsEntropy);
-        double distanceCost = this.PopulationCost(this.Distance, WebpConstants.NumDistanceCodes, ref notUsed, 4, stats, bitsEntropy)
-            + ExtraCost(this.Distance, WebpConstants.NumDistanceCodes);
+        ReadOnlySpan<uint> alpha = histogram.Slice(AlphaOffset, AlphaSize);
+        double alphaCost = PopulationCost(alpha, WebpConstants.NumLiteralCodes, ref alphaSym, out isUsed[3]);
+        double distanceCost = PopulationCost(distance, WebpConstants.NumDistanceCodes, ref notUsed, out isUsed[4])
+            + ExtraCost(distance, WebpConstants.NumDistanceCodes);
 
         int numCodes = this.NumCodes();
-        this.LiteralCost = this.PopulationCost(this.Literal, numCodes, ref notUsed, 0, stats, bitsEntropy)
-            + ExtraCost(this.Literal[WebpConstants.NumLiteralCodes..], WebpConstants.NumLengthCodes);
+        this.LiteralCost = PopulationCost(literal, numCodes, ref notUsed, out isUsed[0])
+            + ExtraCost(literal[WebpConstants.NumLiteralCodes..], WebpConstants.NumLengthCodes);
 
-        this.RedCost = this.PopulationCost(this.Red, WebpConstants.NumLiteralCodes, ref redSym, 1, stats, bitsEntropy);
-        this.BlueCost = this.PopulationCost(this.Blue, WebpConstants.NumLiteralCodes, ref blueSym, 2, stats, bitsEntropy);
+        this.RedCost = PopulationCost(histogram.Slice(RedOffset, RedSize), WebpConstants.NumLiteralCodes, ref redSym, out isUsed[1]);
+        this.BlueCost = PopulationCost(histogram.Slice(BlueOffset, BlueSize), WebpConstants.NumLiteralCodes, ref blueSym, out isUsed[2]);
         this.BitCost = this.LiteralCost + this.RedCost + this.BlueCost + alphaCost + distanceCost;
         if ((alphaSym | redSym | blueSym) == NonTrivialSym)
         {
@@ -233,11 +387,15 @@ internal abstract unsafe class Vp8LHistogram
     /// Since the previous score passed is 'costThreshold', we only need to compare
     /// the partial cost against 'costThreshold + C(a) + C(b)' to possibly bail-out early.
     /// </summary>
-    public double AddEval(Vp8LHistogram b, Vp8LStreaks stats, Vp8LBitEntropy bitsEntropy, double costThreshold, Vp8LHistogram output)
+    /// <param name="b">The histogram to add.</param>
+    /// <param name="costThreshold">The score from which the estimate can stop.</param>
+    /// <param name="output">Receives the sum and its cost when the score is at most the threshold. It can be this histogram or <paramref name="b"/>.</param>
+    /// <returns>The score C(a+b) - C(a) - C(b). When the estimate stops early, the value is a partial score above the threshold.</returns>
+    public double AddEval(Vp8LHistogram b, double costThreshold, Vp8LHistogram output)
     {
         double sumCost = this.BitCost + b.BitCost;
         costThreshold += sumCost;
-        if (this.GetCombinedHistogramEntropy(b, stats, bitsEntropy, costThreshold, costInitial: 0, out double cost))
+        if (this.GetCombinedHistogramEntropy(b, costThreshold, 0, out double cost))
         {
             this.Add(b, output);
             output.BitCost = cost;
@@ -247,47 +405,77 @@ internal abstract unsafe class Vp8LHistogram
         return cost - sumCost;
     }
 
-    public double AddThresh(Vp8LHistogram b, Vp8LStreaks stats, Vp8LBitEntropy bitsEntropy, double costThreshold)
+    /// <summary>
+    /// Estimates the extra cost to add a histogram to this histogram: C(a+b) - C(a). The estimate can stop early when it exceeds the threshold.
+    /// </summary>
+    /// <param name="b">The histogram to add.</param>
+    /// <param name="costThreshold">The cost from which the estimate can stop.</param>
+    /// <returns>The extra cost. When the estimate stops early, the value is a partial cost above the threshold.</returns>
+    public double AddThresh(Vp8LHistogram b, double costThreshold)
     {
         double costInitial = -this.BitCost;
-        this.GetCombinedHistogramEntropy(b, stats, bitsEntropy, costThreshold, costInitial, out double cost);
+        this.GetCombinedHistogramEntropy(b, costThreshold, costInitial, out double cost);
         return cost;
     }
 
+    /// <summary>
+    /// Adds the counts of two histograms and writes the sum to the output. The output is used where an input is used.
+    /// The output keeps the trivial symbol only when both inputs have the same trivial symbol.
+    /// </summary>
+    /// <param name="b">The second histogram.</param>
+    /// <param name="output">Receives the sum. It can be this histogram or <paramref name="b"/>.</param>
     public void Add(Vp8LHistogram b, Vp8LHistogram output)
     {
+        // Memory<T>.Span can call the memory manager. Get each backing span one time.
+        ReadOnlySpan<uint> aHistogram = this.buffer.Span;
+        ReadOnlySpan<uint> bHistogram = b.buffer.Span;
+        Span<uint> outputHistogram = output.buffer.Span;
+        ReadOnlySpan<uint> aIsUsed = aHistogram.Slice(this.isUsedOffset, UsedSize);
+        ReadOnlySpan<uint> bIsUsed = bHistogram.Slice(b.isUsedOffset, UsedSize);
+        Span<uint> outputIsUsed = outputHistogram.Slice(output.isUsedOffset, UsedSize);
+
+        // The number of literal codes comes from the current palette code bits.
+        // It can be less than the literal size given at construction.
         int literalSize = this.NumCodes();
 
-        this.AddLiteral(b, output, literalSize);
-        this.AddRed(b, output, WebpConstants.NumLiteralCodes);
-        this.AddBlue(b, output, WebpConstants.NumLiteralCodes);
-        this.AddAlpha(b, output, WebpConstants.NumLiteralCodes);
-        this.AddDistance(b, output, WebpConstants.NumDistanceCodes);
+        AddChannel(aHistogram, bHistogram, outputHistogram, LiteralOffset, literalSize, aIsUsed[0] == 1u, bIsUsed[0] == 1u);
+        AddChannel(aHistogram, bHistogram, outputHistogram, RedOffset, WebpConstants.NumLiteralCodes, aIsUsed[1] == 1u, bIsUsed[1] == 1u);
+        AddChannel(aHistogram, bHistogram, outputHistogram, BlueOffset, WebpConstants.NumLiteralCodes, aIsUsed[2] == 1u, bIsUsed[2] == 1u);
+        AddChannel(aHistogram, bHistogram, outputHistogram, AlphaOffset, WebpConstants.NumLiteralCodes, aIsUsed[3] == 1u, bIsUsed[3] == 1u);
+        AddChannel(aHistogram, bHistogram, outputHistogram, DistanceOffset, WebpConstants.NumDistanceCodes, aIsUsed[4] == 1u, bIsUsed[4] == 1u);
 
-        for (int i = 0; i < 5; i++)
+        for (int i = 0; i < UsedSize; i++)
         {
-            output.IsUsed(i, this.IsUsed(i) | b.IsUsed(i));
+            outputIsUsed[i] = (aIsUsed[i] == 1u) | (bIsUsed[i] == 1u) ? 1u : 0;
         }
 
-        output.TrivialSymbol = this.TrivialSymbol == b.TrivialSymbol
-            ? this.TrivialSymbol
-            : NonTrivialSym;
+        output.TrivialSymbol = this.TrivialSymbol == b.TrivialSymbol ? this.TrivialSymbol : NonTrivialSym;
     }
 
-    public bool GetCombinedHistogramEntropy(
-        Vp8LHistogram b,
-        Vp8LStreaks stats,
-        Vp8LBitEntropy bitEntropy,
-        double costThreshold,
-        double costInitial,
-        out double cost)
+    /// <summary>
+    /// Estimates the cost of the sum of this histogram and another histogram, without computing the sum. The method adds the cost of
+    /// each code to the initial cost and stops when the cost exceeds the threshold.
+    /// </summary>
+    /// <param name="b">The second histogram.</param>
+    /// <param name="costThreshold">The cost from which the method stops.</param>
+    /// <param name="costInitial">The start value of the cost.</param>
+    /// <param name="cost">Receives the cost. When the method stops early, the value is a partial cost above the threshold.</param>
+    /// <returns><see langword="true"/> if the cost is at most the threshold; otherwise, <see langword="false"/>.</returns>
+    public bool GetCombinedHistogramEntropy(Vp8LHistogram b, double costThreshold, double costInitial, out double cost)
     {
+        // Memory<T>.Span can call the memory manager. Get each backing span one time.
+        ReadOnlySpan<uint> aHistogram = this.buffer.Span;
+        ReadOnlySpan<uint> bHistogram = b.buffer.Span;
+        ReadOnlySpan<uint> aIsUsed = aHistogram.Slice(this.isUsedOffset, UsedSize);
+        ReadOnlySpan<uint> bIsUsed = bHistogram.Slice(b.isUsedOffset, UsedSize);
+        ReadOnlySpan<uint> aLiteral = aHistogram.Slice(LiteralOffset, this.literalSize);
+        ReadOnlySpan<uint> bLiteral = bHistogram.Slice(LiteralOffset, b.literalSize);
         bool trivialAtEnd = false;
         cost = costInitial;
 
-        cost += GetCombinedEntropy(this.Literal, b.Literal, this.NumCodes(), this.IsUsed(0), b.IsUsed(0), false, stats, bitEntropy);
+        cost += GetCombinedEntropy(aLiteral, bLiteral, this.NumCodes(), aIsUsed[0] == 1u, bIsUsed[0] == 1u, false);
 
-        cost += ExtraCostCombined(this.Literal[WebpConstants.NumLiteralCodes..], b.Literal[WebpConstants.NumLiteralCodes..], WebpConstants.NumLengthCodes);
+        cost += ExtraCostCombined(aLiteral[WebpConstants.NumLiteralCodes..], bLiteral[WebpConstants.NumLiteralCodes..], WebpConstants.NumLengthCodes);
 
         if (cost > costThreshold)
         {
@@ -308,161 +496,102 @@ internal abstract unsafe class Vp8LHistogram
             }
         }
 
-        cost += GetCombinedEntropy(this.Red, b.Red, WebpConstants.NumLiteralCodes, this.IsUsed(1), b.IsUsed(1), trivialAtEnd, stats, bitEntropy);
+        ReadOnlySpan<uint> aRed = aHistogram.Slice(RedOffset, RedSize);
+        ReadOnlySpan<uint> bRed = bHistogram.Slice(RedOffset, RedSize);
+        cost += GetCombinedEntropy(aRed, bRed, WebpConstants.NumLiteralCodes, aIsUsed[1] == 1u, bIsUsed[1] == 1u, trivialAtEnd);
+
         if (cost > costThreshold)
         {
             return false;
         }
 
-        cost += GetCombinedEntropy(this.Blue, b.Blue, WebpConstants.NumLiteralCodes, this.IsUsed(2), b.IsUsed(2), trivialAtEnd, stats, bitEntropy);
+        ReadOnlySpan<uint> aBlue = aHistogram.Slice(BlueOffset, BlueSize);
+        ReadOnlySpan<uint> bBlue = bHistogram.Slice(BlueOffset, BlueSize);
+        cost += GetCombinedEntropy(aBlue, bBlue, WebpConstants.NumLiteralCodes, aIsUsed[2] == 1u, bIsUsed[2] == 1u, trivialAtEnd);
+
         if (cost > costThreshold)
         {
             return false;
         }
 
-        cost += GetCombinedEntropy(this.Alpha, b.Alpha, WebpConstants.NumLiteralCodes, this.IsUsed(3), b.IsUsed(3), trivialAtEnd, stats, bitEntropy);
+        ReadOnlySpan<uint> aAlpha = aHistogram.Slice(AlphaOffset, AlphaSize);
+        ReadOnlySpan<uint> bAlpha = bHistogram.Slice(AlphaOffset, AlphaSize);
+        cost += GetCombinedEntropy(aAlpha, bAlpha, WebpConstants.NumLiteralCodes, aIsUsed[3] == 1u, bIsUsed[3] == 1u, trivialAtEnd);
+
         if (cost > costThreshold)
         {
             return false;
         }
 
-        cost += GetCombinedEntropy(this.Distance, b.Distance, WebpConstants.NumDistanceCodes, this.IsUsed(4), b.IsUsed(4), false, stats, bitEntropy);
+        ReadOnlySpan<uint> aDistance = aHistogram.Slice(DistanceOffset, DistanceSize);
+        ReadOnlySpan<uint> bDistance = bHistogram.Slice(DistanceOffset, DistanceSize);
+        cost += GetCombinedEntropy(aDistance, bDistance, WebpConstants.NumDistanceCodes, aIsUsed[4] == 1u, bIsUsed[4] == 1u, false);
         if (cost > costThreshold)
         {
             return false;
         }
 
-        cost += ExtraCostCombined(this.Distance, b.Distance, WebpConstants.NumDistanceCodes);
+        cost += ExtraCostCombined(aDistance, bDistance, WebpConstants.NumDistanceCodes);
         return cost <= costThreshold;
     }
 
-    private void AddLiteral(Vp8LHistogram b, Vp8LHistogram output, int literalSize)
+    /// <summary>
+    /// Adds one channel of two histograms into the same channel of the output histogram.
+    /// </summary>
+    /// <param name="a">The backing span of the first histogram.</param>
+    /// <param name="b">The backing span of the second histogram.</param>
+    /// <param name="output">The backing span of the output histogram. It can be the same memory as <paramref name="a"/> or <paramref name="b"/>.</param>
+    /// <param name="offset">The offset of the channel in each backing span.</param>
+    /// <param name="length">The number of channel entries to add.</param>
+    /// <param name="isAUsed">The used flag of the channel in the first histogram.</param>
+    /// <param name="isBUsed">The used flag of the channel in the second histogram.</param>
+    private static void AddChannel(ReadOnlySpan<uint> a, ReadOnlySpan<uint> b, Span<uint> output, int offset, int length, bool isAUsed, bool isBUsed)
     {
-        if (this.IsUsed(0))
+        ReadOnlySpan<uint> aChannel = a.Slice(offset, length);
+        ReadOnlySpan<uint> bChannel = b.Slice(offset, length);
+        Span<uint> outputChannel = output.Slice(offset, length);
+
+        // Add only when both channels are used. When one channel is used, copy it.
+        // When no channel is used, clear the output.
+        if (isAUsed)
         {
-            if (b.IsUsed(0))
+            if (isBUsed)
             {
-                TensorPrimitives.Add(this.Literal[..literalSize], b.Literal[..literalSize], output.Literal[..literalSize]);
+                TensorPrimitives.Add(aChannel, bChannel, outputChannel);
             }
             else
             {
-                this.Literal[..literalSize].CopyTo(output.Literal);
+                aChannel.CopyTo(outputChannel);
             }
         }
-        else if (b.IsUsed(0))
+        else if (isBUsed)
         {
-            b.Literal[..literalSize].CopyTo(output.Literal);
+            bChannel.CopyTo(outputChannel);
         }
         else
         {
-            output.Literal[..literalSize].Clear();
+            outputChannel.Clear();
         }
     }
 
-    private void AddRed(Vp8LHistogram b, Vp8LHistogram output, int size)
+    /// <summary>
+    /// Estimates the cost of the sum of one histogram channel of two histograms, without computing the sum.
+    /// </summary>
+    /// <param name="x">The channel of the first histogram.</param>
+    /// <param name="y">The channel of the second histogram.</param>
+    /// <param name="length">The number of entries.</param>
+    /// <param name="isXUsed">Whether the first channel is used.</param>
+    /// <param name="isYUsed">Whether the second channel is used.</param>
+    /// <param name="trivialAtEnd">
+    /// Whether the sum has one nonzero entry, at index 0 or at the last index. Then only the Huffman cost of the code lengths counts.
+    /// </param>
+    /// <returns>The estimated cost in bits.</returns>
+    private static double GetCombinedEntropy(ReadOnlySpan<uint> x, ReadOnlySpan<uint> y, int length, bool isXUsed, bool isYUsed, bool trivialAtEnd)
     {
-        if (this.IsUsed(1))
-        {
-            if (b.IsUsed(1))
-            {
-                TensorPrimitives.Add(this.Red[..size], b.Red[..size], output.Red[..size]);
-            }
-            else
-            {
-                this.Red[..size].CopyTo(output.Red);
-            }
-        }
-        else if (b.IsUsed(1))
-        {
-            b.Red[..size].CopyTo(output.Red);
-        }
-        else
-        {
-            output.Red[..size].Clear();
-        }
-    }
-
-    private void AddBlue(Vp8LHistogram b, Vp8LHistogram output, int size)
-    {
-        if (this.IsUsed(2))
-        {
-            if (b.IsUsed(2))
-            {
-                TensorPrimitives.Add(this.Blue[..size], b.Blue[..size], output.Blue[..size]);
-            }
-            else
-            {
-                this.Blue[..size].CopyTo(output.Blue);
-            }
-        }
-        else if (b.IsUsed(2))
-        {
-            b.Blue[..size].CopyTo(output.Blue);
-        }
-        else
-        {
-            output.Blue[..size].Clear();
-        }
-    }
-
-    private void AddAlpha(Vp8LHistogram b, Vp8LHistogram output, int size)
-    {
-        if (this.IsUsed(3))
-        {
-            if (b.IsUsed(3))
-            {
-                TensorPrimitives.Add(this.Alpha[..size], b.Alpha[..size], output.Alpha[..size]);
-            }
-            else
-            {
-                this.Alpha[..size].CopyTo(output.Alpha);
-            }
-        }
-        else if (b.IsUsed(3))
-        {
-            b.Alpha[..size].CopyTo(output.Alpha);
-        }
-        else
-        {
-            output.Alpha[..size].Clear();
-        }
-    }
-
-    private void AddDistance(Vp8LHistogram b, Vp8LHistogram output, int size)
-    {
-        if (this.IsUsed(4))
-        {
-            if (b.IsUsed(4))
-            {
-                TensorPrimitives.Add(this.Distance[..size], b.Distance[..size], output.Distance[..size]);
-            }
-            else
-            {
-                this.Distance[..size].CopyTo(output.Distance);
-            }
-        }
-        else if (b.IsUsed(4))
-        {
-            b.Distance[..size].CopyTo(output.Distance);
-        }
-        else
-        {
-            output.Distance[..size].Clear();
-        }
-    }
-
-    private static double GetCombinedEntropy(
-        ReadOnlySpan<uint> x,
-        ReadOnlySpan<uint> y,
-        int length,
-        bool isXUsed,
-        bool isYUsed,
-        bool trivialAtEnd,
-        Vp8LStreaks stats,
-        Vp8LBitEntropy bitEntropy)
-    {
-        stats.Clear();
-        bitEntropy.Init();
+        // The statistics are small value types, so each estimate starts from zero values on the stack.
+        // The entropy methods set their own start state. With no used channel, the zero entropy refines to 0.
+        Vp8LStreaks stats = default;
+        Vp8LBitEntropy bitEntropy = default;
         if (trivialAtEnd)
         {
             // This configuration is due to palettization that transforms an indexed
@@ -470,12 +599,12 @@ internal abstract unsafe class Vp8LHistogram
             // BitsEntropyRefine is 0 for histograms with only one non-zero value.
             // Only FinalHuffmanCost needs to be evaluated.
 
-            // Deal with the non-zero value at index 0 or length-1.
-            stats.Streaks[1][0] = 1;
+            // Deal with the non-zero value at index 0 or length-1: one short streak of a nonzero value.
+            stats.Streaks[2] = 1;
 
-            // Deal with the following/previous zero streak.
+            // Deal with the following/previous zero streak: one long streak of zeros.
             stats.Counts[0] = 1;
-            stats.Streaks[0][1] = length - 1;
+            stats.Streaks[1] = length - 1;
 
             return stats.FinalHuffmanCost();
         }
@@ -484,34 +613,103 @@ internal abstract unsafe class Vp8LHistogram
         {
             if (isYUsed)
             {
-                bitEntropy.GetCombinedEntropyUnrefined(x, y, length, stats);
+                bitEntropy.GetCombinedEntropyUnrefined(x, y, length, ref stats);
             }
             else
             {
-                bitEntropy.GetEntropyUnrefined(x, length, stats);
+                bitEntropy.BitsEntropyUnrefined(x, length, ref stats);
             }
         }
         else if (isYUsed)
         {
-            bitEntropy.GetEntropyUnrefined(y, length, stats);
+            bitEntropy.BitsEntropyUnrefined(y, length, ref stats);
         }
         else
         {
+            // One streak of zeros covers the channel. It is long when it has more than 3 entries.
             stats.Counts[0] = 1;
-            stats.Streaks[0][length > 3 ? 1 : 0] = length;
-            bitEntropy.Init();
+            stats.Streaks[length > 3 ? 1 : 0] = length;
         }
 
         return bitEntropy.BitsEntropyRefine() + stats.FinalHuffmanCost();
     }
 
+    /// <summary>
+    /// Computes the extra bits of the prefix codes of the sum of two histograms, without computing the sum.
+    /// Prefix code c, from 4, has (c - 2) / 2 extra bits.
+    /// </summary>
+    /// <remarks>
+    /// <para>
+    /// Term j, from 0, reads code j + 4 and has the weight (j + 2) / 2. As in the scalar form, each count sum
+    /// wraps to 32 bits and each product wraps to a signed 32-bit value.
+    /// </para>
+    /// <para>
+    /// The vector forms hold one term in each 32-bit lane. They widen the products to 64-bit lanes before the
+    /// sums, so no sum wraps. Each term and each partial sum is an integer below 2^53, so each double addition of the
+    /// scalar form is exact. Thus the order of the additions does not change the result.
+    /// </para>
+    /// </remarks>
+    /// <param name="x">The prefix code counts of the first histogram.</param>
+    /// <param name="y">The prefix code counts of the second histogram.</param>
+    /// <param name="length">The number of prefix codes. It is more than 4.</param>
+    /// <returns>The number of extra bits.</returns>
     private static double ExtraCostCombined(ReadOnlySpan<uint> x, ReadOnlySpan<uint> y, int length)
     {
-        double cost = 0.0d;
-        for (int i = 2; i < length - 2; i++)
+        ref uint xBase = ref MemoryMarshal.GetReference(x[4..length]);
+        ref uint yBase = ref MemoryMarshal.GetReference(y[4..length]);
+        ref int weightBase = ref MemoryMarshal.GetReference(ExtraBitsWeights);
+        nuint count = (uint)(length - 4);
+        nuint j = 0;
+        long cost = 0;
+
+        // The same term index flows through descending widths. Each width starts at an even term, so the weights of a
+        // block are the base weights plus j / 2.
+        if (Vector512.IsHardwareAccelerated)
         {
-            int xy = (int)(x[i + 2] + y[i + 2]);
-            cost += (i >> 1) * xy;
+            Vector512<long> sum = Vector512<long>.Zero;
+            for (; j + (uint)Vector512<int>.Count <= count; j += (uint)Vector512<int>.Count)
+            {
+                Vector512<int> weights = Vector512.LoadUnsafe(ref weightBase) + Vector512.Create((int)(j >> 1));
+                Vector512<int> xy = (Vector512.LoadUnsafe(ref xBase, j) + Vector512.LoadUnsafe(ref yBase, j)).AsInt32();
+                (Vector512<long> lower, Vector512<long> upper) = Vector512.Widen(xy * weights);
+                sum += lower + upper;
+            }
+
+            cost += Vector512.Sum(sum);
+        }
+
+        if (Vector256.IsHardwareAccelerated)
+        {
+            Vector256<long> sum = Vector256<long>.Zero;
+            for (; j + (uint)Vector256<int>.Count <= count; j += (uint)Vector256<int>.Count)
+            {
+                Vector256<int> weights = Vector256.LoadUnsafe(ref weightBase) + Vector256.Create((int)(j >> 1));
+                Vector256<int> xy = (Vector256.LoadUnsafe(ref xBase, j) + Vector256.LoadUnsafe(ref yBase, j)).AsInt32();
+                (Vector256<long> lower, Vector256<long> upper) = Vector256.Widen(xy * weights);
+                sum += lower + upper;
+            }
+
+            cost += Vector256.Sum(sum);
+        }
+
+        if (Vector128.IsHardwareAccelerated)
+        {
+            Vector128<long> sum = Vector128<long>.Zero;
+            for (; j + (uint)Vector128<int>.Count <= count; j += (uint)Vector128<int>.Count)
+            {
+                Vector128<int> weights = Vector128.LoadUnsafe(ref weightBase) + Vector128.Create((int)(j >> 1));
+                Vector128<int> xy = (Vector128.LoadUnsafe(ref xBase, j) + Vector128.LoadUnsafe(ref yBase, j)).AsInt32();
+                (Vector128<long> lower, Vector128<long> upper) = Vector128.Widen(xy * weights);
+                sum += lower + upper;
+            }
+
+            cost += Vector128.Sum(sum);
+        }
+
+        for (; j < count; j++)
+        {
+            int xy = (int)(Unsafe.Add(ref xBase, j) + Unsafe.Add(ref yBase, j));
+            cost += (int)((j + 2) >> 1) * xy;
         }
 
         return cost;
@@ -520,59 +718,145 @@ internal abstract unsafe class Vp8LHistogram
     /// <summary>
     /// Get the symbol entropy for the distribution 'population'.
     /// </summary>
-    private double PopulationCost(ReadOnlySpan<uint> population, int length, ref uint trivialSym, int isUsedIndex, Vp8LStreaks stats, Vp8LBitEntropy bitEntropy)
+    /// <param name="population">The histogram channel.</param>
+    /// <param name="length">The number of entries to read from <paramref name="population"/>.</param>
+    /// <param name="trivialSym">Receives the only non-zero code, or <see cref="NonTrivialSym"/> when there is not exactly one.</param>
+    /// <param name="isUsed">Receives the used flag of the channel: 1 when there is at least one non-zero streak, else 0.</param>
+    /// <returns>The estimated cost in bits.</returns>
+    private static double PopulationCost(ReadOnlySpan<uint> population, int length, ref uint trivialSym, out uint isUsed)
     {
-        bitEntropy.Init();
-        stats.Clear();
-        bitEntropy.BitsEntropyUnrefined(population, length, stats);
+        // The statistics are small value types, so each estimate starts from zero values on the stack.
+        // The entropy method sets its own start state.
+        Vp8LStreaks stats = default;
+        Vp8LBitEntropy bitEntropy = default;
+        bitEntropy.BitsEntropyUnrefined(population, length, ref stats);
 
         trivialSym = (bitEntropy.NoneZeros == 1) ? bitEntropy.NoneZeroCode : NonTrivialSym;
 
-        // The histogram is used if there is at least one non-zero streak.
-        this.IsUsed(isUsedIndex, stats.Streaks[1][0] != 0 || stats.Streaks[1][1] != 0);
+        // The histogram is used if there is at least one non-zero streak, short or long.
+        isUsed = stats.Streaks[2] != 0 || stats.Streaks[3] != 0 ? 1u : 0;
 
         return bitEntropy.BitsEntropyRefine() + stats.FinalHuffmanCost();
     }
 
+    /// <summary>
+    /// Computes the extra bits of the prefix codes of a histogram. Prefix code c, from 4, has (c - 2) / 2 extra bits.
+    /// </summary>
+    /// <remarks>
+    /// <para>
+    /// Term j, from 0, reads code j + 4 and has the weight (j + 2) / 2. As in the scalar form, each product is exact:
+    /// the weight is less than 2^5 and the count less than 2^32.
+    /// </para>
+    /// <para>
+    /// The vector forms hold one count in each 32-bit lane. They split the count into its low and high 16 bits and
+    /// multiply each half by the weight, so no lane wraps: each half product is less than 2^21, and a lane adds fewer
+    /// than 2^6 of them. The scalar sum then adds the low sums and the high sums shifted left by 16. Each term and each
+    /// partial sum is an integer below 2^53, so each double addition of the scalar form is exact. Thus the order of
+    /// the additions does not change the result.
+    /// </para>
+    /// </remarks>
+    /// <param name="population">The prefix code counts.</param>
+    /// <param name="length">The number of prefix codes. It is more than 4.</param>
+    /// <returns>The number of extra bits.</returns>
     private static double ExtraCost(ReadOnlySpan<uint> population, int length)
     {
-        double cost = 0.0d;
-        for (int i = 2; i < length - 2; i++)
+        ref uint countBase = ref MemoryMarshal.GetReference(population[4..length]);
+        ref uint weightBase = ref Unsafe.As<int, uint>(ref MemoryMarshal.GetReference(ExtraBitsWeights));
+        nuint count = (uint)(length - 4);
+        nuint j = 0;
+        ulong cost = 0;
+
+        // The same term index flows through descending widths. Each width starts at an even term, so the weights of a
+        // block are the base weights plus j / 2.
+        if (Vector512.IsHardwareAccelerated)
         {
-            cost += (i >> 1) * population[i + 2];
+            Vector512<uint> lowSum = Vector512<uint>.Zero;
+            Vector512<uint> highSum = Vector512<uint>.Zero;
+            for (; j + (uint)Vector512<uint>.Count <= count; j += (uint)Vector512<uint>.Count)
+            {
+                Vector512<uint> weights = Vector512.LoadUnsafe(ref weightBase) + Vector512.Create((uint)(j >> 1));
+                Vector512<uint> counts = Vector512.LoadUnsafe(ref countBase, j);
+                lowSum += (counts & Vector512.Create(0xffffu)) * weights;
+                highSum += (counts >>> 16) * weights;
+            }
+
+            cost += Vector512.Sum(lowSum) + ((ulong)Vector512.Sum(highSum) << 16);
+        }
+
+        if (Vector256.IsHardwareAccelerated)
+        {
+            Vector256<uint> lowSum = Vector256<uint>.Zero;
+            Vector256<uint> highSum = Vector256<uint>.Zero;
+            for (; j + (uint)Vector256<uint>.Count <= count; j += (uint)Vector256<uint>.Count)
+            {
+                Vector256<uint> weights = Vector256.LoadUnsafe(ref weightBase) + Vector256.Create((uint)(j >> 1));
+                Vector256<uint> counts = Vector256.LoadUnsafe(ref countBase, j);
+                lowSum += (counts & Vector256.Create(0xffffu)) * weights;
+                highSum += (counts >>> 16) * weights;
+            }
+
+            cost += Vector256.Sum(lowSum) + ((ulong)Vector256.Sum(highSum) << 16);
+        }
+
+        if (Vector128.IsHardwareAccelerated)
+        {
+            Vector128<uint> lowSum = Vector128<uint>.Zero;
+            Vector128<uint> highSum = Vector128<uint>.Zero;
+            for (; j + (uint)Vector128<uint>.Count <= count; j += (uint)Vector128<uint>.Count)
+            {
+                Vector128<uint> weights = Vector128.LoadUnsafe(ref weightBase) + Vector128.Create((uint)(j >> 1));
+                Vector128<uint> counts = Vector128.LoadUnsafe(ref countBase, j);
+                lowSum += (counts & Vector128.Create(0xffffu)) * weights;
+                highSum += (counts >>> 16) * weights;
+            }
+
+            cost += Vector128.Sum(lowSum) + ((ulong)Vector128.Sum(highSum) << 16);
+        }
+
+        for (; j < count; j++)
+        {
+            cost += (ulong)((j + 2) >> 1) * Unsafe.Add(ref countBase, j);
         }
 
         return cost;
     }
 }
 
-internal sealed unsafe class OwnedVp8LHistogram : Vp8LHistogram, IDisposable
+/// <summary>
+/// A histogram that owns its backing memory.
+/// </summary>
+internal sealed class OwnedVp8LHistogram : Vp8LHistogram, IDisposable
 {
+    /// <summary>
+    /// The owner of the backing memory.
+    /// </summary>
     private readonly IMemoryOwner<uint> bufferOwner;
-    private MemoryHandle bufferHandle;
+
+    /// <summary>
+    /// A value indicating whether the backing memory was released.
+    /// </summary>
     private bool isDisposed;
 
-    private OwnedVp8LHistogram(
-        IMemoryOwner<uint> bufferOwner,
-        ref MemoryHandle bufferHandle,
-        uint* basePointer,
-        int paletteCodeBits)
-        : base(basePointer, paletteCodeBits)
-    {
-        this.bufferOwner = bufferOwner;
-        this.bufferHandle = bufferHandle;
-    }
+    /// <summary>
+    /// Initializes a new instance of the <see cref="OwnedVp8LHistogram"/> class.
+    /// The histogram owns <paramref name="bufferOwner"/> and disposes it.
+    /// </summary>
+    /// <param name="bufferOwner">The owner of the backing memory of <see cref="Vp8LHistogram.GetBufferSize"/> entries.</param>
+    /// <param name="paletteCodeBits">The palette code bits.</param>
+    private OwnedVp8LHistogram(IMemoryOwner<uint> bufferOwner, int paletteCodeBits)
+        : base(bufferOwner.Memory, paletteCodeBits)
+        => this.bufferOwner = bufferOwner;
 
     /// <summary>
     /// Creates an <see cref="OwnedVp8LHistogram"/> that is not a member of a <see cref="Vp8LHistogramSet"/>.
     /// </summary>
     /// <param name="memoryAllocator">The memory allocator.</param>
     /// <param name="paletteCodeBits">The palette code bits.</param>
+    /// <returns>The new histogram with all counts set to zero. The caller owns the histogram and must dispose it.</returns>
     public static OwnedVp8LHistogram Create(MemoryAllocator memoryAllocator, int paletteCodeBits)
     {
-        IMemoryOwner<uint> bufferOwner = memoryAllocator.Allocate<uint>(BufferSize, AllocationOptions.Clean);
-        MemoryHandle bufferHandle = bufferOwner.Memory.Pin();
-        return new OwnedVp8LHistogram(bufferOwner, ref bufferHandle, (uint*)bufferHandle.Pointer, paletteCodeBits);
+        IMemoryOwner<uint> bufferOwner = memoryAllocator.Allocate<uint>(GetBufferSize(paletteCodeBits), AllocationOptions.Clean);
+        return new OwnedVp8LHistogram(bufferOwner, paletteCodeBits);
     }
 
     /// <summary>
@@ -581,18 +865,19 @@ internal sealed unsafe class OwnedVp8LHistogram : Vp8LHistogram, IDisposable
     /// <param name="memoryAllocator">The memory allocator.</param>
     /// <param name="refs">The backward references to initialize the histogram with.</param>
     /// <param name="paletteCodeBits">The palette code bits.</param>
-    public static OwnedVp8LHistogram Create(MemoryAllocator memoryAllocator, Vp8LBackwardRefs refs, int paletteCodeBits)
+    /// <returns>The new histogram that holds the counts of <paramref name="refs"/>. The caller owns the histogram and must dispose it.</returns>
+    public static OwnedVp8LHistogram Create(MemoryAllocator memoryAllocator, Vp8LBackwardReferences refs, int paletteCodeBits)
     {
         OwnedVp8LHistogram histogram = Create(memoryAllocator, paletteCodeBits);
-        histogram.StoreRefs(refs);
+        histogram.StoreRefs(refs, false, 0);
         return histogram;
     }
 
+    /// <inheritdoc/>
     public void Dispose()
     {
         if (!this.isDisposed)
         {
-            this.bufferHandle.Dispose();
             this.bufferOwner.Dispose();
             this.isDisposed = true;
         }

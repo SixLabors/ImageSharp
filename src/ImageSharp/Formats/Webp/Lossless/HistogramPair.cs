@@ -7,15 +7,28 @@ namespace SixLabors.ImageSharp.Formats.Webp.Lossless;
 
 /// <summary>
 /// Pair of histograms. Negative Idx1 value means that pair is out-of-date.
+/// The pairs are values in a priority queue buffer, so a pair is never allocated on its own.
 /// </summary>
 [DebuggerDisplay("Idx1: {Idx1}, Idx2: {Idx2}, CostDiff: {CostDiff}, CostCombo: {CostCombo}")]
-internal class HistogramPair
+internal struct HistogramPair
 {
-    public int Idx1 { get; set; }
+    /// <summary>
+    /// The index of the first histogram. It is less than <see cref="Idx2"/>.
+    /// </summary>
+    public int Idx1;
 
-    public int Idx2 { get; set; }
+    /// <summary>
+    /// The index of the second histogram.
+    /// </summary>
+    public int Idx2;
 
-    public double CostDiff { get; set; }
+    /// <summary>
+    /// The cost of the combined histogram minus the costs of the two histograms.
+    /// </summary>
+    public double CostDiff;
 
-    public double CostCombo { get; set; }
+    /// <summary>
+    /// The cost of the combined histogram.
+    /// </summary>
+    public double CostCombo;
 }

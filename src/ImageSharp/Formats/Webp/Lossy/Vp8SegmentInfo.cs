@@ -3,21 +3,24 @@
 
 namespace SixLabors.ImageSharp.Formats.Webp.Lossy;
 
+/// <summary>
+/// Holds the quantization and rate-distortion parameters of one segment of a lossy frame.
+/// </summary>
 internal class Vp8SegmentInfo
 {
     /// <summary>
-    /// Gets the quantization matrix y1.
+    /// The quantization matrix of the luma blocks: the intra 4x4 blocks and the AC coefficients of the intra 16x16 blocks.
     /// </summary>
 #pragma warning disable SA1401 // Fields should be private
     public Vp8Matrix Y1;
 
     /// <summary>
-    /// Gets the quantization matrix y2.
+    /// The quantization matrix of the Y2 block: the DC coefficients of the intra 16x16 blocks.
     /// </summary>
     public Vp8Matrix Y2;
 
     /// <summary>
-    /// Gets the quantization matrix uv.
+    /// The quantization matrix of the chroma blocks.
     /// </summary>
     public Vp8Matrix Uv;
 #pragma warning restore SA1401 // Fields should be private
@@ -57,16 +60,49 @@ internal class Vp8SegmentInfo
     /// </summary>
     public int MinDisto { get; set; }
 
+    /// <summary>
+    /// Gets or sets the rate weight of the intra 16x16 mode decision.
+    /// </summary>
     public int LambdaI16 { get; set; }
 
+    /// <summary>
+    /// Gets or sets the rate weight of the intra 4x4 mode decision.
+    /// </summary>
     public int LambdaI4 { get; set; }
 
+    /// <summary>
+    /// Gets or sets the weight of the spectral distortion. The segment setup keeps the value at 1 or more.
+    /// </summary>
     public int TLambda { get; set; }
 
+    /// <summary>
+    /// Gets or sets the rate weight of the chroma mode decision.
+    /// </summary>
     public int LambdaUv { get; set; }
 
+    /// <summary>
+    /// Gets or sets the rate weight of the intra 4x4 mode headers.
+    /// </summary>
     public int LambdaMode { get; set; }
 
+    /// <summary>
+    /// Gets or sets the rate weight of the trellis quantization of the intra 4x4 blocks.
+    /// </summary>
+    public int LambdaTrellisI4 { get; set; }
+
+    /// <summary>
+    /// Gets or sets the rate weight of the trellis quantization of the AC coefficients of the intra 16x16 blocks.
+    /// </summary>
+    public int LambdaTrellisI16 { get; set; }
+
+    /// <summary>
+    /// Raises <see cref="MaxEdge"/> to the largest magnitude of the first three AC coefficients of the Y2 block, when it is larger.
+    /// </summary>
+    /// <remarks>
+    /// The Y2 coefficients 1, 2 and 4 are the lowest frequencies of the DC values of the 16 luma blocks. Their size gives the average
+    /// difference between the 4x4 blocks, which the filter strength selection uses.
+    /// </remarks>
+    /// <param name="dcs">The 16 Y2 coefficients of a macroblock.</param>
     public void StoreMaxDelta(ReadOnlySpan<short> dcs)
     {
         // We look at the first three AC coefficients to determine what is the average

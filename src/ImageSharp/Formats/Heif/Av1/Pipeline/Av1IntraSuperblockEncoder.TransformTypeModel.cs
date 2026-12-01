@@ -14,6 +14,10 @@ namespace SixLabors.ImageSharp.Formats.Heif.Av1.Pipeline;
 /// </content>
 internal static partial class Av1IntraSuperblockEncoder
 {
+    /// <summary>
+    /// Gets the hidden layer weights of the 4x4 transform type model of the horizontal axis.
+    /// Each hidden node has one row of input feature weights.
+    /// </summary>
     private static ReadOnlySpan<float> TransformType4x4HorizontalWeights0 =>
     [
         -1.64947F, -1.54497F, -1.62832F, -0.17774F, -2.89498F, -0.72498F, 0.72036F, 0.17996F,
@@ -22,11 +26,19 @@ internal static partial class Av1IntraSuperblockEncoder
         0.02194F, -0.26427F, 0.28049F, 0.21260F, 1.35792F, 0.27733F, 0.88660F, -0.68304F
     ];
 
+    /// <summary>
+    /// Gets the hidden layer biases of the 4x4 transform type model of the horizontal axis.
+    /// Each hidden node has one bias.
+    /// </summary>
     private static ReadOnlySpan<float> TransformType4x4HorizontalBias0 =>
     [
         1.38742F, 0.59540F, -1.37622F, 1.92114F, 0.00000F, -0.38998F, -0.32726F, -0.15650F
     ];
 
+    /// <summary>
+    /// Gets the output weights of the 4x4 transform type model of the horizontal axis.
+    /// Each of the four one-dimensional transform scores has one row of hidden node weights.
+    /// </summary>
     private static ReadOnlySpan<float> TransformType4x4HorizontalWeights1 =>
     [
         1.65254F, 1.00915F, -0.89318F, -2.05142F, -0.23235F, 0.96781F, -0.37145F, -0.21056F,
@@ -35,11 +47,19 @@ internal static partial class Av1IntraSuperblockEncoder
         -1.49221F, -0.48349F, -0.64692F, 1.49297F, -0.26782F, -0.65416F, -0.10648F, 0.05568F
     ];
 
+    /// <summary>
+    /// Gets the output biases of the 4x4 transform type model of the horizontal axis.
+    /// Each of the four one-dimensional transform scores has one bias.
+    /// </summary>
     private static ReadOnlySpan<float> TransformType4x4HorizontalBias1 =>
     [
         4.07177F, 3.26961F, 0.58083F, 1.21199F
     ];
 
+    /// <summary>
+    /// Gets the hidden layer weights of the 4x4 transform type model of the vertical axis.
+    /// Each hidden node has one row of input feature weights.
+    /// </summary>
     private static ReadOnlySpan<float> TransformType4x4VerticalWeights0 =>
     [
         -0.02032F, 2.61610F, 0.02098F, -0.30217F, 0.12637F, 0.11017F, -3.01996F, 0.35144F,
@@ -48,11 +68,19 @@ internal static partial class Av1IntraSuperblockEncoder
         -1.67358F, -1.67035F, -1.54623F, 0.16714F, -0.06589F, -0.28142F, -0.33118F, 1.72227F
     ];
 
+    /// <summary>
+    /// Gets the hidden layer biases of the 4x4 transform type model of the vertical axis.
+    /// Each hidden node has one bias.
+    /// </summary>
     private static ReadOnlySpan<float> TransformType4x4VerticalBias0 =>
     [
         -0.33685F, 0.22025F, 0.28140F, 0.56138F, 0.93489F, -1.77048F, 1.34989F, -0.93747F
     ];
 
+    /// <summary>
+    /// Gets the output weights of the 4x4 transform type model of the vertical axis.
+    /// Each of the four one-dimensional transform scores has one row of hidden node weights.
+    /// </summary>
     private static ReadOnlySpan<float> TransformType4x4VerticalWeights1 =>
     [
         -1.39506F, -1.06271F, -1.10886F, -1.69719F, 0.19699F, -2.39850F, -1.26457F, 0.75328F,
@@ -61,11 +89,19 @@ internal static partial class Av1IntraSuperblockEncoder
         0.34776F, 0.58154F, -0.18217F, -0.29257F, -0.86315F, -0.53336F, 0.30320F, -1.32331F
     ];
 
+    /// <summary>
+    /// Gets the output biases of the 4x4 transform type model of the vertical axis.
+    /// Each of the four one-dimensional transform scores has one bias.
+    /// </summary>
     private static ReadOnlySpan<float> TransformType4x4VerticalBias1 =>
     [
         -1.31519F, -3.26321F, 1.71794F, -1.90778F
     ];
 
+    /// <summary>
+    /// Gets the hidden layer weights of the 4x8 transform type model of the horizontal axis.
+    /// Each hidden node has one row of input feature weights.
+    /// </summary>
     private static ReadOnlySpan<float> TransformType4x8HorizontalWeights0 =>
     [
         0.00218F, -0.41880F, -0.61215F, -0.92588F, 0.54291F, -0.10898F, 0.70691F, 0.46819F,
@@ -74,11 +110,19 @@ internal static partial class Av1IntraSuperblockEncoder
         -0.26732F, -0.48262F, -0.08682F, 2.44071F, -1.35896F, -1.17121F, 1.68866F, 0.10357F
     ];
 
+    /// <summary>
+    /// Gets the hidden layer biases of the 4x8 transform type model of the horizontal axis.
+    /// Each hidden node has one bias.
+    /// </summary>
     private static ReadOnlySpan<float> TransformType4x8HorizontalBias0 =>
     [
         2.93391F, 0.66831F, -0.21419F, 0.00000F, -0.72878F, 0.15127F, -1.46755F, 0.16658F
     ];
 
+    /// <summary>
+    /// Gets the output weights of the 4x8 transform type model of the horizontal axis.
+    /// Each of the four one-dimensional transform scores has one row of hidden node weights.
+    /// </summary>
     private static ReadOnlySpan<float> TransformType4x8HorizontalWeights1 =>
     [
         -1.52077F, -1.06243F, 0.35319F, -0.49207F, 0.54524F, 0.44271F, 1.37117F, -0.38957F,
@@ -87,11 +131,19 @@ internal static partial class Av1IntraSuperblockEncoder
         -1.41331F, -0.16453F, 0.05755F, 0.31405F, -0.50191F, 0.18219F, 1.83664F, -0.75276F
     ];
 
+    /// <summary>
+    /// Gets the output biases of the 4x8 transform type model of the horizontal axis.
+    /// Each of the four one-dimensional transform scores has one bias.
+    /// </summary>
     private static ReadOnlySpan<float> TransformType4x8HorizontalBias1 =>
     [
         -1.17455F, -2.26089F, -1.79863F, -2.26333F
     ];
 
+    /// <summary>
+    /// Gets the hidden layer weights of the 4x8 transform type model of the vertical axis.
+    /// Each hidden node has one row of input feature weights.
+    /// </summary>
     private static ReadOnlySpan<float> TransformType4x8VerticalWeights0 =>
     [
         -0.00952F, -0.98858F, -0.93181F, 1.39594F, 0.96559F, 0.18162F, -0.76064F, -0.06066F,
@@ -112,12 +164,20 @@ internal static partial class Av1IntraSuperblockEncoder
         0.26514F, -0.84629F, -0.66343F, -2.10630F, 0.11017F, 2.18528F, -0.21958F, 0.05970F
     ];
 
+    /// <summary>
+    /// Gets the hidden layer biases of the 4x8 transform type model of the vertical axis.
+    /// Each hidden node has one bias.
+    /// </summary>
     private static ReadOnlySpan<float> TransformType4x8VerticalBias0 =>
     [
         0.04205F, 0.22260F, -1.03870F, -1.19568F, 0.44283F, 0.01143F, 0.00235F, 4.26772F,
         0.44364F, -0.33199F, -0.39076F, -0.35129F, 0.08288F, 0.18195F, -0.79890F, 0.10047F
     ];
 
+    /// <summary>
+    /// Gets the output weights of the 4x8 transform type model of the vertical axis.
+    /// Each of the four one-dimensional transform scores has one row of hidden node weights.
+    /// </summary>
     private static ReadOnlySpan<float> TransformType4x8VerticalWeights1 =>
     [
         -0.38193F, -0.12095F, 1.57802F, 0.34932F, -0.47333F, -0.12304F, -0.01736F, -2.52445F,
@@ -130,11 +190,19 @@ internal static partial class Av1IntraSuperblockEncoder
         -0.68736F, -0.37904F, -1.32371F, 0.47288F, 1.51904F, 0.78372F, -1.01830F, -1.01848F
     ];
 
+    /// <summary>
+    /// Gets the output biases of the 4x8 transform type model of the vertical axis.
+    /// Each of the four one-dimensional transform scores has one bias.
+    /// </summary>
     private static ReadOnlySpan<float> TransformType4x8VerticalBias1 =>
     [
         -1.45955F, -2.08949F, -1.24813F, -1.55368F
     ];
 
+    /// <summary>
+    /// Gets the hidden layer weights of the 8x4 transform type model of the horizontal axis.
+    /// Each hidden node has one row of input feature weights.
+    /// </summary>
     private static ReadOnlySpan<float> TransformType8x4HorizontalWeights0 =>
     [
         -0.22492F, 0.13341F, -4.03243F, -0.64015F, 0.02783F, 0.60466F, -0.13335F, 0.16828F,
@@ -155,12 +223,20 @@ internal static partial class Av1IntraSuperblockEncoder
         -1.51234F, -1.13502F, -1.20470F, -1.02913F, -1.09182F, -0.93921F, -1.85523F, 0.92532F
     ];
 
+    /// <summary>
+    /// Gets the hidden layer biases of the 8x4 transform type model of the horizontal axis.
+    /// Each hidden node has one bias.
+    /// </summary>
     private static ReadOnlySpan<float> TransformType8x4HorizontalBias0 =>
     [
         0.36631F, 0.02901F, 0.64305F, 1.53074F, -1.40229F, 0.03852F, -0.05043F, 0.89632F,
         -1.23312F, 0.07036F, 0.17070F, 0.56250F, -0.28958F, -0.32869F, -0.01704F, 0.68171F
     ];
 
+    /// <summary>
+    /// Gets the output weights of the 8x4 transform type model of the horizontal axis.
+    /// Each of the four one-dimensional transform scores has one row of hidden node weights.
+    /// </summary>
     private static ReadOnlySpan<float> TransformType8x4HorizontalWeights1 =>
     [
         -0.49441F, -0.31960F, -0.84946F, -0.85800F, -2.37767F, 0.81373F, -0.73172F, -0.69337F,
@@ -173,11 +249,19 @@ internal static partial class Av1IntraSuperblockEncoder
         0.09698F, 0.71888F, 0.60594F, 0.84103F, -0.50440F, -0.38825F, 0.15626F, -1.10654F
     ];
 
+    /// <summary>
+    /// Gets the output biases of the 8x4 transform type model of the horizontal axis.
+    /// Each of the four one-dimensional transform scores has one bias.
+    /// </summary>
     private static ReadOnlySpan<float> TransformType8x4HorizontalBias1 =>
     [
         -0.92861F, -1.45151F, -1.33588F, -4.33853F
     ];
 
+    /// <summary>
+    /// Gets the hidden layer weights of the 8x4 transform type model of the vertical axis.
+    /// Each hidden node has one row of input feature weights.
+    /// </summary>
     private static ReadOnlySpan<float> TransformType8x4VerticalWeights0 =>
     [
         -1.10946F, 1.86574F, -1.59343F, 0.27018F, -1.70676F, -0.73982F, -0.19021F, -1.94208F,
@@ -186,11 +270,19 @@ internal static partial class Av1IntraSuperblockEncoder
         0.54407F, -0.45538F, 1.18262F, 2.28687F, 1.66212F, 1.70826F, 1.55182F, 0.12230F
     ];
 
+    /// <summary>
+    /// Gets the hidden layer biases of the 8x4 transform type model of the vertical axis.
+    /// Each hidden node has one bias.
+    /// </summary>
     private static ReadOnlySpan<float> TransformType8x4VerticalBias0 =>
     [
         0.10943F, 2.09789F, 2.16578F, 0.15766F, -0.42461F, 0.00000F, 1.22090F, -1.28717F
     ];
 
+    /// <summary>
+    /// Gets the output weights of the 8x4 transform type model of the vertical axis.
+    /// Each of the four one-dimensional transform scores has one row of hidden node weights.
+    /// </summary>
     private static ReadOnlySpan<float> TransformType8x4VerticalWeights1 =>
     [
         1.20426F, -1.23237F, 2.41053F, -0.72488F, 1.25249F, 0.18018F, -0.09586F, 2.17901F,
@@ -199,11 +291,19 @@ internal static partial class Av1IntraSuperblockEncoder
         -0.32338F, 2.68712F, -2.83483F, -0.27086F, -1.15005F, -0.39311F, 1.51236F, -1.68973F
     ];
 
+    /// <summary>
+    /// Gets the output biases of the 8x4 transform type model of the vertical axis.
+    /// Each of the four one-dimensional transform scores has one bias.
+    /// </summary>
     private static ReadOnlySpan<float> TransformType8x4VerticalBias1 =>
     [
         1.81013F, 1.10517F, 2.90059F, 0.95391F
     ];
 
+    /// <summary>
+    /// Gets the hidden layer weights of the 8x8 transform type model of the horizontal axis.
+    /// Each hidden node has one row of input feature weights.
+    /// </summary>
     private static ReadOnlySpan<float> TransformType8x8HorizontalWeights0 =>
     [
         -0.85529F, 0.37619F, 0.12754F, 0.08622F, 0.45278F, 0.54929F, 1.60651F, -0.62654F,
@@ -224,12 +324,20 @@ internal static partial class Av1IntraSuperblockEncoder
         -1.08197F, -1.08280F, -0.79489F, -1.12338F, -1.06795F, -0.87857F, -0.99892F, 1.09823F
     ];
 
+    /// <summary>
+    /// Gets the hidden layer biases of the 8x8 transform type model of the horizontal axis.
+    /// Each hidden node has one bias.
+    /// </summary>
     private static ReadOnlySpan<float> TransformType8x8HorizontalBias0 =>
     [
         -0.49232F, -0.29685F, -1.44020F, 1.10940F, 1.16452F, -0.34862F, -0.38761F, -0.36243F,
         0.21776F, 0.28234F, 2.34269F, -0.04104F, -0.26319F, 2.65579F, -1.30137F, -0.01487F
     ];
 
+    /// <summary>
+    /// Gets the output weights of the 8x8 transform type model of the horizontal axis.
+    /// Each of the four one-dimensional transform scores has one row of hidden node weights.
+    /// </summary>
     private static ReadOnlySpan<float> TransformType8x8HorizontalWeights1 =>
     [
         -0.38058F, -0.41295F, -1.26884F, -0.75560F, -1.57450F, 0.56072F, -1.42322F, -0.29106F,
@@ -242,11 +350,19 @@ internal static partial class Av1IntraSuperblockEncoder
         0.49525F, 0.46839F, 1.32203F, 0.33923F, 0.97001F, 2.38584F, 1.58811F, 0.06161F
     ];
 
+    /// <summary>
+    /// Gets the output biases of the 8x8 transform type model of the horizontal axis.
+    /// Each of the four one-dimensional transform scores has one bias.
+    /// </summary>
     private static ReadOnlySpan<float> TransformType8x8HorizontalBias1 =>
     [
         1.70385F, 1.82373F, 1.78496F, 1.80826F
     ];
 
+    /// <summary>
+    /// Gets the hidden layer weights of the 8x8 transform type model of the vertical axis.
+    /// Each hidden node has one row of input feature weights.
+    /// </summary>
     private static ReadOnlySpan<float> TransformType8x8VerticalWeights0 =>
     [
         -0.67016F, -1.72366F, -1.86576F, -1.50962F, -1.70419F, -1.73964F, -1.84615F, 2.09681F,
@@ -267,12 +383,20 @@ internal static partial class Av1IntraSuperblockEncoder
         -0.69806F, -1.00564F, -0.85995F, -0.90889F, -0.84412F, -0.85712F, -1.29848F, 0.39308F
     ];
 
+    /// <summary>
+    /// Gets the hidden layer biases of the 8x8 transform type model of the vertical axis.
+    /// Each hidden node has one bias.
+    /// </summary>
     private static ReadOnlySpan<float> TransformType8x8VerticalBias0 =>
     [
         -0.14868F, -0.48343F, 3.94416F, -0.78037F, -1.33789F, -0.60611F, 0.51793F, 0.44030F,
         -0.71563F, 0.22561F, -1.19083F, -0.46149F, 0.83015F, 0.06024F, 1.17180F, 0.65122F
     ];
 
+    /// <summary>
+    /// Gets the output weights of the 8x8 transform type model of the vertical axis.
+    /// Each of the four one-dimensional transform scores has one row of hidden node weights.
+    /// </summary>
     private static ReadOnlySpan<float> TransformType8x8VerticalWeights1 =>
     [
         -1.42711F, -0.21683F, 2.12061F, 0.20489F, -0.50228F, -0.24770F, 0.23391F, 1.03470F,
@@ -285,11 +409,19 @@ internal static partial class Av1IntraSuperblockEncoder
         -0.50406F, 0.63854F, 1.02340F, 0.49833F, 0.13671F, 0.26722F, 2.09516F, -0.41305F
     ];
 
+    /// <summary>
+    /// Gets the output biases of the 8x8 transform type model of the vertical axis.
+    /// Each of the four one-dimensional transform scores has one bias.
+    /// </summary>
     private static ReadOnlySpan<float> TransformType8x8VerticalBias1 =>
     [
         2.14067F, 2.76699F, 2.04233F, 1.34803F
     ];
 
+    /// <summary>
+    /// Gets the hidden layer weights of the 8x16 transform type model of the horizontal axis.
+    /// Each hidden node has one row of input feature weights.
+    /// </summary>
     private static ReadOnlySpan<float> TransformType8x16HorizontalWeights0 =>
     [
         -1.61872F, -1.58520F, -1.41236F, -1.53255F, -1.59794F, -1.25769F, -1.90043F, 0.73431F,
@@ -310,12 +442,20 @@ internal static partial class Av1IntraSuperblockEncoder
         -4.77119F, 0.13257F, -0.01704F, -0.23087F, -0.00825F, 0.07029F, -0.28136F, 0.42556F
     ];
 
+    /// <summary>
+    /// Gets the hidden layer biases of the 8x16 transform type model of the horizontal axis.
+    /// Each hidden node has one bias.
+    /// </summary>
     private static ReadOnlySpan<float> TransformType8x16HorizontalBias0 =>
     [
         0.93617F, -0.24000F, -1.26821F, 0.78780F, 0.13690F, -0.21948F, -1.45162F, 0.44584F,
         -1.92582F, -0.23169F, 0.56004F, -1.19937F, 1.81560F, -1.02643F, -0.81690F, 0.08302F
     ];
 
+    /// <summary>
+    /// Gets the output weights of the 8x16 transform type model of the horizontal axis.
+    /// Each of the four one-dimensional transform scores has one row of hidden node weights.
+    /// </summary>
     private static ReadOnlySpan<float> TransformType8x16HorizontalWeights1 =>
     [
         0.06696F, -0.11538F, -1.42029F, 0.32965F, 0.81046F, 0.01146F, 1.20945F, -0.16899F,
@@ -328,11 +468,19 @@ internal static partial class Av1IntraSuperblockEncoder
         1.53207F, 0.45634F, -1.48476F, 0.17489F, 0.71790F, -2.12086F, -1.21778F, -1.31243F
     ];
 
+    /// <summary>
+    /// Gets the output biases of the 8x16 transform type model of the horizontal axis.
+    /// Each of the four one-dimensional transform scores has one bias.
+    /// </summary>
     private static ReadOnlySpan<float> TransformType8x16HorizontalBias1 =>
     [
         0.83359F, 1.06875F, 1.77645F, 1.49570F
     ];
 
+    /// <summary>
+    /// Gets the hidden layer weights of the 8x16 transform type model of the vertical axis.
+    /// Each hidden node has one row of input feature weights.
+    /// </summary>
     private static ReadOnlySpan<float> TransformType8x16VerticalWeights0 =>
     [
         0.32858F, -1.28887F, 0.25632F, -0.05262F, 2.69203F, -0.07004F, 1.37337F, -0.05725F,
@@ -353,12 +501,20 @@ internal static partial class Av1IntraSuperblockEncoder
         -5.70858F, -0.14548F, -0.15745F, -0.11812F, -0.07605F, -0.07693F, -0.12236F, 0.16075F
     ];
 
+    /// <summary>
+    /// Gets the hidden layer biases of the 8x16 transform type model of the vertical axis.
+    /// Each hidden node has one bias.
+    /// </summary>
     private static ReadOnlySpan<float> TransformType8x16VerticalBias0 =>
     [
         -0.35385F, 0.30491F, -0.90011F, 0.42941F, 1.20928F, -0.88331F, -1.48818F, -0.34785F,
         -0.32668F, -0.22695F, 0.89188F, 0.65521F, 0.57598F, 0.99819F, 0.75175F, 0.17044F
     ];
 
+    /// <summary>
+    /// Gets the output weights of the 8x16 transform type model of the vertical axis.
+    /// Each of the four one-dimensional transform scores has one row of hidden node weights.
+    /// </summary>
     private static ReadOnlySpan<float> TransformType8x16VerticalWeights1 =>
     [
         -0.62913F, -0.34304F, 0.42963F, -0.17440F, -1.44092F, 0.69142F, -1.36067F, 0.52211F,
@@ -371,11 +527,19 @@ internal static partial class Av1IntraSuperblockEncoder
         0.17251F, -0.35927F, 0.65631F, -0.26812F, 0.80128F, 0.85748F, 0.47404F, 2.20547F
     ];
 
+    /// <summary>
+    /// Gets the output biases of the 8x16 transform type model of the vertical axis.
+    /// Each of the four one-dimensional transform scores has one bias.
+    /// </summary>
     private static ReadOnlySpan<float> TransformType8x16VerticalBias1 =>
     [
         -0.44080F, -1.67455F, -1.46332F, -6.13206F
     ];
 
+    /// <summary>
+    /// Gets the hidden layer weights of the 16x8 transform type model of the horizontal axis.
+    /// Each hidden node has one row of input feature weights.
+    /// </summary>
     private static ReadOnlySpan<float> TransformType16x8HorizontalWeights0 =>
     [
         0.02600F, 0.09786F, -1.05107F, -0.35594F, -0.15658F, 2.99828F, -0.07106F, -0.10101F,
@@ -396,12 +560,20 @@ internal static partial class Av1IntraSuperblockEncoder
         0.32394F, 0.52128F, 0.01013F, -0.28948F, -0.26293F, -0.44331F, -0.36570F, -0.50757F
     ];
 
+    /// <summary>
+    /// Gets the hidden layer biases of the 16x8 transform type model of the horizontal axis.
+    /// Each hidden node has one bias.
+    /// </summary>
     private static ReadOnlySpan<float> TransformType16x8HorizontalBias0 =>
     [
         -0.08696F, -0.22110F, -1.43604F, -1.00451F, -1.51029F, 0.63736F, 0.45260F, 0.16229F,
         4.01393F, -0.21748F, 0.36411F, -0.08764F, -0.12329F, 0.08986F, 1.08117F, -0.00220F
     ];
 
+    /// <summary>
+    /// Gets the output weights of the 16x8 transform type model of the horizontal axis.
+    /// Each of the four one-dimensional transform scores has one row of hidden node weights.
+    /// </summary>
     private static ReadOnlySpan<float> TransformType16x8HorizontalWeights1 =>
     [
         0.55824F, -0.14648F, 0.81947F, -0.45867F, -1.86078F, -0.17291F, 0.34849F, 0.15153F,
@@ -414,11 +586,19 @@ internal static partial class Av1IntraSuperblockEncoder
         2.00673F, -0.40189F, 0.95423F, 0.23234F, -0.80953F, 0.65814F, 0.49444F, -0.23347F
     ];
 
+    /// <summary>
+    /// Gets the output biases of the 16x8 transform type model of the horizontal axis.
+    /// Each of the four one-dimensional transform scores has one bias.
+    /// </summary>
     private static ReadOnlySpan<float> TransformType16x8HorizontalBias1 =>
     [
         3.57175F, 2.42612F, 3.31259F, 2.08287F
     ];
 
+    /// <summary>
+    /// Gets the hidden layer weights of the 16x8 transform type model of the vertical axis.
+    /// Each hidden node has one row of input feature weights.
+    /// </summary>
     private static ReadOnlySpan<float> TransformType16x8VerticalWeights0 =>
     [
         0.46633F, 1.55328F, -0.11230F, -0.29571F, 0.18814F, -1.52430F, -2.34660F, 0.08644F,
@@ -439,12 +619,20 @@ internal static partial class Av1IntraSuperblockEncoder
         -0.30039F, 0.25834F, 1.19944F, 1.22533F, 0.92330F, 0.75967F, -0.81945F, -0.41647F
     ];
 
+    /// <summary>
+    /// Gets the hidden layer biases of the 16x8 transform type model of the vertical axis.
+    /// Each hidden node has one bias.
+    /// </summary>
     private static ReadOnlySpan<float> TransformType16x8VerticalBias0 =>
     [
         0.17841F, 0.67315F, -1.24450F, 3.13859F, 0.16203F, -0.14992F, 0.29553F, -1.15567F,
         -0.71421F, 1.15977F, 1.14585F, 3.02460F, -0.04510F, 0.48000F, -0.09354F, -0.42422F
     ];
 
+    /// <summary>
+    /// Gets the output weights of the 16x8 transform type model of the vertical axis.
+    /// Each of the four one-dimensional transform scores has one row of hidden node weights.
+    /// </summary>
     private static ReadOnlySpan<float> TransformType16x8VerticalWeights1 =>
     [
         0.29912F, -0.10009F, -1.11478F, 1.76812F, -0.27719F, 0.52148F, 0.17622F, -1.17116F,
@@ -457,11 +645,19 @@ internal static partial class Av1IntraSuperblockEncoder
         0.72422F, -1.24952F, 0.61653F, 2.04117F, -1.42406F, 0.52568F, -0.46180F, -0.00873F
     ];
 
+    /// <summary>
+    /// Gets the output biases of the 16x8 transform type model of the vertical axis.
+    /// Each of the four one-dimensional transform scores has one bias.
+    /// </summary>
     private static ReadOnlySpan<float> TransformType16x8VerticalBias1 =>
     [
         3.34981F, 3.74710F, 1.38339F, 0.45176F
     ];
 
+    /// <summary>
+    /// Gets the hidden layer weights of the 16x16 transform type model. Both axes use this model.
+    /// Each hidden node has one row of input feature weights.
+    /// </summary>
     private static ReadOnlySpan<float> TransformType16x16Weights0 =>
     [
         1.26592F, 1.36313F, 1.30956F, 1.29926F, 1.48816F, 1.68851F, 1.32000F, 0.13321F,
@@ -482,12 +678,20 @@ internal static partial class Av1IntraSuperblockEncoder
         0.35803F, -1.52676F, -0.89624F, 0.77665F, 0.19877F, 0.77175F, 0.50355F, 0.08592F
     ];
 
+    /// <summary>
+    /// Gets the hidden layer biases of the 16x16 transform type model. Both axes use this model.
+    /// Each hidden node has one bias.
+    /// </summary>
     private static ReadOnlySpan<float> TransformType16x16Bias0 =>
     [
         -1.31834F, 0.14346F, -0.10062F, 0.84489F, 0.95617F, -0.06720F, -0.68502F, -0.91442F,
         -0.31932F, 0.25276F, -0.15138F, -1.57661F, -0.14062F, -0.42120F, 0.94573F, -0.09287F
     ];
 
+    /// <summary>
+    /// Gets the output weights of the 16x16 transform type model. Both axes use this model.
+    /// Each of the four one-dimensional transform scores has one row of hidden node weights.
+    /// </summary>
     private static ReadOnlySpan<float> TransformType16x16Weights1 =>
     [
         -1.80333F, -1.06353F, 0.55139F, 0.74644F, 0.13747F, -0.93018F, -0.10286F, 0.67133F,
@@ -500,11 +704,19 @@ internal static partial class Av1IntraSuperblockEncoder
         -0.03718F, -0.35769F, 0.89651F, 0.63236F, 0.54215F, -0.07894F, 0.48274F, 1.08829F
     ];
 
+    /// <summary>
+    /// Gets the output biases of the 16x16 transform type model. Both axes use this model.
+    /// Each of the four one-dimensional transform scores has one bias.
+    /// </summary>
     private static ReadOnlySpan<float> TransformType16x16Bias1 =>
     [
         0.81986F, 1.26865F, 0.11118F, 2.48404F
     ];
 
+    /// <summary>
+    /// Gets the hidden layer weights of the 4x16 transform type model of the horizontal axis.
+    /// Each hidden node has one row of input feature weights.
+    /// </summary>
     private static ReadOnlySpan<float> TransformType4x16HorizontalWeights0 =>
     [
         0.36539F, 0.25667F, 0.01491F, -0.21959F, 2.55105F, 0.17615F, 1.79884F, 1.65936F,
@@ -513,11 +725,19 @@ internal static partial class Av1IntraSuperblockEncoder
         1.57855F, -0.51359F, 0.90553F, -1.67744F, -1.74563F, -0.88830F, -1.77603F, 2.15935F
     ];
 
+    /// <summary>
+    /// Gets the hidden layer biases of the 4x16 transform type model of the horizontal axis.
+    /// Each hidden node has one bias.
+    /// </summary>
     private static ReadOnlySpan<float> TransformType4x16HorizontalBias0 =>
     [
         -0.36435F, -2.22731F, -0.00837F, -1.34546F, 0.62806F, -0.20675F, 4.91940F, -0.56079F
     ];
 
+    /// <summary>
+    /// Gets the output weights of the 4x16 transform type model of the horizontal axis.
+    /// Each of the four one-dimensional transform scores has one row of hidden node weights.
+    /// </summary>
     private static ReadOnlySpan<float> TransformType4x16HorizontalWeights1 =>
     [
         -0.57191F, -1.46418F, 0.67331F, -1.15027F, 0.46288F, 0.81251F, 2.51768F, -0.27147F,
@@ -526,11 +746,19 @@ internal static partial class Av1IntraSuperblockEncoder
         -0.17578F, -1.80034F, -0.32217F, 0.89519F, 1.28413F, -0.30326F, 2.45329F, -0.83335F
     ];
 
+    /// <summary>
+    /// Gets the output biases of the 4x16 transform type model of the horizontal axis.
+    /// Each of the four one-dimensional transform scores has one bias.
+    /// </summary>
     private static ReadOnlySpan<float> TransformType4x16HorizontalBias1 =>
     [
         2.33198F, 3.36245F, 1.62603F, 2.91056F
     ];
 
+    /// <summary>
+    /// Gets the hidden layer weights of the 4x16 transform type model of the vertical axis.
+    /// Each hidden node has one row of input feature weights.
+    /// </summary>
     private static ReadOnlySpan<float> TransformType4x16VerticalWeights0 =>
     [
         1.61392F, 1.41239F, 1.47646F, 1.47325F, 1.46110F, 1.49208F, 1.49414F, 0.12835F,
@@ -551,12 +779,20 @@ internal static partial class Av1IntraSuperblockEncoder
         -0.20426F, -1.51411F, -0.72293F, 0.64516F, 0.97638F, 0.32616F, -0.27975F, -0.01149F
     ];
 
+    /// <summary>
+    /// Gets the hidden layer biases of the 4x16 transform type model of the vertical axis.
+    /// Each hidden node has one bias.
+    /// </summary>
     private static ReadOnlySpan<float> TransformType4x16VerticalBias0 =>
     [
         -1.37863F, -0.05763F, -0.07041F, 0.15306F, 0.96026F, -1.42105F, -0.55822F, 1.04845F,
         -0.17662F, -1.25345F, -0.11927F, 0.49845F, -0.32530F, 0.73483F, 0.08322F, -0.23890F
     ];
 
+    /// <summary>
+    /// Gets the output weights of the 4x16 transform type model of the vertical axis.
+    /// Each of the four one-dimensional transform scores has one row of hidden node weights.
+    /// </summary>
     private static ReadOnlySpan<float> TransformType4x16VerticalWeights1 =>
     [
         0.27194F, 0.50607F, 0.49229F, -0.48192F, 0.15667F, -1.38891F, 0.38102F, -0.58825F,
@@ -569,11 +805,19 @@ internal static partial class Av1IntraSuperblockEncoder
         -0.36631F, -0.56814F, 0.60410F, 0.53158F, 0.56389F, -0.70508F, 0.51009F, -0.56513F
     ];
 
+    /// <summary>
+    /// Gets the output biases of the 4x16 transform type model of the vertical axis.
+    /// Each of the four one-dimensional transform scores has one bias.
+    /// </summary>
     private static ReadOnlySpan<float> TransformType4x16VerticalBias1 =>
     [
         4.60896F, 4.53551F, 4.53124F, 4.27435F
     ];
 
+    /// <summary>
+    /// Gets the hidden layer weights of the 16x4 transform type model of the horizontal axis.
+    /// Each hidden node has one row of input feature weights.
+    /// </summary>
     private static ReadOnlySpan<float> TransformType16x4HorizontalWeights0 =>
     [
         1.45347F, -0.15743F, 0.44236F, 0.25808F, 0.33944F, 0.38678F, 0.24428F, 1.67287F,
@@ -594,12 +838,20 @@ internal static partial class Av1IntraSuperblockEncoder
         1.75440F, 0.49228F, -0.34858F, -0.17032F, 0.29288F, 0.47175F, 0.19055F, -1.56413F
     ];
 
+    /// <summary>
+    /// Gets the hidden layer biases of the 16x4 transform type model of the horizontal axis.
+    /// Each hidden node has one bias.
+    /// </summary>
     private static ReadOnlySpan<float> TransformType16x4HorizontalBias0 =>
     [
         -1.71227F, 0.47291F, -0.97536F, -0.66216F, 0.11729F, -0.21451F, 2.75281F, 0.04318F,
         2.03965F, 0.14618F, -0.70483F, -0.24517F, 1.14048F, 0.33308F, -1.10886F, 0.41184F
     ];
 
+    /// <summary>
+    /// Gets the output weights of the 16x4 transform type model of the horizontal axis.
+    /// Each of the four one-dimensional transform scores has one row of hidden node weights.
+    /// </summary>
     private static ReadOnlySpan<float> TransformType16x4HorizontalWeights1 =>
     [
         -1.17079F, 0.19096F, -1.05753F, -0.30803F, -1.21680F, -0.67255F, 1.60115F, 0.05972F,
@@ -612,11 +864,19 @@ internal static partial class Av1IntraSuperblockEncoder
         1.62563F, 0.24787F, 0.31757F, 0.81751F, 1.57262F, 0.83214F, 1.04661F, -0.43819F
     ];
 
+    /// <summary>
+    /// Gets the output biases of the 16x4 transform type model of the horizontal axis.
+    /// Each of the four one-dimensional transform scores has one bias.
+    /// </summary>
     private static ReadOnlySpan<float> TransformType16x4HorizontalBias1 =>
     [
         2.32575F, 2.75703F, 1.12304F, 2.15567F
     ];
 
+    /// <summary>
+    /// Gets the hidden layer weights of the 16x4 transform type model of the vertical axis.
+    /// Each hidden node has one row of input feature weights.
+    /// </summary>
     private static ReadOnlySpan<float> TransformType16x4VerticalWeights0 =>
     [
         0.26047F, 0.99930F, 1.16484F, -0.28196F, -2.67483F, -0.21456F, -0.16854F, 0.46375F,
@@ -625,11 +885,19 @@ internal static partial class Av1IntraSuperblockEncoder
         -0.56305F, -0.02208F, -0.44517F, -0.00897F, -0.17967F, -0.96622F, 0.42635F, -1.04784F
     ];
 
+    /// <summary>
+    /// Gets the hidden layer biases of the 16x4 transform type model of the vertical axis.
+    /// Each hidden node has one bias.
+    /// </summary>
     private static ReadOnlySpan<float> TransformType16x4VerticalBias0 =>
     [
         -0.52088F, 0.52844F, -1.03655F, -0.30974F, 2.59952F, -1.93604F, 0.00000F, 2.51787F
     ];
 
+    /// <summary>
+    /// Gets the output weights of the 16x4 transform type model of the vertical axis.
+    /// Each of the four one-dimensional transform scores has one row of hidden node weights.
+    /// </summary>
     private static ReadOnlySpan<float> TransformType16x4VerticalWeights1 =>
     [
         0.10916F, -0.21219F, -0.51340F, 0.69161F, 1.45988F, -1.36942F, -0.40899F, 1.05136F,
@@ -638,17 +906,29 @@ internal static partial class Av1IntraSuperblockEncoder
         0.26531F, 0.22378F, 0.15170F, 1.06965F, 1.26814F, -1.93873F, -0.00768F, 1.58309F
     ];
 
+    /// <summary>
+    /// Gets the output biases of the 16x4 transform type model of the vertical axis.
+    /// Each of the four one-dimensional transform scores has one bias.
+    /// </summary>
     private static ReadOnlySpan<float> TransformType16x4VerticalBias1 =>
     [
         2.34713F, 1.68667F, 1.25488F, 1.69812F
     ];
 
+    /// <summary>
+    /// Gets the compare/exchange network that sorts up to eight retained scores from largest to smallest.
+    /// Each two consecutive values are the score indices of one compare/exchange step. The steps apply in order.
+    /// </summary>
     private static ReadOnlySpan<byte> TransformTypeSort8 =>
     [
         0, 1, 2, 3, 4, 5, 6, 7, 0, 2, 1, 3, 4, 6, 5, 7, 1, 2, 5, 6, 0, 4, 3, 7,
         1, 5, 2, 6, 1, 4, 3, 6, 2, 4, 3, 5, 3, 4
     ];
 
+    /// <summary>
+    /// Gets the compare/exchange network that sorts up to sixteen retained scores from largest to smallest.
+    /// Each two consecutive values are the score indices of one compare/exchange step. The steps apply in order.
+    /// </summary>
     private static ReadOnlySpan<byte> TransformTypeSort16 =>
     [
         0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 0, 2, 1, 3, 4, 6, 5, 7,
@@ -871,6 +1151,12 @@ internal static partial class Av1IntraSuperblockEncoder
         Span<float> horizontalFeatures,
         Span<float> verticalFeatures)
     {
+        if (!Vector256.IsHardwareAccelerated)
+        {
+            GetEnergyDistributionScalar(residual, stride, width, height, horizontalFeatures, verticalFeatures);
+            return;
+        }
+
         int heightShift = height <= 8 ? 0 : 1;
         int energyWidth = width <= 8 ? width : width >> 1;
         int energyHeight = height >> heightShift;
@@ -952,6 +1238,88 @@ internal static partial class Av1IntraSuperblockEncoder
         ((ReadOnlySpan<float>)values)[..(energyWidth - 1)].CopyTo(horizontalFeatures);
         (vertical * reciprocal).StoreUnsafe(ref values[0]);
         ((ReadOnlySpan<float>)values)[..(energyHeight - 1)].CopyTo(verticalFeatures);
+    }
+
+    /// <summary>
+    /// Computes the energy projections of <see cref="GetEnergyDistribution"/> one cell at a time, for hardware
+    /// without 256-bit vector acceleration.
+    /// </summary>
+    /// <remarks>
+    /// The grid has the same integer cells as the vector form. Each feature adds the same values in the same order:
+    /// a horizontal feature adds its column top to bottom, and a vertical feature adds its row left to right. The
+    /// float results are thus the same as the vector form.
+    /// </remarks>
+    /// <param name="residual">The residual samples.</param>
+    /// <param name="stride">The residual row stride.</param>
+    /// <param name="width">The block width: four, eight or sixteen.</param>
+    /// <param name="height">The block height: four, eight or sixteen.</param>
+    /// <param name="horizontalFeatures">Receives the grid width minus one horizontal features.</param>
+    /// <param name="verticalFeatures">Receives the grid height minus one vertical features.</param>
+    private static void GetEnergyDistributionScalar(
+        ReadOnlySpan<short> residual,
+        int stride,
+        int width,
+        int height,
+        Span<float> horizontalFeatures,
+        Span<float> verticalFeatures)
+    {
+        int widthShift = width <= 8 ? 0 : 1;
+        int heightShift = height <= 8 ? 0 : 1;
+        int energyWidth = width >> widthShift;
+        int energyHeight = height >> heightShift;
+
+        // Cell (x, y) sums the squares of the samples that map to it. A cell holds at most four squared twelve-bit
+        // samples, so the 32-bit cells cannot overflow.
+        InlineArray8<InlineArray8<int>> grid = default;
+        for (int y = 0; y < height; y++)
+        {
+            ReadOnlySpan<short> row = residual.Slice(y * stride, width);
+            ref InlineArray8<int> cells = ref grid[y >> heightShift];
+            for (int x = 0; x < width; x++)
+            {
+                int sample = row[x];
+                cells[x >> widthShift] += sample * sample;
+            }
+        }
+
+        ulong totalEnergy = 0;
+        for (int y = 0; y < energyHeight; y++)
+        {
+            for (int x = 0; x < energyWidth; x++)
+            {
+                totalEnergy += (uint)grid[y][x];
+            }
+        }
+
+        if (totalEnergy == 0)
+        {
+            horizontalFeatures[..(energyWidth - 1)].Fill(1F / energyWidth);
+            verticalFeatures[..(energyHeight - 1)].Fill(1F / energyHeight);
+            return;
+        }
+
+        float reciprocal = 1F / totalEnergy;
+        for (int x = 0; x < energyWidth - 1; x++)
+        {
+            float sum = 0F;
+            for (int y = 0; y < energyHeight; y++)
+            {
+                sum += grid[y][x];
+            }
+
+            horizontalFeatures[x] = sum * reciprocal;
+        }
+
+        for (int y = 0; y < energyHeight - 1; y++)
+        {
+            float sum = 0F;
+            for (int x = 0; x < energyWidth; x++)
+            {
+                sum += grid[y][x];
+            }
+
+            verticalFeatures[y] = sum * reciprocal;
+        }
     }
 
     /// <summary>

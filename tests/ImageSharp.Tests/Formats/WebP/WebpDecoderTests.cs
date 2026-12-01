@@ -3,6 +3,7 @@
 
 using System.Buffers.Binary;
 using System.Runtime.Intrinsics.X86;
+using Microsoft.DotNet.RemoteExecutor;
 using SixLabors.ImageSharp.Formats;
 using SixLabors.ImageSharp.Formats.Png;
 using SixLabors.ImageSharp.Formats.Webp;
@@ -187,6 +188,16 @@ public class WebpDecoderTests
         image.CompareToOriginal(provider, ReferenceDecoder);
     }
 
+    // https://github.com/SixLabors/ImageSharp/issues/2801
+    [Theory]
+    [WithFile(Lossy.Issue2801, PixelTypes.Rgba32)]
+    public void WebpDecoder_CanDecode_Issue2801<TPixel>(TestImageProvider<TPixel> provider)
+        where TPixel : unmanaged, IPixel<TPixel>
+    {
+        using Image<TPixel> image = provider.GetImage(WebpDecoder.Instance);
+        image.CompareToOriginal(provider, ImageComparer.Exact, ReferenceDecoder);
+    }
+
     /// <summary>
     /// Compares lossy decoding with uncompressed alpha against the reference decoder across hardware configurations.
     /// </summary>
@@ -288,6 +299,35 @@ public class WebpDecoderTests
         using Image<TPixel> image = provider.GetImage(WebpDecoder.Instance);
         image.DebugSave(provider);
         image.CompareToOriginal(provider, ReferenceDecoder);
+    }
+
+    // The decoded pixels are in pooled buffers of whole rows. A small buffer capacity makes many buffers, so backward references and color cache fills
+    // cross buffer boundaries.
+    [Theory]
+    [WithFile(Lossless.Earth, PixelTypes.Rgba32)]
+    [WithFile(Lossless.BikeThreeTransforms, PixelTypes.Rgba32)]
+    [WithFile(Lossless.ThreeTransforms1, PixelTypes.Rgba32)]
+    [WithFile(Lossless.TwoTransforms4, PixelTypes.Rgba32)]
+    [WithFile(Lossless.Alpha, PixelTypes.Rgba32)]
+    public void WebpDecoder_CanDecode_Lossless_WithLimitedAllocatorBufferCapacity(TestImageProvider<Rgba32> provider)
+    {
+        static void RunTest(string providerDump, string nonContiguousBuffersStr)
+        {
+            TestImageProvider<Rgba32> provider = BasicSerializer.Deserialize<TestImageProvider<Rgba32>>(providerDump);
+
+            provider.LimitAllocatorBufferCapacity().InPixelsSqrt(100);
+
+            using Image<Rgba32> image = provider.GetImage(WebpDecoder.Instance);
+            image.DebugSave(provider, testOutputDetails: nonContiguousBuffersStr);
+            image.CompareToOriginal(provider, ReferenceDecoder);
+        }
+
+        string providerDump = BasicSerializer.Serialize(provider);
+        RemoteExecutor.Invoke(
+                RunTest,
+                providerDump,
+                "Disco")
+            .Dispose();
     }
 
     [Theory]
@@ -415,6 +455,7 @@ public class WebpDecoderTests
 {
             BackgroundColorHandling = BackgroundColorHandling.Ignore
 };
+
         using Image<TPixel> image = provider.GetImage(WebpDecoder.Instance, options);
         image.DebugSave(provider);
         image.CompareToOriginal(provider, ReferenceDecoder);

@@ -374,6 +374,57 @@ public partial class WebpEncoderTests
     }
 
     [Theory]
+    [WithFile(TestImages.Bmp.Car, PixelTypes.Rgba32, WebpFileFormatType.Lossless, WebpEncodingMethod.Default, 75, false)]
+    [WithFile(TestImages.Bmp.Car, PixelTypes.Rgba32, WebpFileFormatType.Lossless, WebpEncodingMethod.BestQuality, 100, false)]
+    [WithFile(TestImages.Bmp.Car, PixelTypes.Rgba32, WebpFileFormatType.Lossless, WebpEncodingMethod.Default, 75, true)]
+    [WithFile(TestImages.Webp.Flag, PixelTypes.Rgba32, WebpFileFormatType.Lossless, WebpEncodingMethod.BestQuality, 100, false)]
+    [WithFile(Lossless.ThreeTransforms1, PixelTypes.Rgba32, WebpFileFormatType.Lossless, WebpEncodingMethod.Default, 75, false)]
+    [WithFile(Lossless.TwoTransforms4, PixelTypes.Rgba32, WebpFileFormatType.Lossless, WebpEncodingMethod.BestQuality, 100, false)]
+    [WithFile(Lossy.Alpha1, PixelTypes.Rgba32, WebpFileFormatType.Lossy, WebpEncodingMethod.Default, 75, false)]
+    [WithFile(TestImages.Bmp.Car, PixelTypes.Rgba32, WebpFileFormatType.Lossy, WebpEncodingMethod.BestQuality, 75, false)]
+    public void Encode_WorksWithDiscontiguousBuffers<TPixel>(
+        TestImageProvider<TPixel> provider,
+        WebpFileFormatType fileFormat,
+        WebpEncodingMethod method,
+        int quality,
+        bool nearLossless)
+        where TPixel : unmanaged, IPixel<TPixel>
+    {
+        // The encoder reads its pixel planes by flat position. The output must not depend on where the allocator splits a plane into
+        // buffers, so an encode with small buffers must give the same bytes as an encode with one buffer for each plane.
+        WebpEncoder encoder = new()
+        {
+            FileFormat = fileFormat,
+            Method = method,
+            Quality = quality,
+            NearLossless = nearLossless,
+            NearLosslessQuality = nearLossless ? 60 : 100
+        };
+
+        using MemoryStream contiguous = new();
+        using (Image<TPixel> image = provider.GetImage())
+        {
+            image.SaveAsWebp(contiguous, encoder);
+        }
+
+        // 100 x 100 bytes holds a few rows of these images in each buffer, so each plane has many buffer ends.
+        provider.LimitAllocatorBufferCapacity().InBytesSqrt(100);
+        using MemoryStream discontiguous = new();
+        using Image<TPixel> source = provider.GetImage();
+        source.SaveAsWebp(discontiguous, encoder);
+
+        Assert.Equal(contiguous.ToArray(), discontiguous.ToArray());
+
+        // A lossless encode without the near-lossless step must decode to the source pixels.
+        if (fileFormat == WebpFileFormatType.Lossless && !nearLossless)
+        {
+            discontiguous.Position = 0;
+            using Image<TPixel> decoded = Image.Load<TPixel>(discontiguous);
+            ImageComparer.Exact.VerifySimilarity(source, decoded);
+        }
+    }
+
+    [Theory]
     [WithFile(TestImages.Bmp.Car, PixelTypes.Rgba32, 100)]
     [WithFile(TestImages.Bmp.Car, PixelTypes.Rgba32, 80)]
     [WithFile(TestImages.Bmp.Car, PixelTypes.Rgba32, 20)]
@@ -693,8 +744,46 @@ public partial class WebpEncoderTests
             Quality = 100
         };
 
+        // The default transparent color mode is Clear, so the encoded image has zero RGB in each pixel with zero alpha.
+        // The reference is the source with the same pixels cleared.
         using Image<TPixel> image = provider.GetImage();
-        image.VerifyEncoder(provider, "webp", string.Empty, encoder, ImageComparer.TolerantPercentage(0.0994F));
+        using Image<TPixel> expected = image.Clone();
+        EncodingUtilities.ReplaceTransparentPixels(expected.Frames.RootFrame);
+
+        using MemoryStream stream = new();
+        image.Save(stream, encoder);
+        stream.Position = 0;
+        using Image<TPixel> actual = Image.Load<TPixel>(stream);
+
+        ImageComparer.TolerantPercentage(0.0994F).VerifySimilarity(expected, actual);
+    }
+
+    [Theory]
+    [WithFile(Lossy.Issue2801, PixelTypes.Rgba32)]
+    public void Encode_Lossy_WithClearTransparentColor_EncodesClearedPixels<TPixel>(TestImageProvider<TPixel> provider)
+        where TPixel : unmanaged, IPixel<TPixel>
+    {
+        using Image<TPixel> source = provider.GetImage();
+        using Image<TPixel> unchanged = source.Clone();
+
+        // Clear a copy through the existing pixel API. Encoding it with Preserve defines the expected Clear output.
+        using Image<TPixel> expected = source.Clone();
+        EncodingUtilities.ReplaceTransparentPixels(expected.Frames.RootFrame);
+
+        using MemoryStream reference = new();
+        expected.Save(reference, new WebpEncoder { FileFormat = WebpFileFormatType.Lossy, TransparentColorMode = TransparentColorMode.Preserve });
+        reference.Position = 0;
+        using Image<Rgba32> expectedPixels = Image.Load<Rgba32>(reference);
+
+        using MemoryStream encoded = new();
+        source.Save(encoded, new WebpEncoder { FileFormat = WebpFileFormatType.Lossy, TransparentColorMode = TransparentColorMode.Clear });
+        encoded.Position = 0;
+        using Image<Rgba32> actual = Image.Load<Rgba32>(encoded);
+
+        ImageComparer.Exact.VerifySimilarity(expectedPixels, actual);
+
+        // The encoder clears a staged copy of each row. The source pixels do not change.
+        ImageComparer.Exact.VerifySimilarity(unchanged, source);
     }
 
     public static void RunEncodeLossy_WithPeakImage()

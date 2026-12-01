@@ -1,8 +1,9 @@
 // Copyright (c) Six Labors.
 // Licensed under the Six Labors Split License.
 
+using System.Buffers;
 using SixLabors.ImageSharp.Formats.Webp;
-using SixLabors.ImageSharp.Formats.Webp.ColorConverters;
+using SixLabors.ImageSharp.Formats.Webp.Lossy;
 using SixLabors.ImageSharp.Memory;
 using SixLabors.ImageSharp.PixelFormats;
 using SixLabors.ImageSharp.Tests.TestUtilities;
@@ -128,6 +129,7 @@ public class YuvConversionTests
             115, 117, 123, 90, 71, 76, 79, 62, 51, 51, 47, 59, 79, 75, 74, 81, 100, 97, 98, 98, 100, 100, 100,
             100
         ];
+
         byte[] expectedU =
         [
             90, 90, 59, 63, 36, 38, 23, 20, 34, 35, 47, 48, 70, 82, 104, 121, 121, 90, 90, 61, 69, 37, 42, 22,
@@ -145,6 +147,7 @@ public class YuvConversionTests
             232, 237, 223, 222, 211, 208, 185, 173, 172, 121, 120, 164, 166, 193, 194, 217, 219, 232, 235, 224,
             220, 212, 207, 188, 172, 172
         ];
+
         byte[] expectedV =
         [
             240, 240, 201, 206, 172, 174, 136, 136, 92, 90, 55, 50, 37, 30, 26, 23, 23, 240, 240, 204, 213, 173,
@@ -163,8 +166,13 @@ public class YuvConversionTests
         ];
 
         // act
-        WebpColorConverterBase converter = WebpColorConverterBase.GetConverter(WebpColorType.Yuv);
-        converter.ConvertFromRgb(image.Frames.RootFrame.PixelBuffer.GetRegion(), config, memoryAllocator, null, [], [], y, u, v);
+        // The converter writes plane rows. The planes wrap the buffers with tight rows, so the buffers hold the samples in scan order.
+        int uvHeight = (image.Height + 1) >> 1;
+        using Buffer2D<byte> yPlane = Buffer2D<byte>.WrapMemory(yBuffer.Memory[..pixels], image.Width, image.Height);
+        using Buffer2D<byte> uPlane = Buffer2D<byte>.WrapMemory(uBuffer.Memory[..(uvWidth * uvHeight)], uvWidth, uvHeight);
+        using Buffer2D<byte> vPlane = Buffer2D<byte>.WrapMemory(vBuffer.Memory[..(uvWidth * uvHeight)], uvWidth, uvHeight);
+        RgbToYuvConverter<Rgba32> converter = new(config, memoryAllocator, null, false);
+        using Buffer2D<byte> alpha = converter.Convert(image.Frames.RootFrame.PixelBuffer.GetRegion(), [], yPlane, uPlane, vPlane);
 
         // assert
         Assert.True(expectedY.AsSpan().SequenceEqual(y));
@@ -251,6 +259,7 @@ public class YuvConversionTests
             116, 103, 180, 63, 140, 152, 75, 41, 41, 41, 41, 41, 41, 41, 41, 41, 41, 41, 41, 41, 41, 41, 93,
             171, 53, 131, 118, 66, 78, 155, 103, 90, 167, 50, 128, 140, 63, 75
         ];
+
         byte[] expectedU =
         [
             128, 128, 128, 128, 128, 128, 128, 139, 240, 139, 240, 139, 240, 139, 240, 139, 128, 128, 128, 128,
@@ -267,6 +276,7 @@ public class YuvConversionTests
             240, 240, 240, 137, 110, 162, 110, 140, 158, 104, 159, 137, 240, 240, 240, 240, 240, 240, 240, 109,
             150, 108, 140, 161, 80, 157, 162, 128
         ];
+
         byte[] expectedV =
         [
             128, 128, 128, 128, 128, 128, 128, 189, 110, 189, 110, 189, 110, 189, 110, 189, 128, 128, 128, 128,
@@ -285,8 +295,13 @@ public class YuvConversionTests
         ];
 
         // act
-        WebpColorConverterBase converter = WebpColorConverterBase.GetConverter(WebpColorType.Yuv);
-        converter.ConvertFromRgb(image.Frames.RootFrame.PixelBuffer.GetRegion(), config, memoryAllocator, null, [], [], y, u, v);
+        // The converter writes plane rows. The planes wrap the buffers with tight rows, so the buffers hold the samples in scan order.
+        int uvHeight = (image.Height + 1) >> 1;
+        using Buffer2D<byte> yPlane = Buffer2D<byte>.WrapMemory(yBuffer.Memory[..pixels], image.Width, image.Height);
+        using Buffer2D<byte> uPlane = Buffer2D<byte>.WrapMemory(uBuffer.Memory[..(uvWidth * uvHeight)], uvWidth, uvHeight);
+        using Buffer2D<byte> vPlane = Buffer2D<byte>.WrapMemory(vBuffer.Memory[..(uvWidth * uvHeight)], uvWidth, uvHeight);
+        RgbToYuvConverter<Rgba32> converter = new(config, memoryAllocator, null, false);
+        using Buffer2D<byte> alpha = converter.Convert(image.Frames.RootFrame.PixelBuffer.GetRegion(), [], yPlane, uPlane, vPlane);
 
         // assert
         Assert.True(expectedY.AsSpan().SequenceEqual(y));

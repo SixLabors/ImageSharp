@@ -8,7 +8,8 @@ using System.Runtime.Intrinsics;
 namespace SixLabors.ImageSharp.Formats.Jxl.Components.Modular;
 
 /// <summary>
-/// Reverses modular color arithmetic on three planar integer rows.
+/// Applies modular color arithmetic to three planar integer rows: the inverse transforms of the decoder, and the forward YCoCg transform
+/// of the encoder.
 /// </summary>
 /// <remarks>
 /// The frame owner validates operation codes and matching channel dimensions before calling this kernel.
@@ -17,12 +18,12 @@ namespace SixLabors.ImageSharp.Formats.Jxl.Components.Modular;
 internal static class JxlModularColorTransform
 {
     /// <summary>
-    /// Defines inverse modular color arithmetic independently of row traversal.
+    /// Defines modular color arithmetic independently of row traversal.
     /// </summary>
     private interface IColorTransformOperator
     {
         /// <summary>
-        /// Restores one column's three channel values.
+        /// Transforms one column's three channel values.
         /// </summary>
         /// <param name="first">The first input and output component.</param>
         /// <param name="second">The second input and output component.</param>
@@ -30,7 +31,7 @@ internal static class JxlModularColorTransform
         static abstract void Apply(ref int first, ref int second, ref int third);
 
         /// <summary>
-        /// Restores four independent columns, one column per signed integer lane.
+        /// Transforms four independent columns, one column per signed integer lane.
         /// </summary>
         /// <param name="first">The first channel's input and output lanes.</param>
         /// <param name="second">The second channel's input and output lanes.</param>
@@ -38,7 +39,7 @@ internal static class JxlModularColorTransform
         static abstract void Apply(ref Vector128<int> first, ref Vector128<int> second, ref Vector128<int> third);
 
         /// <summary>
-        /// Restores eight independent columns, one column per signed integer lane.
+        /// Transforms eight independent columns, one column per signed integer lane.
         /// </summary>
         /// <param name="first">The first channel's input and output lanes.</param>
         /// <param name="second">The second channel's input and output lanes.</param>
@@ -46,7 +47,7 @@ internal static class JxlModularColorTransform
         static abstract void Apply(ref Vector256<int> first, ref Vector256<int> second, ref Vector256<int> third);
 
         /// <summary>
-        /// Restores sixteen independent columns, one column per signed integer lane.
+        /// Transforms sixteen independent columns, one column per signed integer lane.
         /// </summary>
         /// <param name="first">The first channel's input and output lanes.</param>
         /// <param name="second">The second channel's input and output lanes.</param>
@@ -63,6 +64,16 @@ internal static class JxlModularColorTransform
     /// <param name="third">The third channel row, with the same length as the first.</param>
     public static void Apply(int operation, Span<int> first, Span<int> second, Span<int> third)
         => Apply<int>(operation, first, second, third);
+
+    /// <summary>
+    /// Applies the forward YCoCg transform in place: RGB becomes Y, Co and Cg. The inverse transform with operation 6 restores RGB
+    /// exactly.
+    /// </summary>
+    /// <param name="first">The red row. It receives Y.</param>
+    /// <param name="second">The green row, with the same length as the first. It receives Co.</param>
+    /// <param name="third">The blue row, with the same length as the first. It receives Cg.</param>
+    public static void ApplyRgbToYCoCg(Span<int> first, Span<int> second, Span<int> third)
+        => Apply<int, RgbToYCoCgOperator>(first, second, third);
 
     /// <summary>
     /// Applies one inverse reversible color transform using the stream's signed sample storage.
@@ -449,6 +460,66 @@ internal static class JxlModularColorTransform
             first = blue + second;
             second = green;
             third = blue;
+        }
+    }
+
+    /// <summary>
+    /// Converts RGB to reversible YCoCg components.
+    /// </summary>
+    private readonly struct RgbToYCoCgOperator : IColorTransformOperator
+    {
+        /// <inheritdoc/>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public static void Apply(ref int first, ref int second, ref int third)
+        {
+            // Inputs are R, G and B. Co is R - B. Cg is G minus the center B + Co / 2, and Y is the center plus Cg / 2. The signed shifts
+            // give the same rounding as the inverse transform, so the inverse restores each input exactly.
+            int co = first - third;
+            int center = third + (co >> 1);
+            int cg = second - center;
+
+            first = center + (cg >> 1);
+            second = co;
+            third = cg;
+        }
+
+        /// <inheritdoc/>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public static void Apply(ref Vector128<int> first, ref Vector128<int> second, ref Vector128<int> third)
+        {
+            Vector128<int> co = first - third;
+            Vector128<int> center = third + (co >> 1);
+            Vector128<int> cg = second - center;
+
+            first = center + (cg >> 1);
+            second = co;
+            third = cg;
+        }
+
+        /// <inheritdoc/>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public static void Apply(ref Vector256<int> first, ref Vector256<int> second, ref Vector256<int> third)
+        {
+            Vector256<int> co = first - third;
+            Vector256<int> center = third + (co >> 1);
+            Vector256<int> cg = second - center;
+
+            first = center + (cg >> 1);
+            second = co;
+            third = cg;
+        }
+
+        /// <inheritdoc/>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public static void Apply(ref Vector512<int> first, ref Vector512<int> second, ref Vector512<int> third)
+        {
+            Vector512<int> co = first - third;
+            Vector512<int> center = third + (co >> 1);
+            Vector512<int> cg = second - center;
+
+            first = center + (cg >> 1);
+            second = co;
+            third = cg;
         }
     }
 }

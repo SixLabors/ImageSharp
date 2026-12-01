@@ -84,18 +84,20 @@ internal static class TiffDecoderOptionsParser
             }
         }
 
-        ushort[] ycbcrSubSampling = null;
+        // The default YCbCrSubSampling value is 2, 2. See TIFF 6.0 specification, section 21, YCbCrSubSampling, page 92. libtiff also uses this default
+        // for each directory without the tag.
+        ushort[] ycbcrSubSampling = [2, 2];
         if (exifProfile.TryGetValue(ExifTag.YCbCrSubsampling, out IExifValue<ushort[]> subSamplingValue))
         {
             ycbcrSubSampling = subSamplingValue.Value;
         }
 
-        if (ycbcrSubSampling != null && ycbcrSubSampling.Length != 2)
+        if (ycbcrSubSampling.Length != 2)
         {
             return Damaged("Invalid YCbCrSubsampling, expected 2 values.", out message);
         }
 
-        if (ycbcrSubSampling != null && ycbcrSubSampling[1] > ycbcrSubSampling[0])
+        if (ycbcrSubSampling[1] > ycbcrSubSampling[0])
         {
             return Damaged("ChromaSubsampleVert shall always be less than or equal to ChromaSubsampleHoriz.", out message);
         }
@@ -539,7 +541,7 @@ internal static class TiffDecoderOptionsParser
                 {
                     // The TIFF YCbCr readers divide the image width and height by the subsampling factors. TIFF 6.0 allows only the values 1, 2 and 4 (section
                     // 21, YCbCrSubSampling, page 92). Thus a zero factor is not valid.
-                    if (options.YcbcrSubSampling != null && (options.YcbcrSubSampling[0] == 0 || options.YcbcrSubSampling[1] == 0))
+                    if (options.YcbcrSubSampling[0] == 0 || options.YcbcrSubSampling[1] == 0)
                     {
                         return Damaged("YCbCrSubsampling factors must be greater than zero.", out message);
                     }

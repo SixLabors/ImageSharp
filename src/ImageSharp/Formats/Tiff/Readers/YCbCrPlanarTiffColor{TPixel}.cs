@@ -91,18 +91,15 @@ internal class YCbCrPlanarTiffColor<TPixel> : TiffBasePlanarColorDecoder<TPixel>
         Span<byte> cbData = data[1].GetSpan();
         Span<byte> crData = data[2].GetSpan();
 
-        if (this.ycbcrSubSampling != null && !(this.ycbcrSubSampling[0] == 1 && this.ycbcrSubSampling[1] == 1))
+        if (!(this.ycbcrSubSampling[0] == 1 && this.ycbcrSubSampling[1] == 1))
         {
             ReverseChromaSubSampling(width, height, this.ycbcrSubSampling[0], this.ycbcrSubSampling[1], cbData, crData);
         }
 
         int offset = 0;
-        int widthPadding = 0;
-        if (this.ycbcrSubSampling != null)
-        {
-            // Round to the next integer multiple of horizontalSubSampling.
-            widthPadding = TiffUtilities.PaddingToNextInteger(width, this.ycbcrSubSampling[0]);
-        }
+
+        // Round to the next integer multiple of horizontalSubSampling.
+        int widthPadding = TiffUtilities.PaddingToNextInteger(width, this.ycbcrSubSampling[0]);
 
         ColorProfileConverter? iccConverter = this.iccConverter;
 

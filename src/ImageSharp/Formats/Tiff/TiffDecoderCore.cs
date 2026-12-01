@@ -1236,7 +1236,6 @@ internal class TiffDecoderCore : ImageDecoderCore
     {
         // Subsampled YCbCr groups can span rows. Read the complete strip before expanding its chroma samples.
         return this.PhotometricInterpretation != TiffPhotometricInterpretation.YCbCr
-            || this.YcbcrSubSampling is null
             || (this.YcbcrSubSampling[0] == 1 && this.YcbcrSubSampling[1] == 1);
     }
 

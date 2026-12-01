@@ -269,8 +269,17 @@ internal sealed class WebpDecoderCore : ImageDecoderCore, IDisposable
                                 this.riffEnd,
                                 allowTruncatedPayload);
 
+                            uint canvasWidth = info.Width;
+                            uint canvasHeight = info.Height;
                             info.Dispose();
                             info = imageInfo;
+
+                            // libwebp rejects a still image whose size is not the canvas size.
+                            if (info.Width != canvasWidth || info.Height != canvasHeight)
+                            {
+                                WebpThrowHelper.ThrowInvalidImageContentException("The WebP image size is not the VP8X canvas size.");
+                            }
+
                             webpMetadata.FileFormat = WebpFileFormatType.Lossy;
                             webpMetadata.ColorType = info.Features?.Alpha == true ? WebpColorType.Rgba : WebpColorType.Rgb;
                         }
@@ -284,8 +293,17 @@ internal sealed class WebpDecoderCore : ImageDecoderCore, IDisposable
                                 this.riffEnd,
                                 allowTruncatedPayload);
 
+                            uint canvasWidth = info.Width;
+                            uint canvasHeight = info.Height;
                             info.Dispose();
                             info = imageInfo;
+
+                            // libwebp rejects a still image whose size is not the canvas size.
+                            if (info.Width != canvasWidth || info.Height != canvasHeight)
+                            {
+                                WebpThrowHelper.ThrowInvalidImageContentException("The WebP image size is not the VP8X canvas size.");
+                            }
+
                             webpMetadata.FileFormat = WebpFileFormatType.Lossless;
                             webpMetadata.ColorType = info.Features?.Alpha == true ? WebpColorType.Rgba : WebpColorType.Rgb;
                         }

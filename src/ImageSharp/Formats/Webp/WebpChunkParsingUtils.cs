@@ -264,6 +264,12 @@ internal static class WebpChunkParsingUtils
         // 3 bytes for the height.
         uint height = ReadUInt24LittleEndian(stream, buffer) + 1;
 
+        // libwebp rejects a canvas area of 2^32 or more.
+        if ((ulong)width * height >= 1UL << 32)
+        {
+            WebpThrowHelper.ThrowInvalidImageContentException("The VP8X canvas is too large.");
+        }
+
         // Read all the chunks in the order they occur.
         return new WebpImageInfo
         {

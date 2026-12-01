@@ -933,6 +933,177 @@ public class WebpDecoderTests
     }
 
     /// <summary>
+    /// A VP8X file with the alpha flag and no ALPH chunk decodes as the opaque VP8 image. libwebp decodes alpha only from ALPH data.
+    /// </summary>
+    [Fact]
+    public void Decode_AlphaFlagWithoutAlphaChunk_DecodesOpaqueImage()
+    {
+        byte[] data = TestFile.Create(Lossy.AlphaNoCompression).Bytes;
+        int alpha = FindChunks(data, "ALPH")[0];
+        int vp8 = FindChunks(data, "VP8 ")[0];
+
+        // The test removes the ALPH chunk and sets the RIFF size. The VP8X chunk keeps its alpha flag.
+        byte[] withoutAlpha = [.. data.AsSpan(0, alpha), .. data.AsSpan(vp8)];
+        BinaryPrimitives.WriteUInt32LittleEndian(withoutAlpha.AsSpan(4), (uint)(withoutAlpha.Length - 8));
+
+        // The simple file format holds only the VP8 chunk. It is the opaque image of the same bitstream.
+        byte[] simple = [.. "RIFF"u8, 0, 0, 0, 0, .. "WEBP"u8, .. data.AsSpan(vp8)];
+        BinaryPrimitives.WriteUInt32LittleEndian(simple.AsSpan(4), (uint)(simple.Length - 8));
+
+        using Image<Rgba32> expected = Image.Load<Rgba32>(simple);
+        using Image<Rgba32> actual = Image.Load<Rgba32>(withoutAlpha);
+        ImageComparer.Exact.VerifySimilarity(expected, actual);
+    }
+
+    /// <summary>
+    /// The entropy image of a VP8L stream uses 256 Huffman groups, but the stream ends after the entropy image. Each group needs at least 20 bits, and
+    /// libwebp rejects the stream before it allocates the tables. See the WebP Lossless Bitstream Specification, section 6.2.2 "Decoding of Meta Prefix
+    /// Codes": https://developers.google.com/speed/webp/docs/webp_lossless_bitstream_specification.
+    /// </summary>
+    [Fact]
+    public void Decode_LosslessHuffmanGroupsLargerThanData_ThrowsBeforeTableAllocation()
+    {
+        const int groupCount = 256;
+        byte[] data = CreateVp8LFile(64, 64, writeBits =>
+        {
+            // No transform and no color cache. The entropy image has a precision of 2 bits, so the 64x64 image has 16x16 entropy pixels. The entropy
+            // image has no color cache.
+            writeBits(0, 1);
+            writeBits(0, 1);
+            writeBits(1, 1);
+            writeBits(0, 3);
+            writeBits(0, 1);
+
+            // The green code of the entropy image is a normal code. The code length code has 12 lengths of 3 bits, in the order
+            // 17, 18, 0, 1, 2, 3, 4, 5, 16, 6, 7, 8. Code length symbols 0 (code 0) and 8 (code 1) have length 1.
+            writeBits(0, 1);
+            writeBits(12 - 4, 4);
+            foreach (uint length in new uint[] { 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 1 })
+            {
+                writeBits(length, 3);
+            }
+
+            // No max_symbol. Green symbols 0 to 255 have length 8, and the 24 length prefix symbols have length 0. Thus 256 codes of 8 bits
+            // make a complete code.
+            writeBits(0, 1);
+            for (int i = 0; i < 280; i++)
+            {
+                writeBits(i < 256 ? 1u : 0u, 1);
+            }
+
+            // The red, blue, alpha and distance codes are simple codes with the one symbol 0.
+            for (int i = 0; i < 4; i++)
+            {
+                writeBits(1, 1);
+                writeBits(0, 1);
+                writeBits(0, 1);
+                writeBits(0, 1);
+            }
+
+            // Entropy pixel i has green i and red 0, so it names group i. The canonical code of green symbol i is i. The reader takes the first
+            // code bit from the lowest stream bit, so the stream holds the code bits in reverse order.
+            for (uint group = 0; group < groupCount; group++)
+            {
+                uint code = 0;
+                for (int b = 0; b < 8; b++)
+                {
+                    code |= ((group >> b) & 1) << (7 - b);
+                }
+
+                writeBits(code, 8);
+            }
+
+            // The stream ends here, before the codes of the groups.
+        });
+
+        long allocatedBefore = GC.GetAllocatedBytesForCurrentThread();
+        Assert.Throws<ImageFormatException>(() => Image.Load<Rgba32>(data));
+        long allocated = GC.GetAllocatedBytesForCurrentThread() - allocatedBefore;
+
+        // The tables of the 256 groups need 256 * 2954 entries of 8 bytes, about 6 MB. 2954 is the table size of a group without a color
+        // cache (kTableSize in libwebp). The decoder must reject the stream before it allocates them.
+        const long groupTablesBytes = groupCount * 2954L * 8;
+        Assert.True(allocated < groupTablesBytes, $"The decode allocated {allocated} bytes.");
+    }
+
+    /// <summary>
+    /// libwebp rejects a VP8X still image whose canvas size is not the size of its image chunk. It also rejects a VP8X canvas area of 2^32 or more. The
+    /// decoder throws in each mode.
+    /// </summary>
+    /// <param name="fileName">The file to change.</param>
+    /// <param name="canvasWidthMinusOne">The canvas width minus one to write to the VP8X chunk.</param>
+    /// <param name="canvasHeightMinusOne">The canvas height minus one to write to the VP8X chunk.</param>
+    [Theory]
+    [InlineData(ContainerDirectory + "odd-metadata.webp", 2, 1)]
+    [InlineData(ContainerDirectory + "animation.webp", 0xFFFFFF, 0xFFFFFF)]
+    public void Decode_InvalidVp8XCanvas_Throws(string fileName, int canvasWidthMinusOne, int canvasHeightMinusOne)
+    {
+        byte[] data = [.. TestFile.Create(fileName).Bytes];
+
+        // The VP8X chunk follows the 12-byte RIFF header. Its payload has 4 bytes of flags, then the 24-bit canvas width minus one and the 24-bit canvas height
+        // minus one. See the WebP Container Specification, section "Extended File Format" (https://developers.google.com/speed/webp/docs/riff_container).
+        Assert.Equal("VP8X", System.Text.Encoding.ASCII.GetString(data, 12, 4));
+        for (int i = 0; i < 3; i++)
+        {
+            data[24 + i] = (byte)(canvasWidthMinusOne >> (8 * i));
+            data[27 + i] = (byte)(canvasHeightMinusOne >> (8 * i));
+        }
+
+        foreach (SegmentIntegrityHandling integrity in Enum.GetValues<SegmentIntegrityHandling>())
+        {
+            DecoderOptions options = new() { SegmentIntegrityHandling = integrity };
+            Assert.Throws<InvalidImageContentException>(() => Image.Load<Rgba32>(options, data));
+            Assert.Throws<InvalidImageContentException>(() => Image.Identify(options, data));
+        }
+    }
+
+    /// <summary>
+    /// A VP8 partition that starts with 0xFF is not valid. RFC 6386, section 7.2, keeps the value less than the range, and libwebp rejects the
+    /// partition. The decoder throws in each mode.
+    /// </summary>
+    [Fact]
+    public void Decode_Vp8PartitionStartsWithValueLargerThanRange_Throws()
+    {
+        byte[] data = [.. TestFile.Create(Lossy.BikeSmall).Bytes];
+
+        // The first partition follows the 8-byte chunk header and the 10-byte VP8 frame header. See RFC 6386, section 9.1.
+        int vp8 = FindChunks(data, "VP8 ")[0];
+        data[vp8 + 8 + 10] = 0xFF;
+
+        foreach (SegmentIntegrityHandling integrity in Enum.GetValues<SegmentIntegrityHandling>())
+        {
+            DecoderOptions options = new() { SegmentIntegrityHandling = integrity };
+            Assert.Throws<ImageFormatException>(() => Image.Load<Rgba32>(options, data));
+        }
+    }
+
+    /// <summary>
+    /// Gets the offsets of the top-level RIFF chunks with the given FourCC.
+    /// </summary>
+    /// <param name="data">The WebP file.</param>
+    /// <param name="fourCc">The chunk FourCC.</param>
+    /// <returns>The offsets of the chunk headers.</returns>
+    private static List<int> FindChunks(byte[] data, string fourCc)
+    {
+        List<int> offsets = [];
+
+        // The first chunk follows the 12-byte RIFF header. Each chunk has an 8-byte header and an even padded size.
+        int offset = 12;
+        while (offset + 8 <= data.Length)
+        {
+            int size = (int)BinaryPrimitives.ReadUInt32LittleEndian(data.AsSpan(offset + 4));
+            if (System.Text.Encoding.ASCII.GetString(data, offset, 4) == fourCc)
+            {
+                offsets.Add(offset);
+            }
+
+            offset += 8 + size + (size & 1);
+        }
+
+        return offsets;
+    }
+
+    /// <summary>
     /// Creates a WebP file with one VP8L image. The method writes the VP8L header, and the callback writes the rest of the bitstream.
     /// See the WebP Lossless Bitstream Specification, section 3 "RIFF Header":
     /// https://developers.google.com/speed/webp/docs/webp_lossless_bitstream_specification.

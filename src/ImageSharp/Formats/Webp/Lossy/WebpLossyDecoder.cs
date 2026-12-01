@@ -55,10 +55,17 @@ internal sealed class WebpLossyDecoder
     /// <param name="width">The width of the image.</param>
     /// <param name="height">The height of the image.</param>
     /// <param name="info">Information about the image.</param>
-    /// <param name="alphaData">The ALPH chunk data.</param>
+    /// <param name="alphaData">The ALPH chunk data, or <see langword="null"/> when the image has no ALPH chunk.</param>
     public void Decode<TPixel>(Buffer2D<TPixel> pixels, int width, int height, WebpImageInfo info, IMemoryOwner<byte> alphaData)
         where TPixel : unmanaged, IPixel<TPixel>
     {
+        // RFC 6386, section 7.2, keeps the bool decoder value less than the range at all times. The range starts at 255, so a first partition
+        // that starts with 0xFF is not valid.
+        if (!this.bitReader.IsStartValid)
+        {
+            WebpThrowHelper.ThrowImageFormatException("The VP8 first partition starts with a value that is not valid.");
+        }
+
         // Paragraph 9.2: color space and clamp type follow.
         sbyte colorSpace = (sbyte)this.bitReader.ReadValue(1);
         sbyte clampType = (sbyte)this.bitReader.ReadValue(1);
@@ -103,7 +110,8 @@ internal sealed class WebpLossyDecoder
         // Decode image data.
         this.ParseFrame(decoder, io);
 
-        if (info.Features?.Alpha == true)
+        // As in libwebp, only ALPH data adds alpha. A VP8X alpha flag without an ALPH chunk gives opaque pixels.
+        if (info.Features?.Alpha == true && alphaData is not null)
         {
             using AlphaDecoder alphaDecoder = new(
                 width,
@@ -1181,6 +1189,15 @@ internal sealed class WebpLossyDecoder
         }
 
         dec.Vp8BitReaders[lastPart] = new Vp8BitReader(this.bitReader.Data, (uint)sizeLeft, partStart);
+
+        // RFC 6386, section 7.2, keeps the bool decoder value less than the range at all times. A partition that starts with 0xFF is not valid.
+        for (int p = 0; p <= lastPart; ++p)
+        {
+            if (!dec.Vp8BitReaders[p].IsStartValid)
+            {
+                WebpThrowHelper.ThrowImageFormatException("A VP8 token partition starts with a value that is not valid.");
+            }
+        }
     }
 
     private void ParseDequantizationIndices(Vp8Decoder decoder)

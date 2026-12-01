@@ -119,6 +119,12 @@ internal class Vp8LBitReader : BitReaderBase
     public bool Eos { get; set; }
 
     /// <summary>
+    /// Gets an upper bound of the number of bits that are not read: the bytes that are not loaded and the 64 bits of the window. libwebp uses the same bound
+    /// to reject a stream that is too short for its Huffman groups.
+    /// </summary>
+    public ulong MaxBitsLeft => ((ulong)Math.Max(this.len - this.pos, 0) * 8) + Lbits;
+
+    /// <summary>
     /// Reads a unsigned short value from the buffer. The bits of each byte are read in least-significant-bit-first order.
     /// </summary>
     /// <param name="nBits">The number of bits to read (should not exceed 16).</param>

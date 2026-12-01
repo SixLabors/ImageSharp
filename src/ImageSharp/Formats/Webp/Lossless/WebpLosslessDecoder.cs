@@ -436,6 +436,13 @@ internal sealed class WebpLosslessDecoder
             }
         }
 
+        // Each Huffman group has five codes, and each code needs at least 4 bits.
+        // libwebp rejects a stream with fewer bits left before it allocates the tables.
+        if (this.bitReader.MaxBitsLeft < (ulong)numHTreeGroupsMax * 20)
+        {
+            WebpThrowHelper.ThrowImageFormatException("The WebP lossless data ends before the Huffman codes of each group.");
+        }
+
         int tableSize = TableSize[colorCacheBits];
         HuffmanCode[] huffmanTables = new HuffmanCode[numHTreeGroups * tableSize];
         HTreeGroup[] hTreeGroups = new HTreeGroup[numHTreeGroups];

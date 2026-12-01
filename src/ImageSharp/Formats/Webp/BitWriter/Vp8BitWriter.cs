@@ -2,6 +2,7 @@
 // Licensed under the Six Labors Split License.
 
 using System.Buffers.Binary;
+using System.Runtime.CompilerServices;
 using SixLabors.ImageSharp.Formats.Webp.Lossy;
 using SixLabors.ImageSharp.Memory;
 
@@ -10,7 +11,7 @@ namespace SixLabors.ImageSharp.Formats.Webp.BitWriter;
 /// <summary>
 /// A bit writer for writing lossy webp streams.
 /// </summary>
-internal class Vp8BitWriter : BitWriterBase
+internal sealed class Vp8BitWriter : BitWriterBase
 {
 #pragma warning disable SA1310 // Field names should not contain underscore
     /// <summary>
@@ -261,13 +262,22 @@ internal class Vp8BitWriter : BitWriterBase
     /// <param name="probas">The final probabilities in the flat [type][band][context][proba] order.</param>
     public void PutTokens(ReadOnlySpan<ushort> tokens, ReadOnlySpan<byte> probas)
     {
+        // A token shifts out at most 7 bits, because Norm is at most 7. The pending bit count starts at 0 or less. Thus the call
+        // has at most (7 * tokens) / 8 + 1 flushes. Each flush adds one byte to the pending 0xFF bytes, or it writes them.
+        // Thus the call writes at most the pending 0xFF bytes plus one byte for each flush. One resize before the loop lets the
+        // loop write through one buffer span.
+        this.BitWriterResize(this.run + ((7 * tokens.Length) >> 3) + 2);
+        Span<byte> buffer = this.Buffer;
+
         // This loop does the same steps as PutBit for each token. The coder state is kept in locals, so that it can stay
-        // in registers. The state goes back to the fields only around Flush, which reads and changes the value and the bit count.
+        // in registers.
         ReadOnlySpan<byte> norm = WebpLookupTables.Norm;
         ReadOnlySpan<byte> newRange = WebpLookupTables.NewRange;
         int range = this.range;
         int value = this.value;
         int nbBits = this.nbBits;
+        int run = this.run;
+        uint pos = this.pos;
         foreach (ushort token in tokens)
         {
             int proba = (token & Vp8Residual.FixedProbaBit) != 0 ? token & 0xff : probas[token & 0x3fff];
@@ -291,11 +301,7 @@ internal class Vp8BitWriter : BitWriterBase
                 nbBits += shift;
                 if (nbBits > 0)
                 {
-                    this.value = value;
-                    this.nbBits = nbBits;
-                    this.Flush();
-                    value = this.value;
-                    nbBits = this.nbBits;
+                    FlushByte(buffer, ref value, ref nbBits, ref run, ref pos);
                 }
             }
         }
@@ -303,6 +309,8 @@ internal class Vp8BitWriter : BitWriterBase
         this.range = range;
         this.value = value;
         this.nbBits = nbBits;
+        this.run = run;
+        this.pos = pos;
     }
 
     /// <summary>
@@ -315,12 +323,12 @@ internal class Vp8BitWriter : BitWriterBase
 
         // Compare against the current capacity and grow from it, so the buffer only reallocates
         // when it is actually full and grows geometrically.
-        if (neededSize <= this.Buffer.Length)
+        if (neededSize <= this.Capacity)
         {
             return;
         }
 
-        this.ResizeBuffer(this.Buffer.Length, (int)neededSize);
+        this.ResizeBuffer(this.Capacity, (int)neededSize);
     }
 
     /// <inheritdoc/>
@@ -536,40 +544,49 @@ internal class Vp8BitWriter : BitWriterBase
     /// </summary>
     private void Flush()
     {
-        int s = 8 + this.nbBits;
-        int bits = this.value >> s;
-        this.value -= bits << s;
-        this.nbBits -= 8;
-        if ((bits & 0xff) != 0xff)
+        // One flush writes at most the pending 0xFF bytes and one byte.
+        this.BitWriterResize(this.run + 1);
+        FlushByte(this.Buffer, ref this.value, ref this.nbBits, ref this.run, ref this.pos);
+    }
+
+    /// <summary>
+    /// Moves the next complete byte from the coder value to the buffer, as <see cref="Flush"/> describes. The caller passes the coder state,
+    /// so that a hot loop can keep it in locals. The caller makes sure that the buffer has space for the pending run and one byte.
+    /// </summary>
+    /// <param name="buffer">The output buffer.</param>
+    /// <param name="value">The low end of the coder interval with the bits that are not flushed yet.</param>
+    /// <param name="nbBits">The number of pending bits. It is more than 0 on entry.</param>
+    /// <param name="run">The number of pending 0xFF bytes.</param>
+    /// <param name="pos">The number of bytes written to the buffer.</param>
+    [MethodImpl(InliningOptions.ShortMethod)]
+    private static void FlushByte(Span<byte> buffer, ref int value, ref int nbBits, ref int run, ref uint pos)
+    {
+        int s = 8 + nbBits;
+        int bits = value >> s;
+        value -= bits << s;
+        nbBits -= 8;
+        if ((bits & 0xff) == 0xff)
         {
-            uint pos = this.pos;
-            this.BitWriterResize(this.run + 1);
-
-            if ((bits & 0x100) != 0)
-            {
-                // overflow -> propagate carry over pending 0xff's
-                if (pos > 0)
-                {
-                    this.Buffer[(int)pos - 1]++;
-                }
-            }
-
-            if (this.run > 0)
-            {
-                int value = (bits & 0x100) != 0 ? 0x00 : 0xff;
-                for (; this.run > 0; --this.run)
-                {
-                    this.Buffer[(int)pos++] = (byte)value;
-                }
-            }
-
-            this.Buffer[(int)pos++] = (byte)(bits & 0xff);
-            this.pos = pos;
+            // Delay writing of bytes 0xff, pending eventual carry.
+            run++;
+            return;
         }
-        else
+
+        // Bit 8 is the carry. It adds 1 to the last written byte, and the pending 0xFF bytes become 0x00.
+        bool carry = (bits & 0x100) != 0;
+        if (carry && pos > 0)
         {
-            this.run++;   // Delay writing of bytes 0xff, pending eventual carry.
+            buffer[(int)pos - 1]++;
         }
+
+        if (run > 0)
+        {
+            buffer.Slice((int)pos, run).Fill(carry ? (byte)0x00 : (byte)0xff);
+            pos += (uint)run;
+            run = 0;
+        }
+
+        buffer[(int)pos++] = (byte)bits;
     }
 
     /// <inheritdoc />

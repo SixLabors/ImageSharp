@@ -883,8 +883,7 @@ internal static partial class Vp8Encoding
     /// the top-left sample X, the top samples A B C D and the top-right samples E F G H.
     /// </param>
     /// <param name="topOffset">The index of the top sample A in <paramref name="top"/>.</param>
-    /// <param name="vals">A scratch buffer of 4 samples. Only the scalar path uses it.</param>
-    public static void EncPredLuma4(Span<byte> dst, ReadOnlySpan<byte> top, int topOffset, Span<byte> vals)
+    public static void EncPredLuma4(Span<byte> dst, ReadOnlySpan<byte> top, int topOffset)
     {
         if (Vector128.IsHardwareAccelerated)
         {
@@ -913,7 +912,7 @@ internal static partial class Vp8Encoding
         ref byte scalarA = ref MemoryMarshal.GetReference(samples[5..]);
         Dc4(ref Unsafe.Add(ref scalarDst, (nuint)I4DC4), ref scalarA);
         Tm4(dst[I4TM4..], top, topOffset);
-        Ve4(dst[I4VE4..], top, topOffset, vals);
+        Ve4(ref Unsafe.Add(ref scalarDst, (nuint)I4VE4), ref scalarA);
         He4(ref Unsafe.Add(ref scalarDst, (nuint)I4HE4), ref scalarA);
         Rd4(dst[I4RD4..], top, topOffset);
         Vr4(dst[I4VR4..], top, topOffset);
@@ -1399,21 +1398,17 @@ internal static partial class Vp8Encoding
     /// <summary>
     /// Writes the 4x4 vertical prediction. Each column is the smoothed top sample of that column. This is the scalar form.
     /// </summary>
-    /// <param name="dst">The first sample of the block.</param>
-    /// <param name="top">The boundary samples, in the layout of <see cref="EncPredLuma4"/>.</param>
-    /// <param name="topOffset">The index of the top sample A in <paramref name="top"/>.</param>
-    /// <param name="vals">A scratch buffer of 4 samples that gets the smoothed top row.</param>
-    private static void Ve4(Span<byte> dst, ReadOnlySpan<byte> top, int topOffset, Span<byte> vals)
+    /// <param name="dst">The first sample of the block. The rows have a stride of <see cref="WebpConstants.Bps"/>.</param>
+    /// <param name="a">The top sample A. The sample before it is X, and the 4 after it are B C D E.</param>
+    private static void Ve4(ref byte dst, ref byte a)
     {
-        // vertical
-        vals[0] = LossyUtils.Avg3(top[topOffset - 1], top[topOffset], top[topOffset + 1]);
-        vals[1] = LossyUtils.Avg3(top[topOffset], top[topOffset + 1], top[topOffset + 2]);
-        vals[2] = LossyUtils.Avg3(top[topOffset + 1], top[topOffset + 2], top[topOffset + 3]);
-        vals[3] = LossyUtils.Avg3(top[topOffset + 2], top[topOffset + 3], top[topOffset + 4]);
-        for (int i = 0; i < 4; i++)
-        {
-            vals.CopyTo(dst[(i * WebpConstants.Bps)..]);
-        }
+        byte x = Unsafe.Subtract(ref a, 1);
+        byte b = Unsafe.Add(ref a, 1);
+        byte c = Unsafe.Add(ref a, 2);
+        byte d = Unsafe.Add(ref a, 3);
+        byte e = Unsafe.Add(ref a, 4);
+        uint row = Pack(LossyUtils.Avg3(x, a, b), LossyUtils.Avg3(a, b, c), LossyUtils.Avg3(b, c, d), LossyUtils.Avg3(c, d, e));
+        StoreRows(ref dst, row, row, row, row);
     }
 
     /// <summary>

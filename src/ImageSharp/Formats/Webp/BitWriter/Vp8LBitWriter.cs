@@ -10,7 +10,7 @@ namespace SixLabors.ImageSharp.Formats.Webp.BitWriter;
 /// <summary>
 /// A bit writer for writing lossless webp streams.
 /// </summary>
-internal class Vp8LBitWriter : BitWriterBase
+internal sealed class Vp8LBitWriter : BitWriterBase
 {
     /// <summary>
     /// This is the minimum amount of size the memory buffer is guaranteed to grow when extra space is needed.
@@ -212,11 +212,11 @@ internal class Vp8LBitWriter : BitWriterBase
         int sizeRequired = this.cur + extraSize;
 
         // Grow only when the buffer is full. Finish calls this method for each image, and usually the bytes fit.
-        if (sizeRequired <= this.Buffer.Length)
+        if (sizeRequired <= this.Capacity)
         {
             return;
         }
 
-        this.ResizeBuffer(this.Buffer.Length, sizeRequired);
+        this.ResizeBuffer(this.Capacity, sizeRequired);
     }
 }

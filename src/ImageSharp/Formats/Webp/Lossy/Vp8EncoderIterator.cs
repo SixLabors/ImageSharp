@@ -1154,7 +1154,7 @@ internal class Vp8EncoderIterator
     /// <summary>
     /// Writes the 4x4 luma predictions of the current 4x4 block to <see cref="YuvP"/> from the samples in <see cref="I4Boundary"/>.
     /// </summary>
-    public void MakeIntra4Preds() => Vp8Encoding.EncPredLuma4(this.YuvP, this.I4Boundary, this.I4BoundaryIdx, this.Scratch[..4]);
+    public void MakeIntra4Preds() => Vp8Encoding.EncPredLuma4(this.YuvP, this.I4Boundary, this.I4BoundaryIdx);
 
     /// <summary>
     /// Exchanges <see cref="YuvOut"/> and <see cref="YuvOut2"/>, so that the best reconstruction so far stays in <see cref="YuvOut"/>.

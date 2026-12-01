@@ -679,20 +679,6 @@ internal class Vp8Encoder : IDisposable
         // Store filter stats.
         this.AdjustFilterStrength();
 
-        // Extract and encode alpha channel data, if present. The compressed data is used only when it is smaller than the plane.
-        int compressedAlphaSize = 0;
-        using IMemoryOwner<byte> compressedAlpha = hasAlpha
-            ? AlphaEncoder.EncodeAlpha(
-                alphaPlane,
-                width,
-                height,
-                this.configuration,
-                this.memoryAllocator,
-                this.skipMetadata,
-                this.alphaCompression,
-                out compressedAlphaSize)
-            : null;
-
         this.bitWriter.Finish();
 
         long prevPosition = 0;
@@ -710,13 +696,19 @@ internal class Vp8Encoder : IDisposable
                 .WriteHeaderTo(stream);
         }
 
-        if (compressedAlpha is not null)
+        // The ALPH chunk comes before the VP8 chunk. The alpha encoder selects the filter and the compression of the alpha plane and writes the chunk.
+        if (hasAlpha)
         {
-            BitWriterBase.WriteAlphaChunk(stream, compressedAlpha.GetSpan()[..compressedAlphaSize]);
-        }
-        else if (hasAlpha)
-        {
-            BitWriterBase.WriteAlphaChunk(stream, alphaPlane, width, height);
+            AlphaEncoder.EncodeAlpha(
+                stream,
+                alphaPlane,
+                width,
+                height,
+                this.configuration,
+                this.memoryAllocator,
+                this.skipMetadata,
+                this.alphaCompression,
+                this.method);
         }
 
         this.bitWriter.WriteEncodedImageToStream(stream);

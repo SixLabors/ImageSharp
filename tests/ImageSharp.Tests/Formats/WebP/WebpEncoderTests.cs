@@ -1,6 +1,7 @@
 // Copyright (c) Six Labors.
 // Licensed under the Six Labors Split License.
 
+using System.Buffers.Binary;
 using SixLabors.ImageSharp.Formats;
 using SixLabors.ImageSharp.Formats.Gif;
 using SixLabors.ImageSharp.Formats.Heif;
@@ -690,6 +691,78 @@ public partial class WebpEncoderTests
 
         int encodedBytes = File.ReadAllBytes(encodedFile).Length;
         Assert.True(encodedBytes <= expectedFileSize, $"encoded bytes are {encodedBytes} and should be smaller then expected file size of {expectedFileSize}");
+    }
+
+    /// <summary>
+    /// The lossy encoder selects the alpha filter with the fast filter selection of libwebp. A plane with 16 alpha values or fewer uses no filter.
+    /// At efforts 0 to 3, a plane with 17 to 192 values makes one trial with the estimated filter. Thus the ALPH header records that filter.
+    /// The alpha data is lossless, so the decoded alpha is equal to the source alpha.
+    /// </summary>
+    /// <remarks>
+    /// The alpha value at (x, y) is ((columnStep * x) &amp; columnMask) + ((rowStep * y) &amp; rowMask). The estimate samples every second value of
+    /// every second row. A sample puts |value - prediction| / 16 in a bin, and the filter with the lowest sum of used bin indices wins. A tie keeps
+    /// the first filter in the order None, Horizontal, Vertical, Gradient. The sums of the column term and the row term stay in 0..255, so the
+    /// gradient prediction of each case is exact.
+    /// <list type="bullet">
+    /// <item>(80 * x) &amp; 240 has 16 values, so the filter is None.</item>
+    /// <item>7 * x + ((48 * y) &amp; 48) has 80 values. The horizontal and the gradient differences are in bin 0. The vertical differences are 16 and
+    /// the running mean differences reach 24, so these filters use bin 1. Horizontal wins the tie with Gradient.</item>
+    /// <item>(40 * x) &amp; 248 has 32 values and equal rows. The vertical and the gradient differences are 0. Vertical wins the tie.</item>
+    /// <item>((40 * x) &amp; 120) + ((24 * y) &amp; 120) has 31 values. Only the gradient differences are 0, so the filter is Gradient.</item>
+    /// </list>
+    /// </remarks>
+    /// <param name="width">The image width.</param>
+    /// <param name="columnStep">The step of the column term.</param>
+    /// <param name="columnMask">The mask of the column term.</param>
+    /// <param name="rowStep">The step of the row term.</param>
+    /// <param name="rowMask">The mask of the row term.</param>
+    /// <param name="expectedFilter">The expected filter in bits 2 and 3 of the ALPH header: 0 None, 1 Horizontal, 2 Vertical, 3 Gradient.</param>
+    [Theory]
+    [InlineData(64, 80, 240, 0, 0, 0)]
+    [InlineData(20, 7, 255, 48, 48, 1)]
+    [InlineData(64, 40, 248, 0, 0, 2)]
+    [InlineData(64, 40, 120, 24, 120, 3)]
+    public void Encode_Lossy_AlphaFilter_FollowsFastFilterSelection(int width, int columnStep, int columnMask, int rowStep, int rowMask, int expectedFilter)
+    {
+        const int height = 64;
+        using Image<A8> expected = new(width, height);
+        expected.ProcessPixelRows(accessor =>
+        {
+            for (int y = 0; y < accessor.Height; y++)
+            {
+                Span<A8> row = accessor.GetRowSpan(y);
+                for (int x = 0; x < row.Length; x++)
+                {
+                    row[x] = new A8((byte)(((columnStep * x) & columnMask) + ((rowStep * y) & rowMask)));
+                }
+            }
+        });
+
+        // Effort 3 tries no filter as a second trial only for a plane with more than 192 values.
+        WebpEncoder encoder = new()
+        {
+            FileFormat = WebpFileFormatType.Lossy,
+            Method = WebpEncodingMethod.Level3
+        };
+
+        using Image<Rgba32> image = expected.CloneAs<Rgba32>();
+        using MemoryStream stream = new();
+        image.Save(stream, encoder);
+        byte[] data = stream.ToArray();
+
+        // RIFF chunks start after the 12-byte file header. Each chunk has a 4-byte type, a 4-byte size, and a payload with padding to an even length.
+        // The first payload byte of ALPH is the alpha header.
+        int offset = 12;
+        while (!data.AsSpan(offset, 4).SequenceEqual("ALPH"u8))
+        {
+            int size = BinaryPrimitives.ReadInt32LittleEndian(data.AsSpan(offset + 4));
+            offset += 8 + size + (size & 1);
+        }
+
+        Assert.Equal(expectedFilter, (data[offset + 8] >> 2) & 0x03);
+
+        using Image<A8> actual = Image.Load<A8>(data);
+        ImageComparer.Exact.VerifySimilarity(expected, actual);
     }
 
     [Theory]

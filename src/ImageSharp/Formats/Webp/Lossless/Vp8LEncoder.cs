@@ -417,7 +417,7 @@ internal class Vp8LEncoder : IDisposable
     /// <param name="height">The image height.</param>
     /// <param name="size">Receives the size of the compressed data in bytes, or 0 when the method returns null.</param>
     /// <returns>
-    /// The compressed data, or null when the compressed data is not smaller than the pixel count. The caller owns and disposes the data.
+    /// The compressed data, or null when the compressed data is larger than the pixel count. The caller owns and disposes the data.
     /// </returns>
     public IMemoryOwner<byte> EncodeAlphaImageData(int width, int height, out int size)
     {
@@ -432,9 +432,9 @@ internal class Vp8LEncoder : IDisposable
         this.EncodeStream(width, height);
         this.bitWriter.Finish();
         size = this.bitWriter.NumBytes;
-        if (size >= pixelCount)
+        if (size > pixelCount)
         {
-            // Compressing would not yield in smaller data -> leave the data uncompressed.
+            // The compressed data is larger than the plane, so the plane stays uncompressed. Data of equal size stays compressed, as in libwebp.
             size = 0;
             return null;
         }

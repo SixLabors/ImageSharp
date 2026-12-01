@@ -56,6 +56,11 @@ internal abstract class BitWriterBase : IDisposable
     public Span<byte> Buffer => this.bufferOwner.GetSpan()[..this.capacity];
 
     /// <summary>
+    /// Gets the current capacity of the buffer in bytes. A capacity check reads it without a call to get the buffer.
+    /// </summary>
+    protected int Capacity => this.capacity;
+
+    /// <summary>
     /// Gets the number of bytes of the encoded image data.
     /// </summary>
     /// <returns>The number of bytes of the image data.</returns>
@@ -234,14 +239,18 @@ internal abstract class BitWriterBase : IDisposable
     /// <summary>
     /// Writes the alpha chunk to the stream.
     /// </summary>
+    /// <remarks>
+    /// The header byte holds the compression method in bits 0 and 1 and the filter in bits 2 and 3. The preprocessing bits 4 and 5 are 0,
+    /// because the encoder keeps all alpha levels. See the WebP Container Specification, the ALPH chunk:
+    /// https://developers.google.com/speed/webp/docs/riff_container.
+    /// </remarks>
     /// <param name="stream">The stream to write to.</param>
-    /// <param name="dataBytes">The alpha channel data, compressed with the lossless WebP compression.</param>
-    public static void WriteAlphaChunk(Stream stream, ReadOnlySpan<byte> dataBytes)
+    /// <param name="dataBytes">The alpha plane after the filter, compressed with the lossless WebP compression.</param>
+    /// <param name="filter">The filter that the encoder applied to the alpha plane before the compression.</param>
+    public static void WriteAlphaChunk(Stream stream, ReadOnlySpan<byte> dataBytes, WebpAlphaFilterType filter)
     {
         long pos = RiffHelper.BeginWriteChunk(stream, (uint)WebpChunkType.Alpha);
-
-        // TODO: Filtering and preprocessing
-        stream.WriteByte(1);
+        stream.WriteByte((byte)((int)WebpAlphaCompressionMethod.WebpLosslessCompression | ((int)filter << 2)));
         stream.Write(dataBytes);
         RiffHelper.EndWriteChunk(stream, pos);
     }
@@ -249,14 +258,19 @@ internal abstract class BitWriterBase : IDisposable
     /// <summary>
     /// Writes an uncompressed alpha chunk to the stream: the alpha values of each row, in scan order.
     /// </summary>
+    /// <remarks>
+    /// The header byte holds the compression method 0 in bits 0 and 1 and the filter in bits 2 and 3. The preprocessing bits 4 and 5 are 0,
+    /// because the encoder keeps all alpha levels.
+    /// </remarks>
     /// <param name="stream">The stream to write to.</param>
-    /// <param name="alpha">The alpha plane.</param>
+    /// <param name="alpha">The alpha plane. When <paramref name="filter"/> is not <see cref="WebpAlphaFilterType.None"/>, the plane after the filter.</param>
     /// <param name="width">The image width.</param>
     /// <param name="height">The image height.</param>
-    public static void WriteAlphaChunk(Stream stream, Buffer2D<byte> alpha, int width, int height)
+    /// <param name="filter">The filter that the encoder applied to the alpha plane.</param>
+    public static void WriteAlphaChunk(Stream stream, Buffer2D<byte> alpha, int width, int height, WebpAlphaFilterType filter)
     {
         long pos = RiffHelper.BeginWriteChunk(stream, (uint)WebpChunkType.Alpha);
-        stream.WriteByte(0);
+        stream.WriteByte((byte)((int)WebpAlphaCompressionMethod.NoCompression | ((int)filter << 2)));
         for (int y = 0; y < height; y++)
         {
             stream.Write(alpha.DangerousGetRowSpan(y)[..width]);

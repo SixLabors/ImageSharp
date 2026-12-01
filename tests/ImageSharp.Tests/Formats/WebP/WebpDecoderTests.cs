@@ -508,7 +508,8 @@ public class WebpDecoderTests
     [Theory]
     [WithFile(Lossless.LossLessCorruptImage3, PixelTypes.Rgba32)]
     public void WebpDecoder_ThrowImageFormatException_OnInvalidImages<TPixel>(TestImageProvider<TPixel> provider)
-        where TPixel : unmanaged, IPixel<TPixel> =>
+        where TPixel : unmanaged, IPixel<TPixel>
+    {
         // Ignore the missing tail so this assertion still tests the invalid compressed color transform.
         Assert.Throws<ImageFormatException>(
             () =>
@@ -517,6 +518,7 @@ public class WebpDecoderTests
                 {
                 }
             });
+    }
 
     /// <summary>
     /// Decodes VP8 key frames with segment headers that encoders seldom write, and compares the result with the reference decoder (libwebp).

@@ -83,11 +83,23 @@ internal readonly struct PngHeader
     /// <summary>
     /// Validates the png header.
     /// </summary>
+    /// <remarks>
+    /// The checks use the rules of PNG Third Edition, section 11.2.1 "IHDR Image header": https://www.w3.org/TR/png-3/#11IHDR
+    /// </remarks>
+    /// <exception cref="InvalidImageContentException">
+    /// Thrown if the width, the height or the compression method is not valid.
+    /// </exception>
     /// <exception cref="NotSupportedException">
-    /// Thrown if the image does pass validation.
+    /// Thrown if the color type, the bit depth, the filter method or the interlace method is not valid.
     /// </exception>
     public void Validate()
     {
+        // The width and the height are 1 to 2^31-1. Parse reads them as signed values, so a value more than 2^31-1 is less than 0.
+        if (this.Width <= 0 || this.Height <= 0)
+        {
+            PngThrowHelper.ThrowInvalidImageContentException($"Invalid image dimensions. Was '{this.Width}x{this.Height}'.");
+        }
+
         if (!PngConstants.ColorTypes.TryGetValue(this.ColorType, out byte[] supportedBitDepths))
         {
             throw new NotSupportedException($"Invalid or unsupported color type. Was '{this.ColorType}'.");
@@ -96,6 +108,11 @@ internal readonly struct PngHeader
         if (supportedBitDepths.AsSpan().IndexOf(this.BitDepth) == -1)
         {
             throw new NotSupportedException($"Invalid or unsupported bit depth. Was '{this.BitDepth}'.");
+        }
+
+        if (this.CompressionMethod != 0)
+        {
+            PngThrowHelper.ThrowInvalidImageContentException($"Invalid compression method. Expected 0. Was '{this.CompressionMethod}'.");
         }
 
         if (this.FilterMethod != 0)

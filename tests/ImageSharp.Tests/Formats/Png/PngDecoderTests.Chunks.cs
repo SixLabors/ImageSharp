@@ -83,10 +83,9 @@ public partial class PngDecoderTests
     [Fact]
     public void Decode_TruncatedPhysChunk_ExceptionIsThrown()
     {
-        // 24 bytes — PNG signature + truncated pHYs chunk
-        byte[] payload = Convert.FromHexString(
-            "89504e470d0a1a0a3030303070485973" +
-            "3030303030303030");
+        // The data is the PNG signature and IHDR, then a pHYs chunk that declares more data than the stream holds. IHDR is the first chunk: PNG Third Edition,
+        // section 5.6 "Chunk ordering".
+        byte[] payload = [.. Raw1X1PngIhdrAndpHYs.AsSpan(0, 33), .. Convert.FromHexString("30303030704859733030303030303030")];
 
         using MemoryStream stream = new(payload);
         InvalidImageContentException exception = Assert.Throws<InvalidImageContentException>(() => Image.Load<Rgba32>(stream));
@@ -98,7 +97,8 @@ public partial class PngDecoderTests
     [Fact]
     public void Decode_TruncatedFrameControlChunk_ExceptionIsThrown()
     {
-        // PNG signature + truncated frame control chunk
+        // The data is the PNG signature, damaged bytes, and then a truncated frame control chunk. No IHDR chunk comes before the frame control chunk, so the
+        // header error comes first.
         byte[] payload = Convert.FromHexString(
             "89504e470d0a1a0a424d3a00000000007f000000000028030405060000000100" +
             "000101002000000000000000000000000000ff00006663544cff190000000000" +
@@ -107,7 +107,209 @@ public partial class PngDecoderTests
         using MemoryStream stream = new(payload);
         InvalidImageContentException exception = Assert.Throws<InvalidImageContentException>(() => Image.Load<Rgba32>(stream));
 
+        Assert.Equal("PNG Image must contain a header chunk and it must be located before any other chunks.", exception.Message);
+    }
+
+    /// <summary>
+    /// Verifies that the decoder throws for a complete frame control chunk with less than 26 data bytes before the first frame. See PNG Third Edition, section
+    /// 11.3.6.2 "fcTL Frame Control Chunk".
+    /// </summary>
+    [Fact]
+    public void Decode_ShortFrameControlChunk_ExceptionIsThrown()
+    {
+        using MemoryStream stream = new();
+        stream.Write(Raw1X1PngIhdrAndpHYs, 0, 33);
+        WriteChunkWithCrc(stream, "fcTL", new byte[10]);
+        stream.Write(Raw1X1PngIdatAndIend);
+        byte[] payload = stream.ToArray();
+
+        InvalidImageContentException exception = Assert.Throws<InvalidImageContentException>(() => Image.Load<Rgba32>(payload));
+
         Assert.Equal("The frame control chunk does not contain enough data!", exception.Message);
+    }
+
+    /// <summary>
+    /// Verifies that IHDR is the first chunk, has 13 data bytes, a width and a height of at least 1, and compression method 0. See PNG Third Edition, section
+    /// 5.6 "Chunk ordering" and section 11.2.1 "IHDR Image header".
+    /// </summary>
+    /// <param name="damage">The damage to the header.</param>
+    [Theory]
+    [InlineData("DataBeforeHeader")]
+    [InlineData("ZeroWidth")]
+    [InlineData("NegativeHeight")]
+    [InlineData("CompressionMethod")]
+    [InlineData("ShortHeader")]
+    public void DecodeAndIdentify_InvalidHeader_ThrowsInvalidImageContentException(string damage)
+    {
+        byte[] original = EncodeAnimatedPng(1);
+
+        // The IHDR chunk is 25 bytes after the 8-byte signature. The IHDR data is the width and the height as 4-byte values, then the bit depth, the color
+        // type, the compression method, the filter method and the interlace method. The encoder writes the IEND chunk, 12 bytes, last.
+        using MemoryStream damaged = new();
+        damaged.Write(original, 0, 8);
+        if (damage == "DataBeforeHeader")
+        {
+            damaged.Write(original, 33, original.Length - 45);
+            damaged.Write(original, 8, 25);
+            damaged.Write(original, original.Length - 12, 12);
+        }
+        else
+        {
+            byte[] header = original.AsSpan(16, 13).ToArray();
+            switch (damage)
+            {
+                case "ZeroWidth":
+                    BinaryPrimitives.WriteInt32BigEndian(header, 0);
+                    break;
+                case "NegativeHeight":
+                    BinaryPrimitives.WriteUInt32BigEndian(header.AsSpan(4), 0x80000000);
+                    break;
+                case "CompressionMethod":
+                    header[10] = 1;
+                    break;
+                default:
+                    header = header[..12];
+                    break;
+            }
+
+            WriteChunkWithCrc(damaged, "IHDR", header);
+            damaged.Write(original, 33, original.Length - 33);
+        }
+
+        byte[] bytes = damaged.ToArray();
+        Assert.Throws<InvalidImageContentException>(() => Image.Identify(bytes));
+        Assert.Throws<InvalidImageContentException>(() =>
+        {
+            using Image<Rgba32> image = Image.Load<Rgba32>(bytes);
+        });
+    }
+
+    /// <summary>
+    /// Verifies that a critical chunk that the decoder does not know stops the decode. The first letter of the chunk type is uppercase, so the chunk is
+    /// critical. See PNG Third Edition, section 5.4 "Chunk naming conventions".
+    /// </summary>
+    [Fact]
+    public void DecodeAndIdentify_UnknownCriticalChunk_ThrowsNotSupportedException()
+    {
+        byte[] bytes = InsertChunkAfterHeader(EncodeAnimatedPng(1), "TEST", [0]);
+
+        Assert.Throws<NotSupportedException>(() => Image.Identify(bytes));
+        Assert.Throws<NotSupportedException>(() =>
+        {
+            using Image<Rgba32> image = Image.Load<Rgba32>(bytes);
+        });
+    }
+
+    /// <summary>
+    /// Verifies that an fcTL chunk before the first IDAT chunk covers the whole image. That frame control belongs to the default image, so its offset is 0 and
+    /// its size is the IHDR size. See PNG Third Edition, section 11.3.6.2 "fcTL Frame Control Chunk". The default image defines the canvas, so the decoder
+    /// throws in each mode.
+    /// </summary>
+    [Fact]
+    public void DecodeAndIdentify_DefaultImageFrameRegionNotWholeImage_ThrowsInvalidImageContentException()
+    {
+        // The first fcTL chunk comes before IDAT. The test gives it an x offset of 1 and a width of 15. The region stays inside the image. The fcTL data is the
+        // sequence number, then width, height, x offset and y offset, as 4-byte values.
+        byte[] bytes = RewriteChunks(EncodeAnimatedPng(2), (type, index, data) =>
+        {
+            if (type == "fcTL" && index == 0)
+            {
+                BinaryPrimitives.WriteUInt32BigEndian(data.AsSpan(4), 15);
+                BinaryPrimitives.WriteUInt32BigEndian(data.AsSpan(12), 1);
+            }
+
+            return data;
+        });
+
+        foreach (SegmentIntegrityHandling handling in Enum.GetValues<SegmentIntegrityHandling>())
+        {
+            DecoderOptions options = new() { SegmentIntegrityHandling = handling };
+            Assert.Throws<InvalidImageContentException>(() => Image.Identify(options, bytes));
+            Assert.Throws<InvalidImageContentException>(() =>
+            {
+                using Image<Rgba32> image = Image.Load<Rgba32>(options, bytes);
+            });
+        }
+    }
+
+    /// <summary>
+    /// Verifies that the decoder rejects an fcTL chunk with a frame region past the canvas when the 32-bit sum of the offset and the size wraps, and an fcTL
+    /// chunk with a blend_op value other than 0 or 1. See PNG Third Edition, section 11.3.6.2 "fcTL Frame Control Chunk". The decoder reports these errors as
+    /// it reports a frame region that does not wrap and is past the canvas.
+    /// </summary>
+    /// <param name="damage">The damage to the fcTL chunk of the third frame.</param>
+    [Theory]
+    [InlineData("OffsetWraps")]
+    [InlineData("BlendOp")]
+    public void DecodeAndIdentify_InvalidFrameControl_ThrowsNotSupportedException(string damage)
+    {
+        // The fcTL data is the sequence number, then width, height, x offset and y offset, as 4-byte values, the delay as two 2-byte values, then dispose_op
+        // and blend_op. Each frame has a different solid color, so each frame region is the whole 16x16 image. The 64-bit sum of a 0xFFFFFFF0 x offset and a
+        // width of 16 is more than the image width. The 32-bit sum wraps to 0.
+        byte[] bytes = RewriteChunks(EncodeAnimatedPng(3), (type, index, data) =>
+        {
+            if (type == "fcTL" && index == 2)
+            {
+                if (damage == "OffsetWraps")
+                {
+                    Assert.Equal(16U, BinaryPrimitives.ReadUInt32BigEndian(data.AsSpan(4)));
+                    BinaryPrimitives.WriteUInt32BigEndian(data.AsSpan(12), 0xFFFFFFF0);
+                }
+                else
+                {
+                    data[25] = 2;
+                }
+            }
+
+            return data;
+        });
+
+        Assert.Throws<NotSupportedException>(() => Image.Identify(bytes));
+        Assert.Throws<NotSupportedException>(() =>
+        {
+            using Image<Rgba32> image = Image.Load<Rgba32>(bytes);
+        });
+    }
+
+    /// <summary>
+    /// Verifies that a dispose_op value more than 2 decodes as <see cref="FrameDisposalMode.DoNotDispose"/>, with the pixels of dispose_op 0. Only the values
+    /// 0, 1 and 2 are valid. See PNG Third Edition, section 11.3.6.2 "fcTL Frame Control Chunk". Older ImageSharp versions wrote 255 for an unspecified
+    /// disposal.
+    /// </summary>
+    [Fact]
+    public void Decode_DisposeOpMoreThanTwo_DecodesAsDoNotDispose()
+    {
+        // The dispose_op byte is at offset 24 of the fcTL data.
+        byte[] original = EncodeAnimatedPng(3);
+        byte[] none = RewriteChunks(original, (type, _, data) =>
+        {
+            if (type == "fcTL")
+            {
+                data[24] = 0;
+            }
+
+            return data;
+        });
+
+        byte[] invalid = RewriteChunks(original, (type, _, data) =>
+        {
+            if (type == "fcTL")
+            {
+                data[24] = 255;
+            }
+
+            return data;
+        });
+
+        using Image<Rgba32> expected = Image.Load<Rgba32>(none);
+        using Image<Rgba32> actual = Image.Load<Rgba32>(invalid);
+        ImageComparer.Exact.VerifySimilarity(expected, actual);
+
+        Assert.Equal(3, actual.Frames.Count);
+        foreach (ImageFrame<Rgba32> frame in actual.Frames)
+        {
+            Assert.Equal(FrameDisposalMode.DoNotDispose, frame.Metadata.GetPngMetadata().DisposalMode);
+        }
     }
 
     [Fact]
@@ -442,6 +644,96 @@ public partial class PngDecoderTests
         using Image<Rgba64> image = Image.Load<Rgba64>(data);
         Assert.Equal(ushort.MinValue, image[0, 0].A);
         Assert.Equal(ushort.MaxValue, image[1, 0].A);
+    }
+
+    /// <summary>
+    /// Encodes an animated PNG of 16x16 pixels. Each frame has a different solid color, so the frame region of each frame is the whole image.
+    /// </summary>
+    /// <param name="frameCount">The number of frames.</param>
+    /// <returns>The encoded PNG.</returns>
+    private static byte[] EncodeAnimatedPng(int frameCount)
+    {
+        using Image<Rgba32> image = new(16, 16, new Rgba32(255, 0, 0));
+        for (int i = 1; i < frameCount; i++)
+        {
+            using Image<Rgba32> frame = new(16, 16, new Rgba32(0, (byte)(i * 100), 255));
+            image.Frames.AddFrame(frame.Frames.RootFrame);
+        }
+
+        using MemoryStream stream = new();
+        image.SaveAsPng(stream, new PngEncoder { ColorType = PngColorType.RgbWithAlpha });
+        return stream.ToArray();
+    }
+
+    /// <summary>
+    /// Copies each chunk of an encoded PNG, and gives each chunk a valid CRC.
+    /// </summary>
+    /// <param name="png">The encoded PNG.</param>
+    /// <param name="change">
+    /// Gets the chunk type, the number of earlier chunks of the same type, and a copy of the chunk data. Returns the data to write.
+    /// </param>
+    /// <returns>The new PNG.</returns>
+    private static byte[] RewriteChunks(byte[] png, Func<string, int, byte[], byte[]> change)
+    {
+        Dictionary<string, int> counts = [];
+        using MemoryStream result = new();
+        result.Write(png, 0, 8);
+
+        // After the 8-byte signature, each chunk holds a 4-byte big-endian data length, the 4-byte type, the data and a 4-byte CRC.
+        int offset = 8;
+        while (offset < png.Length)
+        {
+            int length = BinaryPrimitives.ReadInt32BigEndian(png.AsSpan(offset, 4));
+            string type = Encoding.ASCII.GetString(png, offset + 4, 4);
+            counts.TryGetValue(type, out int index);
+            counts[type] = index + 1;
+
+            WriteChunkWithCrc(result, type, change(type, index, png.AsSpan(offset + 8, length).ToArray()));
+            offset += length + 12;
+        }
+
+        return result.ToArray();
+    }
+
+    /// <summary>
+    /// Writes a chunk with a valid CRC.
+    /// </summary>
+    /// <param name="stream">The destination stream.</param>
+    /// <param name="type">The four-letter chunk type.</param>
+    /// <param name="data">The chunk data.</param>
+    private static void WriteChunkWithCrc(MemoryStream stream, string type, ReadOnlySpan<byte> data)
+    {
+        Span<byte> buffer = stackalloc byte[4];
+        BinaryPrimitives.WriteInt32BigEndian(buffer, data.Length);
+        stream.Write(buffer);
+
+        // The CRC covers the chunk type and the chunk data.
+        byte[] typeBytes = Encoding.ASCII.GetBytes(type);
+        stream.Write(typeBytes);
+        stream.Write(data);
+
+        Crc32 crc = new();
+        crc.Append(typeBytes);
+        crc.Append(data);
+        BinaryPrimitives.WriteUInt32BigEndian(buffer, crc.GetCurrentHashAsUInt32());
+        stream.Write(buffer);
+    }
+
+    /// <summary>
+    /// Inserts a chunk with a valid CRC directly after the IHDR chunk of an encoded PNG.
+    /// </summary>
+    /// <param name="png">The encoded PNG.</param>
+    /// <param name="type">The four-letter chunk type.</param>
+    /// <param name="data">The chunk data.</param>
+    /// <returns>The new PNG.</returns>
+    private static byte[] InsertChunkAfterHeader(byte[] png, string type, ReadOnlySpan<byte> data)
+    {
+        // The 13-byte IHDR data with its length, type and CRC follows the 8-byte signature, so the chunk ends at 33.
+        using MemoryStream result = new();
+        result.Write(png, 0, 33);
+        WriteChunkWithCrc(result, type, data);
+        result.Write(png, 33, png.Length - 33);
+        return result.ToArray();
     }
 
     private static string GetChunkTypeName(uint value)

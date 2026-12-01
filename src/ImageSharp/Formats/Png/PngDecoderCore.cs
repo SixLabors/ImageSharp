@@ -143,6 +143,11 @@ internal sealed class PngDecoderCore : ImageDecoderCore
     private bool isCgbi;
 
     /// <summary>
+    /// A value that tells if the decoder read the IHDR chunk.
+    /// </summary>
+    private bool hasHeader;
+
+    /// <summary>
     /// Initializes a new instance of the <see cref="PngDecoderCore"/> class.
     /// </summary>
     /// <param name="options">The decoder options.</param>
@@ -258,6 +263,8 @@ internal sealed class PngDecoderCore : ImageDecoderCore
                             currentFrameControl ??= new FrameControl((uint)this.header.Width, (uint)this.header.Height);
                             if (image is null)
                             {
+                                this.ValidateDefaultImageFrameControl(currentFrameControl.Value);
+
                                 // PLTE and tRNS precede IDAT. Validate the required indexed palette before
                                 // allocating pixel storage, outside recovery from compressed-data errors.
                                 this.AssignColorPalette(this.palette, this.paletteAlpha, pngMetadata);
@@ -448,6 +455,7 @@ internal sealed class PngDecoderCore : ImageDecoderCore
                             currentFrameControl ??= new FrameControl((uint)this.header.Width, (uint)this.header.Height);
                             if (framesMetadata.Count == 0)
                             {
+                                this.ValidateDefaultImageFrameControl(currentFrameControl.Value);
                                 InitializeFrameMetadata(framesMetadata, currentFrameControl.Value);
 
                                 // Both PLTE and tRNS chunks, if present, have been read at this point as per spec.
@@ -531,7 +539,7 @@ internal sealed class PngDecoderCore : ImageDecoderCore
             }
 
             EOF:
-            if (this.header.Width == 0 && this.header.Height == 0)
+            if (!this.hasHeader)
             {
                 PngThrowHelper.ThrowInvalidHeader();
             }
@@ -1447,14 +1455,21 @@ internal sealed class PngDecoderCore : ImageDecoderCore
     /// <param name="data">The <see cref="T:ReadOnlySpan{byte}"/> containing data.</param>
     private void ReadHeaderChunk(PngMetadata pngMetadata, ReadOnlySpan<byte> data)
     {
-        if (!Equals(this.header, default(PngHeader)))
+        if (this.hasHeader)
         {
             PngThrowHelper.ThrowInvalidHeader();
+        }
+
+        // The IHDR chunk holds 13 bytes. See PNG Third Edition, section 11.2.1 "IHDR Image header".
+        if (data.Length != PngHeader.Size)
+        {
+            PngThrowHelper.ThrowInvalidImageContentException($"The PNG IHDR chunk must contain {PngHeader.Size} bytes. Was '{data.Length}'.");
         }
 
         this.header = PngHeader.Parse(data);
 
         this.header.Validate();
+        this.hasHeader = true;
 
         pngMetadata.BitDepth = (PngBitDepth)this.header.BitDepth;
         pngMetadata.ColorType = this.header.ColorType;
@@ -1480,7 +1495,7 @@ internal sealed class PngDecoderCore : ImageDecoderCore
 
         // Although Apple's pngcrush normally writes CgBI before IHDR, accepting the
         // reverse order must apply the same compatibility validation.
-        if (!Equals(this.header, default(PngHeader)))
+        if (this.hasHeader)
         {
             ThrowIfInvalidCgbiContent(this.header);
         }
@@ -1492,6 +1507,26 @@ internal sealed class PngDecoderCore : ImageDecoderCore
         {
             PngThrowHelper.ThrowInvalidImageContentException(
                 $"CgBI is only supported for 8-bit truecolor images. Was bit depth '{header.BitDepth}', color type '{header.ColorType}'.");
+        }
+    }
+
+    /// <summary>
+    /// Checks the frame control of the default image, before the decoder reads the first IDAT chunk.
+    /// </summary>
+    /// <remarks>
+    /// An fcTL chunk before the first IDAT chunk makes the default image the first frame. Its frame region is the whole image: offset 0, and the width and
+    /// height of IHDR. See PNG Third Edition, section 11.3.6.2 "fcTL Frame Control Chunk": https://www.w3.org/TR/png-3/#fcTL-chunk. Without such a chunk, the
+    /// decoder makes a frame control of the IHDR size, which passes the check.
+    /// </remarks>
+    /// <param name="frameControl">The frame control of the default image.</param>
+    private void ValidateDefaultImageFrameControl(in FrameControl frameControl)
+    {
+        if (frameControl.XOffset != 0
+            || frameControl.YOffset != 0
+            || frameControl.Width != (uint)this.header.Width
+            || frameControl.Height != (uint)this.header.Height)
+        {
+            PngThrowHelper.ThrowInvalidImageContentException("The frame control chunk of the default image must have offset 0 and the image size.");
         }
     }
 
@@ -2104,6 +2139,22 @@ internal sealed class PngDecoderCore : ImageDecoderCore
 
             // We have a valid chunk type.
             break;
+        }
+
+        // IHDR is the first chunk. See PNG Third Edition, section 5.6 "Chunk ordering". Apple's pngcrush writes the CgBI chunk before IHDR.
+        if (!this.hasHeader && type is not PngChunkType.Header and not PngChunkType.ProprietaryApple)
+        {
+            PngThrowHelper.ThrowInvalidHeader();
+        }
+
+        // The decoder cannot decode an image with a critical chunk that it does not know. See PNG Third Edition, section 5.4 "Chunk naming conventions".
+        // Bit 5 of the first type byte is the ancillary bit, so a critical chunk type starts with an uppercase letter. The type value holds the first type
+        // byte in its high byte.
+        if (((uint)type & 0x2000_0000U) == 0 && type is not PngChunkType.Header and not PngChunkType.Palette and not PngChunkType.Data and not PngChunkType.End
+            and not PngChunkType.ProprietaryApple)
+        {
+            // ReadChunkType leaves the four type bytes at the start of the buffer.
+            PngThrowHelper.ThrowUnknownCriticalChunk(Encoding.ASCII.GetString(buffer[..4]));
         }
 
         // If we're reading color metadata only we're only interested in the IHDR and tRNS chunks.

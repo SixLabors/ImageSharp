@@ -3,6 +3,7 @@
 
 using System.Buffers.Binary;
 using System.Runtime.CompilerServices;
+using System.Runtime.InteropServices;
 using SixLabors.ImageSharp.Formats.Webp.Lossy;
 using SixLabors.ImageSharp.Memory;
 
@@ -270,9 +271,12 @@ internal sealed class Vp8BitWriter : BitWriterBase
         Span<byte> buffer = this.Buffer;
 
         // This loop does the same steps as PutBit for each token. The coder state is kept in locals, so that it can stay
-        // in registers.
-        ReadOnlySpan<byte> norm = WebpLookupTables.Norm;
-        ReadOnlySpan<byte> newRange = WebpLookupTables.NewRange;
+        // in registers. The table reads need no range checks. The token recorder makes the index of a variable probability token
+        // from a coefficient type, a band, a context and a probability. Thus the index is in the full probability table.
+        // The renormalization runs only for a range below 127, and both renormalization tables have 128 entries.
+        ref byte probasRef = ref MemoryMarshal.GetReference(probas);
+        ref byte norm = ref MemoryMarshal.GetReference(WebpLookupTables.Norm);
+        ref byte newRange = ref MemoryMarshal.GetReference(WebpLookupTables.NewRange);
         int range = this.range;
         int value = this.value;
         int nbBits = this.nbBits;
@@ -280,7 +284,7 @@ internal sealed class Vp8BitWriter : BitWriterBase
         uint pos = this.pos;
         foreach (ushort token in tokens)
         {
-            int proba = (token & Vp8Residual.FixedProbaBit) != 0 ? token & 0xff : probas[token & 0x3fff];
+            int proba = (token & Vp8Residual.FixedProbaBit) != 0 ? token & 0xff : Unsafe.Add(ref probasRef, (uint)(token & 0x3fff));
             int split = (range * proba) >> 8;
             if ((token >> 15) != 0)
             {
@@ -295,8 +299,8 @@ internal sealed class Vp8BitWriter : BitWriterBase
             if (range < 127)
             {
                 // Emit 'shift' bits out and renormalize.
-                int shift = norm[range];
-                range = newRange[range];
+                int shift = Unsafe.Add(ref norm, (uint)range);
+                range = Unsafe.Add(ref newRange, (uint)range);
                 value <<= shift;
                 nbBits += shift;
                 if (nbBits > 0)
@@ -654,7 +658,7 @@ internal sealed class Vp8BitWriter : BitWriterBase
     {
         Vp8EncoderSegmentHeader hdr = this.enc.SegmentHeader;
         Vp8EncoderProbabilities proba = this.enc.Proba;
-        if (this.PutBitUniform(hdr.NumSegments > 1 ? 1 : 0) != 0)
+        if (this.PutBitUniform(hdr.SegmentCount > 1 ? 1 : 0) != 0)
         {
             // We always 'update' the quant and filter strength values.
             int updateData = 1;

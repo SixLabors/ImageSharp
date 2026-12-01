@@ -13,7 +13,14 @@ namespace SixLabors.ImageSharp.Formats.Jxl.Components.VarDct;
 
 internal sealed partial class JxlVarDctDecoder
 {
+    /// <summary>
+    /// Owns the coefficients of the current group.
+    /// </summary>
     private IMemoryOwner<byte>? coefficientStorage;
+
+    /// <summary>
+    /// Owns the non-zero counts of the current group.
+    /// </summary>
     private IMemoryOwner<byte>? nonzeroStorage;
 
     /// <summary>
@@ -21,11 +28,34 @@ internal sealed partial class JxlVarDctDecoder
     /// </summary>
     private IMemoryOwner<uint>? entropyHistory;
 
+    /// <summary>
+    /// The coefficients of the current group, as bytes.
+    /// </summary>
     private Memory<byte> coefficientMemory;
+
+    /// <summary>
+    /// The non-zero counts of the current group.
+    /// </summary>
     private Memory<byte> nonzeroMemory;
+
+    /// <summary>
+    /// The LZ77 history of the coefficient decode.
+    /// </summary>
     private Memory<uint> coefficientHistoryMemory;
+
+    /// <summary>
+    /// The first coefficient of each component in the coefficient storage. Index 3 is the total count.
+    /// </summary>
     private InlineArray4<int> coefficientOffsets;
+
+    /// <summary>
+    /// The number of coefficients of each component.
+    /// </summary>
     private InlineArray4<int> coefficientCounts;
+
+    /// <summary>
+    /// The number of AC group columns of the frame.
+    /// </summary>
     private int acGroupColumns;
 
     /// <summary>

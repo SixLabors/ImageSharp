@@ -24,9 +24,9 @@ internal class Vp8Residual
     public const int FixedProbaBit = 1 << 14;
 
     /// <summary>
-    /// The probabilities and statistics of the current coefficient type.
+    /// The probabilities, statistics and level costs of the encoder. The encoder keeps one instance for its lifetime.
     /// </summary>
-    private Vp8EncoderProbabilities proba;
+    private readonly Vp8EncoderProbabilities proba;
 
     /// <summary>
     /// The start of the current coefficient type in the flat probability and statistics tables.
@@ -37,6 +37,12 @@ internal class Vp8Residual
     /// The start of the current coefficient type in the flat level cost table.
     /// </summary>
     private int costOffset;
+
+    /// <summary>
+    /// Initializes a new instance of the <see cref="Vp8Residual"/> class.
+    /// </summary>
+    /// <param name="proba">The probabilities, statistics and level costs of the encoder.</param>
+    public Vp8Residual(Vp8EncoderProbabilities proba) => this.proba = proba;
 
     /// <summary>
     /// Gets or sets the position of the first coefficient to code: 1 for the AC blocks of an intra 16x16 macroblock, else 0.
@@ -63,12 +69,10 @@ internal class Vp8Residual
     /// </summary>
     /// <param name="first">The position of the first coefficient to code.</param>
     /// <param name="coeffType">The coefficient type.</param>
-    /// <param name="prob">The encoder probabilities.</param>
-    public void Init(int first, int coeffType, Vp8EncoderProbabilities prob)
+    public void Init(int first, int coeffType)
     {
         this.First = first;
         this.CoeffType = coeffType;
-        this.proba = prob;
         this.probaOffset = coeffType * Vp8EncoderProbabilities.ProbasPerType;
         this.costOffset = coeffType * Vp8EncoderProbabilities.CostsPerType;
     }
@@ -122,33 +126,41 @@ internal class Vp8Residual
     public int RecordCoeffs(int ctx, ReadOnlySpan<short> coeffs)
     {
         this.SetCoeffs(coeffs);
-        Span<uint> stats = this.proba.Stats.AsSpan(this.probaOffset, Vp8EncoderProbabilities.ProbasPerType);
+
+        // All reads below are in range. The statistics of the coefficient type have NumBands * NumCtx * NumProbas entries. Each
+        // index is a (band, context) start plus a probability less than NumProbas. The coefficient positions are less than 16, and the
+        // band table has 17 entries. The levels are limited to MaxVariableLevel, which has an entry in the level code table.
+        ref uint stats = ref Unsafe.Add(ref MemoryMarshal.GetArrayDataReference(this.proba.Stats), (uint)this.probaOffset);
+        ref short coeffsRef = ref MemoryMarshal.GetReference(coeffs);
+        ref byte bands = ref MemoryMarshal.GetReference(WebpConstants.Vp8EncBands);
+        ref ushort levelCodes = ref MemoryMarshal.GetReference(WebpLookupTables.Vp8LevelCodes);
+        int last = this.Last;
         int n = this.First;
 
         // The band of the positions 0 and 1 is the position itself.
         int s = Vp8EncoderProbabilities.ProbaIndex(n, ctx);
-        if (this.Last < 0)
+        if (last < 0)
         {
-            RecordStats(0, ref stats[s]);
+            RecordStats(0, ref Unsafe.Add(ref stats, (uint)s));
             return 0;
         }
 
-        while (n <= this.Last)
+        while (n <= last)
         {
             int v;
-            RecordStats(1, ref stats[s]);  // order of record doesn't matter
-            while ((v = coeffs[n++]) == 0)
+            RecordStats(1, ref Unsafe.Add(ref stats, (uint)s));  // order of record doesn't matter
+            while ((v = Unsafe.Add(ref coeffsRef, (uint)n++)) == 0)
             {
-                RecordStats(0, ref stats[s + 1]);
-                s = Vp8EncoderProbabilities.ProbaIndex(WebpConstants.Vp8EncBands[n], 0);
+                RecordStats(0, ref Unsafe.Add(ref stats, (uint)(s + 1)));
+                s = Vp8EncoderProbabilities.ProbaIndex(Unsafe.Add(ref bands, (uint)n), 0);
             }
 
-            RecordStats(1, ref stats[s + 1]);
+            RecordStats(1, ref Unsafe.Add(ref stats, (uint)(s + 1)));
             bool bit = (uint)(v + 1) > 2u;
-            if (RecordStats(bit ? 1 : 0, ref stats[s + 2]) == 0)
+            if (RecordStats(bit ? 1 : 0, ref Unsafe.Add(ref stats, (uint)(s + 2))) == 0)
             {
                 // v = -1 or 1
-                s = Vp8EncoderProbabilities.ProbaIndex(WebpConstants.Vp8EncBands[n], 1);
+                s = Vp8EncoderProbabilities.ProbaIndex(Unsafe.Add(ref bands, (uint)n), 1);
             }
             else
             {
@@ -158,25 +170,27 @@ internal class Vp8Residual
                     v = WebpConstants.MaxVariableLevel;
                 }
 
-                int bits = WebpLookupTables.Vp8LevelCodes[v - 1][1];
-                int pattern = WebpLookupTables.Vp8LevelCodes[v - 1][0];
+                // The level code table holds the pattern and then the bits of each level.
+                nuint codeOffset = (uint)(2 * (v - 1));
+                int pattern = Unsafe.Add(ref levelCodes, codeOffset);
+                int bits = Unsafe.Add(ref levelCodes, codeOffset + 1);
                 int i;
                 for (i = 0; (pattern >>= 1) != 0; i++)
                 {
                     int mask = 2 << i;
                     if ((pattern & 1) != 0)
                     {
-                        RecordStats((bits & mask) != 0 ? 1 : 0, ref stats[s + 3 + i]);
+                        RecordStats((bits & mask) != 0 ? 1 : 0, ref Unsafe.Add(ref stats, (uint)(s + 3 + i)));
                     }
                 }
 
-                s = Vp8EncoderProbabilities.ProbaIndex(WebpConstants.Vp8EncBands[n], 2);
+                s = Vp8EncoderProbabilities.ProbaIndex(Unsafe.Add(ref bands, (uint)n), 2);
             }
         }
 
         if (n < 16)
         {
-            RecordStats(0, ref stats[s]);
+            RecordStats(0, ref Unsafe.Add(ref stats, (uint)s));
         }
 
         return 1;
@@ -199,109 +213,118 @@ internal class Vp8Residual
     public int RecordCoeffTokens(int ctx, ReadOnlySpan<short> coeffs, Span<ushort> tokens, ref int count)
     {
         this.SetCoeffs(coeffs);
-        Span<uint> stats = this.proba.Stats;
+
+        // All accesses below are in range. The token span has space for the tokens of a full macroblock. Each probability index is the
+        // start of the coefficient type plus a (band, context) start plus a probability less than NumProbas. Thus it is in the statistics
+        // table. The coefficient positions are less than 16, and the band table has 17 entries.
+        ref uint stats = ref MemoryMarshal.GetArrayDataReference(this.proba.Stats);
+        ref ushort tokensRef = ref MemoryMarshal.GetReference(tokens);
+        ref short coeffsRef = ref MemoryMarshal.GetReference(coeffs);
+        ref byte bands = ref MemoryMarshal.GetReference(WebpConstants.Vp8EncBands);
         int last = this.Last;
         int n = this.First;
 
         // The band of the positions 0 and 1 is the position itself.
         int baseId = this.probaOffset + Vp8EncoderProbabilities.ProbaIndex(n, ctx);
-        if (!AddToken(tokens, ref count, stats, last >= 0, baseId))
+        if (!AddToken(ref tokensRef, ref count, ref stats, last >= 0, baseId))
         {
             return 0;
         }
 
         while (n < 16)
         {
-            int c = coeffs[n++];
+            int c = Unsafe.Add(ref coeffsRef, (uint)n++);
             bool sign = c < 0;
             int v = sign ? -c : c;
-            if (!AddToken(tokens, ref count, stats, v != 0, baseId + 1))
+            if (!AddToken(ref tokensRef, ref count, ref stats, v != 0, baseId + 1))
             {
-                baseId = this.probaOffset + Vp8EncoderProbabilities.ProbaIndex(WebpConstants.Vp8EncBands[n], 0);
+                baseId = this.probaOffset + Vp8EncoderProbabilities.ProbaIndex(Unsafe.Add(ref bands, (uint)n), 0);
                 continue;
             }
 
-            if (!AddToken(tokens, ref count, stats, v > 1, baseId + 2))
+            if (!AddToken(ref tokensRef, ref count, ref stats, v > 1, baseId + 2))
             {
-                baseId = this.probaOffset + Vp8EncoderProbabilities.ProbaIndex(WebpConstants.Vp8EncBands[n], 1);
+                baseId = this.probaOffset + Vp8EncoderProbabilities.ProbaIndex(Unsafe.Add(ref bands, (uint)n), 1);
             }
             else
             {
-                if (!AddToken(tokens, ref count, stats, v > 4, baseId + 3))
+                if (!AddToken(ref tokensRef, ref count, ref stats, v > 4, baseId + 3))
                 {
-                    if (AddToken(tokens, ref count, stats, v != 2, baseId + 4))
+                    if (AddToken(ref tokensRef, ref count, ref stats, v != 2, baseId + 4))
                     {
-                        AddToken(tokens, ref count, stats, v == 4, baseId + 5);
+                        AddToken(ref tokensRef, ref count, ref stats, v == 4, baseId + 5);
                     }
                 }
-                else if (!AddToken(tokens, ref count, stats, v > 10, baseId + 6))
+                else if (!AddToken(ref tokensRef, ref count, ref stats, v > 10, baseId + 6))
                 {
-                    if (!AddToken(tokens, ref count, stats, v > 6, baseId + 7))
+                    if (!AddToken(ref tokensRef, ref count, ref stats, v > 6, baseId + 7))
                     {
-                        AddConstantToken(tokens, ref count, v == 6, 159);
+                        AddConstantToken(ref tokensRef, ref count, v == 6, 159);
                     }
                     else
                     {
-                        AddConstantToken(tokens, ref count, v >= 9, 165);
-                        AddConstantToken(tokens, ref count, (v & 1) == 0, 145);
+                        AddConstantToken(ref tokensRef, ref count, v >= 9, 165);
+                        AddConstantToken(ref tokensRef, ref count, (v & 1) == 0, 145);
                     }
                 }
                 else
                 {
                     int mask;
-                    ReadOnlySpan<byte> tab;
+                    ReadOnlySpan<byte> extraProbas;
                     int residue = v - 3;
                     if (residue < (8 << 1))
                     {
                         // Cat3 (3b)
-                        AddToken(tokens, ref count, stats, false, baseId + 8);
-                        AddToken(tokens, ref count, stats, false, baseId + 9);
+                        AddToken(ref tokensRef, ref count, ref stats, false, baseId + 8);
+                        AddToken(ref tokensRef, ref count, ref stats, false, baseId + 9);
                         residue -= 8 << 0;
                         mask = 1 << 2;
-                        tab = WebpConstants.Cat3;
+                        extraProbas = WebpConstants.Cat3;
                     }
                     else if (residue < (8 << 2))
                     {
                         // Cat4 (4b)
-                        AddToken(tokens, ref count, stats, false, baseId + 8);
-                        AddToken(tokens, ref count, stats, true, baseId + 9);
+                        AddToken(ref tokensRef, ref count, ref stats, false, baseId + 8);
+                        AddToken(ref tokensRef, ref count, ref stats, true, baseId + 9);
                         residue -= 8 << 1;
                         mask = 1 << 3;
-                        tab = WebpConstants.Cat4;
+                        extraProbas = WebpConstants.Cat4;
                     }
                     else if (residue < (8 << 3))
                     {
                         // Cat5 (5b)
-                        AddToken(tokens, ref count, stats, true, baseId + 8);
-                        AddToken(tokens, ref count, stats, false, baseId + 10);
+                        AddToken(ref tokensRef, ref count, ref stats, true, baseId + 8);
+                        AddToken(ref tokensRef, ref count, ref stats, false, baseId + 10);
                         residue -= 8 << 2;
                         mask = 1 << 4;
-                        tab = WebpConstants.Cat5;
+                        extraProbas = WebpConstants.Cat5;
                     }
                     else
                     {
                         // Cat6 (11b)
-                        AddToken(tokens, ref count, stats, true, baseId + 8);
-                        AddToken(tokens, ref count, stats, true, baseId + 10);
+                        AddToken(ref tokensRef, ref count, ref stats, true, baseId + 8);
+                        AddToken(ref tokensRef, ref count, ref stats, true, baseId + 10);
                         residue -= 8 << 3;
                         mask = 1 << 10;
-                        tab = WebpConstants.Cat6;
+                        extraProbas = WebpConstants.Cat6;
                     }
 
-                    int tabIdx = 0;
+                    // The table of each category has one probability for each extra bit, and the mask has one bit for each extra bit.
+                    ref byte tab = ref MemoryMarshal.GetReference(extraProbas);
                     while (mask != 0)
                     {
-                        AddConstantToken(tokens, ref count, (residue & mask) != 0, tab[tabIdx++]);
+                        AddConstantToken(ref tokensRef, ref count, (residue & mask) != 0, tab);
+                        tab = ref Unsafe.Add(ref tab, 1);
                         mask >>= 1;
                     }
                 }
 
-                baseId = this.probaOffset + Vp8EncoderProbabilities.ProbaIndex(WebpConstants.Vp8EncBands[n], 2);
+                baseId = this.probaOffset + Vp8EncoderProbabilities.ProbaIndex(Unsafe.Add(ref bands, (uint)n), 2);
             }
 
             // The sign bit has the probability 128. This gives the same bits as a uniform bit.
-            AddConstantToken(tokens, ref count, sign, 128);
-            if (n == 16 || !AddToken(tokens, ref count, stats, n <= last, baseId))
+            AddConstantToken(ref tokensRef, ref count, sign, 128);
+            if (n == 16 || !AddToken(ref tokensRef, ref count, ref stats, n <= last, baseId))
             {
                 return 1;   // EOB
             }
@@ -411,31 +434,31 @@ internal class Vp8Residual
     /// <summary>
     /// Adds a token with a variable probability and records its statistics.
     /// </summary>
-    /// <param name="tokens">The destination of the tokens.</param>
+    /// <param name="tokens">The first token of the destination. The caller keeps the destination large enough.</param>
     /// <param name="count">The number of tokens in <paramref name="tokens"/>.</param>
-    /// <param name="stats">The flat statistics table.</param>
+    /// <param name="stats">The first entry of the flat statistics table. The caller keeps the index in the table.</param>
     /// <param name="bit">The bit value.</param>
     /// <param name="probaIndex">The index of the probability in the flat probability table.</param>
     /// <returns>The value of <paramref name="bit"/>.</returns>
     [MethodImpl(InliningOptions.ShortMethod)]
-    private static bool AddToken(Span<ushort> tokens, ref int count, Span<uint> stats, bool bit, int probaIndex)
+    private static bool AddToken(ref ushort tokens, ref int count, ref uint stats, bool bit, int probaIndex)
     {
         int b = bit ? 1 : 0;
-        tokens[count++] = (ushort)((b << 15) | probaIndex);
-        RecordStats(b, ref stats[probaIndex]);
+        Unsafe.Add(ref tokens, (uint)count++) = (ushort)((b << 15) | probaIndex);
+        RecordStats(b, ref Unsafe.Add(ref stats, (uint)probaIndex));
         return bit;
     }
 
     /// <summary>
     /// Adds a token with a constant probability.
     /// </summary>
-    /// <param name="tokens">The destination of the tokens.</param>
+    /// <param name="tokens">The first token of the destination. The caller keeps the destination large enough.</param>
     /// <param name="count">The number of tokens in <paramref name="tokens"/>.</param>
     /// <param name="bit">The bit value.</param>
     /// <param name="proba">The probability.</param>
     [MethodImpl(InliningOptions.ShortMethod)]
-    private static void AddConstantToken(Span<ushort> tokens, ref int count, bool bit, int proba)
-        => tokens[count++] = (ushort)(((bit ? 1 : 0) << 15) | FixedProbaBit | proba);
+    private static void AddConstantToken(ref ushort tokens, ref int count, bool bit, int proba)
+        => Unsafe.Add(ref tokens, (uint)count++) = (ushort)(((bit ? 1 : 0) << 15) | FixedProbaBit | proba);
 
     /// <summary>
     /// Records one bit in a statistics entry.

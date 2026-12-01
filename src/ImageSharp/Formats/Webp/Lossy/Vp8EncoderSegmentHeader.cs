@@ -11,18 +11,21 @@ internal class Vp8EncoderSegmentHeader
     /// <summary>
     /// Initializes a new instance of the <see cref="Vp8EncoderSegmentHeader"/> class.
     /// </summary>
-    /// <param name="numSegments">Number of segments.</param>
-    public Vp8EncoderSegmentHeader(int numSegments)
+    /// <param name="segmentCount">Number of segments.</param>
+    public Vp8EncoderSegmentHeader(int segmentCount)
     {
-        this.NumSegments = numSegments;
-        this.UpdateMap = this.NumSegments > 1;
+        this.SegmentCount = segmentCount;
+        this.UpdateMap = this.SegmentCount > 1;
         this.Size = 0;
     }
 
     /// <summary>
-    /// Gets the actual number of segments. 1 segment only = unused.
+    /// Gets or sets the actual number of segments. 1 segment only = unused.
     /// </summary>
-    public int NumSegments { get; }
+    /// <remarks>
+    /// The encoder lowers the number when it merges equal segments.
+    /// </remarks>
+    public int SegmentCount { get; set; }
 
     /// <summary>
     /// Gets or sets a value indicating whether to update the segment map or not. Must be false if there's only 1 segment.

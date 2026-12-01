@@ -22,16 +22,34 @@ namespace SixLabors.ImageSharp.Formats.Tiff.Readers;
 internal class YCbCrTiffColor<TPixel> : TiffBaseColorDecoder<TPixel>
     where TPixel : unmanaged, IPixel<TPixel>
 {
+    /// <summary>
+    /// The allocator for the chroma expansion buffer.
+    /// </summary>
     private readonly MemoryAllocator memoryAllocator;
 
+    /// <summary>
+    /// The conversion from YCbCr to RGB.
+    /// </summary>
     private readonly TiffYCbCrOperator colorOperator;
 
+    /// <summary>
+    /// The horizontal and vertical chroma subsampling factors.
+    /// </summary>
     private readonly ushort[] ycbcrSubSampling;
 
+    /// <summary>
+    /// The configuration of the pixel operations.
+    /// </summary>
     private readonly Configuration configuration;
 
+    /// <summary>
+    /// The ICC profile conversion, or null when the frame has no profile to apply.
+    /// </summary>
     private readonly ColorProfileConverter? iccConverter;
 
+    /// <summary>
+    /// The options of the RGB source of the ICC conversion, or null without a conversion.
+    /// </summary>
     private readonly ColorConversionOptions? rgbSourceOptions;
 
     /// <summary>
@@ -194,6 +212,15 @@ internal class YCbCrTiffColor<TPixel> : TiffBaseColorDecoder<TPixel>
         }
     }
 
+    /// <summary>
+    /// Expands the subsampled chroma of chunky YCbCr data to one Cb and one Cr sample for each pixel.
+    /// </summary>
+    /// <param name="width">The width of the region.</param>
+    /// <param name="height">The height of the region.</param>
+    /// <param name="horizontalSubSampling">The horizontal subsampling factor.</param>
+    /// <param name="verticalSubSampling">The vertical subsampling factor.</param>
+    /// <param name="source">The subsampled chunky data.</param>
+    /// <param name="destination">The data with three samples for each pixel.</param>
     private static void ReverseChromaSubSampling(
         int width,
         int height,

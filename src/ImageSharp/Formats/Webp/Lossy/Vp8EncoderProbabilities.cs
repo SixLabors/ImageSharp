@@ -293,8 +293,9 @@ internal class Vp8EncoderProbabilities
     /// <returns>The cost in 1/256 bit units.</returns>
     private static int VariableLevelCost(int level, ReadOnlySpan<byte> probas)
     {
-        int pattern = WebpLookupTables.Vp8LevelCodes[level - 1][0];
-        int bits = WebpLookupTables.Vp8LevelCodes[level - 1][1];
+        ReadOnlySpan<ushort> levelCode = WebpLookupTables.Vp8LevelCodes.Slice(2 * (level - 1), 2);
+        int pattern = levelCode[0];
+        int bits = levelCode[1];
         int cost = 0;
         for (int i = 2; pattern != 0; i++)
         {

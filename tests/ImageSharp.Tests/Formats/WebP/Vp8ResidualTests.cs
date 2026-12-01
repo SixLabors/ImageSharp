@@ -53,8 +53,8 @@ public class Vp8ResidualTests
             }
         }
 
-        Vp8Residual residual = new();
-        residual.Init(first, coeffType, proba);
+        Vp8Residual residual = new(proba);
+        residual.Init(first, coeffType);
         return residual;
     }
 
@@ -83,7 +83,7 @@ public class Vp8ResidualTests
     private static void RunSetCoeffsTest()
     {
         // arrange
-        Vp8Residual residual = new();
+        Vp8Residual residual = new(new Vp8EncoderProbabilities());
         short[] coeffs = [110, 0, -2, 0, 0, 0, 0, 0, 0, -1, 0, 0, 0, 0, 0, 0];
 
         // act

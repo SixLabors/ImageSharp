@@ -57,12 +57,6 @@ internal static class Vp8Quantization
     private const int DSCALE = 1;   // storage descaling, needed to make the error fit byte
 
     /// <summary>
-    /// The offset between the two reconstruction buffers of the 4x4 mode pairs in <see cref="Vp8EncoderIterator.Scratch"/>.
-    /// Each buffer has 4 rows of 8 samples: the reconstructions of the two modes of a pair side by side.
-    /// </summary>
-    private const int PairBufferOffset = 8;
-
-    /// <summary>
     /// Gets the luma weights of the spectral distortion, one for each coefficient of a 4x4 block in raster order.
     /// Low frequencies have larger weights.
     /// </summary>
@@ -155,7 +149,7 @@ internal static class Vp8Quantization
             rdCur.SD = Mult8B(tlambda, LossyUtils.Vp8Disto16X16(ref srcSums, ref tmpDstRef, ref weights, ref scratch));
             rdCur.SD = doubled ? 2 * rdCur.SD : rdCur.SD;
             rdCur.H = header;
-            rdCur.R = it.GetCostLuma16(rdCur, proba, res);
+            rdCur.R = it.GetCostLuma16(rdCur, res);
 
             // The search always checks Intra16 first, so it can overwrite *rd directly.
             rdCur.SetRdScore(lambda);
@@ -241,9 +235,14 @@ internal static class Vp8Quantization
         Vp8Residual res = it.ResidualScratch;
 
         // The base references are taken once for the macroblock. The kernels get references at known offsets from them.
-        // - recon holds two pair buffers at offsets 0 and PairBufferOffset. Each mode pair writes its two reconstructions
-        //   side by side into one buffer. The buffer with the best reconstruction of the block so far is kept, so the next
-        //   pair writes into the other buffer. No clear is necessary: each pair writes its buffer before it is read.
+        // - Each mode pair writes its two reconstructions side by side, 8 samples wide, into one of two pair buffers. The buffer
+        //   with the best reconstruction of the block so far is kept, so the next pair writes into the other buffer. One buffer
+        //   is recon in Scratch. The other buffer starts at the block position in bestBlocks. When the first mode of a pair in
+        //   that buffer stays the best, the block is already in place and needs no copy. No clear is necessary. Each pair writes
+        //   its buffer before it is read.
+        // - The second reconstruction of a pair in bestBlocks covers the next 4 columns. In the same block row, these are the
+        //   samples of a later block, which that block writes again before it is read. Right of the last block column, these are
+        //   the first U columns of YuvOut2. The chroma search writes all chroma samples of YuvOut2 before it reads them.
         // - coeffs holds the 32 coefficients of a mode pair, and levels the 32 quantized levels after them.
         //   The quantizer writes all levels before the flatness and cost checks read them.
         // - bestBlocks is YuvOut2 from the luma offset. No swap occurs in the loop, so the span stays valid for the whole loop.
@@ -262,18 +261,22 @@ internal static class Vp8Quantization
         Span<int> srcSums = it.SourceSums;
 
         // All blocks have the coefficient type of intra 4x4 luma.
-        res.Init(0, 3, proba);
+        res.Init(0, 3);
         do
         {
             int i4 = it.I4;
             int bestMode = -1;
             nuint blockOffset = (nuint)WebpLookupTables.Vp8Scan[i4];
             ref byte src = ref Unsafe.Add(ref src0, blockOffset);
-            short[] modeCosts = it.GetCostModeI4(rd.ModesI4);
+            ReadOnlySpan<short> modeCosts = it.GetCostModeI4(rd.ModesI4);
             int ctx = it.TopNz[i4 & 3] + it.LeftNz[i4 >> 2];
             int srcSum = srcSums[i4];
-            nuint freeBuffer = 0;
-            nuint bestRecon = 0;
+            ref byte inPlace = ref Unsafe.Add(ref bestBlocksRef, blockOffset);
+
+            // The first pair writes into the block position, so a best first mode needs no copy.
+            bool freeIsInPlace = true;
+            bool bestIsInPlace = false;
+            nuint bestColumn = 0;
 
             rdi4.InitScore();
             it.MakeIntra4Preds();
@@ -284,7 +287,7 @@ internal static class Vp8Quantization
             for (int pair = 0; pair < WebpConstants.NumBModes; pair += 2)
             {
                 ref byte pred = ref Unsafe.Add(ref preds, (uint)Vp8Encoding.Vp8I4ModeOffsets[pair]);
-                ref byte pairRecon = ref Unsafe.Add(ref recon, freeBuffer);
+                ref byte pairRecon = ref freeIsInPlace ? ref inPlace : ref recon;
 
                 // Reconstruct. Each 4x4 block has its own non-zero bit.
                 Vp8Encoding.FTransform2<Vp8Encoding.RepeatedSourceOperator>(ref src, ref pred, ref coeffs, ref Unsafe.Add(ref coeffs, (nuint)16), ref scratch);
@@ -305,7 +308,7 @@ internal static class Vp8Quantization
                 }
                 else
                 {
-                    nz01 = Quantize2Blocks(ref coeffs, ref levels, ref dqm.Y1);
+                    nz01 = QuantizeBlocks(ref coeffs, ref levels, ref dqm.Y1, 2);
                 }
 
                 int nz0 = nz01 & 1;
@@ -359,7 +362,8 @@ internal static class Vp8Quantization
                         {
                             rdi4.CopyScore(rdTmp);
                             bestMode = mode;
-                            bestRecon = freeBuffer + (nuint)((mode - pair) * 4);
+                            bestIsInPlace = freeIsInPlace;
+                            bestColumn = (nuint)((mode - pair) * 4);
                             pairHasBest = true;
                             Unsafe.CopyBlockUnaligned(
                                 ref Unsafe.As<short, byte>(ref Unsafe.Add(ref bestLevels, (uint)(i4 * 16))),
@@ -378,7 +382,7 @@ internal static class Vp8Quantization
                 // Keep the buffer with the best reconstruction. The next pair writes into the other buffer.
                 if (pairHasBest)
                 {
-                    freeBuffer ^= PairBufferOffset;
+                    freeIsInPlace = !freeIsInPlace;
                 }
             }
 
@@ -395,8 +399,13 @@ internal static class Vp8Quantization
                 return false;
             }
 
-            // Copy the selected samples to the right place.
-            LossyUtils.Vp8Copy4X4(ref Unsafe.Add(ref recon, bestRecon), ref Unsafe.Add(ref bestBlocksRef, blockOffset));
+            // Copy the selected samples to the right place, unless they are already there. The source and the destination do not
+            // overlap: a second reconstruction in the block position starts 4 columns to the right of the block.
+            if (!bestIsInPlace || bestColumn != 0)
+            {
+                ref byte best = ref bestIsInPlace ? ref inPlace : ref recon;
+                LossyUtils.Vp8Copy4X4(ref Unsafe.Add(ref best, bestColumn), ref inPlace);
+            }
 
             rd.ModesI4[i4] = (byte)bestMode;
             it.TopNz[i4 & 3] = it.LeftNz[i4 >> 2] = rdi4.Nz != 0 ? 1 : 0;
@@ -423,8 +432,7 @@ internal static class Vp8Quantization
     /// <param name="it">The iterator at the current macroblock.</param>
     /// <param name="rd">The score that gets the selected mode, its levels and its diffusion errors. The method adds the chroma score to it.</param>
     /// <param name="segmentInfos">The segment parameters. The segment of the macroblock selects the entry.</param>
-    /// <param name="proba">The probabilities that give the coefficient costs.</param>
-    public static void PickBestUv(Vp8EncoderIterator it, ref Vp8ModeScore rd, Vp8SegmentInfo[] segmentInfos, Vp8EncoderProbabilities proba)
+    public static void PickBestUv(Vp8EncoderIterator it, ref Vp8ModeScore rd, Vp8SegmentInfo[] segmentInfos)
     {
         const int numBlocks = 8;
         Vp8SegmentInfo dqm = segmentInfos[it.CurrentMacroBlockInfo.Segment];
@@ -461,7 +469,7 @@ internal static class Vp8Quantization
                 continue;
             }
 
-            rdUv.R = it.GetCostUv(rdUv, proba, res);
+            rdUv.R = it.GetCostUv(rdUv, res);
             if (mode > 0 && IsFlat(ref MemoryMarshal.GetArrayDataReference(rdUv.UvLevels), numBlocks, WebpConstants.FlatnessLimitIUv))
             {
                 rdUv.R += WebpConstants.FlatnessPenality * numBlocks;
@@ -537,7 +545,7 @@ internal static class Vp8Quantization
         }
 
         Vp8Encoding.FTransformWht(ref tmp, ref dcTmp, ref scratch);
-        nz |= QuantizeBlock(ref dcTmp, ref MemoryMarshal.GetArrayDataReference(rd.YDcLevels), ref dqm.Y2) << 24;
+        nz |= QuantizeBlocks(ref dcTmp, ref MemoryMarshal.GetArrayDataReference(rd.YDcLevels), ref dqm.Y2, 1) << 24;
 
         if (it.DoTrellis)
         {
@@ -563,13 +571,14 @@ internal static class Vp8Quantization
         }
         else
         {
-            for (n = 0; n < 16; n += 2)
+            for (n = 0; n < 16; n++)
             {
                 // Zero-out the first coeff, so that: a) nz is correct below, and
                 // b) finding 'last' non-zero coeffs in SetResidualCoeffs() is simplified.
-                Unsafe.Add(ref tmp, (uint)(n * 16)) = Unsafe.Add(ref tmp, (uint)((n + 1) * 16)) = 0;
-                nz |= Quantize2Blocks(ref Unsafe.Add(ref tmp, (uint)(n * 16)), ref Unsafe.Add(ref yAcLevels, (uint)(n * 16)), ref dqm.Y1) << n;
+                Unsafe.Add(ref tmp, (uint)(n * 16)) = 0;
             }
+
+            nz |= QuantizeBlocks(ref tmp, ref yAcLevels, ref dqm.Y1, 16);
         }
 
         // Transform back.
@@ -628,7 +637,7 @@ internal static class Vp8Quantization
         }
         else
         {
-            nz = QuantizeBlock(ref tmp, ref levels, ref dqm.Y1);
+            nz = QuantizeBlocks(ref tmp, ref levels, ref dqm.Y1, 1);
         }
 
         Vp8Encoding.ITransformOne(ref reference, ref tmp, ref yuvOut, ref scratch);
@@ -675,10 +684,7 @@ internal static class Vp8Quantization
             CorrectDcValues(it, ref dqm.Uv, ref tmp, rd);
         }
 
-        for (n = 0; n < 8; n += 2)
-        {
-            nz |= Quantize2Blocks(ref Unsafe.Add(ref tmp, (uint)(n * 16)), ref Unsafe.Add(ref uvLevels, (uint)(n * 16)), ref dqm.Uv) << n;
-        }
+        nz |= QuantizeBlocks(ref tmp, ref uvLevels, ref dqm.Uv, 8);
 
         for (n = 0; n < 8; n += 2)
         {
@@ -746,8 +752,11 @@ internal static class Vp8Quantization
         long bestScore = Vp8ModeScore.MaxCost;
         int nz = 0;
         int mode;
-        bool isI16 = tryBothModes || it.CurrentMacroBlockInfo.MacroBlockType == Vp8MacroBlockType.I16X16;
-        Vp8SegmentInfo dqm = segmentInfos[it.CurrentMacroBlockInfo.Segment];
+
+        // The info of the macroblock does not move while the method runs. The mode setters of the iterator write the same info.
+        ref Vp8MacroBlockInfo macroBlock = ref it.CurrentMacroBlockInfo;
+        bool isI16 = tryBothModes || macroBlock.MacroBlockType == Vp8MacroBlockType.I16X16;
+        Vp8SegmentInfo dqm = segmentInfos[macroBlock.Segment];
 
         // Some empiric constants, of approximate order of magnitude.
         const int lambdaDi16 = 106;
@@ -813,7 +822,7 @@ internal static class Vp8Quantization
                 int bestI4Mode = -1;
                 long bestI4Score = Vp8ModeScore.MaxCost;
                 Span<byte> src = yuvIn[(Vp8EncoderIterator.YOffEnc + WebpLookupTables.Vp8Scan[it.I4])..];
-                short[] modeCosts = it.GetCostModeI4(rd.ModesI4);
+                ReadOnlySpan<short> modeCosts = it.GetCostModeI4(rd.ModesI4);
 
                 it.MakeIntra4Preds();
                 for (mode = 0; mode < WebpConstants.NumBModes; ++mode)
@@ -889,7 +898,7 @@ internal static class Vp8Quantization
 
         // SwapOut above can exchange the output buffers, so YuvOut is read after it.
         ref byte uvOut = ref Unsafe.Add(ref MemoryMarshal.GetReference(it.YuvOut), (nuint)Vp8EncoderIterator.UOffEnc);
-        nz |= ReconstructUv(it, dqm, rd, ref uvOut, it.CurrentMacroBlockInfo.UvMode);
+        nz |= ReconstructUv(it, dqm, rd, ref uvOut, macroBlock.UvMode);
 
         rd.Nz = (uint)nz;
         rd.Score = bestScore;
@@ -908,11 +917,12 @@ internal static class Vp8Quantization
     /// <param name="proba">The probabilities that give the coefficient costs of the trellis quantization.</param>
     public static void SimpleQuantize(Vp8EncoderIterator it, Vp8ModeScore rd, Vp8SegmentInfo[] segmentInfos, Vp8EncoderProbabilities proba)
     {
-        Vp8SegmentInfo dqm = segmentInfos[it.CurrentMacroBlockInfo.Segment];
+        ref Vp8MacroBlockInfo macroBlock = ref it.CurrentMacroBlockInfo;
+        Vp8SegmentInfo dqm = segmentInfos[macroBlock.Segment];
         Span<byte> yuvOut = it.YuvOut[Vp8EncoderIterator.YOffEnc..];
         ref byte yOut = ref MemoryMarshal.GetReference(yuvOut);
         int nz;
-        if (it.CurrentMacroBlockInfo.MacroBlockType == Vp8MacroBlockType.I16X16)
+        if (macroBlock.MacroBlockType == Vp8MacroBlockType.I16X16)
         {
             nz = ReconstructIntra16(it, dqm, rd, proba, ref yOut, it.Preds[it.PredIdx]);
         }
@@ -941,7 +951,7 @@ internal static class Vp8Quantization
         }
 
         ref byte uvOut = ref Unsafe.Add(ref MemoryMarshal.GetReference(it.YuvOut), (nuint)Vp8EncoderIterator.UOffEnc);
-        nz |= ReconstructUv(it, dqm, rd, ref uvOut, it.CurrentMacroBlockInfo.UvMode);
+        nz |= ReconstructUv(it, dqm, rd, ref uvOut, macroBlock.UvMode);
         rd.Nz = (uint)nz;
     }
 
@@ -1160,145 +1170,163 @@ internal static class Vp8Quantization
         => WebpLookupTables.Vp8LevelFixedCosts[level] + costs[offset + Math.Min(level, WebpConstants.MaxVariableLevel)];
 
     /// <summary>
-    /// Quantizes two 4x4 blocks. See <see cref="QuantizeBlock(ref short, ref short, ref Vp8Matrix)"/>.
+    /// Quantizes consecutive 4x4 blocks with one matrix. Each level is (|coefficient| + sharpen) * iQ + bias, shifted right by QFix
+    /// bits and limited to 2047, with the sign of the coefficient. The input gets the dequantized coefficients level * q.
     /// </summary>
-    /// <param name="input">The first of the 32 coefficients: 16 of the first block, then 16 of the second block.</param>
-    /// <param name="output">The first of the 32 levels, in the same block order.</param>
+    /// <remarks>
+    /// <para>
+    /// The method loads the matrix vectors once for all blocks, not once for each block.
+    /// </para>
+    /// <para>
+    /// With 256-bit and 512-bit vectors, the products use 16-bit lanes. A low multiply and a high multiply give the two halves of
+    /// each 32-bit product, and an unpack joins them. The 128-bit form widens the magnitudes and the reciprocals to 32-bit lanes
+    /// before one multiply. On Arm, the 16-bit high multiply is itself two widening multiplies, so the widen is the shorter form there.
+    /// </para>
+    /// </remarks>
+    /// <param name="input">
+    /// The first of the 16 * <paramref name="count"/> coefficients, block after block, each block in raster order. On return,
+    /// the dequantized coefficients.
+    /// </param>
+    /// <param name="output">The first of the 16 * <paramref name="count"/> levels, block after block, each block in zigzag order.</param>
     /// <param name="mtx">The quantization matrix.</param>
-    /// <returns>The non-zero bits: bit 0 for the first block, bit 1 for the second block.</returns>
-    [MethodImpl(InliningOptions.ShortMethod)]
-    public static int Quantize2Blocks(ref short input, ref short output, ref Vp8Matrix mtx)
+    /// <param name="count">The number of blocks, from 1 to 16.</param>
+    /// <returns>The non-zero bits: bit n is set when a level of block n is not zero.</returns>
+    public static int QuantizeBlocks(ref short input, ref short output, ref Vp8Matrix mtx, int count)
     {
-        if (Vector512.IsHardwareAccelerated)
-        {
-            // Lanes 0 to 15 hold the first block and lanes 16 to 31 the second block, both in raster order. Both blocks use
-            // the same matrix, so each matrix vector holds the 16 entries twice. The widen of the coefficients gives the
-            // first block in the low result and the second block in the high result, so both bias vectors are the 16 biases.
-            Vector256<short> sharpen = Vector256.LoadUnsafe(ref mtx.Sharpen[0]);
-            Vector256<ushort> iq = Vector256.LoadUnsafe(ref mtx.IQ[0]);
-            Vector256<short> q = Vector256.LoadUnsafe(ref mtx.Q[0]).AsInt16();
-            Vector512<uint> bias = Vector512.LoadUnsafe(ref mtx.Bias[0]);
-            Vector512<short> level = Quantize(
-                Vector512.LoadUnsafe(ref input),
-                Vector512.Create(sharpen, sharpen),
-                Vector512.Create(iq, iq),
-                bias,
-                bias,
-                Vector512.Create(q, q),
-                out Vector512<short> dequantized);
-
-            dequantized.StoreUnsafe(ref input);
-            Vector256<short> level0 = level.GetLower();
-            Vector256<short> level1 = level.GetUpper();
-            StoreZigzag(level0.GetLower(), level0.GetUpper(), ref output);
-            StoreZigzag(level1.GetLower(), level1.GetUpper(), ref Unsafe.Add(ref output, (nuint)16));
-            return (Vector256.EqualsAll(level0, Vector256<short>.Zero) ? 0 : 1) | (Vector256.EqualsAll(level1, Vector256<short>.Zero) ? 0 : 2);
-        }
-
-        int nz = QuantizeBlock(ref input, ref output, ref mtx);
-        nz |= QuantizeBlock(ref Unsafe.Add(ref input, (nuint)16), ref Unsafe.Add(ref output, (nuint)16), ref mtx) << 1;
-        return nz;
-    }
-
-    /// <summary>
-    /// Quantizes one 4x4 block. Each level is (|coefficient| + sharpen) * iQ + bias, shifted right by QFix bits and
-    /// limited to 2047, with the sign of the coefficient. The input gets the dequantized coefficient level * q.
-    /// </summary>
-    /// <param name="input">The first of the 16 coefficients in raster order. On return, the dequantized coefficients.</param>
-    /// <param name="output">The first of the 16 levels in zigzag order.</param>
-    /// <param name="mtx">The quantization matrix.</param>
-    /// <returns>1 if a level is not zero, else 0.</returns>
-    public static int QuantizeBlock(ref short input, ref short output, ref Vp8Matrix mtx)
-    {
+        int nz = 0;
+        int n = 0;
         if (Vector256.IsHardwareAccelerated)
         {
-            // Lane i holds coefficient i in raster order. The widen of the coefficients gives the coefficients 0 to 7 in the
-            // low result and 8 to 15 in the high result, so the bias vectors are the first 8 and the last 8 biases.
+            // Lane i of the 16-bit matrix vectors holds matrix entry i, as the coefficients of a block in raster order.
+            // The unpacks of the 16-bit products work in each 128-bit lane. The low unpack gives the products of the
+            // coefficients 0 to 3 and 8 to 11. The high unpack gives the products of the coefficients 4 to 7 and 12 to 15.
+            // The two bias vectors have the same lane layout. The pack also works in each 128-bit lane, so it puts the levels
+            // back in raster order.
             ref uint bias = ref mtx.Bias[0];
-            Vector256<short> level = Quantize(
-                Vector256.LoadUnsafe(ref input),
-                Vector256.LoadUnsafe(ref mtx.Sharpen[0]),
-                Vector256.LoadUnsafe(ref mtx.IQ[0]),
-                Vector256.LoadUnsafe(ref bias),
-                Vector256.LoadUnsafe(ref bias, 8),
-                Vector256.LoadUnsafe(ref mtx.Q[0]).AsInt16(),
-                out Vector256<short> dequantized);
+            Vector256<ushort> sharpen = Vector256.LoadUnsafe(ref mtx.Sharpen[0]).AsUInt16();
+            Vector256<ushort> iq = Vector256.LoadUnsafe(ref mtx.IQ[0]);
+            Vector256<short> q = Vector256.LoadUnsafe(ref mtx.Q[0]).AsInt16();
+            Vector256<int> biasLow = Vector256.Create(Vector128.LoadUnsafe(ref bias), Vector128.LoadUnsafe(ref bias, 8)).AsInt32();
+            Vector256<int> biasHigh = Vector256.Create(Vector128.LoadUnsafe(ref bias, 4), Vector128.LoadUnsafe(ref bias, 12)).AsInt32();
 
-            dequantized.StoreUnsafe(ref input);
-            StoreZigzag(level.GetLower(), level.GetUpper(), ref output);
-            return Vector256.EqualsAll(level, Vector256<short>.Zero) ? 0 : 1;
+            if (Vector512.IsHardwareAccelerated)
+            {
+                // Lanes 0 to 15 hold the first block and lanes 16 to 31 the second block. Each 256-bit half has the lane layout
+                // of one block above. All blocks use the same matrix, so each matrix vector holds the 256-bit vector twice.
+                Vector512<ushort> sharpen2 = Vector512.Create(sharpen, sharpen);
+                Vector512<ushort> iq2 = Vector512.Create(iq, iq);
+                Vector512<short> q2 = Vector512.Create(q, q);
+                Vector512<int> biasLow2 = Vector512.Create(biasLow, biasLow);
+                Vector512<int> biasHigh2 = Vector512.Create(biasHigh, biasHigh);
+                for (; n + 2 <= count; n += 2)
+                {
+                    ref short coefficients = ref Unsafe.Add(ref input, (uint)(n * 16));
+                    ref short levels = ref Unsafe.Add(ref output, (uint)(n * 16));
+                    Vector512<short> c = Vector512.LoadUnsafe(ref coefficients);
+                    Vector512<short> level = Quantize(c, sharpen2, iq2, biasLow2, biasHigh2, q2, out Vector512<short> dequantized);
+                    dequantized.StoreUnsafe(ref coefficients);
+
+                    Vector256<short> level0 = level.GetLower();
+                    Vector256<short> level1 = level.GetUpper();
+                    StoreZigzag(level0.GetLower(), level0.GetUpper(), ref levels);
+                    StoreZigzag(level1.GetLower(), level1.GetUpper(), ref Unsafe.Add(ref levels, (nuint)16));
+                    int nz01 = (Vector256.EqualsAll(level0, Vector256<short>.Zero) ? 0 : 1) | (Vector256.EqualsAll(level1, Vector256<short>.Zero) ? 0 : 2);
+                    nz |= nz01 << n;
+                }
+            }
+
+            // One block for each step: all blocks without 512-bit vectors, else the last block of an odd count.
+            for (; n < count; n++)
+            {
+                ref short coefficients = ref Unsafe.Add(ref input, (uint)(n * 16));
+                Vector256<short> c = Vector256.LoadUnsafe(ref coefficients);
+                Vector256<short> level = Quantize(c, sharpen, iq, biasLow, biasHigh, q, out Vector256<short> dequantized);
+                dequantized.StoreUnsafe(ref coefficients);
+                StoreZigzag(level.GetLower(), level.GetUpper(), ref Unsafe.Add(ref output, (uint)(n * 16)));
+                nz |= (Vector256.EqualsAll(level, Vector256<short>.Zero) ? 0 : 1) << n;
+            }
+
+            return nz;
         }
 
         if (Vector128.IsHardwareAccelerated)
         {
-            // The first call takes the coefficients 0 to 7 and the second call the coefficients 8 to 15.
-            ref short sharpen = ref mtx.Sharpen[0];
-            ref ushort iq = ref mtx.IQ[0];
+            // Each block takes two steps: the coefficients 0 to 7, then the coefficients 8 to 15. The bias vectors of each step are
+            // the biases of its first 4 and its last 4 coefficients, because the widen keeps the lane order.
             ref uint bias = ref mtx.Bias[0];
             ref short q = ref Unsafe.As<ushort, short>(ref mtx.Q[0]);
-            Vector128<short> level0 = Quantize(
-                Vector128.LoadUnsafe(ref input),
-                Vector128.LoadUnsafe(ref sharpen),
-                Vector128.LoadUnsafe(ref iq),
-                Vector128.LoadUnsafe(ref bias),
-                Vector128.LoadUnsafe(ref bias, 4),
-                Vector128.LoadUnsafe(ref q),
-                out Vector128<short> dequantized0);
+            Vector128<short> sharpen0 = Vector128.LoadUnsafe(ref mtx.Sharpen[0]);
+            Vector128<short> sharpen8 = Vector128.LoadUnsafe(ref mtx.Sharpen[0], 8);
+            Vector128<ushort> iq0 = Vector128.LoadUnsafe(ref mtx.IQ[0]);
+            Vector128<ushort> iq8 = Vector128.LoadUnsafe(ref mtx.IQ[0], 8);
+            Vector128<short> q0 = Vector128.LoadUnsafe(ref q);
+            Vector128<short> q8 = Vector128.LoadUnsafe(ref q, 8);
+            Vector128<uint> bias0 = Vector128.LoadUnsafe(ref bias);
+            Vector128<uint> bias4 = Vector128.LoadUnsafe(ref bias, 4);
+            Vector128<uint> bias8 = Vector128.LoadUnsafe(ref bias, 8);
+            Vector128<uint> bias12 = Vector128.LoadUnsafe(ref bias, 12);
+            for (; n < count; n++)
+            {
+                ref short coefficients = ref Unsafe.Add(ref input, (uint)(n * 16));
+                Vector128<short> c0 = Vector128.LoadUnsafe(ref coefficients);
+                Vector128<short> c8 = Vector128.LoadUnsafe(ref coefficients, 8);
+                Vector128<short> level0 = Quantize(c0, sharpen0, iq0, bias0, bias4, q0, out Vector128<short> dequantized0);
+                Vector128<short> level8 = Quantize(c8, sharpen8, iq8, bias8, bias12, q8, out Vector128<short> dequantized8);
+                dequantized0.StoreUnsafe(ref coefficients);
+                dequantized8.StoreUnsafe(ref coefficients, 8);
+                StoreZigzag(level0, level8, ref Unsafe.Add(ref output, (uint)(n * 16)));
+                nz |= (Vector128.EqualsAll(level0 | level8, Vector128<short>.Zero) ? 0 : 1) << n;
+            }
 
-            Vector128<short> level8 = Quantize(
-                Vector128.LoadUnsafe(ref input, 8),
-                Vector128.LoadUnsafe(ref sharpen, 8),
-                Vector128.LoadUnsafe(ref iq, 8),
-                Vector128.LoadUnsafe(ref bias, 8),
-                Vector128.LoadUnsafe(ref bias, 12),
-                Vector128.LoadUnsafe(ref q, 8),
-                out Vector128<short> dequantized8);
-
-            dequantized0.StoreUnsafe(ref input);
-            dequantized8.StoreUnsafe(ref input, 8);
-            StoreZigzag(level0, level8, ref output);
-            return Vector128.EqualsAll(level0 | level8, Vector128<short>.Zero) ? 0 : 1;
+            return nz;
         }
 
-        int last = -1;
         ref byte zigzag = ref MemoryMarshal.GetReference(WebpConstants.Zigzag);
-        for (nuint n = 0; n < 16; ++n)
+        for (; n < count; n++)
         {
-            int j = Unsafe.Add(ref zigzag, n);
-            ref short inJ = ref Unsafe.Add(ref input, (nuint)j);
-            bool sign = inJ < 0;
-            uint coeff = (uint)((sign ? -inJ : inJ) + mtx.Sharpen[j]);
-            if (coeff > mtx.ZThresh[j])
+            ref short coefficients = ref Unsafe.Add(ref input, (uint)(n * 16));
+            ref short levels = ref Unsafe.Add(ref output, (uint)(n * 16));
+            int last = -1;
+            for (nuint i = 0; i < 16; ++i)
             {
-                uint q = mtx.Q[j];
-                uint iQ = mtx.IQ[j];
-                uint b = mtx.Bias[j];
-                int level = QuantDiv(coeff, iQ, b);
-                if (level > MaxLevel)
+                int j = Unsafe.Add(ref zigzag, i);
+                ref short inJ = ref Unsafe.Add(ref coefficients, (nuint)j);
+                bool sign = inJ < 0;
+                uint coeff = (uint)((sign ? -inJ : inJ) + mtx.Sharpen[j]);
+                if (coeff > mtx.ZThresh[j])
                 {
-                    level = MaxLevel;
-                }
+                    uint qj = mtx.Q[j];
+                    uint iQ = mtx.IQ[j];
+                    uint b = mtx.Bias[j];
+                    int level = QuantDiv(coeff, iQ, b);
+                    if (level > MaxLevel)
+                    {
+                        level = MaxLevel;
+                    }
 
-                if (sign)
-                {
-                    level = -level;
-                }
+                    if (sign)
+                    {
+                        level = -level;
+                    }
 
-                inJ = (short)(level * (int)q);
-                Unsafe.Add(ref output, n) = (short)level;
-                if (level != 0)
+                    inJ = (short)(level * (int)qj);
+                    Unsafe.Add(ref levels, i) = (short)level;
+                    if (level != 0)
+                    {
+                        last = (int)i;
+                    }
+                }
+                else
                 {
-                    last = (int)n;
+                    Unsafe.Add(ref levels, i) = 0;
+                    inJ = 0;
                 }
             }
-            else
-            {
-                Unsafe.Add(ref output, n) = 0;
-                inJ = 0;
-            }
+
+            nz |= (last >= 0 ? 1 : 0) << n;
         }
 
-        return last >= 0 ? 1 : 0;
+        return nz;
     }
 
     /// <summary>
@@ -1349,31 +1377,46 @@ internal static class Vp8Quantization
     }
 
     /// <summary>
-    /// Quantizes the coefficients of a vector, one coefficient in each lane, with the steps of the 128-bit form.
+    /// Quantizes the coefficients of one 4x4 block in raster order, one coefficient in each 16-bit lane, with 16-bit products.
     /// </summary>
+    /// <remarks>
+    /// <para>
+    /// The low multiply and the high multiply give the low and high 16 bits of each product |coefficient| + sharpen times iQ.
+    /// The unpacks join the halves to the exact 32-bit products. Then the steps and the limits are the same as in the 128-bit form,
+    /// so the levels are the same.
+    /// </para>
+    /// <para>
+    /// The signed saturating pack keeps each level up to 32767 and gives 32767 for a larger level. The limit then gives 2047 for
+    /// both, as the scalar form does.
+    /// </para>
+    /// </remarks>
     /// <param name="coefficients">The coefficients.</param>
     /// <param name="sharpen">The sharpening biases, one for each lane.</param>
     /// <param name="iq">The fixed-point reciprocals of the steps, one for each lane.</param>
-    /// <param name="biasLow">The rounding biases of the lanes in the low half.</param>
-    /// <param name="biasHigh">The rounding biases of the lanes in the high half.</param>
+    /// <param name="biasLow">The rounding biases of the products of the low unpack: the coefficients 0 to 3, then 8 to 11.</param>
+    /// <param name="biasHigh">The rounding biases of the products of the high unpack: the coefficients 4 to 7, then 12 to 15.</param>
     /// <param name="q">The steps, one for each lane.</param>
     /// <param name="dequantized">The dequantized coefficients, level * q, in the low 16 bits.</param>
     /// <returns>The signed levels, limited to 2047 in magnitude.</returns>
     [MethodImpl(InliningOptions.ShortMethod)]
     private static Vector256<short> Quantize(
         Vector256<short> coefficients,
-        Vector256<short> sharpen,
+        Vector256<ushort> sharpen,
         Vector256<ushort> iq,
-        Vector256<uint> biasLow,
-        Vector256<uint> biasHigh,
+        Vector256<int> biasLow,
+        Vector256<int> biasHigh,
         Vector256<short> q,
         out Vector256<short> dequantized)
     {
-        (Vector256<uint> magnitudeLow, Vector256<uint> magnitudeHigh) = Vector256.Widen((Vector256.Abs(coefficients) + sharpen).AsUInt16());
-        (Vector256<uint> iqLow, Vector256<uint> iqHigh) = Vector256.Widen(iq);
-        Vector256<uint> levelLow = Vector256.ShiftRightLogical((magnitudeLow * iqLow) + biasLow, WebpConstants.QFix);
-        Vector256<uint> levelHigh = Vector256.ShiftRightLogical((magnitudeHigh * iqHigh) + biasHigh, WebpConstants.QFix);
-        Vector256<short> level = Vector256.Min(Vector256.Narrow(levelLow, levelHigh), Vector256.Create((ushort)MaxLevel)).AsInt16();
+        Vector256<ushort> magnitude = Vector256.Abs(coefficients).AsUInt16() + sharpen;
+        Vector256<short> productLow = (magnitude * iq).AsInt16();
+        Vector256<short> productHigh = Vector256_.MultiplyHigh(magnitude, iq).AsInt16();
+
+        // Each 32-bit lane of an unpack holds one product. The low half is in its low 16 bits, and the high half is in its high 16 bits.
+        // The sum with the bias does not wrap, so the logical shift gives the same level as the unsigned scalar division.
+        Vector256<int> levelLow = Vector256.ShiftRightLogical(Vector256_.UnpackLow(productLow, productHigh).AsInt32() + biasLow, WebpConstants.QFix);
+        Vector256<int> levelHigh = Vector256.ShiftRightLogical(Vector256_.UnpackHigh(productLow, productHigh).AsInt32() + biasHigh, WebpConstants.QFix);
+        Vector256<short> level = Vector256.Min(Vector256_.PackSignedSaturate(levelLow, levelHigh), Vector256.Create((short)MaxLevel));
         Vector256<short> sign = Vector256.ShiftRightArithmetic(coefficients, 15);
         level = (level ^ sign) - sign;
         dequantized = level * q;
@@ -1381,31 +1424,33 @@ internal static class Vp8Quantization
     }
 
     /// <summary>
-    /// Quantizes the coefficients of a vector, one coefficient in each lane, with the steps of the 128-bit form.
+    /// Quantizes the coefficients of two 4x4 blocks, one coefficient in each 16-bit lane, with 16-bit products. Each 256-bit half
+    /// holds one block with the lane layout of the 256-bit form.
     /// </summary>
     /// <param name="coefficients">The coefficients.</param>
     /// <param name="sharpen">The sharpening biases, one for each lane.</param>
     /// <param name="iq">The fixed-point reciprocals of the steps, one for each lane.</param>
-    /// <param name="biasLow">The rounding biases of the lanes in the low half.</param>
-    /// <param name="biasHigh">The rounding biases of the lanes in the high half.</param>
+    /// <param name="biasLow">The rounding biases of the products of the low unpack, in each 256-bit half as in the 256-bit form.</param>
+    /// <param name="biasHigh">The rounding biases of the products of the high unpack, in each 256-bit half as in the 256-bit form.</param>
     /// <param name="q">The steps, one for each lane.</param>
     /// <param name="dequantized">The dequantized coefficients, level * q, in the low 16 bits.</param>
     /// <returns>The signed levels, limited to 2047 in magnitude.</returns>
     [MethodImpl(InliningOptions.ShortMethod)]
     private static Vector512<short> Quantize(
         Vector512<short> coefficients,
-        Vector512<short> sharpen,
+        Vector512<ushort> sharpen,
         Vector512<ushort> iq,
-        Vector512<uint> biasLow,
-        Vector512<uint> biasHigh,
+        Vector512<int> biasLow,
+        Vector512<int> biasHigh,
         Vector512<short> q,
         out Vector512<short> dequantized)
     {
-        (Vector512<uint> magnitudeLow, Vector512<uint> magnitudeHigh) = Vector512.Widen((Vector512.Abs(coefficients) + sharpen).AsUInt16());
-        (Vector512<uint> iqLow, Vector512<uint> iqHigh) = Vector512.Widen(iq);
-        Vector512<uint> levelLow = Vector512.ShiftRightLogical((magnitudeLow * iqLow) + biasLow, WebpConstants.QFix);
-        Vector512<uint> levelHigh = Vector512.ShiftRightLogical((magnitudeHigh * iqHigh) + biasHigh, WebpConstants.QFix);
-        Vector512<short> level = Vector512.Min(Vector512.Narrow(levelLow, levelHigh), Vector512.Create((ushort)MaxLevel)).AsInt16();
+        Vector512<ushort> magnitude = Vector512.Abs(coefficients).AsUInt16() + sharpen;
+        Vector512<short> productLow = (magnitude * iq).AsInt16();
+        Vector512<short> productHigh = Vector512_.MultiplyHigh(magnitude, iq).AsInt16();
+        Vector512<int> levelLow = Vector512.ShiftRightLogical(Vector512_.UnpackLow(productLow, productHigh).AsInt32() + biasLow, WebpConstants.QFix);
+        Vector512<int> levelHigh = Vector512.ShiftRightLogical(Vector512_.UnpackHigh(productLow, productHigh).AsInt32() + biasHigh, WebpConstants.QFix);
+        Vector512<short> level = Vector512.Min(Vector512_.PackSignedSaturate(levelLow, levelHigh), Vector512.Create((short)MaxLevel));
         Vector512<short> sign = Vector512.ShiftRightArithmetic(coefficients, 15);
         level = (level ^ sign) - sign;
         dequantized = level * q;

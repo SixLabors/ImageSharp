@@ -96,6 +96,31 @@ internal class Vp8SegmentInfo
     public int LambdaTrellisI16 { get; set; }
 
     /// <summary>
+    /// Sets all values of this segment to the values of another segment. The matrices are copied, not shared.
+    /// </summary>
+    /// <param name="other">The segment to copy.</param>
+    public void CopyFrom(Vp8SegmentInfo other)
+    {
+        this.Y1 = other.Y1;
+        this.Y2 = other.Y2;
+        this.Uv = other.Uv;
+        this.Alpha = other.Alpha;
+        this.Beta = other.Beta;
+        this.Quant = other.Quant;
+        this.FStrength = other.FStrength;
+        this.MaxEdge = other.MaxEdge;
+        this.I4Penalty = other.I4Penalty;
+        this.MinDisto = other.MinDisto;
+        this.LambdaI16 = other.LambdaI16;
+        this.LambdaI4 = other.LambdaI4;
+        this.TLambda = other.TLambda;
+        this.LambdaUv = other.LambdaUv;
+        this.LambdaMode = other.LambdaMode;
+        this.LambdaTrellisI4 = other.LambdaTrellisI4;
+        this.LambdaTrellisI16 = other.LambdaTrellisI16;
+    }
+
+    /// <summary>
     /// Raises <see cref="MaxEdge"/> to the largest magnitude of the first three AC coefficients of the Y2 block, when it is larger.
     /// </summary>
     /// <remarks>

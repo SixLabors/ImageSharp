@@ -694,73 +694,29 @@ public partial class WebpEncoderTests
     }
 
     /// <summary>
-    /// The lossy encoder selects the alpha filter with the fast filter selection of libwebp. A plane with 16 alpha values or fewer uses no filter.
-    /// At efforts 0 to 3, a plane with 17 to 192 values makes one trial with the estimated filter. Thus the ALPH header records that filter.
-    /// The alpha data is lossless, so the decoded alpha is equal to the source alpha.
+    /// The lossy encoder selects the alpha filter as the fast filter selection of libwebp does. At effort 3 the encoder makes one trial,
+    /// so the ALPH header holds the selected filter. Each fixture has an alpha plane for which one filter wins. The alpha is lossless.
     /// </summary>
-    /// <remarks>
-    /// The alpha value at (x, y) is ((columnStep * x) &amp; columnMask) + ((rowStep * y) &amp; rowMask). The estimate samples every second value of
-    /// every second row. A sample puts |value - prediction| / 16 in a bin, and the filter with the lowest sum of used bin indices wins. A tie keeps
-    /// the first filter in the order None, Horizontal, Vertical, Gradient. The sums of the column term and the row term stay in 0..255, so the
-    /// gradient prediction of each case is exact.
-    /// <list type="bullet">
-    /// <item>(80 * x) &amp; 240 has 16 values, so the filter is None.</item>
-    /// <item>7 * x + ((48 * y) &amp; 48) has 80 values. The horizontal and the gradient differences are in bin 0. The vertical differences are 16 and
-    /// the running mean differences reach 24, so these filters use bin 1. Horizontal wins the tie with Gradient.</item>
-    /// <item>(40 * x) &amp; 248 has 32 values and equal rows. The vertical and the gradient differences are 0. Vertical wins the tie.</item>
-    /// <item>((40 * x) &amp; 120) + ((24 * y) &amp; 120) has 31 values. Only the gradient differences are 0, so the filter is Gradient.</item>
-    /// </list>
-    /// </remarks>
-    /// <param name="width">The image width.</param>
-    /// <param name="columnStep">The step of the column term.</param>
-    /// <param name="columnMask">The mask of the column term.</param>
-    /// <param name="rowStep">The step of the row term.</param>
-    /// <param name="rowMask">The mask of the row term.</param>
-    /// <param name="expectedFilter">The expected filter in bits 2 and 3 of the ALPH header: 0 None, 1 Horizontal, 2 Vertical, 3 Gradient.</param>
+    /// <param name="provider">The image provider.</param>
+    /// <param name="expectedFilter">The expected filter in bits 2 and 3 of the ALPH header.</param>
+    /// <typeparam name="TPixel">The pixel type.</typeparam>
     [Theory]
-    [InlineData(64, 80, 240, 0, 0, 0)]
-    [InlineData(20, 7, 255, 48, 48, 1)]
-    [InlineData(64, 40, 248, 0, 0, 2)]
-    [InlineData(64, 40, 120, 24, 120, 3)]
-    public void Encode_Lossy_AlphaFilter_FollowsFastFilterSelection(int width, int columnStep, int columnMask, int rowStep, int rowMask, int expectedFilter)
+    [WithFile(Lossy.AlphaFilterNone, PixelTypes.Rgba32, (int)WebpAlphaFilterType.None)]
+    [WithFile(Lossy.AlphaFilterHorizontal, PixelTypes.Rgba32, (int)WebpAlphaFilterType.Horizontal)]
+    [WithFile(Lossy.AlphaFilterVertical, PixelTypes.Rgba32, (int)WebpAlphaFilterType.Vertical)]
+    [WithFile(Lossy.AlphaFilterGradient, PixelTypes.Rgba32, (int)WebpAlphaFilterType.Gradient)]
+    public void Encode_Lossy_AlphaFilter_FollowsFastFilterSelection<TPixel>(TestImageProvider<TPixel> provider, int expectedFilter)
+        where TPixel : unmanaged, IPixel<TPixel>
     {
-        const int height = 64;
-        using Image<A8> expected = new(width, height);
-        expected.ProcessPixelRows(accessor =>
-        {
-            for (int y = 0; y < accessor.Height; y++)
-            {
-                Span<A8> row = accessor.GetRowSpan(y);
-                for (int x = 0; x < row.Length; x++)
-                {
-                    row[x] = new A8((byte)(((columnStep * x) & columnMask) + ((rowStep * y) & rowMask)));
-                }
-            }
-        });
-
-        // Effort 3 tries no filter as a second trial only for a plane with more than 192 values.
-        WebpEncoder encoder = new()
-        {
-            FileFormat = WebpFileFormatType.Lossy,
-            Method = WebpEncodingMethod.Level3
-        };
-
-        using Image<Rgba32> image = expected.CloneAs<Rgba32>();
+        using Image<TPixel> image = provider.GetImage();
         using MemoryStream stream = new();
-        image.Save(stream, encoder);
+        image.Save(stream, new WebpEncoder { FileFormat = WebpFileFormatType.Lossy, Method = WebpEncodingMethod.Level3 });
         byte[] data = stream.ToArray();
 
-        // RIFF chunks start after the 12-byte file header. Each chunk has a 4-byte type, a 4-byte size, and a payload with padding to an even length.
         // The first payload byte of ALPH is the alpha header.
-        int offset = 12;
-        while (!data.AsSpan(offset, 4).SequenceEqual("ALPH"u8))
-        {
-            int size = BinaryPrimitives.ReadInt32LittleEndian(data.AsSpan(offset + 4));
-            offset += 8 + size + (size & 1);
-        }
+        Assert.Equal(expectedFilter, (GetChunk(data, "ALPH"u8)[0] >> 2) & 0x03);
 
-        Assert.Equal(expectedFilter, (data[offset + 8] >> 2) & 0x03);
-
+        using Image<A8> expected = image.CloneAs<A8>();
         using Image<A8> actual = Image.Load<A8>(data);
         ImageComparer.Exact.VerifySimilarity(expected, actual);
     }
@@ -859,6 +815,55 @@ public partial class WebpEncoderTests
         ImageComparer.Exact.VerifySimilarity(unchanged, source);
     }
 
+    /// <summary>
+    /// The lossy encoder writes the same VP8 bitstream as libwebp for the same source and settings. The libwebp file comes from the one-call
+    /// API (quality 75, method 4, the default preset). The non-square image checks that the chroma quantizer uses all macroblocks. The
+    /// image with flat 4x4 blocks checks the flat block test of the 4x4 mode search.
+    /// </summary>
+    /// <param name="provider">The source image provider.</param>
+    /// <param name="libwebpFile">The libwebp encode of the source.</param>
+    /// <typeparam name="TPixel">The pixel type.</typeparam>
+    [Theory]
+    [WithFile(Lossy.NonSquareSource, PixelTypes.Rgba32, Lossy.NonSquareLibwebp)]
+    [WithFile(Lossy.FlatBlocksSource, PixelTypes.Rgba32, Lossy.FlatBlocksLibwebp)]
+    public void Encode_Lossy_MatchesLibwebp<TPixel>(TestImageProvider<TPixel> provider, string libwebpFile)
+        where TPixel : unmanaged, IPixel<TPixel>
+    {
+        using Image<TPixel> image = provider.GetImage();
+        using MemoryStream stream = new();
+        image.Save(stream, new WebpEncoder
+        {
+            FileFormat = WebpFileFormatType.Lossy,
+            Quality = 75,
+            Method = WebpEncodingMethod.Level4,
+            SpatialNoiseShaping = 50,
+            FilterStrength = 60,
+            EntropyPasses = 1
+        });
+
+        byte[] expected = TestFile.Create(libwebpFile).Bytes;
+        Assert.Equal(GetChunk(expected, "VP8 "u8).ToArray(), GetChunk(stream.ToArray(), "VP8 "u8).ToArray());
+    }
+
+    /// <summary>
+    /// Gets the payload of the first chunk of a type. RIFF chunks start after the 12-byte file header. Each chunk has a 4-byte type, a
+    /// 4-byte size, and a payload with padding to an even length.
+    /// </summary>
+    /// <param name="data">The WebP file.</param>
+    /// <param name="type">The chunk type.</param>
+    /// <returns>The chunk payload.</returns>
+    private static ReadOnlySpan<byte> GetChunk(byte[] data, ReadOnlySpan<byte> type)
+    {
+        int offset = 12;
+        while (!data.AsSpan(offset, 4).SequenceEqual(type))
+        {
+            int size = BinaryPrimitives.ReadInt32LittleEndian(data.AsSpan(offset + 4));
+            offset += 8 + size + (size & 1);
+        }
+
+        return data.AsSpan(offset + 8, BinaryPrimitives.ReadInt32LittleEndian(data.AsSpan(offset + 4)));
+    }
+
     public static void RunEncodeLossy_WithPeakImage()
     {
         TestImageProvider<Rgba32> provider = TestImageProvider<Rgba32>.File(TestImageLossyFullPath);
@@ -909,7 +914,7 @@ public partial class WebpEncoderTests
         await using MemoryStream memoryStream = new();
         await using NonSeekableStream nonSeekable = new(memoryStream);
 
-        await image.SaveAsync(nonSeekable, encoder);
+        await image.SaveAsync(nonSeekable, encoder, TestContext.Current.CancellationToken);
 
         Assert.True(seekable.ToArray().SequenceEqual(memoryStream.ToArray()));
     }
@@ -924,5 +929,26 @@ public partial class WebpEncoderTests
         }
 
         return ImageComparer.Tolerant(tolerance);
+    }
+
+    /// <summary>
+    /// The duration field of the ANMF chunk has 24 bits, in milliseconds. A longer duration is written as the longest duration that the
+    /// field holds. See the WebP Container Specification, the ANMF chunk: https://developers.google.com/speed/webp/docs/riff_container.
+    /// </summary>
+    [Fact]
+    public void Encode_FrameDurationOutsideField_IsSaturated()
+    {
+        using Image<Rgba32> image = new(8, 8);
+        image.Frames.AddFrame(image.Frames.RootFrame);
+        image.Frames.RootFrame.Metadata.GetWebpMetadata().FrameDelay = 1U << 25;
+        image.Frames[1].Metadata.GetWebpMetadata().FrameDelay = 100;
+
+        using MemoryStream stream = new();
+        image.Save(stream, new WebpEncoder { FileFormat = WebpFileFormatType.Lossless });
+        stream.Position = 0;
+        using Image<Rgba32> decoded = Image.Load<Rgba32>(stream);
+
+        Assert.Equal((1U << 24) - 1, decoded.Frames.RootFrame.Metadata.GetWebpMetadata().FrameDelay);
+        Assert.Equal(100U, decoded.Frames[1].Metadata.GetWebpMetadata().FrameDelay);
     }
 }

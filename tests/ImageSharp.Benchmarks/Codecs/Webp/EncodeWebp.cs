@@ -119,13 +119,13 @@ public class EncodeWebp
     Toolchain=InProcessEmitToolchain  IterationCount=10  IterationTime=100ms
     WarmupCount=10  DOTNET_GCHighMemPercent=0x63
 
-    | Method            | Layout      |       Mean |     Error |   StdDev | Ratio | RatioSD |      Gen0 |      Gen1 |      Gen2 | Allocated | Alloc Ratio |
-    |-------------------|-------------|-----------:|----------:|---------:|------:|--------:|----------:|----------:|----------:|----------:|------------:|
-    | 'Magick Webp'     | Lossless    | 2,175.6 ms |  14.72 ms |  9.73 ms |  1.00 |    0.01 |         - |         - |         - |  14.61 KB |        1.00 |
-    | 'ImageSharp Webp' | Lossless    | 1,288.6 ms | 103.56 ms | 68.50 ms |  0.59 |    0.03 | 1000.0000 | 1000.0000 | 1000.0000 | 183.45 KB |       12.56 |
-    | 'Magick Webp'     | LossyAlpha  |   517.9 ms |  39.91 ms | 26.40 ms |  1.00 |    0.07 |         - |         - |         - |  16.61 KB |        1.00 |
-    | 'ImageSharp Webp' | LossyAlpha  |   520.6 ms |  42.81 ms | 25.47 ms |  1.01 |    0.07 |         - |         - |         - | 152.94 KB |        9.21 |
-    | 'Magick Webp'     | LossyOpaque |   207.9 ms |  24.39 ms | 16.13 ms |  1.01 |    0.10 |         - |         - |         - |  19.05 KB |        1.00 |
-    | 'ImageSharp Webp' | LossyOpaque |   209.8 ms |   6.14 ms |  4.06 ms |  1.01 |    0.08 |         - |         - |         - |  48.63 KB |        2.55 |
+    | Method            | Layout      |       Mean |    Error |  StdDev | Ratio |      Gen0 |      Gen1 |      Gen2 | Allocated | Alloc Ratio |
+    |-------------------|-------------|-----------:|---------:|--------:|------:|----------:|----------:|----------:|----------:|------------:|
+    | 'Magick Webp'     | Lossless    | 2,178.8 ms | 12.10 ms | 6.33 ms |  1.00 |         - |         - |         - |  21.08 KB |        1.00 |
+    | 'ImageSharp Webp' | Lossless    | 1,180.2 ms | 12.38 ms | 8.19 ms |  0.54 | 1000.0000 | 1000.0000 | 1000.0000 |  186.6 KB |        8.85 |
+    | 'Magick Webp'     | LossyAlpha  |   434.3 ms |  3.67 ms | 2.43 ms |  1.00 |         - |         - |         - |  15.25 KB |        1.00 |
+    | 'ImageSharp Webp' | LossyAlpha  |   410.6 ms |  6.60 ms | 3.45 ms |  0.95 |         - |         - |         - | 163.19 KB |       10.70 |
+    | 'Magick Webp'     | LossyOpaque |   182.5 ms |  1.75 ms | 1.04 ms |  1.00 |         - |         - |         - |  21.72 KB |        1.00 |
+    | 'ImageSharp Webp' | LossyOpaque |   166.5 ms |  4.50 ms | 2.68 ms |  0.91 |         - |         - |         - |  56.77 KB |        2.61 |
     */
 }

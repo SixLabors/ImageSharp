@@ -51,10 +51,29 @@ internal sealed partial class JxlVarDctDecoder : IDisposable
     /// </summary>
     private const float MaximumBaseCorrelation = 4F;
 
+    /// <summary>
+    /// The DC thresholds of the block context map. Each channel starts at a multiple of <see cref="ThresholdStride"/>.
+    /// </summary>
     private InlineArray64<int> dcThresholds;
+
+    /// <summary>
+    /// The number of DC thresholds of each channel.
+    /// </summary>
     private InlineArray4<int> dcThresholdCounts;
+
+    /// <summary>
+    /// The quantization field thresholds of the block context map.
+    /// </summary>
     private InlineArray16<uint> quantizationThresholds;
+
+    /// <summary>
+    /// The number of quantization field thresholds.
+    /// </summary>
     private int quantizationThresholdCount;
+
+    /// <summary>
+    /// The block context map of the frame, or null for the default map.
+    /// </summary>
     private IMemoryOwner<byte>? blockContextMap;
 
     /// <summary>

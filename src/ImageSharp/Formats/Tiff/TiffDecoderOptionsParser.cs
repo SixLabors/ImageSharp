@@ -14,6 +14,9 @@ namespace SixLabors.ImageSharp.Formats.Tiff;
 /// </summary>
 internal static class TiffDecoderOptionsParser
 {
+    /// <summary>
+    /// The planar configuration of a directory without the PlanarConfiguration tag. See TIFF 6.0, page 38.
+    /// </summary>
     private const TiffPlanarConfiguration DefaultPlanarConfiguration = TiffPlanarConfiguration.Chunky;
 
     /// <summary>

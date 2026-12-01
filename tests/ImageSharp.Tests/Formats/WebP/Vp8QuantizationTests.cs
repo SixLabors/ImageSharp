@@ -32,7 +32,7 @@ public class Vp8QuantizationTests
         }
 
         // act
-        int actualResult = Vp8Quantization.QuantizeBlock(ref input[0], ref output[0], ref vp8Matrix);
+        int actualResult = Vp8Quantization.QuantizeBlocks(ref input[0], ref output[0], ref vp8Matrix, 1);
 
         // assert
         Assert.True(output.SequenceEqual(expectedOutput));
@@ -59,7 +59,7 @@ public class Vp8QuantizationTests
         vp8Matrix.Expand(0);
 
         // act
-        int actualResult = Vp8Quantization.QuantizeBlock(ref input[0], ref output[0], ref vp8Matrix);
+        int actualResult = Vp8Quantization.QuantizeBlocks(ref input[0], ref output[0], ref vp8Matrix, 1);
 
         // assert
         Assert.Equal(expectedOutput, output);
@@ -67,8 +67,47 @@ public class Vp8QuantizationTests
         Assert.Equal(1, actualResult);
     }
 
+    /// <summary>
+    /// Checks that each block of a group gets the levels and the non-zero bit of a single block.
+    /// </summary>
+    private static void RunQuantizeBlocksTest()
+    {
+        // arrange
+        // The matrix is the matrix of RunQuantizeBlockTest: Expand gives the same reciprocals, biases and thresholds from the steps.
+        // The second block is zero. Three blocks run the two-block and the one-block steps of the 512-bit form.
+        short[] block = [378, 777, -851, 888, 259, 148, 0, -111, -185, -185, -74, -37, 148, 74, 111, 74];
+        short[] expectedBlock = [9, 21, 7, -5, 4, -23, 24, 0, -5, 4, 2, -2, -3, -1, 3, 2];
+        short[] input = [.. block, .. new short[16], .. block];
+        short[] expectedOutput = [.. expectedBlock, .. new short[16], .. expectedBlock];
+        short[] output = new short[48];
+        Vp8Matrix vp8Matrix = default;
+        vp8Matrix.Q[0] = 42;
+        vp8Matrix.Q[1] = 37;
+        vp8Matrix.Expand(1);
+
+        // act
+        int actualResult = Vp8Quantization.QuantizeBlocks(ref input[0], ref output[0], ref vp8Matrix, 3);
+
+        // assert
+        Assert.Equal(expectedOutput, output);
+        Assert.Equal(0b101, actualResult);
+    }
+
     [Fact]
     public void QuantizeBlock_Works() => RunQuantizeBlockTest();
+
+    [Fact]
+    public void QuantizeBlocks_Works() => FeatureTestRunner.RunWithHwIntrinsicsFeature(RunQuantizeBlocksTest, HwIntrinsics.AllowAll);
+
+    [Fact]
+    public void QuantizeBlocks_WithoutAVX512_Works() => FeatureTestRunner.RunWithHwIntrinsicsFeature(RunQuantizeBlocksTest, HwIntrinsics.DisableAVX512F);
+
+    [Fact]
+    public void QuantizeBlocks_WithoutAVX2_Works() => FeatureTestRunner.RunWithHwIntrinsicsFeature(RunQuantizeBlocksTest, HwIntrinsics.DisableAVX2);
+
+    [Fact]
+    public void QuantizeBlocks_WithoutHardwareIntrinsics_Works()
+        => FeatureTestRunner.RunWithHwIntrinsicsFeature(RunQuantizeBlocksTest, HwIntrinsics.DisableHWIntrinsic);
 
     [Fact]
     public void QuantizeBlock_WithHardwareIntrinsics_Works() => FeatureTestRunner.RunWithHwIntrinsicsFeature(RunQuantizeBlockTest, HwIntrinsics.AllowAll);

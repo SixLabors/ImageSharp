@@ -50,6 +50,16 @@ internal class Vp8EncoderIterator
     private const int PredictionBufferLength = (32 * WebpConstants.Bps) + (16 * WebpConstants.Bps) + (8 * WebpConstants.Bps);
 
     /// <summary>
+    /// The position of <see cref="Scratch"/> in the work sample buffer. It follows the input block and the two output blocks.
+    /// </summary>
+    private const int ScratchOffset = 3 * BlockBufferLength;
+
+    /// <summary>
+    /// The position of <see cref="YuvP"/> in the work sample buffer. It follows the four block buffers.
+    /// </summary>
+    private const int PredictionOffset = 4 * BlockBufferLength;
+
+    /// <summary>
     /// The number of 16x16 luma modes that the analysis tests. It tests only the DC and TrueMotion modes.
     /// </summary>
     private const int MaxIntra16Mode = 2;
@@ -110,41 +120,28 @@ internal class Vp8EncoderIterator
     private readonly Memory<byte> preds;
 
     /// <summary>
-    /// The storage of <see cref="YuvIn"/>. It is a part of the work sample buffer of the encoder.
-    /// </summary>
-    private readonly Memory<byte> yuvIn;
-
-    /// <summary>
-    /// The storage of <see cref="YuvP"/>. It is a part of the work sample buffer of the encoder.
-    /// </summary>
-    private readonly Memory<byte> yuvP;
-
-    /// <summary>
-    /// The storage of <see cref="Scratch"/>. It is a part of the work sample buffer of the encoder.
-    /// </summary>
-    private readonly Memory<byte> scratch;
-
-    /// <summary>
-    /// The storage of <see cref="Scratch2"/>. It is the coefficient scratch buffer of the encoder.
-    /// </summary>
-    private readonly Memory<short> scratch2;
-
-    /// <summary>
     /// The storage of <see cref="TopDerr"/>. It is empty when the encoder does not diffuse errors.
     /// </summary>
     private readonly Memory<sbyte> topDerr;
 
     /// <summary>
-    /// The storage of <see cref="YuvOut"/>. It is a part of the work sample buffer of the encoder.
-    /// <see cref="SwapOut"/> exchanges it with <see cref="yuvOut2"/>.
+    /// The encoder. It owns the fixed-size work sample buffer and the coefficient scratch buffer of the iterator.
     /// </summary>
-    private Memory<byte> yuvOut;
+    /// <remarks>
+    /// The encoder keeps these two buffers in inline array fields, so a span over them is a field address and a length.
+    /// Thus each access is a direct read, not a virtual <c>GetSpan</c> call on pooled memory.
+    /// </remarks>
+    private readonly Vp8Encoder enc;
 
     /// <summary>
-    /// The storage of <see cref="YuvOut2"/>. It is a part of the work sample buffer of the encoder.
-    /// <see cref="SwapOut"/> exchanges it with <see cref="yuvOut"/>.
+    /// The position of <see cref="YuvOut"/> in the work sample buffer. <see cref="SwapOut"/> exchanges it with <see cref="yuvOut2Offset"/>.
     /// </summary>
-    private Memory<byte> yuvOut2;
+    private int yuvOutOffset;
+
+    /// <summary>
+    /// The position of <see cref="YuvOut2"/> in the work sample buffer. <see cref="SwapOut"/> exchanges it with <see cref="yuvOutOffset"/>.
+    /// </summary>
+    private int yuvOut2Offset;
 
     /// <summary>
     /// The index of the current macroblock in raster order.
@@ -215,76 +212,47 @@ internal class Vp8EncoderIterator
     /// Initializes a new instance of the <see cref="Vp8EncoderIterator"/> class that shares the macroblock state and the work buffers
     /// of the encoder. The iterator starts at the first macroblock.
     /// </summary>
+    /// <remarks>
+    /// The iterator does not own the buffers. The encoder owns them and keeps them alive while it uses the iterator.
+    /// The constructor sets all work samples to 204 and clears the coefficient scratch buffer. Thus the iterators of one encoder
+    /// must not be used at the same time.
+    /// </remarks>
     /// <param name="enc">The encoder.</param>
     public Vp8EncoderIterator(Vp8Encoder enc)
-        : this(enc.YTop, enc.UvTop, enc.Nz, enc.MbInfo, enc.Preds, enc.TopDerr, enc.IteratorSamples, enc.IteratorCoefficients, enc.Mbw, enc.Mbh)
     {
-    }
-
-    /// <summary>
-    /// Initializes a new instance of the <see cref="Vp8EncoderIterator"/> class. The iterator starts at the first macroblock.
-    /// </summary>
-    /// <remarks>
-    /// The iterator does not own the buffers. The caller owns them and keeps them alive while it uses the iterator.
-    /// The constructor sets the initial values of the work buffers, so the iterators of one owner must not be used at the same time.
-    /// </remarks>
-    /// <param name="yTop">The top luma samples, 16 for each macroblock column.</param>
-    /// <param name="uvTop">The top chroma samples, 8 U and 8 V for each macroblock column.</param>
-    /// <param name="nz">The non-zero patterns, one for each macroblock column plus one for the left context.</param>
-    /// <param name="mb">The macroblock infos in raster order.</param>
-    /// <param name="preds">The intra mode predictors.</param>
-    /// <param name="topDerr">The top chroma diffusion errors, 4 for each macroblock column, or empty when the encoder does not diffuse errors.</param>
-    /// <param name="samples">The work sample buffer of <see cref="SampleBufferLength"/> bytes. The constructor sets all samples to 204.</param>
-    /// <param name="coefficients">The coefficient scratch buffer of <see cref="CoefficientScratchLength"/> values. The constructor clears it.</param>
-    /// <param name="mbw">The image width in macroblocks.</param>
-    /// <param name="mbh">The image height in macroblocks.</param>
-    public Vp8EncoderIterator(
-        Memory<byte> yTop,
-        Memory<byte> uvTop,
-        Memory<uint> nz,
-        Memory<Vp8MacroBlockInfo> mb,
-        Memory<byte> preds,
-        Memory<sbyte> topDerr,
-        Memory<byte> samples,
-        Memory<short> coefficients,
-        int mbw,
-        int mbh)
-    {
-        this.yTop = yTop;
-        this.uvTop = uvTop;
-        this.nz = nz;
-        this.mb = mb;
-        this.preds = preds;
-        this.topDerr = topDerr;
-        this.mbw = mbw;
-        this.mbh = mbh;
+        this.enc = enc;
+        this.yTop = enc.YTop;
+        this.uvTop = enc.UvTop;
+        this.nz = enc.Nz;
+        this.mb = enc.MbInfo;
+        this.preds = enc.Preds;
+        this.topDerr = enc.TopDerr;
+        this.mbw = enc.Mbw;
+        this.mbh = enc.Mbh;
         this.currentMbIdx = 0;
         this.nzIdx = 1;
         this.yTopIdx = 0;
         this.uvTopIdx = 0;
-        this.predsWidth = (4 * mbw) + 1;
+        this.predsWidth = (4 * this.mbw) + 1;
         this.PredIdx = this.predsWidth;
 
         // The sample buffer holds four block buffers and then the prediction buffer (I16 + chroma + I4 predictions).
-        this.yuvIn = samples[..BlockBufferLength];
-        this.yuvOut = samples.Slice(BlockBufferLength, BlockBufferLength);
-        this.yuvOut2 = samples.Slice(2 * BlockBufferLength, BlockBufferLength);
-        this.scratch = samples.Slice(3 * BlockBufferLength, BlockBufferLength);
-        this.yuvP = samples.Slice(4 * BlockBufferLength, PredictionBufferLength);
-        this.scratch2 = coefficients[..CoefficientScratchLength];
+        // The input block is first, then the two output blocks, then the scratch block.
+        this.yuvOutOffset = BlockBufferLength;
+        this.yuvOut2Offset = 2 * BlockBufferLength;
         this.RdScratch = new Vp8ModeScore();
         this.RdScratch2 = new Vp8ModeScore();
         this.RdScratch3 = new Vp8ModeScore();
-        this.ResidualScratch = new Vp8Residual();
+        this.ResidualScratch = new Vp8Residual(enc.Proba);
 
         // To match the C initial values of the reference implementation, initialize all with 204.
         // One fill covers YuvIn, YuvOut, YuvOut2, Scratch and YuvP, because they are the parts of the sample buffer.
         const byte defaultInitVal = 204;
-        samples.Span[..SampleBufferLength].Fill(defaultInitVal);
+        enc.IteratorSamples.Fill(defaultInitVal);
         this.YLeft.Fill(defaultInitVal);
         this.UvLeft.Fill(defaultInitVal);
 
-        // The pooled coefficient buffer can hold the values of an earlier iterator. Each iterator starts with zero coefficients.
+        // The shared coefficient buffer can hold the values of an earlier iterator. Each iterator starts with zero coefficients.
         this.Scratch2.Clear();
 
         this.Init();
@@ -317,10 +285,7 @@ internal class Vp8EncoderIterator
     /// <summary>
     /// Gets the input samples of the current macroblock. The row stride is <see cref="WebpConstants.Bps"/>.
     /// </summary>
-    /// <remarks>
-    /// Each access gets the span from pooled memory. Callers get the span once for a method.
-    /// </remarks>
-    public Span<byte> YuvIn => this.yuvIn.Span;
+    public Span<byte> YuvIn => this.enc.IteratorSamples[..BlockBufferLength];
 
     /// <summary>
     /// Gets the output samples: the best reconstruction of the current macroblock. The row stride is <see cref="WebpConstants.Bps"/>.
@@ -328,7 +293,7 @@ internal class Vp8EncoderIterator
     /// <remarks>
     /// <see cref="SwapOut"/> exchanges this buffer with <see cref="YuvOut2"/>. Callers get the span again after a swap.
     /// </remarks>
-    public Span<byte> YuvOut => this.yuvOut.Span;
+    public Span<byte> YuvOut => this.enc.IteratorSamples.Slice(this.yuvOutOffset, BlockBufferLength);
 
     /// <summary>
     /// Gets the secondary output samples that the mode search writes. The row stride is <see cref="WebpConstants.Bps"/>.
@@ -336,12 +301,12 @@ internal class Vp8EncoderIterator
     /// <remarks>
     /// <see cref="SwapOut"/> exchanges this buffer with <see cref="YuvOut"/>. Callers get the span again after a swap.
     /// </remarks>
-    public Span<byte> YuvOut2 => this.yuvOut2.Span;
+    public Span<byte> YuvOut2 => this.enc.IteratorSamples.Slice(this.yuvOut2Offset, BlockBufferLength);
 
     /// <summary>
     /// Gets the prediction samples: the 16x16 luma, the chroma and the 4x4 luma predictions. The row stride is <see cref="WebpConstants.Bps"/>.
     /// </summary>
-    public Span<byte> YuvP => this.yuvP.Span;
+    public Span<byte> YuvP => this.enc.IteratorSamples.Slice(PredictionOffset, PredictionBufferLength);
 
     /// <summary>
     /// Gets the 32 left luma samples. Entry 0 is the top-left sample, and entries 1 to 16 are the left samples.
@@ -450,12 +415,12 @@ internal class Vp8EncoderIterator
     /// <summary>
     /// Gets the byte scratch buffer of <see cref="WebpConstants.Bps"/> * 16 bytes.
     /// </summary>
-    public Span<byte> Scratch => this.scratch.Span;
+    public Span<byte> Scratch => this.enc.IteratorSamples.Slice(ScratchOffset, BlockBufferLength);
 
     /// <summary>
     /// Gets the coefficient scratch buffer of <see cref="CoefficientScratchLength"/> values.
     /// </summary>
-    public Span<short> Scratch2 => this.scratch2.Span;
+    public Span<short> Scratch2 => this.enc.IteratorCoefficients;
 
     /// <summary>
     /// Gets the int scratch buffer of 16 values.
@@ -858,10 +823,9 @@ internal class Vp8EncoderIterator
     /// context first and updates <see cref="TopNz"/> and <see cref="LeftNz"/> with the result of each AC block.
     /// </summary>
     /// <param name="rd">The score with the quantized luma levels.</param>
-    /// <param name="proba">The probabilities with the level costs.</param>
-    /// <param name="res">The residual to reuse.</param>
+    /// <param name="res">The residual to reuse. Its probabilities have the level costs.</param>
     /// <returns>The cost in 1/256 bit units.</returns>
-    public int GetCostLuma16(Vp8ModeScore rd, Vp8EncoderProbabilities proba, Vp8Residual res)
+    public int GetCostLuma16(Vp8ModeScore rd, Vp8Residual res)
     {
         int r = 0;
 
@@ -871,11 +835,11 @@ internal class Vp8EncoderIterator
         // DC
         Span<int> topNz = this.TopNz;
         Span<int> leftNz = this.LeftNz;
-        res.Init(0, 1, proba);
+        res.Init(0, 1);
         r += res.GetResidualCost(topNz[8] + leftNz[8], ref MemoryMarshal.GetArrayDataReference(rd.YDcLevels));
 
         // AC. The level array holds 16 blocks of 16 levels in raster order.
-        res.Init(1, 0, proba);
+        res.Init(1, 0);
         ref short levels = ref MemoryMarshal.GetArrayDataReference(rd.YAcLevels);
         for (int y = 0; y < 4; y++)
         {
@@ -895,8 +859,8 @@ internal class Vp8EncoderIterator
     /// these come from <paramref name="modes"/>. At the macroblock edge, they come from <see cref="Preds"/>.
     /// </summary>
     /// <param name="modes">The modes that the current macroblock selected for the previous 4x4 blocks.</param>
-    /// <returns>The cost of each 4x4 mode in 1/256 bit units.</returns>
-    public short[] GetCostModeI4(byte[] modes)
+    /// <returns>The cost of each of the <see cref="WebpConstants.NumBModes"/> 4x4 modes in 1/256 bit units.</returns>
+    public ReadOnlySpan<short> GetCostModeI4(byte[] modes)
     {
         int predsWidth = this.predsWidth;
         int predIdx = this.PredIdx;
@@ -905,7 +869,12 @@ internal class Vp8EncoderIterator
         Span<byte> preds = this.Preds;
         int left = x == 0 ? preds[predIdx + (y * predsWidth) - 1] : modes[this.I4 - 1];
         int top = y == 0 ? preds[predIdx - predsWidth + x] : modes[this.I4 - 4];
-        return WebpLookupTables.Vp8FixedCostsI4[top, left];
+
+        // The flat table has NumBModes costs for each pair of top and left modes. Each stored mode is less than NumBModes,
+        // so the costs of the pair are in the table, and the span needs no range check.
+        ref short costs = ref MemoryMarshal.GetReference(WebpLookupTables.Vp8FixedCostsI4);
+        nuint offset = (nuint)(((top * WebpConstants.NumBModes) + left) * WebpConstants.NumBModes);
+        return MemoryMarshal.CreateReadOnlySpan(ref Unsafe.Add(ref costs, offset), WebpConstants.NumBModes);
     }
 
     /// <summary>
@@ -913,10 +882,9 @@ internal class Vp8EncoderIterator
     /// updates <see cref="TopNz"/> and <see cref="LeftNz"/> with the result of each block.
     /// </summary>
     /// <param name="rd">The score with the quantized chroma levels.</param>
-    /// <param name="proba">The probabilities with the level costs.</param>
-    /// <param name="res">The residual to reuse.</param>
+    /// <param name="res">The residual to reuse. Its probabilities have the level costs.</param>
     /// <returns>The cost in 1/256 bit units.</returns>
-    public int GetCostUv(Vp8ModeScore rd, Vp8EncoderProbabilities proba, Vp8Residual res)
+    public int GetCostUv(Vp8ModeScore rd, Vp8Residual res)
     {
         int r = 0;
 
@@ -926,7 +894,7 @@ internal class Vp8EncoderIterator
         // The level array holds the 4 U blocks, then the 4 V blocks, each in raster order.
         Span<int> topNz = this.TopNz;
         Span<int> leftNz = this.LeftNz;
-        res.Init(0, 2, proba);
+        res.Init(0, 2);
         ref short levels = ref MemoryMarshal.GetArrayDataReference(rd.UvLevels);
         for (int ch = 0; ch <= 2; ch += 2)
         {
@@ -1160,15 +1128,15 @@ internal class Vp8EncoderIterator
     /// Exchanges <see cref="YuvOut"/> and <see cref="YuvOut2"/>, so that the best reconstruction so far stays in <see cref="YuvOut"/>.
     /// </summary>
     /// <remarks>
-    /// The method exchanges the two memory regions, not the samples, so no data is copied.
+    /// The method exchanges the positions of the two blocks in the work sample buffer, not the samples, so no data is copied.
     /// </remarks>
     public void SwapOut()
     {
         // Tuple swap uses 2 more IL bytes
 #pragma warning disable IDE0180 // Use tuple to swap values
-        Memory<byte> tmp = this.yuvOut;
-        this.yuvOut = this.yuvOut2;
-        this.yuvOut2 = tmp;
+        int offset = this.yuvOutOffset;
+        this.yuvOutOffset = this.yuvOut2Offset;
+        this.yuvOut2Offset = offset;
 #pragma warning restore IDE0180 // Use tuple to swap values
     }
 

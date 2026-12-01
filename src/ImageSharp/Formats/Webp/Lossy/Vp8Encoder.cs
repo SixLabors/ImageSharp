@@ -5,6 +5,7 @@
 using System.Buffers;
 using System.Numerics;
 using System.Runtime.CompilerServices;
+using System.Runtime.InteropServices;
 using SixLabors.ImageSharp.ColorProfiles;
 using SixLabors.ImageSharp.Formats.Webp.BitWriter;
 using SixLabors.ImageSharp.Formats.Webp.Chunks;
@@ -113,21 +114,27 @@ internal class Vp8Encoder : IDisposable
     private readonly IMemoryOwner<byte> preds;
 
     /// <summary>
-    /// The work sample buffer of the macroblock iterators, with <see cref="Vp8EncoderIterator.SampleBufferLength"/> bytes.
+    /// The storage of the work sample buffer of the macroblock iterators: 128 rows of <see cref="WebpConstants.Bps"/> samples.
+    /// The iterators use the first <see cref="Vp8EncoderIterator.SampleBufferLength"/> samples.
     /// </summary>
     /// <remarks>
-    /// The encoder owns the buffer and disposes it in <see cref="Dispose"/>. Each iterator divides it into its sample buffers and
-    /// sets the initial values when it is created. The encoder uses one iterator at a time, so all iterators share the buffer.
+    /// The buffer has a fixed size, so the encoder keeps it inline, as it keeps the fixed-size probability and cost tables.
+    /// Only the buffers whose size depends on the image come from the memory allocator. The iterators read the buffer about
+    /// 100 times for each macroblock. A span over an inline field needs no virtual <c>GetSpan</c> call, as pooled memory does.
+    /// Each iterator divides the buffer into its sample buffers and sets the initial values when it is created. The encoder
+    /// uses one iterator at a time, so all iterators share the buffer.
     /// </remarks>
-    private readonly IMemoryOwner<byte> iteratorSamples;
+    private InlineArray128<InlineArray32<byte>> iteratorSamples;
 
     /// <summary>
-    /// The coefficient scratch buffer of the macroblock iterators, with <see cref="Vp8EncoderIterator.CoefficientScratchLength"/> values.
+    /// The storage of the coefficient scratch buffer of the macroblock iterators: 18 blocks of 16 coefficients.
+    /// The iterators use the first <see cref="Vp8EncoderIterator.CoefficientScratchLength"/> coefficients.
     /// </summary>
     /// <remarks>
-    /// The encoder owns the buffer and disposes it in <see cref="Dispose"/>. Each iterator clears it when it is created.
+    /// The buffer has a fixed size, so the encoder keeps it inline for the same reason as <see cref="iteratorSamples"/>.
+    /// Each iterator clears it when it is created.
     /// </remarks>
-    private readonly IMemoryOwner<short> iteratorCoefficients;
+    private InlineArray18<InlineArray16<short>> iteratorCoefficients;
 
     /// <summary>
     /// The top chroma diffusion errors, 4 for each macroblock column of the constructor size, or null when the encoder does not diffuse errors.
@@ -307,10 +314,6 @@ internal class Vp8Encoder : IDisposable
         // Without diffusion, TopDerr is empty. The iterator clears the errors before it reads them, so the buffer needs no clear.
         this.topDerr = this.quality <= 98 || this.entropyPasses > 1 ? this.memoryAllocator.Allocate<sbyte>(mbw * 4) : null;
 
-        // The iterator sets the initial values of its work buffers when it is created, so these buffers need no clear.
-        this.iteratorSamples = this.memoryAllocator.Allocate<byte>(Vp8EncoderIterator.SampleBufferLength);
-        this.iteratorCoefficients = this.memoryAllocator.Allocate<short>(Vp8EncoderIterator.CoefficientScratchLength);
-
         // The encoding passes set every field of the segment infos and of the filter header that the encoder changes before they read it,
         // so all frames use the same instances, as all passes of one frame do.
         this.SegmentInfos = new Vp8SegmentInfo[4];
@@ -468,12 +471,34 @@ internal class Vp8Encoder : IDisposable
     /// <summary>
     /// Gets the work sample buffer of the macroblock iterators, with <see cref="Vp8EncoderIterator.SampleBufferLength"/> bytes.
     /// </summary>
-    public Memory<byte> IteratorSamples => this.iteratorSamples.Memory;
+    /// <remarks>
+    /// The nested inline arrays are one block of contiguous samples, so one span covers the rows. The storage holds more samples
+    /// than the iterators use, so the span is in range.
+    /// </remarks>
+    public Span<byte> IteratorSamples
+    {
+        get
+        {
+            ref byte first = ref Unsafe.As<InlineArray128<InlineArray32<byte>>, byte>(ref this.iteratorSamples);
+            return MemoryMarshal.CreateSpan(ref first, Vp8EncoderIterator.SampleBufferLength);
+        }
+    }
 
     /// <summary>
     /// Gets the coefficient scratch buffer of the macroblock iterators, with <see cref="Vp8EncoderIterator.CoefficientScratchLength"/> values.
     /// </summary>
-    public Memory<short> IteratorCoefficients => this.iteratorCoefficients.Memory;
+    /// <remarks>
+    /// The nested inline arrays are one block of contiguous coefficients, so one span covers the blocks. The storage holds more
+    /// coefficients than the iterators use, so the span is in range.
+    /// </remarks>
+    public Span<short> IteratorCoefficients
+    {
+        get
+        {
+            ref short first = ref Unsafe.As<InlineArray18<InlineArray16<short>>, short>(ref this.iteratorCoefficients);
+            return MemoryMarshal.CreateSpan(ref first, Vp8EncoderIterator.CoefficientScratchLength);
+        }
+    }
 
     /// <summary>
     /// Gets or sets a rough limit for header bits per MB of the current frame.
@@ -662,10 +687,9 @@ internal class Vp8Encoder : IDisposable
         this.alpha /= totalMb;
         this.uvAlpha /= totalMb;
 
-        // Analysis is done, proceed to actual encoding.
+        // Analysis is done, proceed to actual encoding. Each pass of the loops sets the segment parameters for its quality.
         this.SegmentHeader = new Vp8EncoderSegmentHeader(4);
         this.AssignSegments(alphas, map);
-        this.SetLoopParams(this.quality);
 
         if (this.tokens is null)
         {
@@ -781,8 +805,6 @@ internal class Vp8Encoder : IDisposable
         this.nz.Dispose();
         this.macroBlockInfos.Dispose();
         this.preds.Dispose();
-        this.iteratorSamples.Dispose();
-        this.iteratorCoefficients.Dispose();
         this.topDerr?.Dispose();
         this.tokens?.Dispose();
         this.bitWriter?.Dispose();
@@ -806,16 +828,16 @@ internal class Vp8Encoder : IDisposable
         int yRowsStart = 0;
         int uvRowsStart = 0;
 
-        // Initialize the bitwriter.
+        // Stats-collection loop. Each pass sets the segment parameters, so the base quantizer is known after the loop.
+        Vp8ModeScore info = new();
+        Vp8Residual residual = it.ResidualScratch;
+        this.StatLoop(width, height, yStride, uvStride, it, ref info, residual);
+
+        // Initialize the bitwriter. The size estimate uses the base quantizer.
         int averageBytesPerMacroBlock = AverageBytesPerMb[this.BaseQuant >> 4];
         int expectedSize = this.Mbw * this.Mbh * averageBytesPerMacroBlock;
         this.bitWriter?.Dispose();
         this.bitWriter = new Vp8BitWriter(this.memoryAllocator, expectedSize, this);
-
-        // Stats-collection loop.
-        Vp8ModeScore info = new();
-        Vp8Residual residual = it.ResidualScratch;
-        this.StatLoop(width, height, yStride, uvStride, it, ref info, residual);
         it.Init();
         Vp8EncoderIterator.InitFilter();
         do
@@ -1111,7 +1133,7 @@ internal class Vp8Encoder : IDisposable
                 ++this.Proba.NbSkip;
             }
 
-            this.RecordResiduals(it, info, residual);
+            RecordResiduals(it, info, residual);
             size += info.R + info.H;
             sizeP0 += info.H;
             distortion += info.D;
@@ -1263,7 +1285,7 @@ internal class Vp8Encoder : IDisposable
     /// </param>
     private void AssignSegments(ReadOnlySpan<int> alphas, Span<int> map)
     {
-        int nb = this.SegmentHeader.NumSegments < NumMbSegments ? this.SegmentHeader.NumSegments : NumMbSegments;
+        int segmentCount = this.SegmentHeader.SegmentCount < NumMbSegments ? this.SegmentHeader.SegmentCount : NumMbSegments;
 
         // One entry for each of the NumMbSegments segments. A default inline array is zero, as the stack buffers were.
         InlineArray4<int> centersBuffer = default;
@@ -1289,15 +1311,15 @@ internal class Vp8Encoder : IDisposable
         int rangeA = maxA - minA;
 
         // Spread initial centers evenly.
-        for (k = 0, n = 1; k < nb; ++k, n += 2)
+        for (k = 0, n = 1; k < segmentCount; ++k, n += 2)
         {
-            centers[k] = minA + (n * rangeA / (2 * nb));
+            centers[k] = minA + (n * rangeA / (2 * segmentCount));
         }
 
         for (k = 0; k < MaxItersKMeans; ++k)
         {
             // Reset stats.
-            for (n = 0; n < nb; ++n)
+            for (n = 0; n < segmentCount; ++n)
             {
                 accum[n] = 0;
                 distAccum[n] = 0;
@@ -1310,7 +1332,7 @@ internal class Vp8Encoder : IDisposable
             {
                 if (alphas[a] != 0)
                 {
-                    while (n + 1 < nb && Math.Abs(a - centers[n + 1]) < Math.Abs(a - centers[n]))
+                    while (n + 1 < segmentCount && Math.Abs(a - centers[n + 1]) < Math.Abs(a - centers[n]))
                     {
                         n++;
                     }
@@ -1327,7 +1349,7 @@ internal class Vp8Encoder : IDisposable
             int displaced = 0;
             weightedAverage = 0;
             int totalWeight = 0;
-            for (n = 0; n < nb; ++n)
+            for (n = 0; n < segmentCount; ++n)
             {
                 if (accum[n] != 0)
                 {
@@ -1350,10 +1372,10 @@ internal class Vp8Encoder : IDisposable
         Span<Vp8MacroBlockInfo> mbInfo = this.MbInfo.Span[..(this.Mbw * this.Mbh)];
         for (n = 0; n < mbInfo.Length; ++n)
         {
-            ref Vp8MacroBlockInfo mb = ref mbInfo[n];
-            int alpha = mb.Alpha;
-            mb.Segment = map[alpha];
-            mb.Alpha = centers[map[alpha]];
+            ref Vp8MacroBlockInfo macroBlock = ref mbInfo[n];
+            int alpha = macroBlock.Alpha;
+            macroBlock.Segment = map[alpha];
+            macroBlock.Alpha = centers[map[alpha]];
         }
 
         // TODO: add possibility for SmoothSegmentMap
@@ -1368,14 +1390,14 @@ internal class Vp8Encoder : IDisposable
     /// <param name="mid">The weighted mean of the centers.</param>
     private void SetSegmentAlphas(ReadOnlySpan<int> centers, int mid)
     {
-        int nb = this.SegmentHeader.NumSegments;
+        int segmentCount = this.SegmentHeader.SegmentCount;
         Vp8SegmentInfo[] dqm = this.SegmentInfos;
         int min = centers[0], max = centers[0];
         int n;
 
-        if (nb > 1)
+        if (segmentCount > 1)
         {
-            for (n = 0; n < nb; ++n)
+            for (n = 0; n < segmentCount; ++n)
             {
                 if (min > centers[n])
                 {
@@ -1394,7 +1416,7 @@ internal class Vp8Encoder : IDisposable
             max = min + 1;
         }
 
-        for (n = 0; n < nb; ++n)
+        for (n = 0; n < segmentCount; ++n)
         {
             int alpha = 255 * (centers[n] - mid) / (max - min);
             int beta = 255 * (centers[n] - min) / (max - min);
@@ -1411,11 +1433,11 @@ internal class Vp8Encoder : IDisposable
     /// <param name="quality">The quality, from 0 to 100.</param>
     private void SetSegmentParams(float quality)
     {
-        int nb = this.SegmentHeader.NumSegments;
+        int segmentCount = this.SegmentHeader.SegmentCount;
         Vp8SegmentInfo[] dqm = this.SegmentInfos;
         double amp = WebpConstants.SnsToDq * this.spatialNoiseShaping / 100.0d / 128.0d;
         double cBase = QualityToCompression(quality / 100.0d);
-        for (int i = 0; i < nb; i++)
+        for (int i = 0; i < segmentCount; i++)
         {
             // We modulate the base coefficient to accommodate for the quantization
             // susceptibility and allow denser segments to be quantized more.
@@ -1427,6 +1449,12 @@ internal class Vp8Encoder : IDisposable
 
         // Purely indicative in the bitstream (except for the 1-segment case).
         this.BaseQuant = dqm[0].Quant;
+
+        // The bitstream has the quantizer of each of the NumMbSegments segments, so the unused segments get the base quantizer.
+        for (int i = segmentCount; i < WebpConstants.NumMbSegments; i++)
+        {
+            dqm[i].Quant = this.BaseQuant;
+        }
 
         // uvAlpha is normally spread around ~60. The useful range is
         // typically ~30 (quite bad) to ~100 (ok to decimate UV more).
@@ -1452,7 +1480,69 @@ internal class Vp8Encoder : IDisposable
         // Initialize segments' filtering.
         this.SetupFilterStrength();
 
+        if (segmentCount > 1)
+        {
+            this.SimplifySegments();
+        }
+
         this.SetupMatrices(dqm);
+    }
+
+    /// <summary>
+    /// Merges the segments that have the same quantizer and the same filter strength. The first segment of each group stays, and the
+    /// method moves the kept segments to the front. The macroblocks get the new segment numbers. The unused segments at the end get a
+    /// copy of the last kept segment.
+    /// </summary>
+    /// <remarks>
+    /// Equal segments quantize and filter their macroblocks in the same way, so the merge saves segment map bits.
+    /// </remarks>
+    private void SimplifySegments()
+    {
+        // The new segment of each old segment. The segments that are not merged keep their order.
+        InlineArray4<int> newSegmentsBuffer = default;
+        Span<int> newSegments = newSegmentsBuffer;
+        Vp8SegmentInfo[] segments = this.SegmentInfos;
+        int segmentCount = Math.Min(this.SegmentHeader.SegmentCount, NumMbSegments);
+        int keptCount = 1;
+        for (int segmentIndex = 1; segmentIndex < segmentCount; segmentIndex++)
+        {
+            // Find a kept segment that is equal to this segment. Without one, the segment moves to the next kept position.
+            Vp8SegmentInfo segment = segments[segmentIndex];
+            int keptIndex = 0;
+            while (keptIndex < keptCount && (segments[keptIndex].Quant != segment.Quant || segments[keptIndex].FStrength != segment.FStrength))
+            {
+                keptIndex++;
+            }
+
+            newSegments[segmentIndex] = keptIndex;
+            if (keptIndex == keptCount)
+            {
+                if (keptCount != segmentIndex)
+                {
+                    segments[keptCount].CopyFrom(segment);
+                }
+
+                keptCount++;
+            }
+        }
+
+        if (keptCount < segmentCount)
+        {
+            Span<Vp8MacroBlockInfo> macroBlocks = this.MbInfo.Span[..(this.Mbw * this.Mbh)];
+            for (int i = 0; i < macroBlocks.Length; i++)
+            {
+                ref Vp8MacroBlockInfo macroBlock = ref macroBlocks[i];
+                macroBlock.Segment = newSegments[macroBlock.Segment];
+            }
+
+            this.SegmentHeader.SegmentCount = keptCount;
+
+            // The bitstream has the parameters of all segments, so the unused segments repeat the last kept segment.
+            for (int segmentIndex = keptCount; segmentIndex < segmentCount; segmentIndex++)
+            {
+                segments[segmentIndex].CopyFrom(segments[keptCount - 1]);
+            }
+        }
     }
 
     /// <summary>
@@ -1511,7 +1601,7 @@ internal class Vp8Encoder : IDisposable
             ++p[mbInfo[n].Segment];
         }
 
-        if (this.SegmentHeader.NumSegments > 1)
+        if (this.SegmentHeader.SegmentCount > 1)
         {
             byte[] probas = this.Proba.Segments;
             probas[0] = (byte)GetProba(p[0] + p[1], p[2] + p[3]);
@@ -1734,7 +1824,7 @@ internal class Vp8Encoder : IDisposable
                 Vp8Quantization.PickBestIntra4(it, ref rd, this.SegmentInfos, this.Proba, this.maxI4HeaderBits);
             }
 
-            Vp8Quantization.PickBestUv(it, ref rd, this.SegmentInfos, this.Proba);
+            Vp8Quantization.PickBestUv(it, ref rd, this.SegmentInfos);
             if (rdOpt == Vp8RateDistortionLevel.RdOptTrellis)
             {
                 // Quantize the selected modes again, with the trellis.
@@ -1773,22 +1863,23 @@ internal class Vp8Encoder : IDisposable
     private void CodeResiduals(Vp8EncoderIterator it, Vp8ModeScore rd, Vp8Residual residual)
     {
         int x, y, ch;
-        bool i16 = it.CurrentMacroBlockInfo.MacroBlockType == Vp8MacroBlockType.I16X16;
-        int segment = it.CurrentMacroBlockInfo.Segment;
+        ref Vp8MacroBlockInfo macroBlock = ref it.CurrentMacroBlockInfo;
+        bool i16 = macroBlock.MacroBlockType == Vp8MacroBlockType.I16X16;
+        int segment = macroBlock.Segment;
 
         it.NzToBytes();
 
         int pos1 = this.bitWriter.NumBytes;
         if (i16)
         {
-            residual.Init(0, 1, this.Proba);
+            residual.Init(0, 1);
             int res = this.bitWriter.PutCoeffs(it.TopNz[8] + it.LeftNz[8], residual, rd.YDcLevels);
             it.TopNz[8] = it.LeftNz[8] = res;
-            residual.Init(1, 0, this.Proba);
+            residual.Init(1, 0);
         }
         else
         {
-            residual.Init(0, 3, this.Proba);
+            residual.Init(0, 3);
         }
 
         // luma-AC
@@ -1805,7 +1896,7 @@ internal class Vp8Encoder : IDisposable
         int pos2 = this.bitWriter.NumBytes;
 
         // U/V
-        residual.Init(0, 2, this.Proba);
+        residual.Init(0, 2);
         for (ch = 0; ch <= 2; ch += 2)
         {
             for (y = 0; y < 2; y++)
@@ -1835,7 +1926,7 @@ internal class Vp8Encoder : IDisposable
     /// <param name="it">The iterator.</param>
     /// <param name="rd">The score accumulator.</param>
     /// <param name="residual">The residual reused across the macroblocks of one pass.</param>
-    private void RecordResiduals(Vp8EncoderIterator it, Vp8ModeScore rd, Vp8Residual residual)
+    private static void RecordResiduals(Vp8EncoderIterator it, Vp8ModeScore rd, Vp8Residual residual)
     {
         int x, y, ch;
         bool i16 = it.CurrentMacroBlockInfo.MacroBlockType == Vp8MacroBlockType.I16X16;
@@ -1845,15 +1936,15 @@ internal class Vp8Encoder : IDisposable
         if (i16)
         {
             // i16x16
-            residual.Init(0, 1, this.Proba);
+            residual.Init(0, 1);
             int res = residual.RecordCoeffs(it.TopNz[8] + it.LeftNz[8], rd.YDcLevels);
             it.TopNz[8] = res;
             it.LeftNz[8] = res;
-            residual.Init(1, 0, this.Proba);
+            residual.Init(1, 0);
         }
         else
         {
-            residual.Init(0, 3, this.Proba);
+            residual.Init(0, 3);
         }
 
         // luma-AC
@@ -1869,7 +1960,7 @@ internal class Vp8Encoder : IDisposable
         }
 
         // U/V
-        residual.Init(0, 2, this.Proba);
+        residual.Init(0, 2);
         for (ch = 0; ch <= 2; ch += 2)
         {
             for (y = 0; y < 2; y++)
@@ -1908,15 +1999,15 @@ internal class Vp8Encoder : IDisposable
         if (i16)
         {
             // i16x16
-            residual.Init(0, 1, this.Proba);
+            residual.Init(0, 1);
             int res = residual.RecordCoeffTokens(it.TopNz[8] + it.LeftNz[8], rd.YDcLevels, tokens, ref count);
             it.TopNz[8] = res;
             it.LeftNz[8] = res;
-            residual.Init(1, 0, this.Proba);
+            residual.Init(1, 0);
         }
         else
         {
-            residual.Init(0, 3, this.Proba);
+            residual.Init(0, 3);
         }
 
         // luma-AC
@@ -1932,7 +2023,7 @@ internal class Vp8Encoder : IDisposable
         }
 
         // U/V
-        residual.Init(0, 2, this.Proba);
+        residual.Init(0, 2);
         for (ch = 0; ch <= 2; ch += 2)
         {
             for (y = 0; y < 2; y++)

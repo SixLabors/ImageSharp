@@ -27,10 +27,22 @@ internal static class JxlIccReader
 
     // libjxl rejects a prediction stream more than 65536 bytes larger than its reconstructed profile, so this decoder rejects it too.
     // Combine that bound with the shared profile-size limit before allocating scratch.
+
+    /// <summary>
+    /// The largest number of bytes by which the prediction stream can be larger than the reconstructed profile.
+    /// </summary>
     private const int MaximumPredictionOverhead = 65536;
 
     // JPEG XL's prediction dictionary includes kXYZ and gbd keywords even though the shared ICC enums do not name them.
+
+    /// <summary>
+    /// The signature of the kXYZ tag type.
+    /// </summary>
     private const uint BlackMatrixColumnSignature = 0x6B58595A;
+
+    /// <summary>
+    /// The signature of the gbd tag type.
+    /// </summary>
     private const uint GamutBoundaryDescriptionSignature = 0x67626420;
 
     /// <summary>

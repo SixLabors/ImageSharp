@@ -178,6 +178,9 @@ public class YuvConversionTests
         Assert.True(expectedY.AsSpan().SequenceEqual(y));
         Assert.True(expectedU.AsSpan().SequenceEqual(u[..expectedU.Length]));
         Assert.True(expectedV.AsSpan().SequenceEqual(v[..expectedV.Length]));
+
+        // The fixture is opaque, so the converter gives no alpha plane.
+        Assert.Null(alpha);
     }
 
     /// <summary>
@@ -307,5 +310,8 @@ public class YuvConversionTests
         Assert.True(expectedY.AsSpan().SequenceEqual(y));
         Assert.True(expectedU.AsSpan().SequenceEqual(u[..expectedU.Length]));
         Assert.True(expectedV.AsSpan().SequenceEqual(v[..expectedV.Length]));
+
+        // The fixture has transparent pixels, so the converter gives an alpha plane.
+        Assert.NotNull(alpha);
     }
 }

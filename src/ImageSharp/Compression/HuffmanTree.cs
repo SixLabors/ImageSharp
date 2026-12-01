@@ -43,6 +43,12 @@ internal struct HuffmanTree
     /// </summary>
     public int PoolIndexRight { get; set; }
 
+    /// <summary>
+    /// Compares two trees: the larger total count first, then the smaller value first.
+    /// </summary>
+    /// <param name="t1">The first tree.</param>
+    /// <param name="t2">The second tree.</param>
+    /// <returns>A negative value when <paramref name="t1"/> comes first, a positive value when <paramref name="t2"/> comes first, else 0.</returns>
     public static int Compare(HuffmanTree t1, HuffmanTree t2)
     {
         if (t1.TotalCount > t2.TotalCount)

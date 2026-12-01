@@ -21,9 +21,25 @@ internal readonly struct JxlHybridUint
     // Prefix alphabets have at most 15 bits; ANS alphabets and copy-length configurations have at most eight.
     // Read bounds each width by that alphabet before construction. Three byte widths and a cached uint token
     // occupy eight bytes with natural alignment. Cache the split once rather than shifting for every decoded value.
+
+    /// <summary>
+    /// The smallest token that has extra bits. It is 2 to the power of the split exponent.
+    /// </summary>
     private readonly uint splitToken;
+
+    /// <summary>
+    /// The threshold exponent. A value below 2 to this power is its own token.
+    /// </summary>
     private readonly byte splitExponent;
+
+    /// <summary>
+    /// The number of leading bits of a value that the token keeps.
+    /// </summary>
     private readonly byte highBits;
+
+    /// <summary>
+    /// The number of trailing bits of a value that the token keeps.
+    /// </summary>
     private readonly byte lowBits;
 
     /// <summary>

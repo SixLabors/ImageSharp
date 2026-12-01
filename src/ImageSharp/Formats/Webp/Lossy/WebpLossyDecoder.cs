@@ -168,7 +168,8 @@ internal sealed class WebpLossyDecoder
         InitializeMacroBlockRange(decoder);
 
         // As in libwebp, only ALPH data adds alpha. A VP8X alpha flag without an ALPH chunk gives opaque pixels.
-        // The alpha plane is decoded first, so that each color row can join its alpha row when it is written.
+        // Decode() checks the alpha data first. Each macroblock row then makes its alpha rows final before it writes the color rows.
+        // Thus each color row can join its alpha row when it is written.
         using AlphaDecoder alphaDecoder = alphaData is null
             ? null
             : new AlphaDecoder(
@@ -186,7 +187,7 @@ internal sealed class WebpLossyDecoder
         using YuvToRgbConverter<TPixel> writer =
             new(this.configuration, this.memoryAllocator, pixels, width, alphaDecoder?.Alpha, colorConverter, colorProfileConverter);
 
-        this.ParseFrame(decoder, writer, segmentIntegrityHandling);
+        this.ParseFrame(decoder, writer, alphaDecoder, segmentIntegrityHandling);
         return writer.RowsWritten;
     }
 
@@ -198,10 +199,12 @@ internal sealed class WebpLossyDecoder
     /// </remarks>
     /// <param name="dec">The decoder.</param>
     /// <param name="writer">The writer of the destination rows.</param>
+    /// <param name="alphaDecoder">The alpha decoder, or null when the image has no ALPH chunk.</param>
     /// <param name="segmentIntegrityHandling">The image data integrity mode. It controls data that ends early.</param>
     private void ParseFrame<TPixel>(
         Vp8Decoder dec,
         YuvToRgbConverter<TPixel> writer,
+        AlphaDecoder alphaDecoder,
         SegmentIntegrityHandling segmentIntegrityHandling)
         where TPixel : unmanaged, IPixel<TPixel>
     {
@@ -251,7 +254,7 @@ internal sealed class WebpLossyDecoder
 
             // Reconstruct, filter and emit the row.
             ReconstructRow(dec);
-            FinishRow(dec, writer);
+            FinishRow(dec, writer, alphaDecoder);
         }
     }
 
@@ -769,7 +772,8 @@ internal sealed class WebpLossyDecoder
     /// </summary>
     /// <param name="dec">The decoder.</param>
     /// <param name="writer">The writer of the destination rows.</param>
-    private static void FinishRow<TPixel>(Vp8Decoder dec, YuvToRgbConverter<TPixel> writer)
+    /// <param name="alphaDecoder">The alpha decoder, or null when the image has no ALPH chunk.</param>
+    private static void FinishRow<TPixel>(Vp8Decoder dec, YuvToRgbConverter<TPixel> writer, AlphaDecoder alphaDecoder)
         where TPixel : unmanaged, IPixel<TPixel>
     {
         int extraYRows = WebpConstants.FilterExtraRows[(int)dec.Filter];
@@ -820,6 +824,8 @@ internal sealed class WebpLossyDecoder
 
         if (yStart < yEnd)
         {
+            // As in libwebp, the alpha rows of the color rows are made final first. The writer reads rows below yEnd only.
+            alphaDecoder?.DecodeRows(yEnd);
             EmitRgb(dec, y, u, v, yStart, yEnd, writer);
         }
 

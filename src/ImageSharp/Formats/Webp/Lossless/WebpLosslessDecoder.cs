@@ -52,6 +52,11 @@ internal sealed class WebpLosslessDecoder
     private const uint PackedTableMask = HuffmanUtils.HuffmanPackedTableSize - 1;
 
     /// <summary>
+    /// The exception message for headers or a sub-image that read past the end of the data.
+    /// </summary>
+    private const string HeadersEndMessage = "The WebP lossless headers end before their last field.";
+
+    /// <summary>
     /// The worst case size of the lookup tables of the red, blue, alpha and distance codes of one Huffman tree group.
     /// </summary>
     /// <remarks>
@@ -142,7 +147,8 @@ internal sealed class WebpLosslessDecoder
         decoder.AllocatePixels(this.memoryAllocator);
 
         // DecodePixelValues writes only the complete rows.
-        int rows = this.DecodeImageRows(decoder, segmentIntegrityHandling, "The WebP lossless image data is damaged or ends before the last pixel.");
+        const string message = "The WebP lossless image data is damaged or ends before the last pixel.";
+        int rows = this.DecodeImageRows(decoder, segmentIntegrityHandling, message, decoder.Height);
         this.DecodePixelValues(decoder, pixels, width, rows, colorProfileConverter);
         return rows;
     }
@@ -176,7 +182,7 @@ internal sealed class WebpLosslessDecoder
 
         if (this.bitReader.IsEndOfStream())
         {
-            segmentIntegrityHandling.ThrowOrIgnoreImageDataError(imageExists, "The WebP lossless headers end before their last field.");
+            segmentIntegrityHandling.ThrowOrIgnoreImageDataError(imageExists, HeadersEndMessage);
             return false;
         }
 
@@ -184,26 +190,31 @@ internal sealed class WebpLosslessDecoder
     }
 
     /// <summary>
-    /// Decodes the entropy-coded pixels of the main image stream into the pixel buffer of the decoder.
+    /// Decodes the entropy-coded pixels of the main image stream into the pixel buffer of the decoder, from <see cref="Vp8LDecoder.LastPixel"/> up to
+    /// <paramref name="lastRow"/>.
     /// </summary>
     /// <remarks>
     /// libwebp reports an error when the data ends before the last pixel, or when a read goes past the end. The method keeps the pixels that it decodes before
-    /// the damage.
+    /// the damage. As in libwebp, the lossy alpha decoder calls the method once for each macroblock row, and each call continues where the call before it
+    /// stopped. A decode that stops at <paramref name="lastRow"/> is not damage.
     /// </remarks>
     /// <param name="decoder">The decoder. <see cref="TryReadHeaders"/> read its headers.</param>
     /// <param name="segmentIntegrityHandling">The image data integrity mode. It controls damaged or truncated data.</param>
     /// <param name="message">The exception message for damaged or truncated data.</param>
+    /// <param name="lastRow">The row after the last row to decode. It is not more than the height of the decoder.</param>
     /// <returns>
-    /// The number of complete rows. The color indexing transform packs the pixels of a row. Thus, the width of the decoder can be less than the image width,
-    /// but each packed row is one image row.
+    /// The number of complete rows from the top. It is at least <paramref name="lastRow"/>, unless the data is damaged. A backward reference can end after
+    /// <paramref name="lastRow"/>, so it can be more. The color indexing transform packs the pixels of a row. Thus, the width of the decoder can be less
+    /// than the image width, but each packed row is one image row.
     /// </returns>
     /// <exception cref="InvalidImageContentException">
     /// The data is damaged or truncated, and the mode does not ignore image data errors.
     /// </exception>
-    public int DecodeImageRows(Vp8LDecoder decoder, SegmentIntegrityHandling segmentIntegrityHandling, string message)
+    public int DecodeImageRows(Vp8LDecoder decoder, SegmentIntegrityHandling segmentIntegrityHandling, string message, int lastRow)
     {
-        int decodedPixels = this.DecodeImageData(decoder, decoder.Pixels);
-        if (decodedPixels < decoder.Width * decoder.Height || this.bitReader.IsEndOfStream())
+        int decodedPixels = this.DecodeImageData(decoder, decoder.Pixels, decoder.LastPixel, lastRow);
+        decoder.LastPixel = decodedPixels;
+        if (decodedPixels < decoder.Width * lastRow || this.bitReader.IsEndOfStream())
         {
             segmentIntegrityHandling.ThrowOrIgnoreImageDataError(message);
         }
@@ -302,8 +313,8 @@ internal sealed class WebpLosslessDecoder
     /// Decodes a sub-image stream: the entropy image, the transform data or the color map.
     /// </summary>
     /// <remarks>
-    /// The end of the data does not stop the sub-image here. The bit reader keeps the end-of-data state, so the check after the headers in
-    /// <see cref="TryReadHeaders"/> reports it.
+    /// As in libwebp, a sub-image is valid only when the decode writes each value and no read goes past the end of the data. Thus the method
+    /// returns no sub-image with values that the decode did not write.
     /// </remarks>
     /// <param name="decoder">The decoder.</param>
     /// <param name="xSize">The width of the sub-image.</param>
@@ -318,13 +329,21 @@ internal sealed class WebpLosslessDecoder
             return false;
         }
 
-        // Use the Huffman trees to decode the LZ77 encoded data.
-        IMemoryOwner<uint> data = this.memoryAllocator.Allocate<uint>(decoder.Width * decoder.Height, AllocationOptions.Clean);
+        // The allocation is not clean. DecodeImageData writes the values in order. It reads only the values before the next value to write. A backward
+        // reference starts at or after the first value, and the color cache gets only decoded values. The method keeps the sub-image only when the
+        // decode writes each value. Thus no caller reads a value that the decode did not write.
+        int totalPixels = decoder.Width * decoder.Height;
+        IMemoryOwner<uint> data = this.memoryAllocator.Allocate<uint>(totalPixels);
         using Buffer2D<uint> view = Buffer2D<uint>.WrapMemory(data.Memory, decoder.Width, decoder.Height);
-        if (this.DecodeImageData(decoder, view) < decoder.Width * decoder.Height && !this.bitReader.IsEndOfStream())
+        int decodedPixels = this.DecodeImageData(decoder, view, 0, decoder.Height);
+        bool endOfStream = this.bitReader.IsEndOfStream();
+        if (decodedPixels < totalPixels || endOfStream)
         {
             data.Dispose();
-            this.segmentIntegrityHandling.ThrowOrIgnoreImageDataError(this.imageExists, "The WebP lossless sub-image has a code that is not valid.");
+
+            // DecodeImageData stops early at the end of the data or at a code that is not valid.
+            string message = endOfStream ? HeadersEndMessage : "The WebP lossless sub-image has a code that is not valid.";
+            this.segmentIntegrityHandling.ThrowOrIgnoreImageDataError(this.imageExists, message);
             return false;
         }
 
@@ -389,29 +408,43 @@ internal sealed class WebpLosslessDecoder
     /// <remarks>
     /// The decode stops when the data ends, or at a code or a backward reference that is not valid.
     /// The caller decides how to report the damage. The method keeps the pixels that it decodes before the damage.
+    /// As in libwebp, the decode can also stop at a row and continue later from the returned position. Before such a stop, all pixels go into the color
+    /// cache. Thus the next call starts with the same cache as one decode of all pixels.
     /// </remarks>
     /// <param name="decoder">The decoder.</param>
     /// <param name="pixelData">
     /// The pixel data to decode to. It has the size of the stream. As in the JPEG decoder, the rows can be in several pooled buffers, and each buffer holds
     /// whole rows.
     /// </param>
-    /// <returns>The number of decoded pixels.</returns>
-    public int DecodeImageData(Vp8LDecoder decoder, Buffer2D<uint> pixelData)
+    /// <param name="startPixel">The first pixel to decode: 0, or the position that the call before this call returned.</param>
+    /// <param name="lastRow">The row after the last row to decode. The height of the stream decodes all pixels.</param>
+    /// <returns>
+    /// The position after the last decoded pixel. It is at least the start of <paramref name="lastRow"/>, unless the data is damaged. A backward reference can
+    /// end after that start.
+    /// </returns>
+    public int DecodeImageData(Vp8LDecoder decoder, Buffer2D<uint> pixelData, int startPixel, int lastRow)
     {
         const int lenCodeLimit = WebpConstants.NumLiteralCodes + WebpConstants.NumLengthCodes;
         int width = decoder.Width;
         int totalPixels = width * decoder.Height;
+        int lastPixel = width * lastRow;
         DebugGuard.IsTrue(pixelData.Width == width && pixelData.Height == decoder.Height, "The pixel data has the size of the stream.");
+
+        // A backward reference of an earlier call can end after the rows of this call. Then the rows are already decoded.
+        if (startPixel >= lastPixel)
+        {
+            return startPixel;
+        }
 
         // The loop writes to one buffer of the group at a time. A buffer holds whole rows, so the decode moves to the next buffer only at the end of a row
         // or after a copy. Each buffer except the last has bufferLength pixels. A single contiguous buffer is the common case, and then the loop never
-        // changes the buffer.
+        // changes the buffer. The start is before the last pixel, so its buffer exists.
         MemoryGroup<uint> pixelGroup = pixelData.FastMemoryGroup;
         int bufferLength = pixelGroup.BufferLength;
-        int bufferIndex = 0;
-        Span<uint> buffer = pixelGroup[0].Span;
-        int bufferStart = 0;
-        int bufferEnd = buffer.Length;
+        int bufferIndex = startPixel / bufferLength;
+        Span<uint> buffer = pixelGroup[bufferIndex].Span;
+        int bufferStart = bufferIndex * bufferLength;
+        int bufferEnd = bufferStart + buffer.Length;
 
         Vp8LMetadata metadata = decoder.Metadata;
         int colorCacheLimit = lenCodeLimit + metadata.ColorCacheSize;
@@ -435,16 +468,17 @@ internal sealed class WebpLosslessDecoder
         int dataLength = this.bitReader.Length;
         this.bitReader.LoadState(out ulong bits, out int bitCount, out int next);
 
-        int decodedPixels = 0;
-        int col = 0;
-        int row = 0;
-        int lastCached = 0;
+        // A call that continues a decode starts with all earlier pixels in the color cache.
+        int decodedPixels = startPixel;
+        int col = startPixel % width;
+        int row = startPixel / width;
+        int lastCached = startPixel;
 
         // The end of the data gives zero bits, so the loop checks for it only at each row end and after each copy. The pixels before the last check that
-        // passed use only real data.
-        int checkedPixels = 0;
-        ref HuffmanTreeGroup group = ref groups[(int)huffmanImage[0]];
-        while (decodedPixels < totalPixels)
+        // passed use only real data. The start passed that check in the call before this call.
+        int checkedPixels = startPixel;
+        ref HuffmanTreeGroup group = ref groups[(int)huffmanImage[(huffmanXSize * (row >> huffmanBits)) + (col >> huffmanBits)]];
+        while (decodedPixels < lastPixel)
         {
             if ((col & mask) == 0)
             {
@@ -617,6 +651,12 @@ internal sealed class WebpLosslessDecoder
         }
 
         this.bitReader.StoreState(bits, bitCount, next);
+
+        // A decode that stops at lastRow continues in a later call. That call starts with all earlier pixels in the color cache.
+        if (decodedPixels >= lastPixel && decodedPixels < totalPixels && !cacheColors.IsEmpty)
+        {
+            FillColorCache(pixelGroup, bufferLength, lastCached, decodedPixels, cacheColors, cacheShift);
+        }
 
         // Pixels that used bits after the end of the data are not valid.
         return Vp8LBitReader.IsEndOfStream(dataLength, bitCount, next) ? checkedPixels : decodedPixels;
@@ -1165,8 +1205,14 @@ internal sealed class WebpLosslessDecoder
     /// all transforms and the conversion that follows read the batch from the L2 cache. A pass over the whole image for each transform would read and write
     /// the full pixel buffer from memory each time. The caller runs the batches in row order, because the predictor of a batch reads the last row of the
     /// batch before it.
-    /// Without the color indexing transform, the transforms work in place on the decoded rows, so the batch needs no copy. A batch that
-    /// has no row above in its buffer, and each batch of an image with the color indexing transform, is copied to the cache first.
+    /// Without the color indexing transform, the transforms work in place on the decoded rows, so the batch needs no copy. These batches are
+    /// copied to the cache first:
+    /// <list type="bullet">
+    /// <item>A batch that has no row above in its buffer.</item>
+    /// <item>Each batch of an image with the color indexing transform.</item>
+    /// <item>Each batch before the end of the entropy decode, with <see cref="Vp8LDecoder.LastPixel"/> before the last pixel.</item>
+    /// </list>
+    /// The caller keeps the cache between batches, because the first row of the cache holds the predictor output of the row above the next batch.
     /// </remarks>
     /// <param name="decoder">The decoder that holds the transforms and the decoded pixels.</param>
     /// <param name="firstRow">The first row of the batch.</param>
@@ -1188,14 +1234,16 @@ internal sealed class WebpLosslessDecoder
         Span<uint> slot = cache[..width];
 
         // Without the color indexing transform, each transform keeps the width, so the transforms can work in place on the decoded rows, with no copy.
-        // The entropy decode is complete, so no backward reference reads these rows again. The predictor reads the row above the batch at offset -width,
-        // so that row must be in the same buffer as the batch rows. A buffer of the group holds whole rows. The first batch has no row above, and it uses
-        // the cache.
+        // That is safe only when the entropy decode of all pixels is complete, so that no backward reference reads these rows again. The lossy alpha
+        // decoder applies the transforms while the decode of later rows is not complete, and then each batch uses the cache. The predictor reads the row
+        // above the batch at offset -width, so that row must be in the same buffer as the batch rows. A buffer of the group holds whole rows. The first
+        // batch has no row above, and it uses the cache.
         bool hasColorIndexing = streamWidth != width;
+        bool decodeComplete = decoder.LastPixel == streamWidth * decoder.Height;
         MemoryGroup<uint> group = pixels.FastMemoryGroup;
         int rowsPerBuffer = group.BufferLength / streamWidth;
         int upperRow = firstRow - 1;
-        bool inPlace = upperRow >= 0 && !hasColorIndexing && upperRow / rowsPerBuffer == (firstRow + rowCount - 1) / rowsPerBuffer;
+        bool inPlace = decodeComplete && upperRow >= 0 && !hasColorIndexing && upperRow / rowsPerBuffer == (firstRow + rowCount - 1) / rowsPerBuffer;
 
         // block is the row above the batch, then the batch rows.
         Span<uint> block;
@@ -1268,24 +1316,42 @@ internal sealed class WebpLosslessDecoder
     /// This method will undo the compression.
     /// </summary>
     /// <remarks>
+    /// <para>
     /// The decoder uses this method only for streams that need 1 byte for each value: green codes and copies only, with no color cache.
+    /// </para>
+    /// <para>
+    /// As in libwebp, the lossy decoder calls the method once for each macroblock row. Each call decodes from <see cref="Vp8LDecoder.LastPixel"/> up to
+    /// <paramref name="lastRow"/>, and converts the decoded rows up to <paramref name="lastRow"/> to alpha values. A decode that stops at
+    /// <paramref name="lastRow"/> is not damage. After damage, <see cref="AlphaDecoder.LastRow"/> is less than <paramref name="lastRow"/>.
+    /// </para>
     /// </remarks>
     /// <param name="dec">The alpha decoder.</param>
     /// <param name="segmentIntegrityHandling">The image data integrity mode. It controls damaged or truncated alpha data.</param>
-    public void DecodeAlphaData(AlphaDecoder dec, SegmentIntegrityHandling segmentIntegrityHandling)
+    /// <param name="lastRow">The row after the last row to decode. It is more than <see cref="AlphaDecoder.LastRow"/>.</param>
+    public void DecodeAlphaData(AlphaDecoder dec, SegmentIntegrityHandling segmentIntegrityHandling, int lastRow)
     {
         const int lenCodeLimit = WebpConstants.NumLiteralCodes + WebpConstants.NumLengthCodes;
         Vp8LDecoder vp8LDec = dec.Vp8LDec;
         int width = vp8LDec.Width;
         int end = width * vp8LDec.Height;
+        int last = width * lastRow;
+        int pos = vp8LDec.LastPixel;
 
-        // As in DecodeImageData, the loop writes to one buffer of the group at a time, and each buffer holds whole rows.
+        // A backward reference of an earlier call can end after the rows of this call. The checks of that call passed, so the rows are final.
+        if (pos >= last)
+        {
+            dec.ExtractPalettedAlphaRows(lastRow);
+            return;
+        }
+
+        // As in DecodeImageData, the loop writes to one buffer of the group at a time, and each buffer holds whole rows. The start is before the last
+        // value, so its buffer exists.
         MemoryGroup<byte> valueGroup = vp8LDec.PaletteIndices.FastMemoryGroup;
         int bufferLength = valueGroup.BufferLength;
-        int bufferIndex = 0;
-        Span<byte> buffer = valueGroup[0].Span;
-        int bufferStart = 0;
-        int bufferEnd = buffer.Length;
+        int bufferIndex = pos / bufferLength;
+        Span<byte> buffer = valueGroup[bufferIndex].Span;
+        int bufferStart = bufferIndex * bufferLength;
+        int bufferEnd = bufferStart + buffer.Length;
         Vp8LMetadata hdr = vp8LDec.Metadata;
         int mask = hdr.HuffmanMask;
         GetEntropyImage(hdr, out ReadOnlySpan<uint> huffmanImage, out int huffmanXSize, out int huffmanBits);
@@ -1297,15 +1363,14 @@ internal sealed class WebpLosslessDecoder
         int dataLength = this.bitReader.Length;
         this.bitReader.LoadState(out ulong bits, out int bitCount, out int next);
 
-        int pos = 0;
-        int col = 0;
-        int row = 0;
+        int col = pos % width;
+        int row = pos / width;
 
         // The end of the data gives zero bits, so the loop checks for it only when a row ends. The rows before the last check that passed use only real
-        // data. A code that is not valid leaves the loop with break.
-        int checkedRows = 0;
-        ref HuffmanTreeGroup group = ref groups[(int)huffmanImage[0]];
-        while (pos < end)
+        // data. A code that is not valid leaves the loop with break. The rows before the start passed that check in the call before this call.
+        int checkedRows = row;
+        ref HuffmanTreeGroup group = ref groups[(int)huffmanImage[(huffmanXSize * (row >> huffmanBits)) + (col >> huffmanBits)]];
+        while (pos < last)
         {
             if ((col & mask) == 0)
             {
@@ -1395,23 +1460,25 @@ internal sealed class WebpLosslessDecoder
 
                 checkedRows = row;
 
-                // The palette and the filters process the rows in blocks of NumArgbCacheRows rows.
+                // The palette and the filters process the rows in blocks of NumArgbCacheRows rows. A copy can end after lastRow, and the next call
+                // converts the rows after lastRow.
                 if (row / WebpConstants.NumArgbCacheRows != startRow / WebpConstants.NumArgbCacheRows)
                 {
-                    dec.ExtractPalettedAlphaRows(row - (row % WebpConstants.NumArgbCacheRows));
+                    dec.ExtractPalettedAlphaRows(Math.Min(row - (row % WebpConstants.NumArgbCacheRows), lastRow));
                 }
             }
         }
 
         this.bitReader.StoreState(bits, bitCount, next);
+        vp8LDec.LastPixel = pos;
 
-        // Process the remaining rows corresponding to last row-block.
+        // Process the remaining rows corresponding to last row-block, up to lastRow.
         // The method keeps the complete rows that it decodes before any damage. The caller clears the other rows.
-        dec.ExtractPalettedAlphaRows(checkedRows);
+        dec.ExtractPalettedAlphaRows(Math.Min(checkedRows, lastRow));
 
         // Each stream uses one end-of-data rule, as in DecodeImageRows and libwebp.
-        // Values that are not decoded, or a read past the end of the data, are damage.
-        if (pos < end || Vp8LBitReader.IsEndOfStream(dataLength, bitCount, next))
+        // Values that are not decoded up to lastRow, or a read past the end of the data, are damage.
+        if (pos < last || Vp8LBitReader.IsEndOfStream(dataLength, bitCount, next))
         {
             segmentIntegrityHandling.ThrowOrIgnoreImageDataError("The WebP alpha data is damaged or ends before the last value.");
         }
@@ -1559,13 +1626,17 @@ internal sealed class WebpLosslessDecoder
     /// </summary>
     /// <remarks>
     /// <para>
-    /// Most copies are short, so a copy of at most 16 values is a forward loop of single values, with no call. A forward copy of one value at a time
-    /// also repeats the last 'dist' values when the distance is less than the length, because each read gets a value that the loop wrote before.
+    /// A copy with the distance less than the length repeats the last 'dist' values. When those values are 1, 2, 4 or 8 bytes, the copy is a fill with
+    /// an 8-byte pattern. libwebp uses the same fill for pixel distances 1 and 2. It also uses it for alpha distances 1, 2 and 4. A fill
+    /// reads no value that the copy wrote before, so the stores do not wait for loads.
     /// </para>
     /// <para>
-    /// For a longer copy with the distance less than the length, the copy repeats the last 'dist' values. A copy of distance 1 is a fill. For other
-    /// distances, the method copies chunks that double in size. Each chunk reads values that the copy wrote before, and the source and the destination of
-    /// a chunk do not overlap.
+    /// Most other copies are short, so a copy of at most 16 values is a forward loop of single values, with no call. When the distance is less than the
+    /// length, a forward copy of one value at a time also repeats the last 'dist' values. Each read gets a value that the loop wrote before.
+    /// </para>
+    /// <para>
+    /// For a longer copy with the distance less than the length, the method copies chunks that double in size. Each chunk reads values that the copy wrote
+    /// before, and the source and the destination of a chunk do not overlap.
     /// </para>
     /// </remarks>
     /// <typeparam name="T">The value type: a pixel or an alpha value.</typeparam>
@@ -1576,12 +1647,41 @@ internal sealed class WebpLosslessDecoder
     private static void CopyBlock<T>(Span<T> values, int position, int dist, int length)
         where T : unmanaged
     {
+        // The caller checked that the source starts at or after the first value and that the destination ends at or before the last value.
         int start = position - dist;
+        ref T source = ref Unsafe.Add(ref MemoryMarshal.GetReference(values), (uint)start);
+        ref T destination = ref Unsafe.Add(ref MemoryMarshal.GetReference(values), (uint)position);
+
+        // The 'dist' values before the destination are the pattern of the repeat. A pattern of 1, 2, 4 or 8 bytes fills each 8-byte block of the
+        // destination in the same way. A destination of less than 16 bytes uses the loop. For pixels, that is the libwebp limit of 4 values.
+        int patternBytes = dist * Unsafe.SizeOf<T>();
+        int destinationBytes = length * Unsafe.SizeOf<T>();
+        if (patternBytes <= sizeof(ulong) && (sizeof(ulong) % patternBytes) == 0 && destinationBytes >= 16)
+        {
+            // The multiply puts the pattern in each lane of its width. Each lane keeps the byte order of the source. Thus the 8 bytes of the result
+            // in memory are the pattern bytes in memory order, on little-endian and big-endian platforms.
+            ref byte sourceBytes = ref Unsafe.As<T, byte>(ref source);
+            ulong pattern = patternBytes switch
+            {
+                1 => sourceBytes * 0x0101010101010101UL,
+                2 => Unsafe.ReadUnaligned<ushort>(ref sourceBytes) * 0x0001000100010001UL,
+                4 => Unsafe.ReadUnaligned<uint>(ref sourceBytes) * 0x0000000100000001UL,
+                _ => Unsafe.ReadUnaligned<ulong>(ref sourceBytes),
+            };
+
+            // The fill writes whole 8-byte blocks. The destination can start at any byte, so the blocks are not aligned. The last 0 to 7 bytes start
+            // a new block, so they are the first bytes of the pattern.
+            ref byte destinationBlock = ref Unsafe.As<T, byte>(ref destination);
+            int blockCount = destinationBytes / sizeof(ulong);
+            int tailBytes = destinationBytes - (blockCount * sizeof(ulong));
+            MemoryMarshal.CreateSpan(ref Unsafe.As<byte, ulong>(ref destinationBlock), blockCount).Fill(pattern);
+            ref byte tail = ref Unsafe.Add(ref destinationBlock, (uint)(blockCount * sizeof(ulong)));
+            MemoryMarshal.AsBytes(MemoryMarshal.CreateReadOnlySpan(ref pattern, 1))[..tailBytes].CopyTo(MemoryMarshal.CreateSpan(ref tail, tailBytes));
+            return;
+        }
+
         if (length <= 16)
         {
-            // The caller checked that the source starts at or after the first value and that the destination ends at or before the last value.
-            ref T source = ref Unsafe.Add(ref MemoryMarshal.GetReference(values), (uint)start);
-            ref T destination = ref Unsafe.Add(ref MemoryMarshal.GetReference(values), (uint)position);
             for (nuint i = 0; i < (uint)length; i++)
             {
                 Unsafe.Add(ref destination, i) = Unsafe.Add(ref source, i);
@@ -1593,12 +1693,6 @@ internal sealed class WebpLosslessDecoder
         if (dist >= length)
         {
             values.Slice(start, length).CopyTo(values.Slice(position, length));
-            return;
-        }
-
-        if (dist == 1)
-        {
-            values.Slice(position, length).Fill(values[start]);
             return;
         }
 

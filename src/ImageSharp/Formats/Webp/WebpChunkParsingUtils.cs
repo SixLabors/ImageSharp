@@ -140,20 +140,15 @@ internal static class WebpChunkParsingUtils
     }
 
     /// <summary>
-    /// Writes a unsigned 24 bit integer.
+    /// Writes an unsigned 24-bit value.
     /// </summary>
+    /// <remarks>
+    /// The callers limit each value before the write. The encoder checks the image size, and the frame header saturates the duration.
+    /// </remarks>
     /// <param name="stream">The stream to write to.</param>
-    /// <param name="data">The uint24 data to write.</param>
-    /// <exception cref="InvalidDataException">
-    /// Thrown if the data is not a valid unsigned 24 bit integer.
-    /// </exception>
+    /// <param name="data">The value to write. It is less than 2^24.</param>
     public static void WriteUInt24LittleEndian(Stream stream, uint data)
     {
-        if (data >= 1 << 24)
-        {
-            throw new InvalidDataException($"Invalid data, {data} is not a unsigned 24 bit integer.");
-        }
-
         // Write the data in little endian: the low byte first.
         stream.WriteByte((byte)data);
         stream.WriteByte((byte)(data >> 8));

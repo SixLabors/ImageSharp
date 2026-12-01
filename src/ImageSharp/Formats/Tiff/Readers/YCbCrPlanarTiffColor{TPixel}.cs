@@ -22,13 +22,29 @@ namespace SixLabors.ImageSharp.Formats.Tiff.Readers;
 internal class YCbCrPlanarTiffColor<TPixel> : TiffBasePlanarColorDecoder<TPixel>
     where TPixel : unmanaged, IPixel<TPixel>
 {
+    /// <summary>
+    /// The conversion from YCbCr to RGB.
+    /// </summary>
     private readonly TiffYCbCrOperator colorOperator;
+
+    /// <summary>
+    /// The horizontal and vertical chroma subsampling factors.
+    /// </summary>
     private readonly ushort[] ycbcrSubSampling;
 
+    /// <summary>
+    /// The configuration of the pixel operations.
+    /// </summary>
     private readonly Configuration configuration;
 
+    /// <summary>
+    /// The ICC profile conversion, or null when the frame has no profile to apply.
+    /// </summary>
     private readonly ColorProfileConverter? iccConverter;
 
+    /// <summary>
+    /// The options of the RGB source of the ICC conversion, or null without a conversion.
+    /// </summary>
     private readonly ColorConversionOptions? rgbSourceOptions;
 
     /// <summary>
@@ -182,6 +198,15 @@ internal class YCbCrPlanarTiffColor<TPixel> : TiffBasePlanarColorDecoder<TPixel>
         }
     }
 
+    /// <summary>
+    /// Expands the subsampled Cb and Cr planes in place to one sample for each pixel.
+    /// </summary>
+    /// <param name="width">The width of the region.</param>
+    /// <param name="height">The height of the region.</param>
+    /// <param name="horizontalSubSampling">The horizontal subsampling factor.</param>
+    /// <param name="verticalSubSampling">The vertical subsampling factor.</param>
+    /// <param name="planarCb">The Cb plane. It has space for the expanded samples.</param>
+    /// <param name="planarCr">The Cr plane. It has space for the expanded samples.</param>
     private static void ReverseChromaSubSampling(
         int width,
         int height,

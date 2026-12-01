@@ -40,6 +40,15 @@ internal class Vp8LDecoder : IDisposable
     public Vp8LMetadata Metadata { get; set; }
 
     /// <summary>
+    /// Gets or sets the position after the last decoded value of the main image stream. As in libwebp, a decode that stops at a row continues from
+    /// this position. A backward reference can end after the row, so the position can be after the start of that row.
+    /// </summary>
+    /// <remarks>
+    /// After a decode that stops because of damaged data, the position is not a valid start, and no decode continues.
+    /// </remarks>
+    public int LastPixel { get; set; }
+
+    /// <summary>
     /// Gets or sets the transformations which needs to be reversed.
     /// </summary>
     public List<Vp8LTransform> Transforms { get; set; }

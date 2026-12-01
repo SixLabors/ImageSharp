@@ -726,9 +726,11 @@ internal sealed class GifEncoderCore
             disposalMode: metadata.DisposalMode,
             transparencyFlag: hasTransparency);
 
+        // The delay field has 16 bits. A delay outside the field is written as the nearest delay that the field holds, as the other
+        // encoders saturate a frame delay that their format cannot hold.
         GifGraphicControlExtension extension = new(
             packed: packedValue,
-            delayTime: (ushort)metadata.FrameDelay,
+            delayTime: (ushort)Math.Clamp(metadata.FrameDelay, 0, ushort.MaxValue),
             transparencyIndex: hasTransparency ? metadata.TransparencyIndex : byte.MinValue);
 
         this.WriteExtension(extension, stream);

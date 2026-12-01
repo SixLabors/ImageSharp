@@ -379,8 +379,6 @@ internal sealed class JpegDecoderCore : ImageDecoderCore, IRawJpegData
 
                     case JpegConstants.Markers.SOF9:
                     case JpegConstants.Markers.SOF10:
-                    case JpegConstants.Markers.SOF13:
-                    case JpegConstants.Markers.SOF14:
                         this.scanDecoder = new ArithmeticScanDecoder(stream, spectralConverter, cancellationToken)
                         {
                             SegmentIntegrityHandling = this.Options.SegmentIntegrityHandling
@@ -398,11 +396,14 @@ internal sealed class JpegDecoderCore : ImageDecoderCore, IRawJpegData
 
                         break;
 
+                    // SOF13 and SOF14 are the arithmetic forms of SOF5 and SOF6. Each is a differential frame of the hierarchical mode (ITU T.81, Annex J).
                     case JpegConstants.Markers.SOF5:
+                    case JpegConstants.Markers.SOF13:
                         JpegThrowHelper.ThrowNotSupportedException("Decoding jpeg files with differential sequential DCT is not supported.");
                         break;
 
                     case JpegConstants.Markers.SOF6:
+                    case JpegConstants.Markers.SOF14:
                         JpegThrowHelper.ThrowNotSupportedException("Decoding jpeg files with differential progressive DCT is not supported.");
                         break;
 
@@ -418,9 +419,31 @@ internal sealed class JpegDecoderCore : ImageDecoderCore, IRawJpegData
 
                     case JpegConstants.Markers.SOS:
 
+                        // A scan needs the frame header, and the frame comes before the first scan (ITU T.81, B.2.1). Decode and Identify both
+                        // check this here, so a set SOS flag always has a frame.
+                        if (this.Frame is null)
+                        {
+                            JpegThrowHelper.ThrowInvalidImageContentException("No readable SOFn (Start Of Frame) marker found.");
+                        }
+
                         this.hasSOSMarker = true;
                         if (!metadataOnly)
                         {
+                            // A sequential scan with all components is the only scan of its frame, as libjpeg-turbo decides at the first scan.
+                            // The spectral buffers then hold one MCU row only, so a later scan cannot use them. Interleaved is true here only
+                            // after such a scan was decoded.
+                            if (this.Frame.Interleaved && !this.Frame.Progressive)
+                            {
+                                if (this.Options.SegmentIntegrityHandling is not SegmentIntegrityHandling.IgnoreImageData)
+                                {
+                                    JpegThrowHelper.ThrowInvalidImageContentException("The JPEG data has a scan after the only scan of the frame.");
+                                }
+
+                                // Keep the decoded scan. The position of the next marker is not known, so the parse stops. The Interleaved
+                                // metadata keeps its default value true, which is the value of the frame.
+                                return;
+                            }
+
                             this.ProcessStartOfScanMarker(stream, markerContentByteSize);
                             break;
                         }
@@ -518,7 +541,8 @@ internal sealed class JpegDecoderCore : ImageDecoderCore, IRawJpegData
             fileMarker = FindNextFileMarker(stream);
         }
 
-        if (!metadataOnly && this.Frame is null)
+        // Identify also needs the frame. Without this check, a stream with no SOF marker and no SOS marker gives a NullReferenceException.
+        if (this.Frame is null)
         {
             JpegThrowHelper.ThrowInvalidImageContentException("No readable SOFn (Start Of Frame) marker found.");
         }
@@ -968,17 +992,28 @@ internal sealed class JpegDecoderCore : ImageDecoderCore, IRawJpegData
     /// <param name="remaining">The remaining bytes in the segment block.</param>
     private void ProcessArithmeticTable(BufferedReadStream stream, int remaining)
     {
+        // Each table entry has 2 bytes (ITU T.81, B.2.4.3). An odd length ends inside an entry, and the last entry would read past the segment.
+        if ((remaining & 1) != 0)
+        {
+            JpegThrowHelper.ThrowBadMarker(nameof(JpegConstants.Markers.DAC), remaining);
+        }
+
         this.arithmeticDecodingTables ??= new List<ArithmeticDecodingTable>(4);
 
-        while (remaining > 0)
+        for (; remaining > 0; remaining -= 2)
         {
             int tableClassAndIdentifier = stream.ReadByte();
-            remaining--;
             byte tableClass = (byte)(tableClassAndIdentifier >> 4);
             byte identifier = (byte)(tableClassAndIdentifier & 0xF);
-
             byte conditioningTableValue = (byte)stream.ReadByte();
-            remaining--;
+
+            // The table class is 0 for DC and 1 for AC. The decoder accepts each 4-bit identifier from 0 to 15, as libjpeg-turbo does. A DC value holds
+            // the lower bound L in bits 0 to 3 and the upper bound U in bits 4 to 7. L must not be more than U.
+            if (tableClass > 1 || (tableClass == 0 && (conditioningTableValue & 0xF) > (conditioningTableValue >> 4)))
+            {
+                JpegThrowHelper.ThrowInvalidImageContentException(
+                    $"Bad arithmetic conditioning table: class {tableClass}, identifier {identifier}, value {conditioningTableValue}.");
+            }
 
             ArithmeticDecodingTable arithmeticTable = new(tableClass, identifier);
             arithmeticTable.Configure(conditioningTableValue);
@@ -1303,13 +1338,10 @@ internal sealed class JpegDecoderCore : ImageDecoderCore, IRawJpegData
         const int codeValuesMaxByteSize = 256;
         const int totalBufferSize = codeLengthsByteSize + codeValuesMaxByteSize + HuffmanTable.WorkspaceByteSize;
 
+        // An arithmetic decoder does not use Huffman tables. ITU T.81, B.2.4 permits a DHT segment in each frame, so the parse checks the tables and then
+        // discards them, as libjpeg-turbo does.
         HuffmanScanDecoder huffmanScanDecoder = this.scanDecoder as HuffmanScanDecoder;
-        if (huffmanScanDecoder is null)
-        {
-            JpegThrowHelper.ThrowInvalidImageContentException("missing huffman table data");
-        }
 
-        int length = remaining;
         using (IMemoryOwner<byte> buffer = this.configuration.MemoryAllocator.Allocate<byte>(totalBufferSize))
         {
             Span<byte> bufferSpan = buffer.GetSpan();
@@ -1317,7 +1349,9 @@ internal sealed class JpegDecoderCore : ImageDecoderCore, IRawJpegData
             Span<byte> huffmanValuesSpan = bufferSpan.Slice(codeLengthsByteSize, codeValuesMaxByteSize);
             Span<uint> tableWorkspace = MemoryMarshal.Cast<byte, uint>(bufferSpan[(codeLengthsByteSize + codeValuesMaxByteSize)..]);
 
-            for (int i = 2; i < remaining;)
+            // Each table has 1 byte for the class and index, 16 bytes for the code length counts, and then the values (ITU T.81, B.2.4.2). One
+            // counter holds the bytes left in the segment, so a table cannot read past the segment.
+            while (remaining > 16)
             {
                 byte huffmanTableSpec = (byte)stream.ReadByte();
                 int tableType = huffmanTableSpec >> 4;
@@ -1343,24 +1377,29 @@ internal sealed class JpegDecoderCore : ImageDecoderCore, IRawJpegData
                     codeLengthSum += huffmanLengthsSpan[j];
                 }
 
-                length -= 17;
+                remaining -= 17;
 
-                if (codeLengthSum > 256 || codeLengthSum > length)
+                if (codeLengthSum > 256 || codeLengthSum > remaining)
                 {
                     JpegThrowHelper.ThrowInvalidImageContentException("Huffman table has excessive length.");
                 }
 
                 stream.Read(huffmanValuesSpan, 0, codeLengthSum);
+                remaining -= codeLengthSum;
 
-                i += 17 + codeLengthSum;
-
-                huffmanScanDecoder!.BuildHuffmanTable(
+                huffmanScanDecoder?.BuildHuffmanTable(
                     tableType,
                     tableIndex,
                     huffmanLengthsSpan,
                     huffmanValuesSpan[..codeLengthSum],
                     tableWorkspace);
             }
+        }
+
+        // Bytes after the last complete table are not a table.
+        if (remaining != 0)
+        {
+            JpegThrowHelper.ThrowBadMarker(nameof(JpegConstants.Markers.DHT), remaining);
         }
     }
 
@@ -1395,11 +1434,6 @@ internal sealed class JpegDecoderCore : ImageDecoderCore, IRawJpegData
     /// <param name="remaining">The remaining bytes in the segment block.</param>
     private void ProcessStartOfScanMarker(BufferedReadStream stream, int remaining)
     {
-        if (this.Frame is null)
-        {
-            JpegThrowHelper.ThrowInvalidImageContentException("No readable SOFn (Start Of Frame) marker found.");
-        }
-
         // 1 byte: Number of components in scan.
         int selectorsCount = stream.ReadByte();
 
@@ -1488,6 +1522,10 @@ internal sealed class JpegDecoderCore : ImageDecoderCore, IRawJpegData
             // An arithmetic JPEG can omit DAC entirely. The scan decoder adds defaults for undeclared entries.
             this.arithmeticDecodingTables ??= new List<ArithmeticDecodingTable>(4);
             arithmeticScanDecoder.InitDecodingTables(this.arithmeticDecodingTables);
+        }
+        else
+        {
+            ((HuffmanScanDecoder)this.scanDecoder).InitDecodingTables(selectorsCount, this.configuration.MemoryAllocator);
         }
 
         this.ExecuteAncillarySegmentAction(this.InitIccProfile);

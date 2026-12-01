@@ -805,4 +805,28 @@ public partial class PngEncoderTests
 
         ImageComparer.Exact.VerifySimilarity(image, output);
     }
+
+    /// <summary>
+    /// The fcTL delay is a fraction of two 16-bit values. A delay that the fraction cannot hold is written as the nearest delay that it
+    /// holds: 65535/1 for a delay of 65535 seconds or more, and the largest denominator with a rounded numerator for a short delay.
+    /// See the APNG specification, the fcTL chunk: https://wiki.mozilla.org/APNG_Specification.
+    /// </summary>
+    [Fact]
+    public void Encode_FrameDelayOutsideFraction_IsNearestFraction()
+    {
+        using Image<Rgba32> image = new(8, 8);
+        image.Frames.AddFrame(image.Frames.RootFrame);
+        image.Frames.RootFrame.Metadata.GetPngMetadata().FrameDelay = new Rational(100000, 1);
+
+        // 1/100000 second times 65535 is 0.65535, which rounds to 1. Thus the nearest fraction is 1/65535.
+        image.Frames[1].Metadata.GetPngMetadata().FrameDelay = new Rational(1, 100000);
+
+        using MemoryStream stream = new();
+        image.Save(stream, new PngEncoder());
+        stream.Position = 0;
+        using Image<Rgba32> decoded = Image.Load<Rgba32>(stream);
+
+        Assert.Equal(new Rational(ushort.MaxValue, 1), decoded.Frames.RootFrame.Metadata.GetPngMetadata().FrameDelay);
+        Assert.Equal(new Rational(1, ushort.MaxValue), decoded.Frames[1].Metadata.GetPngMetadata().FrameDelay);
+    }
 }

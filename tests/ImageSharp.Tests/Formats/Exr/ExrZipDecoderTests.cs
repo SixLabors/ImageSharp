@@ -3,7 +3,6 @@
 
 using System.Buffers.Binary;
 using System.IO.Compression;
-using System.Numerics;
 using System.Text;
 using SixLabors.ImageSharp.Formats;
 using SixLabors.ImageSharp.Formats.Exr.Constants;
@@ -62,10 +61,8 @@ public class ExrZipDecoderTests
         using Image<RgbaVector> image = Image.Load<RgbaVector>(options, data);
         Assert.Equal(new Size(256, 1), image.Size);
 
-        for (int x = 0; x < image.Width; x++)
-        {
-            Assert.Equal(new Vector4(0, 0, 0, 1), image[x, 0].ToVector4());
-        }
+        using Image<RgbaVector> expected = new(image.Width, image.Height, new RgbaVector(0, 0, 0, 1));
+        ImageComparer.Exact.VerifySimilarity(expected, image);
     }
 
     /// <summary>
@@ -93,10 +90,8 @@ public class ExrZipDecoderTests
             using Image<RgbaVector> image = Image.Load<RgbaVector>(options, data);
             Assert.Equal(new Size(256, 1), image.Size);
 
-            for (int x = 0; x < image.Width; x++)
-            {
-                Assert.Equal(new Vector4(0, 0, 0, 1), image[x, 0].ToVector4());
-            }
+            using Image<RgbaVector> expected = new(image.Width, image.Height, new RgbaVector(0, 0, 0, 1));
+            ImageComparer.Exact.VerifySimilarity(expected, image);
         }
         else
         {
@@ -124,10 +119,8 @@ public class ExrZipDecoderTests
         using Image<RgbaVector> image = Image.Load<RgbaVector>(ignore, data);
         Assert.Equal(new Size(256, 1), image.Size);
 
-        for (int x = 0; x < image.Width; x++)
-        {
-            Assert.Equal(new Vector4(0, 0, 0, 1), image[x, 0].ToVector4());
-        }
+        using Image<RgbaVector> expected = new(image.Width, image.Height, new RgbaVector(0, 0, 0, 1));
+        ImageComparer.Exact.VerifySimilarity(expected, image);
     }
 
     /// <summary>
@@ -208,10 +201,8 @@ public class ExrZipDecoderTests
         using Image<RgbaVector> image = Image.Load<RgbaVector>(options, data);
         Assert.Equal(new Size(256, 1), image.Size);
 
-        for (int x = 0; x < image.Width; x++)
-        {
-            Assert.Equal(new Vector4(0, 0, 0, 1), image[x, 0].ToVector4());
-        }
+        using Image<RgbaVector> expected = new(image.Width, image.Height, new RgbaVector(0, 0, 0, 1));
+        ImageComparer.Exact.VerifySimilarity(expected, image);
     }
 
     /// <summary>

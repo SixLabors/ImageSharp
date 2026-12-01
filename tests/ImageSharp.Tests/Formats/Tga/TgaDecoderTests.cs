@@ -796,6 +796,8 @@ public class TgaDecoderTests
     [Theory]
     [WithFile(Bit24BottomLeft, PixelTypes.Rgba32)]
     [WithFile(Bit32BottomLeft, PixelTypes.Rgba32)]
+    [WithFile(Bit24RleBottomLeft, PixelTypes.Rgba32)]
+    [WithFile(Bit32RleBottomLeft, PixelTypes.Rgba32)]
     public void TgaDecoder_CanDecode_WithLimitedAllocatorBufferCapacity(TestImageProvider<Rgba32> provider)
     {
         static void RunTest(string providerDump, string nonContiguousBuffersStr)
@@ -920,51 +922,6 @@ public class TgaDecoderTests
         Assert.Equal(width, image.Width);
         Assert.Equal(0x80, image[0, 0].PackedValue);
         Assert.Equal(0x80, image[width - 1, 0].PackedValue);
-    }
-
-    /// <summary>
-    /// An RLE image decodes one row at a time. Thus it does not need one buffer for the stored pixels of the whole image, and a packet can continue in the
-    /// next row. See TGA 2.0, section "Run-Length Encoding of Images".
-    /// </summary>
-    [Fact]
-    public void TgaDecoder_RunLengthEncoded_DoesNotNeedWholeImageBuffer()
-    {
-        // A 1000x512 24-bit RLE image with top-left origin. The stored pixels need 1.5 MB, which is more than the 1 MB single buffer limit. The pixel
-        // buffer of the image is a memory group, which the single buffer limit does not apply to. Each run packet has 128 pixels, and the colors of the
-        // packets alternate between red and blue. A row has 1000 pixels, so the packets continue in the next row.
-        const int width = 1000;
-        const int height = 512;
-        const int packetCount = width * height / 128;
-        byte[] data = new byte[18 + (packetCount * 4)];
-        byte[] header = { 0, 0, 10, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0xE8, 0x03, 0x00, 0x02, 24, 0x20 };
-        header.CopyTo(data, 0);
-
-        int offset = 18;
-        for (int i = 0; i < packetCount; i++)
-        {
-            // Each run packet stores one pixel as B, G, R.
-            data[offset++] = 0xFF;
-            data[offset++] = (byte)(i % 2 == 0 ? 0 : 255);
-            data[offset++] = 0;
-            data[offset++] = (byte)(i % 2 == 0 ? 255 : 0);
-        }
-
-        Configuration configuration = Configuration.Default.Clone();
-        configuration.MemoryAllocator = MemoryAllocator.Create(new MemoryAllocatorOptions { SingleBufferAllocationLimitMegabytes = 1 });
-        DecoderOptions options = new() { Configuration = configuration };
-
-        using Image<Rgba32> image = Image.Load<Rgba32>(options, data);
-
-        Rgba32 red = new(255, 0, 0, 255);
-        Rgba32 blue = new(0, 0, 255, 255);
-        Rgba32[] expectedPixels = new Rgba32[width * height];
-        for (int i = 0; i < expectedPixels.Length; i++)
-        {
-            expectedPixels[i] = (i / 128) % 2 == 0 ? red : blue;
-        }
-
-        using Image<Rgba32> expected = Image.LoadPixelData<Rgba32>(expectedPixels, width, height);
-        ImageComparer.Exact.VerifySimilarity(expected, image);
     }
 
     /// <summary>

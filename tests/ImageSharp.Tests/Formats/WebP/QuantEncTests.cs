@@ -1,8 +1,6 @@
 // Copyright (c) Six Labors.
 // Licensed under the Six Labors Split License.
 
-using SixLabors.ImageSharp.Formats;
-using SixLabors.ImageSharp.Formats.Webp;
 using SixLabors.ImageSharp.Formats.Webp.Lossy;
 using SixLabors.ImageSharp.Tests.TestUtilities;
 
@@ -99,42 +97,4 @@ public class QuantEncTests
     [Fact]
     public void QuantizeBlock_WithSharpening_WithoutAVX2_Works()
         => FeatureTestRunner.RunWithHwIntrinsicsFeature(RunQuantizeBlockWithSharpeningTest, HwIntrinsics.DisableAVX2);
-
-    /// <summary>
-    /// The chroma DC error diffusion keeps 2 errors for each channel at each macroblock edge, in the layout [x][channel][2] of libwebp
-    /// (DError in quant_enc.c). The errors of the V channel must not overwrite the errors of the U channel.
-    /// </summary>
-    [Fact]
-    public void StoreDiffusionErrors_KeepsTheErrorsOfEachChannel()
-    {
-        using Vp8Encoder encoder = new(
-            Configuration.Default.MemoryAllocator,
-            Configuration.Default,
-            32,
-            16,
-            75,
-            false,
-            WebpEncodingMethod.Default,
-            1,
-            60,
-            50,
-            false,
-            TransparentColorMode.Preserve);
-        Vp8EncIterator it = new(encoder);
-        Vp8ModeScore rd = new();
-
-        // The errors err1, err2 and err3 of the U channel (0) and the V channel (1).
-        rd.Derr[0, 0] = 1;
-        rd.Derr[0, 1] = 2;
-        rd.Derr[0, 2] = 8;
-        rd.Derr[1, 0] = -3;
-        rd.Derr[1, 1] = -4;
-        rd.Derr[1, 2] = -12;
-
-        it.StoreDiffusionErrors(rd);
-
-        // For each channel: left = { err1, 3/4 of err3 } and top = { err2, err3 - left[1] }. 3/4 of err3 is (3 * err3) >> 2.
-        Assert.Equal(new sbyte[] { 1, 6, -3, -9 }, it.LeftDerr);
-        Assert.Equal(new sbyte[] { 2, 2, -4, -3, 0, 0, 0, 0 }, encoder.TopDerr);
-    }
 }

@@ -99,7 +99,9 @@ internal static class TiffDecoderOptionsParser
             TiffThrowHelper.ThrowNotSupported("Variable-sized strips are not supported.");
         }
 
-        if (exifProfile.TryGetValue(ExifTag.PlanarConfiguration, out IExifValue<ushort> planarValue))
+        // "If SamplesPerPixel is 1, PlanarConfiguration is irrelevant, and need not be included." See TIFF 6.0 specification, section 8, PlanarConfiguration,
+        // page 38. The two layouts store one sample in the same way. Thus the decoder reads a one-sample image as chunky.
+        if (exifProfile.TryGetValue(ExifTag.PlanarConfiguration, out IExifValue<ushort> planarValue) && frameMetadata.BitsPerSample.Channels > 1)
         {
             options.PlanarConfiguration = (TiffPlanarConfiguration)planarValue.Value;
         }
@@ -144,6 +146,12 @@ internal static class TiffDecoderOptionsParser
         options.ParseCompression(frameMetadata.Compression, exifProfile);
         options.ParseColorType(exifProfile);
 
+        // A frame must have pixels. The check occurs before the frame allocation. The frame allocation requires a positive size.
+        if (frameMetadata.EncodingWidth <= 0 || frameMetadata.EncodingHeight <= 0)
+        {
+            TiffThrowHelper.ThrowImageFormatException("The TIFF image frame width and height must be greater than zero.");
+        }
+
         return VerifyRequiredFieldsArePresent(exifProfile, frameMetadata, options.PlanarConfiguration);
     }
 
@@ -167,6 +175,18 @@ internal static class TiffDecoderOptionsParser
             if (planarConfiguration == TiffPlanarConfiguration.Chunky && exifProfile.GetValueInternal(ExifTag.TileOffsets) is null && exifProfile.GetValueInternal(ExifTag.StripOffsets) is null)
             {
                 TiffThrowHelper.ThrowImageFormatException("TileOffsets are missing and are required for decoding the TIFF image!");
+            }
+
+            // Each tile offset needs a byte count. A chunky tiled image can store its tile layout in the strip tags, as libtiff reads it.
+            // Then the strip byte counts are the tile byte counts.
+            if (exifProfile.GetValueInternal(ExifTag.TileOffsets) is not null && exifProfile.GetValueInternal(ExifTag.TileByteCounts) is null)
+            {
+                TiffThrowHelper.ThrowImageFormatException("TileByteCounts are missing and are required for decoding the TIFF image!");
+            }
+
+            if (exifProfile.GetValueInternal(ExifTag.TileOffsets) is null && exifProfile.GetValueInternal(ExifTag.StripByteCounts) is null)
+            {
+                TiffThrowHelper.ThrowImageFormatException("StripByteCounts are missing and are required for decoding the TIFF image!");
             }
 
             if (exifProfile.GetValueInternal(ExifTag.TileWidth) is null)
@@ -438,6 +458,13 @@ internal static class TiffDecoderOptionsParser
                 if (bitsPerChannel != 8)
                 {
                     TiffThrowHelper.ThrowNotSupported("Only 8 bits per channel is supported for YCbCr images.");
+                }
+
+                // The TIFF YCbCr readers divide the image width and height by the subsampling factors. TIFF 6.0 allows only the values 1, 2 and 4 (section 21,
+                // YCbCrSubSampling, page 92). Thus a zero factor is not valid. For JPEG data, ParseCompression has already set the factors to 1.
+                if (options.YcbcrSubSampling != null && (options.YcbcrSubSampling[0] == 0 || options.YcbcrSubSampling[1] == 0))
+                {
+                    TiffThrowHelper.ThrowImageFormatException("YCbCrSubsampling factors must be greater than zero.");
                 }
 
                 options.ColorType = options.PlanarConfiguration == TiffPlanarConfiguration.Chunky ? TiffColorType.YCbCr : TiffColorType.YCbCrPlanar;

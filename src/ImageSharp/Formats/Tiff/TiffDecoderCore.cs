@@ -575,6 +575,9 @@ internal class TiffDecoderCore : ImageDecoderCore
         CancellationToken cancellationToken)
        where TPixel : unmanaged, IPixel<TPixel>
     {
+        // The decode reads the strips that the image needs. A file can hold fewer strips. A file can also hold more strips. The decode calculates the strip
+        // count from the image height, as libtiff does. Thus it reads no extra strip, and the last strip of the image keeps its rows.
+        int stripCount = (int)Math.Min(stripOffsets.Length, ((long)height + rowsPerStrip - 1) / rowsPerStrip);
         ulong uncompressedStripSize = this.CalculateStripBufferSize(width, rowsPerStrip);
         int bitsPerPixel = this.BitsPerPixel;
 
@@ -599,19 +602,13 @@ internal class TiffDecoderCore : ImageDecoderCore
             int bytesPerRow = (int)bytesPerRowU;
             using IMemoryOwner<byte> rowBufferOwner = this.memoryAllocator.Allocate<byte>(bytesPerRow, AllocationOptions.Clean);
             Span<byte> rowBuffer = rowBufferOwner.GetSpan();
-            for (int stripIndex = 0; stripIndex < stripOffsets.Length; stripIndex++)
+            for (int stripIndex = 0; stripIndex < stripCount; stripIndex++)
             {
                 cancellationToken.ThrowIfCancellationRequested();
 
-                int stripHeight = stripIndex < stripOffsets.Length - 1 || height % rowsPerStrip == 0
-                    ? rowsPerStrip
-                    : height % rowsPerStrip;
-
+                // Each strip has RowsPerStrip rows, except the last strip of the image.
                 int top = rowsPerStrip * stripIndex;
-                if (top + stripHeight > height)
-                {
-                    break;
-                }
+                int stripHeight = Math.Min(rowsPerStrip, height - top);
 
                 ulong baseOffset = stripOffsets[stripIndex];
                 ulong available = stripByteCounts[stripIndex];
@@ -656,20 +653,13 @@ internal class TiffDecoderCore : ImageDecoderCore
         using IMemoryOwner<byte> stripBuffer = this.memoryAllocator.Allocate<byte>((int)uncompressedStripSize, AllocationOptions.Clean);
         Span<byte> stripBufferSpan = stripBuffer.GetSpan();
 
-        for (int stripIndex = 0; stripIndex < stripOffsets.Length; stripIndex++)
+        for (int stripIndex = 0; stripIndex < stripCount; stripIndex++)
         {
             cancellationToken.ThrowIfCancellationRequested();
 
-            int stripHeight = stripIndex < stripOffsets.Length - 1 || height % rowsPerStrip == 0
-                ? rowsPerStrip
-                : height % rowsPerStrip;
-
+            // Each strip has RowsPerStrip rows, except the last strip of the image.
             int top = rowsPerStrip * stripIndex;
-            if (top + stripHeight > height)
-            {
-                // Make sure we ignore any strips that are not needed for the image (if too many are present).
-                break;
-            }
+            int stripHeight = Math.Min(rowsPerStrip, height - top);
 
             Span<byte> stripData = stripBufferSpan;
             if (decompressor is NoneTiffCompression)

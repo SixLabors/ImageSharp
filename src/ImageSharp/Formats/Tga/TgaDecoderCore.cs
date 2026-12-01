@@ -73,11 +73,6 @@ internal sealed class TgaDecoderCore : ImageDecoderCore
                 TgaThrowHelper.ThrowNotSupportedException($"Unknown tga colormap type {this.fileHeader.ColorMapType} found");
             }
 
-            if (this.fileHeader.Width == 0 || this.fileHeader.Height == 0)
-            {
-                TgaThrowHelper.ThrowInvalidImageContentException("Width and height must be greater than 0.");
-            }
-
             image = new(this.configuration, this.fileHeader.Width, this.fileHeader.Height, this.metadata);
             Buffer2D<TPixel> pixels = image.GetRootFramePixelBuffer();
 
@@ -935,6 +930,11 @@ internal sealed class TgaDecoderCore : ImageDecoderCore
         if ((imageType is TgaImageType.ColorMapped or TgaImageType.RleColorMapped) && this.fileHeader.ColorMapType == 0)
         {
             TgaThrowHelper.ThrowInvalidImageContentException("Missing tga color map");
+        }
+
+        if (this.fileHeader.Width == 0 || this.fileHeader.Height == 0)
+        {
+            TgaThrowHelper.ThrowInvalidImageContentException("Width and height must be greater than 0.");
         }
 
         this.Dimensions = new Size(this.fileHeader.Width, this.fileHeader.Height);

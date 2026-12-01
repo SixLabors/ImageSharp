@@ -1076,4 +1076,24 @@ public class TgaDecoderTests
         using Image<Rgba32> image = Image.Load<Rgba32>(data);
         ImageComparer.Exact.VerifySimilarity(expected, image);
     }
+
+    /// <summary>
+    /// Identify and Decode both reject a zero width or height.
+    /// </summary>
+    /// <param name="width">The image width.</param>
+    /// <param name="height">The image height.</param>
+    [Theory]
+    [InlineData(0, 1)]
+    [InlineData(1, 0)]
+    public void TgaDecoder_ZeroSize_Throws(byte width, byte height)
+    {
+        // A 24-bit image with top-left origin and one stored pixel.
+        byte[] data = { 0, 0, 2, 0, 0, 0, 0, 0, 0, 0, 0, 0, width, 0, height, 0, 24, 0x20, 0, 0, 255 };
+
+        using MemoryStream identifyStream = new(data, false);
+        Assert.Throws<InvalidImageContentException>(() => TgaDecoder.Instance.Identify(DecoderOptions.Default, identifyStream));
+
+        using MemoryStream decodeStream = new(data, false);
+        Assert.Throws<InvalidImageContentException>(() => TgaDecoder.Instance.Decode<Rgba32>(DecoderOptions.Default, decodeStream));
+    }
 }

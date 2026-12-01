@@ -22,6 +22,21 @@ namespace SixLabors.ImageSharp.Formats.Exr;
 internal sealed class ExrDecoderCore : ImageDecoderCore
 {
     /// <summary>
+    /// The mask of the file version in the version field.
+    /// </summary>
+    private const uint VersionMask = 0xFF;
+
+    /// <summary>
+    /// The version field flag of the tiled files.
+    /// </summary>
+    private const uint TiledFlag = 0x200;
+
+    /// <summary>
+    /// The number of compression methods that OpenEXR defines. A larger value is not valid.
+    /// </summary>
+    private const int CompressionMethodCount = 14;
+
+    /// <summary>
     /// Reusable buffer.
     /// </summary>
     private InlineArray8<byte> buffer;
@@ -138,9 +153,10 @@ internal sealed class ExrDecoderCore : ImageDecoderCore
     /// <inheritdoc />
     protected override ImageInfo Identify(BufferedReadStream stream, CancellationToken cancellationToken)
     {
-        ExrHeaderAttributes header = this.ReadExrHeader(stream);
+        this.ReadExrHeader(stream);
 
-        return new ImageInfo(new Size(header.DataWindow.XMax, header.DataWindow.YMax), this.metadata);
+        // The data window bounds are inclusive. ReadExrHeader calculates the size from them.
+        return new ImageInfo(new Size(this.Width, this.Height), this.metadata);
     }
 
     /// <summary>
@@ -164,7 +180,6 @@ internal sealed class ExrDecoderCore : ImageDecoderCore
 
         int width = this.Width;
         int height = this.Height;
-        int channelCount = this.Channels.Count;
 
         // EXR can omit color channels. Initialize their planes once so absent channels remain black on every row.
         using IMemoryOwner<float> rowBuffer = this.memoryAllocator.Allocate<float>(width * 4, AllocationOptions.Clean);
@@ -182,7 +197,7 @@ internal sealed class ExrDecoderCore : ImageDecoderCore
             (uint)bytesPerBlock,
             (uint)bytesPerRow,
             rowsPerBlock,
-            channelCount,
+            this.Channels,
             this.PixelType,
             this.Options.SegmentIntegrityHandling);
 
@@ -215,7 +230,14 @@ internal sealed class ExrDecoderCore : ImageDecoderCore
                 for (int channelIdx = 0; channelIdx < this.Channels.Count; channelIdx++)
                 {
                     ExrChannelInfo channel = this.Channels[channelIdx];
-                    offset += ReadFloatChannelData(stream, channel, decompressedPixelData[offset..], redPixelData, greenPixelData, bluePixelData, alphaPixelData, width);
+                    offset += ReadFloatChannelData(
+                        channel,
+                        decompressedPixelData[offset..],
+                        redPixelData,
+                        greenPixelData,
+                        bluePixelData,
+                        alphaPixelData,
+                        width);
                 }
 
                 for (int x = 0; x < width; x++)
@@ -256,7 +278,6 @@ internal sealed class ExrDecoderCore : ImageDecoderCore
 
         int width = this.Width;
         int height = this.Height;
-        int channelCount = this.Channels.Count;
 
         // EXR can omit color channels. Initialize their planes once so absent channels remain black on every row.
         using IMemoryOwner<uint> rowBuffer = this.memoryAllocator.Allocate<uint>(width * 4, AllocationOptions.Clean);
@@ -274,7 +295,7 @@ internal sealed class ExrDecoderCore : ImageDecoderCore
             (uint)bytesPerBlock,
             (uint)bytesPerRow,
             rowsPerBlock,
-            channelCount,
+            this.Channels,
             this.PixelType,
             this.Options.SegmentIntegrityHandling);
 
@@ -307,7 +328,14 @@ internal sealed class ExrDecoderCore : ImageDecoderCore
                 for (int channelIdx = 0; channelIdx < this.Channels.Count; channelIdx++)
                 {
                     ExrChannelInfo channel = this.Channels[channelIdx];
-                    offset += this.ReadUnsignedIntChannelData(stream, channel, decompressedPixelData[offset..], redPixelData, greenPixelData, bluePixelData, alphaPixelData, width);
+                    offset += ReadUnsignedIntChannelData(
+                        channel,
+                        decompressedPixelData[offset..],
+                        redPixelData,
+                        greenPixelData,
+                        bluePixelData,
+                        alphaPixelData,
+                        width);
                 }
 
                 for (int x = 0; x < width; x++)
@@ -339,6 +367,15 @@ internal sealed class ExrDecoderCore : ImageDecoderCore
     {
         try
         {
+            // The packed data is not larger than the decoded data of a full block, and it ends in the stream. NONE stores each block without change.
+            // See OpenEXRCore chunk.c, the checks of the chunk leader.
+            if (compressedBytes > decompressor.BytesPerBlock ||
+                !stream.IsReadRangeValid(stream.Position, compressedBytes) ||
+                (this.Compression == ExrCompression.None && compressedBytes != uncompressedBytes))
+            {
+                ExrThrowHelper.ThrowInvalidImageContentException("EXR chunk byte count is not valid for the chunk or the stream.");
+            }
+
             decompressor.Decompress(stream, compressedBytes, uncompressedBytes, buffer);
         }
         catch (Exception ex) when (this.Options.SegmentIntegrityHandling == SegmentIntegrityHandling.IgnoreImageData && ex is InvalidImageContentException or InvalidDataException)
@@ -352,7 +389,6 @@ internal sealed class ExrDecoderCore : ImageDecoderCore
     /// <summary>
     /// Reads float image channel data.
     /// </summary>
-    /// <param name="stream">The stream to read from.</param>
     /// <param name="channel">The channel info.</param>
     /// <param name="decompressedPixelData">The decompressed pixel data.</param>
     /// <param name="redPixelData">The red channel pixel data.</param>
@@ -360,9 +396,8 @@ internal sealed class ExrDecoderCore : ImageDecoderCore
     /// <param name="bluePixelData">The blue channel pixel data.</param>
     /// <param name="alphaPixelData">The alpha channel pixel data.</param>
     /// <param name="width">The width of a row in pixels.</param>
-    /// <returns>The bytes read.</returns>
+    /// <returns>The number of bytes of this channel in the row.</returns>
     private static int ReadFloatChannelData(
-        BufferedReadStream stream,
         ExrChannelInfo channel,
         Span<byte> decompressedPixelData,
         Span<float> redPixelData,
@@ -393,17 +428,14 @@ internal sealed class ExrDecoderCore : ImageDecoderCore
                 return bytesRead;
 
             default:
-                // Skip unknown channel.
-                int channelDataSizeInBytes = channel.PixelType is ExrPixelType.Float or ExrPixelType.UnsignedInt ? 4 : 2;
-                stream.Position += width * channelDataSizeInBytes;
-                return channelDataSizeInBytes;
+                // A row holds the samples of every channel in the order of the channel list. Skip all the samples of this channel in the row.
+                return width * (channel.PixelType is ExrPixelType.Float or ExrPixelType.UnsignedInt ? 4 : 2);
         }
     }
 
     /// <summary>
     /// Reads UINT image channel data.
     /// </summary>
-    /// <param name="stream">The stream to read from.</param>
     /// <param name="channel">The channel info.</param>
     /// <param name="decompressedPixelData">The decompressed pixel data.</param>
     /// <param name="redPixelData">The red channel pixel data.</param>
@@ -411,9 +443,8 @@ internal sealed class ExrDecoderCore : ImageDecoderCore
     /// <param name="bluePixelData">The blue channel pixel data.</param>
     /// <param name="alphaPixelData">The alpha channel pixel data.</param>
     /// <param name="width">The width of a row in pixels.</param>
-    /// <returns>The bytes read.</returns>
-    private int ReadUnsignedIntChannelData(
-        BufferedReadStream stream,
+    /// <returns>The number of bytes of this channel in the row.</returns>
+    private static int ReadUnsignedIntChannelData(
         ExrChannelInfo channel,
         Span<byte> decompressedPixelData,
         Span<uint> redPixelData,
@@ -443,10 +474,8 @@ internal sealed class ExrDecoderCore : ImageDecoderCore
                 return bytesRead;
 
             default:
-                // Skip unknown channel.
-                int channelDataSizeInBytes = channel.PixelType is ExrPixelType.Float or ExrPixelType.UnsignedInt ? 4 : 2;
-                stream.Position += this.Width * channelDataSizeInBytes;
-                return channelDataSizeInBytes;
+                // A row holds the samples of every channel in the order of the channel list. Skip all the samples of this channel in the row.
+                return width * (channel.PixelType is ExrPixelType.Float or ExrPixelType.UnsignedInt ? 4 : 2);
         }
     }
 
@@ -553,6 +582,12 @@ internal sealed class ExrDecoderCore : ImageDecoderCore
         ExrPixelType? pixelType = null;
         for (int i = 0; i < this.Channels.Count; i++)
         {
+            // OpenEXR defines the pixel types 0 (UINT), 1 (HALF) and 2 (FLOAT). The row size needs the type of each channel.
+            if ((uint)this.Channels[i].PixelType > (uint)ExrPixelType.Float)
+            {
+                ExrThrowHelper.ThrowInvalidImageContentException("EXR channel has a pixel type that is not valid.");
+            }
+
             if (this.Channels[i].ChannelName.Equals(ExrConstants.ChannelNames.Blue, StringComparison.Ordinal) ||
                 this.Channels[i].ChannelName.Equals(ExrConstants.ChannelNames.Green, StringComparison.Ordinal) ||
                 this.Channels[i].ChannelName.Equals(ExrConstants.ChannelNames.Red, StringComparison.Ordinal) ||
@@ -649,25 +684,16 @@ internal sealed class ExrDecoderCore : ImageDecoderCore
         // Skip over the magick bytes, we already know its an EXR image.
         stream.Skip(4);
 
-        // Read version number.
-        byte version = (byte)stream.ReadByte();
-        if (version != 2)
+        // The low byte of the version field holds the file version. The other bytes hold the feature flags. A field that ends early is not valid.
+        uint versionAndFlags = this.ReadUnsignedInteger(stream);
+        if ((versionAndFlags & VersionMask) != 2)
         {
             ExrThrowHelper.ThrowNotSupportedVersion();
         }
 
-        // Next three bytes contain info's about the image.
-        byte flagsByte0 = (byte)stream.ReadByte();
-        if ((flagsByte0 & (1 << 1)) != 0)
+        if ((versionAndFlags & TiledFlag) != 0)
         {
             ExrThrowHelper.ThrowNotSupported("Decoding tiled exr images is not supported yet!");
-        }
-
-        // Discard the next two bytes.
-        int bytesRead = stream.Read(this.buffer, 0, 2);
-        if (bytesRead != 2)
-        {
-            ExrThrowHelper.ThrowInvalidImageContentException("Could not read enough data for exr file!");
         }
 
         this.HeaderAttributes = this.ParseHeaderAttributes(stream);
@@ -746,8 +772,18 @@ internal sealed class ExrDecoderCore : ImageDecoderCore
                     channels = this.ReadChannelList(stream, attribute.Length);
                     break;
                 case ExrConstants.AttributeNames.Compression:
-                    compression = (ExrCompression)stream.ReadByte();
+                {
+                    // A value outside the defined compression methods is not valid. A missing byte is not valid too.
+                    int value = stream.ReadByte();
+                    if ((uint)value >= CompressionMethodCount)
+                    {
+                        ExrThrowHelper.ThrowInvalidImageContentException("EXR compression attribute has a value that is not valid.");
+                    }
+
+                    compression = (ExrCompression)value;
                     break;
+                }
+
                 case ExrConstants.AttributeNames.DataWindow:
                     dataWindow = this.ReadBoxInteger(stream);
                     break;

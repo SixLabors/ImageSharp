@@ -145,6 +145,38 @@ public class ExrDecoderSecurityTests
             () => ExrDecoder.Instance.Decode<Rgba32>(DecoderOptions.Default, stream));
     }
 
+    /// <summary>
+    /// OpenEXR defines only the pixel types 0 (UINT), 1 (HALF) and 2 (FLOAT). Another pixel type is not valid image content, for Identify and Decode.
+    /// </summary>
+    [Fact]
+    public void Decode_InvalidPixelType_ThrowsInvalidImageContentException()
+    {
+        // One "R" channel with pixel type 7.
+        byte[] channelData = [0x52, 0x00, 0x07, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x00];
+
+        // The offset table holds one 8-byte entry for the one row.
+        byte[] data = BuildExrWithChannels(0, 0, 0, 0, channelData, new byte[sizeof(ulong)]);
+
+        using MemoryStream identifyStream = new(data);
+        Assert.Throws<InvalidImageContentException>(() => ExrDecoder.Instance.Identify(DecoderOptions.Default, identifyStream));
+
+        using MemoryStream decodeStream = new(data);
+        Assert.Throws<InvalidImageContentException>(() => ExrDecoder.Instance.Decode<Rgba32>(DecoderOptions.Default, decodeStream));
+    }
+
+    /// <summary>
+    /// The 4-byte version field follows the magic number. See "OpenEXR File Layout", section "Version Field". A file that ends in the version field is not
+    /// valid image content.
+    /// </summary>
+    [Fact]
+    public void Identify_TruncatedVersionField_ThrowsInvalidImageContentException()
+    {
+        byte[] data = [0x76, 0x2F, 0x31, 0x01, 0x02];
+
+        using MemoryStream stream = new(data);
+        Assert.Throws<InvalidImageContentException>(() => ExrDecoder.Instance.Identify(DecoderOptions.Default, stream));
+    }
+
     [Fact]
     public void Identify_RowOffsetTableExceedsStream_Throws()
     {

@@ -984,7 +984,7 @@ public class TgaDecoderTests
 
     /// <summary>
     /// A 16-bit black and white image with 0 alpha bits decodes as opaque. Without alpha bits, the second byte of a pixel is not alpha. See TGA 2.0,
-    /// field 5.6, page 9.
+    /// field 5.6, page 8.
     /// </summary>
     /// <param name="imageType">The image type at header byte 2.</param>
     /// <param name="imageDescriptor">The image descriptor at header byte 17. It has 0 alpha bits and sets the origin.</param>
@@ -1003,5 +1003,77 @@ public class TgaDecoderTests
 
         using Image<Rgba32> image = Image.Load<Rgba32>(data);
         Assert.Equal(new Rgba32(0x40, 0x40, 0x40, 255), image[0, 0]);
+    }
+
+    /// <summary>
+    /// Gets color mapped images and their expected pixels. Each image has the image descriptor 0x20 (top-left origin, 0 alpha bits) and 8-bit indices.
+    /// </summary>
+    public static TheoryData<byte, ushort, byte, byte[], byte[], Rgba32[]> ColorMapLayouts
+    {
+        get
+        {
+            Rgba32 red = new(255, 0, 0, 255);
+            Rgba32 blue = new(0, 0, 255, 255);
+
+            // 32768 24-bit entries. Entry 0 is blue and entry 1 is red. The length is more than 32767, so it needs the unsigned 16-bit read.
+            byte[] longColorMap = new byte[32768 * 3];
+            longColorMap[0] = 255;
+            longColorMap[5] = 255;
+
+            return new TheoryData<byte, ushort, byte, byte[], byte[], Rgba32[]>
+            {
+                // The stored entries start at index 2: index 2 is red, index 3 is blue (B, G, R order).
+                { 1, 2, 24, new byte[] { 0, 0, 255, 255, 0, 0 }, new byte[] { 3, 2 }, new[] { blue, red } },
+
+                // The same color map with RLE data: one raw packet with two indices.
+                { 9, 2, 24, new byte[] { 0, 0, 255, 255, 0, 0 }, new byte[] { 1, 3, 2 }, new[] { blue, red } },
+
+                // A color map with 32768 entries.
+                { 1, 0, 24, longColorMap, new byte[] { 1, 0 }, new[] { red, blue } },
+
+                // 8-bit entries are gray values.
+                { 1, 0, 8, new byte[] { 0x10, 0x80 }, new byte[] { 1, 0 }, new[] { new Rgba32(0x80, 0x80, 0x80, 255), new Rgba32(0x10, 0x10, 0x10, 255) } },
+
+                // A 15-bit entry uses two bytes, and its 16th bit is not alpha. 0x7C00 is red and 0x001F is blue.
+                { 1, 0, 15, new byte[] { 0x00, 0x7C, 0x1F, 0x00 }, new byte[] { 1, 0 }, new[] { blue, red } },
+            };
+        }
+    }
+
+    /// <summary>
+    /// The color map stores the entries from index CMapStart on, and CMapLength is an unsigned 16-bit value. See TGA 2.0, fields 4.1 to 4.3, page 7.
+    /// </summary>
+    /// <param name="imageType">The image type at header byte 2.</param>
+    /// <param name="colorMapStart">The color map index of the first stored entry.</param>
+    /// <param name="colorMapDepth">The bits of one color map entry.</param>
+    /// <param name="colorMap">The stored color map entries.</param>
+    /// <param name="pixelData">The stored pixel data of a 2x1 image.</param>
+    /// <param name="expectedPixels">The expected pixels.</param>
+    [Theory]
+    [MemberData(nameof(ColorMapLayouts))]
+    public void TgaDecoder_ColorMap_DecodesStoredEntries(
+        byte imageType,
+        ushort colorMapStart,
+        byte colorMapDepth,
+        byte[] colorMap,
+        byte[] pixelData,
+        Rgba32[] expectedPixels)
+    {
+        int entrySize = (colorMapDepth + 7) / 8;
+        int colorMapLength = colorMap.Length / entrySize;
+        byte[] header =
+        {
+            0, 1, imageType, (byte)colorMapStart, (byte)(colorMapStart >> 8), (byte)colorMapLength, (byte)(colorMapLength >> 8), colorMapDepth,
+            0, 0, 0, 0, 2, 0, 1, 0, 8, 0x20
+        };
+
+        byte[] data = new byte[header.Length + colorMap.Length + pixelData.Length];
+        header.CopyTo(data, 0);
+        colorMap.CopyTo(data, header.Length);
+        pixelData.CopyTo(data, header.Length + colorMap.Length);
+
+        using Image<Rgba32> expected = Image.LoadPixelData<Rgba32>(expectedPixels, 2, 1);
+        using Image<Rgba32> image = Image.Load<Rgba32>(data);
+        ImageComparer.Exact.VerifySimilarity(expected, image);
     }
 }

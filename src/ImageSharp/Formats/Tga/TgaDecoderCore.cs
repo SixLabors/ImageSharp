@@ -88,22 +88,30 @@ internal sealed class TgaDecoderCore : ImageDecoderCore
 
             if (usesColorMap)
             {
-                if (this.fileHeader.CMapLength <= 0)
+                if (this.fileHeader.CMapLength == 0)
                 {
                     TgaThrowHelper.ThrowInvalidImageContentException("Missing tga color map length");
                 }
 
-                if (this.fileHeader.CMapDepth <= 0)
+                if (this.fileHeader.CMapDepth == 0)
                 {
                     TgaThrowHelper.ThrowInvalidImageContentException("Missing tga color map depth");
                 }
 
-                int colorMapPixelSizeInBytes = this.fileHeader.CMapDepth / 8;
+                if (this.fileHeader.CMapDepth is not (8 or 15 or 16 or 24 or 32))
+                {
+                    TgaThrowHelper.ThrowNotSupportedException($"Unsupported tga color map depth {this.fileHeader.CMapDepth}");
+                }
+
+                // TGA stores each color map entry in whole bytes, so a 15-bit entry uses two bytes. See TGA 2.0, field 4.3, page 7.
+                int colorMapPixelSizeInBytes = (this.fileHeader.CMapDepth + 7) / 8;
                 int colorMapSizeInBytes = this.fileHeader.CMapLength * colorMapPixelSizeInBytes;
                 using (IMemoryOwner<byte> palette = this.memoryAllocator.Allocate<byte>(colorMapSizeInBytes, AllocationOptions.Clean))
                 {
+                    // The stored entries follow the image ID. CMapStart is the color map index of the first stored entry, not a byte offset into the
+                    // color map. See TGA 2.0, field 4.1, page 7.
                     Span<byte> paletteSpan = palette.GetSpan();
-                    int bytesRead = stream.Read(paletteSpan, this.fileHeader.CMapStart, colorMapSizeInBytes);
+                    int bytesRead = stream.Read(paletteSpan);
                     if (bytesRead != colorMapSizeInBytes)
                     {
                         TgaThrowHelper.ThrowInvalidImageContentException("Not enough data to read the color map");
@@ -229,69 +237,18 @@ internal sealed class TgaDecoderCore : ImageDecoderCore
     private void ReadPaletted<TPixel>(BufferedReadStream stream, int width, int height, Buffer2D<TPixel> pixels, Span<byte> palette, int colorMapPixelSizeInBytes, TgaImageOrigin origin)
         where TPixel : unmanaged, IPixel<TPixel>
     {
-        bool invertX = InvertX(origin);
+        // Each index is one byte, so one row of indices is width bytes.
+        using IMemoryOwner<byte> row = this.memoryAllocator.Allocate<byte>(width);
+        Span<byte> rowSpan = row.GetSpan();
 
         for (int y = 0; y < height; y++)
         {
-            int newY = InvertY(y, height, origin);
-            Span<TPixel> pixelRow = pixels.DangerousGetRowSpan(newY);
-
-            switch (colorMapPixelSizeInBytes)
+            if (stream.Read(rowSpan) != rowSpan.Length)
             {
-                case 2:
-                    if (invertX)
-                    {
-                        for (int x = width - 1; x >= 0; x--)
-                        {
-                            this.ReadPalettedBgra16Pixel(stream, palette, colorMapPixelSizeInBytes, x, pixelRow);
-                        }
-                    }
-                    else
-                    {
-                        for (int x = 0; x < width; x++)
-                        {
-                            this.ReadPalettedBgra16Pixel(stream, palette, colorMapPixelSizeInBytes, x, pixelRow);
-                        }
-                    }
-
-                    break;
-
-                case 3:
-                    if (invertX)
-                    {
-                        for (int x = width - 1; x >= 0; x--)
-                        {
-                            ReadPalettedBgr24Pixel(stream, palette, colorMapPixelSizeInBytes, x, pixelRow);
-                        }
-                    }
-                    else
-                    {
-                        for (int x = 0; x < width; x++)
-                        {
-                            ReadPalettedBgr24Pixel(stream, palette, colorMapPixelSizeInBytes, x, pixelRow);
-                        }
-                    }
-
-                    break;
-
-                case 4:
-                    if (invertX)
-                    {
-                        for (int x = width - 1; x >= 0; x--)
-                        {
-                            ReadPalettedBgra32Pixel(stream, palette, colorMapPixelSizeInBytes, x, pixelRow);
-                        }
-                    }
-                    else
-                    {
-                        for (int x = 0; x < width; x++)
-                        {
-                            ReadPalettedBgra32Pixel(stream, palette, colorMapPixelSizeInBytes, x, pixelRow);
-                        }
-                    }
-
-                    break;
+                TgaThrowHelper.ThrowInvalidImageContentException("Not enough data to read a pixel row");
             }
+
+            this.ReadPalettedRow(rowSpan, pixels.DangerousGetRowSpan(InvertY(y, height, origin)), palette, colorMapPixelSizeInBytes, origin);
         }
     }
 
@@ -311,7 +268,6 @@ internal sealed class TgaDecoderCore : ImageDecoderCore
     {
         // The decode holds one row of indices at a time. Thus the buffer size does not depend on the image height.
         using IMemoryOwner<byte> buffer = this.memoryAllocator.Allocate<byte>(width);
-        TPixel color = default;
         Span<byte> bufferSpan = buffer.GetSpan();
 
         // The state of the current RLE packet. A packet can continue in the next row. The run pixel holds the one stored index of a run-length packet.
@@ -322,36 +278,61 @@ internal sealed class TgaDecoderCore : ImageDecoderCore
         for (int y = 0; y < height; y++)
         {
             ReadRleRow(stream, bufferSpan, runPixel, ref packetPixels, ref isRunPacket);
-
-            int newY = InvertY(y, height, origin);
-            Span<TPixel> pixelRow = pixels.DangerousGetRowSpan(newY);
-            for (int x = 0; x < width; x++)
-            {
-                switch (colorMapPixelSizeInBytes)
-                {
-                    case 1:
-                        color = TPixel.FromL8(Unsafe.As<byte, L8>(ref palette[bufferSpan[x] * colorMapPixelSizeInBytes]));
-                        break;
-                    case 2:
-                        color = this.ReadPalettedBgra16Pixel<TPixel>(palette, bufferSpan[x], colorMapPixelSizeInBytes);
-                        break;
-                    case 3:
-                        color = TPixel.FromBgr24(Unsafe.As<byte, Bgr24>(ref palette[bufferSpan[x] * colorMapPixelSizeInBytes]));
-                        break;
-                    case 4:
-                        color = TPixel.FromBgra32(Unsafe.As<byte, Bgra32>(ref palette[bufferSpan[x] * colorMapPixelSizeInBytes]));
-                        break;
-                }
-
-                int newX = InvertX(x, width, origin);
-                pixelRow[newX] = color;
-            }
+            this.ReadPalettedRow(bufferSpan, pixels.DangerousGetRowSpan(InvertY(y, height, origin)), palette, colorMapPixelSizeInBytes, origin);
         }
 
         // A packet must not write past the last pixel of the image.
         if (packetPixels > 0)
         {
             TgaThrowHelper.ThrowInvalidImageContentException("Run length packet exceeds the image size");
+        }
+    }
+
+    /// <summary>
+    /// Converts one row of color map indices to pixels.
+    /// </summary>
+    /// <remarks>
+    /// An index is a color map index. CMapStart is the index of the first stored entry, so the stored entry of an index is the index minus CMapStart.
+    /// An index outside the stored entries makes the span access throw <see cref="IndexOutOfRangeException"/>, which Decode reports as a format error.
+    /// See TGA 2.0, field 4.1, page 7.
+    /// </remarks>
+    /// <typeparam name="TPixel">The pixel type.</typeparam>
+    /// <param name="indices">The color map indices of the row, in stream order. Each index is one byte.</param>
+    /// <param name="pixelRow">The destination pixel row.</param>
+    /// <param name="palette">The stored color map entries.</param>
+    /// <param name="colorMapPixelSizeInBytes">The size of one color map entry in bytes.</param>
+    /// <param name="origin">The image origin.</param>
+    private void ReadPalettedRow<TPixel>(
+        ReadOnlySpan<byte> indices,
+        Span<TPixel> pixelRow,
+        Span<byte> palette,
+        int colorMapPixelSizeInBytes,
+        TgaImageOrigin origin)
+        where TPixel : unmanaged, IPixel<TPixel>
+    {
+        int width = pixelRow.Length;
+        int firstEntry = this.fileHeader.CMapStart;
+        TPixel color = default;
+        for (int x = 0; x < width; x++)
+        {
+            int offset = (indices[x] - firstEntry) * colorMapPixelSizeInBytes;
+            switch (colorMapPixelSizeInBytes)
+            {
+                case 1:
+                    color = TPixel.FromL8(Unsafe.As<byte, L8>(ref palette[offset]));
+                    break;
+                case 2:
+                    color = this.ReadPalettedBgra16Pixel<TPixel>(palette, offset);
+                    break;
+                case 3:
+                    color = TPixel.FromBgr24(Unsafe.As<byte, Bgr24>(ref palette[offset]));
+                    break;
+                case 4:
+                    color = TPixel.FromBgra32(Unsafe.As<byte, Bgra32>(ref palette[offset]));
+                    break;
+            }
+
+            pixelRow[InvertX(x, width, origin)] = color;
         }
     }
 
@@ -784,58 +765,27 @@ internal sealed class TgaDecoderCore : ImageDecoderCore
         PixelOperations<TPixel>.Instance.FromBgra32Bytes(this.configuration, row, pixelSpan, width);
     }
 
+    /// <summary>
+    /// Reads one 15-bit or 16-bit color map entry.
+    /// </summary>
+    /// <typeparam name="TPixel">The pixel type.</typeparam>
+    /// <param name="palette">The stored color map entries.</param>
+    /// <param name="offset">The byte offset of the entry in the stored color map.</param>
+    /// <returns>The pixel of the entry.</returns>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    private void ReadPalettedBgra16Pixel<TPixel>(BufferedReadStream stream, Span<byte> palette, int colorMapPixelSizeInBytes, int x, Span<TPixel> pixelRow)
+    private TPixel ReadPalettedBgra16Pixel<TPixel>(Span<byte> palette, int offset)
         where TPixel : unmanaged, IPixel<TPixel>
     {
-        int colorIndex = stream.ReadByte();
-        if (colorIndex == -1)
-        {
-            TgaThrowHelper.ThrowInvalidImageContentException("Not enough data to read color index");
-        }
+        Bgra5551 bgra = Unsafe.As<byte, Bgra5551>(ref palette[offset]);
 
-        pixelRow[x] = this.ReadPalettedBgra16Pixel<TPixel>(palette, colorIndex, colorMapPixelSizeInBytes);
-    }
-
-    [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    private TPixel ReadPalettedBgra16Pixel<TPixel>(Span<byte> palette, int index, int colorMapPixelSizeInBytes)
-        where TPixel : unmanaged, IPixel<TPixel>
-    {
-        Bgra5551 bgra = Unsafe.As<byte, Bgra5551>(ref palette[index * colorMapPixelSizeInBytes]);
-
-        if (!this.hasAlpha)
+        // A 15-bit entry has no alpha bit, so the reader ignores the 16th bit. See TGA 2.0, field 4.3, page 7.
+        if (!this.hasAlpha || this.fileHeader.CMapDepth == 15)
         {
             // Set alpha value to 1, to treat it as opaque.
             bgra.PackedValue = (ushort)(bgra.PackedValue | 0x8000);
         }
 
         return TPixel.FromBgra5551(bgra);
-    }
-
-    [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    private static void ReadPalettedBgr24Pixel<TPixel>(BufferedReadStream stream, Span<byte> palette, int colorMapPixelSizeInBytes, int x, Span<TPixel> pixelRow)
-        where TPixel : unmanaged, IPixel<TPixel>
-    {
-        int colorIndex = stream.ReadByte();
-        if (colorIndex == -1)
-        {
-            TgaThrowHelper.ThrowInvalidImageContentException("Not enough data to read color index");
-        }
-
-        pixelRow[x] = TPixel.FromBgr24(Unsafe.As<byte, Bgr24>(ref palette[colorIndex * colorMapPixelSizeInBytes]));
-    }
-
-    [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    private static void ReadPalettedBgra32Pixel<TPixel>(BufferedReadStream stream, Span<byte> palette, int colorMapPixelSizeInBytes, int x, Span<TPixel> pixelRow)
-        where TPixel : unmanaged, IPixel<TPixel>
-    {
-        int colorIndex = stream.ReadByte();
-        if (colorIndex == -1)
-        {
-            TgaThrowHelper.ThrowInvalidImageContentException("Not enough data to read color index");
-        }
-
-        pixelRow[x] = TPixel.FromBgra32(Unsafe.As<byte, Bgra32>(ref palette[colorIndex * colorMapPixelSizeInBytes]));
     }
 
     /// <summary>

@@ -102,56 +102,23 @@ public class DecodeJxl
         }
     }
 
-    /* Results 05.11.2026
-    BenchmarkDotNet v0.15.8, Windows 11 (10.0.26300.9818)
+    /* Results 01.12.2026
+    BenchmarkDotNet v0.15.8, Windows 11 (10.0.26300.10075)
     AMD RYZEN AI MAX+ 395 w/ Radeon 8060S 3.00GHz, 1 CPU, 32 logical and 16 physical cores
-    .NET SDK 11.0.100-preview.7.26381.103
-      [Host]     : .NET 10.0.14 (10.0.14, 10.0.1426.52326), X64 RyuJIT x86-64-v4
-      Job-RCQXAA : .NET 10.0.14 (10.0.14, 10.0.1426.52326), X64 RyuJIT x86-64-v4
+    .NET SDK 11.0.100
+    [Host]     : .NET 10.0.15 (10.0.15, 10.0.1526.53008), X64 RyuJIT x86-64-v4
+    Toolchain=InProcessEmitToolchain  IterationCount=10  IterationTime=100ms
+    WarmupCount=10  DOTNET_GCHighMemPercent=0x63
 
-    Arguments=/p:DebugType=portable  IterationCount=3  LaunchCount=1
-    WarmupCount=3
-
-    Without NativeMemoryProfiler (21:06:39):
-
-    | Method     | TestImage                 |      Mean |    Error |   StdDev | Ratio | Allocated | Alloc Ratio |
-    | ---------- | ------------------------- | --------: | -------: | -------: | ----: | --------: | ----------: |
-    | ImageSharp | Jxl/dice.jxl              |  19.28 ms | 2.964 ms | 0.162 ms |  0.64 |   37624 B |      522.56 |
-    | Libjxl     | Jxl/dice.jxl              |  29.92 ms | 4.678 ms | 0.256 ms |  1.00 |      72 B |        1.00 |
-    |            |                           |           |          |          |       |           |             |
-    | ImageSharp | Jxl/has_permutation.jxl   |  17.74 ms | 2.636 ms | 0.145 ms |  0.34 |   27440 B |      356.36 |
-    | Libjxl     | Jxl/has_permutation.jxl   |  51.67 ms | 5.092 ms | 0.279 ms |  1.00 |      77 B |        1.00 |
-    |            |                           |           |          |          |       |           |             |
-    | ImageSharp | Jxl/issue648_palette0.jxl | 114.89 ms | 2.645 ms | 0.145 ms |  0.88 |   30040 B |      417.22 |
-    | Libjxl     | Jxl/issue648_palette0.jxl | 130.66 ms | 7.784 ms | 0.427 ms |  1.00 |      72 B |        1.00 |
-    |            |                           |           |          |          |       |           |             |
-    | ImageSharp | Jxl/progressive_ac.jxl    |  49.93 ms | 4.589 ms | 0.252 ms |  0.49 |   26688 B |      370.67 |
-    | Libjxl     | Jxl/progressive_ac.jxl    | 100.92 ms | 8.644 ms | 0.474 ms |  1.00 |      72 B |        1.00 |
-
-    With NativeMemoryProfiler (21:11:13):
-
-    | Method     | TestImage                 |      Mean |     Error |   StdDev | Ratio | Allocated native memory | Native memory leak | Allocated | Alloc Ratio |
-    | ---------- | ------------------------- | --------: | --------: | -------: | ----: | ----------------------: | -----------------: | --------: | ----------: |
-    | ImageSharp | Jxl/dice.jxl              |  20.44 ms |  7.559 ms | 0.414 ms |  0.65 |             5,243,136 B |        5,243,136 B |   37624 B |      522.56 |
-    | Libjxl     | Jxl/dice.jxl              |  31.29 ms |  3.379 ms | 0.185 ms |  1.00 |            53,902,572 B |                  - |      72 B |        1.00 |
-    |            |                           |           |           |          |       |                         |                    |           |             |
-    | ImageSharp | Jxl/has_permutation.jxl   |  18.73 ms | 12.245 ms | 0.671 ms |  0.36 |                   356 B |              242 B |   27440 B |      356.36 |
-    | Libjxl     | Jxl/has_permutation.jxl   |  51.83 ms |  6.651 ms | 0.365 ms |  1.00 |            49,736,696 B |               33 B |      77 B |        1.00 |
-    |            |                           |           |           |          |       |                         |                    |           |             |
-    | ImageSharp | Jxl/issue648_palette0.jxl | 119.53 ms | 11.650 ms | 0.639 ms |  0.89 |             1,281,548 B |            1,420 B |   30040 B |      417.22 |
-    | Libjxl     | Jxl/issue648_palette0.jxl | 134.28 ms | 20.583 ms | 1.128 ms |  1.00 |           119,047,387 B |                  - |      72 B |        1.00 |
-    |            |                           |           |           |          |       |                         |                    |           |             |
-    | ImageSharp | Jxl/progressive_ac.jxl    |  52.61 ms | 12.969 ms | 0.711 ms |  0.51 |               796,806 B |               28 B |   26688 B |      333.60 |
-    | Libjxl     | Jxl/progressive_ac.jxl    | 102.91 ms | 15.121 ms | 0.829 ms |  1.00 |           106,975,397 B |                  - |      80 B |        1.00 |
-
-    libjxl 0.12.0 through JxlNet 0.12.0.5.
-    Each operation includes decoder/output allocation, complete decode, shared final pixel bounds and disposal.
-    Output is unassociated sRGB float RGBA in codestream order. Ancillary EXIF/XMP is skipped by every decoder.
-    Full-image output validation runs before measurement. The existing Config.Short and .NET JIT/thread settings are unchanged.
-
-    Allocated reports new managed allocations. Allocated native memory reports new native allocations.
-    Reused pooled buffers are not new allocations. These columns do not measure peak working memory.
-    ImageSharp's native leak values are entirely retained pooled storage.
-    Every output contains 16 bytes per pixel. Error is half the 99.9% confidence interval; StdDev describes the three measured iterations.
+    | Method     | TestImage                 |      Mean |    Error |   StdDev | Ratio | RatioSD | Allocated | Alloc Ratio |
+    |------------|---------------------------|----------:|---------:|---------:|------:|--------:|----------:|------------:|
+    | ImageSharp | Jxl/dice.jxl              |  18.97 ms | 0.660 ms | 0.345 ms |  0.56 |    0.02 |   34872 B |       54.49 |
+    | Libjxl     | Jxl/dice.jxl              |  34.14 ms | 2.128 ms | 1.408 ms |  1.00 |    0.06 |     640 B |        1.00 |
+    | ImageSharp | Jxl/has_permutation.jxl   |  18.90 ms | 3.150 ms | 2.084 ms |  0.37 |    0.04 |   28180 B |       14.93 |
+    | Libjxl     | Jxl/has_permutation.jxl   |  51.57 ms | 1.477 ms | 0.772 ms |  1.00 |    0.02 |    1888 B |        1.00 |
+    | ImageSharp | Jxl/issue648_palette0.jxl | 113.52 ms | 4.630 ms | 3.062 ms |  0.86 |    0.02 |   30456 B |        4.79 |
+    | Libjxl     | Jxl/issue648_palette0.jxl | 132.60 ms | 2.037 ms | 1.212 ms |  1.00 |    0.01 |    6352 B |        1.00 |
+    | ImageSharp | Jxl/progressive_ac.jxl    |  52.04 ms | 0.407 ms | 0.242 ms |  0.52 |    0.01 |   28928 B |        5.05 |
+    | Libjxl     | Jxl/progressive_ac.jxl    | 100.98 ms | 1.961 ms | 1.297 ms |  1.00 |    0.02 |    5728 B |        1.00 |
     */
 }

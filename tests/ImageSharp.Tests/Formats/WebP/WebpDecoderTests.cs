@@ -992,6 +992,34 @@ public class WebpDecoderTests
     }
 
     /// <summary>
+    /// A VP8X file with its ALPH chunk after the VP8 chunk decodes as the opaque VP8 image. libwebp reads the chunks before the first image chunk only, so
+    /// it does not use an ALPH chunk after the image chunk. See the WebP Container Specification, section "Extended File Format"
+    /// (https://developers.google.com/speed/webp/docs/riff_container).
+    /// </summary>
+    [Fact]
+    public void Decode_AlphaChunkAfterImageChunk_IsNotUsed()
+    {
+        byte[] data = TestFile.Create(Lossy.AlphaNoCompression).Bytes;
+        int alpha = FindChunks(data, "ALPH")[0];
+        int vp8 = FindChunks(data, "VP8 ")[0];
+        int vp8Size = (int)BinaryPrimitives.ReadUInt32LittleEndian(data.AsSpan(vp8 + 4));
+        int vp8End = vp8 + 8 + vp8Size + (vp8Size & 1);
+
+        // The ALPH chunk is the chunk before the VP8 chunk. The test moves it after the VP8 chunk. The RIFF size does not change.
+        int alphaSize = (int)BinaryPrimitives.ReadUInt32LittleEndian(data.AsSpan(alpha + 4));
+        Assert.Equal(vp8, alpha + 8 + alphaSize + (alphaSize & 1));
+        byte[] alphaAfterImage = [.. data.AsSpan(0, alpha), .. data.AsSpan(vp8, vp8End - vp8), .. data.AsSpan(alpha, vp8 - alpha), .. data.AsSpan(vp8End)];
+
+        // The simple file format holds only the VP8 chunk. It is the opaque image of the same bitstream.
+        byte[] simple = [.. "RIFF"u8, 0, 0, 0, 0, .. "WEBP"u8, .. data.AsSpan(vp8, vp8End - vp8)];
+        BinaryPrimitives.WriteUInt32LittleEndian(simple.AsSpan(4), (uint)(simple.Length - 8));
+
+        using Image<Rgba32> expected = Image.Load<Rgba32>(simple);
+        using Image<Rgba32> actual = Image.Load<Rgba32>(alphaAfterImage);
+        ImageComparer.Exact.VerifySimilarity(expected, actual);
+    }
+
+    /// <summary>
     /// The entropy image of a VP8L stream uses 256 Huffman groups, but the stream ends after the entropy image. Each group needs at least 20 bits, and
     /// libwebp rejects the stream before it allocates the tables. See the WebP Lossless Bitstream Specification, section 6.2.2 "Decoding of Meta Prefix
     /// Codes": https://developers.google.com/speed/webp/docs/webp_lossless_bitstream_specification.

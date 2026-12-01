@@ -1,11 +1,14 @@
 // Copyright (c) Six Labors.
 // Licensed under the Six Labors Split License.
 
+using System.Runtime.InteropServices;
 using SixLabors.ImageSharp.Formats;
 using SixLabors.ImageSharp.Formats.Gif;
 using SixLabors.ImageSharp.Formats.Jpeg;
 using SixLabors.ImageSharp.Formats.Png;
 using SixLabors.ImageSharp.Formats.Webp;
+using SixLabors.ImageSharp.Formats.Webp.Lossless;
+using SixLabors.ImageSharp.Formats.Webp.Lossy;
 using SixLabors.ImageSharp.Metadata;
 using SixLabors.ImageSharp.Metadata.Profiles.Exif;
 using SixLabors.ImageSharp.PixelFormats;
@@ -651,8 +654,18 @@ public class WebpEncoderTests
             Quality = 100
         };
 
+        // The default transparent color mode is Clear, so the encoded image has zero RGB in each pixel with zero alpha.
+        // The reference is the source with the same pixels cleared. The lossy error of this encode is 0.0996%.
         using Image<TPixel> image = provider.GetImage();
-        image.VerifyEncoder(provider, "webp", string.Empty, encoder, ImageComparer.TolerantPercentage(0.0994F));
+        using Image<TPixel> expected = image.Clone();
+        EncodingUtilities.ReplaceTransparentPixels(expected.Frames.RootFrame);
+
+        using MemoryStream stream = new();
+        image.Save(stream, encoder);
+        stream.Position = 0;
+        using Image<TPixel> actual = Image.Load<TPixel>(stream);
+
+        ImageComparer.TolerantPercentage(0.1F).VerifySimilarity(expected, actual);
     }
 
     public static void RunEncodeLossy_WithPeakImage()
@@ -706,6 +719,231 @@ public class WebpEncoderTests
         await image.SaveAsync(nonSeekable, encoder);
 
         Assert.True(seekable.ToArray().SequenceEqual(memoryStream.ToArray()));
+    }
+
+    /// <summary>
+    /// The chroma quantizer delta depends on the average chroma susceptibility (uvAlpha) of all macroblocks. libwebp divides the sum by the
+    /// number of macroblocks, Mbw * Mbh. Each macroblock of the test image is the same tile: magenta, with a gray right column and a gray
+    /// bottom row. The analysis tries the chroma DC and TM predictions. Without neighbor samples, they use the constants 128 and 129. With
+    /// neighbor samples, they use the gray edge of the previous macroblock, 128. The chroma of magenta is far from 128 and 129, so the DC
+    /// coefficient of each block is in the last histogram bin in each case, and the AC coefficients do not depend on a flat prediction.
+    /// Thus, each macroblock of one macroblock row or one macroblock column has the same susceptibility, and the delta is the delta of the
+    /// 16x16 tile. A spatial noise shaping strength of 20 scales the delta down, so the delta of this tile is not clamped.
+    /// </summary>
+    /// <param name="width">The image width.</param>
+    /// <param name="height">The image height.</param>
+    [Theory]
+    [InlineData(64, 16)]
+    [InlineData(16, 64)]
+    public void Encode_Lossy_NonSquareImage_ChromaQuantizerUsesAllMacroblocks(int width, int height)
+    {
+        static int GetDqUvAc(int width, int height)
+        {
+            // Gray has the chroma values 128. Magenta has chroma values near 200.
+            using Image<Rgba32> image = new(width, height);
+            image.ProcessPixelRows(accessor =>
+            {
+                for (int y = 0; y < accessor.Height; y++)
+                {
+                    Span<Rgba32> row = accessor.GetRowSpan(y);
+                    for (int x = 0; x < row.Length; x++)
+                    {
+                        row[x] = (x & 15) >= 14 || (y & 15) >= 14 ? new Rgba32(128, 128, 128) : new Rgba32(255, 0, 255);
+                    }
+                }
+            });
+
+            using Vp8Encoder encoder = new(
+                Configuration.Default.MemoryAllocator,
+                Configuration.Default,
+                width,
+                height,
+                75,
+                false,
+                WebpEncodingMethod.Default,
+                1,
+                60,
+                20,
+                false,
+                TransparentColorMode.Preserve);
+
+            using MemoryStream stream = new();
+            encoder.EncodeStatic(stream, image);
+            return encoder.DqUvAc;
+        }
+
+        Assert.Equal(GetDqUvAc(16, 16), GetDqUvAc(width, height));
+    }
+
+    /// <summary>
+    /// With the best method and quality 100, the lossless encoder tries each transform config and keeps the smallest result. The first config
+    /// uses no transform. Each pixel of the gradient has a different color, but a predictor gives the same residual for most pixels. Thus, the
+    /// config without transforms cannot be the smallest, and the bitstream starts with a transform.
+    /// </summary>
+    [Fact]
+    public void Encode_Lossless_WithBestQuality_KeepsSmallestConfig()
+    {
+        using Image<Rgba32> image = new(128, 128);
+        image.ProcessPixelRows(accessor =>
+        {
+            for (int y = 0; y < accessor.Height; y++)
+            {
+                Span<Rgba32> row = accessor.GetRowSpan(y);
+                for (int x = 0; x < row.Length; x++)
+                {
+                    row[x] = new Rgba32((byte)x, (byte)y, (byte)(x + y), 255);
+                }
+            }
+        });
+
+        using MemoryStream stream = new();
+        image.Save(stream, new WebpEncoder { FileFormat = WebpFileFormatType.Lossless, Method = WebpEncodingMethod.BestQuality, Quality = 100 });
+        byte[] data = stream.ToArray();
+
+        // The file has no VP8X chunk, so the VP8L chunk starts at offset 12, and its payload at offset 20. The payload has the 1-byte signature,
+        // 4 bytes of size, alpha and version, and then the transform present bit. See the WebP Lossless Bitstream Specification, section 4.
+        Assert.True("VP8L"u8.SequenceEqual(data.AsSpan(12, 4)));
+        Assert.Equal(1, data[25] & 1);
+
+        stream.Position = 0;
+        using Image<Rgba32> decoded = Image.Load<Rgba32>(stream);
+        ImageComparer.Exact.VerifySimilarity(image, decoded);
+    }
+
+    /// <summary>
+    /// Near-lossless preprocessing changes the pixels that the encoder reads, as libwebp does. Random pixels have no spatial correlation, so
+    /// the encoder uses no predictor transform, and the preprocessing is the only near-lossless step. Thus, the decoded pixels are the
+    /// preprocessed pixels.
+    /// </summary>
+    [Fact]
+    public void Encode_Lossless_WithNearLossless_AppliesPreprocessing()
+    {
+        // The preprocessing ignores images that are smaller than 64 pixels in both dimensions.
+        const int size = 64;
+        const int nearLosslessQuality = 0;
+        Random random = new(42);
+        uint[] source = new uint[size * size];
+        for (int i = 0; i < source.Length; i++)
+        {
+            source[i] = 0xFF000000u | (uint)random.Next(0x1000000);
+        }
+
+        uint[] expected = new uint[size * size];
+        NearLosslessEnc.ApplyNearLossless(size, size, nearLosslessQuality, source, expected, size);
+        Assert.NotEqual(source, expected);
+
+        // The packed values are in ARGB order, so each value is a Bgra32 pixel in little-endian memory.
+        using Image<Bgra32> image = Image.LoadPixelData<Bgra32>(MemoryMarshal.AsBytes(source.AsSpan()), size, size);
+        using MemoryStream stream = new();
+        image.Save(stream, new WebpEncoder { FileFormat = WebpFileFormatType.Lossless, NearLossless = true, NearLosslessQuality = nearLosslessQuality });
+
+        stream.Position = 0;
+        using Image<Bgra32> decoded = Image.Load<Bgra32>(stream);
+        uint[] actual = new uint[size * size];
+        decoded.CopyPixelDataTo(MemoryMarshal.AsBytes(actual.AsSpan()));
+        Assert.Equal(expected, actual);
+    }
+
+    /// <summary>
+    /// <see cref="TransparentColorMode.Clear"/> sets all components of each pixel with zero alpha to zero. The lossless decode gives the
+    /// cleared pixels. With near-lossless, the other pixels can change, but each transparent pixel stays zero.
+    /// </summary>
+    /// <param name="method">The encoding method.</param>
+    /// <param name="nearLossless">Whether to use near-lossless preprocessing.</param>
+    [Theory]
+    [InlineData(WebpEncodingMethod.Fastest, false)]
+    [InlineData(WebpEncodingMethod.Default, false)]
+    [InlineData(WebpEncodingMethod.BestQuality, false)]
+    [InlineData(WebpEncodingMethod.Default, true)]
+    public void Encode_Lossless_WithClearTransparentColor_EncodesClearedPixels(WebpEncodingMethod method, bool nearLossless)
+    {
+        using Image<Rgba32> source = CreateImageWithTransparentColors();
+        using Image<Rgba32> expected = source.Clone();
+        EncodingUtilities.ReplaceTransparentPixels(expected.Frames.RootFrame);
+
+        using MemoryStream stream = new();
+        source.Save(
+            stream,
+            new WebpEncoder
+            {
+                FileFormat = WebpFileFormatType.Lossless,
+                Method = method,
+                NearLossless = nearLossless,
+                NearLosslessQuality = 40,
+                TransparentColorMode = TransparentColorMode.Clear
+            });
+
+        stream.Position = 0;
+        using Image<Rgba32> actual = Image.Load<Rgba32>(stream);
+        if (!nearLossless)
+        {
+            ImageComparer.Exact.VerifySimilarity(expected, actual);
+            return;
+        }
+
+        expected.ProcessPixelRows(actual, (expectedAccessor, actualAccessor) =>
+        {
+            for (int y = 0; y < expectedAccessor.Height; y++)
+            {
+                Span<Rgba32> expectedRow = expectedAccessor.GetRowSpan(y);
+                Span<Rgba32> actualRow = actualAccessor.GetRowSpan(y);
+                for (int x = 0; x < expectedRow.Length; x++)
+                {
+                    if (expectedRow[x].A == 0)
+                    {
+                        Assert.Equal(default, actualRow[x]);
+                    }
+                }
+            }
+        });
+    }
+
+    /// <summary>
+    /// <see cref="TransparentColorMode.Clear"/> sets all components of each pixel with zero alpha to zero before the lossy encode. Thus, the
+    /// result is the result of an encode of the cleared image with <see cref="TransparentColorMode.Preserve"/>. The source does not change.
+    /// </summary>
+    [Fact]
+    public void Encode_Lossy_WithClearTransparentColor_EncodesClearedPixels()
+    {
+        using Image<Rgba32> source = CreateImageWithTransparentColors();
+        using Image<Rgba32> unchanged = source.Clone();
+        using Image<Rgba32> cleared = source.Clone();
+        EncodingUtilities.ReplaceTransparentPixels(cleared.Frames.RootFrame);
+
+        using MemoryStream reference = new();
+        cleared.Save(reference, new WebpEncoder { FileFormat = WebpFileFormatType.Lossy, TransparentColorMode = TransparentColorMode.Preserve });
+        reference.Position = 0;
+        using Image<Rgba32> expected = Image.Load<Rgba32>(reference);
+
+        using MemoryStream encoded = new();
+        source.Save(encoded, new WebpEncoder { FileFormat = WebpFileFormatType.Lossy, TransparentColorMode = TransparentColorMode.Clear });
+        encoded.Position = 0;
+        using Image<Rgba32> actual = Image.Load<Rgba32>(encoded);
+
+        ImageComparer.Exact.VerifySimilarity(expected, actual);
+        ImageComparer.Exact.VerifySimilarity(unchanged, source);
+    }
+
+    /// <summary>
+    /// Creates a 64x64 color gradient. The left half has zero alpha, so its pixels are transparent with colors that are not zero.
+    /// </summary>
+    /// <returns>The image.</returns>
+    private static Image<Rgba32> CreateImageWithTransparentColors()
+    {
+        Image<Rgba32> image = new(64, 64);
+        image.ProcessPixelRows(accessor =>
+        {
+            for (int y = 0; y < accessor.Height; y++)
+            {
+                Span<Rgba32> row = accessor.GetRowSpan(y);
+                for (int x = 0; x < row.Length; x++)
+                {
+                    row[x] = new Rgba32((byte)(x * 4), (byte)(y * 4), 128, (byte)(x < 32 ? 0 : 255));
+                }
+            }
+        });
+
+        return image;
     }
 
     private static ImageComparer GetComparer(int quality)

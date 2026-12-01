@@ -106,6 +106,7 @@ internal sealed class Vp8LHashChain : IDisposable
                     // because they are linked to their predecessor and we automatically
                     // check that in the main for loop below. Skipping means setting no
                     // predecessor in the chain, hence -1.
+                    chain.Slice(pos, (int)(len - BackwardReferenceEncoder.MaxLength)).Fill(-1);
                     pos += (int)(len - BackwardReferenceEncoder.MaxLength);
                     len = BackwardReferenceEncoder.MaxLength;
                 }

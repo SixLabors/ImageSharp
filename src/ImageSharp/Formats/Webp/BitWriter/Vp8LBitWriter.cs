@@ -60,6 +60,11 @@ internal class Vp8LBitWriter : BitWriterBase
     public override int NumBytes => this.cur + ((this.used + 7) >> 3);
 
     /// <summary>
+    /// Gets the write position: the bit accumulator, the number of used bits in it, and the byte position.
+    /// </summary>
+    public (ulong Bits, int Used, int Cur) Position => (this.bits, this.used, this.cur);
+
+    /// <summary>
     /// This function writes bits into bytes in increasing addresses (little endian),
     /// and within a byte least-significant-bit first. This function can write up to 32 bits in one go.
     /// </summary>
@@ -77,11 +82,16 @@ internal class Vp8LBitWriter : BitWriterBase
         }
     }
 
-    public void Reset(Vp8LBitWriter bwInit)
+    /// <summary>
+    /// Sets the write position to a value of <see cref="Position"/>. The bytes before the position must be the same as when the
+    /// position was read. A clone has the same bytes, so the position of a writer is also valid for its clones.
+    /// </summary>
+    /// <param name="position">The write position.</param>
+    public void Reset((ulong Bits, int Used, int Cur) position)
     {
-        this.bits = bwInit.bits;
-        this.used = bwInit.used;
-        this.cur = bwInit.cur;
+        this.bits = position.Bits;
+        this.used = position.Used;
+        this.cur = position.Cur;
     }
 
     public void WriteHuffmanCode(HuffmanTreeCode code, int codeIndex)

@@ -753,8 +753,9 @@ internal static unsafe class QuantEnc
 #pragma warning restore SA1005 // Single line comments should begin with single space
         for (int ch = 0; ch <= 1; ++ch)
         {
-            Span<sbyte> top = it.TopDerr.AsSpan((it.X * 4) + ch, 2);
-            Span<sbyte> left = it.LeftDerr.AsSpan(ch, 2);
+            // The errors have the layout [x][channel][2], as libwebp has. Each channel has 2 values.
+            Span<sbyte> top = it.TopDerr.AsSpan((it.X * 4) + (ch * 2), 2);
+            Span<sbyte> left = it.LeftDerr.AsSpan(ch * 2, 2);
             Span<short> c = tmp.Slice(ch * 4 * 16, 4 * 16);
             c[0] += (short)(((C1 * top[0]) + (C2 * left[0])) >> (DSHIFT - DSCALE));
             int err0 = QuantizeSingle(c, ref mtx);
@@ -801,7 +802,7 @@ internal static unsafe class QuantEnc
             for (nuint i = 1; i < 16; i++)
             {
                 // omit DC, we're only interested in AC
-                score += Unsafe.Add(ref levelsRef, offset) != 0 ? 1 : 0;
+                score += Unsafe.Add(ref levelsRef, offset + i) != 0 ? 1 : 0;
                 if (score > thresh)
                 {
                     return false;

@@ -2,6 +2,7 @@
 // Licensed under the Six Labors Split License.
 
 using System.Buffers;
+using System.Numerics;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using System.Runtime.Intrinsics;
@@ -265,11 +266,21 @@ internal static class YuvConversion
     /// <param name="frame">The frame to convert.</param>
     /// <param name="configuration">The global configuration.</param>
     /// <param name="memoryAllocator">The memory allocator.</param>
+    /// <param name="transparentColorMode">
+    /// The handling of transparent pixels. <see cref="TransparentColorMode.Clear"/> converts each pixel with zero alpha as zero.
+    /// </param>
     /// <param name="y">Span to store the luma component of the image.</param>
     /// <param name="u">Span to store the u component of the image.</param>
     /// <param name="v">Span to store the v component of the image.</param>
     /// <returns>true, if the image contains alpha data.</returns>
-    public static bool ConvertRgbToYuv<TPixel>(Buffer2DRegion<TPixel> frame, Configuration configuration, MemoryAllocator memoryAllocator, Span<byte> y, Span<byte> u, Span<byte> v)
+    public static bool ConvertRgbToYuv<TPixel>(
+        Buffer2DRegion<TPixel> frame,
+        Configuration configuration,
+        MemoryAllocator memoryAllocator,
+        TransparentColorMode transparentColorMode,
+        Span<byte> y,
+        Span<byte> u,
+        Span<byte> v)
         where TPixel : unmanaged, IPixel<TPixel>
     {
         int width = frame.Width;
@@ -283,6 +294,11 @@ internal static class YuvConversion
         Span<ushort> tmpRgbSpan = tmpRgb.GetSpan();
         Span<Bgra32> bgraRow0 = bgraRow0Buffer.GetSpan();
         Span<Bgra32> bgraRow1 = bgraRow1Buffer.GetSpan();
+
+        // The clear of transparent pixels needs a vector row. Without the clear, the rows convert directly to Bgra32.
+        bool clearTransparentPixels = EncodingUtilities.ShouldReplaceTransparentPixels<TPixel>(transparentColorMode);
+        using IMemoryOwner<Vector4>? vectorsBuffer = clearTransparentPixels ? memoryAllocator.Allocate<Vector4>(width) : null;
+        Span<Vector4> vectors = vectorsBuffer != null ? vectorsBuffer.GetSpan() : default;
         int uvRowIndex = 0;
         int rowIndex;
         bool hasAlpha = false;
@@ -290,8 +306,8 @@ internal static class YuvConversion
         {
             Span<TPixel> rowSpan = frame.DangerousGetRowSpan(rowIndex);
             Span<TPixel> nextRowSpan = frame.DangerousGetRowSpan(rowIndex + 1);
-            PixelOperations<TPixel>.Instance.ToBgra32(configuration, rowSpan, bgraRow0);
-            PixelOperations<TPixel>.Instance.ToBgra32(configuration, nextRowSpan, bgraRow1);
+            WebpCommonUtils.ToBgra32(configuration, rowSpan, bgraRow0, vectors);
+            WebpCommonUtils.ToBgra32(configuration, nextRowSpan, bgraRow1, vectors);
 
             bool rowsHaveAlpha = WebpCommonUtils.CheckNonOpaque(bgraRow0) && WebpCommonUtils.CheckNonOpaque(bgraRow1);
             if (rowsHaveAlpha)
@@ -320,7 +336,7 @@ internal static class YuvConversion
         if ((height & 1) != 0)
         {
             Span<TPixel> rowSpan = frame.DangerousGetRowSpan(rowIndex);
-            PixelOperations<TPixel>.Instance.ToBgra32(configuration, rowSpan, bgraRow0);
+            WebpCommonUtils.ToBgra32(configuration, rowSpan, bgraRow0, vectors);
             ConvertRgbaToY(bgraRow0, y[(rowIndex * width)..], width);
 
             if (!WebpCommonUtils.CheckNonOpaque(bgraRow0))

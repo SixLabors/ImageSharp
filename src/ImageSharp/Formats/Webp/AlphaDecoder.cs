@@ -45,6 +45,13 @@ internal class AlphaDecoder : IDisposable
             WebpThrowHelper.ThrowImageFormatException($"unexpected alpha compression method {compression} found");
         }
 
+        // Bits 4 and 5 are the pre-processing, and bits 6 and 7 are reserved. Only pre-processing 0 and 1 are defined, and the reserved bits are 0.
+        // libwebp rejects other values. See the WebP Container Specification, section "Alpha".
+        if (((alphaChunkHeader >> 4) & 0x03) > 1 || (alphaChunkHeader >> 6) != 0)
+        {
+            WebpThrowHelper.ThrowImageFormatException($"unexpected alpha chunk header {alphaChunkHeader} found");
+        }
+
         this.Compressed = compression == WebpAlphaCompressionMethod.WebpLosslessCompression;
 
         // The filtering method used. Only values between 0 and 3 are valid.

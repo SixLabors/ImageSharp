@@ -60,7 +60,6 @@ internal sealed class AniDecoderCore : ImageDecoderCore, IDisposable
         try
         {
             // Container parsing runs first because seq/rate chunks can occur after the frame list and affect how resources are projected.
-            resources.EnsureCapacity((int)Math.Min(this.header.FrameCount, this.Options.MaxFrames));
             this.ProcessFrameChunks(stream, resources, (format, frameStream) =>
             {
                 cancellationToken.ThrowIfCancellationRequested();
@@ -159,7 +158,6 @@ internal sealed class AniDecoderCore : ImageDecoderCore, IDisposable
 
         DecoderOptions frameOptions = this.CreateFrameDecoderOptions();
         List<(AniFrameFormat Format, ImageInfo Info)?> resources = [];
-        resources.EnsureCapacity((int)Math.Min(this.header.FrameCount, this.Options.MaxFrames));
         this.ProcessFrameChunks(stream, resources, (format, frameStream) =>
         {
             cancellationToken.ThrowIfCancellationRequested();

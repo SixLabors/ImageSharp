@@ -1369,7 +1369,7 @@ internal sealed class BmpDecoderCore : ImageDecoderCore
         };
 
         // Read the header size.
-        stream.Read(buffer, 0, BmpInfoHeader.HeaderSizeSize);
+        ReadHeaderBytes(stream, buffer[..BmpInfoHeader.HeaderSizeSize]);
 
         int headerSize = BinaryPrimitives.ReadInt32LittleEndian(buffer);
         if (headerSize is < BmpInfoHeader.CoreSize or > BmpInfoHeader.MaxHeaderSize)
@@ -1378,7 +1378,7 @@ internal sealed class BmpDecoderCore : ImageDecoderCore
         }
 
         // Read the rest of the header.
-        stream.Read(buffer, BmpInfoHeader.HeaderSizeSize, headerSize - BmpInfoHeader.HeaderSizeSize);
+        ReadHeaderBytes(stream, buffer[BmpInfoHeader.HeaderSizeSize..headerSize]);
 
         BmpInfoHeaderType infoHeaderType = BmpInfoHeaderType.WinVersion2;
         if (headerSize == BmpInfoHeader.CoreSize)
@@ -1404,7 +1404,7 @@ internal sealed class BmpDecoderCore : ImageDecoderCore
             if (this.infoHeader.Compression == BmpCompression.BitFields)
             {
                 Span<byte> bitfieldsBuffer = stackalloc byte[12];
-                stream.Read(bitfieldsBuffer);
+                ReadHeaderBytes(stream, bitfieldsBuffer);
                 Span<byte> data = bitfieldsBuffer;
                 this.infoHeader.RedMask = BinaryPrimitives.ReadInt32LittleEndian(data[..4]);
                 this.infoHeader.GreenMask = BinaryPrimitives.ReadInt32LittleEndian(data.Slice(4, 4));
@@ -1413,7 +1413,7 @@ internal sealed class BmpDecoderCore : ImageDecoderCore
             else if (this.infoHeader.Compression == BmpCompression.BI_ALPHABITFIELDS)
             {
                 Span<byte> bitfieldsBuffer = stackalloc byte[16];
-                stream.Read(bitfieldsBuffer);
+                ReadHeaderBytes(stream, bitfieldsBuffer);
                 Span<byte> data = bitfieldsBuffer;
                 this.infoHeader.RedMask = BinaryPrimitives.ReadInt32LittleEndian(data[..4]);
                 this.infoHeader.GreenMask = BinaryPrimitives.ReadInt32LittleEndian(data.Slice(4, 4));
@@ -1520,7 +1520,7 @@ internal sealed class BmpDecoderCore : ImageDecoderCore
     private void ReadFileHeader(BufferedReadStream stream)
     {
         Span<byte> buffer = stackalloc byte[BmpFileHeader.Size];
-        stream.Read(buffer, 0, BmpFileHeader.Size);
+        ReadHeaderBytes(stream, buffer);
 
         short fileTypeMarker = BinaryPrimitives.ReadInt16LittleEndian(buffer);
         switch (fileTypeMarker)
@@ -1534,7 +1534,7 @@ internal sealed class BmpDecoderCore : ImageDecoderCore
 
                 // Because we only decode the first bitmap in the array, the array header will be ignored.
                 // The bitmap file header of the first image follows the array header.
-                stream.Read(buffer, 0, BmpFileHeader.Size);
+                ReadHeaderBytes(stream, buffer);
                 this.fileHeader = BmpFileHeader.Parse(buffer);
                 if (this.fileHeader.Value.Type != BmpConstants.TypeMarkers.Bitmap)
                 {
@@ -1546,6 +1546,19 @@ internal sealed class BmpDecoderCore : ImageDecoderCore
             default:
                 BmpThrowHelper.ThrowNotSupportedException($"ImageSharp does not support this BMP file. File header bitmap type marker '{fileTypeMarker}'.");
                 break;
+        }
+    }
+
+    /// <summary>
+    /// Reads header bytes. If the header data ends early, the method throws before the decoder allocates the pixels.
+    /// </summary>
+    /// <param name="stream">The <see cref="BufferedReadStream"/> that contains the image data.</param>
+    /// <param name="buffer">The destination. The method fills all of it.</param>
+    private static void ReadHeaderBytes(BufferedReadStream stream, Span<byte> buffer)
+    {
+        if (!stream.TryReadExactly(buffer))
+        {
+            BmpThrowHelper.ThrowInvalidImageContentException("The BMP header data ends before the header is complete.");
         }
     }
 
@@ -1585,11 +1598,45 @@ internal sealed class BmpDecoderCore : ImageDecoderCore
             BmpThrowHelper.ThrowInvalidImageContentException("Width and height must be greater than 0.");
         }
 
-        // Uncompressed pixel data is only defined for these depths. Rejecting any other depth here, rather than in
-        // the pixel readers, also keeps identification from reporting a header that cannot be decoded.
-        if (this.infoHeader.Compression is BmpCompression.RGB && this.infoHeader.BitsPerPixel is not (1 or 2 or 4 or 8 or 16 or 24 or 32))
+        // Each compression is valid only with some bit depths. The check runs before the pixel allocation, so Identify rejects each header that Decode
+        // rejects.
+        ushort bitsPerPixel = this.infoHeader.BitsPerPixel;
+        switch (this.infoHeader.Compression)
         {
-            BmpThrowHelper.ThrowInvalidImageContentException($"Invalid bits per pixel: {this.infoHeader.BitsPerPixel}");
+            // RLE24 is valid only in OS/2 2.x headers. The OS/2 header parse maps it from the OS/2 value 4. A Windows header has no compression 100.
+            case BmpCompression.RLE24 when this.bmpMetadata.InfoHeaderType is not BmpInfoHeaderType.Os2Version2:
+                BmpThrowHelper.ThrowNotSupportedException("ImageSharp does not support this kind of bitmap files.");
+                break;
+
+            case BmpCompression.RGB when bitsPerPixel is 1 or 2 or 4 or 8 or 16 or 24 or 32:
+            case BmpCompression.RLE8:
+            case BmpCompression.RLE4:
+            case BmpCompression.RLE24:
+            case BmpCompression.BitFields or BmpCompression.BI_ALPHABITFIELDS when bitsPerPixel is 16 or 32:
+                break;
+
+            // Uncompressed pixel data is only defined for the depths above.
+            case BmpCompression.RGB:
+                BmpThrowHelper.ThrowInvalidImageContentException($"Invalid bits per pixel: {bitsPerPixel}");
+                break;
+
+            // Bit-field masks apply only to 16-bit and 32-bit samples.
+            case BmpCompression.BitFields:
+            case BmpCompression.BI_ALPHABITFIELDS:
+                BmpThrowHelper.ThrowInvalidImageContentException($"Compression {this.infoHeader.Compression} does not allow {bitsPerPixel} bits per pixel.");
+                break;
+
+            // JPEG, PNG and unknown values. This includes the value 101 in a Windows header.
+            default:
+                BmpThrowHelper.ThrowNotSupportedException("ImageSharp does not support this kind of bitmap files.");
+                break;
+        }
+
+        // The pixel data starts after the headers and inside the stream. The check runs before the decoder reads the color table.
+        if (this.fileHeader.HasValue && (this.fileHeader.Value.Offset < stream.Position || this.fileHeader.Value.Offset > stream.Length))
+        {
+            BmpThrowHelper.ThrowInvalidImageContentException(
+                $"Pixel data offset {this.fileHeader.Value.Offset} is not between the end of the headers and the end of the file.");
         }
 
         int bytesPerColorMapEntry = 4;
@@ -1603,12 +1650,6 @@ internal sealed class BmpDecoderCore : ImageDecoderCore
                     case BmpFileMarkerType.Bitmap:
                         if (this.fileHeader.HasValue)
                         {
-                            if (this.fileHeader.Value.Offset > stream.Length)
-                            {
-                                BmpThrowHelper.ThrowInvalidImageContentException(
-                                    $"Pixel data offset {this.fileHeader.Value.Offset} exceeds file size {stream.Length}.");
-                            }
-
                             colorMapSizeBytes = this.fileHeader.Value.Offset - BmpFileHeader.Size - this.infoHeader.HeaderSize;
                         }
                         else
@@ -1682,15 +1723,11 @@ internal sealed class BmpDecoderCore : ImageDecoderCore
             this.bmpMetadata.ColorTable = colorTable;
         }
 
+        // The offset check above keeps the offset inside the stream. The color map check keeps it at or after the end of the color table.
         int skipAmount = 0;
         if (this.fileHeader.HasValue)
         {
             skipAmount = this.fileHeader.Value.Offset - (int)stream.Position;
-        }
-
-        if ((skipAmount + (int)stream.Position) > stream.Length)
-        {
-            BmpThrowHelper.ThrowInvalidImageContentException("Invalid file header offset found. Offset is greater than the stream length.");
         }
 
         if (skipAmount > 0)

@@ -501,11 +501,16 @@ internal class Vp8LEncoder : IDisposable
         Span<uint> bgra = this.Bgra.GetSpan();
         Span<byte> bgraBytes = MemoryMarshal.Cast<uint, byte>(bgra);
         int widthBytes = pixels.Width * 4;
+
+        // The clear of transparent pixels needs a vector row. Without the clear, the rows convert directly to Bgra32.
+        bool clearTransparentPixels = EncodingUtilities.ShouldReplaceTransparentPixels<TPixel>(this.transparentColorMode);
+        using IMemoryOwner<Vector4> vectorsBuffer = clearTransparentPixels ? this.memoryAllocator.Allocate<Vector4>(pixels.Width) : null;
+        Span<Vector4> vectors = vectorsBuffer != null ? vectorsBuffer.GetSpan() : default;
         for (int y = 0; y < pixels.Height; y++)
         {
             Span<TPixel> rowSpan = pixels.DangerousGetRowSpan(y);
             Span<byte> rowBytes = bgraBytes.Slice(y * widthBytes, widthBytes);
-            PixelOperations<TPixel>.Instance.ToBgra32Bytes(this.configuration, rowSpan, rowBytes, pixels.Width);
+            WebpCommonUtils.ToBgra32(this.configuration, rowSpan, MemoryMarshal.Cast<byte, Bgra32>(rowBytes), vectors);
             if (!nonOpaque)
             {
                 Span<Bgra32> rowBgra = MemoryMarshal.Cast<byte, Bgra32>(rowBytes);

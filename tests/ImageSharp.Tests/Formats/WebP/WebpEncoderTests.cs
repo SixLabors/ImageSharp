@@ -651,8 +651,18 @@ public class WebpEncoderTests
             Quality = 100
         };
 
+        // The default transparent color mode is Clear, so the encoded image has zero RGB in each pixel with zero alpha.
+        // The reference is the source with the same pixels cleared. The lossy error of this encode is 0.0996%.
         using Image<TPixel> image = provider.GetImage();
-        image.VerifyEncoder(provider, "webp", string.Empty, encoder, ImageComparer.TolerantPercentage(0.0994F));
+        using Image<TPixel> expected = image.Clone();
+        EncodingUtilities.ReplaceTransparentPixels(expected.Frames.RootFrame);
+
+        using MemoryStream stream = new();
+        image.Save(stream, encoder);
+        stream.Position = 0;
+        using Image<TPixel> actual = Image.Load<TPixel>(stream);
+
+        ImageComparer.TolerantPercentage(0.1F).VerifySimilarity(expected, actual);
     }
 
     public static void RunEncodeLossy_WithPeakImage()
@@ -706,6 +716,108 @@ public class WebpEncoderTests
         await image.SaveAsync(nonSeekable, encoder);
 
         Assert.True(seekable.ToArray().SequenceEqual(memoryStream.ToArray()));
+    }
+
+    /// <summary>
+    /// <see cref="TransparentColorMode.Clear"/> sets all components of each pixel with zero alpha to zero. The lossless decode gives the
+    /// cleared pixels. With near-lossless, the other pixels can change, but each transparent pixel stays zero.
+    /// </summary>
+    /// <param name="method">The encoding method.</param>
+    /// <param name="nearLossless">Whether to use near-lossless preprocessing.</param>
+    [Theory]
+    [InlineData(WebpEncodingMethod.Fastest, false)]
+    [InlineData(WebpEncodingMethod.Default, false)]
+    [InlineData(WebpEncodingMethod.BestQuality, false)]
+    [InlineData(WebpEncodingMethod.Default, true)]
+    public void Encode_Lossless_WithClearTransparentColor_EncodesClearedPixels(WebpEncodingMethod method, bool nearLossless)
+    {
+        using Image<Rgba32> source = CreateImageWithTransparentColors();
+        using Image<Rgba32> expected = source.Clone();
+        EncodingUtilities.ReplaceTransparentPixels(expected.Frames.RootFrame);
+
+        using MemoryStream stream = new();
+        source.Save(
+            stream,
+            new WebpEncoder
+            {
+                FileFormat = WebpFileFormatType.Lossless,
+                Method = method,
+                NearLossless = nearLossless,
+                NearLosslessQuality = 40,
+                TransparentColorMode = TransparentColorMode.Clear
+            });
+
+        stream.Position = 0;
+        using Image<Rgba32> actual = Image.Load<Rgba32>(stream);
+        if (!nearLossless)
+        {
+            ImageComparer.Exact.VerifySimilarity(expected, actual);
+            return;
+        }
+
+        expected.ProcessPixelRows(actual, (expectedAccessor, actualAccessor) =>
+        {
+            for (int y = 0; y < expectedAccessor.Height; y++)
+            {
+                Span<Rgba32> expectedRow = expectedAccessor.GetRowSpan(y);
+                Span<Rgba32> actualRow = actualAccessor.GetRowSpan(y);
+                for (int x = 0; x < expectedRow.Length; x++)
+                {
+                    if (expectedRow[x].A == 0)
+                    {
+                        Assert.Equal(default, actualRow[x]);
+                    }
+                }
+            }
+        });
+    }
+
+    /// <summary>
+    /// <see cref="TransparentColorMode.Clear"/> sets all components of each pixel with zero alpha to zero before the lossy encode. Thus, the
+    /// result is the result of an encode of the cleared image with <see cref="TransparentColorMode.Preserve"/>. The source does not change.
+    /// </summary>
+    [Fact]
+    public void Encode_Lossy_WithClearTransparentColor_EncodesClearedPixels()
+    {
+        using Image<Rgba32> source = CreateImageWithTransparentColors();
+        using Image<Rgba32> unchanged = source.Clone();
+        using Image<Rgba32> cleared = source.Clone();
+        EncodingUtilities.ReplaceTransparentPixels(cleared.Frames.RootFrame);
+
+        using MemoryStream reference = new();
+        cleared.Save(reference, new WebpEncoder { FileFormat = WebpFileFormatType.Lossy, TransparentColorMode = TransparentColorMode.Preserve });
+        reference.Position = 0;
+        using Image<Rgba32> expected = Image.Load<Rgba32>(reference);
+
+        using MemoryStream encoded = new();
+        source.Save(encoded, new WebpEncoder { FileFormat = WebpFileFormatType.Lossy, TransparentColorMode = TransparentColorMode.Clear });
+        encoded.Position = 0;
+        using Image<Rgba32> actual = Image.Load<Rgba32>(encoded);
+
+        ImageComparer.Exact.VerifySimilarity(expected, actual);
+        ImageComparer.Exact.VerifySimilarity(unchanged, source);
+    }
+
+    /// <summary>
+    /// Creates a 64x64 color gradient. The left half has zero alpha, so its pixels are transparent with colors that are not zero.
+    /// </summary>
+    /// <returns>The image.</returns>
+    private static Image<Rgba32> CreateImageWithTransparentColors()
+    {
+        Image<Rgba32> image = new(64, 64);
+        image.ProcessPixelRows(accessor =>
+        {
+            for (int y = 0; y < accessor.Height; y++)
+            {
+                Span<Rgba32> row = accessor.GetRowSpan(y);
+                for (int x = 0; x < row.Length; x++)
+                {
+                    row[x] = new Rgba32((byte)(x * 4), (byte)(y * 4), 128, (byte)(x < 32 ? 0 : 255));
+                }
+            }
+        });
+
+        return image;
     }
 
     private static ImageComparer GetComparer(int quality)

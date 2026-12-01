@@ -1,6 +1,7 @@
 // Copyright (c) Six Labors.
 // Licensed under the Six Labors Split License.
 
+using SixLabors.ImageSharp.Formats;
 using SixLabors.ImageSharp.Formats.Webp;
 using SixLabors.ImageSharp.Formats.Webp.BitWriter;
 using SixLabors.ImageSharp.Formats.Webp.Lossy;
@@ -67,5 +68,6 @@ public class Vp8BitWriterTests
             1,
             60,
             50,
-            false);
+            false,
+            TransparentColorMode.Preserve);
 }

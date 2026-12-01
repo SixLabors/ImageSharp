@@ -1,6 +1,7 @@
 // Copyright (c) Six Labors.
 // Licensed under the Six Labors Split License.
 
+using System.Numerics;
 using System.Runtime.InteropServices;
 using System.Runtime.Intrinsics;
 using SixLabors.ImageSharp.Common.Helpers;
@@ -13,6 +14,32 @@ namespace SixLabors.ImageSharp.Formats.Webp;
 /// </summary>
 internal static class WebpCommonUtils
 {
+    /// <summary>
+    /// Converts a row of pixels to <see cref="Bgra32"/>. If <paramref name="vectors"/> is not empty, the row goes through straight RGBA vectors,
+    /// and the method sets all components of each pixel with zero alpha to zero before the conversion to <see cref="Bgra32"/>. This is the
+    /// <see cref="TransparentColorMode.Clear"/> behavior. The source row does not change.
+    /// </summary>
+    /// <typeparam name="TPixel">The pixel format.</typeparam>
+    /// <param name="configuration">The configuration.</param>
+    /// <param name="row">The source row.</param>
+    /// <param name="destination">The destination row. It has at least as many pixels as <paramref name="row"/>.</param>
+    /// <param name="vectors">The vector scratch, with at least as many vectors as <paramref name="row"/>, or an empty span for no clear.</param>
+    public static void ToBgra32<TPixel>(Configuration configuration, Span<TPixel> row, Span<Bgra32> destination, Span<Vector4> vectors)
+        where TPixel : unmanaged, IPixel<TPixel>
+    {
+        if (vectors.IsEmpty)
+        {
+            PixelOperations<TPixel>.Instance.ToBgra32(configuration, row, destination);
+            return;
+        }
+
+        // The clear is only used for pixel formats with straight alpha, so a scaled conversion keeps the color values.
+        Span<Vector4> rowVectors = vectors[..row.Length];
+        PixelOperations<TPixel>.Instance.ToVector4(configuration, row, rowVectors, PixelConversionModifiers.Scale);
+        EncodingUtilities.ReplaceTransparentPixels(rowVectors);
+        PixelOperations<Bgra32>.Instance.FromVector4Destructive(configuration, rowVectors, destination, PixelConversionModifiers.Scale);
+    }
+
     /// <summary>
     /// Checks if the pixel row is not opaque.
     /// </summary>

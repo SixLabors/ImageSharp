@@ -148,7 +148,9 @@ internal sealed class TiffLzwDecoder
                     break;
                 }
 
-                if (this.table[code] == null)
+                // Init resets the table length but keeps the old entries. Thus the code after a Clear code must be in the new table, not only have an
+                // entry. Codes 256 and 257 have no entry.
+                if (!this.IsInTable(code) || this.table[code] == null)
                 {
                     TiffThrowHelper.ThrowImageFormatException($"Corrupted TIFF LZW: code {code} (table size: {this.tableLength})");
                 }
@@ -168,12 +170,19 @@ internal sealed class TiffLzwDecoder
 
                     this.AddStringToTable(this.table[this.oldCode].Concatenate(this.table[code].FirstChar));
                 }
-                else
+                else if (code == this.tableLength)
                 {
+                    // The code is the next table entry, which the decoder does not have yet. It is the old string and the first byte of the old string.
+                    // See TIFF 6.0 specification, section 13, LZW Decoding, page 61.
                     LzwString outString = this.table[this.oldCode].Concatenate(this.table[this.oldCode].FirstChar);
 
                     offset += outString.WriteTo(pixels, offset);
                     this.AddStringToTable(outString);
+                }
+                else
+                {
+                    // A code after the next table entry is not valid data.
+                    TiffThrowHelper.ThrowImageFormatException($"Corrupted TIFF LZW: code {code} (table size: {this.tableLength})");
                 }
             }
 

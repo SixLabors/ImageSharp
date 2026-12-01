@@ -55,13 +55,15 @@ internal sealed class PackBitsTiffCompression : TiffBaseDecompressor
                 // A literal run of n + 1 bytes.
                 int literalOffset = compressedOffset + 1;
                 int literalLength = compressedData[compressedOffset] + 1;
+                int length = Math.Min(literalLength, buffer.Length - decompressedOffset);
 
-                if ((literalOffset + literalLength) > compressedData.Length)
+                // The memory is reused for each strip, so it can be longer than this strip. Only the first byteCount bytes are data. A run that ends after
+                // these bytes is damaged, as in libtiff.
+                if (literalOffset + length > byteCount)
                 {
                     TiffThrowHelper.ThrowImageFormatException("Tiff packbits compression error: not enough data.");
                 }
 
-                int length = Math.Min(literalLength, buffer.Length - decompressedOffset);
                 compressedData.Slice(literalOffset, length).CopyTo(buffer[decompressedOffset..]);
 
                 compressedOffset += literalLength + 1;
@@ -73,7 +75,12 @@ internal sealed class PackBitsTiffCompression : TiffBaseDecompressor
             }
             else
             {
-                // A repeat run of 257 - n copies of the next byte.
+                // A repeat run of 257 - n copies of the next byte. That byte must be in the data.
+                if (compressedOffset + 1 >= byteCount)
+                {
+                    TiffThrowHelper.ThrowImageFormatException("Tiff packbits compression error: not enough data.");
+                }
+
                 byte repeatData = compressedData[compressedOffset + 1];
                 int repeatLength = Math.Min(257 - headerByte, buffer.Length - decompressedOffset);
 

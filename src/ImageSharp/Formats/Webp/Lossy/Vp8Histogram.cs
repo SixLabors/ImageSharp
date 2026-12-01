@@ -1,6 +1,7 @@
 // Copyright (c) Six Labors.
 // Licensed under the Six Labors Split License.
 
+using System.Numerics;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using System.Runtime.Intrinsics;
@@ -99,70 +100,89 @@ internal struct Vp8Histogram
                 Vp8Encoding.FTransform(ref Unsafe.Add(ref referenceRef, offset), ref Unsafe.Add(ref predRef, offset), ref outputRef, ref scratchRef);
             }
 
-            // Replace each coefficient with its bin. The coefficients of one or two blocks are contiguous, so the widest
-            // accelerated width takes them all: a 512-bit vector holds two blocks and a 256-bit vector one block.
-            nuint k = 0;
-            if (Vector512.IsHardwareAccelerated)
-            {
-                for (; k + (uint)Vector512<short>.Count <= coefficients; k += (uint)Vector512<short>.Count)
-                {
-                    Bin(Vector512.LoadUnsafe(ref outputRef, k)).StoreUnsafe(ref outputRef, k);
-                }
-            }
-
-            if (Vector256.IsHardwareAccelerated)
-            {
-                for (; k + (uint)Vector256<short>.Count <= coefficients; k += (uint)Vector256<short>.Count)
-                {
-                    Bin(Vector256.LoadUnsafe(ref outputRef, k)).StoreUnsafe(ref outputRef, k);
-                }
-            }
-
-            if (Vector128.IsHardwareAccelerated)
-            {
-                for (; k + (uint)Vector128<short>.Count <= coefficients; k += (uint)Vector128<short>.Count)
-                {
-                    Bin(Vector128.LoadUnsafe(ref outputRef, k)).StoreUnsafe(ref outputRef, k);
-                }
-            }
-
-            for (; k < coefficients; k++)
-            {
-                ref short coefficient = ref Unsafe.Add(ref outputRef, k);
-                coefficient = (short)ClipMax(Math.Abs(coefficient) >> 3, MaxCoeffThresh);
-            }
-
-            for (nuint i = 0; i < coefficients; i++)
-            {
-                ++distribution[Unsafe.Add(ref outputRef, i)];
-            }
+            CountBins(ref outputRef, coefficients, ref distribution[0]);
         }
 
         this.SetHistogramData(distribution);
     }
 
     /// <summary>
-    /// Gets the bin of each coefficient: min(abs(coefficient) &gt;&gt; 3, MaxCoeffThresh).
+    /// Adds the bin of each coefficient to the distribution. The widest accelerated width runs first, then the narrower widths and
+    /// the scalar form take the rest. The coefficients of one or two blocks are contiguous, so a 512-bit vector takes two blocks and
+    /// a 256-bit vector one block.
     /// </summary>
     /// <remarks>
-    /// The absolute value is read as unsigned 16-bit. Thus the absolute value of -32768 is 32768, as in the 32-bit
-    /// scalar arithmetic, and its bin is MaxCoeffThresh.
+    /// Most bins are 0. The zero lanes of each vector add to the count of bin 0 with one population count, and only the other lanes
+    /// add one by one. The counts are the same as with one increment for each coefficient.
     /// </remarks>
-    /// <param name="coefficients">The coefficients, one in each lane.</param>
-    /// <returns>The bins, one in each lane.</returns>
+    /// <param name="coefficients">The first coefficient. It receives the bins.</param>
+    /// <param name="count">The number of coefficients: 16 or 32.</param>
+    /// <param name="distribution">The count of bin 0. The counts of the bins 0 to <see cref="MaxCoeffThresh"/> follow it.</param>
     [MethodImpl(InliningOptions.ShortMethod)]
-    private static Vector128<short> Bin(Vector128<short> coefficients)
-        => Vector128.Min(Vector128.Abs(coefficients).AsUInt16() >>> 3, Vector128.Create((ushort)MaxCoeffThresh)).AsInt16();
+    private static void CountBins(ref short coefficients, nuint count, ref int distribution)
+    {
+        // The bins are stored over the coefficients, so the non-zero lanes read their bins back as scalars.
+        nuint i = 0;
+        int zeros = 0;
+        if (Vector512.IsHardwareAccelerated)
+        {
+            for (; i + (uint)Vector512<short>.Count <= count; i += (uint)Vector512<short>.Count)
+            {
+                Vector512<short> bins = BinOperator.Bin(Vector512.LoadUnsafe(ref coefficients, i));
+                bins.StoreUnsafe(ref coefficients, i);
+                ulong zeroLanes = BinOperator.GetZeroLanes(bins);
+                zeros += BitOperations.PopCount(zeroLanes);
+                CountLanes(~zeroLanes & uint.MaxValue, ref Unsafe.Add(ref coefficients, i), ref distribution);
+            }
+        }
 
-    /// <inheritdoc cref="Bin(Vector128{short})"/>
-    [MethodImpl(InliningOptions.ShortMethod)]
-    private static Vector256<short> Bin(Vector256<short> coefficients)
-        => Vector256.Min(Vector256.Abs(coefficients).AsUInt16() >>> 3, Vector256.Create((ushort)MaxCoeffThresh)).AsInt16();
+        if (Vector256.IsHardwareAccelerated)
+        {
+            for (; i + (uint)Vector256<short>.Count <= count; i += (uint)Vector256<short>.Count)
+            {
+                Vector256<short> bins = BinOperator.Bin(Vector256.LoadUnsafe(ref coefficients, i));
+                bins.StoreUnsafe(ref coefficients, i);
+                uint zeroLanes = BinOperator.GetZeroLanes(bins);
+                zeros += BitOperations.PopCount(zeroLanes);
+                CountLanes(~zeroLanes & ushort.MaxValue, ref Unsafe.Add(ref coefficients, i), ref distribution);
+            }
+        }
 
-    /// <inheritdoc cref="Bin(Vector128{short})"/>
+        if (Vector128.IsHardwareAccelerated)
+        {
+            for (; i + (uint)Vector128<short>.Count <= count; i += (uint)Vector128<short>.Count)
+            {
+                Vector128<short> bins = BinOperator.Bin(Vector128.LoadUnsafe(ref coefficients, i));
+                bins.StoreUnsafe(ref coefficients, i);
+                uint zeroLanes = BinOperator.GetZeroLanes(bins);
+                zeros += BitOperations.PopCount(zeroLanes);
+                CountLanes(~zeroLanes & byte.MaxValue, ref Unsafe.Add(ref coefficients, i), ref distribution);
+            }
+        }
+
+        distribution += zeros;
+        for (; i < count; i++)
+        {
+            Unsafe.Add(ref distribution, (nuint)BinOperator.Bin(Unsafe.Add(ref coefficients, i)))++;
+        }
+    }
+
+    /// <summary>
+    /// Adds one to the count of the bin of each selected lane.
+    /// </summary>
+    /// <param name="lanes">The mask of the selected lanes: bit i selects lane i.</param>
+    /// <param name="bins">The bin of the first lane.</param>
+    /// <param name="distribution">The count of bin 0.</param>
     [MethodImpl(InliningOptions.ShortMethod)]
-    private static Vector512<short> Bin(Vector512<short> coefficients)
-        => Vector512.Min(Vector512.Abs(coefficients).AsUInt16() >>> 3, Vector512.Create((ushort)MaxCoeffThresh)).AsInt16();
+    private static void CountLanes(ulong lanes, ref short bins, ref int distribution)
+    {
+        while (lanes != 0)
+        {
+            nuint lane = (nuint)BitOperations.TrailingZeroCount(lanes);
+            Unsafe.Add(ref distribution, (nuint)(ushort)Unsafe.Add(ref bins, lane))++;
+            lanes &= lanes - 1;
+        }
+    }
 
     /// <summary>
     /// Raises the maximum value and the last-non-zero index of <paramref name="other"/> to those of this
@@ -217,4 +237,73 @@ internal struct Vp8Histogram
     /// <returns>The smaller of <paramref name="v"/> and <paramref name="max"/>.</returns>
     [MethodImpl(InliningOptions.ShortMethod)]
     private static int ClipMax(int v, int max) => v > max ? max : v;
+
+    /// <summary>
+    /// Maps forward transform coefficients to histogram bins: min(abs(coefficient) &gt;&gt; 3, MaxCoeffThresh).
+    /// </summary>
+    /// <remarks>
+    /// Each overload gives the same bins. The absolute value is read as unsigned 16-bit, so the absolute value of -32768 is 32768, as
+    /// in the 32-bit scalar arithmetic, and its bin is MaxCoeffThresh.
+    /// </remarks>
+    private static class BinOperator
+    {
+        /// <summary>
+        /// Gets the bin of one coefficient.
+        /// </summary>
+        /// <param name="coefficient">The coefficient.</param>
+        /// <returns>The bin.</returns>
+        [MethodImpl(InliningOptions.ShortMethod)]
+        public static int Bin(short coefficient) => ClipMax(Math.Abs((int)coefficient) >> 3, MaxCoeffThresh);
+
+        /// <summary>
+        /// Gets the bin of each of eight coefficients.
+        /// </summary>
+        /// <param name="coefficients">The coefficients, one in each lane.</param>
+        /// <returns>The bins, one in each lane.</returns>
+        [MethodImpl(InliningOptions.ShortMethod)]
+        public static Vector128<short> Bin(Vector128<short> coefficients)
+            => Vector128.Min(Vector128.Abs(coefficients).AsUInt16() >>> 3, Vector128.Create((ushort)MaxCoeffThresh)).AsInt16();
+
+        /// <summary>
+        /// Gets the bin of each of sixteen coefficients.
+        /// </summary>
+        /// <param name="coefficients">The coefficients, one in each lane.</param>
+        /// <returns>The bins, one in each lane.</returns>
+        [MethodImpl(InliningOptions.ShortMethod)]
+        public static Vector256<short> Bin(Vector256<short> coefficients)
+            => Vector256.Min(Vector256.Abs(coefficients).AsUInt16() >>> 3, Vector256.Create((ushort)MaxCoeffThresh)).AsInt16();
+
+        /// <summary>
+        /// Gets the bin of each of thirty-two coefficients.
+        /// </summary>
+        /// <param name="coefficients">The coefficients, one in each lane.</param>
+        /// <returns>The bins, one in each lane.</returns>
+        [MethodImpl(InliningOptions.ShortMethod)]
+        public static Vector512<short> Bin(Vector512<short> coefficients)
+            => Vector512.Min(Vector512.Abs(coefficients).AsUInt16() >>> 3, Vector512.Create((ushort)MaxCoeffThresh)).AsInt16();
+
+        /// <summary>
+        /// Gets the mask of the lanes with bin 0 among eight bins.
+        /// </summary>
+        /// <param name="bins">The bins.</param>
+        /// <returns>The mask: bit i is set when lane i has bin 0.</returns>
+        [MethodImpl(InliningOptions.ShortMethod)]
+        public static uint GetZeroLanes(Vector128<short> bins) => Vector128.Equals(bins, Vector128<short>.Zero).ExtractMostSignificantBits();
+
+        /// <summary>
+        /// Gets the mask of the lanes with bin 0 among sixteen bins.
+        /// </summary>
+        /// <param name="bins">The bins.</param>
+        /// <returns>The mask: bit i is set when lane i has bin 0.</returns>
+        [MethodImpl(InliningOptions.ShortMethod)]
+        public static uint GetZeroLanes(Vector256<short> bins) => Vector256.Equals(bins, Vector256<short>.Zero).ExtractMostSignificantBits();
+
+        /// <summary>
+        /// Gets the mask of the lanes with bin 0 among thirty-two bins.
+        /// </summary>
+        /// <param name="bins">The bins.</param>
+        /// <returns>The mask: bit i is set when lane i has bin 0.</returns>
+        [MethodImpl(InliningOptions.ShortMethod)]
+        public static ulong GetZeroLanes(Vector512<short> bins) => Vector512.Equals(bins, Vector512<short>.Zero).ExtractMostSignificantBits();
+    }
 }

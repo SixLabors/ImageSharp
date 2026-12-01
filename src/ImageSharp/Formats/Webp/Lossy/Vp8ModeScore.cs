@@ -148,4 +148,15 @@ internal class Vp8ModeScore
     /// </summary>
     /// <param name="lambda">The weight of the rate and the header bits against the distortion.</param>
     public void SetRdScore(int lambda) => this.Score = ((this.R + this.H) * lambda) + (RdDistoMult * (this.D + this.SD));
+
+    /// <summary>
+    /// Gets the lowest score that a candidate with these header bits and this distortion can get. The rate and the spectral
+    /// distortion are never negative, so the score of <see cref="SetRdScore"/> is at least this value. A candidate whose bound
+    /// reaches the best score cannot replace it, and its rate and spectral distortion need not be computed.
+    /// </summary>
+    /// <param name="header">The header bits.</param>
+    /// <param name="distortion">The distortion.</param>
+    /// <param name="lambda">The lambda of the score.</param>
+    /// <returns>The lowest possible score.</returns>
+    public static long GetScoreBound(long header, long distortion, int lambda) => (header * lambda) + (RdDistoMult * distortion);
 }

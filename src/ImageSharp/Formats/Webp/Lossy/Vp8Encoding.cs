@@ -892,29 +892,35 @@ internal static partial class Vp8Encoding
             // the left samples L K J I, the top-left sample X, the top samples A B C D and the top-right samples E F G H.
             // DC, HE, HD and HU have no useful lane layout, so they use the scalar forms.
             ReadOnlySpan<byte> boundary = top.Slice(topOffset - 5, 13);
-            Dc4(dst[I4DC4..], top, topOffset);
+            ref byte vectorDst = ref MemoryMarshal.GetReference(dst);
+            ref byte vectorA = ref MemoryMarshal.GetReference(boundary[5..]);
+            Dc4(ref Unsafe.Add(ref vectorDst, (nuint)I4DC4), ref vectorA);
             Tm4(dst[I4TM4..], boundary);
             Ve4(dst[I4VE4..], boundary);
-            He4(dst[I4HE4..], top, topOffset);
+            He4(ref Unsafe.Add(ref vectorDst, (nuint)I4HE4), ref vectorA);
             Rd4(dst[I4RD4..], boundary);
             Vr4(dst[I4VR4..], boundary);
             Ld4(dst[I4LD4..], boundary);
             Vl4(dst[I4VL4..], boundary);
-            Hd4(dst[I4HD4..], top, topOffset);
-            Hu4(dst[I4HU4..], top, topOffset);
+            Hd4(ref Unsafe.Add(ref vectorDst, (nuint)I4HD4), ref vectorA);
+            Hu4(ref Unsafe.Add(ref vectorDst, (nuint)I4HU4), ref vectorA);
             return;
         }
 
-        Dc4(dst[I4DC4..], top, topOffset);
+        // The ref forms read the 13 boundary samples around A, so one slice checks their range.
+        ReadOnlySpan<byte> samples = top.Slice(topOffset - 5, 13);
+        ref byte scalarDst = ref MemoryMarshal.GetReference(dst);
+        ref byte scalarA = ref MemoryMarshal.GetReference(samples[5..]);
+        Dc4(ref Unsafe.Add(ref scalarDst, (nuint)I4DC4), ref scalarA);
         Tm4(dst[I4TM4..], top, topOffset);
         Ve4(dst[I4VE4..], top, topOffset, vals);
-        He4(dst[I4HE4..], top, topOffset);
+        He4(ref Unsafe.Add(ref scalarDst, (nuint)I4HE4), ref scalarA);
         Rd4(dst[I4RD4..], top, topOffset);
         Vr4(dst[I4VR4..], top, topOffset);
         Ld4(dst[I4LD4..], top, topOffset);
         Vl4(dst[I4VL4..], top, topOffset);
-        Hd4(dst[I4HD4..], top, topOffset);
-        Hu4(dst[I4HU4..], top, topOffset);
+        Hd4(ref Unsafe.Add(ref scalarDst, (nuint)I4HD4), ref scalarA);
+        Hu4(ref Unsafe.Add(ref scalarDst, (nuint)I4HU4), ref scalarA);
     }
 
     /// <summary>
@@ -1354,19 +1360,18 @@ internal static partial class Vp8Encoding
     /// <summary>
     /// Writes the 4x4 DC prediction: the rounded mean of the 4 top samples and the 4 left samples.
     /// </summary>
-    /// <param name="dst">The first sample of the block.</param>
-    /// <param name="top">The boundary samples, in the layout of <see cref="EncPredLuma4"/>.</param>
-    /// <param name="topOffset">The index of the top sample A in <paramref name="top"/>.</param>
-    private static void Dc4(Span<byte> dst, ReadOnlySpan<byte> top, int topOffset)
+    /// <param name="dst">The first sample of the block. The rows have a stride of <see cref="WebpConstants.Bps"/>.</param>
+    /// <param name="a">The top sample A. The 5 samples before it are L K J I X, and the 7 after it are B C D E F G H.</param>
+    private static void Dc4(ref byte dst, ref byte a)
     {
         uint dc = 4;
-        int i;
-        for (i = 0; i < 4; i++)
+        for (nuint i = 0; i < 4; i++)
         {
-            dc += (uint)(top[topOffset + i] + top[topOffset - 5 + i]);
+            dc += (uint)(Unsafe.Add(ref a, i) + Unsafe.Subtract(ref a, 5 - i));
         }
 
-        Fill(dst, (int)(dc >> 3), 4);
+        uint row = 0x01010101U * (dc >> 3);
+        StoreRows(ref dst, row, row, row, row);
     }
 
     /// <summary>
@@ -1414,26 +1419,21 @@ internal static partial class Vp8Encoding
     /// <summary>
     /// Writes the 4x4 horizontal prediction. Each row is the smoothed left sample of that row.
     /// </summary>
-    /// <param name="dst">The first sample of the block.</param>
-    /// <param name="top">The boundary samples, in the layout of <see cref="EncPredLuma4"/>.</param>
-    /// <param name="topOffset">The index of the top sample A in <paramref name="top"/>.</param>
-    private static void He4(Span<byte> dst, ReadOnlySpan<byte> top, int topOffset)
+    /// <param name="dst">The first sample of the block. The rows have a stride of <see cref="WebpConstants.Bps"/>.</param>
+    /// <param name="a">The top sample A. The 5 samples before it are L K J I X.</param>
+    private static void He4(ref byte dst, ref byte a)
     {
-        // horizontal
-        byte x = top[topOffset - 1];
-        byte i = top[topOffset - 2];
-        byte j = top[topOffset - 3];
-        byte k = top[topOffset - 4];
-        byte l = top[topOffset - 5];
-
-        uint val = 0x01010101U * LossyUtils.Avg3(x, i, j);
-        BinaryPrimitives.WriteUInt32BigEndian(dst, val);
-        val = 0x01010101U * LossyUtils.Avg3(i, j, k);
-        BinaryPrimitives.WriteUInt32BigEndian(dst[(1 * WebpConstants.Bps)..], val);
-        val = 0x01010101U * LossyUtils.Avg3(j, k, l);
-        BinaryPrimitives.WriteUInt32BigEndian(dst[(2 * WebpConstants.Bps)..], val);
-        val = 0x01010101U * LossyUtils.Avg3(k, l, l);
-        BinaryPrimitives.WriteUInt32BigEndian(dst[(3 * WebpConstants.Bps)..], val);
+        byte x = Unsafe.Subtract(ref a, (nuint)1);
+        byte i = Unsafe.Subtract(ref a, (nuint)2);
+        byte j = Unsafe.Subtract(ref a, (nuint)3);
+        byte k = Unsafe.Subtract(ref a, (nuint)4);
+        byte l = Unsafe.Subtract(ref a, (nuint)5);
+        StoreRows(
+            ref dst,
+            0x01010101U * LossyUtils.Avg3(x, i, j),
+            0x01010101U * LossyUtils.Avg3(i, j, k),
+            0x01010101U * LossyUtils.Avg3(j, k, l),
+            0x01010101U * LossyUtils.Avg3(k, l, l));
     }
 
     /// <summary>
@@ -1602,77 +1602,82 @@ internal static partial class Vp8Encoding
     /// <summary>
     /// Writes the 4x4 horizontal-down prediction.
     /// </summary>
-    /// <param name="dst">The first sample of the block.</param>
-    /// <param name="top">The boundary samples, in the layout of <see cref="EncPredLuma4"/>.</param>
-    /// <param name="topOffset">The index of the top sample A in <paramref name="top"/>.</param>
-    private static void Hd4(Span<byte> dst, ReadOnlySpan<byte> top, int topOffset)
+    /// <param name="dst">The first sample of the block. The rows have a stride of <see cref="WebpConstants.Bps"/>.</param>
+    /// <param name="a">The top sample A. The 5 samples before it are L K J I X, and the 2 after it are B C.</param>
+    private static void Hd4(ref byte dst, ref byte a)
     {
-        byte x = top[topOffset - 1];
-        byte i = top[topOffset - 2];
-        byte j = top[topOffset - 3];
-        byte k = top[topOffset - 4];
-        byte l = top[topOffset - 5];
-        byte a = top[topOffset];
-        byte b = top[topOffset + 1];
-        byte c = top[topOffset + 2];
+        byte x = Unsafe.Subtract(ref a, (nuint)1);
+        byte i = Unsafe.Subtract(ref a, (nuint)2);
+        byte j = Unsafe.Subtract(ref a, (nuint)3);
+        byte k = Unsafe.Subtract(ref a, (nuint)4);
+        byte l = Unsafe.Subtract(ref a, (nuint)5);
+        byte b = Unsafe.Add(ref a, (nuint)1);
+        byte c = Unsafe.Add(ref a, (nuint)2);
 
         byte ix = LossyUtils.Avg2(i, x);
-        LossyUtils.Dst(dst, 0, 0, ix);
-        LossyUtils.Dst(dst, 2, 1, ix);
         byte ji = LossyUtils.Avg2(j, i);
-        LossyUtils.Dst(dst, 0, 1, ji);
-        LossyUtils.Dst(dst, 2, 2, ji);
         byte kj = LossyUtils.Avg2(k, j);
-        LossyUtils.Dst(dst, 0, 2, kj);
-        LossyUtils.Dst(dst, 2, 3, kj);
-        LossyUtils.Dst(dst, 0, 3, LossyUtils.Avg2(l, k));
-        LossyUtils.Dst(dst, 3, 0, LossyUtils.Avg3(a, b, c));
-        LossyUtils.Dst(dst, 2, 0, LossyUtils.Avg3(x, a, b));
+        byte lk = LossyUtils.Avg2(l, k);
+        byte abc = LossyUtils.Avg3(a, b, c);
+        byte xab = LossyUtils.Avg3(x, a, b);
         byte ixa = LossyUtils.Avg3(i, x, a);
-        LossyUtils.Dst(dst, 1, 0, ixa);
-        LossyUtils.Dst(dst, 3, 1, ixa);
         byte jix = LossyUtils.Avg3(j, i, x);
-        LossyUtils.Dst(dst, 1, 1, jix);
-        LossyUtils.Dst(dst, 3, 2, jix);
         byte kji = LossyUtils.Avg3(k, j, i);
-        LossyUtils.Dst(dst, 1, 2, kji);
-        LossyUtils.Dst(dst, 3, 3, kji);
-        LossyUtils.Dst(dst, 1, 3, LossyUtils.Avg3(l, k, j));
+        byte lkj = LossyUtils.Avg3(l, k, j);
+
+        // Each row moves two samples to the right and takes the next pair of values on the left.
+        StoreRows(ref dst, Pack(ix, ixa, xab, abc), Pack(ji, jix, ix, ixa), Pack(kj, kji, ji, jix), Pack(lk, lkj, kj, kji));
     }
 
     /// <summary>
     /// Writes the 4x4 horizontal-up prediction. It reads only the left samples. The samples below the left column repeat L.
     /// </summary>
-    /// <param name="dst">The first sample of the block.</param>
-    /// <param name="top">The boundary samples, in the layout of <see cref="EncPredLuma4"/>.</param>
-    /// <param name="topOffset">The index of the top sample A in <paramref name="top"/>.</param>
-    private static void Hu4(Span<byte> dst, ReadOnlySpan<byte> top, int topOffset)
+    /// <param name="dst">The first sample of the block. The rows have a stride of <see cref="WebpConstants.Bps"/>.</param>
+    /// <param name="a">The top sample A. The 5 samples before it are L K J I X.</param>
+    private static void Hu4(ref byte dst, ref byte a)
     {
-        byte i = top[topOffset - 2];
-        byte j = top[topOffset - 3];
-        byte k = top[topOffset - 4];
-        byte l = top[topOffset - 5];
+        byte i = Unsafe.Subtract(ref a, (nuint)2);
+        byte j = Unsafe.Subtract(ref a, (nuint)3);
+        byte k = Unsafe.Subtract(ref a, (nuint)4);
+        byte l = Unsafe.Subtract(ref a, (nuint)5);
 
-        LossyUtils.Dst(dst, 0, 0, LossyUtils.Avg2(i, j));
+        byte ij = LossyUtils.Avg2(i, j);
         byte jk = LossyUtils.Avg2(j, k);
-        LossyUtils.Dst(dst, 2, 0, jk);
-        LossyUtils.Dst(dst, 0, 1, jk);
         byte kl = LossyUtils.Avg2(k, l);
-        LossyUtils.Dst(dst, 2, 1, kl);
-        LossyUtils.Dst(dst, 0, 2, kl);
-        LossyUtils.Dst(dst, 1, 0, LossyUtils.Avg3(i, j, k));
+        byte ijk = LossyUtils.Avg3(i, j, k);
         byte jkl = LossyUtils.Avg3(j, k, l);
-        LossyUtils.Dst(dst, 3, 0, jkl);
-        LossyUtils.Dst(dst, 1, 1, jkl);
         byte kll = LossyUtils.Avg3(k, l, l);
-        LossyUtils.Dst(dst, 3, 1, kll);
-        LossyUtils.Dst(dst, 1, 2, kll);
-        LossyUtils.Dst(dst, 3, 2, l);
-        LossyUtils.Dst(dst, 2, 2, l);
-        LossyUtils.Dst(dst, 0, 3, l);
-        LossyUtils.Dst(dst, 1, 3, l);
-        LossyUtils.Dst(dst, 2, 3, l);
-        LossyUtils.Dst(dst, 3, 3, l);
+
+        // Each row moves two samples to the left, and L fills the rest.
+        StoreRows(ref dst, Pack(ij, ijk, jk, jkl), Pack(jk, jkl, kl, kll), Pack(kl, kll, l, l), 0x01010101U * l);
+    }
+
+    /// <summary>
+    /// Packs the 4 samples of one row into a word, the first sample in the low byte, as a little-endian store writes them.
+    /// </summary>
+    /// <param name="s0">The first sample.</param>
+    /// <param name="s1">The second sample.</param>
+    /// <param name="s2">The third sample.</param>
+    /// <param name="s3">The fourth sample.</param>
+    /// <returns>The packed row.</returns>
+    [MethodImpl(InliningOptions.ShortMethod)]
+    private static uint Pack(byte s0, byte s1, byte s2, byte s3) => s0 | ((uint)s1 << 8) | ((uint)s2 << 16) | ((uint)s3 << 24);
+
+    /// <summary>
+    /// Stores the 4 packed rows of a 4x4 block, one word store for each row.
+    /// </summary>
+    /// <param name="dst">The first sample of the block. The rows have a stride of <see cref="WebpConstants.Bps"/>.</param>
+    /// <param name="row0">The first row.</param>
+    /// <param name="row1">The second row.</param>
+    /// <param name="row2">The third row.</param>
+    /// <param name="row3">The fourth row.</param>
+    [MethodImpl(InliningOptions.ShortMethod)]
+    private static void StoreRows(ref byte dst, uint row0, uint row1, uint row2, uint row3)
+    {
+        BinaryPrimitives.WriteUInt32LittleEndian(MemoryMarshal.CreateSpan(ref dst, 4), row0);
+        BinaryPrimitives.WriteUInt32LittleEndian(MemoryMarshal.CreateSpan(ref Unsafe.Add(ref dst, (nuint)WebpConstants.Bps), 4), row1);
+        BinaryPrimitives.WriteUInt32LittleEndian(MemoryMarshal.CreateSpan(ref Unsafe.Add(ref dst, (nuint)(2 * WebpConstants.Bps)), 4), row2);
+        BinaryPrimitives.WriteUInt32LittleEndian(MemoryMarshal.CreateSpan(ref Unsafe.Add(ref dst, (nuint)(3 * WebpConstants.Bps)), 4), row3);
     }
 
     /// <summary>

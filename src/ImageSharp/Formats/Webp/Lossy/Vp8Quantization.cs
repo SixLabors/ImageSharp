@@ -131,23 +131,31 @@ internal static class Vp8Quantization
             // Reconstruct.
             rdCur.Nz = (uint)ReconstructIntra16(it, dqm, rdCur, proba, ref tmpDstRef, mode);
 
-            // Measure RD-score.
-            rdCur.D = LossyUtils.Vp8_Sse16x16(src, tmpDst);
-            rdCur.SD = Mult8B(tlambda, LossyUtils.Vp8Disto16X16(ref srcSums, ref tmpDstRef, ref weights, ref scratch));
-            rdCur.H = WebpConstants.Vp8FixedCostsI16[mode];
-            rdCur.R = it.GetCostLuma16(rdCur, proba, res);
-
+            // Measure RD-score. The flatness refinement runs for every mode, because a mode that is not flat ends it for the later modes.
+            long distortion = LossyUtils.Vp8_Sse16x16(src, tmpDst);
+            int header = WebpConstants.Vp8FixedCostsI16[mode];
+            bool doubled = false;
             if (isFlat)
             {
                 // Refine the first impression (which was in pixel space).
                 isFlat = IsFlat(ref MemoryMarshal.GetArrayDataReference(rdCur.YAcLevels), numBlocks, WebpConstants.FlatnessLimitI16);
-                if (isFlat)
-                {
-                    // Block is very flat. We put emphasis on the distortion being very low!
-                    rdCur.D *= 2;
-                    rdCur.SD *= 2;
-                }
+                doubled = isFlat;
             }
+
+            // Block is very flat. We put emphasis on the distortion being very low!
+            distortion = doubled ? 2 * distortion : distortion;
+
+            // A mode that cannot reach a lower score than the best mode needs no spectral distortion and no rate.
+            if (mode > 0 && Vp8ModeScore.GetScoreBound(header, distortion, lambda) >= rdBest.Score)
+            {
+                continue;
+            }
+
+            rdCur.D = distortion;
+            rdCur.SD = Mult8B(tlambda, LossyUtils.Vp8Disto16X16(ref srcSums, ref tmpDstRef, ref weights, ref scratch));
+            rdCur.SD = doubled ? 2 * rdCur.SD : rdCur.SD;
+            rdCur.H = header;
+            rdCur.R = it.GetCostLuma16(rdCur, proba, res);
 
             // The search always checks Intra16 first, so it can overwrite *rd directly.
             rdCur.SetRdScore(lambda);
@@ -313,6 +321,16 @@ internal static class Vp8Quantization
 
                 // Compute the distortions of both modes.
                 LossyUtils.Vp8_Sse4x4Pair(ref src, ref pairRecon, out int d0, out int d1);
+
+                // When neither mode of the pair can reach a lower score than the best mode, the pair changes nothing, so it needs no
+                // spectral sums and no rates.
+                if (bestMode >= 0
+                    && Vp8ModeScore.GetScoreBound(modeCosts[pair], d0, lambda) >= rdi4.Score
+                    && Vp8ModeScore.GetScoreBound(modeCosts[pair + 1], d1, lambda) >= rdi4.Score)
+                {
+                    continue;
+                }
+
                 LossyUtils.TTransformSums2(ref pairRecon, ref weights, ref scratch, out int sum0, out int sum1);
                 int sd0 = Mult8B(tlambda, Math.Abs(srcSum - sum0) >> 5);
                 int sd1 = Mult8B(tlambda, Math.Abs(srcSum - sum1) >> 5);
@@ -436,6 +454,13 @@ internal static class Vp8Quantization
             rdUv.D = LossyUtils.Vp8_Sse16x8(src, tmpDst);
             rdUv.SD = 0;    // not calling TDisto here: it tends to flatten areas.
             rdUv.H = WebpConstants.Vp8FixedCostsUv[mode];
+
+            // A mode that cannot reach a lower score than the best mode needs no rate.
+            if (mode > 0 && Vp8ModeScore.GetScoreBound(rdUv.H, rdUv.D, lambda) >= rdBest.Score)
+            {
+                continue;
+            }
+
             rdUv.R = it.GetCostUv(rdUv, proba, res);
             if (mode > 0 && IsFlat(ref MemoryMarshal.GetArrayDataReference(rdUv.UvLevels), numBlocks, WebpConstants.FlatnessLimitIUv))
             {

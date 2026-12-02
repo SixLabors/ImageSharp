@@ -92,7 +92,8 @@ internal sealed class JxlChromaFromLumaSearch : IDisposable
     private const float DerivativeMultiplier = 1F / 3F * 2F;
 
     /// <summary>
-    /// Residual magnitudes at or above this limit are outliers. They do not add to the derivative.
+    /// A line whose residual magnitude at the current factor is at or above this limit is an outlier. It adds no term to the
+    /// derivative at the factor or at the factor plus and minus <see cref="NewtonEpsilon"/>.
     /// </summary>
     private const float ResidualLimit = 100F;
 
@@ -533,8 +534,10 @@ internal sealed class JxlChromaFromLumaSearch : IDisposable
         int i = 0;
 
         // Each lane evaluates one residual r = a * x + b at the three factors. Its derivative term is
-        // 2/3 * a * (|r| + 1), negated when r is negative, and zero when |r| reaches the outlier limit.
-        // Lane partial sums are added at the end of each width; the scalar loop uses the same term.
+        // 2/3 * a * (|r| + 1), negated when r is negative. A line whose residual at the current factor reaches the outlier
+        // limit adds no term at any of the three factors. The terms at x + eps and x - eps use the same lines as the term at x,
+        // so the central difference measures the curvature of those lines. Lane partial sums are added at the end of each
+        // width; the scalar loop uses the same terms.
         if (Vector512.IsHardwareAccelerated)
         {
             Vector512<float> sums = Vector512<float>.Zero;
@@ -546,9 +549,17 @@ internal sealed class JxlChromaFromLumaSearch : IDisposable
                 Vector512<float> a = Vector512.LoadUnsafe(ref slope, (nuint)i);
                 Vector512<float> b = Vector512.LoadUnsafe(ref offset, (nuint)i);
                 Vector512<float> scaled = Vector512.Create(DerivativeMultiplier) * a;
-                sums += DerivativeTerm(Vector512.MultiplyAddEstimate(a, Vector512.Create(factor), b), scaled);
-                sumsPlus += DerivativeTerm(Vector512.MultiplyAddEstimate(a, Vector512.Create(plusFactor), b), scaled);
-                sumsMinus += DerivativeTerm(Vector512.MultiplyAddEstimate(a, Vector512.Create(minusFactor), b), scaled);
+                Vector512<float> residual = Vector512.MultiplyAddEstimate(a, Vector512.Create(factor), b);
+                Vector512<float> outlier = Vector512.GreaterThanOrEqual(Vector512.Abs(residual), Vector512.Create(ResidualLimit));
+                sums += Vector512.ConditionalSelect(outlier, Vector512<float>.Zero, DerivativeTerm(residual, scaled));
+                sumsPlus += Vector512.ConditionalSelect(
+                    outlier,
+                    Vector512<float>.Zero,
+                    DerivativeTerm(Vector512.MultiplyAddEstimate(a, Vector512.Create(plusFactor), b), scaled));
+                sumsMinus += Vector512.ConditionalSelect(
+                    outlier,
+                    Vector512<float>.Zero,
+                    DerivativeTerm(Vector512.MultiplyAddEstimate(a, Vector512.Create(minusFactor), b), scaled));
             }
 
             sum += Vector512.Sum(sums);
@@ -567,9 +578,17 @@ internal sealed class JxlChromaFromLumaSearch : IDisposable
                 Vector256<float> a = Vector256.LoadUnsafe(ref slope, (nuint)i);
                 Vector256<float> b = Vector256.LoadUnsafe(ref offset, (nuint)i);
                 Vector256<float> scaled = Vector256.Create(DerivativeMultiplier) * a;
-                sums += DerivativeTerm(Vector256.MultiplyAddEstimate(a, Vector256.Create(factor), b), scaled);
-                sumsPlus += DerivativeTerm(Vector256.MultiplyAddEstimate(a, Vector256.Create(plusFactor), b), scaled);
-                sumsMinus += DerivativeTerm(Vector256.MultiplyAddEstimate(a, Vector256.Create(minusFactor), b), scaled);
+                Vector256<float> residual = Vector256.MultiplyAddEstimate(a, Vector256.Create(factor), b);
+                Vector256<float> outlier = Vector256.GreaterThanOrEqual(Vector256.Abs(residual), Vector256.Create(ResidualLimit));
+                sums += Vector256.ConditionalSelect(outlier, Vector256<float>.Zero, DerivativeTerm(residual, scaled));
+                sumsPlus += Vector256.ConditionalSelect(
+                    outlier,
+                    Vector256<float>.Zero,
+                    DerivativeTerm(Vector256.MultiplyAddEstimate(a, Vector256.Create(plusFactor), b), scaled));
+                sumsMinus += Vector256.ConditionalSelect(
+                    outlier,
+                    Vector256<float>.Zero,
+                    DerivativeTerm(Vector256.MultiplyAddEstimate(a, Vector256.Create(minusFactor), b), scaled));
             }
 
             sum += Vector256.Sum(sums);
@@ -588,9 +607,17 @@ internal sealed class JxlChromaFromLumaSearch : IDisposable
                 Vector128<float> a = Vector128.LoadUnsafe(ref slope, (nuint)i);
                 Vector128<float> b = Vector128.LoadUnsafe(ref offset, (nuint)i);
                 Vector128<float> scaled = Vector128.Create(DerivativeMultiplier) * a;
-                sums += DerivativeTerm(Vector128.MultiplyAddEstimate(a, Vector128.Create(factor), b), scaled);
-                sumsPlus += DerivativeTerm(Vector128.MultiplyAddEstimate(a, Vector128.Create(plusFactor), b), scaled);
-                sumsMinus += DerivativeTerm(Vector128.MultiplyAddEstimate(a, Vector128.Create(minusFactor), b), scaled);
+                Vector128<float> residual = Vector128.MultiplyAddEstimate(a, Vector128.Create(factor), b);
+                Vector128<float> outlier = Vector128.GreaterThanOrEqual(Vector128.Abs(residual), Vector128.Create(ResidualLimit));
+                sums += Vector128.ConditionalSelect(outlier, Vector128<float>.Zero, DerivativeTerm(residual, scaled));
+                sumsPlus += Vector128.ConditionalSelect(
+                    outlier,
+                    Vector128<float>.Zero,
+                    DerivativeTerm(Vector128.MultiplyAddEstimate(a, Vector128.Create(plusFactor), b), scaled));
+                sumsMinus += Vector128.ConditionalSelect(
+                    outlier,
+                    Vector128<float>.Zero,
+                    DerivativeTerm(Vector128.MultiplyAddEstimate(a, Vector128.Create(minusFactor), b), scaled));
             }
 
             sum += Vector128.Sum(sums);
@@ -603,7 +630,13 @@ internal sealed class JxlChromaFromLumaSearch : IDisposable
             float a = Unsafe.Add(ref slope, (nuint)i);
             float b = Unsafe.Add(ref offset, (nuint)i);
             float scaled = DerivativeMultiplier * a;
-            sum += DerivativeTerm(float.MultiplyAddEstimate(a, factor, b), scaled);
+            float residual = float.MultiplyAddEstimate(a, factor, b);
+            if (MathF.Abs(residual) >= ResidualLimit)
+            {
+                continue;
+            }
+
+            sum += DerivativeTerm(residual, scaled);
             sumPlus += DerivativeTerm(float.MultiplyAddEstimate(a, plusFactor, b), scaled);
             sumMinus += DerivativeTerm(float.MultiplyAddEstimate(a, minusFactor, b), scaled);
         }
@@ -620,43 +653,35 @@ internal sealed class JxlChromaFromLumaSearch : IDisposable
     /// </summary>
     /// <param name="residual">The residual a * x + b.</param>
     /// <param name="scaledSlope">The slope times 2/3.</param>
-    /// <returns>The signed term, or zero for an outlier.</returns>
+    /// <returns>The signed term. The caller excludes outlier lines.</returns>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     private static float DerivativeTerm(float residual, float scaledSlope)
     {
-        float magnitude = MathF.Abs(residual);
-        float term = scaledSlope * (magnitude + 1F);
-        term = residual < 0F ? -term : term;
-        return magnitude >= ResidualLimit ? 0F : term;
+        float term = scaledSlope * (MathF.Abs(residual) + 1F);
+        return residual < 0F ? -term : term;
     }
 
     /// <inheritdoc cref="DerivativeTerm(float, float)" />
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     private static Vector128<float> DerivativeTerm(Vector128<float> residual, Vector128<float> scaledSlope)
     {
-        Vector128<float> magnitude = Vector128.Abs(residual);
-        Vector128<float> term = scaledSlope * (magnitude + Vector128<float>.One);
-        term = Vector128.ConditionalSelect(Vector128.LessThan(residual, Vector128<float>.Zero), -term, term);
-        return Vector128.ConditionalSelect(Vector128.GreaterThanOrEqual(magnitude, Vector128.Create(ResidualLimit)), Vector128<float>.Zero, term);
+        Vector128<float> term = scaledSlope * (Vector128.Abs(residual) + Vector128<float>.One);
+        return Vector128.ConditionalSelect(Vector128.LessThan(residual, Vector128<float>.Zero), -term, term);
     }
 
     /// <inheritdoc cref="DerivativeTerm(float, float)" />
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     private static Vector256<float> DerivativeTerm(Vector256<float> residual, Vector256<float> scaledSlope)
     {
-        Vector256<float> magnitude = Vector256.Abs(residual);
-        Vector256<float> term = scaledSlope * (magnitude + Vector256<float>.One);
-        term = Vector256.ConditionalSelect(Vector256.LessThan(residual, Vector256<float>.Zero), -term, term);
-        return Vector256.ConditionalSelect(Vector256.GreaterThanOrEqual(magnitude, Vector256.Create(ResidualLimit)), Vector256<float>.Zero, term);
+        Vector256<float> term = scaledSlope * (Vector256.Abs(residual) + Vector256<float>.One);
+        return Vector256.ConditionalSelect(Vector256.LessThan(residual, Vector256<float>.Zero), -term, term);
     }
 
     /// <inheritdoc cref="DerivativeTerm(float, float)" />
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     private static Vector512<float> DerivativeTerm(Vector512<float> residual, Vector512<float> scaledSlope)
     {
-        Vector512<float> magnitude = Vector512.Abs(residual);
-        Vector512<float> term = scaledSlope * (magnitude + Vector512<float>.One);
-        term = Vector512.ConditionalSelect(Vector512.LessThan(residual, Vector512<float>.Zero), -term, term);
-        return Vector512.ConditionalSelect(Vector512.GreaterThanOrEqual(magnitude, Vector512.Create(ResidualLimit)), Vector512<float>.Zero, term);
+        Vector512<float> term = scaledSlope * (Vector512.Abs(residual) + Vector512<float>.One);
+        return Vector512.ConditionalSelect(Vector512.LessThan(residual, Vector512<float>.Zero), -term, term);
     }
 }

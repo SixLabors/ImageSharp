@@ -7,6 +7,7 @@ using System.Numerics.Tensors;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using System.Runtime.Intrinsics;
+using SixLabors.ImageSharp.Formats.Jxl.Components.ColorConverters;
 using SixLabors.ImageSharp.Formats.Jxl.Components.Entropy;
 using SixLabors.ImageSharp.Memory;
 
@@ -650,7 +651,7 @@ internal sealed class JxlModularTreeSamples : IDisposable
                         pixelCount = QuantizeSamples(pixelSamples, maxPropertyValues, histogram, pixelThresholds);
                     }
 
-                    Absolute(pixelSamples);
+                    JxlSampleConverter.Encode(pixelSamples, pixelSamples, default(AbsoluteOperator));
                     absolutePixelCount = QuantizeSamples(pixelSamples, maxPropertyValues, histogram, absolutePixelThresholds);
                 }
 
@@ -665,7 +666,7 @@ internal sealed class JxlModularTreeSamples : IDisposable
                         differenceCount = QuantizeSamples(differenceSamples, maxPropertyValues, histogram, differenceThresholds);
                     }
 
-                    Absolute(differenceSamples);
+                    JxlSampleConverter.Encode(differenceSamples, differenceSamples, default(AbsoluteOperator));
                     absoluteDifferenceCount = QuantizeSamples(differenceSamples, maxPropertyValues, histogram, absoluteDifferenceThresholds);
                 }
 
@@ -810,49 +811,6 @@ internal sealed class JxlModularTreeSamples : IDisposable
     {
         source.CopyTo(destination);
         return source.Length;
-    }
-
-    /// <summary>
-    /// Makes each value absolute in place. The absolute value of <see cref="int.MinValue"/> stays <see cref="int.MinValue"/>.
-    /// </summary>
-    /// <param name="values">The values.</param>
-    private static void Absolute(Span<int> values)
-    {
-        ref int value = ref MemoryMarshal.GetReference(values);
-        int i = 0;
-
-        // Each lane holds one value. The vector absolute value wraps int.MinValue to itself, as the two's complement negation does.
-        if (Vector512.IsHardwareAccelerated)
-        {
-            nuint count = values.Length.Vector512Count<int>();
-            for (nuint block = 0; block < count; block++, i += Vector512<int>.Count)
-            {
-                Vector512.Abs(Vector512.LoadUnsafe(ref value, (nuint)i)).StoreUnsafe(ref value, (nuint)i);
-            }
-        }
-
-        if (Vector256.IsHardwareAccelerated)
-        {
-            nuint count = (values.Length - i).Vector256Count<int>();
-            for (nuint block = 0; block < count; block++, i += Vector256<int>.Count)
-            {
-                Vector256.Abs(Vector256.LoadUnsafe(ref value, (nuint)i)).StoreUnsafe(ref value, (nuint)i);
-            }
-        }
-
-        if (Vector128.IsHardwareAccelerated)
-        {
-            nuint count = (values.Length - i).Vector128Count<int>();
-            for (nuint block = 0; block < count; block++, i += Vector128<int>.Count)
-            {
-                Vector128.Abs(Vector128.LoadUnsafe(ref value, (nuint)i)).StoreUnsafe(ref value, (nuint)i);
-            }
-        }
-
-        for (; i < values.Length; i++)
-        {
-            values[i] = Numerics.Abs(values[i]);
-        }
     }
 
     /// <summary>
@@ -1192,5 +1150,31 @@ internal sealed class JxlModularTreeSamples : IDisposable
         }
 
         return true;
+    }
+
+    /// <summary>
+    /// Makes each value absolute. The absolute value of <see cref="int.MinValue"/> stays <see cref="int.MinValue"/>.
+    /// </summary>
+    /// <remarks>
+    /// Each lane holds one value. The vector absolute value wraps <see cref="int.MinValue"/> to itself, as the scalar two's complement
+    /// negation in <see cref="Numerics.Abs(int)"/> does, so each lane gives the scalar result.
+    /// </remarks>
+    private readonly struct AbsoluteOperator : JxlSampleConverter.IConversionOperator<int, int>
+    {
+        /// <inheritdoc />
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public int Invoke(int value) => Numerics.Abs(value);
+
+        /// <inheritdoc />
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public Vector128<int> Invoke(Vector128<int> value) => Vector128.Abs(value);
+
+        /// <inheritdoc />
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public Vector256<int> Invoke(Vector256<int> value) => Vector256.Abs(value);
+
+        /// <inheritdoc />
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public Vector512<int> Invoke(Vector512<int> value) => Vector512.Abs(value);
     }
 }

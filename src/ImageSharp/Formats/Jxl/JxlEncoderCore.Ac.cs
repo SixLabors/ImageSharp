@@ -2,23 +2,30 @@
 // Licensed under the Six Labors Split License.
 
 using System.Buffers;
-using System.Runtime.CompilerServices;
+using System.Numerics;
+using SixLabors.ImageSharp.Formats.Jxl.Components.Decoder;
 using SixLabors.ImageSharp.Formats.Jxl.Components.Entropy;
-using SixLabors.ImageSharp.Formats.Jxl.Components.Modular;
 using SixLabors.ImageSharp.Formats.Jxl.Components.VarDct;
 using SixLabors.ImageSharp.Memory;
 
 namespace SixLabors.ImageSharp.Formats.Jxl;
 
 /// <summary>
-/// Writes the VarDCT AC coefficients with the contexts of the format and prefix codes built from their histograms.
+/// Writes the VarDCT AC coding of a frame: the block context map, the coefficient orders and the AC tokens of each pass, as libjxl
+/// writes them.
 /// </summary>
 /// <remarks>
-/// The design follows libjxl at effort 7: the tokens of all AC groups of a pass give the histograms of the pass, the fast clustering
-/// groups the histograms, and each cluster has a prefix code with the 4/2/0 hybrid integer configuration and no copies.
-/// The contexts are those of the VarDCT AC coefficient coding of ISO/IEC 18181-1 (JPEG XL core coding system): the nonzero count of a
-/// block uses the count predicted from the blocks above and to the left, and each coefficient uses the remaining nonzero count, its scan
-/// position and whether the coefficient before it is zero.
+/// <para>
+/// The syntax is the VarDCT AC coding of ISO/IEC 18181-1 (JPEG XL core coding system): the HfBlockContext field of LfGlobal, the HfPass
+/// fields of HfGlobal, and the AC tokens of each PassGroup. The nonzero count of a varblock uses the count predicted from the blocks
+/// above and to the left. Each coefficient uses the remaining nonzero count, its scan position and whether the coefficient before it is
+/// zero. Both are scaled by the number of 8x8 blocks that the varblock covers.
+/// </para>
+/// <para>
+/// The steps follow libjxl: the block context map from the quantization field and the transforms, the coefficient orders of each pass
+/// from the zero counts of the pass, then the tokens of each pass of each group. All AC groups of one pass share one entropy code, and
+/// each group is one stream of that code.
+/// </para>
 /// </remarks>
 internal sealed partial class JxlEncoderCore
 {
@@ -28,364 +35,588 @@ internal sealed partial class JxlEncoderCore
     private const int AcBlockContextSize = JxlConstants.NonzeroContextCount + JxlConstants.ZeroDensityContextCount;
 
     /// <summary>
-    /// The number of AC contexts of one histogram set with the default block context map.
+    /// The width and the height of one AC group in 8x8 blocks.
     /// </summary>
-    private const int AcContextCount = JxlConstants.DefaultBlockContextCount * AcBlockContextSize;
-
-    /// <summary>
-    /// The number of block contexts that DCT8 blocks use with the default map: Y uses one, and X and B share another.
-    /// The encoder counts histograms only for the AC contexts of these block contexts.
-    /// </summary>
-    private const int AcHistogramBlockContexts = 2;
-
-    /// <summary>
-    /// The number of counted AC histograms of one pass.
-    /// </summary>
-    private const int AcHistogramCount = AcHistogramBlockContexts * AcBlockContextSize;
+    private const int AcGroupBlockDimension = GroupDimension / 8;
 
     /// <summary>
     /// The number of blocks of one AC group, the area of the nonzero-count prediction of one component.
     /// </summary>
-    private const int AcGroupBlocks = (GroupDimension / 8) * (GroupDimension / 8);
+    private const int AcGroupBlocks = AcGroupBlockDimension * AcGroupBlockDimension;
 
     /// <summary>
-    /// Selects whether the AC tokenizer counts the tokens, writes them, or stores them.
+    /// The number of AC histogram sets of the frame. libjxl uses one set outside its streaming mode, so every AC group selects set 0.
+    /// The HfGlobal field stores this count less one.
     /// </summary>
-    private interface IAcTokenOperation
-    {
-        /// <summary>
-        /// Gets a value indicating whether the operation writes the tokens with the prefix codes of efforts 1 and 2.
-        /// </summary>
-        public static abstract bool Writes { get; }
-
-        /// <summary>
-        /// Gets a value indicating whether the operation stores the tokens for the entropy code of efforts 3 to 10. An operation that
-        /// neither writes nor stores counts the tokens in the histograms.
-        /// </summary>
-        public static abstract bool Stores { get; }
-    }
+    private const int AcHistogramSetCount = 1;
 
     /// <summary>
-    /// Counts or writes the AC tokens of one pass of one AC group in block-row and Y, X, B order, with the contexts that the decoder uses.
+    /// The number of coefficients of one 8x8 block.
     /// </summary>
-    /// <typeparam name="TOperation">Counts the tokens, or writes them.</typeparam>
-    /// <param name="varDct">The retained quantized coefficients.</param>
-    /// <param name="rectangle">The group in block coordinates.</param>
-    /// <param name="pass">The spectral pass index.</param>
-    /// <param name="passes">One full pass or three spectral passes.</param>
-    /// <param name="order">The natural DCT8 coefficient order.</param>
-    /// <param name="nonzeros">The nonzero count of each block of the group, for the prediction. It has one region for each component.</param>
-    /// <param name="histograms">The counted histograms of the pass, with <see cref="TokenAlphabetSize"/> counts each. It is empty to write.</param>
-    /// <param name="clusterOf">The cluster of each counted histogram. It is empty to count.</param>
-    /// <param name="lengths">The code lengths of the clusters, with <see cref="TokenAlphabetSize"/> entries each. It is empty to count.</param>
-    /// <param name="codes">The codes of the clusters, with <see cref="TokenAlphabetSize"/> entries each. It is empty to count.</param>
-    /// <param name="storedValues">Receives the value of each token to store. It is empty to count or write.</param>
-    /// <param name="storedContexts">Receives the counted histogram of each token to store. It is empty to count or write.</param>
-    /// <param name="storedCount">The number of stored tokens. The method adds the tokens that it stores.</param>
-    /// <param name="output">The retained byte buffer.</param>
+    private const int AcBlockArea = 64;
+
+    /// <summary>
+    /// The coded data of each pass. Entries from <see cref="acPassCount"/> on are null.
+    /// </summary>
+    private InlineArray4<AcPass?> acPasses;
+
+    /// <summary>
+    /// The number of passes of the frame: 1, or 3 for the progressive frame.
+    /// </summary>
+    private int acPassCount;
+
+    /// <summary>
+    /// Gets the frequency limits of the passes of the progressive frame, as libjxl splits the coefficients for a progressive frame with
+    /// DC, very low frequency, low frequency and full AC stages. Pass p holds the coefficients inside the limit p + 1 that are not
+    /// inside the limit p. The limit n is the rectangle of n * columns by n * rows coefficients at the start of the coefficient layout of
+    /// a varblock that covers columns by rows 8x8 blocks, with columns at least rows. Limit 1 is the lowest-frequency rectangle, which
+    /// the DC image codes.
+    /// </summary>
+    private static ReadOnlySpan<byte> ProgressivePassLimits => [1, 2, 3, 8];
+
+    /// <summary>
+    /// Finds the coefficient orders of the frame, and stores the AC tokens of every pass of every AC group.
+    /// </summary>
+    /// <remarks>
+    /// <para>
+    /// Call this once for each frame, after <see cref="JxlVarDctEncoder.Encode"/>, which also finds the block context map. Then call
+    /// <see cref="WriteBlockContextMap"/>,
+    /// <see cref="WriteAcGlobal"/> and <see cref="WriteAcGroup"/> in the bitstream order, and <see cref="DisposeAc"/> when the frame is
+    /// written, also when the frame fails.
+    /// </para>
+    /// <para>
+    /// Each pass computes its orders from the zero counts of its own
+    /// coefficients. libjxl changes only the DCT8 order at effort 3 and lower, and samples half of the transforms at effort 7 and lower
+    /// when only the DCT8 order can change. The tokens of a group follow libjxl TokenizeCoefficients: for each varblock in raster order,
+    /// the Y, X and B components, each with its nonzero count, then its coefficients in the order of the pass up to the last nonzero
+    /// coefficient.
+    /// </para>
+    /// </remarks>
+    /// <param name="varDct">The encoded frame with its strategies, quantization field and quantized coefficients.</param>
+    /// <param name="passes">The number of passes: 1, or 3 for the progressive frame.</param>
     /// <param name="cancellationToken">The token checked between block rows.</param>
-    private void TokenizeAcGroup<TOperation>(
-        JxlVarDctEncoder varDct,
-        Rectangle rectangle,
-        int pass,
-        int passes,
-        ReadOnlySpan<uint> order,
-        Span<byte> nonzeros,
-        Span<uint> histograms,
-        ReadOnlySpan<byte> clusterOf,
-        ReadOnlySpan<byte> lengths,
-        ReadOnlySpan<uint> codes,
-        Span<uint> storedValues,
-        Span<uint> storedContexts,
-        ref int storedCount,
-        Span<byte> output,
-        CancellationToken cancellationToken)
-        where TOperation : struct, IAcTokenOperation
+    private void PrepareAc(JxlVarDctEncoder varDct, int passes, CancellationToken cancellationToken)
     {
-        InlineArray64<int> scanStorage = default;
-        Span<int> scan = scanStorage;
-        InlineArray64<uint> packedStorage = default;
-        Span<uint> packedValues = packedStorage;
-        InlineArray64<int> positionStorage = default;
-        Span<int> positions = positionStorage;
-        InlineArray64<int> indexStorage = default;
-        Span<int> indices = indexStorage;
-        int selectedCount = 0;
-        ReadOnlySpan<byte> frequencyContexts = JxlAcContexts.CoefficientFrequencyContexts;
-        ReadOnlySpan<ushort> nonzeroContexts = JxlAcContexts.CoefficientNonzeroContexts;
+        int effort = this.encoder.Effort;
+        Size blocks = varDct.Blocks;
+        Buffer2D<byte> strategies = varDct.Strategies;
+        MemoryAllocator allocator = this.memoryAllocator;
 
-        // Select each pass's frequencies once. The three spectral regions contain 3, 5 and 55 AC
-        // coefficients. Their scan positions retain the natural order, including gaps for earlier passes.
-        // Unselected scan entries start at zero and are never changed. Every selected entry is overwritten
-        // for every block, so scans need neither another coefficient pass nor a per-block clear.
-        for (int k = 1; k < 64; k++)
+        // The scratch holds one transform of the largest used family: the gathered X, Y and B coefficients, then their pass parts.
+        uint usedOrders = JxlCoefficientOrderEncoder.ComputeUsedOrders(effort, strategies, out uint customizableOrders);
+        ReadOnlySpan<byte> representatives = JxlCoefficientOrder.OrderFamilyStrategies;
+        int maximumSize = 0;
+        for (uint families = usedOrders; families != 0; families &= families - 1)
         {
-            int index = (int)order[k];
-            int fx = index / 8;
-            int fy = index & 7;
-            int stage = fx < 2 && fy < 2 ? 0 : fx < 3 && fy < 3 ? 1 : 2;
+            int family = BitOperations.TrailingZeroCount(families);
+            maximumSize = Math.Max(maximumSize, JxlCoefficientOrder.GetCoefficientOrderSize(representatives[family]));
+        }
 
-            if (passes == 1 || pass == stage)
+        using IMemoryOwner<int> scratchOwner = allocator.Allocate<int>(6 * maximumSize);
+        Span<int> scratch = scratchOwner.GetSpan()[..(6 * maximumSize)];
+
+        // A group pass has at most 64 tokens for each block of each component: one count token and at most size - coveredBlocks
+        // coefficient tokens for each varblock. The first capacity holds one group, so a frame of one group never grows its buffers.
+        int capacity = 3 * AcBlockArea * Math.Min(AcGroupBlocks, blocks.Width * blocks.Height);
+        this.acPassCount = passes;
+        for (int pass = 0; pass < passes; pass++)
+        {
+            this.acPasses[pass] = new AcPass(allocator, this.groupCount, capacity);
+        }
+
+        InlineArray4<JxlCoefficientOrderEncoder?> orderEncoders = default;
+        try
+        {
+            for (int pass = 0; pass < passes; pass++)
             {
-                positions[selectedCount] = k;
-                indices[selectedCount++] = index;
+                orderEncoders[pass] = new JxlCoefficientOrderEncoder(allocator, effort, usedOrders, customizableOrders);
+            }
+
+            // libjxl ComputeCoeffOrder counts the zeros of each pass only when an order can change.
+            if (customizableOrders != 0)
+            {
+                this.CountOrderZeros(varDct, blocks, customizableOrders, orderEncoders, maximumSize, scratch, cancellationToken);
+            }
+
+            // Each pass starts with no sent orders, as libjxl starts each frame. The sent families become the HfPass used-orders field.
+            for (int pass = 0; pass < passes; pass++)
+            {
+                AcPass acPass = this.acPasses[pass]!;
+                uint sentOrders = 0;
+                orderEncoders[pass]!.ComputeOrders(0, ref sentOrders, acPass.AllocateOrders(), allocator, cancellationToken);
+                acPass.SentOrders = sentOrders;
+                acPass.TokenizeOrders(cancellationToken);
+            }
+        }
+        finally
+        {
+            for (int pass = 0; pass < passes; pass++)
+            {
+                orderEncoders[pass]?.Dispose();
             }
         }
 
-        // The bit state stays in locals. Each block checks the buffer capacity once: its three components write at most 3 * 64 tokens,
-        // fewer than one batch of the stream writer.
-        ulong bits = this.bits;
-        int pendingBits = this.pendingBits;
-        int bufferedBytes = this.bufferedBytes;
-        const int stride = GroupDimension / 8;
-        for (int y = rectangle.Y; y < rectangle.Bottom; y++)
+        // The nonzero counts of each pass and component of one group. Each pass predicts from its own counts, as the decoder does.
+        using IMemoryOwner<byte> nonzeroOwner = allocator.Allocate<byte>(passes * 3 * AcGroupBlocks);
+        Span<byte> nonzeros = nonzeroOwner.GetSpan()[..(passes * 3 * AcGroupBlocks)];
+        for (int group = 0; group < this.groupCount; group++)
         {
-            cancellationToken.ThrowIfCancellationRequested();
-            _ = varDct.TryGetCoefficientRow(0, rectangle.X, y, rectangle.Width, out Span<int> rowX);
-            _ = varDct.TryGetCoefficientRow(1, rectangle.X, y, rectangle.Width, out Span<int> rowY);
-            _ = varDct.TryGetCoefficientRow(2, rectangle.X, y, rectangle.Width, out Span<int> rowB);
-            int blockY = y - rectangle.Y;
+            this.TokenizeAcGroup(varDct, group, blocks, maximumSize, scratch, nonzeros, cancellationToken);
+        }
 
-            for (int x = rectangle.X; x < rectangle.Right; x++)
+        // The tokens and the order tokens no longer need the order tables, so the tables return to the pool before the entropy codes
+        // are built.
+        for (int pass = 0; pass < passes; pass++)
+        {
+            this.acPasses[pass]!.EndGroups();
+        }
+    }
+
+    /// <summary>
+    /// Counts the zero coefficients of each pass for the coefficient orders, as libjxl ComputeCoeffOrder does.
+    /// </summary>
+    /// <remarks>
+    /// The transforms are visited group by group, and in raster order in each group, because the block sampling depends on this order.
+    /// Each pass has its own sampler with the same start state, as each libjxl ComputeCoeffOrder call has.
+    /// </remarks>
+    /// <param name="varDct">The encoded frame.</param>
+    /// <param name="blocks">The block grid size of the frame.</param>
+    /// <param name="customizableOrders">The order families that can change.</param>
+    /// <param name="orderEncoders">The order encoder of each pass.</param>
+    /// <param name="maximumSize">The coefficient count of the largest used transform.</param>
+    /// <param name="scratch">Scratch for 6 transforms of <paramref name="maximumSize"/> coefficients.</param>
+    /// <param name="cancellationToken">The token checked between block rows.</param>
+    private void CountOrderZeros(
+        JxlVarDctEncoder varDct,
+        Size blocks,
+        uint customizableOrders,
+        ReadOnlySpan<JxlCoefficientOrderEncoder?> orderEncoders,
+        int maximumSize,
+        Span<int> scratch,
+        CancellationToken cancellationToken)
+    {
+        Buffer2D<byte> strategies = varDct.Strategies;
+        ReadOnlySpan<byte> families = JxlCoefficientOrder.StrategyOrderFamilies;
+        ReadOnlySpan<byte> widths = JxlCoefficientOrder.StrategyWidths;
+        ReadOnlySpan<byte> heights = JxlCoefficientOrder.StrategyHeights;
+        int passes = this.acPassCount;
+        for (int group = 0; group < this.groupCount; group++)
+        {
+            Rectangle rectangle = this.GetAcGroupBlocks(group, blocks);
+            for (int y = rectangle.Y; y < rectangle.Bottom; y++)
             {
-                int blockX = x - rectangle.X;
-                int offset = (blockY * stride) + blockX;
-                if (TOperation.Writes && bufferedBytes > output.Length - SymbolBatchBytes)
+                cancellationToken.ThrowIfCancellationRequested();
+                ReadOnlySpan<byte> strategyRow = strategies.DangerousGetRowSpan(y);
+                for (int x = rectangle.X; x < rectangle.Right; x++)
                 {
-                    this.outputStream.Write(output[..bufferedBytes]);
-                    bufferedBytes = 0;
-                }
-
-                for (int encodedComponent = 0; encodedComponent < 3; encodedComponent++)
-                {
-                    int component = encodedComponent < 2 ? encodedComponent ^ 1 : encodedComponent;
-                    ReadOnlySpan<int> row = component switch
-                    {
-                        0 => rowX,
-                        1 => rowY,
-                        _ => rowB
-                    };
-
-                    // A normal allocator exposes this group row as one contiguous footprint. Small
-                    // segments borrow individual blocks instead; both paths visit the same 64-value layout.
-                    ReadOnlySpan<int> coefficients = row.IsEmpty
-                        ? varDct.GetCoefficientBlock(component, x, y)
-                        : row.Slice((x - rectangle.X) * 64, 64);
-
-                    int count = 0;
-                    int last = 0;
-
-                    // DC never appears in this scan. Selected positions increase in wire order, so
-                    // the final nonzero position also bounds the coefficient symbols that must be emitted.
-                    for (int i = 0; i < selectedCount; i++)
-                    {
-                        int k = positions[i];
-                        int value = coefficients[indices[i]];
-                        scan[k] = value;
-
-                        if (value != 0)
-                        {
-                            count++;
-                            last = k;
-                        }
-                    }
-
-                    // The count prediction: 32 for the first block, the block above in the first column, the block to the left in the
-                    // first row, else the rounded mean of both. The counts of the earlier blocks of the group are already stored.
-                    Span<byte> componentNonzeros = nonzeros.Slice(component * AcGroupBlocks, AcGroupBlocks);
-                    int predicted = blockX == 0
-                        ? blockY == 0 ? 32 : componentNonzeros[offset - stride]
-                        : blockY == 0
-                            ? componentNonzeros[offset - 1]
-                            : (componentNonzeros[offset - stride] + componentNonzeros[offset - 1] + 1) / 2;
-
-                    componentNonzeros[offset] = (byte)count;
-
-                    // The counted histograms of the Y block context come first, then those of the shared X and B block context.
-                    int histogramOffset = component == 1 ? 0 : AcBlockContextSize;
-                    AddAcToken<TOperation>(
-                        histogramOffset + JxlAcContexts.GetPredictionBucket(predicted),
-                        (uint)count,
-                        histograms,
-                        clusterOf,
-                        lengths,
-                        codes,
-                        storedValues,
-                        storedContexts,
-                        ref storedCount,
-                        ref bits,
-                        ref pendingBits,
-                        ref bufferedBytes,
-                        output);
-
-                    if (last == 0)
+                    byte packed = strategyRow[x];
+                    if ((packed & 1) == 0)
                     {
                         continue;
                     }
 
-                    // The coefficient tokens end at the last nonzero coefficient, where the remaining count becomes zero. The first
-                    // coefficient uses the zero-before context when the block has few nonzero coefficients, as in the decoder.
-                    Span<uint> packed = packedValues[..last];
-                    JxlModularPredictor.PackZeroResiduals(scan.Slice(1, last), packed);
-                    int densityOffset = histogramOffset + JxlConstants.NonzeroContextCount;
-                    int remaining = count;
-                    int previous = remaining > 64 / 16 ? 0 : 1;
-
-                    for (int k = 1; k <= last; k++)
+                    // Every first block advances the sampler. A family that cannot change reads no coefficients.
+                    byte strategy = (byte)(packed >> 1);
+                    if ((customizableOrders & (1U << families[strategy])) == 0)
                     {
-                        uint value = packed[k - 1];
-                        int context = densityOffset + nonzeroContexts[remaining] + frequencyContexts[k] + previous;
-                        AddAcToken<TOperation>(
-                            context,
-                            value,
-                            histograms,
-                            clusterOf,
-                            lengths,
-                            codes,
-                            storedValues,
-                            storedContexts,
-                            ref storedCount,
-                            ref bits,
-                            ref pendingBits,
-                            ref bufferedBytes,
-                            output);
+                        for (int pass = 0; pass < passes; pass++)
+                        {
+                            orderEncoders[pass]!.AddBlock(strategy, [], [], []);
+                        }
 
-                        previous = value != 0 ? 1 : 0;
-                        remaining -= previous;
+                        continue;
+                    }
+
+                    int width = widths[strategy];
+                    int height = heights[strategy];
+                    ReadOnlySpan<int> fullX = GetTransformCoefficients(varDct, 0, x, y, width, height, scratch[..maximumSize]);
+                    ReadOnlySpan<int> fullY = GetTransformCoefficients(varDct, 1, x, y, width, height, scratch.Slice(maximumSize, maximumSize));
+                    ReadOnlySpan<int> fullB = GetTransformCoefficients(varDct, 2, x, y, width, height, scratch.Slice(2 * maximumSize, maximumSize));
+                    if (passes == 1)
+                    {
+                        orderEncoders[0]!.AddBlock(strategy, fullX, fullY, fullB);
+                        continue;
+                    }
+
+                    // libjxl counts the zeros of the split coefficients of each pass.
+                    for (int pass = 0; pass < passes; pass++)
+                    {
+                        orderEncoders[pass]!.AddBlock(
+                            strategy,
+                            SplitPassCoefficients(fullX, width, height, pass, scratch.Slice(3 * maximumSize, maximumSize)),
+                            SplitPassCoefficients(fullY, width, height, pass, scratch.Slice(4 * maximumSize, maximumSize)),
+                            SplitPassCoefficients(fullB, width, height, pass, scratch.Slice(5 * maximumSize, maximumSize)));
                     }
                 }
             }
         }
-
-        this.bits = bits;
-        this.pendingBits = pendingBits;
-        this.bufferedBytes = bufferedBytes;
     }
 
     /// <summary>
-    /// Counts one AC token in its histogram, writes it with the prefix code of its cluster, or stores it with its counted histogram.
+    /// Stores the AC tokens of every pass of one AC group, with the contexts that the decoder uses.
     /// </summary>
-    /// <typeparam name="TOperation">Counts the token, or writes it.</typeparam>
-    /// <param name="histogram">The counted histogram of the context.</param>
-    /// <param name="value">The unsigned value.</param>
-    /// <param name="histograms">The counted histograms. It is empty to write.</param>
-    /// <param name="clusterOf">The cluster of each counted histogram. It is empty to count.</param>
-    /// <param name="lengths">The code lengths of the clusters. It is empty to count.</param>
-    /// <param name="codes">The codes of the clusters. It is empty to count.</param>
-    /// <param name="storedValues">Receives the value of each token to store.</param>
-    /// <param name="storedContexts">Receives the counted histogram of each token to store.</param>
-    /// <param name="storedCount">The number of stored tokens.</param>
-    /// <param name="bits">The bit reservoir of the writer.</param>
-    /// <param name="pendingBits">The number of pending bits of the writer.</param>
-    /// <param name="bufferedBytes">The number of bytes in the output buffer.</param>
-    /// <param name="output">The retained byte buffer.</param>
-    [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    private static void AddAcToken<TOperation>(
-        int histogram,
-        uint value,
-        Span<uint> histograms,
-        ReadOnlySpan<byte> clusterOf,
-        ReadOnlySpan<byte> lengths,
-        ReadOnlySpan<uint> codes,
-        Span<uint> storedValues,
-        Span<uint> storedContexts,
-        ref int storedCount,
-        ref ulong bits,
-        ref int pendingBits,
-        ref int bufferedBytes,
-        Span<byte> output)
-        where TOperation : struct, IAcTokenOperation
+    /// <param name="varDct">The encoded frame.</param>
+    /// <param name="group">The AC group index.</param>
+    /// <param name="blocks">The block grid size of the frame.</param>
+    /// <param name="maximumSize">The coefficient count of the largest used transform.</param>
+    /// <param name="scratch">Scratch for 2 transforms of <paramref name="maximumSize"/> coefficients.</param>
+    /// <param name="nonzeros">The nonzero-count grids of each pass and component, <see cref="AcGroupBlocks"/> bytes each.</param>
+    /// <param name="cancellationToken">The token checked between block rows.</param>
+    private void TokenizeAcGroup(
+        JxlVarDctEncoder varDct,
+        int group,
+        Size blocks,
+        int maximumSize,
+        Span<int> scratch,
+        Span<byte> nonzeros,
+        CancellationToken cancellationToken)
     {
-        // The stored tokens keep their value. The entropy code chooses the configuration of each cluster later.
-        if (TOperation.Stores)
+        Rectangle rectangle = this.GetAcGroupBlocks(group, blocks);
+        int passes = this.acPassCount;
+        int bound = 3 * AcBlockArea * rectangle.Width * rectangle.Height;
+        for (int pass = 0; pass < passes; pass++)
         {
-            storedValues[storedCount] = value;
-            storedContexts[storedCount++] = (uint)histogram;
+            this.acPasses[pass]!.BeginGroup(group, bound);
+        }
+
+        Buffer2D<byte> strategies = varDct.Strategies;
+        Buffer2D<int> quantizationField = varDct.RawQuantField;
+        ReadOnlySpan<byte> families = JxlCoefficientOrder.StrategyOrderFamilies;
+        ReadOnlySpan<byte> widths = JxlCoefficientOrder.StrategyWidths;
+        ReadOnlySpan<byte> heights = JxlCoefficientOrder.StrategyHeights;
+        ReadOnlySpan<byte> contextMap = varDct.BlockContextMap;
+        ReadOnlySpan<uint> thresholds = varDct.QuantizationThresholds;
+        int segments = thresholds.Length + 1;
+        int blockContextCount = varDct.BlockContextCount;
+        Span<int> full = scratch[..maximumSize];
+        Span<int> split = scratch.Slice(maximumSize, maximumSize);
+
+        for (int y = rectangle.Y; y < rectangle.Bottom; y++)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            ReadOnlySpan<byte> strategyRow = strategies.DangerousGetRowSpan(y);
+            ReadOnlySpan<int> quantizationRow = quantizationField.DangerousGetRowSpan(y);
+            for (int x = rectangle.X; x < rectangle.Right; x++)
+            {
+                byte packed = strategyRow[x];
+                if ((packed & 1) == 0)
+                {
+                    continue;
+                }
+
+                byte strategy = (byte)(packed >> 1);
+                int family = families[strategy];
+                int width = widths[strategy];
+                int height = heights[strategy];
+                int size = AcBlockArea * width * height;
+
+                // HfBlockContext: the quantization segment is the number of thresholds below the raw quantization value of the varblock.
+                // The frame has no DC thresholds, so the DC segment is always 0.
+                int segment = 0;
+                foreach (uint threshold in thresholds)
+                {
+                    segment += (uint)quantizationRow[x] > threshold ? 1 : 0;
+                }
+
+                // The tokens visit Y, X, B. The map component is the visit index, because the map also orders the components Y, X, B.
+                for (int encodedComponent = 0; encodedComponent < 3; encodedComponent++)
+                {
+                    int component = encodedComponent < 2 ? encodedComponent ^ 1 : encodedComponent;
+                    int blockContext = contextMap[(((encodedComponent * JxlCoefficientOrder.OrderCount) + family) * segments) + segment];
+                    ReadOnlySpan<int> coefficients = GetTransformCoefficients(varDct, component, x, y, width, height, full);
+                    for (int pass = 0; pass < passes; pass++)
+                    {
+                        AcPass acPass = this.acPasses[pass]!;
+                        ReadOnlySpan<int> passCoefficients = passes == 1 ? coefficients : SplitPassCoefficients(coefficients, width, height, pass, split);
+                        acPass.TokenCount = TokenizeTransform(
+                            passCoefficients,
+                            acPass.Orders.Slice(JxlCoefficientOrderEncoder.GetOrderOffset(family, component), size),
+                            nonzeros.Slice(((pass * 3) + component) * AcGroupBlocks, AcGroupBlocks),
+                            x - rectangle.X,
+                            y - rectangle.Y,
+                            width,
+                            height,
+                            blockContext,
+                            blockContextCount,
+                            acPass.Values,
+                            acPass.Contexts,
+                            acPass.TokenCount);
+                    }
+                }
+            }
+        }
+    }
+
+    /// <summary>
+    /// Stores the tokens of one component of one varblock of one pass: the nonzero count, then the coefficients in scan order up to the
+    /// last nonzero coefficient, as libjxl TokenizeCoefficients and the decoder AC coefficient reader do.
+    /// </summary>
+    /// <param name="coefficients">The coefficients of the pass in the coefficient layout of the varblock. The lowest-frequency positions are zero.</param>
+    /// <param name="order">The scan order of the pass for the order family and component of the varblock.</param>
+    /// <param name="nonzeros">The nonzero-count grid of the pass and component in the group, with rows of <see cref="AcGroupBlockDimension"/> blocks.</param>
+    /// <param name="blockX">The column of the first block of the varblock in the group.</param>
+    /// <param name="blockY">The row of the first block of the varblock in the group.</param>
+    /// <param name="width">The number of 8x8 block columns that the varblock covers.</param>
+    /// <param name="height">The number of 8x8 block rows that the varblock covers.</param>
+    /// <param name="blockContext">The block context of the varblock and component.</param>
+    /// <param name="blockContextCount">The number of block contexts of the block context map.</param>
+    /// <param name="values">Receives the token values.</param>
+    /// <param name="contexts">Receives the token contexts.</param>
+    /// <param name="tokenCount">The number of tokens stored before this call.</param>
+    /// <returns>The number of tokens stored after this call.</returns>
+    private static int TokenizeTransform(
+        ReadOnlySpan<int> coefficients,
+        ReadOnlySpan<uint> order,
+        Span<byte> nonzeros,
+        int blockX,
+        int blockY,
+        int width,
+        int height,
+        int blockContext,
+        int blockContextCount,
+        Span<uint> values,
+        Span<uint> contexts,
+        int tokenCount)
+    {
+        int size = coefficients.Length;
+        int coveredBlocks = width * height;
+        int blockShift = BitOperations.Log2((uint)coveredBlocks);
+
+        // The lowest-frequency positions are zero, so the vectorized zero count gives the nonzero count without them, as libjxl
+        // NumNonZeroExceptLLF does.
+        int count = size - coefficients.Count(0);
+
+        // The count prediction: 32 for the first block of the group, the block above in the first column, the block to the left in the
+        // first row, else the rounded mean of both. The varblocks before this one in raster order wrote those grid cells.
+        const int stride = AcGroupBlockDimension;
+        int position = (blockY * stride) + blockX;
+        int predicted = blockX == 0
+            ? blockY == 0 ? 32 : nonzeros[position - stride]
+            : blockY == 0
+                ? nonzeros[position - 1]
+                : (nonzeros[position - stride] + nonzeros[position - 1] + 1) / 2;
+
+        // Every block that the varblock covers stores the count per block, rounded up, as the decoder stores it.
+        byte normalizedCount = (byte)((count + coveredBlocks - 1) >> blockShift);
+        for (int row = 0; row < height; row++)
+        {
+            nonzeros.Slice(position + (row * stride), width).Fill(normalizedCount);
+        }
+
+        values[tokenCount] = (uint)count;
+        contexts[tokenCount++] = (uint)((JxlAcContexts.GetPredictionBucket(predicted) * blockContextCount) + blockContext);
+        if (count == 0)
+        {
+            return tokenCount;
+        }
+
+        // The coefficient contexts: the remaining count and the scan position, both scaled to one 8x8 block, and the zero-before bit.
+        // The first coefficient uses the zero-before bit when the varblock has few nonzero coefficients. The scan skips the
+        // lowest-frequency positions and ends where the remaining count becomes zero. The scan reads the coefficients in a permuted
+        // order, which has no vector form without gather loads, so this loop is scalar.
+        ReadOnlySpan<byte> frequencyContexts = JxlAcContexts.CoefficientFrequencyContexts;
+        ReadOnlySpan<ushort> nonzeroContexts = JxlAcContexts.CoefficientNonzeroContexts;
+        int densityOffset = (blockContextCount * JxlConstants.NonzeroContextCount) + (blockContext * JxlConstants.ZeroDensityContextCount);
+        int remaining = count;
+        int previous = remaining > size / 16 ? 0 : 1;
+        for (int k = coveredBlocks; remaining != 0; k++)
+        {
+            int value = coefficients[(int)order[k]];
+            int countContext = nonzeroContexts[(remaining + coveredBlocks - 1) >> blockShift];
+            values[tokenCount] = JxlSignedPacking.PackSigned(value);
+            contexts[tokenCount++] = (uint)(densityOffset + countContext + frequencyContexts[k >> blockShift] + previous);
+            previous = value != 0 ? 1 : 0;
+            remaining -= previous;
+        }
+
+        return tokenCount;
+    }
+
+    /// <summary>
+    /// Gets the coefficients of one component of one varblock in the coefficient layout of the varblock.
+    /// </summary>
+    /// <param name="varDct">The encoded frame.</param>
+    /// <param name="component">The component in X, Y, B order.</param>
+    /// <param name="x">The column of the first block of the varblock in the frame.</param>
+    /// <param name="y">The row of the first block of the varblock in the frame.</param>
+    /// <param name="width">The number of 8x8 block columns that the varblock covers.</param>
+    /// <param name="height">The number of 8x8 block rows that the varblock covers.</param>
+    /// <param name="destination">Space for the coefficients of a varblock that covers more than one block.</param>
+    /// <returns>The 64 * width * height coefficients.</returns>
+    private static ReadOnlySpan<int> GetTransformCoefficients(
+        JxlVarDctEncoder varDct,
+        int component,
+        int x,
+        int y,
+        int width,
+        int height,
+        Span<int> destination)
+    {
+        // A DCT8 block keeps its coefficients in its own block, so it needs no copy.
+        if (width == 1 && height == 1)
+        {
+            return varDct.GetCoefficientBlock(component, x, y);
+        }
+
+        // Chunk k of the layout, values 64k to 64k + 63, is in the block at column k % width and row k / width of the varblock.
+        int chunk = 0;
+        for (int row = 0; row < height; row++)
+        {
+            for (int column = 0; column < width; column++, chunk++)
+            {
+                varDct.GetCoefficientBlock(component, x + column, y + row).CopyTo(destination.Slice(chunk * AcBlockArea, AcBlockArea));
+            }
+        }
+
+        return destination[..(chunk * AcBlockArea)];
+    }
+
+    /// <summary>
+    /// Gets the part of the coefficients of one varblock that one pass of the progressive frame holds, as libjxl
+    /// ProgressiveSplitter.SplitACCoefficients splits them with shift 0.
+    /// </summary>
+    /// <remarks>
+    /// The layout has 8 * rows rows of 8 * columns coefficients, where columns is the longer and rows the shorter side of the varblock in
+    /// blocks. Pass p holds the positions inside the rectangle of limit p + 1 that are not inside the rectangle of limit p. Each position
+    /// therefore belongs to exactly one pass, and the frequency regions scale with the varblock size. Each output value is written once:
+    /// the row parts outside the pass are cleared, and the row part inside the pass is copied.
+    /// </remarks>
+    /// <param name="coefficients">The coefficients of the varblock.</param>
+    /// <param name="width">The number of 8x8 block columns that the varblock covers.</param>
+    /// <param name="height">The number of 8x8 block rows that the varblock covers.</param>
+    /// <param name="pass">The pass index, from 0 to 2.</param>
+    /// <param name="destination">Space for the coefficients of the pass, at least as long as <paramref name="coefficients"/>.</param>
+    /// <returns>The coefficients of the pass, with zeros at the positions of the other passes.</returns>
+    private static ReadOnlySpan<int> SplitPassCoefficients(ReadOnlySpan<int> coefficients, int width, int height, int pass, Span<int> destination)
+    {
+        ReadOnlySpan<byte> limits = ProgressivePassLimits;
+        int columns = Math.Max(width, height);
+        int rows = Math.Min(width, height);
+        int stride = 8 * columns;
+        int previousRows = rows * limits[pass];
+        int previousColumns = columns * limits[pass];
+        int passRows = rows * limits[pass + 1];
+        int passColumns = columns * limits[pass + 1];
+        destination = destination[..coefficients.Length];
+        for (int row = 0; row < 8 * rows; row++)
+        {
+            Span<int> target = destination.Slice(row * stride, stride);
+            if (row >= passRows)
+            {
+                target.Clear();
+                continue;
+            }
+
+            int start = row < previousRows ? previousColumns : 0;
+            target[..start].Clear();
+            coefficients.Slice((row * stride) + start, passColumns - start).CopyTo(target[start..]);
+            target[passColumns..].Clear();
+        }
+
+        return destination;
+    }
+
+    /// <summary>
+    /// Writes the HfBlockContext field of LfGlobal: the default bit, or the DC thresholds, the quantization thresholds and the block
+    /// context map, as libjxl EncodeBlockCtxMap writes them.
+    /// </summary>
+    /// <param name="varDct">The encoded frame with its block context map.</param>
+    /// <param name="output">The retained output buffer.</param>
+    private void WriteBlockContextMap(JxlVarDctEncoder varDct, Span<byte> output)
+    {
+        this.WriteBits(1, varDct.UsesDefaultBlockContextMap ? 1U : 0U, output);
+        if (varDct.UsesDefaultBlockContextMap)
+        {
             return;
         }
 
-        JxlHybridUint.Encode420(value, out uint token, out int bitCount, out uint extraBits);
-        if (TOperation.Writes)
+        ReadOnlySpan<uint> thresholds = varDct.QuantizationThresholds;
+
+        // The X, Y and B components have no DC thresholds. The quantization thresholds are stored less one.
+        this.WriteBits(4, 0, output);
+        this.WriteBits(4, 0, output);
+        this.WriteBits(4, 0, output);
+        this.WriteBits(4, (uint)thresholds.Length, output);
+        foreach (uint threshold in thresholds)
         {
-            int index = (clusterOf[histogram] * TokenAlphabetSize) + (int)token;
-            AppendSymbol(codes[index], lengths[index], extraBits, bitCount, ref bits, ref pendingBits, ref bufferedBytes, output);
+            this.WriteU32(threshold - 1, (2, 0), (3, 4), (5, 12), (8, 44), output);
         }
-        else
+
+        // The map has 3 components, 13 order families and the quantization segments, with one DC segment. The shared writer selects the
+        // simple or the entropy-coded form, as libjxl EncodeContextMap does.
+        int length = 3 * JxlCoefficientOrder.OrderCount * (thresholds.Length + 1);
+        using IMemoryOwner<uint> valueOwner = this.memoryAllocator.Allocate<uint>(2 * length);
+        this.WriteContextMap(varDct.BlockContextMap[..length], varDct.BlockContextCount, valueOwner.GetSpan()[..(2 * length)], output);
+    }
+
+    /// <summary>
+    /// Writes the HfPass fields of HfGlobal for each pass: the used-orders field, the order stream, then the AC entropy code of the pass.
+    /// The default-matrices bit and the histogram set count come before this call.
+    /// </summary>
+    /// <remarks>
+    /// libjxl writes the order permutations with its default histogram parameters, and the AC histograms with the parameters of the
+    /// effort for all AC contexts of the block context map. Each AC group is one stream of the code, so a copy never crosses a group.
+    /// The method keeps the code of each pass for <see cref="WriteAcGroup"/>.
+    /// </remarks>
+    /// <param name="varDct">The encoded frame with its block context map.</param>
+    /// <param name="output">The retained output buffer.</param>
+    private void WriteAcGlobal(JxlVarDctEncoder varDct, Span<byte> output)
+    {
+        JxlEntropyOptions orderOptions = JxlEntropyOptions.ForCoefficientOrders();
+        JxlEntropyOptions acOptions = JxlEntropyOptions.ForAc(this.encoder.Effort);
+        int contextCount = AcHistogramSetCount * varDct.BlockContextCount * AcBlockContextSize;
+        for (int pass = 0; pass < this.acPassCount; pass++)
         {
-            histograms[(histogram * TokenAlphabetSize) + (int)token]++;
+            AcPass acPass = this.acPasses[pass]!;
+            this.WriteU32(acPass.SentOrders, (0, 0x5F), (0, 0x13), (0, 0), (13, 0), output);
+
+            // The decoder reads no order stream when no order is sent.
+            if (acPass.SentOrders != 0)
+            {
+                this.WriteSampleStream(orderOptions, acPass.OrderTokenValues, acPass.OrderTokenContexts, JxlPermutation.ContextCount, 0, output);
+            }
+
+            int tokenCount = acPass.TokenCount;
+            acPass.SetStreams(this.WriteStreamsCode(
+                acOptions,
+                acPass.Values[..tokenCount],
+                acPass.Contexts[..tokenCount],
+                contextCount,
+                acPass.StreamStarts,
+                acPass.RowWidths,
+                output));
         }
     }
 
     /// <summary>
-    /// Counts the AC tokens of one pass of all AC groups, groups their histograms in clusters, and writes the entropy code of the pass.
+    /// Writes the AC part of one PassGroup: the histogram set selector and the stored AC tokens of the group in the pass.
     /// </summary>
-    /// <param name="varDct">The retained quantized coefficients.</param>
-    /// <param name="blocks">The block grid size of the frame.</param>
-    /// <param name="pass">The spectral pass index.</param>
-    /// <param name="passes">One full pass or three spectral passes.</param>
-    /// <param name="order">The natural DCT8 coefficient order.</param>
-    /// <param name="counts">
-    /// Scratch for the histograms, the clusters, the totals and the context map values. The layout is the counted histograms, the
-    /// clusters, the totals and the used token lengths, then twice the context count.
-    /// </param>
-    /// <param name="bytes">Scratch for the context map, the cluster numbers and the count prediction.</param>
-    /// <param name="floats">Scratch for the clustering. The length is twice the counted histogram count plus the cluster limit.</param>
-    /// <param name="clusterOf">Receives the cluster of each counted histogram of the pass.</param>
-    /// <param name="lengths">Receives the code lengths of the clusters of the pass.</param>
-    /// <param name="codes">Receives the codes of the clusters of the pass.</param>
-    /// <param name="output">The retained byte buffer.</param>
-    /// <param name="cancellationToken">The token checked between block rows.</param>
-    private void WriteAcHistograms(
-        JxlVarDctEncoder varDct,
-        Size blocks,
-        int pass,
-        int passes,
-        ReadOnlySpan<uint> order,
-        Span<uint> counts,
-        Span<byte> bytes,
-        Span<float> floats,
-        Span<byte> clusterOf,
-        Span<byte> lengths,
-        Span<uint> codes,
-        Span<byte> output,
-        CancellationToken cancellationToken)
+    /// <param name="pass">The pass index.</param>
+    /// <param name="group">The AC group index.</param>
+    /// <param name="output">The retained output buffer.</param>
+    private void WriteAcGroup(int pass, int group, Span<byte> output)
     {
-        Span<uint> histograms = counts[..(AcHistogramCount * TokenAlphabetSize)];
-        Span<uint> clusters = counts.Slice(histograms.Length, MaximumClusterCount * TokenAlphabetSize);
-        Span<uint> totals = counts.Slice(histograms.Length + clusters.Length, 2 * (AcHistogramCount + MaximumClusterCount));
-        Span<uint> values = counts.Slice(histograms.Length + clusters.Length + totals.Length, 2 * AcContextCount);
-        Span<byte> contextMap = bytes[..AcContextCount];
-        Span<byte> renumber = bytes.Slice(AcContextCount, 2 * MaximumClusterCount);
-        Span<byte> nonzeros = bytes.Slice(AcContextCount + renumber.Length, 3 * AcGroupBlocks);
+        // The selector has ceil(log2(set count)) bits. With one set it has no bits.
+        this.WriteBits(32 - BitOperations.LeadingZeroCount((uint)AcHistogramSetCount - 1), 0, output);
 
-        histograms.Clear();
-        for (int group = 0; group < this.groupCount; group++)
+        AcPass acPass = this.acPasses[pass]!;
+        ReadOnlySpan<int> starts = acPass.StreamStarts;
+        Range range = starts[group]..starts[group + 1];
+        this.WriteStreamTokens(acPass.Streams, group, acPass.Values[range], acPass.Contexts[range], output);
+    }
+
+    /// <summary>
+    /// Returns the pooled AC state of the frame: the orders, the tokens and the entropy codes of each pass.
+    /// </summary>
+    private void DisposeAc()
+    {
+        for (int pass = 0; pass < this.acPassCount; pass++)
         {
-            Rectangle rectangle = this.GetAcGroupBlocks(group, blocks);
-            int unused = 0;
-            this.TokenizeAcGroup<AcTokenCount>(
-                varDct, rectangle, pass, passes, order, nonzeros, histograms, [], [], [], [], [], ref unused, output, cancellationToken);
+            this.acPasses[pass]?.Dispose();
+            this.acPasses[pass] = null;
         }
 
-        int clusterCount = ClusterHistograms(histograms, TokenAlphabetSize, MaximumClusterCount, false, clusterOf, clusters, totals, floats);
-
-        // The full context map. The AC contexts of the block contexts that DCT8 blocks do not use have no tokens. They use cluster 0, like
-        // the empty histograms.
-        using IMemoryOwner<int> mappedOwner = this.memoryAllocator.Allocate<int>(AcContextCount);
-        Span<int> mappedContexts = mappedOwner.GetSpan()[..AcContextCount];
-        GetAcHistogramOfContexts(mappedContexts);
-        for (int context = 0; context < AcContextCount; context++)
-        {
-            contextMap[context] = mappedContexts[context] < 0 ? (byte)0 : clusterOf[mappedContexts[context]];
-        }
-
-        this.WriteHistogramCodes(contextMap, clusters, clusterCount, renumber, values, lengths, codes, output);
-
-        // The AC groups write with the new cluster numbers.
-        foreach (ref byte cluster in clusterOf)
-        {
-            cluster = renumber[cluster];
-        }
+        this.acPassCount = 0;
     }
 
     /// <summary>
@@ -396,246 +627,240 @@ internal sealed partial class JxlEncoderCore
     /// <returns>The group in block coordinates.</returns>
     private Rectangle GetAcGroupBlocks(int group, Size blocks)
     {
-        int x = (group % this.groupColumns) * (GroupDimension / 8);
-        int y = (group / this.groupColumns) * (GroupDimension / 8);
-        return new Rectangle(x, y, Math.Min(GroupDimension / 8, blocks.Width - x), Math.Min(GroupDimension / 8, blocks.Height - y));
+        int x = (group % this.groupColumns) * AcGroupBlockDimension;
+        int y = (group / this.groupColumns) * AcGroupBlockDimension;
+        return new Rectangle(x, y, Math.Min(AcGroupBlockDimension, blocks.Width - x), Math.Min(AcGroupBlockDimension, blocks.Height - y));
     }
 
     /// <summary>
-    /// Stores the AC tokens of one pass of all AC groups, and writes the entropy code of the pass with the options of the effort, as
-    /// libjxl codes the AC tokens at efforts 3 to 10. The AC groups write their stored tokens with the code later.
+    /// Owns the coded data of one pass: the coefficient orders, the order tokens, the AC tokens of all groups with the first token of each
+    /// group, and the entropy code of the AC tokens.
     /// </summary>
-    /// <remarks>
-    /// The AC groups share the code of the pass, and each group writes its tokens as a separate stream. A count pass gives the exact token
-    /// count before the store pass. Efforts 9 and 10 copy runs of equal tokens in each group. libjxl keeps the copies of all groups only
-    /// when they save more than 0.2 bits for each token plus 16 bits.
-    /// </remarks>
-    /// <param name="varDct">The retained quantized coefficients.</param>
-    /// <param name="blocks">The block grid size of the frame.</param>
-    /// <param name="pass">The spectral pass index.</param>
-    /// <param name="passes">One full pass or three spectral passes.</param>
-    /// <param name="order">The natural DCT8 coefficient order.</param>
-    /// <param name="histograms">Scratch for the counted histograms, with <see cref="TokenAlphabetSize"/> counts each.</param>
-    /// <param name="nonzeros">Scratch for the nonzero counts of the blocks of one group.</param>
-    /// <param name="groupTokens">Receives the first token of each group, then the token count. The length is the group count plus one.</param>
-    /// <param name="tokenOwner">Receives the stored tokens: the values, then the contexts, each with the token count.</param>
-    /// <param name="output">The retained byte buffer.</param>
-    /// <param name="cancellationToken">The token checked between block rows.</param>
-    /// <returns>The entropy code of the pass. The caller disposes it.</returns>
-    private EntropyCode WriteAcCode(
-        JxlVarDctEncoder varDct,
-        Size blocks,
-        int pass,
-        int passes,
-        ReadOnlySpan<uint> order,
-        Span<uint> histograms,
-        Span<byte> nonzeros,
-        Span<int> groupTokens,
-        out IMemoryOwner<uint> tokenOwner,
-        Span<byte> output,
-        CancellationToken cancellationToken)
+    private sealed class AcPass : IDisposable
     {
-        // The count pass gives the exact number of tokens, so the store pass needs no bound.
-        int unused = 0;
-        histograms.Clear();
-        for (int group = 0; group < this.groupCount; group++)
+        /// <summary>
+        /// The allocator of the buffers.
+        /// </summary>
+        private readonly MemoryAllocator allocator;
+
+        /// <summary>
+        /// The number of AC groups of the frame.
+        /// </summary>
+        private readonly int groupCount;
+
+        /// <summary>
+        /// The first token of each group, then the token count, then a zero row width for each group stream.
+        /// </summary>
+        private readonly IMemoryOwner<int> indexOwner;
+
+        /// <summary>
+        /// The AC token values.
+        /// </summary>
+        private IMemoryOwner<uint> valueOwner;
+
+        /// <summary>
+        /// The AC token contexts.
+        /// </summary>
+        private IMemoryOwner<uint> contextOwner;
+
+        /// <summary>
+        /// The number of tokens that <see cref="valueOwner"/> and <see cref="contextOwner"/> hold.
+        /// </summary>
+        private int capacity;
+
+        /// <summary>
+        /// The pass order table, or null before <see cref="AllocateOrders"/> and after <see cref="EndGroups"/>.
+        /// </summary>
+        private IMemoryOwner<uint>? orderOwner;
+
+        /// <summary>
+        /// The order token values, then the order token contexts, each <see cref="orderTokenCapacity"/> long. Null when no order is sent.
+        /// </summary>
+        private IMemoryOwner<uint>? orderTokenOwner;
+
+        /// <summary>
+        /// The capacity of each half of <see cref="orderTokenOwner"/>.
+        /// </summary>
+        private int orderTokenCapacity;
+
+        /// <summary>
+        /// The number of order tokens.
+        /// </summary>
+        private int orderTokenCount;
+
+        /// <summary>
+        /// The entropy code of the AC tokens, valid when <see cref="hasStreams"/> is set.
+        /// </summary>
+        private EntropyStreams streams;
+
+        /// <summary>
+        /// Whether <see cref="streams"/> holds a code that this instance disposes.
+        /// </summary>
+        private bool hasStreams;
+
+        /// <summary>
+        /// Initializes a new instance of the <see cref="AcPass"/> class.
+        /// </summary>
+        /// <param name="allocator">The allocator of the buffers.</param>
+        /// <param name="groupCount">The number of AC groups of the frame.</param>
+        /// <param name="capacity">The first token capacity.</param>
+        public AcPass(MemoryAllocator allocator, int groupCount, int capacity)
         {
-            Rectangle rectangle = this.GetAcGroupBlocks(group, blocks);
-            this.TokenizeAcGroup<AcTokenCount>(
-                varDct, rectangle, pass, passes, order, nonzeros, histograms, [], [], [], [], [], ref unused, output, cancellationToken);
+            this.allocator = allocator;
+            this.groupCount = groupCount;
+            this.capacity = capacity;
+
+            // The row widths must be zero: the AC streams have no rows, so a run copy uses the distance symbol 0.
+            this.indexOwner = allocator.Allocate<int>((2 * groupCount) + 1, AllocationOptions.Clean);
+            this.valueOwner = allocator.Allocate<uint>(capacity);
+            this.contextOwner = allocator.Allocate<uint>(capacity);
         }
 
-        int tokenCount = 0;
-        foreach (uint count in histograms)
+        /// <summary>
+        /// Gets or sets the order families that the pass sends.
+        /// </summary>
+        public uint SentOrders { get; set; }
+
+        /// <summary>
+        /// Gets or sets the number of stored AC tokens.
+        /// </summary>
+        public int TokenCount { get; set; }
+
+        /// <summary>
+        /// Gets the pass order table of <see cref="JxlCoefficientOrderEncoder.OrderTableLength"/> scan positions.
+        /// </summary>
+        public ReadOnlySpan<uint> Orders => this.orderOwner!.GetSpan()[..JxlCoefficientOrderEncoder.OrderTableLength];
+
+        /// <summary>
+        /// Gets the AC token values, with the whole capacity.
+        /// </summary>
+        public Span<uint> Values => this.valueOwner.GetSpan()[..this.capacity];
+
+        /// <summary>
+        /// Gets the AC token contexts, with the whole capacity.
+        /// </summary>
+        public Span<uint> Contexts => this.contextOwner.GetSpan()[..this.capacity];
+
+        /// <summary>
+        /// Gets the first token of each group, then the token count.
+        /// </summary>
+        public Span<int> StreamStarts => this.indexOwner.GetSpan()[..(this.groupCount + 1)];
+
+        /// <summary>
+        /// Gets the row width of each group stream, which is zero.
+        /// </summary>
+        public ReadOnlySpan<int> RowWidths => this.indexOwner.GetSpan().Slice(this.groupCount + 1, this.groupCount);
+
+        /// <summary>
+        /// Gets the order token values.
+        /// </summary>
+        public ReadOnlySpan<uint> OrderTokenValues => this.orderTokenOwner!.GetSpan()[..this.orderTokenCount];
+
+        /// <summary>
+        /// Gets the order token contexts.
+        /// </summary>
+        public ReadOnlySpan<uint> OrderTokenContexts => this.orderTokenOwner!.GetSpan().Slice(this.orderTokenCapacity, this.orderTokenCount);
+
+        /// <summary>
+        /// Gets the entropy code of the AC tokens. <see cref="SetStreams"/> sets it.
+        /// </summary>
+        public EntropyStreams Streams => this.streams;
+
+        /// <summary>
+        /// Allocates the pass order table.
+        /// </summary>
+        /// <returns>The order table of <see cref="JxlCoefficientOrderEncoder.OrderTableLength"/> scan positions.</returns>
+        public Span<uint> AllocateOrders()
         {
-            tokenCount += (int)count;
+            this.orderOwner = this.allocator.Allocate<uint>(JxlCoefficientOrderEncoder.OrderTableLength);
+            return this.orderOwner.GetSpan()[..JxlCoefficientOrderEncoder.OrderTableLength];
         }
 
-        // The store pass keeps the value and the counted histogram of each token, in group order.
-        tokenOwner = this.memoryAllocator.Allocate<uint>(2 * tokenCount);
-        Span<uint> values = tokenOwner.GetSpan()[..tokenCount];
-        Span<uint> contexts = tokenOwner.GetSpan().Slice(tokenCount, tokenCount);
-        int stored = 0;
-        for (int group = 0; group < this.groupCount; group++)
+        /// <summary>
+        /// Converts the sent orders to permutation tokens. A pass without sent orders has no tokens.
+        /// </summary>
+        /// <param name="cancellationToken">The token checked for each family.</param>
+        public void TokenizeOrders(CancellationToken cancellationToken)
         {
-            groupTokens[group] = stored;
-            Rectangle rectangle = this.GetAcGroupBlocks(group, blocks);
-            this.TokenizeAcGroup<AcTokenStore>(
-                varDct, rectangle, pass, passes, order, nonzeros, [], [], [], [], values, contexts, ref stored, output, cancellationToken);
-        }
-
-        groupTokens[this.groupCount] = stored;
-
-        JxlEntropyOptions options = JxlEntropyOptions.ForAc(this.encoder.Effort);
-        bool useCopies = options.Lz77Method == JxlLz77Method.Rle && this.ApplyAcRunCopies(histograms, groupTokens, ref tokenOwner);
-        if (useCopies)
-        {
-            tokenCount = groupTokens[this.groupCount];
-            values = tokenOwner.GetSpan()[..tokenCount];
-            contexts = tokenOwner.GetSpan().Slice(tokenCount, tokenCount);
-        }
-
-        // The stored context map covers all AC contexts. A context of a block context that DCT8 blocks do not use has no tokens.
-        using IMemoryOwner<int> mappedOwner = this.memoryAllocator.Allocate<int>(AcContextCount);
-        Span<int> mappedContexts = mappedOwner.GetSpan()[..AcContextCount];
-        GetAcHistogramOfContexts(mappedContexts);
-        return this.WriteEntropyCode(options, values, contexts, AcHistogramCount, useCopies, mappedContexts, [], output);
-    }
-
-    /// <summary>
-    /// Copies the runs of equal tokens of each AC group, as the libjxl run-length search does for the AC tokens at efforts 9 and 10. The
-    /// AC tokens have no row width, so a copy from the token before has distance symbol 0.
-    /// </summary>
-    /// <param name="histograms">The counted histograms of the tokens. They give the token costs.</param>
-    /// <param name="groupTokens">The first token of each group, then the token count. It receives the new offsets when the copies stay.</param>
-    /// <param name="tokenOwner">The stored tokens. It receives the tokens with the copies when the copies stay.</param>
-    /// <returns><see langword="true"/> when the copies stay.</returns>
-    private bool ApplyAcRunCopies(ReadOnlySpan<uint> histograms, Span<int> groupTokens, ref IMemoryOwner<uint> tokenOwner)
-    {
-        int tokenCount = groupTokens[this.groupCount];
-        ReadOnlySpan<uint> values = tokenOwner.GetSpan()[..tokenCount];
-        ReadOnlySpan<uint> contexts = tokenOwner.GetSpan().Slice(tokenCount, tokenCount);
-
-        // The token costs come from the counts of all groups, as libjxl estimates them from all streams of the code.
-        using IMemoryOwner<float> bitOwner = this.memoryAllocator.Allocate<float>(histograms.Length);
-        Span<float> tokenBits = bitOwner.GetSpan()[..histograms.Length];
-        GetTokenBits(histograms, TokenAlphabetSize, false, tokenBits);
-
-        // A copy covers at least 3 tokens, so each group has at most n / 3 + 1 copies, and fewer than n / 4 + 1 runs.
-        int copyCapacity = 3 * ((tokenCount / CopyMinimumLength) + this.groupCount);
-        int runCapacity = 2 * ((tokenCount / (CopyMinimumLength + 1)) + this.groupCount);
-        using IMemoryOwner<int> copyOwner = this.memoryAllocator.Allocate<int>(copyCapacity + runCapacity + this.groupCount + 1);
-        using IMemoryOwner<uint> partialOwner = this.memoryAllocator.Allocate<uint>(4 * TokenAlphabetSize);
-        Span<int> copies = copyOwner.GetSpan()[..copyCapacity];
-        Span<int> runs = copyOwner.GetSpan().Slice(copyCapacity, runCapacity);
-        Span<int> groupCopies = copyOwner.GetSpan().Slice(copyCapacity + runCapacity, this.groupCount + 1);
-        float saving = 0;
-        int copyEntries = 0;
-        int copiedTokens = 0;
-        for (int group = 0; group < this.groupCount; group++)
-        {
-            groupCopies[group] = copyEntries;
-            int start = groupTokens[group];
-            int length = groupTokens[group + 1] - start;
-            if (length == 0)
+            if (this.SentOrders == 0)
             {
-                continue;
+                return;
             }
 
-            // The run search of the stream writer finds the runs. Its partial histograms are not used here.
-            ReadOnlySpan<uint> groupValues = values.Slice(start, length);
-            partialOwner.GetSpan().Clear();
-            int runCount = CountTokens(groupValues, [], partialOwner.GetSpan(), runs);
-            ReadOnlySpan<uint> groupContexts = contexts.Slice(start, length);
-            int copyCount = SelectRunCopies(groupValues, groupContexts, tokenBits, runs[..(2 * runCount)], 0, copies[copyEntries..], out float groupSaving);
-            saving += groupSaving;
-            for (int c = 0; c < copyCount; c++)
+            this.orderTokenCapacity = JxlCoefficientOrderEncoder.GetMaximumTokenCount(this.SentOrders);
+            this.orderTokenOwner = this.allocator.Allocate<uint>(2 * this.orderTokenCapacity);
+            Span<uint> tokens = this.orderTokenOwner.GetSpan();
+            this.orderTokenCount = JxlCoefficientOrderEncoder.TokenizeOrders(
+                this.SentOrders,
+                this.Orders,
+                this.allocator,
+                tokens[..this.orderTokenCapacity],
+                tokens.Slice(this.orderTokenCapacity, this.orderTokenCapacity),
+                cancellationToken);
+        }
+
+        /// <summary>
+        /// Starts the tokens of one group: stores the first token of the group, and grows the token buffers to hold the largest token
+        /// count of the group.
+        /// </summary>
+        /// <param name="group">The AC group index. Groups start in index order.</param>
+        /// <param name="bound">The largest number of tokens of the group.</param>
+        public void BeginGroup(int group, int bound)
+        {
+            this.StreamStarts[group] = this.TokenCount;
+            int required = this.TokenCount + bound;
+            if (required <= this.capacity)
             {
-                copiedTokens += copies[copyEntries + (3 * c) + 1];
+                return;
             }
 
-            copyEntries += 3 * copyCount;
+            // Doubling keeps the copy cost of all growth below one copy of the final tokens.
+            int newCapacity = Math.Max(required, 2 * this.capacity);
+            IMemoryOwner<uint> values = this.allocator.Allocate<uint>(newCapacity);
+            IMemoryOwner<uint> contexts = this.allocator.Allocate<uint>(newCapacity);
+            this.valueOwner.GetSpan()[..this.TokenCount].CopyTo(values.GetSpan());
+            this.contextOwner.GetSpan()[..this.TokenCount].CopyTo(contexts.GetSpan());
+            this.valueOwner.Dispose();
+            this.contextOwner.Dispose();
+            this.valueOwner = values;
+            this.contextOwner = contexts;
+            this.capacity = newCapacity;
         }
 
-        groupCopies[this.groupCount] = copyEntries;
-        if (saving <= (tokenCount * 0.2F) + 16)
+        /// <summary>
+        /// Ends the tokens of the last group: stores the token count and returns the order table, which the tokens no longer need.
+        /// </summary>
+        public void EndGroups()
         {
-            return false;
+            this.StreamStarts[this.groupCount] = this.TokenCount;
+            this.orderOwner?.Dispose();
+            this.orderOwner = null;
         }
 
-        // The tokens with the copies: each copy replaces its tokens with a length token and a distance token.
-        int newCount = tokenCount - copiedTokens + (2 * (copyEntries / 3));
-        IMemoryOwner<uint> newOwner = this.memoryAllocator.Allocate<uint>(2 * newCount);
-        Span<uint> newValues = newOwner.GetSpan()[..newCount];
-        Span<uint> newContexts = newOwner.GetSpan().Slice(newCount, newCount);
-        int written = 0;
-        for (int group = 0; group < this.groupCount; group++)
+        /// <summary>
+        /// Keeps the entropy code of the AC tokens. The instance disposes it.
+        /// </summary>
+        /// <param name="value">The entropy code with the tokens of each group stream.</param>
+        public void SetStreams(EntropyStreams value)
         {
-            int start = groupTokens[group];
-            int length = groupTokens[group + 1] - start;
-            ReadOnlySpan<int> copyRange = copies[groupCopies[group]..groupCopies[group + 1]];
-            int groupNewCount = length;
-            for (int c = 0; c < copyRange.Length; c += 3)
+            this.streams = value;
+            this.hasStreams = true;
+        }
+
+        /// <inheritdoc/>
+        public void Dispose()
+        {
+            if (this.hasStreams)
             {
-                groupNewCount += 2 - copyRange[c + 1];
+                this.streams.Dispose();
+                this.hasStreams = false;
             }
 
-            groupTokens[group] = written;
-            GetTokens(
-                values.Slice(start, length),
-                contexts.Slice(start, length),
-                copyRange,
-                AcHistogramCount,
-                newValues.Slice(written, groupNewCount),
-                newContexts.Slice(written, groupNewCount));
-            written += groupNewCount;
+            this.orderOwner?.Dispose();
+            this.orderTokenOwner?.Dispose();
+            this.indexOwner.Dispose();
+            this.valueOwner.Dispose();
+            this.contextOwner.Dispose();
         }
-
-        groupTokens[this.groupCount] = written;
-        tokenOwner.Dispose();
-        tokenOwner = newOwner;
-        return true;
-    }
-
-    /// <summary>
-    /// Gets the counted histogram of each AC context with the default block context map, or -1 for a context that DCT8 blocks do not use.
-    /// </summary>
-    /// <param name="mappedContexts">Receives the counted histogram of each AC context.</param>
-    private static void GetAcHistogramOfContexts(Span<int> mappedContexts)
-    {
-        // The contexts are the nonzero-count contexts of each block context, then the coefficient contexts of each block context. The
-        // counted histograms of the Y block context come first, then those of the shared X and B block context.
-        ReadOnlySpan<byte> blockContextMap = JxlAcContexts.DefaultBlockContextMap;
-        int yBlockContext = blockContextMap[0];
-        int xbBlockContext = blockContextMap[JxlCoefficientOrder.OrderCount];
-        const int countContexts = JxlConstants.DefaultBlockContextCount * JxlConstants.NonzeroContextCount;
-        for (int context = 0; context < mappedContexts.Length; context++)
-        {
-            int blockContext = context < countContexts
-                ? context % JxlConstants.DefaultBlockContextCount
-                : (context - countContexts) / JxlConstants.ZeroDensityContextCount;
-
-            int local = context < countContexts
-                ? context / JxlConstants.DefaultBlockContextCount
-                : JxlConstants.NonzeroContextCount + ((context - countContexts) % JxlConstants.ZeroDensityContextCount);
-
-            mappedContexts[context] = blockContext == yBlockContext ? local : blockContext == xbBlockContext ? AcBlockContextSize + local : -1;
-        }
-    }
-
-    /// <summary>
-    /// Counts the AC tokens in the histograms.
-    /// </summary>
-    private readonly struct AcTokenCount : IAcTokenOperation
-    {
-        /// <inheritdoc/>
-        public static bool Writes => false;
-
-        /// <inheritdoc/>
-        public static bool Stores => false;
-    }
-
-    /// <summary>
-    /// Writes the AC tokens with the prefix codes of their clusters.
-    /// </summary>
-    private readonly struct AcTokenWrite : IAcTokenOperation
-    {
-        /// <inheritdoc/>
-        public static bool Writes => true;
-
-        /// <inheritdoc/>
-        public static bool Stores => false;
-    }
-
-    /// <summary>
-    /// Stores the AC tokens with their counted histograms for the entropy code of efforts 3 to 10.
-    /// </summary>
-    private readonly struct AcTokenStore : IAcTokenOperation
-    {
-        /// <inheritdoc/>
-        public static bool Writes => false;
-
-        /// <inheritdoc/>
-        public static bool Stores => true;
     }
 }

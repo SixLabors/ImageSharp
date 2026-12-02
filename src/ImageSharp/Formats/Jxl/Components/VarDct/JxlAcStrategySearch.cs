@@ -16,8 +16,8 @@ namespace SixLabors.ImageSharp.Formats.Jxl.Components.VarDct;
 /// </summary>
 /// <remarks>
 /// <para>
-/// Effort 4 and lower use DCT8 for every block. Effort 5 and higher first choose the best eight-by-eight transform of each
-/// block. Effort 5 tries DCT8, DCT4X4, DCT2X2 and IDENTITY; effort 6 and higher also try DCT4X8, DCT8X4 and the four AFV
+/// The search runs at effort 5 and higher. Lower efforts use DCT8 for every block. The search first chooses the best
+/// eight-by-eight transform of each block. Effort 5 tries DCT8, DCT4X4, DCT2X2 and IDENTITY; effort 6 and higher also try DCT4X8, DCT8X4 and the four AFV
 /// transforms. Then the search merges blocks into larger DCTs, up to 64x64, when the estimated cost goes down. Effort 5 tries
 /// only the merges at aligned positions. Effort 6 and higher also try 16x16 and 32x32 merges at unaligned positions.
 /// </para>
@@ -155,11 +155,6 @@ internal sealed class JxlAcStrategySearch : IDisposable
     private const byte Dct32X64 = 20;
 
     /// <summary>
-    /// The libjxl speed tier of effort 4. This tier and the faster tiers use DCT8 only.
-    /// </summary>
-    private const int CheetahSpeedTier = 6;
-
-    /// <summary>
     /// The libjxl speed tier of effort 5. This tier and the faster tiers skip the unaligned merges.
     /// </summary>
     private const int HareSpeedTier = 5;
@@ -200,10 +195,9 @@ internal sealed class JxlAcStrategySearch : IDisposable
     private const float EntropyMultiplier64X64 = 2.25F;
 
     /// <summary>
-    /// The pooled storage: the tile workspace, then the weight planes, then the dequantization planes.
-    /// It is null at effort 4 and lower, because DCT8 needs no search.
+    /// The pooled tile workspace.
     /// </summary>
-    private readonly IMemoryOwner<float>? buffer;
+    private readonly IMemoryOwner<float> buffer;
 
     /// <summary>
     /// The libjxl speed tier: ten minus the effort.
@@ -236,17 +230,12 @@ internal sealed class JxlAcStrategySearch : IDisposable
     private readonly int scratchLength;
 
     /// <summary>
-    /// The offset of the first weight plane in <see cref="buffer"/>.
-    /// </summary>
-    private readonly int matrixStart;
-
-    /// <summary>
     /// The length of all weight planes. The dequantization planes follow at this distance.
     /// </summary>
     private readonly int matrixLength;
 
     /// <summary>
-    /// The offset of each matrix family's three weight planes, relative to <see cref="matrixStart"/>.
+    /// The offset of the three weight planes of each matrix family in the matrices of <see cref="Search"/>.
     /// </summary>
     private InlineArray13<int> matrixOffsets;
 
@@ -293,16 +282,19 @@ internal sealed class JxlAcStrategySearch : IDisposable
     /// <summary>
     /// Initializes a new instance of the <see cref="JxlAcStrategySearch"/> class.
     /// </summary>
-    /// <param name="allocator">The allocator of the workspace and the matrices.</param>
+    /// <param name="allocator">The allocator of the workspace.</param>
     /// <param name="distance">The positive perceptual distance.</param>
-    /// <param name="effort">The effort, from 1 through 10.</param>
-    public JxlAcStrategySearch(MemoryAllocator allocator, float distance, int effort)
+    /// <param name="effort">The effort, from 5 through 10. See <see cref="UsesSearch"/>.</param>
+    /// <param name="matrixOffsets">The offset of the three weight planes of each family in the matrices of <see cref="Search"/>.</param>
+    /// <param name="matrixLength">The length of all weight planes. The dequantization planes follow at this offset.</param>
+    public JxlAcStrategySearch(
+        MemoryAllocator allocator,
+        float distance,
+        int effort,
+        ReadOnlySpan<int> matrixOffsets,
+        int matrixLength)
     {
         this.speedTier = 10 - effort;
-        if (this.speedTier >= CheetahSpeedTier)
-        {
-            return;
-        }
 
         // The cost has two parts: an estimate of the bits of the block and the information loss of the quantization.
         // The distance scales the weights of both parts.
@@ -344,45 +336,12 @@ internal sealed class JxlAcStrategySearch : IDisposable
             adjusted[i] = multiplier;
         }
 
-        // The searched strategies use the matrix families 0 through 12. Each family has three component planes.
-        Span<int> offsets = this.matrixOffsets;
-        int matrixLength = 0;
-        for (int family = 0; family < MatrixFamilyCount; family++)
-        {
-            offsets[family] = matrixLength;
-            matrixLength += 3 * BlockDimension * BlockDimension * JxlQuantization.MatrixBlockWidths[family] * JxlQuantization.MatrixBlockHeights[family];
-        }
-
+        // The searched strategies use the matrix families 0 through 12. Each family has three component planes. The caller
+        // generates the matrices once for the frame and passes them to each search.
+        matrixOffsets[..MatrixFamilyCount].CopyTo(this.matrixOffsets);
         this.scratchLength = JxlDct.GetScratchLength(Dct64X64);
-        this.matrixStart = ScratchOffset + this.scratchLength;
         this.matrixLength = matrixLength;
-        this.buffer = allocator.Allocate<float>(this.matrixStart + (2 * matrixLength));
-        Span<float> buffer = this.buffer.Memory.Span;
-
-        InlineArray128<float> parametersStorage = default;
-        Span<float> parameters = parametersStorage;
-        for (int family = 0; family < MatrixFamilyCount; family++)
-        {
-            // The rows of a matrix follow the shorter axis and the columns the longer axis, as in the coefficient layout.
-            int rows = JxlQuantization.MatrixBlockWidths[family];
-            int columns = JxlQuantization.MatrixBlockHeights[family];
-            int area = BlockDimension * BlockDimension * rows * columns;
-            Span<float> weights = buffer.Slice(this.matrixStart + offsets[family], 3 * area);
-            Span<float> dequantization = buffer.Slice(this.matrixStart + matrixLength + offsets[family], 3 * area);
-            JxlQuantization.MatrixDescription description = JxlQuantization.GetLibraryMatrix(family, parameters);
-            JxlQuantization.GenerateMatrix(description, parameters, BlockDimension * rows, BlockDimension * columns, weights, CancellationToken.None);
-            weights.CopyTo(dequantization);
-            JxlQuantization.InvertQuantizationWeights(dequantization);
-
-            // Zero the weights of the lowest frequencies. Those coefficients go to the DC image, so the cost ignores them.
-            for (int component = 0; component < 3; component++)
-            {
-                for (int y = 0; y < rows; y++)
-                {
-                    weights.Slice((component * area) + (y * BlockDimension * columns), columns).Clear();
-                }
-            }
-        }
+        this.buffer = allocator.Allocate<float>(ScratchOffset + this.scratchLength);
     }
 
     /// <summary>
@@ -433,6 +392,13 @@ internal sealed class JxlAcStrategySearch : IDisposable
     private static ReadOnlySpan<float> ChannelMultipliers => [20441408.586549744F, 1F, 1.2667700813876164F];
 
     /// <summary>
+    /// Gets a value indicating whether an effort runs the strategy search. Lower efforts use DCT8 for every block.
+    /// </summary>
+    /// <param name="effort">The effort, from 1 through 10.</param>
+    /// <returns><see langword="true"/> at effort 5 and higher.</returns>
+    public static bool UsesSearch(int effort) => effort >= 5;
+
+    /// <summary>
     /// Chooses the transform strategy of every block of the frame.
     /// </summary>
     /// <param name="opsinX">The X plane, after the inverse Gaborish filter, padded with edge samples to a multiple of eight on both axes.</param>
@@ -445,6 +411,10 @@ internal sealed class JxlAcStrategySearch : IDisposable
     /// <param name="baseCorrelationX">The base Y-to-X correlation of the frame.</param>
     /// <param name="baseCorrelationB">The base Y-to-B correlation of the frame.</param>
     /// <param name="colorScale">The scale of one correlation map step: one divided by the color factor.</param>
+    /// <param name="matrices">
+    /// The weight planes of the matrix families 0 through 12, then their dequantization planes, as
+    /// <see cref="JxlQuantization.GenerateLibraryMatrices"/> writes them. The lowest-frequency weights are zero.
+    /// </param>
     /// <param name="strategies">
     /// The output map, with one byte for each block. Bit zero marks the first block of a transform; the higher bits hold the raw strategy.
     /// </param>
@@ -463,22 +433,12 @@ internal sealed class JxlAcStrategySearch : IDisposable
         float baseCorrelationX,
         float baseCorrelationB,
         float colorScale,
+        ReadOnlySpan<float> matrices,
         Buffer2D<byte> strategies,
         CancellationToken cancellationToken)
     {
         int blockColumns = strategies.Width;
         int blockRows = strategies.Height;
-        if (this.buffer is null)
-        {
-            // Effort 4 and lower: DCT8 everywhere. Every block is the first block of its own transform.
-            for (int y = 0; y < blockRows; y++)
-            {
-                strategies.DangerousGetRowSpan(y).Fill(FirstBlockFlag);
-            }
-
-            return;
-        }
-
         Span<float> buffer = this.buffer.Memory.Span;
         Span<float> pixels = buffer.Slice(PixelsOffset, 3 * TileArea);
         Span<float> mask = buffer.Slice(MaskOffset, TileArea);
@@ -518,7 +478,7 @@ internal sealed class JxlAcStrategySearch : IDisposable
                 this.correlations[1] = 0F;
                 this.correlations[2] = baseCorrelationB + (correlationB.DangerousGetRowSpan(tileY)[tileX] * colorScale);
 
-                this.ProcessTile(buffer);
+                this.ProcessTile(buffer, matrices);
                 for (int y = 0; y < this.tileRows; y++)
                 {
                     tileStrategies.Slice(y * TileBlocks, this.tileColumns).CopyTo(strategies.DangerousGetRowSpan(blockY + y).Slice(blockX, this.tileColumns));
@@ -528,18 +488,19 @@ internal sealed class JxlAcStrategySearch : IDisposable
     }
 
     /// <inheritdoc />
-    public void Dispose() => this.buffer?.Dispose();
+    public void Dispose() => this.buffer.Dispose();
 
     /// <summary>
     /// Chooses the strategies of the current tile.
     /// </summary>
-    /// <param name="buffer">The workspace and the matrices.</param>
+    /// <param name="buffer">The tile workspace.</param>
+    /// <param name="matrices">The weight planes, then the dequantization planes, at <see cref="matrixOffsets"/>.</param>
     /// <remarks>
     /// First the search chooses the best eight-by-eight transform of each block. Then it merges blocks into larger transforms,
     /// from the smallest merges up, when a larger transform costs less than the current transforms that it covers.
     /// DCT16X8 and DCT8X16 compete fairly in one step, as do DCT32X16 and DCT16X32, and DCT64X32 and DCT32X64.
     /// </remarks>
-    private void ProcessTile(Span<float> buffer)
+    private void ProcessTile(Span<float> buffer, ReadOnlySpan<float> matrices)
     {
         int rows = this.tileRows;
         int columns = this.tileColumns;
@@ -551,7 +512,7 @@ internal sealed class JxlAcStrategySearch : IDisposable
         {
             for (int x = 0; x < columns; x++)
             {
-                byte best = this.FindBest8X8Transform(buffer, x, y, out float entropy);
+                byte best = this.FindBest8X8Transform(buffer, matrices, x, y, out float entropy);
                 this.SetStrategy(x, y, best);
                 entropies[(y * TileBlocks) + x] = entropy * this.multiplier8X8;
             }
@@ -578,7 +539,7 @@ internal sealed class JxlAcStrategySearch : IDisposable
                         {
                             if (((y | x) % 8) == 0)
                             {
-                                this.FindBestFirstLevelDivision(buffer, 8, x, y, multiplier, EntropyMultiplier64X64);
+                                this.FindBestFirstLevelDivision(buffer, matrices, 8, x, y, multiplier, EntropyMultiplier64X64);
                             }
 
                             continue;
@@ -602,7 +563,7 @@ internal sealed class JxlAcStrategySearch : IDisposable
                         {
                             if (((y | x) % 4) == 0)
                             {
-                                this.FindBestFirstLevelDivision(buffer, 4, x, y, multiplier, EntropyMultiplier32X32);
+                                this.FindBestFirstLevelDivision(buffer, matrices, 4, x, y, multiplier, EntropyMultiplier32X32);
                             }
 
                             continue;
@@ -621,7 +582,7 @@ internal sealed class JxlAcStrategySearch : IDisposable
                         {
                             if (((y | x) % 2) == 0)
                             {
-                                this.FindBestFirstLevelDivision(buffer, 2, x, y, multiplier, EntropyMultiplier16X16);
+                                this.FindBestFirstLevelDivision(buffer, matrices, 2, x, y, multiplier, EntropyMultiplier16X16);
                             }
 
                             continue;
@@ -639,7 +600,7 @@ internal sealed class JxlAcStrategySearch : IDisposable
                     }
 
                     // A partial tile has an odd last row or column. Its rectangles come from the plain merge.
-                    this.TryMerge(buffer, strategy, x, y, multiplier, mergePriorities[i]);
+                    this.TryMerge(buffer, matrices, strategy, x, y, multiplier, mergePriorities[i]);
                 }
             }
         }
@@ -656,7 +617,7 @@ internal sealed class JxlAcStrategySearch : IDisposable
             {
                 if (((y | x) % 2) != 0)
                 {
-                    this.FindBestFirstLevelDivision(buffer, 2, x, y, EntropyMultiplier16X8, EntropyMultiplier16X16);
+                    this.FindBestFirstLevelDivision(buffer, matrices, 2, x, y, EntropyMultiplier16X8, EntropyMultiplier16X16);
                 }
             }
         }
@@ -669,7 +630,7 @@ internal sealed class JxlAcStrategySearch : IDisposable
             {
                 if (((y | x) % 4) != 0)
                 {
-                    this.FindBestFirstLevelDivision(buffer, 4, x, y, EntropyMultiplier16X32, EntropyMultiplier32X32);
+                    this.FindBestFirstLevelDivision(buffer, matrices, 4, x, y, EntropyMultiplier16X32, EntropyMultiplier32X32);
                 }
             }
         }
@@ -678,12 +639,13 @@ internal sealed class JxlAcStrategySearch : IDisposable
     /// <summary>
     /// Finds the eight-by-eight transform with the lowest cost for one block.
     /// </summary>
-    /// <param name="buffer">The workspace and the matrices.</param>
+    /// <param name="buffer">The tile workspace.</param>
+    /// <param name="matrices">The weight planes, then the dequantization planes, at <see cref="matrixOffsets"/>.</param>
     /// <param name="blockX">The block column in the tile.</param>
     /// <param name="blockY">The block row in the tile.</param>
     /// <param name="entropy">The cost of the chosen transform.</param>
     /// <returns>The chosen raw strategy.</returns>
-    private byte FindBest8X8Transform(Span<float> buffer, int blockX, int blockY, out float entropy)
+    private byte FindBest8X8Transform(Span<float> buffer, ReadOnlySpan<float> matrices, int blockX, int blockY, out float entropy)
     {
         ReadOnlySpan<byte> strategies = Strategies8X8;
         ReadOnlySpan<byte> limits = SpeedTierLimits8X8;
@@ -697,7 +659,7 @@ internal sealed class JxlAcStrategySearch : IDisposable
                 continue;
             }
 
-            float candidate = this.EstimateEntropy(buffer, strategies[i], multipliers[i], blockX, blockY);
+            float candidate = this.EstimateEntropy(buffer, matrices, strategies[i], multipliers[i], blockX, blockY);
             if (candidate < best)
             {
                 bestStrategy = strategies[i];
@@ -712,13 +674,14 @@ internal sealed class JxlAcStrategySearch : IDisposable
     /// <summary>
     /// Replaces the transforms of one area with one larger transform when its cost is lower.
     /// </summary>
-    /// <param name="buffer">The workspace and the matrices.</param>
+    /// <param name="buffer">The tile workspace.</param>
+    /// <param name="matrices">The weight planes, then the dequantization planes, at <see cref="matrixOffsets"/>.</param>
     /// <param name="strategy">The candidate raw strategy.</param>
     /// <param name="blockX">The first block column of the candidate in the tile.</param>
     /// <param name="blockY">The first block row of the candidate in the tile.</param>
     /// <param name="entropyMultiplier">The cost multiplier of the candidate.</param>
     /// <param name="priority">The priority of the candidate.</param>
-    private void TryMerge(Span<float> buffer, byte strategy, int blockX, int blockY, float entropyMultiplier, byte priority)
+    private void TryMerge(Span<float> buffer, ReadOnlySpan<float> matrices, byte strategy, int blockX, int blockY, float entropyMultiplier, byte priority)
     {
         Span<float> entropies = this.entropyEstimates;
         Span<byte> priorities = this.priorities;
@@ -741,7 +704,7 @@ internal sealed class JxlAcStrategySearch : IDisposable
             }
         }
 
-        float candidate = this.EstimateEntropy(buffer, strategy, entropyMultiplier, blockX, blockY);
+        float candidate = this.EstimateEntropy(buffer, matrices, strategy, entropyMultiplier, blockX, blockY);
         if (candidate >= current)
         {
             return;
@@ -759,7 +722,8 @@ internal sealed class JxlAcStrategySearch : IDisposable
     /// <summary>
     /// Chooses between the current transforms of a square, the square DCT, and two halves split vertically or horizontally.
     /// </summary>
-    /// <param name="buffer">The workspace and the matrices.</param>
+    /// <param name="buffer">The tile workspace.</param>
+    /// <param name="matrices">The weight planes, then the dequantization planes, at <see cref="matrixOffsets"/>.</param>
     /// <param name="blocks">The square size in blocks: two, four or eight.</param>
     /// <param name="blockX">The first block column of the square in the tile.</param>
     /// <param name="blockY">The first block row of the square in the tile.</param>
@@ -769,7 +733,14 @@ internal sealed class JxlAcStrategySearch : IDisposable
     /// A square can have vertical halves or horizontal halves, but not both. The method compares the two splits fairly: each
     /// half takes the lower of its own cost and the cost of the transforms that it covers.
     /// </remarks>
-    private void FindBestFirstLevelDivision(Span<float> buffer, int blocks, int blockX, int blockY, float splitMultiplier, float squareMultiplier)
+    private void FindBestFirstLevelDivision(
+        Span<float> buffer,
+        ReadOnlySpan<float> matrices,
+        int blocks,
+        int blockX,
+        int blockY,
+        float splitMultiplier,
+        float squareMultiplier)
     {
         int half = blocks / 2;
         byte vertical = blocks == 2 ? Dct16X8 : blocks == 4 ? Dct32X16 : Dct64X32;
@@ -811,12 +782,12 @@ internal sealed class JxlAcStrategySearch : IDisposable
         {
             if ((strategies[(blockY * TileBlocks) + blockX] >> 1) != vertical)
             {
-                left = this.EstimateEntropy(buffer, vertical, splitMultiplier, blockX, blockY);
+                left = this.EstimateEntropy(buffer, matrices, vertical, splitMultiplier, blockX, blockY);
             }
 
             if ((strategies[(blockY * TileBlocks) + blockX + half] >> 1) != vertical)
             {
-                right = this.EstimateEntropy(buffer, vertical, splitMultiplier, blockX + half, blockY);
+                right = this.EstimateEntropy(buffer, matrices, vertical, splitMultiplier, blockX + half, blockY);
             }
         }
 
@@ -824,16 +795,16 @@ internal sealed class JxlAcStrategySearch : IDisposable
         {
             if ((strategies[(blockY * TileBlocks) + blockX] >> 1) != horizontal)
             {
-                top = this.EstimateEntropy(buffer, horizontal, splitMultiplier, blockX, blockY);
+                top = this.EstimateEntropy(buffer, matrices, horizontal, splitMultiplier, blockX, blockY);
             }
 
             if ((strategies[((blockY + half) * TileBlocks) + blockX] >> 1) != horizontal)
             {
-                bottom = this.EstimateEntropy(buffer, horizontal, splitMultiplier, blockX, blockY + half);
+                bottom = this.EstimateEntropy(buffer, matrices, horizontal, splitMultiplier, blockX, blockY + half);
             }
         }
 
-        float squareEntropy = this.EstimateEntropy(buffer, square, squareMultiplier, blockX, blockY);
+        float squareEntropy = this.EstimateEntropy(buffer, matrices, square, squareMultiplier, blockX, blockY);
         float verticalCost = MathF.Min(left, quadrants[0] + quadrants[2]) + MathF.Min(right, quadrants[1] + quadrants[3]);
         float horizontalCost = MathF.Min(top, quadrants[0] + quadrants[1]) + MathF.Min(bottom, quadrants[2] + quadrants[3]);
         if (squareEntropy < verticalCost && squareEntropy < horizontalCost)
@@ -991,7 +962,8 @@ internal sealed class JxlAcStrategySearch : IDisposable
     /// <summary>
     /// Estimates the cost of one transform at one position of the tile.
     /// </summary>
-    /// <param name="buffer">The workspace and the matrices.</param>
+    /// <param name="buffer">The tile workspace.</param>
+    /// <param name="matrices">The weight planes, then the dequantization planes, at <see cref="matrixOffsets"/>.</param>
     /// <param name="strategy">The raw strategy.</param>
     /// <param name="entropyMultiplier">The cost multiplier of the strategy.</param>
     /// <param name="blockX">The first block column in the tile.</param>
@@ -1002,7 +974,7 @@ internal sealed class JxlAcStrategySearch : IDisposable
     /// The information loss is the eighth-power mean of the masked spatial quantization error, divided by the quantization norm.
     /// The low frequencies have zero weights, so they add no cost. They go to the DC image.
     /// </remarks>
-    private float EstimateEntropy(Span<float> buffer, byte strategy, float entropyMultiplier, int blockX, int blockY)
+    private float EstimateEntropy(Span<float> buffer, ReadOnlySpan<float> matrices, byte strategy, float entropyMultiplier, int blockX, int blockY)
     {
         int columns = JxlCoefficientOrder.StrategyWidths[strategy];
         int rows = JxlCoefficientOrder.StrategyHeights[strategy];
@@ -1054,15 +1026,15 @@ internal sealed class JxlAcStrategySearch : IDisposable
             quantNorm = default(TensorPrimitives_.Exp2Operator).Invoke(default(TensorPrimitives_.Log2Operator).Invoke(quantNorm) * (1F / 16F));
         }
 
-        int matrixOffset = this.matrixStart + this.matrixOffsets[JxlQuantization.QuantizationFamilies[strategy]];
+        int matrixOffset = this.matrixOffsets[JxlQuantization.QuantizationFamilies[strategy]];
         ReadOnlySpan<float> maskOffsets = MaskOffsets;
         ReadOnlySpan<float> channelMultipliers = ChannelMultipliers;
         float entropy = 0F;
         float loss = 0F;
         for (int c = 0; c < 3; c++)
         {
-            ReadOnlySpan<float> weights = buffer.Slice(matrixOffset + (c * size), size);
-            ReadOnlySpan<float> dequantization = buffer.Slice(this.matrixLength + matrixOffset + (c * size), size);
+            ReadOnlySpan<float> weights = matrices.Slice(matrixOffset + (c * size), size);
+            ReadOnlySpan<float> dequantization = matrices.Slice(this.matrixLength + matrixOffset + (c * size), size);
             QuantizeCoefficients(
                 coefficients.Slice(c * size, size),
                 coefficients.Slice(size, size),

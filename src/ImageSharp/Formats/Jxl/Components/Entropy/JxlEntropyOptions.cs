@@ -72,8 +72,12 @@ internal readonly struct JxlEntropyOptions
     /// Whether the streams belong to a modular frame. The modular streams of a VarDCT frame get no run copies and no hybrid integer
     /// search below effort 8, and the zero predictor does not change their copy search.
     /// </param>
+    /// <param name="extraDcPrecision">
+    /// Whether the VarDCT DC streams use an extra DC precision bit. Then efforts 1 to 7 also search two hybrid integer configurations,
+    /// because the finer DC residuals need a better configuration.
+    /// </param>
     /// <returns>The options.</returns>
-    public static JxlEntropyOptions ForModular(int effort, bool zeroPredictor, bool modularMode)
+    public static JxlEntropyOptions ForModular(int effort, bool zeroPredictor, bool modularMode, bool extraDcPrecision)
     {
         JxlClustering clustering = JxlClustering.Best;
         JxlHybridUintMethod hybridUintMethod = JxlHybridUintMethod.Best;
@@ -82,11 +86,11 @@ internal readonly struct JxlEntropyOptions
         if (effort <= 7)
         {
             // Effort 1 uses the fastest distribution search. In a modular frame, efforts 5 to 7 search run copies and two hybrid integer
-            // configurations.
+            // configurations. A VarDCT frame with the extra DC precision searches the two configurations at every effort up to 7.
             clustering = JxlClustering.Fast;
             ansHistogramStrategy = effort == 1 ? JxlAnsHistogramStrategy.Fast : JxlAnsHistogramStrategy.Approximate;
             lz77Method = modularMode && effort >= 5 ? JxlLz77Method.Rle : JxlLz77Method.None;
-            hybridUintMethod = modularMode && effort >= 5 ? JxlHybridUintMethod.Fast : JxlHybridUintMethod.None;
+            hybridUintMethod = extraDcPrecision || (modularMode && effort >= 5) ? JxlHybridUintMethod.Fast : JxlHybridUintMethod.None;
         }
         else
         {
@@ -118,6 +122,14 @@ internal readonly struct JxlEntropyOptions
         JxlLz77Method lz77Method = effort <= 8 ? JxlLz77Method.None : JxlLz77Method.Rle;
         return new JxlEntropyOptions(clustering, hybridUintMethod, lz77Method, ansHistogramStrategy, false);
     }
+
+    /// <summary>
+    /// Gets the choices for the coefficient order stream of a VarDCT pass, as libjxl makes them at every effort: its default histogram
+    /// parameters, with the best clustering, the best hybrid integer search, run copies and the precise distribution search.
+    /// </summary>
+    /// <returns>The options.</returns>
+    public static JxlEntropyOptions ForCoefficientOrders()
+        => new(JxlClustering.Best, JxlHybridUintMethod.Best, JxlLz77Method.Rle, JxlAnsHistogramStrategy.Precise, false);
 
     /// <summary>
     /// Gets the choices for the stream of an entropy-coded context map, as libjxl makes them at every effort. The stream of a context

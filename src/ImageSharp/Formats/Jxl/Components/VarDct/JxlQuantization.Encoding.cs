@@ -6,217 +6,304 @@ using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using System.Runtime.Intrinsics;
 using SixLabors.ImageSharp.Common.Helpers;
+using SixLabors.ImageSharp.Memory;
 
 namespace SixLabors.ImageSharp.Formats.Jxl.Components.VarDct;
 
 internal static partial class JxlQuantization
 {
     /// <summary>
-    /// Prepares the fast DCT8 quantizers and frame fields for a positive perceptual distance.
+    /// Gets the number of values in the three component planes of one quantization family.
     /// </summary>
-    /// <param name="distance">The perceptual distance, at least 0.05.</param>
-    /// <returns>The serialized quantizers and the multipliers shared by every frame block.</returns>
-    public static EncoderSettings CreateEncoderSettings(float distance)
+    /// <param name="family">The quantization family, from zero through 16.</param>
+    /// <returns>Three times the coefficient count of the family.</returns>
+    public static int GetMatrixLength(int family) => MatrixComponentCount * BlockSize * BlockSize * MatrixBlockWidths[family] * MatrixBlockHeights[family];
+
+    /// <summary>
+    /// Generates the forward weights and the dequantization factors of one default quantization family.
+    /// </summary>
+    /// <param name="family">The quantization family, from zero through 16.</param>
+    /// <param name="weights">
+    /// The X, Y and B forward weight planes, with <see cref="GetMatrixLength"/> values. The rows follow the shorter axis and the
+    /// columns the longer axis, as in the coefficient layout. The encoder multiplies each coefficient by its weight. The weights of
+    /// the lowest frequencies are zero.
+    /// </param>
+    /// <param name="dequantization">The reciprocal of each weight, in the same layout. The decoder multiplies each quantized value by it.</param>
+    public static void GenerateLibraryMatrices(int family, Span<float> weights, Span<float> dequantization)
     {
-        float quantDc = JxlAdaptiveQuantization.InitialQuantDc(distance);
+        InlineArray128<float> parametersStorage = default;
+        Span<float> parameters = parametersStorage;
+        int rows = MatrixBlockWidths[family];
+        int columns = MatrixBlockHeights[family];
+        MatrixDescription description = GetLibraryMatrix(family, parameters);
+        GenerateMatrix(description, parameters, BlockSize * rows, BlockSize * columns, weights, CancellationToken.None);
+        weights.CopyTo(dequantization);
+        InvertQuantizationWeights(dequantization);
 
-        // The fast path uses the constant field of the efforts below 5. Its median is the AC target, and its deviation is zero.
-        float quantAc = JxlAdaptiveQuantization.GetConstantQuant(distance);
-        JxlAdaptiveQuantization.ComputeGlobalScale(quantDc, quantAc, 0F, out int globalScale, out int dcQuantizer);
-        float inverseScale = 65536F / globalScale;
-        int acQuantizer = (int)Math.Clamp((quantAc * inverseScale) + .5F, 1F, 256F);
-
-        // X precision increases at these distance boundaries. The fast path does not scan pixels
-        // for additional chroma adjustments, so B keeps the neutral matrix scale code two.
-        int xScale = 3;
-        xScale += distance > 2.5F ? 1 : 0;
-        xScale += distance > 5.5F ? 1 : 0;
-        xScale += distance > 9.5F ? 1 : 0;
-
-        // The fast path does not apply inverse Gaborish before the forward DCT.
-        int epfIterations = JxlEpfSharpness.GetIterations(distance);
-        return new EncoderSettings(globalScale, dcQuantizer, acQuantizer, xScale, 2, epfIterations);
+        // The first 'columns' positions of the first 'rows' rows are the lowest frequencies. The DC image codes them, so their
+        // quantized AC values must be zero. Zero weights give zero values, and the chroma-from-luma residuals of X and B then keep
+        // the whole low-frequency part for the DC image. The dequantization planes keep their values.
+        int area = BlockSize * BlockSize * rows * columns;
+        for (int component = 0; component < MatrixComponentCount; component++)
+        {
+            for (int y = 0; y < rows; y++)
+            {
+                weights.Slice((component * area) + (y * BlockSize * columns), columns).Clear();
+            }
+        }
     }
 
     /// <summary>
-    /// Quantizes one DCT8 block in Y, X, B order and replaces its Y plane with reconstructed AC values.
+    /// Selects the X and B matrix scale codes of a VarDCT frame.
     /// </summary>
-    /// <param name="coefficients">Three contiguous 64-value X, Y and B planes. DC values are quantized separately.</param>
-    /// <param name="weights">Three disjoint 64-value forward quantization weight planes.</param>
-    /// <param name="dequantization">The corresponding three disjoint reciprocal weight planes.</param>
-    /// <param name="x">The caller-owned 64-value X coefficient output.</param>
-    /// <param name="y">The caller-owned 64-value Y coefficient output.</param>
-    /// <param name="b">The caller-owned 64-value B coefficient output.</param>
-    /// <param name="settings">The frame quantizers prepared before block traversal.</param>
-    /// <param name="correlation">The X-from-Y and B-from-Y AC correlation ratios.</param>
-    public static void QuantizeDct8Block(
-        Span<float> coefficients,
-        ReadOnlySpan<float> weights,
-        ReadOnlySpan<float> dequantization,
-        Span<int> x,
-        Span<int> y,
-        Span<int> b,
-        in EncoderSettings settings,
-        Vector2 correlation)
+    /// <param name="x">The X plane, padded to whole blocks, before inverse Gaborish.</param>
+    /// <param name="y">The Y plane, with the same layout.</param>
+    /// <param name="b">The B plane, with the same layout.</param>
+    /// <param name="distance">The positive perceptual distance.</param>
+    /// <param name="effort">The encoder effort, from 1 through 10.</param>
+    /// <param name="xScale">The 3-bit X scale code. Each code above two multiplies the X weights by 1.25.</param>
+    /// <param name="bScale">The 3-bit B scale code. Each code above two multiplies the B weights by 1.25.</param>
+    /// <remarks>
+    /// The X code starts at three and increases by one at each distance above 2.5, 5.5 and 9.5. At effort 7 and up, the
+    /// largest neighbor differences of the frame can increase both codes. Frames with sharp chroma edges then keep more chroma precision.
+    /// </remarks>
+    public static void ComputeMatrixScales(Buffer2D<float> x, Buffer2D<float> y, Buffer2D<float> b, float distance, int effort, out int xScale, out int bScale)
     {
-        // DC is serialized through its modular stream. This AC quantizer clears its output slots;
-        // the caller fills them with separately quantized DC values after this call. The forward weight is zero,
-        // so reconstructed AC Y at DC is zero and cannot change X or B DC through correlation.
-        x[0] = y[0] = b[0] = 0;
-        coefficients[64] = 0F;
-        Vector4 bias = DefaultBias;
-        ref float input = ref MemoryMarshal.GetReference(coefficients);
-        ref float forward = ref MemoryMarshal.GetReference(weights);
-        ref float inverse = ref MemoryMarshal.GetReference(dequantization);
-        ref int outputX = ref MemoryMarshal.GetReference(x);
-        ref int outputY = ref MemoryMarshal.GetReference(y);
-        ref int outputB = ref MemoryMarshal.GetReference(b);
+        xScale = 3;
+        xScale += distance > 2.5F ? 1 : 0;
+        xScale += distance > 5.5F ? 1 : 0;
+        xScale += distance > 9.5F ? 1 : 0;
+        bScale = 2;
+        if (effort < 7)
+        {
+            return;
+        }
+
+        // The statistics use the left and top neighbors of each sample, so the first row and column are only neighbors.
+        float differenceX = 0F;
+        float differenceB = 0F;
+        float exposedBlue = 0F;
+        for (int row = 1; row < x.Height; row++)
+        {
+            differenceX = MathF.Max(differenceX, GetMaximumGradient(x.DangerousGetRowSpan(row), x.DangerousGetRowSpan(row - 1)));
+            AccumulateBlueGradient(
+                y.DangerousGetRowSpan(row),
+                b.DangerousGetRowSpan(row),
+                y.DangerousGetRowSpan(row - 1),
+                b.DangerousGetRowSpan(row - 1),
+                ref differenceB,
+                ref exposedBlue);
+        }
+
+        // The thresholds are double-precision constants. Each single-precision statistic is widened before the comparison.
+        int pixelatedX = differenceX >= .026D ? 3 : differenceX >= .022D ? 2 : differenceX >= .015D ? 1 : 0;
+        int exposed = exposedBlue >= .13D ? 1 : 0;
+        int pixelatedB = differenceB > .38D ? 2 + exposed : differenceB > .33D ? 1 + exposed : differenceB > .28D ? exposed : 0;
+        xScale = Math.Max(xScale, 2 + pixelatedX);
+        bScale = 2 + pixelatedB;
+    }
+
+    /// <summary>
+    /// Gets the largest absolute difference of each sample of a row from its left and top neighbors.
+    /// </summary>
+    /// <param name="row">The current row. Column zero is only a neighbor.</param>
+    /// <param name="above">The previous row, with the same width.</param>
+    /// <returns>The largest difference, or zero for a row of one sample.</returns>
+    private static float GetMaximumGradient(ReadOnlySpan<float> row, ReadOnlySpan<float> above)
+    {
+        int width = row.Length;
+        ref float current = ref MemoryMarshal.GetReference(row);
+        ref float top = ref MemoryMarshal.GetReference(above);
+        Vector128<float> lanes = Vector128<float>.Zero;
         int i = 1;
 
-        // Each lane holds one natural-order coefficient. Complete unaligned loads stay inside
-        // indices one through sixty-three. Descending widths leave only a scalar remainder.
-        // Quantize Y first, apply the shared bias and reciprocal weights, then remove that
-        // reconstructed Y contribution from X and B before their own quantization.
+        // Lane k holds column i + k. The left neighbor is the same load moved back by one column. The maximum is exact,
+        // so the lane order and the final reduction give the scalar result. Each wider accumulator folds into 128 bits.
         if (Vector512.IsHardwareAccelerated)
         {
-            nuint count = (64 - i).Vector512Count<float>();
+            Vector512<float> maximum = Vector512<float>.Zero;
+            nuint count = (width - i).Vector512Count<float>();
             for (nuint block = 0; block < count; block++, i += Vector512<float>.Count)
             {
-                // Natural coefficient positions select the upper-left four-by-four dead zone.
-                // Starting at one leaves DC untouched; unaligned batches can cross quadrant boundaries.
-                Vector512<int> indices = Vector512<int>.Indices + Vector512.Create(i);
-                Vector512<int> low = Vector512.LessThan(indices, Vector512.Create(32))
-                    & Vector512.LessThan(indices & Vector512.Create(7), Vector512.Create(4));
-
-                Vector512<float> thresholdY = Vector512.ConditionalSelect(
-                    low.AsSingle(), Vector512.Create(.56F), Vector512.Create(.62F));
-
-                Vector512<float> thresholdChroma = Vector512.ConditionalSelect(
-                    low.AsSingle(), Vector512.Create(.58F), Vector512.Create(.62F));
-
-                Vector512<int> quantizedY = QuantizeAc(
-                    Vector512.LoadUnsafe(ref input, (nuint)(64 + i)),
-                    Vector512.LoadUnsafe(ref forward, (nuint)(64 + i)),
-                    settings.AcMultipliers.Y,
-                    thresholdY);
-
-                quantizedY.StoreUnsafe(ref outputY, (nuint)i);
-                Vector512<float> reconstructedY = DequantizeAc(
-                    quantizedY, Vector512.LoadUnsafe(ref inverse, (nuint)(64 + i)), settings.InverseAcScale, bias.Y, bias.W);
-
-                reconstructedY.StoreUnsafe(ref input, (nuint)(64 + i));
-                Vector512<float> residualX = Vector512.MultiplyAddEstimate(
-                    Vector512.Create(-correlation.X), reconstructedY, Vector512.LoadUnsafe(ref input, (nuint)i));
-
-                Vector512<float> residualB = Vector512.MultiplyAddEstimate(
-                    Vector512.Create(-correlation.Y), reconstructedY, Vector512.LoadUnsafe(ref input, (nuint)(128 + i)));
-
-                QuantizeAc(residualX, Vector512.LoadUnsafe(ref forward, (nuint)i), settings.AcMultipliers.X, thresholdChroma)
-                    .StoreUnsafe(ref outputX, (nuint)i);
-
-                QuantizeAc(residualB, Vector512.LoadUnsafe(ref forward, (nuint)(128 + i)), settings.AcMultipliers.Z, thresholdChroma)
-                    .StoreUnsafe(ref outputB, (nuint)i);
+                Vector512<float> value = Vector512.LoadUnsafe(ref current, (nuint)i);
+                Vector512<float> left = Vector512.Abs(value - Vector512.LoadUnsafe(ref current, (nuint)(i - 1)));
+                maximum = Vector512.Max(maximum, Vector512.Max(left, Vector512.Abs(value - Vector512.LoadUnsafe(ref top, (nuint)i))));
             }
+
+            Vector256<float> half = Vector256.Max(maximum.GetLower(), maximum.GetUpper());
+            lanes = Vector128.Max(lanes, Vector128.Max(half.GetLower(), half.GetUpper()));
         }
 
         if (Vector256.IsHardwareAccelerated)
         {
-            nuint count = (64 - i).Vector256Count<float>();
+            Vector256<float> maximum = Vector256<float>.Zero;
+            nuint count = (width - i).Vector256Count<float>();
             for (nuint block = 0; block < count; block++, i += Vector256<float>.Count)
             {
-                // Natural coefficient positions select the upper-left four-by-four dead zone.
-                // Starting at one leaves DC untouched; unaligned batches can cross quadrant boundaries.
-                Vector256<int> indices = Vector256<int>.Indices + Vector256.Create(i);
-                Vector256<int> low = Vector256.LessThan(indices, Vector256.Create(32))
-                    & Vector256.LessThan(indices & Vector256.Create(7), Vector256.Create(4));
-
-                Vector256<float> thresholdY = Vector256.ConditionalSelect(
-                    low.AsSingle(), Vector256.Create(.56F), Vector256.Create(.62F));
-
-                Vector256<float> thresholdChroma = Vector256.ConditionalSelect(
-                    low.AsSingle(), Vector256.Create(.58F), Vector256.Create(.62F));
-
-                Vector256<int> quantizedY = QuantizeAc(
-                    Vector256.LoadUnsafe(ref input, (nuint)(64 + i)),
-                    Vector256.LoadUnsafe(ref forward, (nuint)(64 + i)),
-                    settings.AcMultipliers.Y,
-                    thresholdY);
-
-                quantizedY.StoreUnsafe(ref outputY, (nuint)i);
-                Vector256<float> reconstructedY = DequantizeAc(
-                    quantizedY, Vector256.LoadUnsafe(ref inverse, (nuint)(64 + i)), settings.InverseAcScale, bias.Y, bias.W);
-
-                reconstructedY.StoreUnsafe(ref input, (nuint)(64 + i));
-                Vector256<float> residualX = Vector256.MultiplyAddEstimate(
-                    Vector256.Create(-correlation.X), reconstructedY, Vector256.LoadUnsafe(ref input, (nuint)i));
-
-                Vector256<float> residualB = Vector256.MultiplyAddEstimate(
-                    Vector256.Create(-correlation.Y), reconstructedY, Vector256.LoadUnsafe(ref input, (nuint)(128 + i)));
-
-                QuantizeAc(residualX, Vector256.LoadUnsafe(ref forward, (nuint)i), settings.AcMultipliers.X, thresholdChroma)
-                    .StoreUnsafe(ref outputX, (nuint)i);
-
-                QuantizeAc(residualB, Vector256.LoadUnsafe(ref forward, (nuint)(128 + i)), settings.AcMultipliers.Z, thresholdChroma)
-                    .StoreUnsafe(ref outputB, (nuint)i);
+                Vector256<float> value = Vector256.LoadUnsafe(ref current, (nuint)i);
+                Vector256<float> left = Vector256.Abs(value - Vector256.LoadUnsafe(ref current, (nuint)(i - 1)));
+                maximum = Vector256.Max(maximum, Vector256.Max(left, Vector256.Abs(value - Vector256.LoadUnsafe(ref top, (nuint)i))));
             }
+
+            lanes = Vector128.Max(lanes, Vector128.Max(maximum.GetLower(), maximum.GetUpper()));
         }
 
         if (Vector128.IsHardwareAccelerated)
         {
-            nuint count = (64 - i).Vector128Count<float>();
+            nuint count = (width - i).Vector128Count<float>();
             for (nuint block = 0; block < count; block++, i += Vector128<float>.Count)
             {
-                // Natural coefficient positions select the upper-left four-by-four dead zone.
-                // Starting at one leaves DC untouched; unaligned batches can cross quadrant boundaries.
-                Vector128<int> indices = Vector128<int>.Indices + Vector128.Create(i);
-                Vector128<int> low = Vector128.LessThan(indices, Vector128.Create(32))
-                    & Vector128.LessThan(indices & Vector128.Create(7), Vector128.Create(4));
-
-                Vector128<float> thresholdY = Vector128.ConditionalSelect(
-                    low.AsSingle(), Vector128.Create(.56F), Vector128.Create(.62F));
-
-                Vector128<float> thresholdChroma = Vector128.ConditionalSelect(
-                    low.AsSingle(), Vector128.Create(.58F), Vector128.Create(.62F));
-
-                Vector128<int> quantizedY = QuantizeAc(
-                    Vector128.LoadUnsafe(ref input, (nuint)(64 + i)),
-                    Vector128.LoadUnsafe(ref forward, (nuint)(64 + i)),
-                    settings.AcMultipliers.Y,
-                    thresholdY);
-
-                quantizedY.StoreUnsafe(ref outputY, (nuint)i);
-                Vector128<float> reconstructedY = DequantizeAc(
-                    quantizedY, Vector128.LoadUnsafe(ref inverse, (nuint)(64 + i)), settings.InverseAcScale, bias.Y, bias.W);
-
-                reconstructedY.StoreUnsafe(ref input, (nuint)(64 + i));
-                Vector128<float> residualX = Vector128.MultiplyAddEstimate(
-                    Vector128.Create(-correlation.X), reconstructedY, Vector128.LoadUnsafe(ref input, (nuint)i));
-
-                Vector128<float> residualB = Vector128.MultiplyAddEstimate(
-                    Vector128.Create(-correlation.Y), reconstructedY, Vector128.LoadUnsafe(ref input, (nuint)(128 + i)));
-
-                QuantizeAc(residualX, Vector128.LoadUnsafe(ref forward, (nuint)i), settings.AcMultipliers.X, thresholdChroma)
-                    .StoreUnsafe(ref outputX, (nuint)i);
-
-                QuantizeAc(residualB, Vector128.LoadUnsafe(ref forward, (nuint)(128 + i)), settings.AcMultipliers.Z, thresholdChroma)
-                    .StoreUnsafe(ref outputB, (nuint)i);
+                Vector128<float> value = Vector128.LoadUnsafe(ref current, (nuint)i);
+                Vector128<float> left = Vector128.Abs(value - Vector128.LoadUnsafe(ref current, (nuint)(i - 1)));
+                lanes = Vector128.Max(lanes, Vector128.Max(left, Vector128.Abs(value - Vector128.LoadUnsafe(ref top, (nuint)i))));
             }
         }
 
-        for (; i < 64; i++)
+        float result = MathF.Max(MathF.Max(lanes.GetElement(0), lanes.GetElement(1)), MathF.Max(lanes.GetElement(2), lanes.GetElement(3)));
+        for (; i < width; i++)
         {
-            bool low = i < 32 && (i & 7) < 4;
-            float thresholdY = low ? .56F : .62F;
-            float thresholdChroma = low ? .58F : .62F;
-            int quantizedY = QuantizeAc(Unsafe.Add(ref input, 64 + i), Unsafe.Add(ref forward, 64 + i), settings.AcMultipliers.Y, thresholdY);
-            Unsafe.Add(ref outputY, i) = quantizedY;
-            float reconstructedY = DequantizeAc(quantizedY, Unsafe.Add(ref inverse, 64 + i), settings.InverseAcScale, bias.Y, bias.W);
-            Unsafe.Add(ref input, 64 + i) = reconstructedY;
-            float residualX = float.MultiplyAddEstimate(-correlation.X, reconstructedY, Unsafe.Add(ref input, i));
-            float residualB = float.MultiplyAddEstimate(-correlation.Y, reconstructedY, Unsafe.Add(ref input, 128 + i));
-            Unsafe.Add(ref outputX, i) = QuantizeAc(residualX, Unsafe.Add(ref forward, i), settings.AcMultipliers.X, thresholdChroma);
-            Unsafe.Add(ref outputB, i) = QuantizeAc(residualB, Unsafe.Add(ref forward, 128 + i), settings.AcMultipliers.Z, thresholdChroma);
+            float value = Unsafe.Add(ref current, (nuint)i);
+            float left = MathF.Abs(value - Unsafe.Add(ref current, (nuint)(i - 1)));
+            result = MathF.Max(result, MathF.Max(left, MathF.Abs(value - Unsafe.Add(ref top, (nuint)i))));
         }
+
+        return result;
+    }
+
+    /// <summary>
+    /// Adds one row to the blue statistics: the largest change of B - Y between neighbors, and the largest exposed blue edge.
+    /// </summary>
+    /// <param name="y">The current Y row. Column zero is only a neighbor.</param>
+    /// <param name="b">The current B row.</param>
+    /// <param name="aboveY">The previous Y row.</param>
+    /// <param name="aboveB">The previous B row.</param>
+    /// <param name="difference">The largest absolute difference of B - Y from its left and top neighbors.</param>
+    /// <param name="exposed">
+    /// The largest value of (B - 1.2 * Y) * (|B - left B| + |B - top B|). The start value is zero, and a negative first factor
+    /// gives a value of zero or less. Thus the maximum needs no sign test.
+    /// </param>
+    private static void AccumulateBlueGradient(
+        ReadOnlySpan<float> y,
+        ReadOnlySpan<float> b,
+        ReadOnlySpan<float> aboveY,
+        ReadOnlySpan<float> aboveB,
+        ref float difference,
+        ref float exposed)
+    {
+        int width = y.Length;
+        ref float currentY = ref MemoryMarshal.GetReference(y);
+        ref float currentB = ref MemoryMarshal.GetReference(b);
+        ref float topY = ref MemoryMarshal.GetReference(aboveY);
+        ref float topB = ref MemoryMarshal.GetReference(aboveB);
+        Vector128<float> differences = Vector128<float>.Zero;
+        Vector128<float> edges = Vector128<float>.Zero;
+        int i = 1;
+
+        // Lane k holds column i + k. B - 1.2 * Y uses double precision and rounds to single precision once, as the scalar form does.
+        // Widen gives the low and high lane halves as doubles, and Narrow joins them again in the same lane order.
+        if (Vector512.IsHardwareAccelerated)
+        {
+            Vector512<float> differenceLanes = Vector512<float>.Zero;
+            Vector512<float> edgeLanes = Vector512<float>.Zero;
+            nuint count = (width - i).Vector512Count<float>();
+            for (nuint block = 0; block < count; block++, i += Vector512<float>.Count)
+            {
+                Vector512<float> valueY = Vector512.LoadUnsafe(ref currentY, (nuint)i);
+                Vector512<float> valueB = Vector512.LoadUnsafe(ref currentB, (nuint)i);
+                Vector512<float> leftB = Vector512.LoadUnsafe(ref currentB, (nuint)(i - 1));
+                Vector512<float> upB = Vector512.LoadUnsafe(ref topB, (nuint)i);
+                Vector512<float> chroma = valueB - valueY;
+                Vector512<float> left = Vector512.Abs(chroma - (leftB - Vector512.LoadUnsafe(ref currentY, (nuint)(i - 1))));
+                Vector512<float> up = Vector512.Abs(chroma - (upB - Vector512.LoadUnsafe(ref topY, (nuint)i)));
+                differenceLanes = Vector512.Max(differenceLanes, Vector512.Max(left, up));
+
+                (Vector512<double> lowerY, Vector512<double> upperY) = Vector512.Widen(valueY);
+                (Vector512<double> lowerB, Vector512<double> upperB) = Vector512.Widen(valueB);
+                Vector512<double> factor = Vector512.Create(1.2D);
+                Vector512<float> blue = Vector512.Narrow(lowerB - (lowerY * factor), upperB - (upperY * factor));
+                Vector512<float> gradient = Vector512.Abs(valueB - leftB) + Vector512.Abs(valueB - upB);
+                edgeLanes = Vector512.Max(edgeLanes, blue * gradient);
+            }
+
+            Vector256<float> differenceHalf = Vector256.Max(differenceLanes.GetLower(), differenceLanes.GetUpper());
+            Vector256<float> edgeHalf = Vector256.Max(edgeLanes.GetLower(), edgeLanes.GetUpper());
+            differences = Vector128.Max(differences, Vector128.Max(differenceHalf.GetLower(), differenceHalf.GetUpper()));
+            edges = Vector128.Max(edges, Vector128.Max(edgeHalf.GetLower(), edgeHalf.GetUpper()));
+        }
+
+        if (Vector256.IsHardwareAccelerated)
+        {
+            Vector256<float> differenceLanes = Vector256<float>.Zero;
+            Vector256<float> edgeLanes = Vector256<float>.Zero;
+            nuint count = (width - i).Vector256Count<float>();
+            for (nuint block = 0; block < count; block++, i += Vector256<float>.Count)
+            {
+                Vector256<float> valueY = Vector256.LoadUnsafe(ref currentY, (nuint)i);
+                Vector256<float> valueB = Vector256.LoadUnsafe(ref currentB, (nuint)i);
+                Vector256<float> leftB = Vector256.LoadUnsafe(ref currentB, (nuint)(i - 1));
+                Vector256<float> upB = Vector256.LoadUnsafe(ref topB, (nuint)i);
+                Vector256<float> chroma = valueB - valueY;
+                Vector256<float> left = Vector256.Abs(chroma - (leftB - Vector256.LoadUnsafe(ref currentY, (nuint)(i - 1))));
+                Vector256<float> up = Vector256.Abs(chroma - (upB - Vector256.LoadUnsafe(ref topY, (nuint)i)));
+                differenceLanes = Vector256.Max(differenceLanes, Vector256.Max(left, up));
+
+                (Vector256<double> lowerY, Vector256<double> upperY) = Vector256.Widen(valueY);
+                (Vector256<double> lowerB, Vector256<double> upperB) = Vector256.Widen(valueB);
+                Vector256<double> factor = Vector256.Create(1.2D);
+                Vector256<float> blue = Vector256.Narrow(lowerB - (lowerY * factor), upperB - (upperY * factor));
+                Vector256<float> gradient = Vector256.Abs(valueB - leftB) + Vector256.Abs(valueB - upB);
+                edgeLanes = Vector256.Max(edgeLanes, blue * gradient);
+            }
+
+            differences = Vector128.Max(differences, Vector128.Max(differenceLanes.GetLower(), differenceLanes.GetUpper()));
+            edges = Vector128.Max(edges, Vector128.Max(edgeLanes.GetLower(), edgeLanes.GetUpper()));
+        }
+
+        if (Vector128.IsHardwareAccelerated)
+        {
+            nuint count = (width - i).Vector128Count<float>();
+            for (nuint block = 0; block < count; block++, i += Vector128<float>.Count)
+            {
+                Vector128<float> valueY = Vector128.LoadUnsafe(ref currentY, (nuint)i);
+                Vector128<float> valueB = Vector128.LoadUnsafe(ref currentB, (nuint)i);
+                Vector128<float> leftB = Vector128.LoadUnsafe(ref currentB, (nuint)(i - 1));
+                Vector128<float> upB = Vector128.LoadUnsafe(ref topB, (nuint)i);
+                Vector128<float> chroma = valueB - valueY;
+                Vector128<float> left = Vector128.Abs(chroma - (leftB - Vector128.LoadUnsafe(ref currentY, (nuint)(i - 1))));
+                Vector128<float> up = Vector128.Abs(chroma - (upB - Vector128.LoadUnsafe(ref topY, (nuint)i)));
+                differences = Vector128.Max(differences, Vector128.Max(left, up));
+
+                (Vector128<double> lowerY, Vector128<double> upperY) = Vector128.Widen(valueY);
+                (Vector128<double> lowerB, Vector128<double> upperB) = Vector128.Widen(valueB);
+                Vector128<double> factor = Vector128.Create(1.2D);
+                Vector128<float> blue = Vector128.Narrow(lowerB - (lowerY * factor), upperB - (upperY * factor));
+                Vector128<float> gradient = Vector128.Abs(valueB - leftB) + Vector128.Abs(valueB - upB);
+                edges = Vector128.Max(edges, blue * gradient);
+            }
+        }
+
+        float differenceResult = MathF.Max(
+            MathF.Max(differences.GetElement(0), differences.GetElement(1)),
+            MathF.Max(differences.GetElement(2), differences.GetElement(3)));
+
+        float edgeResult = MathF.Max(MathF.Max(edges.GetElement(0), edges.GetElement(1)), MathF.Max(edges.GetElement(2), edges.GetElement(3)));
+        for (; i < width; i++)
+        {
+            float valueY = Unsafe.Add(ref currentY, (nuint)i);
+            float valueB = Unsafe.Add(ref currentB, (nuint)i);
+            float leftB = Unsafe.Add(ref currentB, (nuint)(i - 1));
+            float upB = Unsafe.Add(ref topB, (nuint)i);
+            float chroma = valueB - valueY;
+            float left = MathF.Abs(chroma - (leftB - Unsafe.Add(ref currentY, (nuint)(i - 1))));
+            float up = MathF.Abs(chroma - (upB - Unsafe.Add(ref topY, (nuint)i)));
+            differenceResult = MathF.Max(differenceResult, MathF.Max(left, up));
+
+            float blue = (float)(valueB - (valueY * 1.2D));
+            edgeResult = MathF.Max(edgeResult, blue * (MathF.Abs(valueB - leftB) + MathF.Abs(valueB - upB)));
+        }
+
+        difference = MathF.Max(difference, differenceResult);
+        exposed = MathF.Max(exposed, edgeResult);
     }
 
     /// <summary>
@@ -349,81 +436,4 @@ internal static partial class JxlQuantization
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public static Vector512<float> DequantizeAc(Vector512<int> quantized, Vector512<float> inverseWeight, float step, float unitBias, float numerator)
         => (AdjustBias(Vector512.ConvertToSingle(quantized), unitBias, numerator) * inverseWeight) * Vector512.Create(step);
-
-    /// <summary>
-    /// Retains serialized frame quantizers and their derived single-precision multipliers.
-    /// </summary>
-    public readonly struct EncoderSettings
-    {
-        /// <summary>
-        /// Initializes a new instance of the <see cref="EncoderSettings"/> struct.
-        /// </summary>
-        /// <param name="globalScale">The positive scale with sixteen fraction bits.</param>
-        /// <param name="dcQuantizer">The positive integer DC quantizer.</param>
-        /// <param name="acQuantizer">The integer AC quantizer from one through 256.</param>
-        /// <param name="xScale">The encoded X matrix scale.</param>
-        /// <param name="bScale">The encoded B matrix scale.</param>
-        /// <param name="epfIterations">The edge-preserving filter iteration count.</param>
-        public EncoderSettings(int globalScale, int dcQuantizer, int acQuantizer, int xScale, int bScale, int epfIterations)
-        {
-            this.GlobalScale = globalScale;
-            this.DcQuantizer = dcQuantizer;
-            this.AcQuantizer = acQuantizer;
-            this.XQuantizationScale = xScale;
-            this.BQuantizationScale = bScale;
-            this.EpfIterations = epfIterations;
-
-            // Matrix scale code two is neutral. Each larger code multiplies the forward matrix
-            // by 1.25; the decoder uses the reciprocal factor on reconstructed coefficients.
-            this.Scale = globalScale * (1F / 65536F);
-            float acScale = this.Scale * acQuantizer;
-            this.AcMultipliers = new Vector3(acScale * MathF.Pow(1.25F, xScale - 2), acScale, acScale * MathF.Pow(1.25F, bScale - 2));
-            this.InverseAcScale = (65536F / globalScale) / acQuantizer;
-        }
-
-        /// <summary>
-        /// Gets the positive encoded global scale with sixteen fraction bits.
-        /// </summary>
-        public int GlobalScale { get; }
-
-        /// <summary>
-        /// Gets the integer DC quantizer.
-        /// </summary>
-        public int DcQuantizer { get; }
-
-        /// <summary>
-        /// Gets the integer AC quantizer from one through 256.
-        /// </summary>
-        public int AcQuantizer { get; }
-
-        /// <summary>
-        /// Gets the encoded X matrix scale.
-        /// </summary>
-        public int XQuantizationScale { get; }
-
-        /// <summary>
-        /// Gets the encoded B matrix scale.
-        /// </summary>
-        public int BQuantizationScale { get; }
-
-        /// <summary>
-        /// Gets the edge-preserving filter iteration count.
-        /// </summary>
-        public int EpfIterations { get; }
-
-        /// <summary>
-        /// Gets the encoded global scale converted to coefficient units.
-        /// </summary>
-        public float Scale { get; }
-
-        /// <summary>
-        /// Gets the reciprocal AC scale used before component matrix scaling.
-        /// </summary>
-        public float InverseAcScale { get; }
-
-        /// <summary>
-        /// Gets the X, Y and B forward AC multipliers.
-        /// </summary>
-        public Vector3 AcMultipliers { get; }
-    }
 }

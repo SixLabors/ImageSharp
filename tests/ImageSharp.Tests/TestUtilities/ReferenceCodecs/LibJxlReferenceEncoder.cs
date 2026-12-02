@@ -45,6 +45,11 @@ public sealed unsafe class LibJxlReferenceEncoder : ImageEncoder
     public bool Progressive { get; init; }
 
     /// <summary>
+    /// Gets the native effort of lossy encoding, from 1 through 10. The default is one. Lossless encoding ignores it.
+    /// </summary>
+    public int Effort { get; init; } = 1;
+
+    /// <summary>
     /// Gets the RGB or grayscale output profile. Null selects sRGB. Source pixels are converted from working sRGB before native encoding.
     /// </summary>
     public IccProfile IccProfile { get; init; }
@@ -165,10 +170,9 @@ public sealed unsafe class LibJxlReferenceEncoder : ImageEncoder
 
             // Lossless binary32 samples use signed integer carriers. Differences between carriers can exceed the signed range.
             // Effort four is the first native tier that honors the selected predictor instead of forcing a fixed tree.
-            Check(encoder, NativeJxl.JxlEncoderFrameSettingsSetOption(
-                settings,
-                JxlEncoderFrameSettingId.JXL_ENC_FRAME_SETTING_EFFORT,
-                this.Distance == 0 && binary32Samples ? 4 : 1));
+            // Lossy encoding uses the requested effort, so it can match the managed encoder at the same effort.
+            int effort = this.Distance > 0 ? this.Effort : binary32Samples ? 4 : 1;
+            Check(encoder, NativeJxl.JxlEncoderFrameSettingsSetOption(settings, JxlEncoderFrameSettingId.JXL_ENC_FRAME_SETTING_EFFORT, effort));
 
             if (this.Distance == 0 && binary32Samples)
             {

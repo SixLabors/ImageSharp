@@ -250,7 +250,7 @@ internal static class JxlEpfSharpness
     /// <param name="candidates">The candidates from <see cref="GetCandidates(float)"/>.</param>
     /// <param name="distance">The positive perceptual distance of the frame.</param>
     /// <param name="sharpness">The sharpness of each block, the AC metadata sharpness channel.</param>
-    public static void SelectSharpness(ReadOnlySpan<Buffer2D<float>> errors, ReadOnlySpan<byte> candidates, float distance, Buffer2D<int> sharpness)
+    public static void SelectSharpness(ReadOnlySpan<Buffer2D<float>> errors, ReadOnlySpan<byte> candidates, float distance, Buffer2D<byte> sharpness)
     {
         const float zeroBase = 0.98017198824148288F;
         const float zeroClamp = 0.85970338919928291F;
@@ -269,12 +269,14 @@ internal static class JxlEpfSharpness
         int width = sharpness.Width;
         for (int y = 0; y < sharpness.Height; y++)
         {
-            ref int output = ref MemoryMarshal.GetReference(sharpness.DangerousGetRowSpan(y));
+            ref byte output = ref MemoryMarshal.GetReference(sharpness.DangerousGetRowSpan(y));
             int x = 0;
 
             // Lane i is block x+i. The best error starts at float.MaxValue and the best value at zero, as in libjxl. Each
             // candidate replaces a lane only when its weighted error is strictly less, so NaN and ties keep the earlier choice,
-            // the same as the scalar comparison.
+            // the same as the scalar comparison. The values are 0 through 7, so two truncating narrows from 32 to 8 bits keep
+            // each value and the lane order. The narrows fill the upper halves with zero lanes, and the store writes only the
+            // bytes of the populated lanes.
             if (Vector512.IsHardwareAccelerated)
             {
                 nuint count = width.Vector512Count<float>();
@@ -291,7 +293,8 @@ internal static class JxlEpfSharpness
                         value = Vector512.ConditionalSelect(better.AsInt32(), Vector512.Create((int)candidates[i]), value);
                     }
 
-                    value.StoreUnsafe(ref output, (nuint)x);
+                    Vector256<ushort> words = Vector512.Narrow(value.AsUInt32(), Vector512<uint>.Zero).GetLower();
+                    Vector256.Narrow(words, Vector256<ushort>.Zero).GetLower().StoreUnsafe(ref output, (nuint)x);
                 }
             }
 
@@ -311,7 +314,8 @@ internal static class JxlEpfSharpness
                         value = Vector256.ConditionalSelect(better.AsInt32(), Vector256.Create((int)candidates[i]), value);
                     }
 
-                    value.StoreUnsafe(ref output, (nuint)x);
+                    Vector128<ushort> words = Vector256.Narrow(value.AsUInt32(), Vector256<uint>.Zero).GetLower();
+                    Vector128.Narrow(words, Vector128<ushort>.Zero).GetLower().StoreUnsafe(ref output, (nuint)x);
                 }
             }
 
@@ -331,7 +335,9 @@ internal static class JxlEpfSharpness
                         value = Vector128.ConditionalSelect(better.AsInt32(), Vector128.Create((int)candidates[i]), value);
                     }
 
-                    value.StoreUnsafe(ref output, (nuint)x);
+                    Vector128<ushort> words = Vector128.Narrow(value.AsUInt32(), Vector128<uint>.Zero);
+                    Vector128<byte> bytes = Vector128.Narrow(words, Vector128<ushort>.Zero);
+                    Unsafe.WriteUnaligned(ref Unsafe.Add(ref output, (nuint)x), bytes.AsUInt32().ToScalar());
                 }
             }
 
@@ -349,7 +355,7 @@ internal static class JxlEpfSharpness
                     }
                 }
 
-                Unsafe.Add(ref output, (nuint)x) = value;
+                Unsafe.Add(ref output, (nuint)x) = (byte)value;
             }
         }
     }

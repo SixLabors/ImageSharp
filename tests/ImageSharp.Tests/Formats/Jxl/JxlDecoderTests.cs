@@ -546,7 +546,7 @@ public class JxlDecoderTests
             // Vary the row end to cover vector remainders and scalar tails. Sentinel bytes detect a context
             // packing store that writes a complete register instead of its four, eight or sixteen valid bytes.
             contexts.AsSpan().Fill(byte.MaxValue);
-            varDct.DequantizeDcRow(
+            JxlVarDctDecoder.DequantizeDcRow(
                 x[..length],
                 y[..length],
                 b[..length],
@@ -554,7 +554,12 @@ public class JxlDecoderTests
                 outputY.AsSpan(0, length),
                 outputB.AsSpan(0, length),
                 contexts.AsSpan(1, length),
-                1);
+                varDct.DcMultipliers * .5F,
+                varDct.DcCorrelationX,
+                varDct.DcCorrelationB,
+                varDct.GetDcThresholds(0),
+                varDct.GetDcThresholds(1),
+                varDct.GetDcThresholds(2));
 
             Assert.Equal(byte.MaxValue, contexts[0]);
             Assert.Equal(byte.MaxValue, contexts[length + 1]);

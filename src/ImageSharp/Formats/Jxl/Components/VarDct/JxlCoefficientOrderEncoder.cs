@@ -82,11 +82,6 @@ internal sealed class JxlCoefficientOrderEncoder : IDisposable
     private const int MaximumQuantizationSegments = 2;
 
     /// <summary>
-    /// The number of block context map entries of one component with two quantization segments.
-    /// </summary>
-    private const int MaximumSegmentEntries = JxlCoefficientOrder.OrderCount * MaximumQuantizationSegments;
-
-    /// <summary>
     /// The highest effort that uses the libjxl speed tier Falcon or faster. Those tiers use only the DCT8 order family.
     /// </summary>
     private const int FalconEffort = 3;
@@ -238,12 +233,13 @@ internal sealed class JxlCoefficientOrderEncoder : IDisposable
     /// </summary>
     /// <remarks>
     /// Call this for the first block of every transform of the pass, group by group, and in raster order in each group.
-    /// The sampled blocks depend on this call order, as in libjxl.
+    /// The sampled blocks depend on this call order, as in libjxl. Each call advances the sampler, also for a transform
+    /// whose order family cannot change. The method does not read the coefficients of such a transform, so the spans can be empty.
     /// </remarks>
     /// <param name="strategy">The raw strategy of the transform, from 0 to 26.</param>
-    /// <param name="x">The X coefficients of the transform in the coefficient layout of its order family.</param>
-    /// <param name="y">The Y coefficients of the transform in the coefficient layout of its order family.</param>
-    /// <param name="b">The B coefficients of the transform in the coefficient layout of its order family.</param>
+    /// <param name="x">The X coefficients of the transform in the coefficient layout of its order family, or empty when the family cannot change.</param>
+    /// <param name="y">The Y coefficients of the transform in the coefficient layout of its order family, or empty when the family cannot change.</param>
+    /// <param name="b">The B coefficients of the transform in the coefficient layout of its order family, or empty when the family cannot change.</param>
     public void AddBlock(byte strategy, ReadOnlySpan<int> x, ReadOnlySpan<int> y, ReadOnlySpan<int> b)
     {
         if (this.zeroCounts is null || !this.UseSample())

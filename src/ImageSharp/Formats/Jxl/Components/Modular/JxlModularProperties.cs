@@ -457,8 +457,7 @@ internal static class JxlModularProperties
             if (x == 0 || x == width - 1)
             {
                 // The outer columns use the W, NW and NE edge rules, and the general error-row access.
-                LoadNeighbors(row, topRow, topTopRow, x, out int left, out int top, out int topLeft, out int topRight, out _, out int topTop, out _);
-                predictions[x] = predictor.Predict(errors, x, y, left, top, topLeft, topRight, topTop, out property);
+                predictions[x] = PredictWeighted(ref predictor, errors, row, topRow, topTopRow, x, y, out property);
             }
             else
             {
@@ -474,6 +473,34 @@ internal static class JxlModularProperties
             errorProperties[x] = property;
             predictor.Update(errors, x, y, row[x]);
         }
+    }
+
+    /// <summary>
+    /// Computes the weighted prediction of one sample with the format edge rules.
+    /// </summary>
+    /// <param name="predictor">The weighted predictor state of the channel.</param>
+    /// <param name="errors">The error rows of <paramref name="predictor"/>.</param>
+    /// <param name="row">The current channel row. Only the values left of <paramref name="x"/> are read.</param>
+    /// <param name="topRow">The preceding row with the same width, or empty for row zero.</param>
+    /// <param name="topTopRow">The row two rows up with the same width, or empty for rows zero and one.</param>
+    /// <param name="x">The column.</param>
+    /// <param name="y">The row coordinate.</param>
+    /// <param name="property">The value of property 15, the maximum error of the neighbors.</param>
+    /// <returns>The weighted prediction.</returns>
+    /// <remarks>The caller calls <see cref="JxlWeightedPredictor.Update"/> with the sample value before it predicts the next sample.</remarks>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public static long PredictWeighted(
+        ref JxlWeightedPredictor predictor,
+        ReadOnlySpan<int> errors,
+        ReadOnlySpan<int> row,
+        ReadOnlySpan<int> topRow,
+        ReadOnlySpan<int> topTopRow,
+        int x,
+        int y,
+        out int property)
+    {
+        LoadNeighbors(row, topRow, topTopRow, x, out int left, out int top, out int topLeft, out int topRight, out _, out int topTop, out _);
+        return predictor.Predict(errors, x, y, left, top, topLeft, topRight, topTop, out property);
     }
 
     /// <summary>

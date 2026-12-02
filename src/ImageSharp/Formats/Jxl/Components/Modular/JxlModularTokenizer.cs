@@ -3,10 +3,12 @@
 
 using System.Buffers;
 using System.Numerics;
+using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using System.Runtime.Intrinsics;
 using SixLabors.ImageSharp.Common.Helpers;
 using SixLabors.ImageSharp.Compression;
+using SixLabors.ImageSharp.Formats.Jxl.Components.ColorConverters;
 using SixLabors.ImageSharp.Formats.Jxl.Components.Entropy;
 using SixLabors.ImageSharp.Memory;
 
@@ -578,67 +580,6 @@ internal sealed class JxlModularTokenizer : IDisposable
     }
 
     /// <summary>
-    /// Reads the context of every property value of one row from a lookup table.
-    /// </summary>
-    /// <param name="propertyRow">The property values.</param>
-    /// <param name="table">The 16384-entry table from <see cref="TryBuildLookupTable"/>.</param>
-    /// <param name="contexts">One context for each property value.</param>
-    private static void LookupContexts(ReadOnlySpan<int> propertyRow, ReadOnlySpan<int> table, Span<uint> contexts)
-    {
-        int width = propertyRow.Length;
-        ref int input = ref MemoryMarshal.GetReference(propertyRow);
-        ref int first = ref MemoryMarshal.GetReference(table[..LookupLength]);
-        ref uint output = ref MemoryMarshal.GetReference(contexts[..width]);
-        int x = 0;
-
-        // Each lane clamps one property to -8192..8191 and adds 8192, so every gather index is inside the table.
-        // All thresholds lie inside the table range, so a clamped value selects the same leaf as the original value.
-        if (Vector512.IsHardwareAccelerated)
-        {
-            Vector512<int> minimum = Vector512.Create(-LookupRange);
-            Vector512<int> maximum = Vector512.Create(LookupRange - 1);
-            Vector512<int> offset = Vector512.Create(LookupRange);
-            nuint count = width.Vector512Count<int>();
-            for (nuint block = 0; block < count; block++, x += Vector512<int>.Count)
-            {
-                Vector512<int> index = Vector512.Clamp(Vector512.LoadUnsafe(ref input, (nuint)x), minimum, maximum) + offset;
-                Vector512_.Gather(ref first, index).AsUInt32().StoreUnsafe(ref output, (nuint)x);
-            }
-        }
-
-        if (Vector256.IsHardwareAccelerated)
-        {
-            Vector256<int> minimum = Vector256.Create(-LookupRange);
-            Vector256<int> maximum = Vector256.Create(LookupRange - 1);
-            Vector256<int> offset = Vector256.Create(LookupRange);
-            nuint count = (width - x).Vector256Count<int>();
-            for (nuint block = 0; block < count; block++, x += Vector256<int>.Count)
-            {
-                Vector256<int> index = Vector256.Clamp(Vector256.LoadUnsafe(ref input, (nuint)x), minimum, maximum) + offset;
-                Vector256_.Gather(ref first, index).AsUInt32().StoreUnsafe(ref output, (nuint)x);
-            }
-        }
-
-        if (Vector128.IsHardwareAccelerated)
-        {
-            Vector128<int> minimum = Vector128.Create(-LookupRange);
-            Vector128<int> maximum = Vector128.Create(LookupRange - 1);
-            Vector128<int> offset = Vector128.Create(LookupRange);
-            nuint count = (width - x).Vector128Count<int>();
-            for (nuint block = 0; block < count; block++, x += Vector128<int>.Count)
-            {
-                Vector128<int> index = Vector128.Clamp(Vector128.LoadUnsafe(ref input, (nuint)x), minimum, maximum) + offset;
-                Vector128_.Gather(ref first, index).AsUInt32().StoreUnsafe(ref output, (nuint)x);
-            }
-        }
-
-        for (; x < width; x++)
-        {
-            contexts[x] = (uint)table[Math.Clamp(propertyRow[x], -LookupRange, LookupRange - 1) + LookupRange];
-        }
-    }
-
-    /// <summary>
     /// Packs value - weighted prediction for every column of one row.
     /// </summary>
     /// <param name="row">The channel row.</param>
@@ -866,6 +807,7 @@ internal sealed class JxlModularTokenizer : IDisposable
         Span<int> propertyRow = Prepare(ref this.properties, width, this.allocator);
         Span<long> predictions = Prepare(ref this.weightedPredictions, width, this.allocator);
         weightedPredictor.Reset(errors, width);
+        PropertyLookupOperator lookup = new(table);
 
         // The weighted state is serial in x. The table read and the residuals of the completed row are vector passes.
         for (int y = 0; y < channel.Height; y++)
@@ -881,7 +823,7 @@ internal sealed class JxlModularTokenizer : IDisposable
                 propertyRow,
                 predictions);
 
-            LookupContexts(propertyRow, table, contexts.Slice(y * width, width));
+            JxlSampleConverter.Encode(propertyRow, contexts.Slice(y * width, width), lookup);
             PackWeightedResiduals(row, predictions, values.Slice(y * width, width));
         }
     }
@@ -897,6 +839,7 @@ internal sealed class JxlModularTokenizer : IDisposable
     {
         int width = channel.Width;
         Span<int> propertyRow = Prepare(ref this.properties, width, this.allocator);
+        PropertyLookupOperator lookup = new(table);
 
         // Every leaf predicts the clamped gradient without an offset or multiplier. Only the context changes with property 9.
         // By the residual invariant property 9 fits 32 bits, so the wrapped property equals the wide property.
@@ -906,7 +849,7 @@ internal sealed class JxlModularTokenizer : IDisposable
             ReadOnlySpan<int> topRow = y == 0 ? [] : channel.GetRow<int>(y - 1);
             JxlModularPredictor.PackGradientResiduals(0, row, topRow, values.Slice(y * width, width));
             JxlModularProperties.ComputeGradientRow(row, topRow, propertyRow);
-            LookupContexts(propertyRow, table, contexts.Slice(y * width, width));
+            JxlSampleConverter.Encode(propertyRow, contexts.Slice(y * width, width), lookup);
         }
     }
 
@@ -1025,6 +968,55 @@ internal sealed class JxlModularTokenizer : IDisposable
                 valueRow[x] = JxlSignedPacking.PackSigned(residual);
                 contextRow[x] = (uint)leaf.FirstChild;
             }
+        }
+    }
+
+    /// <summary>
+    /// Reads the context of a property value from a lookup table.
+    /// </summary>
+    /// <remarks>
+    /// Each lane clamps one property to -8192..8191 and adds 8192, so every gather index is inside the table. All thresholds lie
+    /// inside the table range, so a clamped value selects the same leaf as the original value. Each lane gives the scalar result.
+    /// </remarks>
+    private readonly ref struct PropertyLookupOperator : JxlSampleConverter.IConversionOperator<int, uint>
+    {
+        /// <summary>
+        /// The <see cref="LookupLength"/>-entry table from <see cref="TryBuildLookupTable"/>.
+        /// </summary>
+        private readonly ReadOnlySpan<int> table;
+
+        /// <summary>
+        /// Initializes a new instance of the <see cref="PropertyLookupOperator"/> struct.
+        /// </summary>
+        /// <param name="table">The table from <see cref="TryBuildLookupTable"/>, at least <see cref="LookupLength"/> entries long.</param>
+        public PropertyLookupOperator(ReadOnlySpan<int> table) => this.table = table[..LookupLength];
+
+        /// <inheritdoc />
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public uint Invoke(int value) => (uint)this.table[Math.Clamp(value, -LookupRange, LookupRange - 1) + LookupRange];
+
+        /// <inheritdoc />
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public Vector128<uint> Invoke(Vector128<int> value)
+        {
+            Vector128<int> index = Vector128.Clamp(value, Vector128.Create(-LookupRange), Vector128.Create(LookupRange - 1)) + Vector128.Create(LookupRange);
+            return Vector128_.Gather(ref MemoryMarshal.GetReference(this.table), index).AsUInt32();
+        }
+
+        /// <inheritdoc />
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public Vector256<uint> Invoke(Vector256<int> value)
+        {
+            Vector256<int> index = Vector256.Clamp(value, Vector256.Create(-LookupRange), Vector256.Create(LookupRange - 1)) + Vector256.Create(LookupRange);
+            return Vector256_.Gather(ref MemoryMarshal.GetReference(this.table), index).AsUInt32();
+        }
+
+        /// <inheritdoc />
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public Vector512<uint> Invoke(Vector512<int> value)
+        {
+            Vector512<int> index = Vector512.Clamp(value, Vector512.Create(-LookupRange), Vector512.Create(LookupRange - 1)) + Vector512.Create(LookupRange);
+            return Vector512_.Gather(ref MemoryMarshal.GetReference(this.table), index).AsUInt32();
         }
     }
 }

@@ -8,6 +8,7 @@ using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using System.Runtime.Intrinsics;
 using SixLabors.ImageSharp.Common.Helpers;
+using SixLabors.ImageSharp.Formats.Jxl.Components.ColorConverters;
 using SixLabors.ImageSharp.Memory;
 
 namespace SixLabors.ImageSharp.Formats.Jxl.Components.VarDct;
@@ -18,7 +19,7 @@ namespace SixLabors.ImageSharp.Formats.Jxl.Components.VarDct;
 /// <remarks>
 /// <para>
 /// All planes use the padded block grid. The X, Y and B planes have a width and a height that are multiples of eight.
-/// The quantization field and the block mask have one value per eight-by-eight block. The pixel mask has one value per pixel.
+/// The quantization field has one value per eight-by-eight block. The pixel mask has one value per pixel.
 /// The strategy map has one byte per block: bit zero marks the first block of a transform, and the other bits hold the raw strategy.
 /// The raw quantization field has one AC quantizer, from one through 256, per block.
 /// </para>
@@ -165,12 +166,12 @@ internal static class JxlAdaptiveQuantization
     /// <summary>
     /// The kernel weight at offsets (1, 2) and (2, 1).
     /// </summary>
-    private const float BlurKnight = BlurNormalize * BlurTap4;
+    private const float BlurKnight = BlurNormalize * BlurTap3;
 
     /// <summary>
     /// The kernel weight at offset (2, 2).
     /// </summary>
-    private const float BlurCorner = BlurNormalize * BlurTap3;
+    private const float BlurCorner = BlurNormalize * BlurTap4;
 
     /// <summary>
     /// The bias added to Y before the gamma modulation. It is larger than every opsin absorbance bias.
@@ -308,27 +309,24 @@ internal static class JxlAdaptiveQuantization
     }
 
     /// <summary>
-    /// Fills the constant quantization field and block mask of the efforts below 5.
+    /// Fills the constant quantization field of the efforts below 5.
     /// </summary>
     /// <param name="distance">The positive perceptual distance.</param>
     /// <param name="quantField">The quantization field, one value per block.</param>
-    /// <param name="mask">The block mask, one value per block.</param>
     /// <returns>The AC quantizer target for <see cref="ComputeGlobalScale"/>, with a deviation of zero.</returns>
-    public static float FillConstantQuantField(float distance, Buffer2D<float> quantField, Buffer2D<float> mask)
+    public static float FillConstantQuantField(float distance, Buffer2D<float> quantField)
     {
         float quant = GetConstantQuant(distance);
-        float masking = 1F / (quant + .001F);
         for (int row = 0; row < quantField.Height; row++)
         {
             quantField.DangerousGetRowSpan(row).Fill(quant);
-            mask.DangerousGetRowSpan(row).Fill(masking);
         }
 
         return quant;
     }
 
     /// <summary>
-    /// Computes the adaptive quantization field, the block mask and the pixel mask of effort 5 and up.
+    /// Computes the adaptive quantization field and the pixel mask of effort 5 and up.
     /// </summary>
     /// <param name="allocator">The allocator of the scratch planes.</param>
     /// <param name="x">The X plane before inverse Gaborish.</param>
@@ -337,7 +335,6 @@ internal static class JxlAdaptiveQuantization
     /// <param name="distance">The positive perceptual distance.</param>
     /// <param name="gaborish">Whether the frame uses Gaborish. Without it, the field uses 0.62 times the distance.</param>
     /// <param name="quantField">The quantization field, one value per block.</param>
-    /// <param name="mask">The block mask for the AC strategy search, one value per block.</param>
     /// <param name="mask1x1">The blurred pixel mask for the AC strategy search, one value per pixel.</param>
     /// <returns>The AC quantizer target for <see cref="ComputeGlobalScale"/>, with a deviation of zero.</returns>
     public static float ComputeInitialQuantField(
@@ -348,7 +345,6 @@ internal static class JxlAdaptiveQuantization
         float distance,
         bool gaborish,
         Buffer2D<float> quantField,
-        Buffer2D<float> mask,
         Buffer2D<float> mask1x1)
     {
         float target = gaborish ? distance : distance * .62F;
@@ -456,13 +452,11 @@ internal static class JxlAdaptiveQuantization
             }
 
             Span<float> quantRow = quantField.DangerousGetRowSpan(blockRow);
-            Span<float> maskRow = mask.DangerousGetRowSpan(blockRow);
             for (int blockColumn = 0; blockColumn < blockColumns; blockColumn++)
             {
                 // The erosion output is downsampled by two. Each block sums its 2x2 quarter cells in row-major order.
                 int cell = 2 * blockColumn;
                 float aq = ((erosionTop[cell] + erosionTop[cell + 1]) + erosionBottom[cell]) + erosionBottom[cell + 1];
-                maskRow[blockColumn] = 1F / (aq + .001F);
                 quantRow[blockColumn] = ModulateBlock(
                     aq,
                     TensorPrimitives.Sum(gamma.Slice(blockColumn * 8, 8)),
@@ -573,56 +567,14 @@ internal static class JxlAdaptiveQuantization
     /// <param name="rawQuantField">The raw field. Each value is round(field / scale), clamped to 1 through 256.</param>
     public static void ConvertQuantField(Buffer2D<float> quantField, Rectangle blocks, int globalScale, Buffer2D<int> rawQuantField)
     {
-        float inverseScale = (float)(GlobalScaleDenominator / globalScale);
+        RawQuantizerOperator operation = new((float)(GlobalScaleDenominator / globalScale));
         for (int blockRow = blocks.Top; blockRow < blocks.Bottom; blockRow++)
         {
             ReadOnlySpan<float> source = quantField.DangerousGetRowSpan(blockRow).Slice(blocks.X, blocks.Width);
             Span<int> destination = rawQuantField.DangerousGetRowSpan(blockRow).Slice(blocks.X, blocks.Width);
-            ref float input = ref MemoryMarshal.GetReference(source);
-            ref int output = ref MemoryMarshal.GetReference(destination);
-            int count = source.Length;
-            int i = 0;
 
-            // Each lane converts one block: add one half, clamp to [1, 256], then truncate. The clamped value is positive,
-            // so truncation rounds the unclamped value to nearest. The scalar loop handles the remainder.
-            if (Vector512.IsHardwareAccelerated)
-            {
-                nuint vectors = (count - i).Vector512Count<float>();
-                for (nuint vector = 0; vector < vectors; vector++, i += Vector512<float>.Count)
-                {
-                    Vector512<float> value = (Vector512.LoadUnsafe(ref input, (nuint)i) * Vector512.Create(inverseScale)) + Vector512.Create(.5F);
-                    value = Vector512.Max(Vector512<float>.One, Vector512.Min(value, Vector512.Create((float)MaximumQuantizer)));
-                    Vector512.ConvertToInt32(value).StoreUnsafe(ref output, (nuint)i);
-                }
-            }
-
-            if (Vector256.IsHardwareAccelerated)
-            {
-                nuint vectors = (count - i).Vector256Count<float>();
-                for (nuint vector = 0; vector < vectors; vector++, i += Vector256<float>.Count)
-                {
-                    Vector256<float> value = (Vector256.LoadUnsafe(ref input, (nuint)i) * Vector256.Create(inverseScale)) + Vector256.Create(.5F);
-                    value = Vector256.Max(Vector256<float>.One, Vector256.Min(value, Vector256.Create((float)MaximumQuantizer)));
-                    Vector256.ConvertToInt32(value).StoreUnsafe(ref output, (nuint)i);
-                }
-            }
-
-            if (Vector128.IsHardwareAccelerated)
-            {
-                nuint vectors = (count - i).Vector128Count<float>();
-                for (nuint vector = 0; vector < vectors; vector++, i += Vector128<float>.Count)
-                {
-                    Vector128<float> value = (Vector128.LoadUnsafe(ref input, (nuint)i) * Vector128.Create(inverseScale)) + Vector128.Create(.5F);
-                    value = Vector128.Max(Vector128<float>.One, Vector128.Min(value, Vector128.Create((float)MaximumQuantizer)));
-                    Vector128.ConvertToInt32(value).StoreUnsafe(ref output, (nuint)i);
-                }
-            }
-
-            for (; i < count; i++)
-            {
-                float value = (Unsafe.Add(ref input, (nuint)i) * inverseScale) + .5F;
-                Unsafe.Add(ref output, (nuint)i) = (int)MathF.Max(1F, MathF.Min(value, MaximumQuantizer));
-            }
+            // The shared float-to-int row driver applies the operator to each block of the row.
+            JxlSampleConverter.Encode(source, destination, operation);
         }
     }
 
@@ -2183,6 +2135,60 @@ internal static class JxlAdaptiveQuantization
 
         /// <inheritdoc />
         public Vector512<float> Invoke(Vector512<float> value) => Vector512.Abs(value - Vector512.Create(this.median));
+    }
+
+    /// <summary>
+    /// Converts quantization field values to raw AC quantizers: round(value / scale), clamped to 1 through 256.
+    /// </summary>
+    /// <remarks>
+    /// Each lane converts one block: multiply by the inverse scale, add one half, clamp to [1, 256], then truncate.
+    /// The clamped value is positive, so truncation rounds the unclamped value to nearest.
+    /// Every width uses the same operations in the same order as the scalar form, so all widths give the same results.
+    /// </remarks>
+    private readonly struct RawQuantizerOperator : JxlSampleConverter.IConversionOperator<float, int>
+    {
+        /// <summary>
+        /// The inverse global scale, 65536 / globalScale.
+        /// </summary>
+        private readonly float inverseScale;
+
+        /// <summary>
+        /// Initializes a new instance of the <see cref="RawQuantizerOperator"/> struct.
+        /// </summary>
+        /// <param name="inverseScale">The inverse global scale, 65536 / globalScale.</param>
+        public RawQuantizerOperator(float inverseScale) => this.inverseScale = inverseScale;
+
+        /// <inheritdoc />
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public int Invoke(float value)
+        {
+            float scaled = (value * this.inverseScale) + .5F;
+            return (int)MathF.Max(1F, MathF.Min(scaled, MaximumQuantizer));
+        }
+
+        /// <inheritdoc />
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public Vector128<int> Invoke(Vector128<float> value)
+        {
+            Vector128<float> scaled = (value * Vector128.Create(this.inverseScale)) + Vector128.Create(.5F);
+            return Vector128.ConvertToInt32(Vector128.Max(Vector128<float>.One, Vector128.Min(scaled, Vector128.Create((float)MaximumQuantizer))));
+        }
+
+        /// <inheritdoc />
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public Vector256<int> Invoke(Vector256<float> value)
+        {
+            Vector256<float> scaled = (value * Vector256.Create(this.inverseScale)) + Vector256.Create(.5F);
+            return Vector256.ConvertToInt32(Vector256.Max(Vector256<float>.One, Vector256.Min(scaled, Vector256.Create((float)MaximumQuantizer))));
+        }
+
+        /// <inheritdoc />
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public Vector512<int> Invoke(Vector512<float> value)
+        {
+            Vector512<float> scaled = (value * Vector512.Create(this.inverseScale)) + Vector512.Create(.5F);
+            return Vector512.ConvertToInt32(Vector512.Max(Vector512<float>.One, Vector512.Min(scaled, Vector512.Create((float)MaximumQuantizer))));
+        }
     }
 
     /// <summary>

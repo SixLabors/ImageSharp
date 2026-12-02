@@ -6,6 +6,7 @@ using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using System.Runtime.Intrinsics;
 using SixLabors.ImageSharp.Compression;
+using SixLabors.ImageSharp.Formats.Jxl.Components.ColorConverters;
 using SixLabors.ImageSharp.Formats.Jxl.Components.Entropy;
 using SixLabors.ImageSharp.Memory;
 
@@ -339,7 +340,7 @@ internal static class JxlModularRct
                 {
                     // The first row predicts from the left sample. All its tokens use context 0, the context of equal neighbors.
                     JxlModularPredictor.PackGradientResiduals(0, row, [], tokens);
-                    Tokenize(tokens);
+                    JxlSampleConverter.Encode(tokens, tokens, default(Token420Operator));
                     foreach (uint token in tokens)
                     {
                         histograms[(int)token]++;
@@ -458,53 +459,6 @@ internal static class JxlModularRct
     }
 
     /// <summary>
-    /// Replaces packed residuals with their hybrid integer 4/2/0 tokens.
-    /// </summary>
-    /// <param name="values">The packed residuals. They receive the tokens.</param>
-    private static void Tokenize(Span<uint> values)
-    {
-        ref uint valueRef = ref MemoryMarshal.GetReference(values);
-        int x = 0;
-
-        // Each uint lane is one column. The shared hybrid integer operator gives the scalar token in each lane.
-        if (Vector512.IsHardwareAccelerated)
-        {
-            nuint count = values.Length.Vector512Count<uint>();
-            for (nuint block = 0; block < count; block++, x += Vector512<uint>.Count)
-            {
-                JxlHybridUint.Encode420(Vector512.LoadUnsafe(ref valueRef, (nuint)x), out Vector512<uint> token, out _, out _);
-                token.StoreUnsafe(ref valueRef, (nuint)x);
-            }
-        }
-
-        if (Vector256.IsHardwareAccelerated)
-        {
-            nuint count = (values.Length - x).Vector256Count<uint>();
-            for (nuint block = 0; block < count; block++, x += Vector256<uint>.Count)
-            {
-                JxlHybridUint.Encode420(Vector256.LoadUnsafe(ref valueRef, (nuint)x), out Vector256<uint> token, out _, out _);
-                token.StoreUnsafe(ref valueRef, (nuint)x);
-            }
-        }
-
-        if (Vector128.IsHardwareAccelerated)
-        {
-            nuint count = (values.Length - x).Vector128Count<uint>();
-            for (nuint block = 0; block < count; block++, x += Vector128<uint>.Count)
-            {
-                JxlHybridUint.Encode420(Vector128.LoadUnsafe(ref valueRef, (nuint)x), out Vector128<uint> token, out _, out _);
-                token.StoreUnsafe(ref valueRef, (nuint)x);
-            }
-        }
-
-        for (; x < values.Length; x++)
-        {
-            JxlHybridUint.Encode420(values[x], out uint token, out _, out _);
-            values[x] = token;
-        }
-    }
-
-    /// <summary>
     /// Replaces the packed residuals of a row after the first row with their tokens, and stores the capped neighbor difference of each
     /// column.
     /// </summary>
@@ -591,6 +545,47 @@ internal static class JxlModularRct
 
             JxlHybridUint.Encode420(tokens[x], out uint token, out _, out _);
             tokens[x] = token;
+        }
+    }
+
+    /// <summary>
+    /// Replaces packed residuals with their hybrid integer 4/2/0 tokens.
+    /// </summary>
+    /// <remarks>
+    /// Each uint lane holds one packed residual. The shared hybrid integer split gives the scalar token in each lane.
+    /// </remarks>
+    private readonly struct Token420Operator : JxlSampleConverter.IConversionOperator<uint, uint>
+    {
+        /// <inheritdoc />
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public uint Invoke(uint value)
+        {
+            JxlHybridUint.Encode420(value, out uint token, out _, out _);
+            return token;
+        }
+
+        /// <inheritdoc />
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public Vector128<uint> Invoke(Vector128<uint> value)
+        {
+            JxlHybridUint.Encode420(value, out Vector128<uint> token, out _, out _);
+            return token;
+        }
+
+        /// <inheritdoc />
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public Vector256<uint> Invoke(Vector256<uint> value)
+        {
+            JxlHybridUint.Encode420(value, out Vector256<uint> token, out _, out _);
+            return token;
+        }
+
+        /// <inheritdoc />
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public Vector512<uint> Invoke(Vector512<uint> value)
+        {
+            JxlHybridUint.Encode420(value, out Vector512<uint> token, out _, out _);
+            return token;
         }
     }
 }

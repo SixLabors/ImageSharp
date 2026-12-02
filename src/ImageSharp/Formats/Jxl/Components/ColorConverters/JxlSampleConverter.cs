@@ -291,26 +291,32 @@ internal static class JxlSampleConverter
     }
 
     /// <summary>
-    /// Traverses one component row with its precision-dependent packing selected before the loop.
+    /// Traverses one row of source lanes into destination lanes of the same size with an operation selected before the loop.
     /// </summary>
-    /// <typeparam name="TOperator">The integer quantization or floating-point bit-packing operation.</typeparam>
-    /// <param name="source">The source component samples.</param>
-    /// <param name="destination">The validated carrier storage.</param>
-    /// <param name="operation">The prepared scale or floating-point layout.</param>
-    public static void Encode<TOperator>(ReadOnlySpan<float> source, Span<int> destination, TOperator operation)
-        where TOperator : struct, IConversionOperator<float, int>
+    /// <typeparam name="TSource">The source sample type.</typeparam>
+    /// <typeparam name="TDestination">The destination sample type. It has the same size as <typeparamref name="TSource"/>.</typeparam>
+    /// <typeparam name="TOperator">The per-lane operation, for example integer quantization, floating-point bit packing or a table lookup.</typeparam>
+    /// <param name="source">The source samples.</param>
+    /// <param name="destination">The destination samples, at least as long as the source. It is disjoint from the source or starts at the same address.</param>
+    /// <param name="operation">The prepared operation.</param>
+    public static void Encode<TSource, TDestination, TOperator>(ReadOnlySpan<TSource> source, Span<TDestination> destination, TOperator operation)
+        where TSource : unmanaged
+        where TDestination : unmanaged
+        where TOperator : struct, IConversionOperator<TSource, TDestination>, allows ref struct
     {
-        ref float input = ref MemoryMarshal.GetReference(source);
-        ref int output = ref MemoryMarshal.GetReference(destination);
+        ref TSource input = ref MemoryMarshal.GetReference(source);
+        ref TDestination output = ref MemoryMarshal.GetReference(destination);
         int i = 0;
 
-        // Each input float lane produces one int carrier. Unaligned loads preserve row order and do not need padding.
-        // The same prepared operation handles every vector width and the final scalar remainder.
+        // Each source lane produces the destination lane with the same index. Source and destination lanes have the same size, so
+        // one register of each covers the same columns. Unaligned loads preserve row order and do not need padding. Each block is
+        // loaded before its result is stored, so the destination can be the source row. The same prepared operation handles every
+        // vector width and the final scalar remainder.
         if (Vector512.IsHardwareAccelerated)
         {
-            nuint count = (source.Length - i).Vector512Count<float>();
+            nuint count = (source.Length - i).Vector512Count<TSource>();
 
-            for (nuint block = 0; block < count; block++, i += Vector512<float>.Count)
+            for (nuint block = 0; block < count; block++, i += Vector512<TSource>.Count)
             {
                 operation.Invoke(Vector512.LoadUnsafe(ref input, (nuint)i)).StoreUnsafe(ref output, (nuint)i);
             }
@@ -318,9 +324,9 @@ internal static class JxlSampleConverter
 
         if (Vector256.IsHardwareAccelerated)
         {
-            nuint count = (source.Length - i).Vector256Count<float>();
+            nuint count = (source.Length - i).Vector256Count<TSource>();
 
-            for (nuint block = 0; block < count; block++, i += Vector256<float>.Count)
+            for (nuint block = 0; block < count; block++, i += Vector256<TSource>.Count)
             {
                 operation.Invoke(Vector256.LoadUnsafe(ref input, (nuint)i)).StoreUnsafe(ref output, (nuint)i);
             }
@@ -328,9 +334,9 @@ internal static class JxlSampleConverter
 
         if (Vector128.IsHardwareAccelerated)
         {
-            nuint count = (source.Length - i).Vector128Count<float>();
+            nuint count = (source.Length - i).Vector128Count<TSource>();
 
-            for (nuint block = 0; block < count; block++, i += Vector128<float>.Count)
+            for (nuint block = 0; block < count; block++, i += Vector128<TSource>.Count)
             {
                 operation.Invoke(Vector128.LoadUnsafe(ref input, (nuint)i)).StoreUnsafe(ref output, (nuint)i);
             }

@@ -135,6 +135,54 @@ internal static partial class JxlDct
     }
 
     /// <summary>
+    /// Computes the DC samples of one transform from its lowest frequencies. This is the inverse of the low-frequency insertion of
+    /// <see cref="Transform"/>.
+    /// </summary>
+    /// <param name="strategy">The raw strategy, from zero through 26.</param>
+    /// <param name="coefficients">The coefficients in the layout of <see cref="TransformFromPixels"/>. The method does not change them.</param>
+    /// <param name="dc">The covered DC-grid rectangle: one sample for each covered block.</param>
+    /// <param name="scratch">Reusable storage of at least <see cref="GetScratchLength"/> floats. It must not overlap the input or output.</param>
+    public static void ExtractLowFrequencies(byte strategy, ReadOnlySpan<float> coefficients, Buffer2DRegion<float> dc, Span<float> scratch)
+    {
+        int dcWidth = JxlCoefficientOrder.StrategyWidths[strategy];
+        int dcHeight = JxlCoefficientOrder.StrategyHeights[strategy];
+
+        // Every one-block strategy keeps the block mean in coefficient zero. The split transforms (DCT2X2, DCT4X4, DCT4X8,
+        // AFV and IDENTITY) also store their DC there, so their DC sample is that coefficient.
+        if (dcWidth == 1 && dcHeight == 1)
+        {
+            dc.DangerousGetRowSpan(0)[0] = coefficients[0];
+            return;
+        }
+
+        int area = dcWidth * dcHeight;
+        int shorter = Math.Min(dcWidth, dcHeight);
+        int longer = Math.Max(dcWidth, dcHeight);
+        int stride = longer * 8;
+        Span<float> lowest = scratch[..area];
+        Span<float> spatial = scratch.Slice(area, area);
+        ReadOnlySpan<float> verticalScale = GetDownsample(shorter);
+        ReadOnlySpan<float> horizontalScale = GetDownsample(longer);
+
+        // The lowest frequencies are the first shorter x longer positions of the first rows, with the longer axis contiguous.
+        // Each one is scaled from the transform length to the DC-grid length on both axes. This undoes the resampling factors
+        // of the insertion. The inverse DCT of the DC-grid size then gives one sample for each covered block.
+        for (int y = 0; y < shorter; y++)
+        {
+            for (int x = 0; x < longer; x++)
+            {
+                lowest[(y * longer) + x] = coefficients[(y * stride) + x] * verticalScale[y] * horizontalScale[x];
+            }
+        }
+
+        InverseDct(lowest, dcHeight, dcWidth, spatial, dcWidth, scratch[(2 * area)..]);
+        for (int y = 0; y < dcHeight; y++)
+        {
+            spatial.Slice(y * dcWidth, dcWidth).CopyTo(dc.DangerousGetRowSpan(y));
+        }
+    }
+
+    /// <summary>
     /// Applies the normalized forward DCT to a spatial rectangle and writes the longer-axis coefficient layout.
     /// </summary>
     /// <param name="source">The spatial input at the transform origin. Each row contains at least columns samples.</param>

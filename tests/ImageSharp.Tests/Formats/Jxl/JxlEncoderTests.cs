@@ -142,7 +142,11 @@ public class JxlEncoderTests
     /// <param name="provider">The original native pixel input.</param>
     /// <param name="distance">The requested reconstruction distance.</param>
     /// <param name="progressive">Whether to split the AC frequencies across three progressive passes.</param>
-    /// <param name="bufferCapacity">The allocator segment capacity used only during encoding.</param>
+    /// <param name="bufferCapacity">
+    /// The allocator segment capacity used only during encoding. A limited capacity holds the longest channel row: the transform row of
+    /// the AC metadata, with one 4-byte value for each transform of a DC group. The capacity allows one transform for each block of the
+    /// largest DC group, rounded up to 256 bytes.
+    /// </param>
     /// <param name="effort">
     /// The encoding effort. The AC tokens use prefix codes with at most 4 clusters at efforts 1 and 2, ANS from 3, and run copies with the
     /// best clustering and the hybrid integer search from 9.
@@ -155,14 +159,17 @@ public class JxlEncoderTests
     [WithFile(TestImages.Jxl.LosslessFloat, PixelTypes.RgbaVector, 3F, false, int.MaxValue, 7)]
     [WithFile(TestImages.Jxl.LossyRgb3x3, PixelTypes.RgbaVector, 1F, true, int.MaxValue, 7)]
     [WithFile(TestImages.Jxl.LosslessFloat, PixelTypes.RgbaVector, 1F, true, int.MaxValue, 7)]
-    [WithFile(TestImages.Jxl.Dice, PixelTypes.RgbaVector, 1F, false, 1024, 7)]
-    [WithFile(TestImages.Jxl.Dice, PixelTypes.RgbaVector, 1F, true, 1024, 7)]
-    [WithFile(TestImages.Jxl.PermutedSections, PixelTypes.RgbaVector, 1F, false, 1024, 7)]
+    [WithFile(TestImages.Jxl.Dice, PixelTypes.RgbaVector, 1F, false, 30208, 7)]
+    [WithFile(TestImages.Jxl.Dice, PixelTypes.RgbaVector, 1F, true, 30208, 7)]
+    [WithFile(TestImages.Jxl.PermutedSections, PixelTypes.RgbaVector, 1F, false, 135168, 7)]
     [WithFile(TestImages.Jxl.Dice, PixelTypes.RgbaVector, 1F, false, int.MaxValue, 1)]
     [WithFile(TestImages.Jxl.Dice, PixelTypes.RgbaVector, 1F, false, int.MaxValue, 3)]
     [WithFile(TestImages.Jxl.Dice, PixelTypes.RgbaVector, 1F, true, int.MaxValue, 3)]
+    [WithFile(TestImages.Jxl.Dice, PixelTypes.RgbaVector, 1F, false, int.MaxValue, 4)]
+    [WithFile(TestImages.Jxl.Dice, PixelTypes.RgbaVector, 1F, false, int.MaxValue, 5)]
+    [WithFile(TestImages.Jxl.Dice, PixelTypes.RgbaVector, 1F, false, int.MaxValue, 6)]
     [WithFile(TestImages.Jxl.Dice, PixelTypes.RgbaVector, 1F, false, int.MaxValue, 9)]
-    [WithFile(TestImages.Jxl.Dice, PixelTypes.RgbaVector, 1F, true, 1024, 10)]
+    [WithFile(TestImages.Jxl.Dice, PixelTypes.RgbaVector, 1F, true, 30208, 10)]
     public void EncodeLossyMatchesNativePixels(TestImageProvider<RgbaVector> provider, float distance, bool progressive, int bufferCapacity, int effort)
         => ValidateLossyPixels(provider, distance, progressive, bufferCapacity, effort);
 
@@ -890,8 +897,8 @@ public class JxlEncoderTests
         MemoryAllocator allocator = source.Configuration.MemoryAllocator;
         string path;
 
-        // Prepare the source with its normal allocator. Restrict only encoding so retained coefficient,
-        // DC and alpha planes must cross allocator segments even when the original pixel rows are contiguous.
+        // Prepare the source with its normal allocator. Restrict only encoding so the whole-frame planes must cross allocator
+        // segments even when the original pixel rows are contiguous. A Buffer2D row is contiguous, so one row must fit a segment.
         source.Configuration.MemoryAllocator = new TestMemoryAllocator { BufferCapacityInBytes = bufferCapacity };
 
         try
@@ -909,7 +916,7 @@ public class JxlEncoderTests
         using Image<RgbaVector> native = LibJxlReferenceDecoder.Instance.Decode<RgbaVector>(options, stream);
         using Image<RgbaVector> actual = Image.Load<RgbaVector>(options, path);
         using MemoryStream referenceStream = new();
-        LibJxlReferenceEncoder referenceEncoder = new() { BitDepth = new JxlBitDepth(32, 8), Distance = distance, Progressive = progressive };
+        LibJxlReferenceEncoder referenceEncoder = new() { BitDepth = new JxlBitDepth(32, 8), Distance = distance, Progressive = progressive, Effort = effort };
         source.Save(referenceStream, referenceEncoder);
         referenceStream.Position = 0;
 
@@ -1116,7 +1123,8 @@ public class JxlEncoderTests
                 BitDepth = new JxlBitDepth(32, 8),
                 ExtraChannel = new JxlExtraChannel(referenceMetadata, planes),
                 Distance = distance,
-                Progressive = progressive
+                Progressive = progressive,
+                Effort = encoder.Effort
             };
 
             using MemoryStream referenceStream = new();
@@ -1330,6 +1338,7 @@ public class JxlEncoderTests
                 {
                     BitDepth = depth,
                     Distance = distance,
+                    Effort = encoder.Effort,
                     IccProfile = colorType == JxlColorType.Other ? source.Metadata.IccProfile : null
                 };
 

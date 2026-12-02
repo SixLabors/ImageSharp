@@ -75,11 +75,11 @@ internal sealed partial class JxlVarDctDecoder
             Buffer2DRegion<float> outputY = this.GetDcChannel(1).GetSubRegion(rectangle);
             Buffer2DRegion<float> outputB = this.GetDcChannel(2).GetSubRegion(rectangle);
             Buffer2DRegion<byte> contexts = this.DcContexts.GetSubRegion(rectangle);
-
+            Vector3 factors = this.DcMultipliers * (1F / (1 << extraPrecision));
             for (int row = 0; row < rectangle.Height; row++)
             {
                 cancellationToken.ThrowIfCancellationRequested();
-                this.DequantizeDcRow(
+                DequantizeDcRow(
                     quantizedX.DangerousGetRowSpan(row),
                     quantizedY.DangerousGetRowSpan(row),
                     quantizedB.DangerousGetRowSpan(row),
@@ -87,7 +87,12 @@ internal sealed partial class JxlVarDctDecoder
                     outputY.DangerousGetRowSpan(row),
                     outputB.DangerousGetRowSpan(row),
                     contexts.DangerousGetRowSpan(row),
-                    extraPrecision);
+                    factors,
+                    this.DcCorrelationX,
+                    this.DcCorrelationB,
+                    this.GetDcThresholds(0),
+                    this.GetDcThresholds(1),
+                    this.GetDcThresholds(2));
             }
         }
         else
@@ -106,12 +111,18 @@ internal sealed partial class JxlVarDctDecoder
     /// <param name="outputY">The restored Y samples.</param>
     /// <param name="outputB">The restored B samples.</param>
     /// <param name="contexts">The AC context index for each original quantized sample triple.</param>
-    /// <param name="extraPrecision">The two-bit precision field, from zero through three.</param>
+    /// <param name="factors">The X, Y and B DC multipliers divided by two to the power of the extra precision of the DC group.</param>
+    /// <param name="correlationX">The Y-to-X ratio of the DC.</param>
+    /// <param name="correlationB">The Y-to-B ratio of the DC.</param>
+    /// <param name="thresholdsX">The DC context thresholds of X.</param>
+    /// <param name="thresholdsY">The DC context thresholds of Y.</param>
+    /// <param name="thresholdsB">The DC context thresholds of B.</param>
     /// <remarks>
     /// All rows have equal length. Outputs are disjoint from the integer input storage.
     /// This operation applies DC color correlation. Subsampled DC planes use independent scaling instead.
+    /// The encoder also calls this method, so its DC reconstruction is the decoder result.
     /// </remarks>
-    public void DequantizeDcRow(
+    public static void DequantizeDcRow(
         ReadOnlySpan<int> quantizedX,
         ReadOnlySpan<int> quantizedY,
         ReadOnlySpan<int> quantizedB,
@@ -119,15 +130,14 @@ internal sealed partial class JxlVarDctDecoder
         Span<float> outputY,
         Span<float> outputB,
         Span<byte> contexts,
-        int extraPrecision)
+        Vector3 factors,
+        float correlationX,
+        float correlationB,
+        ReadOnlySpan<int> thresholdsX,
+        ReadOnlySpan<int> thresholdsY,
+        ReadOnlySpan<int> thresholdsB)
     {
-        DcOperator operation = new(
-            this.DcMultipliers * (1F / (1 << extraPrecision)),
-            this.DcCorrelationX,
-            this.DcCorrelationB,
-            this.GetDcThresholds(0),
-            this.GetDcThresholds(1),
-            this.GetDcThresholds(2));
+        DcOperator operation = new(factors, correlationX, correlationB, thresholdsX, thresholdsY, thresholdsB);
 
         ref int sourceX = ref MemoryMarshal.GetReference(quantizedX);
         ref int sourceY = ref MemoryMarshal.GetReference(quantizedY);

@@ -90,33 +90,13 @@ internal abstract partial class JxlColorConverterBase
         /// <param name="transform">The coding XYB matrices, biases and intensity target.</param>
         public XybForwardOperator(XybTransform transform)
         {
-            RgbWorkingSpace workingSpace = KnownRgbWorkingSpaces.SRgb;
-            XybTransform prepared = transform.Prepare(workingSpace.RgbToCieXyzMatrix, workingSpace.CieXyzToRgbMatrix);
-            Matrix4x4 rgbToXyz = workingSpace.RgbToCieXyzMatrix;
-
-            // The shared forward matrix consumes [1,Z,Y,X]. This real RGB-to-XYZ connection maps
-            // [1,B,G,R] to that order. Compose the matrices once to retain one absorbance traversal per row.
-            // The first row preserves the homogeneous bias. The other rows contain blue, green and red XYZ contributions.
-            Matrix4x4 connection = new(
-                1F,
-                0F,
-                0F,
-                0F,
-                0F,
-                rgbToXyz.M33,
-                rgbToXyz.M32,
-                rgbToXyz.M31,
-                0F,
-                rgbToXyz.M23,
-                rgbToXyz.M22,
-                rgbToXyz.M21,
-                0F,
-                rgbToXyz.M13,
-                rgbToXyz.M12,
-                rgbToXyz.M11);
-
-            Matrix4x4 matrix = connection * prepared.Forward;
-            this.forward = new Xyb.ForwardOperator(matrix, prepared.CubeRootBiases);
+            // The forward matrix maps linear sRGB to absorbance, and the input is linear sRGB. Thus the connection is the
+            // identity, and the products with it are exact. An RGB-to-XYZ-to-RGB round trip rounds the coefficients. The long
+            // and medium rows then do not cancel for equal red and green, and X gets rounding noise where it must be zero.
+            // The prepared matrix consumes [1,B,G,R]: the bias first, then blue, green and red, as in the ISO/IEC 18181-1
+            // reference encoder.
+            XybTransform prepared = transform.Prepare(Matrix4x4.Identity, Matrix4x4.Identity);
+            this.forward = new Xyb.ForwardOperator(prepared.Forward, prepared.CubeRootBiases);
         }
 
         /// <inheritdoc/>

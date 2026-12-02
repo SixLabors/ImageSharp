@@ -5,7 +5,6 @@ using System.Buffers;
 using System.Buffers.Binary;
 using System.Numerics;
 using System.Runtime.CompilerServices;
-using System.Runtime.InteropServices;
 using System.Text;
 using SixLabors.ImageSharp.ColorProfiles;
 using SixLabors.ImageSharp.ColorProfiles.WorkingSpaces;
@@ -49,11 +48,6 @@ internal sealed partial class JxlEncoderCore : IDisposable
     private readonly int suppliedScratchOffset;
 
     /// <summary>
-    /// The leading extra channels of a VarDCT frame encoded in the global stream instead of coding groups.
-    /// </summary>
-    private readonly int globalPrefixCount;
-
-    /// <summary>
     /// The group size shift of the frame header. The coding group width and height is 128 shifted left by this value.
     /// </summary>
     private readonly int groupSizeShift;
@@ -78,12 +72,6 @@ internal sealed partial class JxlEncoderCore : IDisposable
     /// The allocator of the scratch buffers of the entropy streams.
     /// </summary>
     private readonly MemoryAllocator memoryAllocator;
-
-    /// <summary>
-    /// The packed residuals of one modular stream of a VarDCT frame, in stream order, or null for a modular frame.
-    /// The stream writes its entropy code after it has all its residuals, because the code comes from their histogram.
-    /// </summary>
-    private readonly IMemoryOwner<uint>? groupValues;
 
     /// <summary>
     /// The ordered byte lengths of the completed frame sections.
@@ -668,10 +656,10 @@ internal sealed partial class JxlEncoderCore : IDisposable
             : 1;
         this.groupDimension = 128 << this.groupSizeShift;
 
-        // A modular frame converts the image row by row into whole-image channels, so its scratch rows span the image width. The other
-        // frames convert each coding group.
-        this.groupWidth = modularFrame ? size.Width : Math.Min(size.Width, GroupDimension);
-        this.groupHeight = modularFrame ? 1 : Math.Min(size.Height, GroupDimension);
+        // Modular and VarDCT frames convert the image row by row into whole-image planes, so their scratch rows span the image width.
+        // The fast lossless mode converts each coding group.
+        this.groupWidth = this.fastLossless ? Math.Min(size.Width, GroupDimension) : size.Width;
+        this.groupHeight = this.fastLossless ? Math.Min(size.Height, GroupDimension) : 1;
         this.groupColumns = ((size.Width - 1) / this.groupDimension) + 1;
         this.groupRows = ((size.Height - 1) / this.groupDimension) + 1;
 
@@ -699,15 +687,13 @@ internal sealed partial class JxlEncoderCore : IDisposable
         Buffer2D<float>? expandedAlpha = null;
         JxlUpsampler? alphaUpsampler = null;
         JxlVarDctEncoder? varDct = null;
-        IMemoryOwner<uint>? groupValues = null;
         this.memoryAllocator = allocator;
 
         try
         {
-            // Modular colors and derived channels each have a scratch row or group plane. Supplied channels
-            // share one sequential scratch plane. VarDCT owns its colors and derived alpha, so it needs this
-            // scratch only when supplied channels exist. Do not reserve another derived-alpha plane here.
-            int samplePlanes = this.usesXyb ? Math.Min(encoder.ExtraChannels.Count, 1) : this.componentCount - this.suppliedScratchOffset;
+            // The colors and derived channels each have a scratch row or group plane. Supplied channels share one sequential scratch
+            // plane. A VarDCT frame converts its colors into its own planes, but keeps the same plane order.
+            int samplePlanes = this.componentCount - this.suppliedScratchOffset;
 
             if (samplePlanes != 0)
             {
@@ -741,26 +727,8 @@ internal sealed partial class JxlEncoderCore : IDisposable
 
             if (this.usesXyb)
             {
-                // DC sections precede AC sections. Retain quantized coefficients and pixel-derived alpha,
-                // but reuse one float group for color conversion and the forward DCT across the whole frame.
-                varDct = new(allocator, size, this.distance, this.derivedAlphaIndex >= 0);
-
-                for (int c = 0; c < extraCount; c++)
-                {
-                    JxlModularChannelLayout layout = this.GetExtraChannelLayout(c);
-
-                    if (c != this.globalPrefixCount || layout.Width > GroupDimension || layout.Height > GroupDimension)
-                    {
-                        break;
-                    }
-
-                    this.globalPrefixCount++;
-                }
-
-                // Each modular stream of a VarDCT frame holds at most one group region of each of its channels. The DC group stream has
-                // three DC channels, and the AC metadata stream has five channels. Each extra-channel stream has at most all extra channels.
-                int regionSamples = Math.Min(size.Width, GroupDimension) * Math.Min(size.Height, GroupDimension);
-                groupValues = allocator.Allocate<uint>(regionSamples * Math.Max(5, 3 + extraCount));
+                // The VarDCT frame keeps the whole-frame XYB planes and the quantized frame data until all sections are written.
+                varDct = new(allocator, size, this.distance, encoder.Effort);
             }
 
             // Sections with no selected samples emit no header. Clean lengths keep those TOC entries at zero.
@@ -773,7 +741,6 @@ internal sealed partial class JxlEncoderCore : IDisposable
             expandedAlpha?.Dispose();
 
             // The core owns its buffers only after construction succeeds. A failed rent returns the local owners.
-            groupValues?.Dispose();
             floatRows?.Dispose();
             pixelRow?.Dispose();
             samples?.Dispose();
@@ -784,7 +751,6 @@ internal sealed partial class JxlEncoderCore : IDisposable
         this.samples = samples;
         this.pixelRow = pixelRow;
         this.floatRows = floatRows;
-        this.groupValues = groupValues;
         this.expandedAlpha = expandedAlpha;
         this.alphaUpsampler = alphaUpsampler;
         this.varDct = varDct;
@@ -844,7 +810,6 @@ internal sealed partial class JxlEncoderCore : IDisposable
         this.alphaUpsampler?.Dispose();
         this.expandedAlpha?.Dispose();
         this.sectionSizes.Dispose();
-        this.groupValues?.Dispose();
         this.floatRows.Dispose();
         this.pixelRow.Dispose();
         this.samples?.Dispose();
@@ -1269,12 +1234,6 @@ internal sealed partial class JxlEncoderCore : IDisposable
         Span<byte> output = outputOwner.Memory.Span;
 
         bool combined = this.groupCount == 1 && !this.encoder.Progressive;
-        bool useGradient = this.usesXyb || this.bitDepth.ExponentBits == 0;
-
-        foreach (JxlExtraChannelMetadata channel in this.extraChannels)
-        {
-            useGradient &= channel.BitDepth.ExponentBits == 0;
-        }
 
         bool clearTransparent = this.suppliedAlphaIndex >= 0
             ? this.encoder.TransparentColorMode == TransparentColorMode.Clear
@@ -1285,27 +1244,6 @@ internal sealed partial class JxlEncoderCore : IDisposable
         Span<uint> sectionSizes = this.sectionSizes.Memory.Span[..this.sectionCount];
         ChunkedMemoryStream payload = this.payload;
         this.WriteImageHeader(output);
-
-        if (this.varDct is JxlVarDctEncoder varDct)
-        {
-            this.EncodeVarDctFrame(
-                source,
-                stream,
-                varDct,
-                useGradient,
-                clearTransparent,
-                pixelRow,
-                floatRows,
-                sectionSizes,
-                output,
-                colorOperation,
-                alphaOperation,
-                blackOperation,
-                alphaDecodeOperation,
-                cancellationToken);
-
-            return;
-        }
 
         int frameIndex = 0;
 
@@ -1338,8 +1276,8 @@ internal sealed partial class JxlEncoderCore : IDisposable
             }
             else
             {
-                // Every other modular frame has one global tree and one entropy code for all its streams, as libjxl codes them.
-                this.WriteModularFrame(
+                // Every other frame has one global tree and one entropy code for all its modular streams, as libjxl codes them.
+                this.WriteFrame(
                     image,
                     combined,
                     clearTransparent,
@@ -1373,495 +1311,6 @@ internal sealed partial class JxlEncoderCore : IDisposable
     }
 
     /// <summary>
-    /// Transforms lossy frames, then writes their DC, metadata and progressive AC sections in format order.
-    /// </summary>
-    /// <typeparam name="TPixel">The source pixel type.</typeparam>
-    /// <typeparam name="TColor">The closed color packing operator.</typeparam>
-    /// <typeparam name="TAlpha">The closed alpha packing operator.</typeparam>
-    /// <typeparam name="TBlack">The closed black packing operator.</typeparam>
-    /// <typeparam name="TAlphaDecode">The closed alpha reconstruction operator.</typeparam>
-    /// <param name="source">The unchanged source sequence.</param>
-    /// <param name="stream">The caller-owned output stream.</param>
-    /// <param name="varDct">The retained forward-transform and coefficient owner.</param>
-    /// <param name="gradient">Whether the shared modular tree uses the gradient predictor.</param>
-    /// <param name="clearTransparent">Whether conversion clears hidden transparent colors.</param>
-    /// <param name="pixelRow">The reusable working pixel row.</param>
-    /// <param name="floatRows">The reusable conversion rows and DC prediction rows.</param>
-    /// <param name="sectionSizes">The retained section lengths.</param>
-    /// <param name="output">The retained byte buffer.</param>
-    /// <param name="colorOperation">The selected color sample operation.</param>
-    /// <param name="alphaOperation">The selected alpha sample operation.</param>
-    /// <param name="blackOperation">The selected black sample operation.</param>
-    /// <param name="alphaDecodeOperation">The selected alpha reconstruction.</param>
-    /// <param name="cancellationToken">The token checked between groups, rows and output transfers.</param>
-    private void EncodeVarDctFrame<TPixel, TColor, TAlpha, TBlack, TAlphaDecode>(
-        Image<TPixel> source,
-        Stream stream,
-        JxlVarDctEncoder varDct,
-        bool gradient,
-        bool clearTransparent,
-        Span<Vector4> pixelRow,
-        Span<float> floatRows,
-        Span<uint> sectionSizes,
-        Span<byte> output,
-        TColor colorOperation,
-        TAlpha alphaOperation,
-        TBlack blackOperation,
-        TAlphaDecode alphaDecodeOperation,
-        CancellationToken cancellationToken)
-        where TPixel : unmanaged, IPixel<TPixel>
-        where TColor : struct, JxlSampleConverter.IConversionOperator<float, int>
-        where TAlpha : struct, JxlSampleConverter.IConversionOperator<float, int>
-        where TBlack : struct, JxlSampleConverter.IConversionOperator<float, int>
-        where TAlphaDecode : struct, JxlSampleConverter.IConversionOperator<int, float>
-    {
-        bool combined = this.sectionCount == 1;
-        int passes = this.encoder.Progressive ? 3 : 1;
-        int dcColumns = ((this.groupColumns - 1) / 8) + 1;
-        Size blocks = new(((this.size.Width - 1) / 8) + 1, ((this.size.Height - 1) / 8) + 1);
-        InlineArray64<uint> orderStorage = default;
-        Span<uint> order = orderStorage;
-        JxlCoefficientOrder.WriteNaturalCoefficientOrder(0, order, cancellationToken);
-        int frameIndex = 0;
-
-        // The AC entropy work buffers: the histograms and clusters of one pass, and the cluster codes of every pass. The AC global
-        // section writes the codes of all passes before the first AC group, so the groups keep them.
-        int countLength = ((AcHistogramCount + MaximumClusterCount) * (TokenAlphabetSize + 2)) + (2 * AcContextCount);
-        int codeCount = passes * MaximumClusterCount * TokenAlphabetSize;
-        using IMemoryOwner<uint> acCountOwner = this.memoryAllocator.Allocate<uint>(countLength);
-        using IMemoryOwner<uint> acCodeOwner = this.memoryAllocator.Allocate<uint>(codeCount);
-        using IMemoryOwner<byte> acByteOwner = this.memoryAllocator.Allocate<byte>(
-            codeCount + (passes * AcHistogramCount) + AcContextCount + (2 * MaximumClusterCount) + (3 * AcGroupBlocks));
-
-        using IMemoryOwner<float> acFloatOwner = this.memoryAllocator.Allocate<float>((2 * AcHistogramCount) + MaximumClusterCount);
-        Span<uint> acCodes = acCodeOwner.GetSpan();
-        Span<byte> acLengths = acByteOwner.GetSpan()[..codeCount];
-        Span<byte> acClusters = acByteOwner.GetSpan().Slice(codeCount, passes * AcHistogramCount);
-        Span<byte> acBytes = acByteOwner.GetSpan()[(codeCount + acClusters.Length)..];
-
-        // Efforts 3 to 10 store the AC tokens of each pass and code them with the shared entropy code, as libjxl does. The AC global
-        // section writes the codes of all passes before the first AC group, so each pass keeps its code, its tokens and the first token
-        // of each group until the groups are written.
-        bool storesAcTokens = this.encoder.Effort > 2;
-        using IMemoryOwner<int> acGroupTokenOwner = this.memoryAllocator.Allocate<int>(passes * (this.groupCount + 1));
-
-        foreach (ImageFrame<TPixel> image in source.Frames)
-        {
-            this.sourceFrameIndex = frameIndex;
-            this.PrepareExpandedAlpha(alphaOperation, alphaDecodeOperation, cancellationToken);
-
-            // Convert each source pixel once and transform each eight-row strip before reusing its
-            // float planes. Group origins remain aligned to 256 pixels, so alpha tiles and retained
-            // coefficients keep their existing coordinates. Only the final image strip needs bottom padding.
-            for (int group = 0; group < this.groupCount; group++)
-            {
-                int x = (group % this.groupColumns) * GroupDimension;
-                int y = (group / this.groupColumns) * GroupDimension;
-                int width = Math.Min(GroupDimension, image.Width - x);
-                int bottom = Math.Min(y + GroupDimension, image.Height);
-
-                for (; y < bottom; y += varDct.GroupHeight)
-                {
-                    Rectangle bounds = new(x, y, width, Math.Min(varDct.GroupHeight, bottom - y));
-                    this.ConvertRows(
-                        image,
-                        bounds,
-                        clearTransparent,
-                        pixelRow,
-                        floatRows,
-                        colorOperation,
-                        alphaOperation,
-                        blackOperation,
-                        alphaDecodeOperation,
-                        cancellationToken);
-
-                    varDct.ProcessGroup(bounds, cancellationToken);
-                }
-            }
-
-            this.payload.Position = 0;
-            this.outputStream = this.payload;
-            this.WriteBits(1, 1, output); // Default DC matrices in X, Y, B order.
-            this.WriteU32((uint)varDct.GlobalScale, (11, 1), (11, 2049), (12, 4097), (16, 8193), output);
-            this.WriteU32((uint)varDct.DcQuantizer, (0, 16), (5, 1), (8, 1), (16, 1), output);
-            this.WriteBits(1, 1, output); // Default block contexts: no DC or quantizer thresholds.
-            this.WriteBits(1, 1, output); // Default color correlation: X=0, B=1.
-            this.WriteBits(1, 0, output); // No global tree: each modular stream has its own tree and entropy code.
-            Span<uint> values = this.groupValues!.GetSpan();
-
-            if (this.extraChannels.Length != 0)
-            {
-                // The global stream has a header when the frame has extra channels, also when no channel fits one group.
-                this.WriteBits(1, 0, output); // A local tree.
-                this.WriteBits(1, 1, output); // Default weighted-predictor parameters.
-                this.WriteBits(2, 0, output); // No channel transforms.
-                int count = 0;
-                int rowWidth = 0;
-
-                for (int c = 0; c < this.globalPrefixCount; c++)
-                {
-                    JxlModularChannelLayout layout = this.GetExtraChannelLayout(c);
-                    count += this.PackVarDctExtraChannel(
-                        varDct, c, new Rectangle(0, 0, layout.Width, layout.Height), gradient, values[count..], cancellationToken);
-
-                    rowWidth = layout.Width == 0 || layout.Height == 0 ? rowWidth : Math.Max(rowWidth, layout.Width);
-                }
-
-                this.WriteLocalStream(values[..count], rowWidth, gradient, false, output);
-            }
-
-            if (!combined)
-            {
-                this.FlushBits(output);
-                sectionSizes[0] = GetSectionSize(this.payload.Position);
-            }
-
-            for (int group = 0; group < this.dcGroupCount; group++)
-            {
-                long start = this.payload.Position;
-                int x = (group % dcColumns) * GroupDimension;
-                int y = (group / dcColumns) * GroupDimension;
-                Rectangle rectangle = new(x, y, Math.Min(GroupDimension, blocks.Width - x), Math.Min(GroupDimension, blocks.Height - y));
-                this.WriteBits(2, 0, output); // Linear DC quantization needs no extra precision bits.
-                int count = 0;
-
-                // DC modular streams visit Y, X, B. Each substream resets its predictor at its own edges.
-                for (int encodedComponent = 0; encodedComponent < 3; encodedComponent++)
-                {
-                    int component = encodedComponent < 2 ? encodedComponent ^ 1 : encodedComponent;
-
-                    // Pixel conversion has finished. Reuse two of its float rows as the DC rows of the prediction.
-                    Span<int> current = MemoryMarshal.Cast<float, int>(floatRows.Slice(this.groupWidth, rectangle.Width));
-                    Span<int> previous = MemoryMarshal.Cast<float, int>(floatRows.Slice(2 * this.groupWidth, rectangle.Width));
-
-                    for (int row = 0; row < rectangle.Height; row++)
-                    {
-                        cancellationToken.ThrowIfCancellationRequested();
-                        varDct.CopyDcRow(component, rectangle.X, rectangle.Y + row, current);
-                        Span<uint> packed = values.Slice(count, rectangle.Width);
-
-                        if (gradient)
-                        {
-                            JxlModularPredictor.PackGradientResiduals(0, current, row == 0 ? [] : previous, packed);
-                        }
-                        else
-                        {
-                            JxlModularPredictor.PackZeroResiduals(current, packed);
-                        }
-
-                        count += packed.Length;
-
-                        // Retain the previous row by swapping scratch spans. Each component and DC
-                        // group starts with an empty predictor row, so old scratch values are never read.
-                        Span<int> next = previous;
-                        previous = current;
-                        current = next;
-                    }
-                }
-
-                this.WriteLocalStream(values[..count], rectangle.Width, gradient, true, output);
-                Rectangle pixels = new(rectangle.X * 8, rectangle.Y * 8, 8 * GroupDimension, 8 * GroupDimension);
-                this.WriteVarDctExtras(varDct, pixels, 3, 1000, gradient, values, output, cancellationToken);
-
-                // DCT8 has one transform record per block. The two correlation planes retain the native
-                // fast-path defaults. Sharpness four selects the native fast-path restoration strength.
-                int area = rectangle.Width * rectangle.Height;
-                this.WriteBits(32 - BitOperations.LeadingZeroCount((uint)(area - 1)), (uint)area - 1, output);
-                Size correlation = new(((rectangle.Width - 1) / 8) + 1, ((rectangle.Height - 1) / 8) + 1);
-                count = PackConstantChannel(correlation, 0, gradient, values);
-                count += PackConstantChannel(correlation, 0, gradient, values[count..]);
-                count += PackConstantChannel(new Size(area, 1), 0, gradient, values[count..]);
-                count += PackConstantChannel(new Size(area, 1), varDct.AcQuantizer - 1, gradient, values[count..]);
-                count += PackConstantChannel(rectangle.Size, 4, gradient, values[count..]);
-                this.WriteLocalStream(values[..count], area, gradient, true, output);
-
-                if (!combined)
-                {
-                    this.FlushBits(output);
-                    sectionSizes[1 + group] = GetSectionSize(this.payload.Position - start);
-                }
-            }
-
-            long acGlobalStart = this.payload.Position;
-            this.WriteBits(1, 1, output); // Default AC quantization matrices.
-            this.WriteBits(32 - BitOperations.LeadingZeroCount((uint)this.groupCount - 1), 0, output); // One AC histogram set.
-
-            InlineArray4<EntropyCode> acEntropyStorage = default;
-            InlineArray4<IMemoryOwner<uint>> acTokenStorage = default;
-            Span<EntropyCode> acEntropy = acEntropyStorage;
-            Span<IMemoryOwner<uint>> acTokens = acTokenStorage;
-            for (int pass = 0; pass < passes; pass++)
-            {
-                this.WriteU32(0, (0, 0x5F), (0, 0x13), (0, 0), (13, 0), output); // Natural coefficient orders.
-                int codeOffset = pass * MaximumClusterCount * TokenAlphabetSize;
-                if (storesAcTokens)
-                {
-                    acEntropy[pass] = this.WriteAcCode(
-                        varDct,
-                        blocks,
-                        pass,
-                        passes,
-                        order,
-                        acCountOwner.GetSpan()[..(AcHistogramCount * TokenAlphabetSize)],
-                        acBytes.Slice(AcContextCount + (2 * MaximumClusterCount), 3 * AcGroupBlocks),
-                        acGroupTokenOwner.GetSpan().Slice(pass * (this.groupCount + 1), this.groupCount + 1),
-                        out acTokens[pass],
-                        output,
-                        cancellationToken);
-
-                    continue;
-                }
-
-                this.WriteAcHistograms(
-                    varDct,
-                    blocks,
-                    pass,
-                    passes,
-                    order,
-                    acCountOwner.GetSpan(),
-                    acBytes,
-                    acFloatOwner.GetSpan(),
-                    acClusters.Slice(pass * AcHistogramCount, AcHistogramCount),
-                    acLengths.Slice(codeOffset, MaximumClusterCount * TokenAlphabetSize),
-                    acCodes.Slice(codeOffset, MaximumClusterCount * TokenAlphabetSize),
-                    output,
-                    cancellationToken);
-            }
-
-            if (!combined)
-            {
-                this.FlushBits(output);
-                sectionSizes[1 + this.dcGroupCount] = GetSectionSize(this.payload.Position - acGlobalStart);
-            }
-
-            for (int pass = 0; pass < passes; pass++)
-            {
-                // Spectral stages expose quarter and half resolution. Extra channels with those
-                // dimension shifts follow the same stages; full-resolution alpha belongs to the last pass.
-                int minimumShift = passes == 1 ? 0 : 2 - pass;
-                int maximumShift = passes == 1 ? 2 : minimumShift;
-
-                int codeOffset = pass * MaximumClusterCount * TokenAlphabetSize;
-                ReadOnlySpan<byte> passClusters = acClusters.Slice(pass * AcHistogramCount, AcHistogramCount);
-                ReadOnlySpan<byte> passLengths = acLengths.Slice(codeOffset, MaximumClusterCount * TokenAlphabetSize);
-                ReadOnlySpan<uint> passCodes = acCodes.Slice(codeOffset, MaximumClusterCount * TokenAlphabetSize);
-                Span<byte> nonzeros = acBytes.Slice(AcContextCount + (2 * MaximumClusterCount), 3 * AcGroupBlocks);
-
-                for (int group = 0; group < this.groupCount; group++)
-                {
-                    cancellationToken.ThrowIfCancellationRequested();
-                    long start = combined ? 0 : this.payload.Position;
-                    Rectangle rectangle = this.GetAcGroupBlocks(group, blocks);
-                    if (storesAcTokens)
-                    {
-                        // The group writes its stored tokens as one stream with the code of the pass. The values come first in the
-                        // token buffer, then the contexts.
-                        ReadOnlySpan<int> groupTokens = acGroupTokenOwner.GetSpan().Slice(pass * (this.groupCount + 1), this.groupCount + 1);
-                        int first = groupTokens[group];
-                        int tokenCount = groupTokens[group + 1] - first;
-                        Span<uint> tokens = acTokens[pass].GetSpan();
-                        ReadOnlySpan<uint> groupValues = tokens.Slice(first, tokenCount);
-                        ReadOnlySpan<uint> groupContexts = tokens.Slice(groupTokens[this.groupCount] + first, tokenCount);
-                        this.WriteEntropyTokens(acEntropy[pass], groupValues, groupContexts, output);
-                    }
-                    else
-                    {
-                        int unused = 0;
-                        this.TokenizeAcGroup<AcTokenWrite>(
-                            varDct,
-                            rectangle,
-                            pass,
-                            passes,
-                            order,
-                            nonzeros,
-                            [],
-                            passClusters,
-                            passLengths,
-                            passCodes,
-                            [],
-                            [],
-                            ref unused,
-                            output,
-                            cancellationToken);
-                    }
-
-                    Rectangle pixels = new(rectangle.X * 8, rectangle.Y * 8, GroupDimension, GroupDimension);
-                    this.WriteVarDctExtras(
-                        varDct, pixels, minimumShift, maximumShift, gradient, values, output, cancellationToken);
-
-                    this.FlushBits(output);
-                    sectionSizes[combined ? 0 : 2 + this.dcGroupCount + (pass * this.groupCount) + group] = GetSectionSize(this.payload.Position - start);
-                }
-            }
-
-            // The codes and the tokens of the passes return to the pool.
-            if (storesAcTokens)
-            {
-                for (int pass = 0; pass < passes; pass++)
-                {
-                    acEntropy[pass].Dispose();
-                    acTokens[pass].Dispose();
-                }
-            }
-
-            long length = this.payload.Position;
-            this.outputStream = stream;
-            bool last = ++frameIndex == source.Frames.Count;
-            uint duration = this.animated ? this.GetFrameDuration(image.Metadata.GetJxlMetadata().GetDisplayDuration(), last) : 0;
-            this.WriteFrameHeader(sectionSizes, duration, last, output);
-            this.payload.WriteTo(stream, length, cancellationToken);
-        }
-    }
-
-    /// <summary>
-    /// Writes the extra channels assigned to one DC or progressive AC section.
-    /// </summary>
-    /// <param name="varDct">The retained derived-alpha owner.</param>
-    /// <param name="pixels">The uncropped section rectangle in full-resolution pixels.</param>
-    /// <param name="minimumShift">The inclusive minimum channel reduction.</param>
-    /// <param name="maximumShift">The inclusive maximum channel reduction.</param>
-    /// <param name="gradient">Whether the stream tree uses gradient prediction.</param>
-    /// <param name="values">Receives the packed residuals of the stream. It holds one group region of each extra channel.</param>
-    /// <param name="output">The retained byte buffer.</param>
-    /// <param name="cancellationToken">The token checked between channels and rows.</param>
-    private void WriteVarDctExtras(
-        JxlVarDctEncoder varDct,
-        Rectangle pixels,
-        int minimumShift,
-        int maximumShift,
-        bool gradient,
-        Span<uint> values,
-        Span<byte> output,
-        CancellationToken cancellationToken)
-    {
-        int count = 0;
-        int rowWidth = 0;
-
-        for (int c = this.globalPrefixCount; c < this.extraChannels.Length; c++)
-        {
-            int shift = this.extraChannels[c].DimensionShift;
-
-            if (shift < minimumShift || shift > maximumShift)
-            {
-                continue;
-            }
-
-            Rectangle region = this.GetExtraChannelRegion(c, pixels.X, pixels.Y, pixels.Width);
-
-            if (region.Width == 0 || region.Height == 0)
-            {
-                continue;
-            }
-
-            count += this.PackVarDctExtraChannel(varDct, c, region, gradient, values[count..], cancellationToken);
-            rowWidth = Math.Max(rowWidth, region.Width);
-        }
-
-        // A stream without selected channel samples has no header and occupies zero bytes.
-        this.WriteLocalStream(values[..count], rowWidth, gradient, true, output);
-    }
-
-    /// <summary>
-    /// Packs the residuals of supplied extra samples or retained pixel-derived alpha without another color conversion.
-    /// </summary>
-    /// <param name="varDct">The retained derived-alpha owner.</param>
-    /// <param name="index">The encoded extra-channel index.</param>
-    /// <param name="region">The clipped channel region in its own reduced coordinates.</param>
-    /// <param name="gradient">Whether the stream tree uses gradient prediction.</param>
-    /// <param name="destination">Receives the packed unsigned residuals, row by row.</param>
-    /// <param name="cancellationToken">The token checked between rows.</param>
-    /// <returns>The number of residuals.</returns>
-    private int PackVarDctExtraChannel(
-        JxlVarDctEncoder varDct,
-        int index,
-        Rectangle region,
-        bool gradient,
-        Span<uint> destination,
-        CancellationToken cancellationToken)
-    {
-        Span<uint> packed = destination[..(region.Width * region.Height)];
-
-        if (index < this.encoder.ExtraChannels.Count)
-        {
-            this.CopySuppliedSamples(index, region, cancellationToken);
-
-            if (gradient)
-            {
-                this.PackGradientComponent(this.colorComponents + index, region.Size, packed, cancellationToken);
-            }
-            else
-            {
-                this.PackZeroComponent(this.colorComponents + index, region.Size, packed, cancellationToken);
-            }
-
-            return packed.Length;
-        }
-
-        for (int y = 0; y < region.Height; y++)
-        {
-            cancellationToken.ThrowIfCancellationRequested();
-            ReadOnlySpan<int> row = varDct.GetAlphaRow(region.X, region.Y + y)[..region.Width];
-            ReadOnlySpan<int> previous = y == 0 ? [] : varDct.GetAlphaRow(region.X, region.Y + y - 1)[..region.Width];
-            Span<uint> residuals = packed.Slice(y * region.Width, region.Width);
-
-            if (gradient)
-            {
-                JxlModularPredictor.PackGradientResiduals(0, row, previous, residuals);
-            }
-            else
-            {
-                JxlModularPredictor.PackZeroResiduals(row, residuals);
-            }
-        }
-
-        return packed.Length;
-    }
-
-    /// <summary>
-    /// Packs the residuals of a constant metadata plane.
-    /// </summary>
-    /// <param name="size">The metadata plane dimensions.</param>
-    /// <param name="value">The actual transform, quantizer, correlation or sharpness value.</param>
-    /// <param name="gradient">Whether the stream tree uses gradient prediction.</param>
-    /// <param name="destination">Receives the packed unsigned residuals, row by row.</param>
-    /// <returns>The number of residuals.</returns>
-    private static int PackConstantChannel(Size size, int value, bool gradient, Span<uint> destination)
-    {
-        Span<uint> packed = destination[..(size.Width * size.Height)];
-
-        // The packed value comes from the shared signed packing. A constant gradient-predicted plane has only one nonzero
-        // residual, at its first sample: every other prediction is the constant itself. The zero predictor stores the value
-        // at every position.
-        int carrier = value;
-        uint residual = 0;
-        JxlModularPredictor.PackZeroResiduals(new ReadOnlySpan<int>(ref carrier), new Span<uint>(ref residual));
-        packed.Fill(gradient ? 0 : residual);
-        packed[0] = residual;
-        return packed.Length;
-    }
-
-    /// <summary>
-    /// Writes the tree stream of a modular tree with one leaf. The sample stream header that follows the tree is not part of it.
-    /// </summary>
-    /// <param name="gradient">Whether the leaf uses the clamped gradient predictor instead of the zero predictor.</param>
-    /// <param name="output">The retained byte buffer.</param>
-    private void WriteSingleLeafTree(bool gradient, Span<byte> output)
-    {
-        // The tree tokens of one leaf: property zero marks a leaf, then the predictor, no signed prediction offset, multiplier exponent
-        // zero, and the unit residual multiplier, stored minus one. The tree stream has 6 contexts and no row width. Each field has its
-        // own context: 1 for the property, 2 for the predictor, 3 for the offset, 4 for the multiplier exponent and 5 for the multiplier.
-        InlineArray5<uint> treeStorage = default;
-        Span<uint> tree = treeStorage;
-        tree[1] = gradient ? 5U : 0U;
-        ReadOnlySpan<uint> contexts = [1, 2, 3, 4, 5];
-
-        // libjxl codes the tree with the options of the modular streams. The zero predictor makes the residuals the samples.
-        // Only VarDCT frames write one-leaf trees, and a VarDCT frame is not in modular mode.
-        JxlEntropyOptions options = JxlEntropyOptions.ForModular(this.encoder.Effort, !gradient, false);
-        this.WriteSampleStream(options, tree, contexts, JxlConstants.TreeContextCount, 0, output);
-    }
-
-    /// <summary>
     /// Gets the bounds of one coding group in source coordinates, clipped to the frame.
     /// </summary>
     /// <typeparam name="TPixel">The source pixel type.</typeparam>
@@ -1885,37 +1334,6 @@ internal sealed partial class JxlEncoderCore : IDisposable
     {
         int shift = this.extraChannels[index].DimensionShift;
         return new(new Size(((this.size.Width - 1) >> shift) + 1, ((this.size.Height - 1) >> shift) + 1), shift, shift);
-    }
-
-    /// <summary>
-    /// Maps a full coding-grid rectangle to one extra channel and clips its final reduced samples.
-    /// </summary>
-    /// <param name="index">The extra-channel index.</param>
-    /// <param name="x">The full-resolution group origin on the horizontal axis.</param>
-    /// <param name="y">The full-resolution group origin on the vertical axis.</param>
-    /// <param name="dimension">The full coding-grid extent before edge clipping.</param>
-    /// <returns>The selected region in reduced channel coordinates.</returns>
-    private Rectangle GetExtraChannelRegion(int index, int x, int y, int dimension)
-    {
-        JxlModularChannelLayout layout = this.GetExtraChannelLayout(index);
-        x >>= layout.HorizontalShift;
-        y >>= layout.VerticalShift;
-        int width = Math.Min(dimension >> layout.HorizontalShift, Math.Max(layout.Width - x, 0));
-        int height = Math.Min(dimension >> layout.VerticalShift, Math.Max(layout.Height - y, 0));
-        return new(x, y, width, height);
-    }
-
-    /// <summary>
-    /// Packs a borrowed supplied region into the existing group sample rows without changing its source.
-    /// </summary>
-    /// <param name="index">The supplied extra-channel index.</param>
-    /// <param name="bounds">The region in reduced channel coordinates.</param>
-    /// <param name="cancellationToken">The token checked between rows.</param>
-    private void CopySuppliedSamples(int index, Rectangle bounds, CancellationToken cancellationToken)
-    {
-        // The preceding supplied channel has finished entropy coding before this plane is filled again.
-        Rectangle targetBounds = new(0, this.usesXyb ? 0 : this.colorComponents * this.groupHeight, bounds.Width, bounds.Height);
-        this.EncodeSuppliedSamples(index, bounds, this.sampleRegion.GetSubRegion(targetBounds), cancellationToken);
     }
 
     /// <summary>
@@ -2112,11 +1530,11 @@ internal sealed partial class JxlEncoderCore : IDisposable
 
             if (this.varDct is JxlVarDctEncoder varDct)
             {
-                // VarDCT quantizes frequency coefficients. Keep the converted XYB samples at float
-                // precision until the forward transform; modular sample quantization does not apply here.
-                first.CopyTo(varDct.GetColorRow(0, y));
-                second.CopyTo(varDct.GetColorRow(1, y));
-                third.CopyTo(varDct.GetColorRow(2, y));
+                // VarDCT quantizes frequency coefficients. Keep the converted XYB samples at float precision until the forward
+                // transform; modular sample quantization does not apply here. The planes span the whole frame.
+                first.CopyTo(varDct.GetColorRow(0, bounds.Y + y)[bounds.X..]);
+                second.CopyTo(varDct.GetColorRow(1, bounds.Y + y)[bounds.X..]);
+                third.CopyTo(varDct.GetColorRow(2, bounds.Y + y)[bounds.X..]);
             }
             else
             {
@@ -2136,90 +1554,8 @@ internal sealed partial class JxlEncoderCore : IDisposable
 
             if (this.derivedAlphaIndex >= 0)
             {
-                int alphaComponent = this.colorComponents + this.derivedAlphaIndex;
-                Span<int> destination = this.varDct is JxlVarDctEncoder varDctAlpha
-                    ? varDctAlpha.GetAlphaRow(bounds.X, bounds.Y + y)[..bounds.Width]
-                    : this.GetComponentRow(alphaComponent, y)[..bounds.Width];
-
-                JxlSampleConverter.Encode(alpha, destination, alphaOperation);
+                JxlSampleConverter.Encode(alpha, this.GetComponentRow(this.colorComponents + this.derivedAlphaIndex, y)[..bounds.Width], alphaOperation);
             }
-        }
-    }
-
-    /// <summary>
-    /// Writes a modular stream with its own tree with one leaf and the entropy code of the histogram of its residuals. A stream without
-    /// samples writes nothing, because the decoder reads no tree and no samples for it.
-    /// </summary>
-    /// <param name="values">The packed residuals of the stream, in stream order.</param>
-    /// <param name="rowWidth">
-    /// The largest width of the nonempty channels of the stream. The decoder resolves the short copy distances with it, so the copy search
-    /// uses the same width.
-    /// </param>
-    /// <param name="gradient">Whether the leaf uses the clamped gradient predictor instead of the zero predictor.</param>
-    /// <param name="writeHeader">
-    /// Whether to write the stream header first: a local tree, the default weighted predictor and no local transforms. The global stream
-    /// header comes from LF-global.
-    /// </param>
-    /// <param name="output">The output byte workspace.</param>
-    private void WriteLocalStream(
-        ReadOnlySpan<uint> values,
-        int rowWidth,
-        bool gradient,
-        bool writeHeader,
-        Span<byte> output)
-    {
-        if (values.IsEmpty)
-        {
-            return;
-        }
-
-        if (writeHeader)
-        {
-            this.WriteBits(1, 0, output);
-            this.WriteBits(1, 1, output);
-            this.WriteBits(2, 0, output);
-        }
-
-        // A one-leaf tree gives the residuals one context. libjxl codes them with the options of the modular streams of a VarDCT frame.
-        this.WriteSingleLeafTree(gradient, output);
-        JxlEntropyOptions options = JxlEntropyOptions.ForModular(this.encoder.Effort, !gradient, false);
-        this.WriteSampleStream(options, values, [], 1, rowWidth, output);
-    }
-
-    /// <summary>
-    /// Packs the clamped-gradient residuals of one component, row by row.
-    /// </summary>
-    /// <param name="component">The selected component index.</param>
-    /// <param name="size">The clipped group size of the component.</param>
-    /// <param name="destination">Receives the packed unsigned residuals. Its length is the sample count of the component.</param>
-    /// <param name="cancellationToken">The token checked before rows.</param>
-    private void PackGradientComponent(int component, Size size, Span<uint> destination, CancellationToken cancellationToken)
-    {
-        for (int y = 0; y < size.Height; y++)
-        {
-            cancellationToken.ThrowIfCancellationRequested();
-            ReadOnlySpan<int> row = this.GetComponentRow(component, y)[..size.Width];
-            ReadOnlySpan<int> previous = y == 0 ? [] : this.GetComponentRow(component, y - 1)[..size.Width];
-
-            // Prediction and signed packing use independent SIMD lanes.
-            JxlModularPredictor.PackGradientResiduals(0, row, previous, destination.Slice(y * size.Width, size.Width));
-        }
-    }
-
-    /// <summary>
-    /// Packs the raw floating-point carrier bits of one component, without prediction subtraction, row by row.
-    /// </summary>
-    /// <param name="component">The selected component index.</param>
-    /// <param name="size">The clipped group size of the component.</param>
-    /// <param name="destination">Receives the packed unsigned residuals. Its length is the sample count of the component.</param>
-    /// <param name="cancellationToken">The token checked before rows.</param>
-    private void PackZeroComponent(int component, Size size, Span<uint> destination, CancellationToken cancellationToken)
-    {
-        for (int y = 0; y < size.Height; y++)
-        {
-            cancellationToken.ThrowIfCancellationRequested();
-            ReadOnlySpan<int> row = this.GetComponentRow(component, y)[..size.Width];
-            JxlModularPredictor.PackZeroResiduals(row, destination.Slice(y * size.Width, size.Width));
         }
     }
 
@@ -2543,7 +1879,7 @@ internal sealed partial class JxlEncoderCore : IDisposable
     /// <param name="output">The retained output buffer.</param>
     private void WriteFrameHeader(ReadOnlySpan<uint> sectionSizes, uint duration, bool last, Span<byte> output)
     {
-        // Lossless frames use modular samples. Lossy frames use XYB VarDCT with DCT8 blocks.
+        // Lossless frames use modular samples. Lossy frames use XYB VarDCT with the transforms that the effort selects.
         // Both paths keep full-resolution color. VarDCT uses 256-pixel coding groups, modular frames select their group size.
         this.WriteBits(1, 0, output); // Explicit frame fields.
         this.WriteBits(2, 0, output); // Regular displayed frame.
@@ -2615,19 +1951,35 @@ internal sealed partial class JxlEncoderCore : IDisposable
         }
 
         this.WriteBits(2, 0, output); // Empty frame name.
-        this.WriteBits(1, 0, output); // Explicit restoration parameters.
-        this.WriteBits(1, 0, output); // Disable Gaborish.
-        int iterations = this.varDct?.EpfIterations ?? 0;
-        this.WriteBits(2, (uint)iterations, output);
 
-        if (iterations != 0)
+        // The restoration filter (ISO/IEC 18181-1, RestorationFilter). The all-default form selects Gaborish with default weights and two
+        // EPF iterations with default parameters, so it replaces the explicit fields when the frame uses exactly those.
+        bool gaborish = this.varDct?.UsesGaborish ?? false;
+        int iterations = this.varDct?.EpfIterations ?? 0;
+        if (gaborish && iterations == 2)
         {
-            this.WriteBits(1, 0, output); // Default VarDCT sharpness factors.
-            this.WriteBits(1, 0, output); // Default component distance scales and flush thresholds.
-            this.WriteBits(1, 0, output); // Default quantization, pass and border multipliers.
+            this.WriteBits(1, 1, output);
+        }
+        else
+        {
+            this.WriteBits(1, 0, output);
+            this.WriteBits(1, gaborish ? 1U : 0U, output);
+            if (gaborish)
+            {
+                this.WriteBits(1, 0, output); // Default Gaborish weights.
+            }
+
+            this.WriteBits(2, (uint)iterations, output);
+            if (iterations != 0)
+            {
+                this.WriteBits(1, 0, output); // Default VarDCT sharpness factors.
+                this.WriteBits(1, 0, output); // Default component distance scales and flush thresholds.
+                this.WriteBits(1, 0, output); // Default quantization, pass and border multipliers.
+            }
+
+            this.WriteBits(2, 0, output); // No restoration extensions.
         }
 
-        this.WriteBits(2, 0, output); // No restoration extensions.
         this.WriteBits(2, 0, output); // No frame extensions.
         this.WriteBits(1, 0, output); // Natural section order; no TOC permutation.
         this.WriteBits((-this.pendingBits) & 7, 0, output);

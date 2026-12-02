@@ -3,23 +3,27 @@
 
 using System.Buffers;
 using System.Numerics;
+using System.Numerics.Tensors;
 using System.Runtime.InteropServices;
 using SixLabors.ImageSharp.Formats.Jxl.Components.ColorConverters;
 using SixLabors.ImageSharp.Formats.Jxl.Components.Entropy;
 using SixLabors.ImageSharp.Formats.Jxl.Components.Modular;
+using SixLabors.ImageSharp.Formats.Jxl.Components.VarDct;
 using SixLabors.ImageSharp.Memory;
 using SixLabors.ImageSharp.PixelFormats;
 
 namespace SixLabors.ImageSharp.Formats.Jxl;
 
 /// <content>
-/// Contains the modular frame writer for every modular frame that does not use the fast lossless mode.
+/// Contains the frame writer for every frame that does not use the fast lossless mode: the modular frames, and the VarDCT frames with
+/// their modular streams.
 /// </content>
 /// <remarks>
 /// The writer follows the libjxl modular frame encoder. It converts the image into the channels of the global stream and applies the
 /// global transforms. It copies the channel regions of each group into the DC and AC group streams and applies their local transforms.
-/// Then it selects or learns one tree for all streams, tokenizes each stream with that tree, and writes the tree and one entropy code
-/// for all streams in LF-global. Each stream then writes its header and its tokens in its own section.
+/// A VarDCT frame also adds the quantized DC and the AC metadata of each DC group as streams. Then the writer selects or learns one tree
+/// for all streams, tokenizes each stream with that tree, and writes the tree and one entropy code for all streams in LF-global. Each
+/// stream then writes its header and its tokens in its own section.
 /// </remarks>
 internal sealed partial class JxlEncoderCore
 {
@@ -29,7 +33,13 @@ internal sealed partial class JxlEncoderCore
     private const int ModularMaxBitDepth = 32;
 
     /// <summary>
-    /// Converts one frame into the channels of the global modular stream, then writes the frame sections.
+    /// The largest channel size of the VarDCT DC and AC metadata streams. libjxl codes all their channels, whatever their size.
+    /// </summary>
+    private const int MaximumStreamChannelSize = 0xFFFFFF;
+
+    /// <summary>
+    /// Converts one frame into the channels of the global modular stream and, for a VarDCT frame, into the XYB planes of the frame. Then
+    /// writes the frame sections.
     /// </summary>
     /// <typeparam name="TPixel">The source pixel type.</typeparam>
     /// <typeparam name="TColor">The prepared color packing operation.</typeparam>
@@ -49,10 +59,10 @@ internal sealed partial class JxlEncoderCore
     /// <param name="alphaDecodeOperation">The primary-alpha reconstruction selected before traversal.</param>
     /// <param name="cancellationToken">The token checked between rows and streams.</param>
     /// <remarks>
-    /// Only the conversion depends on the pixel type and the sample operations. <see cref="WriteModularStreams"/> holds the rest of the
-    /// frame, so each closed generic method does not repeat it.
+    /// Only the conversion depends on the pixel type and the sample operations. <see cref="WriteModularStreams"/> and
+    /// <see cref="WriteVarDctSections"/> hold the rest of the frame, so each closed generic method does not repeat it.
     /// </remarks>
-    private void WriteModularFrame<TPixel, TColor, TAlpha, TBlack, TAlphaDecode>(
+    private void WriteFrame<TPixel, TColor, TAlpha, TBlack, TAlphaDecode>(
         ImageFrame<TPixel> image,
         bool combined,
         bool clearTransparent,
@@ -74,17 +84,21 @@ internal sealed partial class JxlEncoderCore
         // The list owns the channels of the global stream, and the group streams append their channels to it. Each channel holds signed
         // 32-bit samples, because the transforms add bits and the tokenizer reads 32-bit rows.
         List<JxlModularChannel> channels = new(this.componentCount);
+        JxlVarDctEncoder? varDct = this.varDct;
+
+        // A VarDCT frame codes its colors as frequencies, so its global stream has only the extra channels.
+        int firstComponent = varDct is null ? 0 : this.colorComponents;
         try
         {
-            // The global stream has the colors, then the extra channels in header order, each with its declared size.
-            for (int c = 0; c < this.componentCount; c++)
+            // The global stream has the colors of a modular frame, then the extra channels in header order, each with its declared size.
+            for (int c = firstComponent; c < this.componentCount; c++)
             {
                 JxlModularChannelLayout layout = c < this.colorComponents ? new(this.size, 0, 0) : this.GetExtraChannelLayout(c - this.colorComponents);
                 channels.Add(JxlModularChannel.Allocate(this.memoryAllocator, layout, false, AllocationOptions.None));
             }
 
-            // The conversion writes one image row of the colors and the derived extra channels to the scratch rows. The scratch rows
-            // span the image width. The supplied extra channels do not use the scratch rows.
+            // The conversion writes one image row of the colors and the derived extra channels to the scratch rows, or the colors of a
+            // VarDCT frame to its XYB planes. The scratch rows span the image width. The supplied extra channels do not use them.
             int suppliedCount = this.encoder.ExtraChannels.Count;
             Rectangle row = new(0, 0, image.Width, 1);
             for (int y = 0; y < image.Height; y++)
@@ -93,11 +107,11 @@ internal sealed partial class JxlEncoderCore
                 this.ConvertRows(
                     image, row, clearTransparent, pixelRow, floatRows, colorOperation, alphaOperation, blackOperation, alphaDecodeOperation, cancellationToken);
 
-                for (int c = 0; c < this.componentCount; c++)
+                for (int c = firstComponent; c < this.componentCount; c++)
                 {
                     if (c < this.colorComponents || c >= this.colorComponents + suppliedCount)
                     {
-                        this.GetComponentRow(c, 0).CopyTo(channels[c].GetRow<int>(y));
+                        this.GetComponentRow(c, 0).CopyTo(channels[c - firstComponent].GetRow<int>(y));
                     }
                 }
             }
@@ -105,11 +119,18 @@ internal sealed partial class JxlEncoderCore
             // The supplied extra channels already have their declared size. They go straight into their channels.
             for (int c = 0; c < suppliedCount; c++)
             {
-                JxlModularChannel channel = channels[this.colorComponents + c];
+                JxlModularChannel channel = channels[this.colorComponents + c - firstComponent];
                 this.EncodeSuppliedSamples(c, new Rectangle(Point.Empty, channel.Size), channel.Region, cancellationToken);
             }
 
-            this.WriteModularStreams(channels, combined, sectionSizes, output, cancellationToken);
+            if (varDct is null)
+            {
+                this.WriteModularStreams(channels, combined, sectionSizes, output, cancellationToken);
+            }
+            else
+            {
+                this.WriteVarDctSections(varDct, channels, combined, sectionSizes, output, cancellationToken);
+            }
         }
         finally
         {
@@ -122,7 +143,136 @@ internal sealed partial class JxlEncoderCore
     }
 
     /// <summary>
-    /// Applies the transforms, builds the group streams, selects or learns the tree, and writes all sections of a modular frame.
+    /// Encodes the converted VarDCT frame and writes all its sections: LF-global, the DC groups, AC-global, then the AC groups pass after
+    /// pass (ISO/IEC 18181-1, LfGlobal, LfGroup, HfGlobal and PassGroup).
+    /// </summary>
+    /// <param name="varDct">The VarDCT frame. The caller wrote every visible row of its XYB planes.</param>
+    /// <param name="channels">
+    /// The extra channels of the global stream, in header order. The method changes them with the global transforms and appends the
+    /// channels of the other streams. The caller disposes every channel in the list.
+    /// </param>
+    /// <param name="combined">Whether the frame writes all its data in one section.</param>
+    /// <param name="sectionSizes">The retained section lengths.</param>
+    /// <param name="output">The retained output byte buffer.</param>
+    /// <param name="cancellationToken">The token checked between streams and groups.</param>
+    private void WriteVarDctSections(
+        JxlVarDctEncoder varDct,
+        List<JxlModularChannel> channels,
+        bool combined,
+        Span<uint> sectionSizes,
+        Span<byte> output,
+        CancellationToken cancellationToken)
+    {
+        // A progressive VarDCT frame has three passes: the 2x2 frequency region, the 3x3 region, then the rest.
+        int passCount = this.encoder.Progressive ? 3 : 1;
+        varDct.Encode(cancellationToken);
+        try
+        {
+            this.PrepareAc(varDct, passCount, cancellationToken);
+            using ModularStreamSet set = this.PrepareModularStreams(channels, passCount, varDct, cancellationToken);
+
+            // LF-global: the default LF channel dequantization, the quantizer, the block context map, the color correlation, then the
+            // global modular section.
+            this.WriteBits(1, 1, output);
+            this.WriteU32((uint)varDct.GlobalScale, (11, 1), (11, 2049), (12, 4097), (16, 8193), output);
+            this.WriteU32((uint)varDct.DcQuantizer, (0, 16), (5, 1), (8, 1), (16, 1), output);
+            this.WriteBlockContextMap(varDct, output);
+
+            // The all-default color correlation has the color factor 84, the base correlations 0 and 1, and no DC correlation.
+            bool defaultCorrelation = varDct.ColorFactor == 84 && varDct.BaseCorrelationX == 0 && varDct.BaseCorrelationB == 1
+                && varDct.CorrelationXDc == 0 && varDct.CorrelationBDc == 0;
+
+            this.WriteBits(1, defaultCorrelation ? 1U : 0U, output);
+            if (!defaultCorrelation)
+            {
+                this.WriteU32((uint)varDct.ColorFactor, (0, 84), (0, 256), (8, 2), (16, 258), output);
+                this.WriteBits(16, HalfTypeHelper.Pack(varDct.BaseCorrelationX), output);
+                this.WriteBits(16, HalfTypeHelper.Pack(varDct.BaseCorrelationB), output);
+                this.WriteBits(8, (uint)(varDct.CorrelationXDc + 128), output);
+                this.WriteBits(8, (uint)(varDct.CorrelationBDc + 128), output);
+            }
+
+            this.WriteModularGlobal(set, output);
+            if (!combined)
+            {
+                this.FlushBits(output);
+                sectionSizes[0] = GetSectionSize(this.payload.Position);
+            }
+
+            // Each DC group: the extra DC precision, the VarDCT DC stream, the modular DC stream, then the AC metadata with its
+            // transform count minus one in ceil(log2(block count)) bits.
+            int dcColumns = ((this.groupColumns - 1) / 8) + 1;
+            Span<int> streamStarts = set.StreamStarts;
+            ReadOnlySpan<JxlModularChannel> allChannels = CollectionsMarshal.AsSpan(channels);
+            for (int group = 0; group < this.dcGroupCount; group++)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                long start = this.payload.Position;
+                this.WriteBits(2, (uint)varDct.DcPrecision, output);
+                this.WriteModularStream(set, 1 + group, output);
+                this.WriteModularStream(set, set.FirstModularDcStream + group, output);
+
+                // The third channel of the AC metadata stream has one column for each transform.
+                int metadataStream = set.FirstAcMetadataStream + group;
+                int transformCount = allChannels[streamStarts[metadataStream] + 2].Width;
+                Rectangle blocks = GetDcGroupBlocks(group, dcColumns, this.groupDimension, varDct.Blocks);
+                int area = blocks.Width * blocks.Height;
+                this.WriteBits(32 - BitOperations.LeadingZeroCount((uint)area - 1), (uint)transformCount - 1, output);
+                this.WriteModularStream(set, metadataStream, output);
+
+                if (!combined)
+                {
+                    this.FlushBits(output);
+                    sectionSizes[1 + group] = GetSectionSize(this.payload.Position - start);
+                }
+            }
+
+            // AC-global: the default quantization matrices, the histogram set count minus one in ceil(log2(group count)) bits, then the
+            // orders and the AC entropy code of each pass.
+            long acGlobalStart = this.payload.Position;
+            this.WriteBits(1, 1, output);
+            this.WriteBits(32 - BitOperations.LeadingZeroCount((uint)this.groupCount - 1), AcHistogramSetCount - 1, output);
+            this.WriteAcGlobal(varDct, output);
+            if (!combined)
+            {
+                this.FlushBits(output);
+                sectionSizes[1 + this.dcGroupCount] = GetSectionSize(this.payload.Position - acGlobalStart);
+            }
+
+            // Each AC group of each pass: the AC tokens, then the modular AC stream of the group.
+            for (int pass = 0; pass < passCount; pass++)
+            {
+                for (int group = 0; group < this.groupCount; group++)
+                {
+                    cancellationToken.ThrowIfCancellationRequested();
+                    long start = this.payload.Position;
+                    int index = (pass * this.groupCount) + group;
+                    this.WriteAcGroup(pass, group, output);
+                    this.WriteModularStream(set, set.FirstAcStream + index, output);
+
+                    if (!combined)
+                    {
+                        this.FlushBits(output);
+                        sectionSizes[2 + this.dcGroupCount + index] = GetSectionSize(this.payload.Position - start);
+                    }
+                }
+            }
+
+            if (combined)
+            {
+                this.FlushBits(output);
+                sectionSizes[0] = GetSectionSize(this.payload.Position);
+            }
+        }
+        finally
+        {
+            this.DisposeAc();
+        }
+    }
+
+    /// <summary>
+    /// Writes all sections of a modular frame: LF-global with the tree, the shared entropy code and the global stream, then the DC and
+    /// AC group streams.
     /// </summary>
     /// <param name="channels">
     /// The channels of the global stream, in stream order. The method changes them with the global transforms and appends the channels
@@ -139,61 +289,124 @@ internal sealed partial class JxlEncoderCore
         Span<byte> output,
         CancellationToken cancellationToken)
     {
+        // A progressive frame has two passes: pass 0 holds the channels with a shift of 1 or 2, pass 1 the channels with shift 0.
+        int passCount = this.encoder.Progressive ? 2 : 1;
+        using ModularStreamSet set = this.PrepareModularStreams(channels, passCount, null, cancellationToken);
+
+        // LF-global of a modular frame: the default LF channel dequantization, then the global modular section
+        // (ISO/IEC 18181-1, LfGlobal and GlobalModular).
+        this.WriteBits(1, 1, output);
+        this.WriteModularGlobal(set, output);
+
+        // The sections in format order: LF-global, the DC groups, the empty AC-global section, then the AC groups pass after pass.
+        // A combined frame writes the same data as one section.
+        int logicalSectionCount = 2 + this.dcGroupCount + (passCount * this.groupCount);
+        for (int section = 0; section < logicalSectionCount; section++)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+
+            // LF-global starts at the frame payload start. The other sections start after the flush of the section before them.
+            long sectionStart = section == 0 ? 0 : this.payload.Position;
+            if (section > 0 && section <= this.dcGroupCount)
+            {
+                this.WriteModularStream(set, set.FirstModularDcStream + section - 1, output);
+            }
+            else if (section > this.dcGroupCount + 1)
+            {
+                this.WriteModularStream(set, set.FirstAcStream + section - this.dcGroupCount - 2, output);
+            }
+
+            if (!combined)
+            {
+                this.FlushBits(output);
+                sectionSizes[section] = GetSectionSize(this.payload.Position - sectionStart);
+            }
+        }
+
+        if (combined)
+        {
+            this.FlushBits(output);
+            sectionSizes[0] = GetSectionSize(this.payload.Position);
+        }
+    }
+
+    /// <summary>
+    /// Applies the global transforms, builds the channels and the options of every modular stream, selects or learns the tree, and
+    /// tokenizes every stream, as the libjxl modular frame encoder does for a modular frame or for the modular part of a VarDCT frame.
+    /// </summary>
+    /// <param name="channels">
+    /// The channels of the global stream, in stream order: the colors and the extra channels of a modular frame, or the extra channels of a
+    /// VarDCT frame. The method changes them with the global transforms and appends the channels of the other streams. The caller
+    /// disposes every channel in the list.
+    /// </param>
+    /// <param name="passCount">The number of passes of the frame. Each pass has one modular AC stream for each group.</param>
+    /// <param name="varDct">
+    /// The quantized VarDCT frame, or <see langword="null"/> for a modular frame. A VarDCT frame adds the VarDCT DC stream and the AC
+    /// metadata stream of each DC group.
+    /// </param>
+    /// <param name="cancellationToken">The token checked between streams.</param>
+    /// <returns>The streams with their tree and tokens. The caller disposes it after the sections are written.</returns>
+    private ModularStreamSet PrepareModularStreams(
+        List<JxlModularChannel> channels,
+        int passCount,
+        JxlVarDctEncoder? varDct,
+        CancellationToken cancellationToken)
+    {
         MemoryAllocator allocator = this.memoryAllocator;
         int effort = this.encoder.Effort;
         bool responsive = this.encoder.Progressive;
+        bool modularMode = varDct is null;
         JxlBitDepth depth = this.bitDepth;
         int bits = depth.BitsPerSample;
         int groupDimension = this.groupDimension;
         int dcGroupCount = this.dcGroupCount;
         int groupCount = this.groupCount;
 
-        // A progressive frame has two passes: pass 0 holds the channels with a shift of 1 or 2, pass 1 the channels with shift 0.
         // ISO/IEC 18181-1 numbers the modular streams: 0 is the global stream, 1 + g the VarDCT DC stream of DC group g, 1 + D + g the
         // modular DC stream of DC group g, 1 + 2D + g the AC metadata of DC group g, then the 17 quantization tables, then the modular AC
         // stream of each pass and group, pass after pass. D is the number of DC groups. A modular frame uses only the global, the modular
         // DC and the modular AC streams; the other streams have no channels.
-        int passCount = responsive ? 2 : 1;
-        int firstDcStream = 1 + dcGroupCount;
-        int firstAcStream = 1 + (3 * dcGroupCount) + JxlConstants.QuantizationTableCount;
+        int firstVarDctDcStream = 1;
+        int firstModularDcStream = 1 + dcGroupCount;
+        int firstAcMetadataStream = 1 + (2 * dcGroupCount);
+        int firstQuantizationTableStream = 1 + (3 * dcGroupCount);
+        int firstAcStream = firstQuantizationTableStream + JxlConstants.QuantizationTableCount;
         int streamCount = firstAcStream + (passCount * groupCount);
 
-        // libjxl codes all modular frames as lossless here, with the default decoding speed, no channel reference properties and no lossy
+        // libjxl codes the modular channels losslessly here, with the default decoding speed, no channel reference properties and no lossy
         // palette. Each stream starts with these options. The streams with local parameters then select their weighted predictor mode.
         JxlModularTreeOptions options = JxlModularTreeOptions.Create(
-            effort, 0, true, true, responsive, false, streamCount, groupDimension, 0, this.extraChannels.Length, this.colorComponents == 1);
+            effort, 0, modularMode, true, responsive, false, streamCount, groupDimension, 0, this.extraChannels.Length, this.colorComponents == 1);
 
-        // Stream s has the channels streamStarts[s] to streamStarts[s + 1] of the list, the transforms transformStarts[s] to
-        // transformStarts[s + 1] and the tokens tokenStarts[s] to tokenStarts[s + 1]. The tree learner reads the ID of each stream from
-        // a span, and here the stream index is the stream ID.
-        using IMemoryOwner<int> indexOwner = allocator.Allocate<int>((5 * streamCount) + 3);
-        Span<int> indices = indexOwner.GetSpan();
-        Span<int> streamStarts = indices[..(streamCount + 1)];
-        Span<int> transformStarts = indices.Slice(streamCount + 1, streamCount + 1);
-        Span<int> tokenStarts = indices.Slice(2 * (streamCount + 1), streamCount + 1);
-        Span<int> imageWidths = indices.Slice(3 * (streamCount + 1), streamCount);
-        Span<int> streamIds = indices.Slice((3 * (streamCount + 1)) + streamCount, streamCount);
-        JxlModularTreeOptions[] streamOptions = new JxlModularTreeOptions[streamCount];
+        ModularStreamSet set = new(allocator, streamCount, firstModularDcStream, firstAcMetadataStream, firstAcStream);
+        Span<int> streamStarts = set.StreamStarts;
+        Span<int> transformStarts = set.TransformStarts;
+        Span<int> tokenStarts = set.TokenStarts;
+        Span<int> imageWidths = set.ImageWidths;
+        Span<int> streamIds = set.StreamIds;
+        JxlModularTreeOptions[] streamOptions = set.StreamOptions;
+        List<JxlModularTransformHeader> transforms = set.Transforms;
         Array.Fill(streamOptions, options);
-        List<JxlModularTransformHeader> transforms = [];
         List<JxlModularChannel> local = [];
         using JxlModularTokenizer tokenizer = new(allocator);
 
         try
         {
-            // The largest channel bit depth includes the sign bit of integer samples. A float sample keeps its raw bits.
-            int maxBitDepth = bits + (depth.ExponentBits == 0 ? 1 : 0);
+            // The color channels count only in a modular frame: a VarDCT frame codes them as frequencies. The largest channel bit depth
+            // includes the sign bit of integer samples. A float sample keeps its raw bits.
+            int maxBitDepth = modularMode ? bits + (depth.ExponentBits == 0 ? 1 : 0) : 0;
             foreach (JxlExtraChannelMetadata extra in this.extraChannels)
             {
                 maxBitDepth = Math.Max(maxBitDepth, extra.BitDepth.BitsPerSample + (extra.BitDepth.ExponentBits == 0 ? 1 : 0));
             }
 
-            // The global palettes come first. A progressive lossless frame has no global palette.
+            // The global palettes come first. A progressive lossless frame has no global palette, and a VarDCT frame without extra
+            // channels has no global channel.
             int maxValue = bits < 32 ? (int)((1U << bits) - 1) : 0;
             int metadataCount = 0;
-            if (JxlModularPaletteEncoder.UsesGlobalPalettes(false, true, responsive, false))
+            if (channels.Count != 0 && JxlModularPaletteEncoder.UsesGlobalPalettes(false, true, responsive, false))
             {
-                float percent = JxlModularPaletteEncoder.GetGlobalChannelColorsPercent(true, false, false, effort, true, bits);
+                float percent = JxlModularPaletteEncoder.GetGlobalChannelColorsPercent(true, !modularMode, false, effort, modularMode, bits);
                 JxlModularPaletteEncoder.TryPalettes(
                     channels,
                     ref metadataCount,
@@ -208,9 +421,9 @@ internal sealed partial class JxlEncoderCore
                     transforms);
             }
 
-            // The global RCT needs a spare bit. A selected type adds the bit also when the three channels do not have the same shape and
-            // the RCT does not apply, as libjxl does.
-            if (channels.Count - metadataCount >= 3 && maxBitDepth + 1 < ModularMaxBitDepth)
+            // The global RCT applies to the colors only, so a VarDCT frame has none. It needs a spare bit. A selected type adds the bit also
+            // when the three channels do not have the same shape and the RCT does not apply, as libjxl does.
+            if (modularMode && channels.Count - metadataCount >= 3 && maxBitDepth + 1 < ModularMaxBitDepth)
             {
                 int rctType = JxlModularRct.GetGlobalType(-1, effort, true, responsive);
                 if (rctType != 0)
@@ -224,8 +437,9 @@ internal sealed partial class JxlEncoderCore
                 }
             }
 
-            // The progressive squeeze needs two spare bits. It adds them also when its default steps are empty, as libjxl does.
-            if (responsive && maxBitDepth + 2 < ModularMaxBitDepth)
+            // The progressive squeeze needs two spare bits and at least one channel. It adds the bits also when its default steps are
+            // empty, as libjxl does.
+            if (responsive && channels.Count != 0 && maxBitDepth + 2 < ModularMaxBitDepth)
             {
                 if (JxlModularSqueezeEncoder.ForwardGlobal(channels, metadataCount, this.groupSizeShift, allocator, out JxlModularTransformHeader squeeze))
                 {
@@ -235,8 +449,8 @@ internal sealed partial class JxlEncoderCore
                 maxBitDepth += 2;
             }
 
-            // Without a spare bit, the group streams get no RCT.
-            bool groupRct = maxBitDepth + 1 <= ModularMaxBitDepth;
+            // Without a spare bit, the group streams get no RCT. The local RCT search also needs the colors, so a VarDCT frame has none.
+            bool groupRct = modularMode && maxBitDepth + 1 <= ModularMaxBitDepth;
 
             // A frame with one DC group and one AC stream holds all channels in the global stream. That stream then gets the local
             // parameters of a group stream, but no local palette.
@@ -261,6 +475,8 @@ internal sealed partial class JxlEncoderCore
                 groupStart++;
             }
 
+            // The VarDCT streams start from the libjxl default options, not from the options of the global stream.
+            JxlModularTreeOptions varDctOptions = options with { TreeKind = JxlModularTreeKind.Learn };
             int dcColumns = ((this.groupColumns - 1) / 8) + 1;
             int dcDimension = 8 * groupDimension;
             for (int stream = 1; stream < streamCount; stream++)
@@ -279,15 +495,32 @@ internal sealed partial class JxlEncoderCore
                     int pass = index / groupCount;
                     int group = index % groupCount;
                     rectangle = new((group % this.groupColumns) * groupDimension, (group / this.groupColumns) * groupDimension, groupDimension, groupDimension);
-                    minimumShift = pass == passCount - 1 ? 0 : 1;
-                    maximumShift = pass == 0 ? 2 : 0;
+
+                    // The downsampling bracket of each pass (ISO/IEC 18181-1, Passes): each pass takes the shifts down to the number of
+                    // passes after it, and the first pass also takes the shifts up to 2. The last pass ends at shift 0.
+                    minimumShift = passCount - 1 - pass;
+                    maximumShift = pass == 0 ? 2 : minimumShift;
                 }
-                else if (stream >= firstDcStream && stream < firstDcStream + dcGroupCount)
+                else if (stream >= firstModularDcStream && stream < firstAcMetadataStream)
                 {
-                    int group = stream - firstDcStream;
+                    int group = stream - firstModularDcStream;
                     rectangle = new((group % dcColumns) * dcDimension, (group / dcColumns) * dcDimension, dcDimension, dcDimension);
                     minimumShift = 3;
                     maximumShift = int.MaxValue;
+                }
+                else if (varDct is not null && stream < firstModularDcStream)
+                {
+                    // The VarDCT DC stream of the DC group: the quantized DC in Y, X, B order (libjxl AddVarDCTDC).
+                    Rectangle blocks = GetDcGroupBlocks(stream - firstVarDctDcStream, dcColumns, groupDimension, varDct.Blocks);
+                    AddVarDctDcChannels(varDct, blocks, channels);
+                    streamOptions[stream] = GetVarDctDcOptions(varDctOptions, effort, varDct);
+                }
+                else if (varDct is not null && stream >= firstAcMetadataStream && stream < firstQuantizationTableStream)
+                {
+                    // The AC metadata stream of the DC group (libjxl AddACMetadata).
+                    Rectangle blocks = GetDcGroupBlocks(stream - firstAcMetadataStream, dcColumns, groupDimension, varDct.Blocks);
+                    AddAcMetadataChannels(allocator, varDct, blocks, channels);
+                    streamOptions[stream] = GetAcMetadataOptions(varDctOptions, effort);
                 }
 
                 for (int c = groupStart; c < globalCount; c++)
@@ -327,17 +560,27 @@ internal sealed partial class JxlEncoderCore
 
             ReadOnlySpan<JxlModularChannel> allChannels = CollectionsMarshal.AsSpan(channels);
             using JxlModularEncoderTree tree = new(allocator);
-            if (effort >= 4)
+
+            // libjxl ComputeTree: a VarDCT frame and the modular frames of effort 4 and higher get one tree for each run of streams of the
+            // same kind, merged on the stream ID. A modular frame has one run. Efforts 2 and 3 of a modular frame use one fixed tree, and
+            // effort 1 one gradient leaf.
+            if (effort >= 4 || !modularMode)
             {
-                // The learned tree has no leaf without samples: the run of streams ends at the last stream with channels. The global
-                // stream has all image channels, so it is never empty, and the run starts at stream 0.
-                int stop = streamCount;
-                while (streamStarts[stop] == streamStarts[stop - 1])
+                InlineArray8<int> splitStorage = default;
+                Span<int> treeSplits = splitStorage;
+                int splitCount = 0;
+                treeSplits[splitCount++] = 0;
+                if (!modularMode)
                 {
-                    stop--;
+                    treeSplits[splitCount++] = firstVarDctDcStream;
+                    treeSplits[splitCount++] = firstModularDcStream;
+                    treeSplits[splitCount++] = firstAcMetadataStream;
+                    treeSplits[splitCount++] = firstQuantizationTableStream;
+                    treeSplits[splitCount++] = firstAcStream;
                 }
 
-                JxlModularTreeLearner.LearnTree(allocator, allChannels, streamStarts, streamIds, streamOptions, 0, stop, [], tree);
+                treeSplits[splitCount++] = streamCount;
+                set.HasTree = LearnStreamTrees(allocator, allChannels, streamStarts, streamIds, streamOptions, treeSplits[..splitCount], tree);
             }
             else if (effort >= 2)
             {
@@ -350,39 +593,44 @@ internal sealed partial class JxlEncoderCore
                 }
 
                 JxlModularTreeLearner.PredefinedTree(options.TreeKind, totalPixels, bits, options.ReferenceChannelCount, tree);
+                set.HasTree = true;
             }
             else
             {
                 tree.Add(JxlModularEncoderTree.Node.Leaf(JxlModularTreePredictor.Gradient));
+                set.HasTree = true;
+            }
+
+            // A frame without samples in any stream has no tree and no tokens.
+            if (!set.HasTree)
+            {
+                return set;
             }
 
             // The tree tokens, and the decoded tree with the leaf number as the context of each leaf.
-            int treeTokenCapacity = tree.TokenCount;
-            using IMemoryOwner<uint> treeTokenOwner = allocator.Allocate<uint>(2 * treeTokenCapacity);
             using IMemoryOwner<JxlModularTree.Node> nodeOwner = allocator.Allocate<JxlModularTree.Node>(tree.Count);
-            Span<uint> treeValues = treeTokenOwner.GetSpan()[..treeTokenCapacity];
-            Span<uint> treeContexts = treeTokenOwner.GetSpan().Slice(treeTokenCapacity, treeTokenCapacity);
             Span<JxlModularTree.Node> nodes = nodeOwner.GetSpan()[..tree.Count];
-            int treeTokenCount = JxlModularTreeLearner.TokenizeTree(allocator, tree, treeValues, treeContexts, nodes);
-            int leafCount = (tree.Count + 1) / 2;
+            set.AllocateTreeTokens(tree.TokenCount);
+            set.TreeTokenCount = JxlModularTreeLearner.TokenizeTree(allocator, tree, set.TreeValues, set.TreeContexts, nodes);
+            set.LeafCount = (tree.Count + 1) / 2;
 
-            // Each coded sample of each stream is one token. The global stream codes only its leading channels up to the group size.
+            // Each coded sample of each stream is one token. A stream codes only its leading channels up to its largest channel size.
             long tokenTotal = 0;
             for (int stream = 0; stream < streamCount; stream++)
             {
                 tokenStarts[stream] = (int)tokenTotal;
-                tokenTotal += JxlModularTokenizer.GetTokenCount(allChannels[streamStarts[stream]..streamStarts[stream + 1]], groupDimension);
+                ReadOnlySpan<JxlModularChannel> image = allChannels[streamStarts[stream]..streamStarts[stream + 1]];
+                tokenTotal += JxlModularTokenizer.GetTokenCount(image, streamOptions[stream].MaxChannelSize);
                 if (tokenTotal > int.MaxValue)
                 {
-                    throw new ImageFormatException("The image has too many samples for one JPEG XL modular frame.");
+                    throw new ImageFormatException("The image has too many samples for one JPEG XL frame.");
                 }
             }
 
             tokenStarts[streamCount] = (int)tokenTotal;
-            using IMemoryOwner<uint> valueOwner = allocator.Allocate<uint>(tokenStarts[streamCount]);
-            using IMemoryOwner<uint> contextOwner = allocator.Allocate<uint>(tokenStarts[streamCount]);
-            Span<uint> values = valueOwner.GetSpan()[..tokenStarts[streamCount]];
-            Span<uint> contexts = contextOwner.GetSpan()[..tokenStarts[streamCount]];
+            set.AllocateTokens(tokenStarts[streamCount]);
+            Span<uint> values = set.Values;
+            Span<uint> contexts = set.Contexts;
             for (int stream = 0; stream < streamCount; stream++)
             {
                 cancellationToken.ThrowIfCancellationRequested();
@@ -393,62 +641,20 @@ internal sealed partial class JxlEncoderCore
                     stream,
                     nodes,
                     JxlWeightedPredictor.Create(streamOptions[stream].WeightedPredictorMode),
-                    groupDimension,
+                    streamOptions[stream].MaxChannelSize,
                     values.Slice(start, count),
                     contexts.Slice(start, count));
             }
 
-            // LF-global of a modular frame: the default LF channel dequantization, then the global tree flag, the tree stream with its own
-            // code, and the code of all modular streams with one context for each leaf (ISO/IEC 18181-1, LfGlobal and GlobalModular).
-            JxlEntropyOptions entropyOptions = JxlEntropyOptions.ForModular(effort, options.Predictor == JxlModularTreePredictor.Zero, true);
-            this.WriteBits(1, 1, output);
-            this.WriteBits(1, 1, output);
-            this.WriteSampleStream(entropyOptions, treeValues[..treeTokenCount], treeContexts[..treeTokenCount], JxlConstants.TreeContextCount, 0, output);
-            using EntropyStreams streams = this.WriteStreamsCode(entropyOptions, values, contexts, leafCount, tokenStarts, imageWidths, output);
+            set.EntropyOptions = JxlEntropyOptions.ForModular(
+                effort, options.Predictor == JxlModularTreePredictor.Zero, modularMode, varDct is not null && varDct.DcPrecision != 0);
 
-            // The sections in format order: LF-global with the global stream, the DC groups, the empty AC-global section, then the AC
-            // groups pass after pass. A combined frame writes the same data as one section.
-            ReadOnlySpan<JxlModularTransformHeader> transformSpan = CollectionsMarshal.AsSpan(transforms);
-            int logicalSectionCount = 2 + dcGroupCount + (passCount * groupCount);
-            for (int section = 0; section < logicalSectionCount; section++)
-            {
-                cancellationToken.ThrowIfCancellationRequested();
-
-                // LF-global starts at the frame payload start. The other sections start after the flush of the section before them.
-                long sectionStart = section == 0 ? 0 : this.payload.Position;
-                int stream = section == 0 ? 0
-                    : section <= dcGroupCount ? firstDcStream + section - 1
-                    : section == dcGroupCount + 1 ? -1
-                    : firstAcStream + section - dcGroupCount - 2;
-
-                // A stream without channels writes nothing: the decoder reads no header for it. A stream header has the global tree flag,
-                // the weighted predictor parameters and the local transforms. A stream without coded samples has no tokens.
-                if (stream >= 0 && streamStarts[stream + 1] != streamStarts[stream])
-                {
-                    this.WriteBits(1, 1, output);
-                    this.WriteWeightedPredictorHeader(JxlWeightedPredictor.Create(streamOptions[stream].WeightedPredictorMode), output);
-                    this.WriteModularTransforms(transformSpan[transformStarts[stream]..transformStarts[stream + 1]], output);
-
-                    int start = tokenStarts[stream];
-                    int end = tokenStarts[stream + 1];
-                    if (end != start)
-                    {
-                        this.WriteStreamTokens(streams, stream, values[start..end], contexts[start..end], output);
-                    }
-                }
-
-                if (!combined)
-                {
-                    this.FlushBits(output);
-                    sectionSizes[section] = GetSectionSize(this.payload.Position - sectionStart);
-                }
-            }
-
-            if (combined)
-            {
-                this.FlushBits(output);
-                sectionSizes[0] = GetSectionSize(this.payload.Position);
-            }
+            return set;
+        }
+        catch
+        {
+            set.Dispose();
+            throw;
         }
         finally
         {
@@ -458,6 +664,324 @@ internal sealed partial class JxlEncoderCore
                 channel.Dispose();
             }
         }
+    }
+
+    /// <summary>
+    /// Learns or selects one tree for each run of streams with samples, and merges the trees on the stream ID, as libjxl ComputeTree does.
+    /// </summary>
+    /// <param name="allocator">The allocator of the run trees.</param>
+    /// <param name="channels">The channels of all streams, in stream order.</param>
+    /// <param name="streamStarts">The first channel of each stream, then the channel count.</param>
+    /// <param name="streamIds">The ID of each stream.</param>
+    /// <param name="streamOptions">The tree options of each stream. The first stream of a run selects the tree kind of the run.</param>
+    /// <param name="treeSplits">The first stream of each run, then the stream count.</param>
+    /// <param name="tree">The tree that receives the merged nodes.</param>
+    /// <returns><see langword="true"/> when at least one run has samples; otherwise no tree is written.</returns>
+    private static bool LearnStreamTrees(
+        MemoryAllocator allocator,
+        ReadOnlySpan<JxlModularChannel> channels,
+        ReadOnlySpan<int> streamStarts,
+        ReadOnlySpan<int> streamIds,
+        ReadOnlySpan<JxlModularTreeOptions> streamOptions,
+        ReadOnlySpan<int> treeSplits,
+        JxlModularEncoderTree tree)
+    {
+        // Only the runs with samples get a tree, so the merged tree has no leaf without samples.
+        InlineArray8<int> usefulStorage = default;
+        Span<int> useful = usefulStorage;
+        int runCount = 0;
+        for (int run = 0; run < treeSplits.Length - 1; run++)
+        {
+            for (int stream = treeSplits[run]; stream < treeSplits[run + 1]; stream++)
+            {
+                if (HasSamples(channels, streamStarts, stream))
+                {
+                    useful[runCount++] = treeSplits[run];
+                    break;
+                }
+            }
+        }
+
+        if (runCount == 0)
+        {
+            return false;
+        }
+
+        useful[runCount] = treeSplits[^1];
+        InlineArray8<JxlModularEncoderTree> treeStorage = default;
+        Span<JxlModularEncoderTree> trees = treeStorage;
+        try
+        {
+            for (int run = 0; run < runCount; run++)
+            {
+                // The empty streams at both ends of the run do not take part in the learning.
+                int start = useful[run];
+                int stop = useful[run + 1];
+                while (start < stop && !HasSamples(channels, streamStarts, start))
+                {
+                    start++;
+                }
+
+                while (start < stop && !HasSamples(channels, streamStarts, stop - 1))
+                {
+                    stop--;
+                }
+
+                trees[run] = new JxlModularEncoderTree(allocator);
+                if (streamOptions[start].TreeKind == JxlModularTreeKind.Learn)
+                {
+                    JxlModularTreeLearner.LearnTree(allocator, channels, streamStarts, streamIds, streamOptions, start, stop, [], trees[run]);
+                    continue;
+                }
+
+                // A fixed tree scales with the sample count of the run, with 8-bit samples and no reference properties.
+                long totalPixels = 0;
+                foreach (JxlModularChannel channel in channels[streamStarts[start]..streamStarts[stop]])
+                {
+                    totalPixels += (long)channel.Width * channel.Height;
+                }
+
+                JxlModularTreeLearner.PredefinedTree(streamOptions[start].TreeKind, Math.Max(totalPixels, 1), 8, 0, trees[run]);
+            }
+
+            JxlModularTreeLearner.MergeTrees(trees[..runCount], useful[..(runCount + 1)], 0, runCount, tree);
+            return true;
+        }
+        finally
+        {
+            for (int run = 0; run < runCount; run++)
+            {
+                trees[run]?.Dispose();
+            }
+        }
+    }
+
+    /// <summary>
+    /// Gets a value indicating whether one stream has a channel with samples, as libjxl tests a stream image for samples.
+    /// </summary>
+    /// <param name="channels">The channels of all streams, in stream order.</param>
+    /// <param name="streamStarts">The first channel of each stream, then the channel count.</param>
+    /// <param name="stream">The stream ID.</param>
+    /// <returns><see langword="true"/> when a channel of the stream has a nonzero width and height.</returns>
+    private static bool HasSamples(ReadOnlySpan<JxlModularChannel> channels, ReadOnlySpan<int> streamStarts, int stream)
+    {
+        foreach (JxlModularChannel channel in channels[streamStarts[stream]..streamStarts[stream + 1]])
+        {
+            if (!channel.IsEmpty)
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /// <summary>
+    /// Writes the global modular section: the global tree flag, the tree and the shared entropy code of all streams, then the global
+    /// stream (ISO/IEC 18181-1, GlobalModular).
+    /// </summary>
+    /// <param name="set">The prepared streams. The method keeps the entropy code in it for the other streams.</param>
+    /// <param name="output">The retained output byte buffer.</param>
+    private void WriteModularGlobal(ModularStreamSet set, Span<byte> output)
+    {
+        if (!set.HasTree)
+        {
+            this.WriteBits(1, 0, output);
+            return;
+        }
+
+        this.WriteBits(1, 1, output);
+        int treeTokenCount = set.TreeTokenCount;
+        JxlEntropyOptions options = set.EntropyOptions;
+        this.WriteSampleStream(options, set.TreeValues[..treeTokenCount], set.TreeContexts[..treeTokenCount], JxlConstants.TreeContextCount, 0, output);
+        set.SetStreams(this.WriteStreamsCode(options, set.Values, set.Contexts, set.LeafCount, set.TokenStarts, set.ImageWidths, output));
+        this.WriteModularStream(set, 0, output);
+    }
+
+    /// <summary>
+    /// Writes one modular stream: the stream header with the global tree flag, the weighted predictor parameters and the local transforms,
+    /// then the tokens with the shared entropy code. A stream without channels writes nothing, because the decoder reads no header for it.
+    /// </summary>
+    /// <param name="set">The prepared streams, after <see cref="WriteModularGlobal"/>.</param>
+    /// <param name="stream">The stream ID.</param>
+    /// <param name="output">The retained output byte buffer.</param>
+    private void WriteModularStream(ModularStreamSet set, int stream, Span<byte> output)
+    {
+        Span<int> streamStarts = set.StreamStarts;
+        if (streamStarts[stream + 1] == streamStarts[stream])
+        {
+            return;
+        }
+
+        Span<int> transformStarts = set.TransformStarts;
+        this.WriteBits(1, 1, output);
+        this.WriteWeightedPredictorHeader(JxlWeightedPredictor.Create(set.StreamOptions[stream].WeightedPredictorMode), output);
+        this.WriteModularTransforms(CollectionsMarshal.AsSpan(set.Transforms)[transformStarts[stream]..transformStarts[stream + 1]], output);
+
+        // A stream without coded samples has no tokens.
+        int start = set.TokenStarts[stream];
+        int end = set.TokenStarts[stream + 1];
+        if (end != start)
+        {
+            this.WriteStreamTokens(set.Streams, stream, set.Values[start..end], set.Contexts[start..end], output);
+        }
+    }
+
+    /// <summary>
+    /// Gets the block rectangle of one DC group of a VarDCT frame.
+    /// </summary>
+    /// <param name="group">The DC group index.</param>
+    /// <param name="dcColumns">The number of DC group columns.</param>
+    /// <param name="groupDimension">The group dimension. A DC group covers this many blocks on each axis.</param>
+    /// <param name="blocks">The block grid size of the frame.</param>
+    /// <returns>The DC group, clipped to the block grid.</returns>
+    private static Rectangle GetDcGroupBlocks(int group, int dcColumns, int groupDimension, Size blocks)
+    {
+        int x = (group % dcColumns) * groupDimension;
+        int y = (group / dcColumns) * groupDimension;
+        return new Rectangle(x, y, Math.Min(groupDimension, blocks.Width - x), Math.Min(groupDimension, blocks.Height - y));
+    }
+
+    /// <summary>
+    /// Adds the channels of the VarDCT DC stream of one DC group: the quantized DC of Y, X and B, each a region of the DC plane.
+    /// </summary>
+    /// <param name="varDct">The quantized VarDCT frame. It keeps the DC samples.</param>
+    /// <param name="blocks">The DC group in block coordinates.</param>
+    /// <param name="channels">The channel list that receives the borrowed regions.</param>
+    private static void AddVarDctDcChannels(JxlVarDctEncoder varDct, Rectangle blocks, List<JxlModularChannel> channels)
+    {
+        // The stream visits Y, X, B (ISO/IEC 18181-1, LfGroup). Component c has the rows from c times the block row count.
+        Buffer2DRegion<int> dc = varDct.Dc.GetRegion();
+        int blockRows = varDct.Blocks.Height;
+        for (int encodedComponent = 0; encodedComponent < 3; encodedComponent++)
+        {
+            int component = encodedComponent < 2 ? encodedComponent ^ 1 : encodedComponent;
+            Rectangle region = new(blocks.X, (component * blockRows) + blocks.Y, blocks.Width, blocks.Height);
+            channels.Add(JxlModularChannel.FromRegion(dc.GetSubRegion(region), 0, 0));
+        }
+    }
+
+    /// <summary>
+    /// Adds the channels of the AC metadata stream of one DC group, as libjxl AddACMetadata builds them: the Y-to-X and Y-to-B correlation
+    /// of each 64x64 tile, the raw strategy and the quantizer minus one of each transform, and the EPF sharpness of each block.
+    /// </summary>
+    /// <param name="allocator">The allocator of the channels. The channel list owns them.</param>
+    /// <param name="varDct">The quantized VarDCT frame.</param>
+    /// <param name="blocks">The DC group in block coordinates.</param>
+    /// <param name="channels">The channel list that receives the channels.</param>
+    private static void AddAcMetadataChannels(MemoryAllocator allocator, JxlVarDctEncoder varDct, Rectangle blocks, List<JxlModularChannel> channels)
+    {
+        // A correlation tile covers 8x8 blocks. The tile channels have the shift 3, as in libjxl.
+        Rectangle tiles = new(blocks.X >> 3, blocks.Y >> 3, (blocks.Width + 7) >> 3, (blocks.Height + 7) >> 3);
+        AddConverted(allocator, varDct.CorrelationX, tiles, 3, channels);
+        AddConverted(allocator, varDct.CorrelationB, tiles, 3, channels);
+
+        // The transform channel has one column for each transform whose first block is in the group: row 0 holds the raw strategy and
+        // row 1 the raw quantizer minus one, in block raster order.
+        Buffer2D<byte> strategies = varDct.Strategies;
+        Buffer2D<int> quantField = varDct.RawQuantField;
+        int count = 0;
+        for (int y = blocks.Top; y < blocks.Bottom; y++)
+        {
+            foreach (byte strategy in strategies.DangerousGetRowSpan(y).Slice(blocks.X, blocks.Width))
+            {
+                count += strategy & 1;
+            }
+        }
+
+        JxlModularChannelLayout transformLayout = new(new Size(count, 2), 0, 0);
+        JxlModularChannel transformChannel = JxlModularChannel.Allocate(allocator, transformLayout, false, AllocationOptions.None);
+        channels.Add(transformChannel);
+        Span<int> strategyRow = transformChannel.GetRow<int>(0);
+        Span<int> quantizerRow = transformChannel.GetRow<int>(1);
+        int index = 0;
+        for (int y = blocks.Top; y < blocks.Bottom; y++)
+        {
+            ReadOnlySpan<byte> strategyBlocks = strategies.DangerousGetRowSpan(y).Slice(blocks.X, blocks.Width);
+            ReadOnlySpan<int> quantizers = quantField.DangerousGetRowSpan(y).Slice(blocks.X, blocks.Width);
+            for (int x = 0; x < strategyBlocks.Length; x++)
+            {
+                if ((strategyBlocks[x] & 1) != 0)
+                {
+                    strategyRow[index] = strategyBlocks[x] >> 1;
+                    quantizerRow[index++] = quantizers[x] - 1;
+                }
+            }
+        }
+
+        AddConverted(allocator, varDct.Sharpness, blocks, 0, channels);
+    }
+
+    /// <summary>
+    /// Adds an owned channel with the signed values of one region of a small integer map.
+    /// </summary>
+    /// <typeparam name="T">The integer type of the map.</typeparam>
+    /// <param name="allocator">The allocator of the channel. The channel list owns it.</param>
+    /// <param name="map">The map.</param>
+    /// <param name="region">The region of the map.</param>
+    /// <param name="shift">The horizontal and vertical shift of the channel.</param>
+    /// <param name="channels">The channel list that receives the channel.</param>
+    private static void AddConverted<T>(MemoryAllocator allocator, Buffer2D<T> map, Rectangle region, int shift, List<JxlModularChannel> channels)
+        where T : unmanaged, IBinaryInteger<T>
+    {
+        JxlModularChannelLayout layout = new(region.Size, shift, shift);
+        JxlModularChannel channel = JxlModularChannel.Allocate(allocator, layout, false, AllocationOptions.None);
+        channels.Add(channel);
+        for (int y = 0; y < region.Height; y++)
+        {
+            TensorPrimitives.ConvertTruncating<T, int>(map.DangerousGetRowSpan(region.Y + y).Slice(region.X, region.Width), channel.GetRow<int>(y));
+        }
+    }
+
+    /// <summary>
+    /// Gets the tree options of a VarDCT DC stream, as libjxl AddVarDCTDC sets them.
+    /// </summary>
+    /// <param name="options">The default options of the frame, with the learned tree kind.</param>
+    /// <param name="effort">The encoding effort, from 1 to 10.</param>
+    /// <param name="varDct">The quantized VarDCT frame.</param>
+    /// <returns>The options of the stream.</returns>
+    private static JxlModularTreeOptions GetVarDctDcOptions(in JxlModularTreeOptions options, int effort, JxlVarDctEncoder varDct)
+    {
+        // The DC uses the weighted predictor alone, with the fixed weighted DC tree up to effort 7. From effort 8, a linear DC learns
+        // its tree with the variable predictor set at effort 9 and up, or the best predictor at effort 8. A nonlinear DC keeps the
+        // weighted predictor, because its quantization predicts with it. The gradient DC selects the fixed gradient DC tree.
+        JxlModularTreeOptions result = options with
+        {
+            MaxChannelSize = MaximumStreamChannelSize,
+            Predictor = JxlModularTreePredictor.Weighted,
+            TreeMode = JxlModularTreeMode.WeightedOnly,
+            TreeKind = effort <= 7 ? JxlModularTreeKind.WeightedFixedDc : options.TreeKind,
+        };
+
+        if (effort >= 8 && varDct.DcPrecision == 0)
+        {
+            result = result with
+            {
+                Predictor = effort >= 9 ? JxlModularTreePredictor.Variable : JxlModularTreePredictor.Best,
+                TreeMode = JxlModularTreeMode.Default,
+                TreeKind = JxlModularTreeKind.Learn,
+            };
+        }
+
+        return varDct.DcUsesGradient ? result with { TreeKind = JxlModularTreeKind.GradientFixedDc } : result;
+    }
+
+    /// <summary>
+    /// Gets the tree options of an AC metadata stream, as libjxl AddACMetadata sets them.
+    /// </summary>
+    /// <param name="options">The default options of the frame, with the learned tree kind.</param>
+    /// <param name="effort">The encoding effort, from 1 to 10.</param>
+    /// <returns>The options of the stream.</returns>
+    private static JxlModularTreeOptions GetAcMetadataOptions(in JxlModularTreeOptions options, int effort)
+    {
+        // Without the weighted predictor, the tree does not use the weighted property. Efforts 1 to 3 use the fast AC metadata tree,
+        // efforts 4 to 7 the AC metadata tree, and the higher efforts learn the tree.
+        return options with
+        {
+            MaxChannelSize = MaximumStreamChannelSize,
+            TreeMode = options.Predictor == JxlModularTreePredictor.Weighted ? options.TreeMode : JxlModularTreeMode.NoWeighted,
+            TreeKind = effort <= 3 ? JxlModularTreeKind.FastAcMetadata : effort <= 7 ? JxlModularTreeKind.AcMetadata : JxlModularTreeKind.Learn,
+        };
     }
 
     /// <summary>
@@ -599,6 +1123,222 @@ internal sealed partial class JxlEncoderCore
             this.WriteU32((uint)transform.ColorCount, (8, 0), (10, 256), (12, 1280), (16, 5376), output);
             this.WriteU32((uint)transform.DeltaCount, (0, 0), (8, 1), (10, 257), (16, 1281), output);
             this.WriteBits(4, transform.Predictor, output);
+        }
+    }
+
+    /// <summary>
+    /// Holds the prepared modular streams of one frame: the channel, transform and token ranges of each stream, the stream options,
+    /// the tree tokens, the sample tokens and, after <see cref="WriteModularGlobal"/>, the shared entropy code.
+    /// </summary>
+    /// <remarks>
+    /// Stream s has the channels <see cref="StreamStarts"/>[s] to [s + 1] of the frame channel list, the transforms
+    /// <see cref="TransformStarts"/>[s] to [s + 1] and the tokens <see cref="TokenStarts"/>[s] to [s + 1]. The caller owns the channels.
+    /// </remarks>
+    private sealed class ModularStreamSet : IDisposable
+    {
+        /// <summary>
+        /// The allocator of the token buffers.
+        /// </summary>
+        private readonly MemoryAllocator allocator;
+
+        /// <summary>
+        /// The owner of the stream starts, transform starts, token starts, image widths and stream IDs, in this order.
+        /// </summary>
+        private readonly IMemoryOwner<int> indexOwner;
+
+        /// <summary>
+        /// The number of streams.
+        /// </summary>
+        private readonly int streamCount;
+
+        /// <summary>
+        /// The owner of the tree token values, then the tree token contexts.
+        /// </summary>
+        private IMemoryOwner<uint>? treeTokenOwner;
+
+        /// <summary>
+        /// The capacity of each half of <see cref="treeTokenOwner"/>.
+        /// </summary>
+        private int treeTokenCapacity;
+
+        /// <summary>
+        /// The owner of the sample token values, then the sample token contexts.
+        /// </summary>
+        private IMemoryOwner<uint>? tokenOwner;
+
+        /// <summary>
+        /// The number of sample tokens.
+        /// </summary>
+        private int tokenCount;
+
+        /// <summary>
+        /// The shared entropy code of all streams, valid when <see cref="hasStreams"/> is set.
+        /// </summary>
+        private EntropyStreams streams;
+
+        /// <summary>
+        /// Whether <see cref="streams"/> holds a code that this set disposes.
+        /// </summary>
+        private bool hasStreams;
+
+        /// <summary>
+        /// Initializes a new instance of the <see cref="ModularStreamSet"/> class.
+        /// </summary>
+        /// <param name="allocator">The allocator of the index and token buffers.</param>
+        /// <param name="streamCount">The number of streams of the frame.</param>
+        /// <param name="firstModularDcStream">The ID of the modular DC stream of the first DC group.</param>
+        /// <param name="firstAcMetadataStream">The ID of the AC metadata stream of the first DC group.</param>
+        /// <param name="firstAcStream">The ID of the modular AC stream of the first pass and group.</param>
+        public ModularStreamSet(MemoryAllocator allocator, int streamCount, int firstModularDcStream, int firstAcMetadataStream, int firstAcStream)
+        {
+            this.allocator = allocator;
+            this.streamCount = streamCount;
+            this.indexOwner = allocator.Allocate<int>((5 * streamCount) + 3);
+            this.StreamOptions = new JxlModularTreeOptions[streamCount];
+            this.FirstModularDcStream = firstModularDcStream;
+            this.FirstAcMetadataStream = firstAcMetadataStream;
+            this.FirstAcStream = firstAcStream;
+        }
+
+        /// <summary>
+        /// Gets the ID of the modular DC stream of the first DC group.
+        /// </summary>
+        public int FirstModularDcStream { get; }
+
+        /// <summary>
+        /// Gets the ID of the AC metadata stream of the first DC group.
+        /// </summary>
+        public int FirstAcMetadataStream { get; }
+
+        /// <summary>
+        /// Gets the ID of the modular AC stream of the first pass and group.
+        /// </summary>
+        public int FirstAcStream { get; }
+
+        /// <summary>
+        /// Gets the tree options of each stream.
+        /// </summary>
+        public JxlModularTreeOptions[] StreamOptions { get; }
+
+        /// <summary>
+        /// Gets the transform headers of all streams, in stream order.
+        /// </summary>
+        public List<JxlModularTransformHeader> Transforms { get; } = [];
+
+        /// <summary>
+        /// Gets the first channel of each stream, then the channel count.
+        /// </summary>
+        public Span<int> StreamStarts => this.indexOwner.GetSpan()[..(this.streamCount + 1)];
+
+        /// <summary>
+        /// Gets the first transform of each stream, then the transform count.
+        /// </summary>
+        public Span<int> TransformStarts => this.indexOwner.GetSpan().Slice(this.streamCount + 1, this.streamCount + 1);
+
+        /// <summary>
+        /// Gets the first token of each stream, then the token count.
+        /// </summary>
+        public Span<int> TokenStarts => this.indexOwner.GetSpan().Slice(2 * (this.streamCount + 1), this.streamCount + 1);
+
+        /// <summary>
+        /// Gets the image width of each stream, which sets the distance multiplier of its copies.
+        /// </summary>
+        public Span<int> ImageWidths => this.indexOwner.GetSpan().Slice(3 * (this.streamCount + 1), this.streamCount);
+
+        /// <summary>
+        /// Gets the ID of each stream, which the tree learner reads as the stream property.
+        /// </summary>
+        public Span<int> StreamIds => this.indexOwner.GetSpan().Slice((3 * (this.streamCount + 1)) + this.streamCount, this.streamCount);
+
+        /// <summary>
+        /// Gets or sets a value indicating whether the frame has a global tree. A frame without samples in any stream has none.
+        /// </summary>
+        public bool HasTree { get; set; }
+
+        /// <summary>
+        /// Gets or sets the entropy options of the tree and of the sample streams.
+        /// </summary>
+        public JxlEntropyOptions EntropyOptions { get; set; }
+
+        /// <summary>
+        /// Gets or sets the number of tree tokens.
+        /// </summary>
+        public int TreeTokenCount { get; set; }
+
+        /// <summary>
+        /// Gets or sets the number of tree leaves, which is the number of sample contexts.
+        /// </summary>
+        public int LeafCount { get; set; }
+
+        /// <summary>
+        /// Gets the tree token values.
+        /// </summary>
+        public Span<uint> TreeValues => this.treeTokenOwner!.GetSpan()[..this.treeTokenCapacity];
+
+        /// <summary>
+        /// Gets the tree token contexts.
+        /// </summary>
+        public Span<uint> TreeContexts => this.treeTokenOwner!.GetSpan().Slice(this.treeTokenCapacity, this.treeTokenCapacity);
+
+        /// <summary>
+        /// Gets the sample token values of all streams.
+        /// </summary>
+        public Span<uint> Values => this.tokenOwner!.GetSpan()[..this.tokenCount];
+
+        /// <summary>
+        /// Gets the sample token contexts of all streams.
+        /// </summary>
+        public Span<uint> Contexts => this.tokenOwner!.GetSpan().Slice(this.tokenCount, this.tokenCount);
+
+        /// <summary>
+        /// Gets the shared entropy code of all streams. It is valid after <see cref="SetStreams"/>.
+        /// </summary>
+        public EntropyStreams Streams => this.streams;
+
+        /// <summary>
+        /// Allocates the tree token buffers.
+        /// </summary>
+        /// <param name="capacity">The largest number of tree tokens.</param>
+        public void AllocateTreeTokens(int capacity)
+        {
+            this.treeTokenOwner = this.allocator.Allocate<uint>(2 * capacity);
+            this.treeTokenCapacity = capacity;
+        }
+
+        /// <summary>
+        /// Allocates the sample token buffers.
+        /// </summary>
+        /// <param name="count">The number of sample tokens of all streams.</param>
+        public void AllocateTokens(int count)
+        {
+            this.tokenOwner = this.allocator.Allocate<uint>(2 * count);
+            this.tokenCount = count;
+        }
+
+        /// <summary>
+        /// Keeps the shared entropy code of all streams. The set disposes it.
+        /// </summary>
+        /// <param name="value">The entropy code.</param>
+        public void SetStreams(EntropyStreams value)
+        {
+            this.streams = value;
+            this.hasStreams = true;
+        }
+
+        /// <inheritdoc/>
+        public void Dispose()
+        {
+            if (this.hasStreams)
+            {
+                this.streams.Dispose();
+                this.hasStreams = false;
+            }
+
+            this.tokenOwner?.Dispose();
+            this.tokenOwner = null;
+            this.treeTokenOwner?.Dispose();
+            this.treeTokenOwner = null;
+            this.indexOwner.Dispose();
         }
     }
 }

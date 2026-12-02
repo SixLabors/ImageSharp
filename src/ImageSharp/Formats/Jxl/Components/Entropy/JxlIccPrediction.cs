@@ -108,13 +108,6 @@ internal static class JxlIccPrediction
     private const uint VideoCardGammaSignature = 0x76636774;
 
     /// <summary>
-    /// The largest number of content commands that one step of the encoder writes after its literal insert. A curve in an A-to-B
-    /// or B-to-A tag writes 7 bytes: the command, the flags and a 5-byte count. The color lookup table in the same step writes
-    /// 12 bytes: the command, the flags, a 5-byte stride and a 5-byte count. Each other step writes fewer bytes.
-    /// </summary>
-    private const int MaximumStepCommandLength = 19;
-
-    /// <summary>
     /// Gets the tag signatures of the tag commands from <see cref="TagStringCode"/>, in command order.
     /// </summary>
     public static ReadOnlySpan<uint> TagSignatures =>

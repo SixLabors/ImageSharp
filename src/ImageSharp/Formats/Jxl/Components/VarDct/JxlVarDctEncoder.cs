@@ -1,467 +1,1157 @@
 // Copyright (c) Six Labors.
 // Licensed under the Six Labors Split License.
 
+using System.Buffers;
 using System.Numerics;
-using System.Runtime.InteropServices;
-using System.Runtime.Intrinsics;
-using SixLabors.ImageSharp.Common.Helpers;
+using SixLabors.ImageSharp.Formats.Jxl.Components.Decoder;
+using SixLabors.ImageSharp.Formats.Jxl.Components.Modular;
 using SixLabors.ImageSharp.Memory;
 
 namespace SixLabors.ImageSharp.Formats.Jxl.Components.VarDct;
 
 /// <summary>
-/// Transforms reusable XYB block rows and retains the quantized coefficients needed by the frame sections.
+/// Encodes the VarDCT data of one whole frame: the heuristics, the quantized AC coefficients and the quantized DC image.
 /// </summary>
+/// <remarks>
+/// <para>
+/// The caller writes the visible XYB samples with <see cref="GetColorRow"/> and then calls <see cref="Encode"/> once.
+/// The steps follow the lossy frame heuristics of libjxl in this order: edge padding, the X and B matrix scales, the initial
+/// quantization field and the global scale, inverse Gaborish, the chroma-from-luma pre-pass, the AC strategy search, the
+/// adjusted and raw quantization fields with the chroma-from-luma tile search, the EPF sharpness, the transforms and the
+/// quantization of every varblock, and the DC quantization.
+/// </para>
+/// <para>
+/// All block maps use the padded block grid <see cref="Blocks"/>. A strategy byte has the first-block flag in bit zero and the
+/// raw strategy in bits one through seven.
+/// </para>
+/// </remarks>
 internal sealed class JxlVarDctEncoder : IDisposable
 {
     /// <summary>
-    /// The spatial width and height of the fast encoder's transform.
+    /// The spatial width and height of one block.
     /// </summary>
     private const int BlockDimension = 8;
 
     /// <summary>
-    /// The coefficient count of one eight-by-eight transform.
+    /// The coefficient count of one block.
     /// </summary>
     private const int CoefficientsPerBlock = BlockDimension * BlockDimension;
 
     /// <summary>
-    /// Three padded component planes reused after each eight-pixel-high block row has been transformed.
+    /// The raw strategy of DCT64X64, the largest transform that the AC strategy search chooses.
     /// </summary>
-    private readonly Buffer2D<float> colors;
+    private const byte LargestSearchedStrategy = 18;
 
     /// <summary>
-    /// One 64-value row per component and spatial block, including DC in slot zero. Small rows preserve segmented allocator support.
+    /// The number of quantization matrix families that the AC strategy search can choose: DCT8 through DCT64X32.
+    /// </summary>
+    private const int SearchedFamilyCount = 13;
+
+    /// <summary>
+    /// The strategy byte of a DCT8 block: raw strategy zero with the first-block flag.
+    /// </summary>
+    private const byte Dct8FirstBlock = 1;
+
+    /// <summary>
+    /// The dead zone of the nonlinear DC quantization, in quantized units around the prediction.
+    /// </summary>
+    private const float DcDeadZone = .62F;
+
+    /// <summary>
+    /// The lowest effort that quantizes the DC with the weighted predictor and one extra bit of precision.
+    /// </summary>
+    private const int NonlinearDcEffort = 4;
+
+    /// <summary>
+    /// The denominator of the global scale, which has sixteen fraction bits.
+    /// </summary>
+    private const float GlobalScaleDenominator = 65536F;
+
+    /// <summary>
+    /// The allocator of all planes and workspaces.
+    /// </summary>
+    private readonly MemoryAllocator allocator;
+
+    /// <summary>
+    /// The visible frame size.
+    /// </summary>
+    private readonly Size size;
+
+    /// <summary>
+    /// The positive perceptual distance.
+    /// </summary>
+    private readonly float distance;
+
+    /// <summary>
+    /// The encoder effort, from 1 through 10.
+    /// </summary>
+    private readonly int effort;
+
+    /// <summary>
+    /// The coefficient count of the largest transform that the effort can choose.
+    /// </summary>
+    private readonly int maximumArea;
+
+    /// <summary>
+    /// The transform scratch length of the largest transform that the effort can choose.
+    /// </summary>
+    private readonly int scratchLength;
+
+    /// <summary>
+    /// The whole-frame X plane, padded to whole blocks.
+    /// </summary>
+    private readonly Buffer2D<float> x;
+
+    /// <summary>
+    /// The whole-frame Y plane, padded to whole blocks.
+    /// </summary>
+    private readonly Buffer2D<float> y;
+
+    /// <summary>
+    /// The whole-frame B plane, padded to whole blocks.
+    /// </summary>
+    private readonly Buffer2D<float> b;
+
+    /// <summary>
+    /// One 64-value row for each component and block. Small rows let a segmented allocator hold large frames.
     /// </summary>
     private readonly Buffer2D<int> coefficients;
 
     /// <summary>
-    /// The optional derived alpha samples. Supplied extra channels retain their existing owners.
+    /// The offset of the weight planes of each matrix family in the matrix storage of <see cref="Encode"/>.
     /// </summary>
-    private readonly Buffer2D<int>? alpha;
+    private InlineArray13<int> matrixOffsets;
 
     /// <summary>
-    /// The borrowed alpha region prepared only when pixel conversion supplies a derived alpha channel.
+    /// The length of all weight planes in the matrix storage. The dequantization planes follow at this offset.
     /// </summary>
-    private readonly Buffer2DRegion<int> alphaRegion;
+    private int matrixLength;
 
     /// <summary>
-    /// The number of bounded alpha tile rows stored for each full-resolution image row.
+    /// The block context map, in the decoder layout: component (Y, X, B), order family, then quantization segment. The frame has no
+    /// DC thresholds, so the map has one DC segment.
     /// </summary>
-    private readonly int alphaGroupColumns;
+    private InlineArray128<byte> blockContextMap;
 
     /// <summary>
-    /// The frame width in eight-sample blocks.
+    /// The quantization field thresholds of the block context map.
     /// </summary>
-    private readonly int blockColumns;
+    private InlineArray2<uint> quantizationThresholds;
 
     /// <summary>
-    /// The frame height in eight-sample blocks.
+    /// The number of used entries of <see cref="quantizationThresholds"/>.
     /// </summary>
-    private readonly int blockRows;
-
-    /// <summary>
-    /// The quantizers and component multipliers prepared once for the frame.
-    /// </summary>
-    private readonly JxlQuantization.EncoderSettings settings;
-
-    /// <summary>
-    /// The default DCT8 quantization weights in three contiguous component planes.
-    /// </summary>
-    private InlineArray256<float> weights;
-
-    /// <summary>
-    /// Reciprocal matrix factors used to reconstruct quantized Y before B correlation removal.
-    /// </summary>
-    private InlineArray256<float> dequantization;
-
-    /// <summary>
-    /// Three 64-value coefficient planes reused by the forward transforms and AC quantizer.
-    /// </summary>
-    private InlineArray256<float> transformed;
-
-    /// <summary>
-    /// Three eight-value batches of at most eight lanes for the shared forward transform.
-    /// </summary>
-    private InlineArray256<float> axisScratch;
-
-    /// <summary>
-    /// The forward transform's transpose plane, reused across all components and blocks.
-    /// </summary>
-    private InlineArray64<float> temporary;
-
-    /// <summary>
-    /// A spatial tile used only when an allocator segment divides the eight source rows.
-    /// </summary>
-    private InlineArray64<float> sourceTile;
+    private int quantizationThresholdCount;
 
     /// <summary>
     /// Initializes a new instance of the <see cref="JxlVarDctEncoder"/> class.
     /// </summary>
-    /// <param name="allocator">The operation's allocator. All retained frame and group planes use this owner.</param>
-    /// <param name="size">The validated frame dimensions.</param>
+    /// <param name="allocator">The allocator of all planes, maps and workspaces.</param>
+    /// <param name="size">The validated frame size.</param>
     /// <param name="distance">The perceptual distance, at least 0.05.</param>
-    /// <param name="retainAlpha">Whether the pixel conversion supplies a derived alpha plane.</param>
-    public JxlVarDctEncoder(MemoryAllocator allocator, Size size, float distance, bool retainAlpha)
+    /// <param name="effort">The encoder effort, from 1 through 10.</param>
+    public JxlVarDctEncoder(MemoryAllocator allocator, Size size, float distance, int effort)
     {
-        this.blockColumns = ((size.Width - 1) / BlockDimension) + 1;
-        this.blockRows = ((size.Height - 1) / BlockDimension) + 1;
-        this.GroupWidth = Math.Min(JxlEncoderCore.GroupDimension, this.blockColumns * BlockDimension);
-        this.GroupHeight = BlockDimension;
-        this.settings = JxlQuantization.CreateEncoderSettings(distance);
+        this.allocator = allocator;
+        this.size = size;
+        this.distance = distance;
+        this.effort = effort;
+        this.Blocks = new Size(((size.Width - 1) / BlockDimension) + 1, ((size.Height - 1) / BlockDimension) + 1);
+        this.UsesGaborish = JxlGaborishEncoder.IsEnabled(effort, distance);
+        this.EpfIterations = JxlEpfSharpness.GetIterations(distance);
+        this.DcPrecision = effort >= NonlinearDcEffort ? 1 : 0;
 
-        // Matrix generation and reconstruction share the decoder's weight and bias owner. Retain both
-        // directions because AC quantization uses weights, but the Y round trip needs their reciprocals.
-        // Prepare fixed inline storage before renting planes, so matrix setup cannot retain a partial allocation.
-        InlineArray128<float> parametersStorage = default;
-        Span<float> parameters = parametersStorage;
-        JxlQuantization.MatrixDescription description = JxlQuantization.GetLibraryMatrix(0, parameters);
-        Span<float> weights = this.weights;
-        JxlQuantization.GenerateMatrix(description, parameters, BlockDimension, BlockDimension, weights[..192], CancellationToken.None);
-        Span<float> dequantization = this.dequantization;
-        weights[..192].CopyTo(dequantization);
-        JxlQuantization.InvertQuantizationWeights(dequantization[..192]);
+        // Below effort 5, every transform is DCT8. The search can choose transforms up to DCT64X64.
+        bool search = JxlAcStrategySearch.UsesSearch(effort);
+        byte largest = search ? LargestSearchedStrategy : (byte)0;
+        this.maximumArea = CoefficientsPerBlock * JxlCoefficientOrder.StrategyWidths[largest] * JxlCoefficientOrder.StrategyHeights[largest];
+        this.scratchLength = JxlDct.GetScratchLength(largest);
 
-        // The DCT consumes eight source rows at a time. Reuse one block row per component instead of
-        // retaining converted samples for a whole coding group. Coefficients and DC must outlive this
-        // input because DC sections precede AC sections, and progressive passes revisit the same blocks.
-        // Every coefficient row holds one block, so the allocator never needs a full coefficient scanline.
-        Buffer2D<float> colors = allocator.Allocate2D<float>(this.GroupWidth, 3 * this.GroupHeight);
-        Buffer2D<int>? coefficients = null;
-        Buffer2D<int>? alpha = null;
+        int blockColumns = this.Blocks.Width;
+        int blockRows = this.Blocks.Height;
+        int tileColumns = ((blockColumns - 1) / JxlChromaFromLumaSearch.TileDimension) + 1;
+        int tileRows = ((blockRows - 1) / JxlChromaFromLumaSearch.TileDimension) + 1;
+
+        // A Level 10 frame has up to 2^40 pixels and up to 2^30 pixels on each axis (JxlEncoderCore).
+        // So it has fewer than 2^34 + 2^28 blocks. The row count fits in long, but it can exceed int.
+        long coefficientRows = 3L * blockColumns * blockRows;
+        if (coefficientRows > int.MaxValue)
+        {
+            InvalidMemoryOperationException.ThrowAllocationOverLimitException((ulong)coefficientRows, int.MaxValue);
+        }
+
         try
         {
-            // A Level 10 frame has up to 2^40 pixels and up to 2^30 pixels on each axis (JxlEncoderCore).
-            // So it has fewer than 2^34 + 2^28 blocks. The row count fits in long, but it can exceed int.
-            long coefficientRows = 3L * this.blockColumns * this.blockRows;
-            if (coefficientRows > int.MaxValue)
-            {
-                InvalidMemoryOperationException.ThrowAllocationOverLimitException((ulong)coefficientRows, int.MaxValue);
-            }
+            this.x = allocator.Allocate2D<float>(blockColumns * BlockDimension, blockRows * BlockDimension);
+            this.y = allocator.Allocate2D<float>(blockColumns * BlockDimension, blockRows * BlockDimension);
+            this.b = allocator.Allocate2D<float>(blockColumns * BlockDimension, blockRows * BlockDimension);
+            this.coefficients = allocator.Allocate2D<int>(CoefficientsPerBlock, (int)coefficientRows);
+            this.Strategies = allocator.Allocate2D<byte>(blockColumns, blockRows);
+            this.RawQuantField = allocator.Allocate2D<int>(blockColumns, blockRows);
+            this.Sharpness = allocator.Allocate2D<byte>(blockColumns, blockRows);
+            this.Dc = allocator.Allocate2D<int>(blockColumns, 3 * blockRows);
 
-            coefficients = allocator.Allocate2D<int>(CoefficientsPerBlock, (int)coefficientRows);
-
-            if (retainAlpha)
-            {
-                // Each row covers one horizontal coding group. This bounds its contiguous allocation
-                // to 256 integers even when a source pixel row uses a smaller sample carrier.
-                // The last tile reserves unused columns up to that width; callers never read or write them.
-                this.alphaGroupColumns = ((size.Width - 1) / JxlEncoderCore.GroupDimension) + 1;
-                int alphaWidth = Math.Min(size.Width, JxlEncoderCore.GroupDimension);
-
-                // A Level 10 frame has up to 2^40 pixels and up to 2^30 pixels on each axis (JxlEncoderCore).
-                // So it has fewer than 2^32 + 2^30 alpha rows. The row count fits in long, but it can exceed int.
-                long alphaRows = (long)this.alphaGroupColumns * size.Height;
-                if (alphaRows > int.MaxValue)
-                {
-                    InvalidMemoryOperationException.ThrowAllocationOverLimitException((ulong)alphaRows, int.MaxValue);
-                }
-
-                alpha = allocator.Allocate2D<int>(alphaWidth, (int)alphaRows);
-                this.alphaRegion = alpha.GetRegion();
-            }
-
-            this.colors = colors;
-            this.coefficients = coefficients;
-            this.alpha = alpha;
+            // Efforts without the tile search keep every factor zero.
+            this.CorrelationX = allocator.Allocate2D<sbyte>(tileColumns, tileRows, AllocationOptions.Clean);
+            this.CorrelationB = allocator.Allocate2D<sbyte>(tileColumns, tileRows, AllocationOptions.Clean);
         }
         catch
         {
-            alpha?.Dispose();
-            coefficients?.Dispose();
-            colors.Dispose();
+            this.Dispose();
             throw;
         }
     }
 
     /// <summary>
-    /// Gets the padded width of each reusable input plane.
+    /// Gets the padded block grid: the frame size in blocks, rounded up.
     /// </summary>
-    public int GroupWidth { get; }
+    public Size Blocks { get; }
 
     /// <summary>
-    /// Gets the eight-row height of each reusable input plane.
+    /// Gets the LF-global global scale, with sixteen fraction bits.
     /// </summary>
-    public int GroupHeight { get; }
+    public int GlobalScale { get; private set; }
 
     /// <summary>
-    /// Gets the frame's encoded global quantization scale.
+    /// Gets the LF-global DC quantizer.
     /// </summary>
-    public int GlobalScale => this.settings.GlobalScale;
+    public int DcQuantizer { get; private set; }
 
     /// <summary>
-    /// Gets the frame's encoded DC quantizer.
+    /// Gets the 3-bit X matrix scale code of the frame header.
     /// </summary>
-    public int DcQuantizer => this.settings.DcQuantizer;
+    public int XQuantizationScale { get; private set; }
 
     /// <summary>
-    /// Gets the uniform encoded AC quantizer.
+    /// Gets the 3-bit B matrix scale code of the frame header.
     /// </summary>
-    public int AcQuantizer => this.settings.AcQuantizer;
+    public int BQuantizationScale { get; private set; }
 
     /// <summary>
-    /// Gets the encoded X matrix scale.
+    /// Gets the EPF iteration count of the frame header.
     /// </summary>
-    public int XQuantizationScale => this.settings.XQuantizationScale;
+    public int EpfIterations { get; }
 
     /// <summary>
-    /// Gets the encoded B matrix scale.
+    /// Gets a value indicating whether the frame header enables Gaborish.
     /// </summary>
-    public int BQuantizationScale => this.settings.BQuantizationScale;
+    public bool UsesGaborish { get; }
 
     /// <summary>
-    /// Gets the number of edge-preserving filter iterations selected for the distance.
+    /// Gets the extra DC precision of every DC group: one when the DC uses the nonlinear quantization (effort 4 and up), else zero.
     /// </summary>
-    public int EpfIterations => this.settings.EpfIterations;
+    public int DcPrecision { get; }
 
     /// <summary>
-    /// Gets one padded input row for pixel conversion. The caller writes only the visible source width.
+    /// Gets a value indicating whether the VarDCT DC streams use the fixed gradient tree.
+    /// </summary>
+    /// <remarks>
+    /// libjxl uses that tree only at a decoding speed tier above zero. This encoder uses tier zero, so the value is always
+    /// <see langword="false"/>, and the DC values come from the weighted predictor or from linear rounding.
+    /// </remarks>
+    public bool DcUsesGradient { get; }
+
+    /// <summary>
+    /// Gets the LF-global color factor: the number of correlation map steps for one unit of correlation.
+    /// </summary>
+    public int ColorFactor { get; } = JxlChromaFromLumaSearch.ColorFactor;
+
+    /// <summary>
+    /// Gets the LF-global base Y-to-X correlation.
+    /// </summary>
+    public float BaseCorrelationX { get; } = JxlChromaFromLumaSearch.BaseCorrelationX;
+
+    /// <summary>
+    /// Gets the LF-global base Y-to-B correlation.
+    /// </summary>
+    public float BaseCorrelationB { get; } = JxlChromaFromLumaSearch.BaseCorrelationB;
+
+    /// <summary>
+    /// Gets the LF-global Y-to-X correlation of the DC. It is always zero.
+    /// </summary>
+    public int CorrelationXDc { get; }
+
+    /// <summary>
+    /// Gets the LF-global Y-to-B correlation of the DC. It is always zero.
+    /// </summary>
+    public int CorrelationBDc { get; }
+
+    /// <summary>
+    /// Gets the strategy map, with one byte for each block. Bit zero marks the first block of a transform; bits one through seven
+    /// hold the raw strategy.
+    /// </summary>
+    public Buffer2D<byte> Strategies { get; }
+
+    /// <summary>
+    /// Gets the raw AC quantizer of each block, from 1 through 256. Every covered block holds the value of its transform.
+    /// </summary>
+    public Buffer2D<int> RawQuantField { get; }
+
+    /// <summary>
+    /// Gets the Y-to-X correlation factor of each 64x64 tile.
+    /// </summary>
+    public Buffer2D<sbyte> CorrelationX { get; }
+
+    /// <summary>
+    /// Gets the Y-to-B correlation factor of each 64x64 tile.
+    /// </summary>
+    public Buffer2D<sbyte> CorrelationB { get; }
+
+    /// <summary>
+    /// Gets the EPF sharpness of each block, from 0 through 7.
+    /// </summary>
+    public Buffer2D<byte> Sharpness { get; }
+
+    /// <summary>
+    /// Gets the quantized DC image. Row (component * Blocks.Height) + blockY holds one component row, with X = 0, Y = 1 and B = 2.
+    /// </summary>
+    public Buffer2D<int> Dc { get; }
+
+    /// <summary>
+    /// Gets a value indicating whether the frame uses the default block context map. Then its LfGlobal field is one bit.
+    /// </summary>
+    public bool UsesDefaultBlockContextMap { get; private set; }
+
+    /// <summary>
+    /// Gets the number of block contexts of <see cref="BlockContextMap"/>.
+    /// </summary>
+    public int BlockContextCount { get; private set; }
+
+    /// <summary>
+    /// Gets the block context map, in the decoder layout: component (Y, X, B), order family, then quantization segment.
+    /// </summary>
+    public ReadOnlySpan<byte> BlockContextMap => this.blockContextMap;
+
+    /// <summary>
+    /// Gets the quantization field thresholds of the block context map. A raw quantizer above a threshold selects the next segment.
+    /// </summary>
+    public ReadOnlySpan<uint> QuantizationThresholds => this.quantizationThresholds[..this.quantizationThresholdCount];
+
+    /// <summary>
+    /// Gets one row of a whole-frame XYB plane.
     /// </summary>
     /// <param name="component">The X, Y or B component index.</param>
-    /// <param name="y">The row relative to the current block row.</param>
-    /// <returns>The borrowed row. It remains valid until this owner is disposed.</returns>
-    public Span<float> GetColorRow(int component, int y) => this.colors.DangerousGetRowSpan((component * this.GroupHeight) + y);
+    /// <param name="y">The absolute image row, inside the visible height.</param>
+    /// <returns>The row, with the padded width. The caller writes the visible samples at their absolute columns.</returns>
+    public Span<float> GetColorRow(int component, int y) => this.GetPlane(component).DangerousGetRowSpan(y);
 
     /// <summary>
-    /// Gets one coding group's derived alpha samples on an absolute image row.
-    /// </summary>
-    /// <param name="groupX">The horizontal group origin in pixels, aligned to 256. The caller selects a single coding group.</param>
-    /// <param name="y">The absolute image row.</param>
-    /// <returns>The borrowed tile row. The caller uses only the visible group width and has requested alpha storage.</returns>
-    public Span<int> GetAlphaRow(int groupX, int y)
-        => this.alphaRegion.DangerousGetRowSpan((y * this.alphaGroupColumns) + (groupX / JxlEncoderCore.GroupDimension));
-
-    /// <summary>
-    /// Gets the retained quantized coefficients of one eight-by-eight block.
+    /// Gets the 64 quantized coefficients that a block holds.
     /// </summary>
     /// <param name="component">The X, Y or B component index.</param>
-    /// <param name="blockX">The horizontal block coordinate in the frame.</param>
-    /// <param name="blockY">The vertical block coordinate in the frame.</param>
-    /// <returns>The 64 coefficients in the shared DCT layout. Slot zero holds DC; the AC stream visits only slots one through sixty-three.</returns>
+    /// <param name="blockX">The block column.</param>
+    /// <param name="blockY">The block row.</param>
+    /// <returns>
+    /// Chunk k of a transform that covers W x H blocks from (x, y) is in block (x + (k % W), y + (k / W)). The chunks are in the
+    /// coefficient layout of the transform, with the longer axis contiguous. The lowest-frequency positions are zero.
+    /// </returns>
     public Span<int> GetCoefficientBlock(int component, int blockX, int blockY)
-        => this.coefficients.DangerousGetRowSpan((((component * this.blockRows) + blockY) * this.blockColumns) + blockX);
+        => this.coefficients.DangerousGetRowSpan((((component * this.Blocks.Height) + blockY) * this.Blocks.Width) + blockX);
 
     /// <summary>
-    /// Borrows consecutive coefficient blocks when they share one allocator segment.
+    /// Runs the heuristics, then transforms and quantizes every varblock and the DC image.
     /// </summary>
-    /// <param name="component">The X, Y or B component index.</param>
-    /// <param name="blockX">The first horizontal block coordinate in the frame.</param>
-    /// <param name="blockY">The vertical block coordinate in the frame.</param>
-    /// <param name="blockCount">The positive number of blocks within that spatial block row.</param>
-    /// <param name="blocks">The borrowed blocks, each with 64 coefficients, or an empty span when a segment divides them.</param>
-    /// <returns>Whether all requested blocks share one contiguous span.</returns>
-    public bool TryGetCoefficientRow(int component, int blockX, int blockY, int blockCount, out Span<int> blocks)
+    /// <param name="cancellationToken">The token checked between tiles and block rows.</param>
+    /// <remarks>
+    /// Call this once, after the caller wrote every visible row of the frame. The XYB planes do not keep their samples after this call.
+    /// </remarks>
+    public void Encode(CancellationToken cancellationToken)
     {
-        // Each retained row holds one block. Borrow the first row and the following block rows together
-        // only when their full footprint fits one segment. The caller uses GetCoefficientBlock otherwise.
-        int row = (((component * this.blockRows) + blockY) * this.blockColumns) + blockX;
+        int blockColumns = this.Blocks.Width;
+        int blockRows = this.Blocks.Height;
+        int width = this.size.Width;
+        int height = this.size.Height;
+        ReadOnlySpan<Buffer2D<float>> planes = [this.x, this.y, this.b];
 
-        return this.coefficients.DangerousTryGetPaddedRowSpan(row, (blockCount - 1) * CoefficientsPerBlock, out blocks);
-    }
-
-    /// <summary>
-    /// Copies the retained DC coefficients of one block row into the caller's reusable row scratch.
-    /// </summary>
-    /// <param name="component">The X, Y or B component index.</param>
-    /// <param name="blockX">The first block column.</param>
-    /// <param name="blockY">The vertical block coordinate in the frame.</param>
-    /// <param name="destination">The DC row to fill. Its length stays within the selected component's block row.</param>
-    public void CopyDcRow(int component, int blockX, int blockY, Span<int> destination)
-    {
-        long offset = (((((long)component * this.blockRows) + blockY) * this.blockColumns) + blockX) * CoefficientsPerBlock;
-
-        while (!destination.IsEmpty)
+        // Pad by edge replication: the last visible sample fills the rest of each row, and the last visible row fills the rows below.
+        foreach (Buffer2D<float> plane in planes)
         {
-            // Every allocator segment contains complete 64-value blocks. Limit this run to its
-            // current segment, so no gather lane can read through a segment boundary.
-            Span<int> source = this.coefficients.FastMemoryGroup.GetRemainingSliceOfBuffer(offset);
-            int count = Math.Min(destination.Length, source.Length / CoefficientsPerBlock);
-            ref int input = ref MemoryMarshal.GetReference(source);
-            ref int output = ref MemoryMarshal.GetReference(destination);
-            int i = 0;
-
-            // Lane k reads slot zero of block i+k, at element offset (i+k)*64. The shared gather
-            // helpers handle each supported architecture; stores pack those DC values contiguously.
-            // Descending vector widths process complete batches. Scalar loads handle the remainder
-            // and the whole run on targets without hardware intrinsics.
-            if (Vector512.IsHardwareAccelerated)
+            for (int row = 0; row < height; row++)
             {
-                nuint vectors = (count - i).Vector512Count<int>();
-                for (nuint vector = 0; vector < vectors; vector++, i += Vector512<int>.Count)
-                {
-                    Vector512<int> indices = (Vector512.Create(i) + Vector512<int>.Indices) * Vector512.Create(CoefficientsPerBlock);
-                    Vector512_.Gather(ref input, indices).StoreUnsafe(ref output, (nuint)i);
-                }
+                Span<float> samples = plane.DangerousGetRowSpan(row);
+                samples[width..].Fill(samples[width - 1]);
             }
 
-            if (Vector256.IsHardwareAccelerated)
+            ReadOnlySpan<float> last = plane.DangerousGetRowSpan(height - 1);
+            for (int row = height; row < plane.Height; row++)
             {
-                nuint vectors = (count - i).Vector256Count<int>();
-                for (nuint vector = 0; vector < vectors; vector++, i += Vector256<int>.Count)
-                {
-                    Vector256<int> indices = (Vector256.Create(i) + Vector256<int>.Indices) * Vector256.Create(CoefficientsPerBlock);
-                    Vector256_.Gather(ref input, indices).StoreUnsafe(ref output, (nuint)i);
-                }
-            }
-
-            if (Vector128.IsHardwareAccelerated)
-            {
-                nuint vectors = (count - i).Vector128Count<int>();
-                for (nuint vector = 0; vector < vectors; vector++, i += Vector128<int>.Count)
-                {
-                    Vector128<int> indices = (Vector128.Create(i) + Vector128<int>.Indices) * Vector128.Create(CoefficientsPerBlock);
-                    Vector128_.Gather(ref input, indices).StoreUnsafe(ref output, (nuint)i);
-                }
-            }
-
-            for (; i < count; i++)
-            {
-                destination[i] = source[i * CoefficientsPerBlock];
-            }
-
-            offset += (long)count * CoefficientsPerBlock;
-            destination = destination[count..];
-        }
-    }
-
-    /// <summary>
-    /// Pads the visible block row, transforms its blocks and retains their DC and AC quantization results.
-    /// </summary>
-    /// <param name="bounds">The visible block row in frame coordinates. Pixel conversion has filled its input rows.</param>
-    /// <param name="cancellationToken">The token checked between block rows.</param>
-    public void ProcessGroup(Rectangle bounds, CancellationToken cancellationToken)
-    {
-        int width = ((bounds.Width + BlockDimension - 1) / BlockDimension) * BlockDimension;
-        int height = ((bounds.Height + BlockDimension - 1) / BlockDimension) * BlockDimension;
-
-        // VarDCT extends the last visible sample, then the last already-extended row. This matches
-        // image-edge padding without retaining or copying a full floating-point frame.
-        for (int component = 0; component < 3; component++)
-        {
-            for (int y = 0; y < bounds.Height; y++)
-            {
-                Span<float> row = this.GetColorRow(component, y);
-                row.Slice(bounds.Width, width - bounds.Width).Fill(row[bounds.Width - 1]);
-            }
-
-            ReadOnlySpan<float> last = this.GetColorRow(component, bounds.Height - 1)[..width];
-
-            for (int y = bounds.Height; y < height; y++)
-            {
-                last.CopyTo(this.GetColorRow(component, y));
+                last.CopyTo(plane.DangerousGetRowSpan(row));
             }
         }
 
-        Span<float> transformed = this.transformed;
-        Span<float> temporary = this.temporary;
-        Span<float> axisScratch = this.axisScratch;
-        Span<float> sourceTile = this.sourceTile;
-        ReadOnlySpan<float> weights = this.weights;
-        ReadOnlySpan<float> dequantization = this.dequantization;
-        float dcScale = this.settings.Scale * this.DcQuantizer;
-        Vector3 dcFactors = JxlQuantization.DefaultDcFactors;
-        Vector3 inverseDcStep = (Vector3.One / dcFactors) * dcScale;
-        float yDcStep = ((65536F / this.GlobalScale) / this.DcQuantizer) * dcFactors.Y;
-        int firstBlock = bounds.X / BlockDimension;
+        // The matrix scales use the padded frame before inverse Gaborish.
+        JxlQuantization.ComputeMatrixScales(this.x, this.y, this.b, this.distance, this.effort, out int xScale, out int bScale);
+        this.XQuantizationScale = xScale;
+        this.BQuantizationScale = bScale;
 
-        for (int y = 0; y < height; y += BlockDimension)
+        // The initial quantization field also uses the frame before inverse Gaborish. Effort 5 and up computes it from the image,
+        // together with the per-sample mask of the AC strategy search. Lower efforts use a constant field.
+        using Buffer2D<float> quantField = this.allocator.Allocate2D<float>(blockColumns, blockRows);
+        Buffer2D<float>? masking = null;
+
+        // The EPF sharpness search (effort 6 and up) compares its reconstructions with the visible frame before inverse Gaborish.
+        bool dynamicSharpness = JxlEpfSharpness.UsesDynamicSharpness(this.effort, this.distance, this.EpfIterations);
+        Buffer2D<float>? originalX = null;
+        Buffer2D<float>? originalY = null;
+        Buffer2D<float>? originalB = null;
+        try
         {
-            cancellationToken.ThrowIfCancellationRequested();
-            int blockY = (bounds.Y + y) / BlockDimension;
-
-            // The eight-row footprint stays the same across this block row. Resolve its allocator
-            // segment once per component. A failed query returns an empty span and uses the retained tile below.
-            _ = this.colors.DangerousTryGetPaddedRowSpan(y, (BlockDimension - 1) * this.GroupWidth, out Span<float> sourceX);
-            _ = this.colors.DangerousTryGetPaddedRowSpan(
-                this.GroupHeight + y,
-                (BlockDimension - 1) * this.GroupWidth,
-                out Span<float> sourceY);
-
-            _ = this.colors.DangerousTryGetPaddedRowSpan(
-                (2 * this.GroupHeight) + y,
-                (BlockDimension - 1) * this.GroupWidth,
-                out Span<float> sourceB);
-
-            for (int x = 0; x < width; x += BlockDimension)
+            float quantAc;
+            if (JxlAdaptiveQuantization.UsesInitialQuantField(this.effort))
             {
+                masking = this.allocator.Allocate2D<float>(this.x.Width, this.x.Height);
+                quantAc = JxlAdaptiveQuantization.ComputeInitialQuantField(
+                    this.allocator,
+                    this.x,
+                    this.y,
+                    this.b,
+                    this.distance,
+                    this.UsesGaborish,
+                    quantField,
+                    masking);
+            }
+            else
+            {
+                quantAc = JxlAdaptiveQuantization.FillConstantQuantField(this.distance, quantField);
+            }
+
+            float quantDc = JxlAdaptiveQuantization.InitialQuantDc(this.distance);
+            JxlAdaptiveQuantization.ComputeGlobalScale(quantDc, quantAc, 0F, out int globalScale, out int dcQuantizer);
+            this.GlobalScale = globalScale;
+            this.DcQuantizer = dcQuantizer;
+
+            if (dynamicSharpness)
+            {
+                originalX = this.allocator.Allocate2D<float>(width, height);
+                originalY = this.allocator.Allocate2D<float>(width, height);
+                originalB = this.allocator.Allocate2D<float>(width, height);
+                ReadOnlySpan<Buffer2D<float>> originals = [originalX, originalY, originalB];
                 for (int component = 0; component < 3; component++)
                 {
-                    int row = (component * this.GroupHeight) + y;
-                    ReadOnlySpan<float> rows = component switch
+                    for (int row = 0; row < height; row++)
                     {
-                        0 => sourceX,
-                        1 => sourceY,
-                        _ => sourceB
-                    };
-
-                    ReadOnlySpan<float> source;
-                    int stride;
-
-                    // Borrow all eight rows when this tile stays in one allocator segment. Only a
-                    // split tile needs staging; its single retained buffer also serves every component.
-                    if (!rows.IsEmpty)
-                    {
-                        source = rows[x..];
-                        stride = this.GroupWidth;
+                        planes[component].DangerousGetRowSpan(row)[..width].CopyTo(originals[component].DangerousGetRowSpan(row));
                     }
-                    else
-                    {
-                        for (int dy = 0; dy < BlockDimension; dy++)
-                        {
-                            this.colors.DangerousGetRowSpan(row + dy).Slice(x, BlockDimension)
-                                .CopyTo(sourceTile.Slice(dy * BlockDimension, BlockDimension));
-                        }
-
-                        source = sourceTile;
-                        stride = BlockDimension;
-                    }
-
-                    JxlDct.ForwardDct(
-                        source,
-                        stride,
-                        BlockDimension,
-                        BlockDimension,
-                        transformed.Slice(component * CoefficientsPerBlock, CoefficientsPerBlock),
-                        temporary,
-                        axisScratch);
                 }
-
-                int localBlockX = x / BlockDimension;
-                int blockX = firstBlock + localBlockX;
-
-                // The DC path rounds halves away from zero. Its B residual uses rounded Y, while
-                // AC uses bias-adjusted Y reconstruction inside the shared quantizer. Keep those stages distinct.
-                int quantizedY = (int)MathF.Round(transformed[64] * inverseDcStep.Y, MidpointRounding.AwayFromZero);
-                int quantizedX = (int)MathF.Round(transformed[0] * inverseDcStep.X, MidpointRounding.AwayFromZero);
-                int quantizedB =
-                    (int)MathF.Round((transformed[128] - (quantizedY * yDcStep)) * inverseDcStep.Z, MidpointRounding.AwayFromZero);
-
-                Span<int> coefficientsX = this.GetCoefficientBlock(0, blockX, blockY);
-                Span<int> coefficientsY = this.GetCoefficientBlock(1, blockX, blockY);
-                Span<int> coefficientsB = this.GetCoefficientBlock(2, blockX, blockY);
-                JxlQuantization.QuantizeDct8Block(
-                    transformed[..192],
-                    weights[..192],
-                    dequantization[..192],
-                    coefficientsX,
-                    coefficientsY,
-                    coefficientsB,
-                    in this.settings,
-                    new Vector2(0F, 1F));
-
-                // AC quantization clears slot zero. Store the separately quantized DC values after
-                // that call, in the blocks already retained for every pass, without another DC plane.
-                coefficientsX[0] = quantizedX;
-                coefficientsY[0] = quantizedY;
-                coefficientsB[0] = quantizedB;
             }
+
+            if (this.UsesGaborish)
+            {
+                JxlGaborishEncoder.Apply(planes, this.allocator, cancellationToken);
+            }
+
+            // The default matrices of every family that the effort can choose: family 0 (DCT8) below effort 5,
+            // families 0 through 12 with the search. The weight planes come first, then the dequantization planes.
+            int familyCount = JxlAcStrategySearch.UsesSearch(this.effort) ? SearchedFamilyCount : 1;
+            Span<int> offsets = this.matrixOffsets;
+            int matrixLength = 0;
+            for (int family = 0; family < familyCount; family++)
+            {
+                offsets[family] = matrixLength;
+                matrixLength += JxlQuantization.GetMatrixLength(family);
+            }
+
+            this.matrixLength = matrixLength;
+            using IMemoryOwner<float> matrixOwner = this.allocator.Allocate<float>(2 * matrixLength);
+            Span<float> matrices = matrixOwner.Memory.Span;
+            for (int family = 0; family < familyCount; family++)
+            {
+                int offset = offsets[family];
+                int length = JxlQuantization.GetMatrixLength(family);
+                JxlQuantization.GenerateLibraryMatrices(family, matrices.Slice(offset, length), matrices.Slice(matrixLength + offset, length));
+            }
+
+            // The workspace holds the X, Y and B coefficients of one transform, one staged pixel plane and the transform scratch.
+            using IMemoryOwner<float> workspaceOwner = this.allocator.Allocate<float>((4 * this.maximumArea) + this.scratchLength);
+            using IMemoryOwner<int> quantizedOwner = this.allocator.Allocate<int>(3 * this.maximumArea);
+            Span<float> workspace = workspaceOwner.Memory.Span;
+            Span<float> transformed = workspace[..(3 * this.maximumArea)];
+            Span<float> staging = workspace.Slice(3 * this.maximumArea, this.maximumArea);
+            Span<float> scratch = workspace.Slice(4 * this.maximumArea, this.scratchLength);
+            using JxlChromaFromLumaSearch chromaFromLuma = new(this.allocator);
+            int tileColumns = this.CorrelationX.Width;
+            int tileRows = this.CorrelationX.Height;
+
+            // Effort 7 and up computes first factors from DCT8 transforms of the frame after inverse Gaborish.
+            // The AC strategy search of each tile uses them.
+            if (JxlChromaFromLumaSearch.UsesDct8PrePass(this.effort))
+            {
+                ReadOnlySpan<float> dct8Weights = matrices[..JxlQuantization.GetMatrixLength(0)];
+                for (int tileY = 0; tileY < tileRows; tileY++)
+                {
+                    Span<sbyte> rowX = this.CorrelationX.DangerousGetRowSpan(tileY);
+                    Span<sbyte> rowB = this.CorrelationB.DangerousGetRowSpan(tileY);
+                    for (int tileX = 0; tileX < tileColumns; tileX++)
+                    {
+                        cancellationToken.ThrowIfCancellationRequested();
+                        chromaFromLuma.ComputeDct8Tile(this.x, this.y, this.b, this.GetTile(tileX, tileY), dct8Weights, out rowX[tileX], out rowB[tileX]);
+                    }
+                }
+            }
+
+            // The search reads the per-sample mask of the adaptive field, so it runs at the same efforts as that field.
+            if (masking is null)
+            {
+                for (int row = 0; row < blockRows; row++)
+                {
+                    this.Strategies.DangerousGetRowSpan(row).Fill(Dct8FirstBlock);
+                }
+            }
+            else
+            {
+                using JxlAcStrategySearch search = new(this.allocator, this.distance, this.effort, offsets, matrixLength);
+                search.Search(
+                    this.x,
+                    this.y,
+                    this.b,
+                    quantField,
+                    masking,
+                    this.CorrelationX,
+                    this.CorrelationB,
+                    this.BaseCorrelationX,
+                    this.BaseCorrelationB,
+                    1F / this.ColorFactor,
+                    matrices,
+                    this.Strategies,
+                    cancellationToken);
+            }
+
+            // Each tile gives its transforms one quantization value and converts the field to raw quantizers. At effort 5 and up,
+            // the final chroma-from-luma factors of the tile then come from the chosen transforms and their raw quantizers.
+            bool tileSearch = JxlChromaFromLumaSearch.UsesTileSearch(this.effort);
+            bool fastSolver = JxlChromaFromLumaSearch.UsesFastSolver(this.effort);
+            for (int tileY = 0; tileY < tileRows; tileY++)
+            {
+                Span<sbyte> rowX = this.CorrelationX.DangerousGetRowSpan(tileY);
+                Span<sbyte> rowB = this.CorrelationB.DangerousGetRowSpan(tileY);
+                for (int tileX = 0; tileX < tileColumns; tileX++)
+                {
+                    cancellationToken.ThrowIfCancellationRequested();
+                    Rectangle tile = this.GetTile(tileX, tileY);
+                    JxlAdaptiveQuantization.AdjustQuantField(this.Strategies, tile, this.distance, quantField);
+                    JxlAdaptiveQuantization.ConvertQuantField(quantField, tile, globalScale, this.RawQuantField);
+                    if (!tileSearch)
+                    {
+                        continue;
+                    }
+
+                    chromaFromLuma.BeginTile(tile);
+                    for (int blockY = tile.Top; blockY < tile.Bottom; blockY++)
+                    {
+                        ReadOnlySpan<byte> strategyRow = this.Strategies.DangerousGetRowSpan(blockY);
+                        ReadOnlySpan<int> quantRow = this.RawQuantField.DangerousGetRowSpan(blockY);
+                        for (int blockX = tile.Left; blockX < tile.Right; blockX++)
+                        {
+                            byte packed = strategyRow[blockX];
+                            if ((packed & 1) == 0)
+                            {
+                                continue;
+                            }
+
+                            byte strategy = (byte)(packed >> 1);
+                            int area = CoefficientsPerBlock * JxlCoefficientOrder.StrategyWidths[strategy] * JxlCoefficientOrder.StrategyHeights[strategy];
+                            int offset = offsets[JxlQuantization.QuantizationFamilies[strategy]];
+                            this.TransformVarblock(strategy, blockX, blockY, transformed[..(3 * area)], staging, scratch);
+                            chromaFromLuma.AddVarblock(strategy, transformed[..(3 * area)], matrices.Slice(offset, 3 * area), globalScale, quantRow[blockX]);
+                        }
+                    }
+
+                    chromaFromLuma.EndTile(fastSolver, out rowX[tileX], out rowB[tileX]);
+                }
+            }
+
+            // libjxl FindBestBlockEntropyModel splits the blocks by order family and raw quantizer at effort 4 and up. It reads the
+            // field before the quantization of each varblock can raise it. A found map has at most 5 chroma contexts and the default
+            // map has 8, so a found map never equals the default map.
+            Span<byte> contextMap = this.blockContextMap;
+            this.UsesDefaultBlockContextMap = !JxlCoefficientOrderEncoder.TryFindBlockContextMap(
+                this.effort,
+                this.distance,
+                this.RawQuantField,
+                this.Strategies,
+                this.allocator,
+                this.quantizationThresholds,
+                out this.quantizationThresholdCount,
+                contextMap,
+                out int contextCount);
+
+            if (this.UsesDefaultBlockContextMap)
+            {
+                JxlAcContexts.DefaultBlockContextMap.CopyTo(contextMap);
+                contextCount = JxlConstants.DefaultBlockContextCount;
+            }
+
+            this.BlockContextCount = contextCount;
+
+            using Buffer2D<float> dcImage = this.allocator.Allocate2D<float>(blockColumns, 3 * blockRows);
+            this.ComputeCoefficients(matrices, transformed, staging, scratch, quantizedOwner.Memory.Span, dcImage, cancellationToken);
+            this.QuantizeDc(dcImage);
+
+            // libjxl ComputeARHeuristics selects the sharpness after the quantization of the AC and the DC.
+            if (dynamicSharpness)
+            {
+                // Effort 6 and up always computes the per-sample mask, so it is not null here.
+                this.Reconstruct(matrices, transformed, staging, scratch, quantizedOwner.Memory.Span, cancellationToken);
+                this.SearchSharpness([originalX!, originalY!, originalB!], masking!, cancellationToken);
+            }
+            else
+            {
+                for (int row = 0; row < blockRows; row++)
+                {
+                    this.Sharpness.DangerousGetRowSpan(row).Fill(JxlEpfSharpness.DefaultSharpness);
+                }
+            }
+        }
+        finally
+        {
+            masking?.Dispose();
+            originalX?.Dispose();
+            originalY?.Dispose();
+            originalB?.Dispose();
         }
     }
 
     /// <inheritdoc />
     public void Dispose()
     {
-        this.alpha?.Dispose();
-        this.coefficients.Dispose();
-        this.colors.Dispose();
+        this.x?.Dispose();
+        this.y?.Dispose();
+        this.b?.Dispose();
+        this.coefficients?.Dispose();
+        this.Strategies?.Dispose();
+        this.RawQuantField?.Dispose();
+        this.Sharpness?.Dispose();
+        this.Dc?.Dispose();
+        this.CorrelationX?.Dispose();
+        this.CorrelationB?.Dispose();
+    }
+
+    /// <summary>
+    /// Gets one whole-frame plane.
+    /// </summary>
+    /// <param name="component">The X, Y or B component index.</param>
+    /// <returns>The padded plane.</returns>
+    private Buffer2D<float> GetPlane(int component) => component switch
+    {
+        0 => this.x,
+        1 => this.y,
+        _ => this.b
+    };
+
+    /// <summary>
+    /// Gets the blocks of one 64x64 color correlation tile. The tiles at the right and bottom edges can be smaller.
+    /// </summary>
+    /// <param name="tileX">The tile column.</param>
+    /// <param name="tileY">The tile row.</param>
+    /// <returns>The tile in block coordinates.</returns>
+    private Rectangle GetTile(int tileX, int tileY)
+    {
+        int blockX = tileX * JxlChromaFromLumaSearch.TileDimension;
+        int blockY = tileY * JxlChromaFromLumaSearch.TileDimension;
+        return new Rectangle(
+            blockX,
+            blockY,
+            Math.Min(JxlChromaFromLumaSearch.TileDimension, this.Blocks.Width - blockX),
+            Math.Min(JxlChromaFromLumaSearch.TileDimension, this.Blocks.Height - blockY));
+    }
+
+    /// <summary>
+    /// Applies the forward transform of one varblock to the X, Y and B planes.
+    /// </summary>
+    /// <param name="strategy">The raw strategy.</param>
+    /// <param name="blockX">The first block column of the transform.</param>
+    /// <param name="blockY">The first block row of the transform.</param>
+    /// <param name="coefficients">The three output planes in X, Y, B order, each with 64 values per covered block.</param>
+    /// <param name="staging">A plane of the largest transform area, used when an allocator segment divides the source rows.</param>
+    /// <param name="scratch">The transform scratch of the largest transform.</param>
+    private void TransformVarblock(byte strategy, int blockX, int blockY, Span<float> coefficients, Span<float> staging, Span<float> scratch)
+    {
+        int width = JxlCoefficientOrder.StrategyWidths[strategy] * BlockDimension;
+        int height = JxlCoefficientOrder.StrategyHeights[strategy] * BlockDimension;
+        int area = width * height;
+        int row = blockY * BlockDimension;
+        int column = blockX * BlockDimension;
+        for (int component = 0; component < 3; component++)
+        {
+            // Read the rows in place when they share one allocator segment. Otherwise copy them to the staging plane.
+            Buffer2D<float> plane = this.GetPlane(component);
+            ReadOnlySpan<float> pixels;
+            int stride;
+            if (plane.DangerousTryGetPaddedRowSpan(row, (height - 1) * plane.Width, out Span<float> rows))
+            {
+                pixels = rows[column..];
+                stride = plane.Width;
+            }
+            else
+            {
+                for (int dy = 0; dy < height; dy++)
+                {
+                    plane.DangerousGetRowSpan(row + dy).Slice(column, width).CopyTo(staging.Slice(dy * width, width));
+                }
+
+                pixels = staging;
+                stride = width;
+            }
+
+            JxlDct.TransformFromPixels(strategy, pixels, stride, coefficients.Slice(component * area, area), scratch);
+        }
+    }
+
+    /// <summary>
+    /// Transforms and quantizes every varblock, stores the quantized chunks and the final raw quantizers, and computes the DC image.
+    /// </summary>
+    /// <param name="matrices">The weight planes of every family, then the dequantization planes, at <see cref="matrixOffsets"/>.</param>
+    /// <param name="transformed">The X, Y and B coefficients of the largest transform.</param>
+    /// <param name="staging">The staged pixel plane of the largest transform.</param>
+    /// <param name="scratch">The transform scratch of the largest transform.</param>
+    /// <param name="quantized">The X, Y and B quantized values of the largest transform.</param>
+    /// <param name="dcImage">The DC image, in the row layout of <see cref="Dc"/>.</param>
+    /// <param name="cancellationToken">The token checked before each block row.</param>
+    /// <remarks>
+    /// <para>
+    /// The Y DC comes from the Y coefficients before quantization. Then the quantization replaces the Y coefficients with their
+    /// reconstruction and removes the correlated Y part from X and B, at all positions. The X and B DC come from those residuals.
+    /// </para>
+    /// <para>
+    /// The quantization can raise the quantizer of a transform at effort 5 and up. Every covered block stores the final value.
+    /// </para>
+    /// </remarks>
+    private void ComputeCoefficients(
+        ReadOnlySpan<float> matrices,
+        Span<float> transformed,
+        Span<float> staging,
+        Span<float> scratch,
+        Span<int> quantized,
+        Buffer2D<float> dcImage,
+        CancellationToken cancellationToken)
+    {
+        int blockRows = this.Blocks.Height;
+        ReadOnlySpan<int> offsets = this.matrixOffsets;
+        float colorScale = 1F / this.ColorFactor;
+
+        // Each matrix scale code above two multiplies the weights of its channel by 1.25.
+        Vector2 matrixMultipliers = new(MathF.Pow(1.25F, this.XQuantizationScale - 2F), MathF.Pow(1.25F, this.BQuantizationScale - 2F));
+        for (int blockY = 0; blockY < blockRows; blockY++)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            ReadOnlySpan<byte> strategyRow = this.Strategies.DangerousGetRowSpan(blockY);
+            ReadOnlySpan<int> quantRow = this.RawQuantField.DangerousGetRowSpan(blockY);
+            ReadOnlySpan<sbyte> correlationRowX = this.CorrelationX.DangerousGetRowSpan(blockY / JxlChromaFromLumaSearch.TileDimension);
+            ReadOnlySpan<sbyte> correlationRowB = this.CorrelationB.DangerousGetRowSpan(blockY / JxlChromaFromLumaSearch.TileDimension);
+            for (int blockX = 0; blockX < strategyRow.Length; blockX++)
+            {
+                byte packed = strategyRow[blockX];
+                if ((packed & 1) == 0)
+                {
+                    continue;
+                }
+
+                byte strategy = (byte)(packed >> 1);
+                int coveredX = JxlCoefficientOrder.StrategyWidths[strategy];
+                int coveredY = JxlCoefficientOrder.StrategyHeights[strategy];
+                int area = CoefficientsPerBlock * coveredX * coveredY;
+                Span<float> block = transformed[..(3 * area)];
+                Span<int> values = quantized[..(3 * area)];
+                this.TransformVarblock(strategy, blockX, blockY, block, staging, scratch);
+                JxlDct.ExtractLowFrequencies(strategy, block.Slice(area, area), dcImage.GetRegion(blockX, blockRows + blockY, coveredX, coveredY), scratch);
+
+                int offset = offsets[JxlQuantization.QuantizationFamilies[strategy]];
+                int tileX = blockX / JxlChromaFromLumaSearch.TileDimension;
+                Vector2 correlation = new(
+                    this.BaseCorrelationX + (correlationRowX[tileX] * colorScale),
+                    this.BaseCorrelationB + (correlationRowB[tileX] * colorScale));
+
+                int quantizer = quantRow[blockX];
+                JxlAdaptiveQuantization.QuantizeVarblock(
+                    this.effort,
+                    strategy,
+                    block,
+                    matrices.Slice(offset, 3 * area),
+                    matrices.Slice(this.matrixLength + offset + area, area),
+                    this.GlobalScale,
+                    matrixMultipliers,
+                    correlation,
+                    ref quantizer,
+                    values);
+
+                JxlDct.ExtractLowFrequencies(strategy, block[..area], dcImage.GetRegion(blockX, blockY, coveredX, coveredY), scratch);
+                Buffer2DRegion<float> dcB = dcImage.GetRegion(blockX, (2 * blockRows) + blockY, coveredX, coveredY);
+                JxlDct.ExtractLowFrequencies(strategy, block.Slice(2 * area, area), dcB, scratch);
+
+                // The lowest frequencies are the first shorter x longer positions of the first rows: the DC image codes them.
+                // Chunk k of 64 values goes to the covered block (k % W, k / W), as the decoder reads it.
+                int shorter = Math.Min(coveredX, coveredY);
+                int longer = Math.Max(coveredX, coveredY);
+                for (int component = 0; component < 3; component++)
+                {
+                    Span<int> plane = values.Slice(component * area, area);
+                    for (int row = 0; row < shorter; row++)
+                    {
+                        plane.Slice(row * longer * BlockDimension, longer).Clear();
+                    }
+
+                    for (int chunk = 0; chunk < coveredX * coveredY; chunk++)
+                    {
+                        plane.Slice(chunk * CoefficientsPerBlock, CoefficientsPerBlock)
+                            .CopyTo(this.GetCoefficientBlock(component, blockX + (chunk % coveredX), blockY + (chunk / coveredX)));
+                    }
+                }
+
+                for (int dy = 0; dy < coveredY; dy++)
+                {
+                    this.RawQuantField.DangerousGetRowSpan(blockY + dy).Slice(blockX, coveredX).Fill(quantizer);
+                }
+            }
+        }
+    }
+
+    /// <summary>
+    /// Reconstructs the frame from the quantized DC and AC values into the X, Y and B planes, as the decoder does before restoration.
+    /// </summary>
+    /// <param name="matrices">The weight planes of every family, then the dequantization planes, at <see cref="matrixOffsets"/>.</param>
+    /// <param name="coefficients">The X, Y and B dequantized coefficients of the largest transform.</param>
+    /// <param name="spatial">One spatial plane of the largest transform, used when an allocator segment divides the output rows.</param>
+    /// <param name="scratch">The transform scratch of the largest transform.</param>
+    /// <param name="quantized">The X, Y and B quantized values of the largest transform.</param>
+    /// <param name="cancellationToken">The token checked before each block row.</param>
+    /// <remarks>
+    /// <para>
+    /// libjxl ReconstructImage decodes the quantized values of the encoder with the decoder code. This method calls the same decoder
+    /// operations: <see cref="JxlVarDctDecoder.DequantizeDcRow"/>, <see cref="JxlVarDctDecoder.SmoothDc444"/>,
+    /// <see cref="JxlVarDctDecoder.DequantizeAcBlock{TCoefficient}"/> and <see cref="JxlDct.Transform"/>.
+    /// </para>
+    /// <para>
+    /// The planes then hold the reconstruction of every padded block. The decoder fills a single-block transform without AC
+    /// with its DC value. This method does the same, so the result is the decoder result.
+    /// </para>
+    /// </remarks>
+    private void Reconstruct(
+        ReadOnlySpan<float> matrices,
+        Span<float> coefficients,
+        Span<float> spatial,
+        Span<float> scratch,
+        Span<int> quantized,
+        CancellationToken cancellationToken)
+    {
+        int blockColumns = this.Blocks.Width;
+        int blockRows = this.Blocks.Height;
+        ReadOnlySpan<int> offsets = this.matrixOffsets;
+        float colorScale = 1F / this.ColorFactor;
+        float inverseGlobalScale = GlobalScaleDenominator / this.GlobalScale;
+
+        // The DC planes hold one dequantized and smoothed value for each block, as the decoder computes them. The frame has
+        // no DC thresholds, so every DC context is zero.
+        Vector3 dcMultipliers = JxlQuantization.DefaultDcFactors * (inverseGlobalScale / this.DcQuantizer);
+        Vector3 dcFactors = dcMultipliers * (1F / (1 << this.DcPrecision));
+        float dcCorrelationX = this.BaseCorrelationX + (this.CorrelationXDc * colorScale);
+        float dcCorrelationB = this.BaseCorrelationB + (this.CorrelationBDc * colorScale);
+        using Buffer2D<float> dcX = this.allocator.Allocate2D<float>(blockColumns, blockRows);
+        using Buffer2D<float> dcY = this.allocator.Allocate2D<float>(blockColumns, blockRows);
+        using Buffer2D<float> dcB = this.allocator.Allocate2D<float>(blockColumns, blockRows);
+        using IMemoryOwner<byte> contextOwner = this.allocator.Allocate<byte>(blockColumns);
+        Span<byte> contexts = contextOwner.Memory.Span[..blockColumns];
+        for (int row = 0; row < blockRows; row++)
+        {
+            JxlVarDctDecoder.DequantizeDcRow(
+                this.Dc.DangerousGetRowSpan(row),
+                this.Dc.DangerousGetRowSpan(blockRows + row),
+                this.Dc.DangerousGetRowSpan((2 * blockRows) + row),
+                dcX.DangerousGetRowSpan(row),
+                dcY.DangerousGetRowSpan(row),
+                dcB.DangerousGetRowSpan(row),
+                contexts,
+                dcFactors,
+                dcCorrelationX,
+                dcCorrelationB,
+                default,
+                default,
+                default);
+        }
+
+        JxlVarDctDecoder.SmoothDc444(dcX.GetRegion(), dcY.GetRegion(), dcB.GetRegion(), dcMultipliers, this.allocator, cancellationToken);
+        ReadOnlySpan<Buffer2D<float>> dcPlanes = [dcX, dcY, dcB];
+
+        // Each matrix scale code above two divides the dequantization of its channel by 1.25, as in the decoder.
+        Vector3 matrixScale = new(MathF.Pow(.8F, this.XQuantizationScale - 2), 1F, MathF.Pow(.8F, this.BQuantizationScale - 2));
+        Vector4 bias = JxlQuantization.DefaultBias;
+        for (int blockY = 0; blockY < blockRows; blockY++)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            ReadOnlySpan<byte> strategyRow = this.Strategies.DangerousGetRowSpan(blockY);
+            ReadOnlySpan<int> quantRow = this.RawQuantField.DangerousGetRowSpan(blockY);
+            ReadOnlySpan<sbyte> correlationRowX = this.CorrelationX.DangerousGetRowSpan(blockY / JxlChromaFromLumaSearch.TileDimension);
+            ReadOnlySpan<sbyte> correlationRowB = this.CorrelationB.DangerousGetRowSpan(blockY / JxlChromaFromLumaSearch.TileDimension);
+            for (int blockX = 0; blockX < blockColumns; blockX++)
+            {
+                byte packed = strategyRow[blockX];
+                if ((packed & 1) == 0)
+                {
+                    continue;
+                }
+
+                byte strategy = (byte)(packed >> 1);
+                int coveredX = JxlCoefficientOrder.StrategyWidths[strategy];
+                int coveredY = JxlCoefficientOrder.StrategyHeights[strategy];
+                int area = CoefficientsPerBlock * coveredX * coveredY;
+
+                // Gather the chunks of the transform into one contiguous plane for each component, as the decoder stores them.
+                // A component has AC when one of its values is not zero. The lowest frequencies are always zero.
+                int hasAc = 0;
+                for (int component = 0; component < 3; component++)
+                {
+                    Span<int> plane = quantized.Slice(component * area, area);
+                    for (int chunk = 0; chunk < coveredX * coveredY; chunk++)
+                    {
+                        this.GetCoefficientBlock(component, blockX + (chunk % coveredX), blockY + (chunk / coveredX))
+                            .CopyTo(plane.Slice(chunk * CoefficientsPerBlock, CoefficientsPerBlock));
+                    }
+
+                    hasAc |= plane.ContainsAnyExcept(0) ? 1 << component : 0;
+                }
+
+                int tileX = blockX / JxlChromaFromLumaSearch.TileDimension;
+                Vector2 correlation = new(
+                    this.BaseCorrelationX + (correlationRowX[tileX] * colorScale),
+                    this.BaseCorrelationB + (correlationRowB[tileX] * colorScale));
+
+                // A single-block transform of a component without AC is one constant DC value. X and B get AC from Y when Y has AC
+                // and their correlation is not zero. This is the rule of the decoder.
+                int dcOnly = 0;
+                if (area == CoefficientsPerBlock)
+                {
+                    dcOnly = (hasAc & 2) == 0 ? 2 : 0;
+                    dcOnly |= (hasAc & 1) == 0 && ((hasAc & 2) == 0 || correlation.X == 0F) ? 1 : 0;
+                    dcOnly |= (hasAc & 4) == 0 && ((hasAc & 2) == 0 || correlation.Y == 0F) ? 4 : 0;
+                }
+
+                if (dcOnly != 7)
+                {
+                    int offset = this.matrixLength + offsets[JxlQuantization.QuantizationFamilies[strategy]];
+                    JxlVarDctDecoder.DequantizeAcBlock<int>(
+                        quantized[..area],
+                        quantized.Slice(area, area),
+                        quantized.Slice(2 * area, area),
+                        matrices.Slice(offset, 3 * area),
+                        coefficients,
+                        matrixScale * (inverseGlobalScale / quantRow[blockX]),
+                        correlation,
+                        bias);
+                }
+
+                int width = coveredX * BlockDimension;
+                int height = coveredY * BlockDimension;
+                int top = blockY * BlockDimension;
+                int left = blockX * BlockDimension;
+                for (int component = 0; component < 3; component++)
+                {
+                    Buffer2D<float> plane = this.GetPlane(component);
+                    Buffer2DRegion<float> dc = dcPlanes[component].GetRegion(blockX, blockY, coveredX, coveredY);
+                    if ((dcOnly & (1 << component)) != 0)
+                    {
+                        float value = dc.DangerousGetRowSpan(0)[0];
+                        for (int row = 0; row < BlockDimension; row++)
+                        {
+                            plane.DangerousGetRowSpan(top + row).Slice(left, BlockDimension).Fill(value);
+                        }
+
+                        continue;
+                    }
+
+                    // Write the rows in place when they share one allocator segment. Otherwise transform into the spatial plane
+                    // and copy its rows.
+                    Span<float> values = coefficients.Slice(component * area, area);
+                    if (plane.DangerousTryGetPaddedRowSpan(top, (height - 1) * plane.Width, out Span<float> rows))
+                    {
+                        JxlDct.Transform(strategy, values, dc, rows[left..], plane.Width, scratch);
+                        continue;
+                    }
+
+                    JxlDct.Transform(strategy, values, dc, spatial[..area], width, scratch);
+                    for (int row = 0; row < height; row++)
+                    {
+                        spatial.Slice(row * width, width).CopyTo(plane.DangerousGetRowSpan(top + row).Slice(left, width));
+                    }
+                }
+            }
+        }
+    }
+
+    /// <summary>
+    /// Selects the EPF sharpness of each block from the restored reconstruction with each sharpness candidate.
+    /// </summary>
+    /// <param name="original">The visible X, Y and B planes before inverse Gaborish.</param>
+    /// <param name="masking">The per-sample mask of the initial quantization field.</param>
+    /// <param name="cancellationToken">The token checked between rows and filter passes.</param>
+    /// <remarks>
+    /// <para>
+    /// This is libjxl ComputeARHeuristics. For each candidate, every block gets the candidate sharpness, and the decoder
+    /// restoration (Gaborish and EPF) runs on a copy of the reconstruction from <see cref="Reconstruct"/>. The last candidate
+    /// uses the reconstruction planes directly. <see cref="JxlEpfSharpness"/> then computes the block errors and selects
+    /// the sharpness.
+    /// </para>
+    /// </remarks>
+    private void SearchSharpness(ReadOnlySpan<Buffer2D<float>> original, Buffer2D<float> masking, CancellationToken cancellationToken)
+    {
+        int blockColumns = this.Blocks.Width;
+        int blockRows = this.Blocks.Height;
+        int width = this.size.Width;
+        int height = this.size.Height;
+        ReadOnlySpan<byte> candidates = JxlEpfSharpness.GetCandidates(this.distance);
+        JxlRestorationFilter filter = JxlRestorationFilter.Create(this.UsesGaborish, this.EpfIterations);
+        ReadOnlySpan<Buffer2D<float>> reconstructed = [this.x, this.y, this.b];
+        using Buffer2D<float> restoredX = this.allocator.Allocate2D<float>(width, height);
+        using Buffer2D<float> restoredY = this.allocator.Allocate2D<float>(width, height);
+        using Buffer2D<float> restoredB = this.allocator.Allocate2D<float>(width, height);
+        ReadOnlySpan<Buffer2D<float>> restored = [restoredX, restoredY, restoredB];
+
+        InlineArray4<Buffer2D<float>> errorStorage = default;
+        Span<Buffer2D<float>> errors = errorStorage;
+        try
+        {
+            for (int i = 0; i < candidates.Length; i++)
+            {
+                for (int row = 0; row < blockRows; row++)
+                {
+                    this.Sharpness.DangerousGetRowSpan(row).Fill(candidates[i]);
+                }
+
+                ReadOnlySpan<Buffer2D<float>> channels = reconstructed;
+                if (i < candidates.Length - 1)
+                {
+                    for (int component = 0; component < 3; component++)
+                    {
+                        for (int row = 0; row < height; row++)
+                        {
+                            reconstructed[component].DangerousGetRowSpan(row)[..width].CopyTo(restored[component].DangerousGetRowSpan(row));
+                        }
+                    }
+
+                    channels = restored;
+                }
+
+                JxlVarDctDecoder.VarDctSigmaSource sigma = new(
+                    filter,
+                    this.Strategies.GetRegion(),
+                    this.RawQuantField.GetRegion(),
+                    this.Sharpness.GetRegion(),
+                    this.GlobalScale);
+
+                JxlRestoration.Apply(channels, this.size, filter, sigma, this.allocator, cancellationToken);
+                errors[i] = this.allocator.Allocate2D<float>(blockColumns, blockRows);
+                JxlEpfSharpness.ComputeBlockErrors(original, channels, masking, this.size, errors[i], this.allocator);
+            }
+
+            JxlEpfSharpness.SelectSharpness(errors[..candidates.Length], candidates, this.distance, this.Sharpness);
+        }
+        finally
+        {
+            foreach (Buffer2D<float>? error in errors)
+            {
+                error?.Dispose();
+            }
+        }
+    }
+
+    /// <summary>
+    /// Quantizes the DC image of each DC group into <see cref="Dc"/>, in Y, X, B order.
+    /// </summary>
+    /// <param name="dcImage">The DC image, in the row layout of <see cref="Dc"/>.</param>
+    /// <remarks>
+    /// <para>
+    /// The X and B values first lose the correlated part of the quantized Y value, with the DC correlations of the LF-global section.
+    /// </para>
+    /// <para>
+    /// At effort 4 and up, the quantization has one extra bit of precision and follows the weighted predictor of each channel and
+    /// DC group: a residual inside the dead zone of 0.62 becomes zero, and a residual with a magnitude above two is rounded to an even
+    /// value. The predictor uses the default header and starts again for each channel of each group, as the decoder does.
+    /// Lower efforts round each scaled value.
+    /// </para>
+    /// </remarks>
+    private void QuantizeDc(Buffer2D<float> dcImage)
+    {
+        int blockColumns = this.Blocks.Width;
+        int blockRows = this.Blocks.Height;
+        int groupDimension = JxlEncoderCore.GroupDimension;
+        bool nonlinear = this.DcPrecision != 0;
+        float multiplier = 1 << this.DcPrecision;
+        Vector3 dcFactors = JxlQuantization.DefaultDcFactors;
+
+        // The steps keep the single-precision rounding of the reference arithmetic: the global scale and its inverse are
+        // rounded from double precision, and the other products and quotients use single precision.
+        float globalScale = (float)(this.GlobalScale * (1D / 65536D));
+        float inverseQuantDc = (float)(65536D / this.GlobalScale) / this.DcQuantizer;
+        float lumaStep = inverseQuantDc * dcFactors.Y / multiplier;
+        float dcScale = globalScale * this.DcQuantizer;
+
+        using IMemoryOwner<int>? errorOwner = nonlinear
+            ? this.allocator.Allocate<int>(JxlWeightedPredictor.GetStorageLength(Math.Min(blockColumns, groupDimension)))
+            : null;
+
+        Span<int> errors = errorOwner is null ? default : errorOwner.Memory.Span;
+        for (int groupY = 0; groupY < blockRows; groupY += groupDimension)
+        {
+            int height = Math.Min(groupDimension, blockRows - groupY);
+            for (int groupX = 0; groupX < blockColumns; groupX += groupDimension)
+            {
+                int width = Math.Min(groupDimension, blockColumns - groupX);
+                for (int step = 0; step < 3; step++)
+                {
+                    int component = step == 0 ? 1 : step == 1 ? 0 : 2;
+                    float factor = component == 0 ? dcFactors.X : component == 1 ? dcFactors.Y : dcFactors.Z;
+                    float inverseStep = (1F / factor) * dcScale * multiplier;
+                    float correlation = component == 0 ? this.BaseCorrelationX : this.BaseCorrelationB;
+                    float lumaFactor = lumaStep * correlation;
+                    JxlWeightedPredictor predictor = JxlWeightedPredictor.Create(0);
+                    if (nonlinear)
+                    {
+                        predictor.Reset(errors, width);
+                    }
+
+                    for (int y = 0; y < height; y++)
+                    {
+                        int row = (component * blockRows) + groupY + y;
+                        ReadOnlySpan<float> source = dcImage.DangerousGetRowSpan(row).Slice(groupX, width);
+                        ReadOnlySpan<int> luma = this.Dc.DangerousGetRowSpan(blockRows + groupY + y).Slice(groupX, width);
+                        Span<int> output = this.Dc.DangerousGetRowSpan(row).Slice(groupX, width);
+                        ReadOnlySpan<int> top = y > 0 ? this.Dc.DangerousGetRowSpan(row - 1).Slice(groupX, width) : default;
+                        ReadOnlySpan<int> topTop = y > 1 ? this.Dc.DangerousGetRowSpan(row - 2).Slice(groupX, width) : default;
+                        for (int x = 0; x < width; x++)
+                        {
+                            float value = source[x];
+                            if (component != 1)
+                            {
+                                value -= luma[x] * lumaFactor;
+                            }
+
+                            float scaled = value * inverseStep;
+                            if (!nonlinear)
+                            {
+                                output[x] = (int)MathF.Round(scaled, MidpointRounding.AwayFromZero);
+                                continue;
+                            }
+
+                            // The prediction reads only the quantized values left of x in the output row.
+                            long guess = JxlModularProperties.PredictWeighted(ref predictor, errors, output, top, topTop, x, y, out _);
+
+                            float residual = scaled - guess;
+                            if (residual > -DcDeadZone && residual < DcDeadZone)
+                            {
+                                residual = 0F;
+                            }
+
+                            // Large residuals keep only even values. This halves the residual alphabet where precision matters less.
+                            int rounded = (int)MathF.Round(residual, MidpointRounding.AwayFromZero);
+                            if (rounded > 2 || rounded < -2)
+                            {
+                                rounded = (int)(MathF.Round(residual * .5F, MidpointRounding.AwayFromZero) * 2F);
+                            }
+
+                            output[x] = (int)(rounded + guess);
+                            predictor.Update(errors, x, y, output[x]);
+                        }
+                    }
+                }
+            }
+        }
     }
 }

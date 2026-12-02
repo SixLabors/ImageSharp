@@ -8,6 +8,7 @@ using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using System.Runtime.Intrinsics;
 using SixLabors.ImageSharp.Common.Helpers;
+using SixLabors.ImageSharp.Formats.Jxl.Components.ColorConverters;
 using SixLabors.ImageSharp.Memory;
 
 namespace SixLabors.ImageSharp.Formats.Jxl.Components.Modular;
@@ -672,71 +673,18 @@ internal static class JxlModularPaletteEncoder
                 }
             }
 
+            // The index channel can be the source channel. The row driver loads each block before it stores the block.
             indices = sources is null ? source : JxlModularChannel.Allocate(allocator, source.Layout, false, AllocationOptions.None);
+            LookupOperator operation = new(lookup, minimum);
             for (int y = 0; y < source.Height; y++)
             {
-                Remap(source.GetRow<int>(y), indices.GetRow<int>(y), lookup, minimum);
+                JxlSampleConverter.Encode(source.GetRow<int>(y), indices.GetRow<int>(y), operation);
             }
         }
 
         Commit(channels, ref metadataCount, begin, 1, indices, palette, sources);
         header = JxlModularTransformHeader.CreatePalette(begin, 1, colorCount, 0, ZeroPredictor);
         return true;
-    }
-
-    /// <summary>
-    /// Replaces each value of a row with its entry in a lookup table.
-    /// </summary>
-    /// <param name="source">The source row.</param>
-    /// <param name="destination">The output row. It can be the source row.</param>
-    /// <param name="lookup">The table, indexed by the value minus <paramref name="minimum"/>.</param>
-    /// <param name="minimum">The smallest value of the channel.</param>
-    private static void Remap(ReadOnlySpan<int> source, Span<int> destination, ReadOnlySpan<int> lookup, int minimum)
-    {
-        ref int sourceRef = ref MemoryMarshal.GetReference(source);
-        ref int destinationRef = ref MemoryMarshal.GetReference(destination);
-        ref int lookupRef = ref MemoryMarshal.GetReference(lookup);
-        int x = 0;
-
-        // Lane i is column x + i. Each lane subtracts the minimum and gathers its table entry. Every value is in the channel range, so each
-        // gather index is inside the table. A block is loaded before it is stored, so the output can be the source row.
-        if (Vector512.IsHardwareAccelerated)
-        {
-            Vector512<int> offset = Vector512.Create(minimum);
-            nuint count = source.Length.Vector512Count<int>();
-            for (nuint block = 0; block < count; block++, x += Vector512<int>.Count)
-            {
-                Vector512<int> value = Vector512.LoadUnsafe(ref sourceRef, (nuint)x);
-                Vector512_.Gather(ref lookupRef, value - offset).StoreUnsafe(ref destinationRef, (nuint)x);
-            }
-        }
-
-        if (Vector256.IsHardwareAccelerated)
-        {
-            Vector256<int> offset = Vector256.Create(minimum);
-            nuint count = (source.Length - x).Vector256Count<int>();
-            for (nuint block = 0; block < count; block++, x += Vector256<int>.Count)
-            {
-                Vector256<int> value = Vector256.LoadUnsafe(ref sourceRef, (nuint)x);
-                Vector256_.Gather(ref lookupRef, value - offset).StoreUnsafe(ref destinationRef, (nuint)x);
-            }
-        }
-
-        if (Vector128.IsHardwareAccelerated)
-        {
-            Vector128<int> offset = Vector128.Create(minimum);
-            nuint count = (source.Length - x).Vector128Count<int>();
-            for (nuint block = 0; block < count; block++, x += Vector128<int>.Count)
-            {
-                Vector128<int> value = Vector128.LoadUnsafe(ref sourceRef, (nuint)x);
-                Vector128_.Gather(ref lookupRef, value - offset).StoreUnsafe(ref destinationRef, (nuint)x);
-            }
-        }
-
-        for (; x < source.Length; x++)
-        {
-            destination[x] = lookup[source[x] - minimum];
-        }
     }
 
     /// <summary>
@@ -2482,5 +2430,55 @@ internal static class JxlModularPaletteEncoder
 
             return (int)((hash ^ (hash >> 15)) & int.MaxValue);
         }
+    }
+
+    /// <summary>
+    /// Replaces each value with its entry in a lookup table that starts at the smallest value of the channel.
+    /// </summary>
+    /// <remarks>
+    /// Lane i holds column i of the block. Each lane subtracts the minimum and gathers its table entry, which is the scalar
+    /// <c>lookup[value - minimum]</c>. Every value is in the channel range, so each gather index is inside the table.
+    /// </remarks>
+    private readonly ref struct LookupOperator : JxlSampleConverter.IConversionOperator<int, int>
+    {
+        /// <summary>
+        /// The table, indexed by the value minus <see cref="minimum"/>.
+        /// </summary>
+        private readonly ReadOnlySpan<int> lookup;
+
+        /// <summary>
+        /// The smallest value of the channel.
+        /// </summary>
+        private readonly int minimum;
+
+        /// <summary>
+        /// Initializes a new instance of the <see cref="LookupOperator"/> struct.
+        /// </summary>
+        /// <param name="lookup">The table, indexed by the value minus <paramref name="minimum"/>.</param>
+        /// <param name="minimum">The smallest value of the channel.</param>
+        public LookupOperator(ReadOnlySpan<int> lookup, int minimum)
+        {
+            this.lookup = lookup;
+            this.minimum = minimum;
+        }
+
+        /// <inheritdoc />
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public int Invoke(int value) => this.lookup[value - this.minimum];
+
+        /// <inheritdoc />
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public Vector128<int> Invoke(Vector128<int> value)
+            => Vector128_.Gather(ref MemoryMarshal.GetReference(this.lookup), value - Vector128.Create(this.minimum));
+
+        /// <inheritdoc />
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public Vector256<int> Invoke(Vector256<int> value)
+            => Vector256_.Gather(ref MemoryMarshal.GetReference(this.lookup), value - Vector256.Create(this.minimum));
+
+        /// <inheritdoc />
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public Vector512<int> Invoke(Vector512<int> value)
+            => Vector512_.Gather(ref MemoryMarshal.GetReference(this.lookup), value - Vector512.Create(this.minimum));
     }
 }

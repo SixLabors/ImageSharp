@@ -640,7 +640,7 @@ internal static class JxlAdaptiveQuantization
     /// Reduces a butteraugli distance map to one value per transform with a 16-norm.
     /// </summary>
     /// <remarks>Each block covers eight-by-eight map pixels. This is correct for frames without resampling.</remarks>
-    /// <param name="distanceMap">The butteraugli distance of each pixel of the padded frame.</param>
+    /// <param name="distanceMap">The butteraugli distance of each visible pixel. Transforms at the frame edge use only their visible pixels.</param>
     /// <param name="strategies">The strategy map.</param>
     /// <param name="tileDistanceMap">The block map. Each covered block of a transform gets the transform value.</param>
     public static void ComputeTileDistanceMap(Buffer2D<float> distanceMap, Buffer2D<byte> strategies, Buffer2D<float> tileDistanceMap)
@@ -693,8 +693,8 @@ internal static class JxlAdaptiveQuantization
     /// <param name="quantField">The field to refine.</param>
     /// <remarks>
     /// The loop is: <see cref="AdjustQuantField"/> on the whole frame, copy the initial field, <see cref="GetQuantFieldBounds"/>; then for
-    /// each of iterations + 1 rounds: <see cref="SetQuantField"/>, quantize, decode the frame, compare it with butteraugli,
-    /// <see cref="ComputeTileDistanceMap"/>, and, except in the last round, this method. A final <see cref="SetQuantField"/> ends the loop.
+    /// each iteration: <see cref="SetQuantField"/>, quantize, decode the frame, compare it with butteraugli,
+    /// <see cref="ComputeTileDistanceMap"/> and this method. A final <see cref="SetQuantField"/> ends the loop.
     /// </remarks>
     public static void RefineQuantField(
         int iteration,

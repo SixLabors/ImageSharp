@@ -168,6 +168,7 @@ public class JxlEncoderTests
     [WithFile(TestImages.Jxl.Dice, PixelTypes.RgbaVector, 1F, false, int.MaxValue, 4)]
     [WithFile(TestImages.Jxl.Dice, PixelTypes.RgbaVector, 1F, false, int.MaxValue, 5)]
     [WithFile(TestImages.Jxl.Dice, PixelTypes.RgbaVector, 1F, false, int.MaxValue, 6)]
+    [WithFile(TestImages.Jxl.Dice, PixelTypes.RgbaVector, 1F, false, int.MaxValue, 8)]
     [WithFile(TestImages.Jxl.Dice, PixelTypes.RgbaVector, 1F, false, int.MaxValue, 9)]
     [WithFile(TestImages.Jxl.Dice, PixelTypes.RgbaVector, 1F, true, 30208, 10)]
     public void EncodeLossyMatchesNativePixels(TestImageProvider<RgbaVector> provider, float distance, bool progressive, int bufferCapacity, int effort)

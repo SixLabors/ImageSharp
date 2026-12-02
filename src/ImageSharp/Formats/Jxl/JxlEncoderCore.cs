@@ -8,6 +8,7 @@ using System.Runtime.CompilerServices;
 using System.Text;
 using SixLabors.ImageSharp.ColorProfiles;
 using SixLabors.ImageSharp.ColorProfiles.WorkingSpaces;
+using SixLabors.ImageSharp.Formats.Jxl.Components.Butteraugli;
 using SixLabors.ImageSharp.Formats.Jxl.Components.ColorConverters;
 using SixLabors.ImageSharp.Formats.Jxl.Components.Decoder;
 using SixLabors.ImageSharp.Formats.Jxl.Components.Entropy;
@@ -728,7 +729,10 @@ internal sealed partial class JxlEncoderCore : IDisposable
             if (this.usesXyb)
             {
                 // The VarDCT frame keeps the whole-frame XYB planes and the quantized frame data until all sections are written.
-                varDct = new(allocator, size, this.distance, encoder.Effort);
+                // As in libjxl, the butteraugli search maps the value one to 80 nits, or to the intensity target for PQ and HLG.
+                float butteraugliIntensity = this.transferCharacteristics is CicpTransferCharacteristics.SmpteSt2084 or CicpTransferCharacteristics.AribStdB67
+                    ? this.intensityTarget : 80F;
+                varDct = new(allocator, size, this.distance, encoder.Effort, xybTransform, new JxlButteraugliParameters(1F, 1F, butteraugliIntensity));
             }
 
             // Sections with no selected samples emit no header. Clean lengths keep those TOC entries at zero.

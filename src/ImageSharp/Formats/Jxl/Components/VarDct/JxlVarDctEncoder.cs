@@ -3,6 +3,9 @@
 
 using System.Buffers;
 using System.Numerics;
+using SixLabors.ImageSharp.ColorProfiles;
+using SixLabors.ImageSharp.Formats.Jxl.Components.Butteraugli;
+using SixLabors.ImageSharp.Formats.Jxl.Components.ColorConverters;
 using SixLabors.ImageSharp.Formats.Jxl.Components.Decoder;
 using SixLabors.ImageSharp.Formats.Jxl.Components.Modular;
 using SixLabors.ImageSharp.Memory;
@@ -17,8 +20,8 @@ namespace SixLabors.ImageSharp.Formats.Jxl.Components.VarDct;
 /// The caller writes the visible XYB samples with <see cref="GetColorRow"/> and then calls <see cref="Encode"/> once.
 /// The steps follow the lossy frame heuristics of libjxl in this order: edge padding, the X and B matrix scales, the initial
 /// quantization field and the global scale, inverse Gaborish, the chroma-from-luma pre-pass, the AC strategy search, the
-/// adjusted and raw quantization fields with the chroma-from-luma tile search, the EPF sharpness, the transforms and the
-/// quantization of every varblock, and the DC quantization.
+/// adjusted and raw quantization fields with the chroma-from-luma tile search, the butteraugli refinement of the quantization
+/// field, the transforms and the quantization of every varblock, the DC quantization, and the EPF sharpness.
 /// </para>
 /// <para>
 /// All block maps use the padded block grid <see cref="Blocks"/>. A strategy byte has the first-block flag in bit zero and the
@@ -98,6 +101,16 @@ internal sealed class JxlVarDctEncoder : IDisposable
     private readonly int scratchLength;
 
     /// <summary>
+    /// The inverse XYB of the frame, which gives linear sRGB for the butteraugli comparison.
+    /// </summary>
+    private readonly JxlColorConverterBase.XybOperator inverseXyb;
+
+    /// <summary>
+    /// The settings of the butteraugli comparison of the quantization field search.
+    /// </summary>
+    private readonly JxlButteraugliParameters butteraugliParameters;
+
+    /// <summary>
     /// The whole-frame X plane, padded to whole blocks.
     /// </summary>
     private readonly Buffer2D<float> x;
@@ -150,12 +163,22 @@ internal sealed class JxlVarDctEncoder : IDisposable
     /// <param name="size">The validated frame size.</param>
     /// <param name="distance">The perceptual distance, at least 0.05.</param>
     /// <param name="effort">The encoder effort, from 1 through 10.</param>
-    public JxlVarDctEncoder(MemoryAllocator allocator, Size size, float distance, int effort)
+    /// <param name="xybTransform">The XYB transform of the frame samples.</param>
+    /// <param name="butteraugliParameters">The settings of the butteraugli comparison of the quantization field search.</param>
+    public JxlVarDctEncoder(
+        MemoryAllocator allocator,
+        Size size,
+        float distance,
+        int effort,
+        XybTransform xybTransform,
+        JxlButteraugliParameters butteraugliParameters)
     {
         this.allocator = allocator;
         this.size = size;
         this.distance = distance;
         this.effort = effort;
+        this.inverseXyb = new JxlColorConverterBase.XybOperator(xybTransform);
+        this.butteraugliParameters = butteraugliParameters;
         this.Blocks = new Size(((size.Width - 1) / BlockDimension) + 1, ((size.Height - 1) / BlockDimension) + 1);
         this.UsesGaborish = JxlGaborishEncoder.IsEnabled(effort, distance);
         this.EpfIterations = JxlEpfSharpness.GetIterations(distance);
@@ -394,6 +417,12 @@ internal sealed class JxlVarDctEncoder : IDisposable
         Buffer2D<float>? originalX = null;
         Buffer2D<float>? originalY = null;
         Buffer2D<float>? originalB = null;
+
+        // The butteraugli search (effort 8 and up) compares its round trips with the visible frame in linear sRGB.
+        bool quantFieldSearch = JxlAdaptiveQuantization.UsesButteraugliSearch(this.effort);
+        Buffer2D<float>? linearRed = null;
+        Buffer2D<float>? linearGreen = null;
+        Buffer2D<float>? linearBlue = null;
         try
         {
             float quantAc;
@@ -433,6 +462,15 @@ internal sealed class JxlVarDctEncoder : IDisposable
                         planes[component].DangerousGetRowSpan(row)[..width].CopyTo(originals[component].DangerousGetRowSpan(row));
                     }
                 }
+            }
+
+            // The inverse XYB of the planes before inverse Gaborish gives the linear sRGB frame of libjxl ToXYB.
+            if (quantFieldSearch)
+            {
+                linearRed = this.allocator.Allocate2D<float>(width, height);
+                linearGreen = this.allocator.Allocate2D<float>(width, height);
+                linearBlue = this.allocator.Allocate2D<float>(width, height);
+                this.ConvertToLinear(planes, [linearRed, linearGreen, linearBlue]);
             }
 
             if (this.UsesGaborish)
@@ -560,6 +598,21 @@ internal sealed class JxlVarDctEncoder : IDisposable
                 }
             }
 
+            // libjxl FindBestQuantizer refines the field after the transforms and the chroma-from-luma factors are fixed.
+            if (quantFieldSearch)
+            {
+                this.SearchQuantField(
+                    [linearRed!, linearGreen!, linearBlue!],
+                    quantField,
+                    quantDc,
+                    matrices,
+                    transformed,
+                    staging,
+                    scratch,
+                    quantizedOwner.Memory.Span,
+                    cancellationToken);
+            }
+
             // libjxl FindBestBlockEntropyModel splits the blocks by order family and raw quantizer at effort 4 and up. It reads the
             // field before the quantization of each varblock can raise it. A found map has at most 5 chroma contexts and the default
             // map has 8, so a found map never equals the default map.
@@ -591,7 +644,7 @@ internal sealed class JxlVarDctEncoder : IDisposable
             if (dynamicSharpness)
             {
                 // Effort 6 and up always computes the per-sample mask, so it is not null here.
-                this.Reconstruct(matrices, transformed, staging, scratch, quantizedOwner.Memory.Span, cancellationToken);
+                this.Reconstruct(planes, matrices, transformed, staging, scratch, quantizedOwner.Memory.Span, cancellationToken);
                 this.SearchSharpness([originalX!, originalY!, originalB!], masking!, cancellationToken);
             }
             else
@@ -608,6 +661,9 @@ internal sealed class JxlVarDctEncoder : IDisposable
             originalX?.Dispose();
             originalY?.Dispose();
             originalB?.Dispose();
+            linearRed?.Dispose();
+            linearGreen?.Dispose();
+            linearBlue?.Dispose();
         }
     }
 
@@ -806,8 +862,9 @@ internal sealed class JxlVarDctEncoder : IDisposable
     }
 
     /// <summary>
-    /// Reconstructs the frame from the quantized DC and AC values into the X, Y and B planes, as the decoder does before restoration.
+    /// Reconstructs the frame from the quantized DC and AC values into X, Y and B planes, as the decoder does before restoration.
     /// </summary>
+    /// <param name="planes">The X, Y and B output planes, padded to whole blocks.</param>
     /// <param name="matrices">The weight planes of every family, then the dequantization planes, at <see cref="matrixOffsets"/>.</param>
     /// <param name="coefficients">The X, Y and B dequantized coefficients of the largest transform.</param>
     /// <param name="spatial">One spatial plane of the largest transform, used when an allocator segment divides the output rows.</param>
@@ -821,11 +878,12 @@ internal sealed class JxlVarDctEncoder : IDisposable
     /// <see cref="JxlVarDctDecoder.DequantizeAcBlock{TCoefficient}"/> and <see cref="JxlDct.Transform"/>.
     /// </para>
     /// <para>
-    /// The planes then hold the reconstruction of every padded block. The decoder fills a single-block transform without AC
+    /// The output planes then hold the reconstruction of every padded block. The decoder fills a single-block transform without AC
     /// with its DC value. This method does the same, so the result is the decoder result.
     /// </para>
     /// </remarks>
     private void Reconstruct(
+        ReadOnlySpan<Buffer2D<float>> planes,
         ReadOnlySpan<float> matrices,
         Span<float> coefficients,
         Span<float> spatial,
@@ -944,7 +1002,7 @@ internal sealed class JxlVarDctEncoder : IDisposable
                 int left = blockX * BlockDimension;
                 for (int component = 0; component < 3; component++)
                 {
-                    Buffer2D<float> plane = this.GetPlane(component);
+                    Buffer2D<float> plane = planes[component];
                     Buffer2DRegion<float> dc = dcPlanes[component].GetRegion(blockX, blockY, coveredX, coveredY);
                     if ((dcOnly & (1 << component)) != 0)
                     {
@@ -973,6 +1031,124 @@ internal sealed class JxlVarDctEncoder : IDisposable
                     }
                 }
             }
+        }
+    }
+
+    /// <summary>
+    /// Refines the quantization field with the butteraugli distances of round trips of the frame. Then sets the raw field,
+    /// the global scale and the DC quantizer from the refined field.
+    /// </summary>
+    /// <param name="linear">
+    /// The visible red, green and blue planes of the frame in linear sRGB. The method uses them as the reference, then overwrites them.
+    /// </param>
+    /// <param name="quantField">The quantization field after the tile adjustment. On return, it holds the refined field.</param>
+    /// <param name="quantDc">The DC quantizer target.</param>
+    /// <param name="matrices">The weight planes of every family, then the dequantization planes, at <see cref="matrixOffsets"/>.</param>
+    /// <param name="coefficients">The X, Y and B coefficients of the largest transform.</param>
+    /// <param name="staging">The staged pixel plane of the largest transform.</param>
+    /// <param name="scratch">The transform scratch of the largest transform.</param>
+    /// <param name="quantized">The X, Y and B quantized values of the largest transform.</param>
+    /// <param name="cancellationToken">The token checked between rows and filter passes.</param>
+    /// <remarks>
+    /// <para>
+    /// This is libjxl FindBestQuantization. Each round sets the raw field from the field, quantizes the frame, reconstructs it,
+    /// and applies the decoder restoration with the default EPF sharpness. The butteraugli map of the visible frame then gives one
+    /// distance for each transform. <see cref="JxlAdaptiveQuantization.RefineQuantField"/> raises the field where that distance is
+    /// above the target, and in the first two rounds lowers it where the distance is below.
+    /// </para>
+    /// <para>
+    /// After the last refinement, libjxl also makes a round trip and a comparison, but it uses them only for statistics.
+    /// This method does not do them, so the result is the same.
+    /// </para>
+    /// </remarks>
+    private void SearchQuantField(
+        ReadOnlySpan<Buffer2D<float>> linear,
+        Buffer2D<float> quantField,
+        float quantDc,
+        ReadOnlySpan<float> matrices,
+        Span<float> coefficients,
+        Span<float> staging,
+        Span<float> scratch,
+        Span<int> quantized,
+        CancellationToken cancellationToken)
+    {
+        int blockColumns = this.Blocks.Width;
+        int blockRows = this.Blocks.Height;
+        using JxlButteraugliComparator comparator = new(this.allocator, linear[0], linear[1], linear[2], this.butteraugliParameters);
+
+        // The whole-frame adjustment repeats the adjustment of each tile, as in libjxl. The adjusted field limits the refinement.
+        JxlAdaptiveQuantization.AdjustQuantField(this.Strategies, quantField.Bounds, this.distance, quantField);
+        using Buffer2D<float> initialQuantField = this.allocator.Allocate2D<float>(blockColumns, blockRows);
+        for (int row = 0; row < blockRows; row++)
+        {
+            quantField.DangerousGetRowSpan(row).CopyTo(initialQuantField.DangerousGetRowSpan(row));
+        }
+
+        JxlAdaptiveQuantization.GetQuantFieldBounds(initialQuantField, out float lower, out float upper);
+
+        using Buffer2D<float> reconstructedX = this.allocator.Allocate2D<float>(this.x.Width, this.x.Height);
+        using Buffer2D<float> reconstructedY = this.allocator.Allocate2D<float>(this.x.Width, this.x.Height);
+        using Buffer2D<float> reconstructedB = this.allocator.Allocate2D<float>(this.x.Width, this.x.Height);
+        using Buffer2D<float> dcImage = this.allocator.Allocate2D<float>(blockColumns, 3 * blockRows);
+        using Buffer2D<float> distanceMap = this.allocator.Allocate2D<float>(this.size.Width, this.size.Height);
+        using Buffer2D<float> tileDistanceMap = this.allocator.Allocate2D<float>(blockColumns, blockRows);
+        ReadOnlySpan<Buffer2D<float>> reconstructed = [reconstructedX, reconstructedY, reconstructedB];
+        JxlRestorationFilter filter = JxlRestorationFilter.Create(this.UsesGaborish, this.EpfIterations);
+
+        // libjxl fills the EPF sharpness with the default value before the search. The restoration of each round uses it.
+        for (int row = 0; row < blockRows; row++)
+        {
+            this.Sharpness.DangerousGetRowSpan(row).Fill(JxlEpfSharpness.DefaultSharpness);
+        }
+
+        int iterations = JxlAdaptiveQuantization.GetButteraugliIterations(this.effort);
+        for (int iteration = 0; ; iteration++)
+        {
+            JxlAdaptiveQuantization.SetQuantField(this.allocator, quantField, quantDc, this.RawQuantField, out int globalScale, out int dcQuantizer);
+            this.GlobalScale = globalScale;
+            this.DcQuantizer = dcQuantizer;
+            if (iteration == iterations)
+            {
+                break;
+            }
+
+            // The quantization can raise the raw quantizers. The decoder restoration reads the raised values, as in libjxl.
+            this.ComputeCoefficients(matrices, coefficients, staging, scratch, quantized, dcImage, cancellationToken);
+            this.QuantizeDc(dcImage);
+            this.Reconstruct(reconstructed, matrices, coefficients, staging, scratch, quantized, cancellationToken);
+
+            JxlVarDctDecoder.VarDctSigmaSource sigma = new(
+                filter,
+                this.Strategies.GetRegion(),
+                this.RawQuantField.GetRegion(),
+                this.Sharpness.GetRegion(),
+                this.GlobalScale);
+
+            JxlRestoration.Apply(reconstructed, this.size, filter, sigma, this.allocator, cancellationToken);
+            this.ConvertToLinear(reconstructed, linear);
+            comparator.Compare(linear[0], linear[1], linear[2], distanceMap);
+            JxlAdaptiveQuantization.ComputeTileDistanceMap(distanceMap, this.Strategies, tileDistanceMap);
+            JxlAdaptiveQuantization.RefineQuantField(iteration, this.distance, this.GlobalScale, lower, upper, initialQuantField, tileDistanceMap, quantField);
+        }
+    }
+
+    /// <summary>
+    /// Converts the visible area of X, Y and B planes to linear sRGB with the inverse XYB of the decoder.
+    /// </summary>
+    /// <param name="xyb">The X, Y and B planes, at least as large as the frame.</param>
+    /// <param name="linear">The red, green and blue output planes, with the frame size.</param>
+    private void ConvertToLinear(ReadOnlySpan<Buffer2D<float>> xyb, ReadOnlySpan<Buffer2D<float>> linear)
+    {
+        int width = this.size.Width;
+        for (int row = 0; row < this.size.Height; row++)
+        {
+            Span<float> red = linear[0].DangerousGetRowSpan(row);
+            Span<float> green = linear[1].DangerousGetRowSpan(row);
+            Span<float> blue = linear[2].DangerousGetRowSpan(row);
+            xyb[0].DangerousGetRowSpan(row)[..width].CopyTo(red);
+            xyb[1].DangerousGetRowSpan(row)[..width].CopyTo(green);
+            xyb[2].DangerousGetRowSpan(row)[..width].CopyTo(blue);
+            JxlColorConverterBase.ConvertInPlace(red, green, blue, this.inverseXyb);
         }
     }
 

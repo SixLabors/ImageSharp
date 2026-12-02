@@ -144,9 +144,8 @@ internal sealed class JxlCoefficientOrderEncoder : IDisposable
         this.usedOrders = usedOrders;
         this.customizableOrders = customizableOrders;
 
-        // libjxl counts only half of the blocks at effort 7 and lower when only the DCT8 order can change. The threshold is
-        // (2^32 - 1) times the fraction, converted from double to an integer with truncation.
-        double fraction = effort <= SquirrelEffort && customizableOrders == 1 ? .5D : 1D;
+        // The threshold is (2^32 - 1) times the fraction, converted from double to an integer with truncation.
+        double fraction = UsesBlockSampling(effort, customizableOrders) ? .5D : 1D;
         this.sampleThreshold = (ulong)(uint.MaxValue * fraction);
         this.samplesAllBlocks = fraction == 1D;
 
@@ -229,32 +228,56 @@ internal sealed class JxlCoefficientOrderEncoder : IDisposable
     }
 
     /// <summary>
-    /// Counts the zero coefficients of the first block of one transform.
+    /// Gets a value indicating whether the zero counts sample the transforms.
+    /// </summary>
+    /// <remarks>libjxl counts only half of the transforms at effort 7 and lower when only the DCT8 order can change.</remarks>
+    /// <param name="effort">The encoding effort, from 1 to 10.</param>
+    /// <param name="customizableOrders">The order families that can change, from <see cref="ComputeUsedOrders"/>.</param>
+    /// <returns><see langword="true"/> when <see cref="SampleBlock"/> selects only some transforms.</returns>
+    public static bool UsesBlockSampling(int effort, uint customizableOrders) => effort <= SquirrelEffort && customizableOrders == 1;
+
+    /// <summary>
+    /// Advances the block sampler and tests whether the zero counts include the next transform.
     /// </summary>
     /// <remarks>
-    /// Call this for the first block of every transform of the pass, group by group, and in raster order in each group.
-    /// The sampled blocks depend on this call order, as in libjxl. Each call advances the sampler, also for a transform
-    /// whose order family cannot change. The method does not read the coefficients of such a transform, so the spans can be empty.
+    /// Call this for the first block of every transform of the frame, group by group, and in raster order in each group, also for a
+    /// transform whose order family cannot change. The sampled blocks depend on this call order, as in libjxl. The samplers of all
+    /// passes start in the same state and select the same transforms, so one sampler can decide for all passes.
+    /// </remarks>
+    /// <returns><see langword="true"/> when the upper 32 bits of the xorshift128+ output are at most the sample threshold.</returns>
+    public bool SampleBlock()
+    {
+        if (this.samplesAllBlocks)
+        {
+            return true;
+        }
+
+        ulong s1 = this.state0;
+        ulong s0 = this.state1;
+        ulong bits = s1 + s0;
+        this.state0 = s0;
+        s1 ^= s1 << 23;
+        s1 ^= s0 ^ (s1 >> 18) ^ (s0 >> 5);
+        this.state1 = s1;
+        return (bits >> 32) <= this.sampleThreshold;
+    }
+
+    /// <summary>
+    /// Counts the zero coefficients of one transform.
+    /// </summary>
+    /// <remarks>
+    /// Call this only for a transform that <see cref="SampleBlock"/> selected and whose order family can change. Those calls exist only
+    /// when some order family can change, so the zero counts are allocated.
     /// </remarks>
     /// <param name="strategy">The raw strategy of the transform, from 0 to 26.</param>
-    /// <param name="x">The X coefficients of the transform in the coefficient layout of its order family, or empty when the family cannot change.</param>
-    /// <param name="y">The Y coefficients of the transform in the coefficient layout of its order family, or empty when the family cannot change.</param>
-    /// <param name="b">The B coefficients of the transform in the coefficient layout of its order family, or empty when the family cannot change.</param>
+    /// <param name="x">The X values that the transform counts, in the coefficient layout of its order family.</param>
+    /// <param name="y">The Y values that the transform counts, in the coefficient layout of its order family.</param>
+    /// <param name="b">The B values that the transform counts, in the coefficient layout of its order family.</param>
     public void AddBlock(byte strategy, ReadOnlySpan<int> x, ReadOnlySpan<int> y, ReadOnlySpan<int> b)
     {
-        if (this.zeroCounts is null || !this.UseSample())
-        {
-            return;
-        }
-
         int family = JxlCoefficientOrder.StrategyOrderFamilies[strategy];
-        if ((this.customizableOrders & (1U << family)) == 0)
-        {
-            return;
-        }
-
         int size = JxlCoefficientOrder.GetCoefficientOrderSize(strategy);
-        Span<long> counts = this.zeroCounts.Memory.Span.Slice(this.countOffsets[family], 3 * size);
+        Span<long> counts = this.zeroCounts!.Memory.Span.Slice(this.countOffsets[family], 3 * size);
         CountZeros(x, counts[..size]);
         CountZeros(y, counts.Slice(size, size));
         CountZeros(b, counts.Slice(2 * size, size));
@@ -750,27 +773,6 @@ internal sealed class JxlCoefficientOrderEncoder : IDisposable
 
     /// <inheritdoc/>
     public void Dispose() => this.zeroCounts?.Dispose();
-
-    /// <summary>
-    /// Advances the xorshift128+ generator and tests whether the next block is counted.
-    /// </summary>
-    /// <returns><see langword="true"/> when the upper 32 bits of the generator output are at most the sample threshold.</returns>
-    private bool UseSample()
-    {
-        if (this.samplesAllBlocks)
-        {
-            return true;
-        }
-
-        ulong s1 = this.state0;
-        ulong s0 = this.state1;
-        ulong bits = s1 + s0;
-        this.state0 = s0;
-        s1 ^= s1 << 23;
-        s1 ^= s0 ^ (s1 >> 18) ^ (s0 >> 5);
-        this.state1 = s1;
-        return (bits >> 32) <= this.sampleThreshold;
-    }
 
     /// <summary>
     /// Adds one to the count of each position that holds a zero coefficient.

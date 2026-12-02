@@ -16,10 +16,10 @@ namespace SixLabors.ImageSharp.Formats.Jxl.Components.VarDct;
 /// </summary>
 /// <remarks>
 /// <para>
-/// The search runs at effort 5 and higher. Lower efforts use DCT8 for every block. The search first chooses the best
-/// eight-by-eight transform of each block. Effort 5 tries DCT8, DCT4X4, DCT2X2 and IDENTITY; effort 6 and higher also try DCT4X8, DCT8X4 and the four AFV
-/// transforms. Then the search merges blocks into larger DCTs, up to 64x64, when the estimated cost goes down. Effort 5 tries
-/// only the merges at aligned positions. Effort 6 and higher also try 16x16 and 32x32 merges at unaligned positions.
+/// The search runs at effort 5 and higher. Lower efforts use DCT8 for every block. The search first chooses the best eight-by-eight
+/// transform of each block. Effort 5 tries DCT8, DCT4X4, DCT2X2 and IDENTITY; effort 6 and higher also try DCT4X8, DCT8X4 and the
+/// four AFV transforms. Then the search merges blocks into larger DCTs, up to 64x64, when the estimated cost goes down. Effort 5
+/// tries only the merges at aligned positions. Effort 6 and higher also try 16x16 and 32x32 merges at unaligned positions.
 /// </para>
 /// <para>
 /// The cost of a transform is an estimate of the bits of its quantized coefficients, plus a masked estimate of the

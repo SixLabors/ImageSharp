@@ -472,7 +472,24 @@ internal static class JxlModularPaletteEncoder
             return true;
         }
 
-        float costAfter = JxlModularRct.EstimateCost(CollectionsMarshal.AsSpan(channels), allocator);
+        float costAfter;
+        try
+        {
+            costAfter = JxlModularRct.EstimateCost(CollectionsMarshal.AsSpan(channels), allocator);
+        }
+        catch
+        {
+            // The channel list holds the palette and the index channel, which the caller disposes. The source channels are only in
+            // the source list, so they return to the pool here.
+            foreach (JxlModularChannel source in sources)
+            {
+                source.Dispose();
+            }
+
+            sources.Clear();
+            throw;
+        }
+
         if (costAfter > costBefore)
         {
             // Remove the palette and the new index channel, and put the untouched source channels back. This is the exact inverse.
@@ -570,121 +587,135 @@ internal static class JxlModularPaletteEncoder
         header = default;
         JxlModularChannel source = channels[begin];
         long range = (long)maximum - minimum + 1;
-        JxlModularChannel palette;
-        JxlModularChannel indices;
-        int colorCount;
 
-        if (range > MaximumLookupTableSize)
+        // An index channel separate from the source is owned here until the commit. In place, it is the source, which the list owns.
+        JxlModularChannel palette = default;
+        JxlModularChannel indices = default;
+        try
         {
-            // A lookup table over the range would use too much memory. A hash table holds the values instead. A channel has at most
-            // one value for each sample, so the sample count also limits the table size.
-            int capacity = (int)Math.Min(colorLimit, (long)source.Width * source.Height) + 1;
-            using IMemoryOwner<int> tableOwner = allocator.Allocate<int>(ColorTable.GetBufferLength(capacity, 1));
-            ColorTable table = new(tableOwner.Memory.Span, capacity, 1);
-            Span<int> value = [0];
-            for (int y = 0; y < source.Height; y++)
+            int colorCount;
+            if (range > MaximumLookupTableSize)
             {
-                ReadOnlySpan<int> row = source.GetRow<int>(y);
-                for (int x = 0; x < row.Length; x++)
+                // A lookup table over the range would use too much memory. A hash table holds the values instead. A channel has at most
+                // one value for each sample, so the sample count also limits the table size.
+                int capacity = (int)Math.Min(colorLimit, (long)source.Width * source.Height) + 1;
+                using IMemoryOwner<int> tableOwner = allocator.Allocate<int>(ColorTable.GetBufferLength(capacity, 1));
+                ColorTable table = new(tableOwner.Memory.Span, capacity, 1);
+                Span<int> value = [0];
+                for (int y = 0; y < source.Height; y++)
                 {
-                    // Equal neighbors are common. They need no table probe.
-                    if (x > 0 && row[x] == row[x - 1])
+                    ReadOnlySpan<int> row = source.GetRow<int>(y);
+                    for (int x = 0; x < row.Length; x++)
                     {
-                        continue;
-                    }
+                        // Equal neighbors are common. They need no table probe.
+                        if (x > 0 && row[x] == row[x - 1])
+                        {
+                            continue;
+                        }
 
-                    value[0] = row[x];
-                    table.FindOrAdd(value, out bool added);
-                    if (added && table.Count > colorLimit)
-                    {
-                        return false;
-                    }
-                }
-            }
-
-            colorCount = table.Count;
-            palette = JxlModularChannel.Allocate(allocator, new JxlModularChannelLayout(new Size(colorCount, 1), -1, -1), false, AllocationOptions.None);
-            Span<int> values = palette.GetRow<int>(0);
-            for (int entry = 0; entry < colorCount; entry++)
-            {
-                values[entry] = table.GetColor(entry)[0];
-            }
-
-            // The palette is in ascending order. The value of a table entry becomes its palette index.
-            values.Sort();
-            for (int index = 0; index < colorCount; index++)
-            {
-                value[0] = values[index];
-                table.Values[table.Find(value)] = index;
-            }
-
-            indices = sources is null ? source : JxlModularChannel.Allocate(allocator, source.Layout, false, AllocationOptions.None);
-            for (int y = 0; y < source.Height; y++)
-            {
-                ReadOnlySpan<int> row = source.GetRow<int>(y);
-                Span<int> output = indices.GetRow<int>(y);
-                int index = 0;
-                for (int x = 0; x < row.Length; x++)
-                {
-                    // In place, output[x - 1] has replaced row[x - 1]. So the test uses the saved previous value, not row[x - 1].
-                    int current = row[x];
-                    if (x == 0 || current != value[0])
-                    {
-                        value[0] = current;
-                        index = table.Values[table.Find(value)];
-                    }
-
-                    output[x] = index;
-                }
-            }
-        }
-        else
-        {
-            // Mark each value that occurs. The marks are scatter writes to data-dependent addresses, so this pass is scalar.
-            using IMemoryOwner<int> lookupOwner = allocator.Allocate<int>((int)range, AllocationOptions.Clean);
-            Span<int> lookup = lookupOwner.Memory.Span;
-            colorCount = 0;
-            for (int y = 0; y < source.Height; y++)
-            {
-                foreach (int sample in source.GetRow<int>(y))
-                {
-                    ref int used = ref lookup[sample - minimum];
-                    if (used == 0)
-                    {
-                        used = 1;
-                        if (++colorCount > colorLimit)
+                        value[0] = row[x];
+                        table.FindOrAdd(value, out bool added);
+                        if (added && table.Count > colorLimit)
                         {
                             return false;
                         }
                     }
                 }
-            }
 
-            palette = JxlModularChannel.Allocate(allocator, new JxlModularChannelLayout(new Size(colorCount, 1), -1, -1), false, AllocationOptions.None);
-            Span<int> values = palette.GetRow<int>(0);
-            int index = 0;
-            for (int i = 0; i < lookup.Length; i++)
-            {
-                if (lookup[i] != 0)
+                colorCount = table.Count;
+                palette = JxlModularChannel.Allocate(allocator, new JxlModularChannelLayout(new Size(colorCount, 1), -1, -1), false, AllocationOptions.None);
+                Span<int> values = palette.GetRow<int>(0);
+                for (int entry = 0; entry < colorCount; entry++)
                 {
-                    values[index] = i + minimum;
-                    lookup[i] = index;
-                    index++;
+                    values[entry] = table.GetColor(entry)[0];
+                }
+
+                // The palette is in ascending order. The value of a table entry becomes its palette index.
+                values.Sort();
+                for (int index = 0; index < colorCount; index++)
+                {
+                    value[0] = values[index];
+                    table.Values[table.Find(value)] = index;
+                }
+
+                indices = sources is null ? source : JxlModularChannel.Allocate(allocator, source.Layout, false, AllocationOptions.None);
+                for (int y = 0; y < source.Height; y++)
+                {
+                    ReadOnlySpan<int> row = source.GetRow<int>(y);
+                    Span<int> output = indices.GetRow<int>(y);
+                    int index = 0;
+                    for (int x = 0; x < row.Length; x++)
+                    {
+                        // In place, output[x - 1] has replaced row[x - 1]. So the test uses the saved previous value, not row[x - 1].
+                        int current = row[x];
+                        if (x == 0 || current != value[0])
+                        {
+                            value[0] = current;
+                            index = table.Values[table.Find(value)];
+                        }
+
+                        output[x] = index;
+                    }
+                }
+            }
+            else
+            {
+                // Mark each value that occurs. The marks are scatter writes to data-dependent addresses, so this pass is scalar.
+                using IMemoryOwner<int> lookupOwner = allocator.Allocate<int>((int)range, AllocationOptions.Clean);
+                Span<int> lookup = lookupOwner.Memory.Span;
+                colorCount = 0;
+                for (int y = 0; y < source.Height; y++)
+                {
+                    foreach (int sample in source.GetRow<int>(y))
+                    {
+                        ref int used = ref lookup[sample - minimum];
+                        if (used == 0)
+                        {
+                            used = 1;
+                            if (++colorCount > colorLimit)
+                            {
+                                return false;
+                            }
+                        }
+                    }
+                }
+
+                palette = JxlModularChannel.Allocate(allocator, new JxlModularChannelLayout(new Size(colorCount, 1), -1, -1), false, AllocationOptions.None);
+                Span<int> values = palette.GetRow<int>(0);
+                int index = 0;
+                for (int i = 0; i < lookup.Length; i++)
+                {
+                    if (lookup[i] != 0)
+                    {
+                        values[index] = i + minimum;
+                        lookup[i] = index;
+                        index++;
+                    }
+                }
+
+                // The index channel can be the source channel. The row driver loads each block before it stores the block.
+                indices = sources is null ? source : JxlModularChannel.Allocate(allocator, source.Layout, false, AllocationOptions.None);
+                LookupOperator operation = new(lookup, minimum);
+                for (int y = 0; y < source.Height; y++)
+                {
+                    JxlSampleConverter.Encode(source.GetRow<int>(y), indices.GetRow<int>(y), operation);
                 }
             }
 
-            // The index channel can be the source channel. The row driver loads each block before it stores the block.
-            indices = sources is null ? source : JxlModularChannel.Allocate(allocator, source.Layout, false, AllocationOptions.None);
-            LookupOperator operation = new(lookup, minimum);
-            for (int y = 0; y < source.Height; y++)
+            Commit(channels, ref metadataCount, begin, 1, indices, palette, sources);
+            palette = default;
+            indices = default;
+            header = JxlModularTransformHeader.CreatePalette(begin, 1, colorCount, 0, ZeroPredictor);
+            return true;
+        }
+        finally
+        {
+            palette.Dispose();
+            if (sources is not null)
             {
-                JxlSampleConverter.Encode(source.GetRow<int>(y), indices.GetRow<int>(y), operation);
+                indices.Dispose();
             }
         }
-
-        Commit(channels, ref metadataCount, begin, 1, indices, palette, sources);
-        header = JxlModularTransformHeader.CreatePalette(begin, 1, colorCount, 0, ZeroPredictor);
-        return true;
     }
 
     /// <summary>
@@ -988,6 +1019,9 @@ internal static class JxlModularPaletteEncoder
             JxlModularChannel palette = JxlModularChannel.Allocate(
                 allocator, new JxlModularChannelLayout(new Size(colorCount, channelCount), -1, -1), false, AllocationOptions.Clean);
 
+            // An index channel separate from the first color is owned here until the commit. In place, it is the first color, which
+            // the list owns.
+            JxlModularChannel indices = default;
             try
             {
                 for (int c = 0; c < 3 && deltaCount > 0; c++)
@@ -1012,7 +1046,6 @@ internal static class JxlModularPaletteEncoder
                     table.Values[colorOrder[index]] = index;
                 }
 
-                JxlModularChannel indices = default;
                 if (finalPass)
                 {
                     indices = sources is null ? colors[0] : JxlModularChannel.Allocate(allocator, colors[0].Layout, false, AllocationOptions.None);
@@ -1058,12 +1091,17 @@ internal static class JxlModularPaletteEncoder
 
                 Commit(channels, ref metadataCount, begin, channelCount, indices, palette, sources);
                 palette = default;
+                indices = default;
                 header = JxlModularTransformHeader.CreatePalette(begin, channelCount, colorCount - deltaCount, deltaCount, predictor);
                 return true;
             }
             finally
             {
                 palette.Dispose();
+                if (sources is not null)
+                {
+                    indices.Dispose();
+                }
             }
         }
         finally

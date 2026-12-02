@@ -71,14 +71,23 @@ internal sealed partial class JxlButteraugliComparator
             int width = red.Width;
             int height = red.Height;
             this.parameters = parameters;
-            this.reference = new PsychoImage(allocator, width, height);
-            this.test = new PsychoImage(allocator, width, height);
-            this.blurTemp = allocator.Allocate2D<float>(width, height, true);
-            this.maltaDifferences = allocator.Allocate2D<float>(width, height, true);
-            this.acDifferenceX = allocator.Allocate2D<float>(width, height, true);
-            this.acDifferenceY = allocator.Allocate2D<float>(width, height, true);
-            this.acDifferenceB = allocator.Allocate2D<float>(width, height, true);
-            this.ComputePsychoImage(red, green, blue, this.reference);
+            try
+            {
+                this.reference = new PsychoImage(allocator, width, height);
+                this.test = new PsychoImage(allocator, width, height);
+                this.blurTemp = allocator.Allocate2D<float>(width, height, true);
+                this.maltaDifferences = allocator.Allocate2D<float>(width, height, true);
+                this.acDifferenceX = allocator.Allocate2D<float>(width, height, true);
+                this.acDifferenceY = allocator.Allocate2D<float>(width, height, true);
+                this.acDifferenceB = allocator.Allocate2D<float>(width, height, true);
+                this.ComputePsychoImage(red, green, blue, this.reference);
+            }
+            catch
+            {
+                // The caller gets no instance to dispose. Release the planes that were allocated before the failure.
+                this.Dispose();
+                throw;
+            }
         }
 
         /// <summary>
@@ -95,15 +104,18 @@ internal sealed partial class JxlButteraugliComparator
         }
 
         /// <inheritdoc/>
+        /// <remarks>
+        /// A failed constructor also calls this method, so a member can be <see langword="null"/>.
+        /// </remarks>
         public void Dispose()
         {
-            this.reference.Dispose();
-            this.test.Dispose();
-            this.blurTemp.Dispose();
-            this.maltaDifferences.Dispose();
-            this.acDifferenceX.Dispose();
-            this.acDifferenceY.Dispose();
-            this.acDifferenceB.Dispose();
+            this.reference?.Dispose();
+            this.test?.Dispose();
+            this.blurTemp?.Dispose();
+            this.maltaDifferences?.Dispose();
+            this.acDifferenceX?.Dispose();
+            this.acDifferenceY?.Dispose();
+            this.acDifferenceB?.Dispose();
         }
 
         /// <summary>
@@ -332,16 +344,25 @@ internal sealed partial class JxlButteraugliComparator
         /// <param name="height">The image height.</param>
         public PsychoImage(MemoryAllocator allocator, int width, int height)
         {
-            this.UltraHighFrequencyX = allocator.Allocate2D<float>(width, height, true);
-            this.UltraHighFrequencyY = allocator.Allocate2D<float>(width, height, true);
-            this.HighFrequencyX = allocator.Allocate2D<float>(width, height, true);
-            this.HighFrequencyY = allocator.Allocate2D<float>(width, height, true);
-            this.MediumFrequencyX = allocator.Allocate2D<float>(width, height, true);
-            this.MediumFrequencyY = allocator.Allocate2D<float>(width, height, true);
-            this.MediumFrequencyB = allocator.Allocate2D<float>(width, height, true);
-            this.LowFrequencyX = allocator.Allocate2D<float>(width, height, true);
-            this.LowFrequencyY = allocator.Allocate2D<float>(width, height, true);
-            this.LowFrequencyB = allocator.Allocate2D<float>(width, height, true);
+            try
+            {
+                this.UltraHighFrequencyX = allocator.Allocate2D<float>(width, height, true);
+                this.UltraHighFrequencyY = allocator.Allocate2D<float>(width, height, true);
+                this.HighFrequencyX = allocator.Allocate2D<float>(width, height, true);
+                this.HighFrequencyY = allocator.Allocate2D<float>(width, height, true);
+                this.MediumFrequencyX = allocator.Allocate2D<float>(width, height, true);
+                this.MediumFrequencyY = allocator.Allocate2D<float>(width, height, true);
+                this.MediumFrequencyB = allocator.Allocate2D<float>(width, height, true);
+                this.LowFrequencyX = allocator.Allocate2D<float>(width, height, true);
+                this.LowFrequencyY = allocator.Allocate2D<float>(width, height, true);
+                this.LowFrequencyB = allocator.Allocate2D<float>(width, height, true);
+            }
+            catch
+            {
+                // The caller gets no instance to dispose. Release the planes that were allocated before the failure.
+                this.Dispose();
+                throw;
+            }
         }
 
         /// <summary>
@@ -395,18 +416,21 @@ internal sealed partial class JxlButteraugliComparator
         public Buffer2D<float> LowFrequencyB { get; set; }
 
         /// <inheritdoc/>
+        /// <remarks>
+        /// A failed constructor also calls this method, so a band can be <see langword="null"/>.
+        /// </remarks>
         public void Dispose()
         {
-            this.UltraHighFrequencyX.Dispose();
-            this.UltraHighFrequencyY.Dispose();
-            this.HighFrequencyX.Dispose();
-            this.HighFrequencyY.Dispose();
-            this.MediumFrequencyX.Dispose();
-            this.MediumFrequencyY.Dispose();
-            this.MediumFrequencyB.Dispose();
-            this.LowFrequencyX.Dispose();
-            this.LowFrequencyY.Dispose();
-            this.LowFrequencyB.Dispose();
+            this.UltraHighFrequencyX?.Dispose();
+            this.UltraHighFrequencyY?.Dispose();
+            this.HighFrequencyX?.Dispose();
+            this.HighFrequencyY?.Dispose();
+            this.MediumFrequencyX?.Dispose();
+            this.MediumFrequencyY?.Dispose();
+            this.MediumFrequencyB?.Dispose();
+            this.LowFrequencyX?.Dispose();
+            this.LowFrequencyY?.Dispose();
+            this.LowFrequencyB?.Dispose();
         }
     }
 }

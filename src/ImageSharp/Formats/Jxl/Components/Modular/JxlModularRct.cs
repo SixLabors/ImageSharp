@@ -197,23 +197,42 @@ internal static class JxlModularRct
         JxlModularChannel first = colors[0];
         JxlModularChannel second = colors[1];
         JxlModularChannel third = colors[2];
-        colors[0] = JxlModularChannel.Allocate(allocator, first.Layout, false, AllocationOptions.None);
-        colors[1] = JxlModularChannel.Allocate(allocator, first.Layout, false, AllocationOptions.None);
-        colors[2] = JxlModularChannel.Allocate(allocator, first.Layout, false, AllocationOptions.None);
-
-        // A candidate replaces the best type only with a strictly smaller cost, so ties keep the earlier type.
         int bestType = 0;
         int lastType = 0;
-        for (int i = 1; i < count; i++)
+        int candidateCount = 0;
+        try
         {
-            lastType = SearchTypes[i];
-            ForwardCopy(first, second, third, colors, lastType);
-            float cost = EstimateCost(image, allocator);
-            if (cost < bestCost)
+            for (; candidateCount < 3; candidateCount++)
             {
-                bestCost = cost;
-                bestType = lastType;
+                colors[candidateCount] = JxlModularChannel.Allocate(allocator, first.Layout, false, AllocationOptions.None);
             }
+
+            // A candidate replaces the best type only with a strictly smaller cost, so ties keep the earlier type.
+            for (int i = 1; i < count; i++)
+            {
+                lastType = SearchTypes[i];
+                ForwardCopy(first, second, third, colors, lastType);
+                float cost = EstimateCost(image, allocator);
+                if (cost < bestCost)
+                {
+                    bestCost = cost;
+                    bestType = lastType;
+                }
+            }
+        }
+        catch
+        {
+            // Only the locals hold the replaced source channels. The candidates that exist return to the pool, and the list gets its
+            // source channels back, so the caller disposes them with the list.
+            for (int c = 0; c < candidateCount; c++)
+            {
+                colors[c].Dispose();
+            }
+
+            colors[0] = first;
+            colors[1] = second;
+            colors[2] = third;
+            throw;
         }
 
         if (bestType == 0)

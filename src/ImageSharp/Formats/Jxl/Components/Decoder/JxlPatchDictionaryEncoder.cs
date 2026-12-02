@@ -190,9 +190,16 @@ internal sealed class JxlPatchDictionaryEncoder : IDisposable
 
     /// <summary>
     /// The color channels of the patch frame: Y, X and B minus Y for a lossy XYB frame, or the color samples of a lossless frame.
-    /// <see cref="QuantizeXyb"/> or <see cref="QuantizeLossless"/> allocates them.
+    /// <see cref="QuantizeXyb"/> or <see cref="QuantizeLossless"/> allocates them. The first <see cref="quantizedChannelCount"/>
+    /// entries are valid, and this instance owns them.
     /// </summary>
-    private JxlModularChannel[] quantizedChannels = [];
+    private InlineArray3<JxlModularChannel> quantizedChannels;
+
+    /// <summary>
+    /// The number of allocated <see cref="quantizedChannels"/>: 3 for a lossy XYB patch frame, 1 or 3 for a lossless patch frame,
+    /// or 0 before the quantization.
+    /// </summary>
+    private int quantizedChannelCount;
 
     /// <summary>
     /// The F16 LF dequantization factors of the lossy XYB patch frame, in X, Y, B order.
@@ -268,7 +275,7 @@ internal sealed class JxlPatchDictionaryEncoder : IDisposable
     /// frame, or the color samples of a lossless frame. <see cref="QuantizeXyb"/> or <see cref="QuantizeLossless"/> fills them. This
     /// instance owns them.
     /// </summary>
-    public ReadOnlySpan<JxlModularChannel> QuantizedChannels => this.quantizedChannels;
+    public ReadOnlySpan<JxlModularChannel> QuantizedChannels => ((ReadOnlySpan<JxlModularChannel>)this.quantizedChannels)[..this.quantizedChannelCount];
 
     /// <summary>
     /// Gets the three F16 LF dequantization factors of a lossy XYB patch frame, in X, Y, B order, or no factors for a lossless patch
@@ -477,7 +484,7 @@ internal sealed class JxlPatchDictionaryEncoder : IDisposable
     {
         // Every sample of the reference frame is written below, so the channels need no clean allocation.
         Size size = this.ReferenceSize;
-        JxlModularChannel[] channels = this.AllocateChannels(3, allocator);
+        Span<JxlModularChannel> channels = this.AllocateChannels(3, allocator);
         Span<ushort> lfFactors = this.lfFactors;
         this.lfFactorCount = 3;
         InlineArray3<float> steps = default;
@@ -540,13 +547,13 @@ internal sealed class JxlPatchDictionaryEncoder : IDisposable
     /// <param name="bitDepth">The image bit depth, with at most 16 bits per sample.</param>
     /// <param name="allocator">The allocator of <see cref="QuantizedChannels"/>.</param>
     /// <remarks>
-    /// The reference samples are copies of frame samples, so each converts back to its integer code or float bit pattern exactly.
-    /// Thus the decoder reconstructs the reference planes unchanged, and <see cref="SubtractFrom"/> can use them directly.
+    /// The reference samples are copies of integer frame samples, so each converts back to its integer code exactly.
+    /// Thus the decoder reconstructs the reference planes unchanged, and <see cref="Apply"/> can use them directly.
     /// </remarks>
     public void QuantizeLossless(int channelCount, JxlBitDepth bitDepth, MemoryAllocator allocator)
     {
         Size size = this.ReferenceSize;
-        JxlModularChannel[] channels = this.AllocateChannels(channelCount, allocator);
+        Span<JxlModularChannel> channels = this.AllocateChannels(channelCount, allocator);
         for (int c = 0; c < channels.Length; c++)
         {
             for (int row = 0; row < size.Height; row++)
@@ -557,61 +564,26 @@ internal sealed class JxlPatchDictionaryEncoder : IDisposable
     }
 
     /// <summary>
-    /// Adds the patch content to a reconstructed frame, as the decoder does after the restoration filters.
+    /// Adds the patch content to a reconstructed frame, as the decoder does after the restoration filters, or removes it from the
+    /// frame before the frame is encoded.
     /// </summary>
     /// <param name="colors">The frame planes to change: three XYB planes, or the color planes of the image.</param>
+    /// <param name="remove">
+    /// <see langword="true"/> to remove the patch content before encoding; <see langword="false"/> to add it to a reconstruction.
+    /// </param>
     /// <remarks>
-    /// Additive placements add the samples of <see cref="ReferenceColors"/>, replacing placements copy them, and placements without
-    /// a color blend leave the samples unchanged. Placements are applied in dictionary order, as in the decoder.
-    /// </remarks>
-    public void AddTo(ReadOnlySpan<Buffer2D<float>> colors)
-    {
-        ReadOnlySpan<Rectangle> sourceValues = this.sources.Memory.Span[..this.sourceCount];
-        ReadOnlySpan<Placement> placementValues = this.placements.Memory.Span[..this.placementCount];
-        ReadOnlySpan<Blending> blendingValues = this.blendings.Memory.Span[..(this.placementCount * this.blendingStride)];
-        for (int i = 0; i < placementValues.Length; i++)
-        {
-            BlendMode mode = blendingValues[i * this.blendingStride].Mode;
-            if (mode == BlendMode.None)
-            {
-                continue;
-            }
-
-            Placement placement = placementValues[i];
-            Rectangle source = sourceValues[placement.Source];
-            for (int c = 0; c < colors.Length; c++)
-            {
-                for (int y = 0; y < source.Height; y++)
-                {
-                    Span<float> destination = colors[c].DangerousGetRowSpan(placement.Position.Y + y).Slice(placement.Position.X, source.Width);
-                    ReadOnlySpan<float> patch = this.referenceColors[c].DangerousGetRowSpan(source.Y + y).Slice(source.X, source.Width);
-                    if (mode == BlendMode.Add)
-                    {
-                        // The shared tensor operator processes Vector512, Vector256 and Vector128 blocks and a scalar tail.
-                        // Each lane computes the scalar sum of one sample, so the result equals the scalar loop.
-                        TensorPrimitives.Add(destination, patch, destination);
-                    }
-                    else
-                    {
-                        patch.CopyTo(destination);
-                    }
-                }
-            }
-        }
-    }
-
-    /// <summary>
-    /// Removes the patch content from the frame before the frame is encoded.
-    /// </summary>
-    /// <param name="colors">The frame planes to change: three XYB planes, or the color planes of the image.</param>
-    /// <remarks>
+    /// <para>
     /// The reference samples are the samples that the decoder sees: call <see cref="QuantizeXyb"/> first for a lossy patch frame.
-    /// Additive placements subtract the reference samples, replacing placements clear the samples, and placements without
-    /// a color blend leave the samples unchanged. Only the color record of each placement is used, as in libjxl.
-    /// Placements are applied in dictionary order. libjxl applies overlapping placements in row order, so the float result of
-    /// overlapping additive placements can differ in the last bit.
+    /// Additive placements add or subtract the reference samples. Replacing placements copy them, or clear the samples when the
+    /// content is removed. Placements without a color blend leave the samples unchanged. Only the color record of each placement
+    /// is used, as in libjxl.
+    /// </para>
+    /// <para>
+    /// Placements are applied in dictionary order, as in the decoder. libjxl removes overlapping placements in row order, so the
+    /// float result of overlapping additive placements can differ in the last bit.
+    /// </para>
     /// </remarks>
-    public void SubtractFrom(ReadOnlySpan<Buffer2D<float>> colors)
+    public void Apply(ReadOnlySpan<Buffer2D<float>> colors, bool remove)
     {
         ReadOnlySpan<Buffer2D<float>> reference = this.referenceColors;
         ReadOnlySpan<Rectangle> sourceValues = this.sources.Memory.Span[..this.sourceCount];
@@ -632,16 +604,28 @@ internal sealed class JxlPatchDictionaryEncoder : IDisposable
                 for (int y = 0; y < source.Height; y++)
                 {
                     Span<float> destination = colors[c].DangerousGetRowSpan(placement.Position.Y + y).Slice(placement.Position.X, source.Width);
+                    ReadOnlySpan<float> patch = reference[c].DangerousGetRowSpan(source.Y + y).Slice(source.X, source.Width);
+
+                    // The shared tensor operators process Vector512, Vector256 and Vector128 blocks and a scalar tail. Each lane
+                    // computes the scalar sum or difference of one sample, so the result equals the scalar loop.
                     if (mode == BlendMode.Add)
                     {
-                        // The shared tensor operator processes Vector512, Vector256 and Vector128 blocks and a scalar tail.
-                        // Each lane computes the scalar difference of one sample, so the result equals the scalar loop.
-                        ReadOnlySpan<float> patch = reference[c].DangerousGetRowSpan(source.Y + y).Slice(source.X, source.Width);
-                        TensorPrimitives.Subtract(destination, patch, destination);
+                        if (remove)
+                        {
+                            TensorPrimitives.Subtract(destination, patch, destination);
+                        }
+                        else
+                        {
+                            TensorPrimitives.Add(destination, patch, destination);
+                        }
+                    }
+                    else if (remove)
+                    {
+                        destination.Clear();
                     }
                     else
                     {
-                        destination.Clear();
+                        patch.CopyTo(destination);
                     }
                 }
             }
@@ -662,7 +646,7 @@ internal sealed class JxlPatchDictionaryEncoder : IDisposable
         }
 
         // The channels exist only after the quantization of the patch frame.
-        foreach (JxlModularChannel channel in this.quantizedChannels)
+        foreach (JxlModularChannel channel in this.QuantizedChannels)
         {
             channel.Dispose();
         }
@@ -679,16 +663,21 @@ internal sealed class JxlPatchDictionaryEncoder : IDisposable
     /// <param name="channelCount">The number of channels.</param>
     /// <param name="allocator">The allocator of the channels.</param>
     /// <returns>The channels, which this instance owns.</returns>
-    private JxlModularChannel[] AllocateChannels(int channelCount, MemoryAllocator allocator)
+    /// <remarks>
+    /// Each channel is counted as soon as it exists. Thus <see cref="Dispose"/> returns the channels that were allocated before a
+    /// failed allocation.
+    /// </remarks>
+    private Span<JxlModularChannel> AllocateChannels(int channelCount, MemoryAllocator allocator)
     {
-        JxlModularChannel[] channels = new JxlModularChannel[channelCount];
-        for (int c = 0; c < channels.Length; c++)
+        Span<JxlModularChannel> channels = this.quantizedChannels;
+        JxlModularChannelLayout layout = new(this.ReferenceSize, 0, 0);
+        while (this.quantizedChannelCount < channelCount)
         {
-            channels[c] = JxlModularChannel.Allocate(allocator, new JxlModularChannelLayout(this.ReferenceSize, 0, 0), false, AllocationOptions.None);
+            channels[this.quantizedChannelCount] = JxlModularChannel.Allocate(allocator, layout, false, AllocationOptions.None);
+            this.quantizedChannelCount++;
         }
 
-        this.quantizedChannels = channels;
-        return channels;
+        return channels[..channelCount];
     }
 
     /// <summary>
@@ -1055,7 +1044,7 @@ internal sealed class JxlPatchDictionaryEncoder : IDisposable
     /// <returns>The number of kept runs, or zero when the largest kept patch is too small.</returns>
     /// <remarks>
     /// The first candidate of a run supplies the reference samples, and every candidate of the run supplies one placement.
-    /// libjxl sorts with an unstable sort. This sort breaks ties by candidate index, so the representative is deterministic.
+    /// Equal candidates are ordered by their top-left position, X first, as libjxl orders the positions of equal patches.
     /// </remarks>
     private static int GroupRepeatedPatches(Candidates candidates, Span<int> order, Span<PatchGroup> groups)
     {
@@ -1558,7 +1547,7 @@ internal sealed class JxlPatchDictionaryEncoder : IDisposable
     }
 
     /// <summary>
-    /// Orders candidate indices by width, height and unsigned quantized bytes, then by index.
+    /// Orders candidate indices by width, height and unsigned quantized bytes, then by the X and Y of the top-left position.
     /// </summary>
     private readonly struct CandidateComparer : IComparer<int>
     {
@@ -1590,7 +1579,13 @@ internal sealed class JxlPatchDictionaryEncoder : IDisposable
 
             // The channel blocks are contiguous and equally sized, so one comparison equals three channel memcmp calls.
             int content = this.candidates.GetQuantizedBytes(x).SequenceCompareTo(this.candidates.GetQuantizedBytes(y));
-            return content != 0 ? content : x.CompareTo(y);
+            if (content != 0)
+            {
+                return content;
+            }
+
+            // Two candidates never share a position, so the order is total.
+            return first.X != second.X ? first.X.CompareTo(second.X) : first.Y.CompareTo(second.Y);
         }
     }
 
@@ -1649,10 +1644,19 @@ internal sealed class JxlPatchDictionaryEncoder : IDisposable
         public Candidates(MemoryAllocator allocator)
         {
             this.allocator = allocator;
-            this.bounds = allocator.Allocate<Rectangle>(64);
-            this.offsets = allocator.Allocate<int>(64);
-            this.samples = allocator.Allocate<float>(4096);
-            this.quantized = allocator.Allocate<sbyte>(4096);
+            try
+            {
+                this.bounds = allocator.Allocate<Rectangle>(64);
+                this.offsets = allocator.Allocate<int>(64);
+                this.samples = allocator.Allocate<float>(4096);
+                this.quantized = allocator.Allocate<sbyte>(4096);
+            }
+            catch
+            {
+                // The caller gets no instance to dispose, so the buffers that exist return to the pool here.
+                this.Dispose();
+                throw;
+            }
         }
 
         /// <summary>
@@ -1742,10 +1746,11 @@ internal sealed class JxlPatchDictionaryEncoder : IDisposable
         /// <inheritdoc/>
         public void Dispose()
         {
-            this.quantized.Dispose();
-            this.samples.Dispose();
-            this.offsets.Dispose();
-            this.bounds.Dispose();
+            // A failed constructor calls this method, so a buffer can be missing.
+            this.quantized?.Dispose();
+            this.samples?.Dispose();
+            this.offsets?.Dispose();
+            this.bounds?.Dispose();
         }
     }
 }

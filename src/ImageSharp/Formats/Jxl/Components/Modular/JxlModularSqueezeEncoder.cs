@@ -134,7 +134,16 @@ internal static class JxlModularSqueezeEncoder
         JxlModularChannelLayout averageLayout = new(new Size(averageWidth, source.Height), horizontalShift, source.VerticalShift);
         JxlModularChannelLayout residualLayout = new(new Size(source.Width - averageWidth, source.Height), horizontalShift, source.VerticalShift);
         averages = JxlModularChannel.Allocate(allocator, averageLayout, false, AllocationOptions.None);
-        residuals = JxlModularChannel.Allocate(allocator, residualLayout, false, AllocationOptions.None);
+        try
+        {
+            residuals = JxlModularChannel.Allocate(allocator, residualLayout, false, AllocationOptions.None);
+        }
+        catch
+        {
+            // The caller gets no channels when the second allocation fails, so the averages return to the pool here.
+            averages.Dispose();
+            throw;
+        }
 
         // The row operation writes every average and residual. An empty residual channel has no rows, so it gets an empty span.
         for (int y = 0; y < source.Height; y++)
@@ -158,7 +167,16 @@ internal static class JxlModularSqueezeEncoder
         JxlModularChannelLayout averageLayout = new(new Size(source.Width, averageHeight), source.HorizontalShift, verticalShift);
         JxlModularChannelLayout residualLayout = new(new Size(source.Width, height - averageHeight), source.HorizontalShift, verticalShift);
         averages = JxlModularChannel.Allocate(allocator, averageLayout, false, AllocationOptions.None);
-        residuals = JxlModularChannel.Allocate(allocator, residualLayout, false, AllocationOptions.None);
+        try
+        {
+            residuals = JxlModularChannel.Allocate(allocator, residualLayout, false, AllocationOptions.None);
+        }
+        catch
+        {
+            // The caller gets no channels when the second allocation fails, so the averages return to the pool here.
+            averages.Dispose();
+            throw;
+        }
 
         // Pair y uses rows 2y and 2y + 1. Its tendency uses the previous odd row and the average of the next pair. An absent previous
         // row, or an absent next pair, is an empty span; the row operation then uses the average of the current pair. A next pair with

@@ -181,8 +181,8 @@ public sealed unsafe class LibJxlReferenceEncoder : ImageEncoder
 
             Check(encoder, NativeJxl.JxlEncoderFrameSettingsSetOption(settings, JxlEncoderFrameSettingId.JXL_ENC_FRAME_SETTING_KEEP_INVISIBLE, 1));
 
-            // Lossless output uses modular coding. Positive distance uses the native VarDCT path,
-            // with the same fast effort and spectral progression as the managed encoder.
+            // Lossless output uses modular coding. Positive distance uses the native VarDCT path, with the same effort and spectral
+            // progression as the managed encoder.
             Check(encoder, NativeJxl.JxlEncoderFrameSettingsSetOption(
                 settings, JxlEncoderFrameSettingId.JXL_ENC_FRAME_SETTING_MODULAR, this.Distance == 0 ? 1 : 0));
 

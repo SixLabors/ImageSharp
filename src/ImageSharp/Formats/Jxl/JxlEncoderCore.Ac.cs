@@ -80,16 +80,14 @@ internal sealed partial class JxlEncoderCore
     /// <remarks>
     /// <para>
     /// Call this once for each frame, after <see cref="JxlVarDctEncoder.Encode"/>, which also finds the block context map. Then call
-    /// <see cref="WriteBlockContextMap"/>,
-    /// <see cref="WriteAcGlobal"/> and <see cref="WriteAcGroup"/> in the bitstream order, and <see cref="DisposeAc"/> when the frame is
-    /// written, also when the frame fails.
+    /// <see cref="WriteBlockContextMap"/>, <see cref="WriteAcGlobal"/> and <see cref="WriteAcGroup"/> in the bitstream order, and
+    /// <see cref="DisposeAc"/> when the frame is written, also when the frame fails.
     /// </para>
     /// <para>
-    /// Each pass computes its orders from the zero counts of its own
-    /// coefficients. libjxl changes only the DCT8 order at effort 3 and lower, and samples half of the transforms at effort 7 and lower
-    /// when only the DCT8 order can change. The tokens of a group follow libjxl TokenizeCoefficients: for each varblock in raster order,
-    /// the Y, X and B components, each with its nonzero count, then its coefficients in the order of the pass up to the last nonzero
-    /// coefficient.
+    /// Each pass computes its orders from the zero counts of its own coefficients. libjxl changes only the DCT8 order at effort 3 and
+    /// lower, and samples half of the transforms at effort 7 and lower when only the DCT8 order can change. The tokens of a group follow
+    /// the libjxl token order: for each varblock in raster order, the Y, X and B components, each with its nonzero count, then its
+    /// coefficients in the order of the pass up to the last nonzero coefficient.
     /// </para>
     /// </remarks>
     /// <param name="varDct">The encoded frame with its strategies, quantization field and quantized coefficients.</param>
@@ -102,7 +100,9 @@ internal sealed partial class JxlEncoderCore
         Buffer2D<byte> strategies = varDct.Strategies;
         MemoryAllocator allocator = this.memoryAllocator;
 
-        // The scratch holds one transform of the largest used family: the gathered X, Y and B coefficients, then their pass parts.
+        // The scratch slots hold one transform of the largest used family each. The zero counts need 3 slots for the gathered
+        // components, and 3 for the pass parts of one pass. With block sampling, they need 3 for each pass for the stored transform at
+        // the read cursor instead. The tokens need 2: the gathered coefficients of one component and its pass part.
         uint usedOrders = JxlCoefficientOrderEncoder.ComputeUsedOrders(effort, strategies, out uint customizableOrders);
         ReadOnlySpan<byte> representatives = JxlCoefficientOrder.OrderFamilyStrategies;
         int maximumSize = 0;
@@ -112,8 +112,10 @@ internal sealed partial class JxlEncoderCore
             maximumSize = Math.Max(maximumSize, JxlCoefficientOrder.GetCoefficientOrderSize(representatives[family]));
         }
 
-        using IMemoryOwner<int> scratchOwner = allocator.Allocate<int>(6 * maximumSize);
-        Span<int> scratch = scratchOwner.GetSpan()[..(6 * maximumSize)];
+        int slotCount = customizableOrders == 0 ? 2 : JxlCoefficientOrderEncoder.UsesBlockSampling(effort, customizableOrders) ? (3 * passes) + 3 : 6;
+        int scratchSize = slotCount * maximumSize;
+        using IMemoryOwner<int> scratchOwner = allocator.Allocate<int>(scratchSize);
+        Span<int> scratch = scratchOwner.GetSpan()[..scratchSize];
 
         // A group pass has at most 64 tokens for each block of each component: one count token and at most size - coveredBlocks
         // coefficient tokens for each varblock. The first capacity holds one group, so a frame of one group never grows its buffers.
@@ -132,7 +134,7 @@ internal sealed partial class JxlEncoderCore
                 orderEncoders[pass] = new JxlCoefficientOrderEncoder(allocator, effort, usedOrders, customizableOrders);
             }
 
-            // libjxl ComputeCoeffOrder counts the zeros of each pass only when an order can change.
+            // libjxl counts the zeros of each pass only when an order can change.
             if (customizableOrders != 0)
             {
                 this.CountOrderZeros(varDct, blocks, customizableOrders, orderEncoders, maximumSize, scratch, cancellationToken);
@@ -173,18 +175,35 @@ internal sealed partial class JxlEncoderCore
     }
 
     /// <summary>
-    /// Counts the zero coefficients of each pass for the coefficient orders, as libjxl ComputeCoeffOrder does.
+    /// Counts the zero coefficients of each pass for the coefficient orders, as libjxl does.
     /// </summary>
     /// <remarks>
+    /// <para>
     /// The transforms are visited group by group, and in raster order in each group, because the block sampling depends on this order.
-    /// Each pass has its own sampler with the same start state, as each libjxl ComputeCoeffOrder call has.
+    /// libjxl gives each pass its own sampler with the same start state, so all samplers select the same transforms. The sampler of
+    /// pass 0 therefore decides for all passes.
+    /// </para>
+    /// <para>
+    /// libjxl reads the counted values through a cursor in the coefficient stream of the group: the transforms in raster order, each in
+    /// its coefficient layout. Only a sampled transform moves the cursor, by its own size. A sampled transform thus counts the values at
+    /// the cursor, which are its own values only when every earlier transform of the group was sampled. This method keeps that cursor.
+    /// The sampled sizes never sum to more than the sizes of the visited transforms, so a read never passes the end of the current
+    /// transform. Every transform size is a multiple of 64 values, so the cursor moves in whole 64-value chunks.
+    /// </para>
+    /// <para>
+    /// Without sampling, the cursor is always at the current transform, which then counts its own values. Sampling runs only when the
+    /// DCT8 family is the only family that can change. A counted transform is then one 64-value chunk, so a counted read never crosses
+    /// a transform edge.
+    /// </para>
     /// </remarks>
     /// <param name="varDct">The encoded frame.</param>
     /// <param name="blocks">The block grid size of the frame.</param>
     /// <param name="customizableOrders">The order families that can change.</param>
     /// <param name="orderEncoders">The order encoder of each pass.</param>
     /// <param name="maximumSize">The coefficient count of the largest used transform.</param>
-    /// <param name="scratch">Scratch for 6 transforms of <paramref name="maximumSize"/> coefficients.</param>
+    /// <param name="scratch">
+    /// Scratch for 6 transforms of <paramref name="maximumSize"/> coefficients, or (3 * passes) + 3 transforms with block sampling.
+    /// </param>
     /// <param name="cancellationToken">The token checked between block rows.</param>
     private void CountOrderZeros(
         JxlVarDctEncoder varDct,
@@ -199,10 +218,25 @@ internal sealed partial class JxlEncoderCore
         ReadOnlySpan<byte> families = JxlCoefficientOrder.StrategyOrderFamilies;
         ReadOnlySpan<byte> widths = JxlCoefficientOrder.StrategyWidths;
         ReadOnlySpan<byte> heights = JxlCoefficientOrder.StrategyHeights;
+        JxlCoefficientOrderEncoder sampler = orderEncoders[0]!;
         int passes = this.acPassCount;
+
+        // The gathered components come first. Slot (pass * 3) + component of the cursor part then holds that pass and component of the
+        // stored cursor transform. Without block sampling, only the slots of pass 0 exist, and they hold the pass part of each pass in
+        // turn.
+        Span<int> gathered = scratch[..(3 * maximumSize)];
+        Span<int> cursorValues = scratch[(3 * maximumSize)..];
         for (int group = 0; group < this.layout.GroupCount; group++)
         {
+            // The cursor starts at the top-left block of the group. That block is always the first block of a transform, because no
+            // transform crosses a group edge.
             Rectangle rectangle = this.GetAcGroupBlocks(group, blocks);
+            int cursorX = rectangle.X;
+            int cursorY = rectangle.Y;
+            byte cursorStrategy = (byte)(strategies[cursorX, cursorY] >> 1);
+            int cursorChunks = widths[cursorStrategy] * heights[cursorStrategy];
+            int cursorChunk = 0;
+            bool cursorLoaded = false;
             for (int y = rectangle.Y; y < rectangle.Bottom; y++)
             {
                 cancellationToken.ThrowIfCancellationRequested();
@@ -210,44 +244,167 @@ internal sealed partial class JxlEncoderCore
                 for (int x = rectangle.X; x < rectangle.Right; x++)
                 {
                     byte packed = strategyRow[x];
-                    if ((packed & 1) == 0)
+                    if ((packed & 1) == 0 || !sampler.SampleBlock())
                     {
                         continue;
                     }
 
-                    // Every first block advances the sampler. A family that cannot change reads no coefficients.
                     byte strategy = (byte)(packed >> 1);
-                    if ((customizableOrders & (1U << families[strategy])) == 0)
-                    {
-                        for (int pass = 0; pass < passes; pass++)
-                        {
-                            orderEncoders[pass]!.AddBlock(strategy, [], [], []);
-                        }
-
-                        continue;
-                    }
-
                     int width = widths[strategy];
                     int height = heights[strategy];
-                    ReadOnlySpan<int> fullX = GetTransformCoefficients(varDct, 0, x, y, width, height, scratch[..maximumSize]);
-                    ReadOnlySpan<int> fullY = GetTransformCoefficients(varDct, 1, x, y, width, height, scratch.Slice(maximumSize, maximumSize));
-                    ReadOnlySpan<int> fullB = GetTransformCoefficients(varDct, 2, x, y, width, height, scratch.Slice(2 * maximumSize, maximumSize));
-                    if (passes == 1)
+                    int chunkCount = width * height;
+                    if (cursorChunk == cursorChunks)
                     {
-                        orderEncoders[0]!.AddBlock(strategy, fullX, fullY, fullB);
-                        continue;
+                        NextFirstBlock(strategies, rectangle, ref cursorX, ref cursorY);
+                        cursorStrategy = (byte)(strategies[cursorX, cursorY] >> 1);
+                        cursorChunks = widths[cursorStrategy] * heights[cursorStrategy];
+                        cursorChunk = 0;
+                        cursorLoaded = false;
                     }
 
-                    // libjxl counts the zeros of the split coefficients of each pass.
-                    for (int pass = 0; pass < passes; pass++)
+                    // A transform whose order family cannot change only moves the cursor.
+                    if ((customizableOrders & (1U << families[strategy])) != 0)
                     {
-                        orderEncoders[pass]!.AddBlock(
-                            strategy,
-                            SplitPassCoefficients(fullX, width, height, pass, scratch.Slice(3 * maximumSize, maximumSize)),
-                            SplitPassCoefficients(fullY, width, height, pass, scratch.Slice(4 * maximumSize, maximumSize)),
-                            SplitPassCoefficients(fullB, width, height, pass, scratch.Slice(5 * maximumSize, maximumSize)));
+                        if (cursorX == x && cursorY == y)
+                        {
+                            // The cursor is at the start of the current transform, so the transform counts its own values. A DCT8
+                            // block of a single pass is counted from its own block without a copy.
+                            ReadOnlySpan<int> fullX = GetTransformCoefficients(varDct, 0, x, y, width, height, gathered[..maximumSize]);
+                            ReadOnlySpan<int> fullY = GetTransformCoefficients(varDct, 1, x, y, width, height, gathered.Slice(maximumSize, maximumSize));
+                            ReadOnlySpan<int> fullB = GetTransformCoefficients(varDct, 2, x, y, width, height, gathered.Slice(2 * maximumSize, maximumSize));
+                            if (passes == 1)
+                            {
+                                orderEncoders[0]!.AddBlock(strategy, fullX, fullY, fullB);
+                            }
+                            else
+                            {
+                                // libjxl counts the zeros of the split coefficients of each pass.
+                                // AddBlock counts each pass part at once, so the slots of pass 0 hold each pass in turn.
+                                for (int pass = 0; pass < passes; pass++)
+                                {
+                                    orderEncoders[pass]!.AddBlock(
+                                        strategy,
+                                        SplitPassCoefficients(fullX, width, height, pass, cursorValues[..maximumSize]),
+                                        SplitPassCoefficients(fullY, width, height, pass, cursorValues.Slice(maximumSize, maximumSize)),
+                                        SplitPassCoefficients(fullB, width, height, pass, cursorValues.Slice(2 * maximumSize, maximumSize)));
+                                }
+                            }
+                        }
+                        else
+                        {
+                            // The cursor is inside an earlier transform. The read stays inside that transform (see the remarks), so it
+                            // is a slice of the stored cursor transform. The pass split above writes the cursor part only while the cursor
+                            // is at the current transform, and the cursor then leaves that transform. So it never overwrites a stored
+                            // cursor transform.
+                            if (!cursorLoaded)
+                            {
+                                LoadOrderTransform(varDct, cursorX, cursorY, cursorStrategy, passes, maximumSize, cursorValues, gathered);
+                                cursorLoaded = true;
+                            }
+
+                            int size = chunkCount * AcBlockArea;
+                            int start = cursorChunk * AcBlockArea;
+                            for (int pass = 0; pass < passes; pass++)
+                            {
+                                int offset = (3 * pass * maximumSize) + start;
+                                orderEncoders[pass]!.AddBlock(
+                                    strategy,
+                                    cursorValues.Slice(offset, size),
+                                    cursorValues.Slice(offset + maximumSize, size),
+                                    cursorValues.Slice(offset + (2 * maximumSize), size));
+                            }
+                        }
+                    }
+
+                    // The cursor moves by the size of the sampled transform, across as many transforms as that size covers.
+                    int remaining = chunkCount;
+                    while (true)
+                    {
+                        int take = Math.Min(remaining, cursorChunks - cursorChunk);
+                        cursorChunk += take;
+                        remaining -= take;
+                        if (remaining == 0)
+                        {
+                            break;
+                        }
+
+                        NextFirstBlock(strategies, rectangle, ref cursorX, ref cursorY);
+                        cursorStrategy = (byte)(strategies[cursorX, cursorY] >> 1);
+                        cursorChunks = widths[cursorStrategy] * heights[cursorStrategy];
+                        cursorChunk = 0;
+                        cursorLoaded = false;
                     }
                 }
+            }
+        }
+    }
+
+    /// <summary>
+    /// Moves a raster position to the first block of the next transform in a group.
+    /// </summary>
+    /// <remarks>The caller moves only to a transform that exists, so the scan always ends inside the group.</remarks>
+    /// <param name="strategies">The strategy map. Bit zero marks the first block of a transform.</param>
+    /// <param name="rectangle">The blocks of the group.</param>
+    /// <param name="x">The column of the current first block. Receives the column of the next one.</param>
+    /// <param name="y">The row of the current first block. Receives the row of the next one.</param>
+    private static void NextFirstBlock(Buffer2D<byte> strategies, Rectangle rectangle, ref int x, ref int y)
+    {
+        do
+        {
+            x++;
+            if (x == rectangle.Right)
+            {
+                x = rectangle.X;
+                y++;
+            }
+        }
+        while ((strategies[x, y] & 1) == 0);
+    }
+
+    /// <summary>
+    /// Stores the coefficients of every pass and component of one transform in the coefficient layout of the transform.
+    /// </summary>
+    /// <param name="varDct">The encoded frame.</param>
+    /// <param name="x">The column of the first block of the transform in the frame.</param>
+    /// <param name="y">The row of the first block of the transform in the frame.</param>
+    /// <param name="strategy">The raw strategy of the transform.</param>
+    /// <param name="passes">The number of passes.</param>
+    /// <param name="maximumSize">The slot length: the coefficient count of the largest used transform.</param>
+    /// <param name="destination">Receives pass p of component c in slot (p * 3) + c.</param>
+    /// <param name="gathered">Space for the 3 gathered components before the pass split.</param>
+    private static void LoadOrderTransform(
+        JxlVarDctEncoder varDct,
+        int x,
+        int y,
+        byte strategy,
+        int passes,
+        int maximumSize,
+        Span<int> destination,
+        Span<int> gathered)
+    {
+        int width = JxlCoefficientOrder.StrategyWidths[strategy];
+        int height = JxlCoefficientOrder.StrategyHeights[strategy];
+        for (int component = 0; component < 3; component++)
+        {
+            // One pass keeps the whole transform. A DCT8 block returns its own block without a copy, so it is copied here.
+            if (passes == 1)
+            {
+                Span<int> slot = destination.Slice(component * maximumSize, maximumSize);
+                ReadOnlySpan<int> full = GetTransformCoefficients(varDct, component, x, y, width, height, slot);
+                if (width * height == 1)
+                {
+                    full.CopyTo(slot);
+                }
+
+                continue;
+            }
+
+            // libjxl counts the zeros of the split coefficients of each pass.
+            Span<int> gatheredComponent = gathered.Slice(component * maximumSize, maximumSize);
+            ReadOnlySpan<int> coefficients = GetTransformCoefficients(varDct, component, x, y, width, height, gatheredComponent);
+            for (int pass = 0; pass < passes; pass++)
+            {
+                SplitPassCoefficients(coefficients, width, height, pass, destination.Slice(((3 * pass) + component) * maximumSize, maximumSize));
             }
         }
     }
@@ -349,7 +506,7 @@ internal sealed partial class JxlEncoderCore
 
     /// <summary>
     /// Stores the tokens of one component of one varblock of one pass: the nonzero count, then the coefficients in scan order up to the
-    /// last nonzero coefficient, as libjxl TokenizeCoefficients and the decoder AC coefficient reader do.
+    /// last nonzero coefficient, as libjxl and the decoder AC coefficient reader do.
     /// </summary>
     /// <param name="coefficients">The coefficients of the pass in the coefficient layout of the varblock. The lowest-frequency positions are zero.</param>
     /// <param name="order">The scan order of the pass for the order family and component of the varblock.</param>
@@ -382,8 +539,7 @@ internal sealed partial class JxlEncoderCore
         int coveredBlocks = width * height;
         int blockShift = BitOperations.Log2((uint)coveredBlocks);
 
-        // The lowest-frequency positions are zero, so the vectorized zero count gives the nonzero count without them, as libjxl
-        // NumNonZeroExceptLLF does.
+        // The lowest-frequency positions are zero, so the vectorized zero count gives the nonzero count without them, as libjxl counts it.
         int count = size - coefficients.Count(0);
 
         // The count prediction: 32 for the first block of the group, the block above in the first column, the block to the left in the
@@ -472,8 +628,7 @@ internal sealed partial class JxlEncoderCore
     }
 
     /// <summary>
-    /// Gets the part of the coefficients of one varblock that one pass of the progressive frame holds, as libjxl
-    /// ProgressiveSplitter.SplitACCoefficients splits them with shift 0.
+    /// Gets the part of the coefficients of one varblock that one pass of the progressive frame holds, as libjxl splits them with shift 0.
     /// </summary>
     /// <remarks>
     /// The layout has 8 * rows rows of 8 * columns coefficients, where columns is the longer and rows the shorter side of the varblock in
@@ -518,7 +673,7 @@ internal sealed partial class JxlEncoderCore
 
     /// <summary>
     /// Writes the HfBlockContext field of LfGlobal: the default bit, or the DC thresholds, the quantization thresholds and the block
-    /// context map, as libjxl EncodeBlockCtxMap writes them.
+    /// context map, as libjxl writes them.
     /// </summary>
     /// <param name="varDct">The encoded frame with its block context map.</param>
     /// <param name="output">The retained output buffer.</param>
@@ -543,7 +698,7 @@ internal sealed partial class JxlEncoderCore
         }
 
         // The map has 3 components, 13 order families and the quantization segments, with one DC segment. The shared writer selects the
-        // simple or the entropy-coded form, as libjxl EncodeContextMap does.
+        // simple or the entropy-coded form, as libjxl does.
         int length = 3 * JxlCoefficientOrder.OrderCount * (thresholds.Length + 1);
         using IMemoryOwner<uint> valueOwner = this.memoryAllocator.Allocate<uint>(2 * length);
         this.WriteContextMap(varDct.BlockContextMap[..length], varDct.BlockContextCount, valueOwner.GetSpan()[..(2 * length)], output);
@@ -712,8 +867,18 @@ internal sealed partial class JxlEncoderCore
 
             // The row widths must be zero: the AC streams have no rows, so a run copy uses the distance symbol 0.
             this.indexOwner = allocator.Allocate<int>((2 * groupCount) + 1, AllocationOptions.Clean);
-            this.valueOwner = allocator.Allocate<uint>(capacity);
-            this.contextOwner = allocator.Allocate<uint>(capacity);
+            try
+            {
+                this.valueOwner = allocator.Allocate<uint>(capacity);
+                this.contextOwner = allocator.Allocate<uint>(capacity);
+            }
+            catch
+            {
+                // The caller gets no instance to dispose, so return the buffers allocated before the failure here.
+                this.valueOwner?.Dispose();
+                this.indexOwner.Dispose();
+                throw;
+            }
         }
 
         /// <summary>
@@ -814,17 +979,11 @@ internal sealed partial class JxlEncoderCore
                 return;
             }
 
-            // Doubling keeps the copy cost of all growth below one copy of the final tokens.
-            int newCapacity = Math.Max(required, 2 * this.capacity);
-            IMemoryOwner<uint> values = this.allocator.Allocate<uint>(newCapacity);
-            IMemoryOwner<uint> contexts = this.allocator.Allocate<uint>(newCapacity);
-            this.valueOwner.GetSpan()[..this.TokenCount].CopyTo(values.GetSpan());
-            this.contextOwner.GetSpan()[..this.TokenCount].CopyTo(contexts.GetSpan());
-            this.valueOwner.Dispose();
-            this.contextOwner.Dispose();
-            this.valueOwner = values;
-            this.contextOwner = contexts;
-            this.capacity = newCapacity;
+            // Each buffer at least doubles, which keeps the copy cost of all growth below one copy of the final tokens. Each buffer
+            // replaces its field before the next allocation, so Dispose returns both buffers when an allocation fails.
+            JxlPatchDictionaryEncoder.EnsureCapacity(this.allocator, ref this.valueOwner, this.TokenCount, required);
+            JxlPatchDictionaryEncoder.EnsureCapacity(this.allocator, ref this.contextOwner, this.TokenCount, required);
+            this.capacity = Math.Min(this.valueOwner.Memory.Length, this.contextOwner.Memory.Length);
         }
 
         /// <summary>

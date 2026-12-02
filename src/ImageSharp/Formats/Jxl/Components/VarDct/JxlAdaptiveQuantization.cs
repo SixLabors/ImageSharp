@@ -582,14 +582,14 @@ internal static class JxlAdaptiveQuantization
     /// Sets the global scale from the median and the median absolute deviation of the whole field, then converts the field.
     /// This is one step of the butteraugli refinement loop of effort 8 and up.
     /// </summary>
-    /// <param name="allocator">The allocator of the median scratch.</param>
+    /// <param name="values">The median scratch, with one value for each block of the field. The method overwrites it.</param>
     /// <param name="quantField">The quantization field.</param>
     /// <param name="quantDc">The DC quantizer target from <see cref="InitialQuantDc"/>.</param>
     /// <param name="rawQuantField">The raw field of the same size.</param>
     /// <param name="globalScale">The global scale with sixteen fraction bits.</param>
     /// <param name="dcQuantizer">The DC quantizer.</param>
     public static void SetQuantField(
-        MemoryAllocator allocator,
+        Span<float> values,
         Buffer2D<float> quantField,
         float quantDc,
         Buffer2D<int> rawQuantField,
@@ -598,8 +598,7 @@ internal static class JxlAdaptiveQuantization
     {
         int width = quantField.Width;
         int count = width * quantField.Height;
-        using IMemoryOwner<float> owner = allocator.Allocate<float>(count);
-        Span<float> values = owner.Memory.Span[..count];
+        values = values[..count];
         for (int row = 0; row < quantField.Height; row++)
         {
             quantField.DangerousGetRowSpan(row).CopyTo(values.Slice(row * width, width));

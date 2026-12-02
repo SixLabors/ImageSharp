@@ -336,7 +336,10 @@ internal abstract partial class JxlColorConverterBase
     /// <summary>
     /// Converts a borrowed working sRGB row to native component planes and retains its alpha.
     /// </summary>
-    /// <param name="source">The mutable converted pixel row. Its alpha values remain unchanged.</param>
+    /// <param name="source">
+    /// The mutable converted pixel row. For coding XYB, it holds the linear sRGB input of the forward transform on return. Its alpha
+    /// values remain unchanged.
+    /// </param>
     /// <param name="component0">The first encoded component row, with source.Length elements.</param>
     /// <param name="component1">The second component row, or empty for luminance.</param>
     /// <param name="component2">The third component row, or empty for luminance.</param>

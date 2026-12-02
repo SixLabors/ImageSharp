@@ -198,67 +198,78 @@ internal sealed partial class JxlEncoderCore
         Span<int> copies = indexOwner.GetSpan()[..copyCapacity];
         Span<int> copyStarts = indexOwner.GetSpan().Slice(copyCapacity, streamCount + 1);
         Span<int> tokenStarts = indexOwner.GetSpan().Slice(copyCapacity + streamCount + 1, streamCount + 1);
-        int copyCount = this.FindCopies(options, values, contexts, contextCount, tokenCounts, runs, runStarts, streamStarts, rowWidths, copies, copyStarts);
-        bool useCopies = copyCount > 0;
 
-        // Without copies, the values are the tokens with their own contexts, and the run search already counted their 4/2/0 tokens. Then
-        // the streams need no token copy and no second count.
-        ReadOnlySpan<uint> tokenValues = values;
-        ReadOnlySpan<uint> tokenContexts = contexts;
-        ReadOnlySpan<uint> literalCounts = tokenCounts;
+        // The streams take the index and token owners at the end. A failure before that returns them to the pool here.
         IMemoryOwner<uint>? tokenOwner = null;
-        int tokenCount = values.Length;
-        streamStarts.CopyTo(tokenStarts);
-        if (useCopies)
+        try
         {
-            // The tokens of each stream in order, with the context of each token. A copy gives a length token in the context of its
-            // first value, marked with the copy length flag, and a distance token in the distance context after the contexts of the
-            // syntax. Each copy replaces its values with two tokens, so a stream has its value count less the copied values plus two
-            // tokens for each copy.
-            int copiedValues = 0;
-            for (int c = 0; c < copyCount; c++)
-            {
-                copiedValues += copies[(3 * c) + 1];
-            }
+            int copyCount = this.FindCopies(options, values, contexts, contextCount, tokenCounts, runs, runStarts, streamStarts, rowWidths, copies, copyStarts);
+            bool useCopies = copyCount > 0;
 
-            tokenCount = values.Length - copiedValues + (2 * copyCount);
-            tokenOwner = this.memoryAllocator.Allocate<uint>(2 * tokenCount);
-            Span<uint> storedValues = tokenOwner.GetSpan()[..tokenCount];
-            Span<uint> storedContexts = tokenOwner.GetSpan().Slice(tokenCount, tokenCount);
-            int written = 0;
-            for (int stream = 0; stream < streamCount; stream++)
+            // Without copies, the values are the tokens with their own contexts, and the run search already counted their 4/2/0 tokens. Then
+            // the streams need no token copy and no second count.
+            ReadOnlySpan<uint> tokenValues = values;
+            ReadOnlySpan<uint> tokenContexts = contexts;
+            ReadOnlySpan<uint> literalCounts = tokenCounts;
+            int tokenCount = values.Length;
+            streamStarts.CopyTo(tokenStarts);
+            if (useCopies)
             {
-                int start = streamStarts[stream];
-                int length = streamStarts[stream + 1] - start;
-                ReadOnlySpan<int> streamCopies = copies[(3 * copyStarts[stream])..(3 * copyStarts[stream + 1])];
-                int streamTokens = length + (2 * (streamCopies.Length / 3));
-                for (int c = 1; c < streamCopies.Length; c += 3)
+                // The tokens of each stream in order, with the context of each token. A copy gives a length token in the context of its
+                // first value, marked with the copy length flag, and a distance token in the distance context after the contexts of the
+                // syntax. Each copy replaces its values with two tokens, so a stream has its value count less the copied values plus two
+                // tokens for each copy.
+                int copiedValues = 0;
+                for (int c = 0; c < copyCount; c++)
                 {
-                    streamTokens -= streamCopies[c];
+                    copiedValues += copies[(3 * c) + 1];
                 }
 
-                tokenStarts[stream] = written;
-                ReadOnlySpan<uint> streamContexts = contexts.IsEmpty ? [] : contexts.Slice(start, length);
-                GetTokens(
-                    values.Slice(start, length),
-                    streamContexts,
-                    streamCopies,
-                    contextCount,
-                    storedValues.Slice(written, streamTokens),
-                    storedContexts.Slice(written, streamTokens));
+                tokenCount = values.Length - copiedValues + (2 * copyCount);
+                tokenOwner = this.memoryAllocator.Allocate<uint>(2 * tokenCount);
+                Span<uint> storedValues = tokenOwner.GetSpan()[..tokenCount];
+                Span<uint> storedContexts = tokenOwner.GetSpan().Slice(tokenCount, tokenCount);
+                int written = 0;
+                for (int stream = 0; stream < streamCount; stream++)
+                {
+                    int start = streamStarts[stream];
+                    int length = streamStarts[stream + 1] - start;
+                    ReadOnlySpan<int> streamCopies = copies[(3 * copyStarts[stream])..(3 * copyStarts[stream + 1])];
+                    int streamTokens = length + (2 * (streamCopies.Length / 3));
+                    for (int c = 1; c < streamCopies.Length; c += 3)
+                    {
+                        streamTokens -= streamCopies[c];
+                    }
 
-                written += streamTokens;
+                    tokenStarts[stream] = written;
+                    ReadOnlySpan<uint> streamContexts = contexts.IsEmpty ? [] : contexts.Slice(start, length);
+                    GetTokens(
+                        values.Slice(start, length),
+                        streamContexts,
+                        streamCopies,
+                        contextCount,
+                        storedValues.Slice(written, streamTokens),
+                        storedContexts.Slice(written, streamTokens));
+
+                    written += streamTokens;
+                }
+
+                tokenStarts[streamCount] = written;
+                tokenValues = storedValues;
+                tokenContexts = storedContexts;
+                literalCounts = [];
             }
 
-            tokenStarts[streamCount] = written;
-            tokenValues = storedValues;
-            tokenContexts = storedContexts;
-            literalCounts = [];
+            // The entropy code of all streams from their tokens. The contexts of the streams are the contexts of their syntax.
+            EntropyCode code = this.WriteEntropyCode(options, tokenValues, tokenContexts, contextCount, useCopies, [], literalCounts, output);
+            return new EntropyStreams(code, indexOwner, streamCount, copyCapacity, tokenOwner, tokenCount);
         }
-
-        // The entropy code of all streams from their tokens. The contexts of the streams are the contexts of their syntax.
-        EntropyCode code = this.WriteEntropyCode(options, tokenValues, tokenContexts, contextCount, useCopies, [], literalCounts, output);
-        return new EntropyStreams(code, indexOwner, streamCount, copyCapacity, tokenOwner, tokenCount);
+        catch
+        {
+            indexOwner.Dispose();
+            tokenOwner?.Dispose();
+            throw;
+        }
     }
 
     /// <summary>
@@ -379,102 +390,121 @@ internal sealed partial class JxlEncoderCore
         // the clustering. The fast clustering penalizes a merge with a one-symbol histogram only for forced prefix codes, as libjxl does.
         int maximumClusters = Math.Min(symbolContexts, options.Clustering == JxlClustering.Fastest ? MaximumClusterCount : MaximumFastClusterCount);
         IMemoryOwner<byte> contextMapOwner = this.memoryAllocator.Allocate<byte>(symbolContexts);
-        using IMemoryOwner<uint> clusterOwner = this.memoryAllocator.Allocate<uint>((2 * maximumClusters * stride) + (2 * (symbolContexts + maximumClusters)));
-        using IMemoryOwner<float> clusterScratchOwner = this.memoryAllocator.Allocate<float>((2 * symbolContexts) + maximumClusters);
-        Span<byte> contextMap = contextMapOwner.GetSpan()[..symbolContexts];
-        Span<uint> clusters = clusterOwner.GetSpan()[..(maximumClusters * stride)];
-        Span<uint> clusterScratchRows = clusterOwner.GetSpan().Slice(clusters.Length, clusters.Length);
-        Span<uint> totals = clusterOwner.GetSpan().Slice(2 * clusters.Length, 2 * (symbolContexts + maximumClusters));
-        Span<float> clusterScratch = clusterScratchOwner.GetSpan()[..((2 * symbolContexts) + maximumClusters)];
-        int clusterCount = ClusterHistograms(symbolCounts, stride, maximumClusters, options.ForcePrefixCodes, contextMap, clusters, totals, clusterScratch);
-        if (options.Clustering == JxlClustering.Best && clusterCount > 1)
-        {
-            clusterCount = this.MergeClusters(clusters, stride, clusterCount, contextMap);
-        }
 
-        clusters = clusters[..(clusterCount * stride)];
-
-        // The hybrid integer configuration of each cluster. libjxl chooses it after the clustering, so the search costs the tokens of a
-        // whole cluster. The searched methods recount the clusters with their configurations, and the result gives the ANS alphabet size.
-        IMemoryOwner<JxlHybridUint> configurationOwner = this.memoryAllocator.Allocate<JxlHybridUint>(clusterCount);
-        Span<JxlHybridUint> configurations = configurationOwner.GetSpan()[..clusterCount];
-        int logAlphabetSize = JxlHybridUintSearch.ChooseConfigurations(
-            options.HybridUintMethod,
-            tokenValues,
-            tokenContexts,
-            contextMap,
-            usePrefixCodes,
-            JxlHybridUint.Zero,
-            useCopies ? (uint)minimumSymbol : uint.MaxValue,
-            this.memoryAllocator,
-            stride,
-            clusters,
-            configurations);
-
-        // The stored context map: the cluster of each context of the map, with the distance context last. A token context gives its
-        // cluster. A map context without tokens gets cluster 0, as libjxl gives an empty histogram cluster 0.
-        int mapContexts = mappedContexts.IsEmpty ? symbolContexts : mappedContexts.Length + (useCopies ? 1 : 0);
-        using IMemoryOwner<byte> storedMapOwner = this.memoryAllocator.Allocate<byte>(mapContexts);
-        Span<byte> storedMap = storedMapOwner.GetSpan()[..mapContexts];
-        if (mappedContexts.IsEmpty)
+        // The entropy code takes these owners when it is returned. A failure before that returns them to the pool here.
+        IMemoryOwner<JxlHybridUint>? configurationOwner = null;
+        IMemoryOwner<ushort>? tableOwner = null;
+        IMemoryOwner<byte>? lengthOwner = null;
+        IMemoryOwner<uint>? codeOwner = null;
+        try
         {
-            contextMap.CopyTo(storedMap);
-        }
-        else
-        {
-            for (int c = 0; c < mappedContexts.Length; c++)
+            int clusterLength = (2 * maximumClusters * stride) + (2 * (symbolContexts + maximumClusters));
+            using IMemoryOwner<uint> clusterOwner = this.memoryAllocator.Allocate<uint>(clusterLength);
+            using IMemoryOwner<float> clusterScratchOwner = this.memoryAllocator.Allocate<float>((2 * symbolContexts) + maximumClusters);
+            Span<byte> contextMap = contextMapOwner.GetSpan()[..symbolContexts];
+            Span<uint> clusters = clusterOwner.GetSpan()[..(maximumClusters * stride)];
+            Span<uint> clusterScratchRows = clusterOwner.GetSpan().Slice(clusters.Length, clusters.Length);
+            Span<uint> totals = clusterOwner.GetSpan().Slice(2 * clusters.Length, 2 * (symbolContexts + maximumClusters));
+            Span<float> clusterScratch = clusterScratchOwner.GetSpan()[..((2 * symbolContexts) + maximumClusters)];
+            int clusterCount = ClusterHistograms(symbolCounts, stride, maximumClusters, options.ForcePrefixCodes, contextMap, clusters, totals, clusterScratch);
+            if (options.Clustering == JxlClustering.Best && clusterCount > 1)
             {
-                storedMap[c] = mappedContexts[c] < 0 ? (byte)0 : contextMap[mappedContexts[c]];
+                clusterCount = this.MergeClusters(clusters, stride, clusterCount, contextMap);
             }
 
-            if (useCopies)
+            clusters = clusters[..(clusterCount * stride)];
+
+            // The hybrid integer configuration of each cluster. libjxl chooses it after the clustering, so the search costs the tokens of a
+            // whole cluster. The searched methods recount the clusters with their configurations, and the result gives the ANS alphabet size.
+            configurationOwner = this.memoryAllocator.Allocate<JxlHybridUint>(clusterCount);
+            Span<JxlHybridUint> configurations = configurationOwner.GetSpan()[..clusterCount];
+            int logAlphabetSize = JxlHybridUintSearch.ChooseConfigurations(
+                options.HybridUintMethod,
+                tokenValues,
+                tokenContexts,
+                contextMap,
+                usePrefixCodes,
+                JxlHybridUint.Zero,
+                useCopies ? (uint)minimumSymbol : uint.MaxValue,
+                this.memoryAllocator,
+                stride,
+                clusters,
+                configurations);
+
+            // The stored context map: the cluster of each context of the map, with the distance context last. A token context gives its
+            // cluster. A map context without tokens gets cluster 0, as libjxl gives an empty histogram cluster 0.
+            int mapContexts = mappedContexts.IsEmpty ? symbolContexts : mappedContexts.Length + (useCopies ? 1 : 0);
+            using IMemoryOwner<byte> storedMapOwner = this.memoryAllocator.Allocate<byte>(mapContexts);
+            Span<byte> storedMap = storedMapOwner.GetSpan()[..mapContexts];
+            if (mappedContexts.IsEmpty)
             {
-                storedMap[^1] = contextMap[contextCount];
+                contextMap.CopyTo(storedMap);
             }
+            else
+            {
+                for (int c = 0; c < mappedContexts.Length; c++)
+                {
+                    storedMap[c] = mappedContexts[c] < 0 ? (byte)0 : contextMap[mappedContexts[c]];
+                }
+
+                if (useCopies)
+                {
+                    storedMap[^1] = contextMap[contextCount];
+                }
+            }
+
+            // The clusters in the order of their first context of the stored map, as libjxl stores them. Then the context map numbers the
+            // clusters densely from zero, and its move-to-front form is short.
+            this.RenumberClusters(storedMap, contextMap, clusters, stride, configurations, clusterScratchRows[..clusters.Length]);
+
+            // The stream header in the order that the decoder reads it: the copy fields, the context map of all contexts with the distance
+            // context, the code type with the ANS alphabet size, the configuration of each cluster, and the codes. A stream with one context
+            // has no context map.
+            this.WriteStreamHeader(useCopies, minimumSymbol, output);
+            if (mapContexts > 1)
+            {
+                using IMemoryOwner<uint> mapValueOwner = this.memoryAllocator.Allocate<uint>(2 * mapContexts);
+                this.WriteContextMap(storedMap, clusterCount, mapValueOwner.GetSpan()[..(2 * mapContexts)], output);
+            }
+
+            this.WriteBits(1, usePrefixCodes ? 1U : 0U, output);
+            if (!usePrefixCodes)
+            {
+                this.WriteBits(2, (uint)(logAlphabetSize - 5), output);
+            }
+
+            foreach (JxlHybridUint clusterConfiguration in configurations)
+            {
+                uint fields = clusterConfiguration.GetConfigurationBits(logAlphabetSize, out int fieldBits);
+                this.WriteBits(fieldBits, fields, output);
+            }
+
+            if (!usePrefixCodes)
+            {
+                // ANS stores a normalized distribution for each cluster and builds the encoding tables from the same alias tables as the
+                // decoder.
+                tableOwner = this.memoryAllocator.Allocate<ushort>(clusterCount * AnsClusterTableSize);
+                Span<ushort> tables = tableOwner.GetSpan()[..(clusterCount * AnsClusterTableSize)];
+                this.WriteAnsDistributions(clusters, stride, [], clusterCount, logAlphabetSize, options.AnsHistogramStrategy, tables, output);
+                return new EntropyCode(contextMapOwner, symbolContexts, configurationOwner, clusterCount, minimumSymbol, stride, tableOwner, null, null);
+            }
+
+            lengthOwner = this.memoryAllocator.Allocate<byte>(clusterCount * stride);
+            codeOwner = this.memoryAllocator.Allocate<uint>(clusterCount * stride);
+            Span<byte> lengths = lengthOwner.GetSpan()[..(clusterCount * stride)];
+            Span<uint> codes = codeOwner.GetSpan()[..(clusterCount * stride)];
+            this.WritePrefixCodes(clusters, stride, clusterCount, lengths, codes, output);
+            return new EntropyCode(contextMapOwner, symbolContexts, configurationOwner, clusterCount, minimumSymbol, stride, null, lengthOwner, codeOwner);
         }
-
-        // The clusters in the order of their first context of the stored map, as libjxl stores them. Then the context map numbers the
-        // clusters densely from zero, and its move-to-front form is short.
-        this.RenumberClusters(storedMap, contextMap, clusters, stride, configurations, clusterScratchRows[..clusters.Length]);
-
-        // The stream header in the order that the decoder reads it: the copy fields, the context map of all contexts with the distance
-        // context, the code type with the ANS alphabet size, the configuration of each cluster, and the codes. A stream with one context
-        // has no context map.
-        this.WriteStreamHeader(useCopies, minimumSymbol, output);
-        if (mapContexts > 1)
+        catch
         {
-            using IMemoryOwner<uint> mapValueOwner = this.memoryAllocator.Allocate<uint>(2 * mapContexts);
-            this.WriteContextMap(storedMap, clusterCount, mapValueOwner.GetSpan()[..(2 * mapContexts)], output);
+            contextMapOwner.Dispose();
+            configurationOwner?.Dispose();
+            tableOwner?.Dispose();
+            lengthOwner?.Dispose();
+            codeOwner?.Dispose();
+            throw;
         }
-
-        this.WriteBits(1, usePrefixCodes ? 1U : 0U, output);
-        if (!usePrefixCodes)
-        {
-            this.WriteBits(2, (uint)(logAlphabetSize - 5), output);
-        }
-
-        foreach (JxlHybridUint clusterConfiguration in configurations)
-        {
-            uint fields = clusterConfiguration.GetConfigurationBits(logAlphabetSize, out int fieldBits);
-            this.WriteBits(fieldBits, fields, output);
-        }
-
-        if (!usePrefixCodes)
-        {
-            // ANS stores a normalized distribution for each cluster and builds the encoding tables from the same alias tables as the
-            // decoder.
-            IMemoryOwner<ushort> tableOwner = this.memoryAllocator.Allocate<ushort>(clusterCount * AnsClusterTableSize);
-            Span<ushort> tables = tableOwner.GetSpan()[..(clusterCount * AnsClusterTableSize)];
-            this.WriteAnsDistributions(clusters, stride, [], clusterCount, logAlphabetSize, options.AnsHistogramStrategy, tables, output);
-            return new EntropyCode(contextMapOwner, symbolContexts, configurationOwner, clusterCount, minimumSymbol, stride, tableOwner, null, null);
-        }
-
-        IMemoryOwner<byte> lengthOwner = this.memoryAllocator.Allocate<byte>(clusterCount * stride);
-        IMemoryOwner<uint> codeOwner = this.memoryAllocator.Allocate<uint>(clusterCount * stride);
-        Span<byte> lengths = lengthOwner.GetSpan()[..(clusterCount * stride)];
-        Span<uint> codes = codeOwner.GetSpan()[..(clusterCount * stride)];
-        this.WritePrefixCodes(clusters, stride, clusterCount, lengths, codes, output);
-        return new EntropyCode(contextMapOwner, symbolContexts, configurationOwner, clusterCount, minimumSymbol, stride, null, lengthOwner, codeOwner);
     }
 
     /// <summary>
@@ -692,14 +722,23 @@ internal sealed partial class JxlEncoderCore
         int height = ((values.Length - 1) / width) + 1;
         using Buffer2D<uint> plane = this.memoryAllocator.Allocate2D<uint>(width, height);
         Buffer2D<uint> offsetLength = this.memoryAllocator.Allocate2D<uint>(width, height);
-        for (int y = 0; y < height; y++)
+        try
         {
-            int start = y * width;
-            values.Slice(start, Math.Min(width, values.Length - start)).CopyTo(plane.DangerousGetRowSpan(y));
-        }
+            for (int y = 0; y < height; y++)
+            {
+                int start = y * width;
+                values.Slice(start, Math.Min(width, values.Length - start)).CopyTo(plane.DangerousGetRowSpan(y));
+            }
 
-        Lz77HashChain.Fill(this.memoryAllocator, plane, values.Length, distanceMultiplier, candidates, Lz77HashChain.MaxWindowSize, false, offsetLength);
-        return offsetLength;
+            Lz77HashChain.Fill(this.memoryAllocator, plane, values.Length, distanceMultiplier, candidates, Lz77HashChain.MaxWindowSize, false, offsetLength);
+            return offsetLength;
+        }
+        catch
+        {
+            // The caller gets no plane to dispose when the search fails.
+            offsetLength.Dispose();
+            throw;
+        }
     }
 
     /// <summary>

@@ -203,12 +203,10 @@ internal struct JxlModularChannel : IDisposable
     /// Borrows a signed 32-bit sample region that another owner keeps, such as the quantized DC plane of a VarDCT frame.
     /// </summary>
     /// <param name="region">The sample region. Its size is the logical size of the channel.</param>
-    /// <param name="horizontalShift">The horizontal resolution shift of the channel.</param>
-    /// <param name="verticalShift">The vertical resolution shift of the channel.</param>
-    /// <returns>A ready borrowed channel. The source keeps ownership of the sample memory.</returns>
-    public static JxlModularChannel FromRegion(Buffer2DRegion<int> region, int horizontalShift, int verticalShift)
+    /// <returns>A ready borrowed channel with the resolution shift 0. The source keeps ownership of the sample memory.</returns>
+    public static JxlModularChannel FromRegion(Buffer2DRegion<int> region)
     {
-        JxlModularChannelLayout layout = new(region.Size, horizontalShift, verticalShift);
+        JxlModularChannelLayout layout = new(region.Size, 0, 0);
         return new JxlModularChannel(layout, layout.IsEmpty ? default : region, null);
     }
 

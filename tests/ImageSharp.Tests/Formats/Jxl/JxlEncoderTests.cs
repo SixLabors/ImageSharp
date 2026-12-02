@@ -76,7 +76,7 @@ public class JxlEncoderTests
     [WithFile(TestImages.Jxl.OddSizeUpsampling, PixelTypes.Rgb24, JxlExtraChannelType.SelectionMask, 2, 12, 0, false, false, false, 0F)]
     [WithFile(TestImages.Jxl.OddSizeUpsampling, PixelTypes.Rgb24, JxlExtraChannelType.ColorFilterArray, 3, 16, 0, true, false, false, 0F)]
     [WithFile(TestImages.Jxl.OddSizeUpsampling, PixelTypes.Rgb24, JxlExtraChannelType.Thermal, 1, 16, 5, false, false, false, 0F)]
-    [WithFile(TestImages.Jxl.CroppedTrafficLight, PixelTypes.Rgb24, JxlExtraChannelType.Optional, 2, 24, 0, true, false, false, 0F)]
+    [WithFile(TestImages.Jxl.Dice, PixelTypes.Rgb24, JxlExtraChannelType.Optional, 2, 24, 0, true, false, false, 0F)]
     [WithFile(TestImages.Jxl.OddSizeUpsampling, PixelTypes.Rgb24, JxlExtraChannelType.Alpha, 1, 16, 0, false, true, false, 0F)]
     [WithFile(TestImages.Jxl.OddSizeUpsampling, PixelTypes.Rgb24, JxlExtraChannelType.Alpha, 3, 32, 8, true, false, false, 0F)]
     [WithFile(TestImages.Jxl.OddSizeUpsampling, PixelTypes.Rgb24, JxlExtraChannelType.Black, 0, 8, 0, false, false, false, 0F)]
@@ -110,11 +110,11 @@ public class JxlEncoderTests
     /// run copies and the hybrid integer search from 5, greedy copies and the best clustering at 8, and optimal copies from 9.
     /// </param>
     [Theory]
-    [WithFile(TestImages.Jxl.LossyRgb3x3, PixelTypes.Rgba32 | PixelTypes.L8, 8, false, 7)]
+    [WithFile(TestImages.Jxl.Bicycles, PixelTypes.Rgba32 | PixelTypes.L8, 8, false, 7)]
     [WithFile(TestImages.Jxl.LosslessFloat, PixelTypes.Rgba64 | PixelTypes.L16, 16, false, 7)]
     [WithFile(TestImages.Jxl.LosslessFloat, PixelTypes.RgbaVector, 32, false, 7)]
-    [WithFile(TestImages.Jxl.LossyRgb3x3, PixelTypes.Rgba32, 12, false, 7)]
-    [WithFile(TestImages.Jxl.LossyRgb3x3, PixelTypes.Rgba32, 24, false, 7)]
+    [WithFile(TestImages.Jxl.Bicycles, PixelTypes.Rgba32, 12, false, 7)]
+    [WithFile(TestImages.Jxl.Bicycles, PixelTypes.Rgba32, 24, false, 7)]
     [WithFile(TestImages.Jxl.LosslessFloat, PixelTypes.Rgba32, 24, false, 7)]
     [WithFile(TestImages.Jxl.LosslessFloat, PixelTypes.Rgba32, 31, false, 7)]
     [WithFile(TestImages.Jxl.Dice, PixelTypes.Rgba32, 8, false, 7)]
@@ -155,12 +155,12 @@ public class JxlEncoderTests
     /// best clustering and the hybrid integer search from 9.
     /// </param>
     [Theory]
-    [WithFile(TestImages.Jxl.LossyRgb3x3, PixelTypes.RgbaVector, 1F, false, int.MaxValue, 7)]
-    [WithFile(TestImages.Jxl.LossyRgb3x3, PixelTypes.RgbaVector, .01F, false, int.MaxValue, 7)]
-    [WithFile(TestImages.Jxl.LossyRgb3x3, PixelTypes.RgbaVector, 3F, false, int.MaxValue, 7)]
+    [WithFile(TestImages.Jxl.Bicycles, PixelTypes.RgbaVector, 1F, false, int.MaxValue, 7)]
+    [WithFile(TestImages.Jxl.Bicycles, PixelTypes.RgbaVector, .01F, false, int.MaxValue, 7)]
+    [WithFile(TestImages.Jxl.Bicycles, PixelTypes.RgbaVector, 3F, false, int.MaxValue, 7)]
     [WithFile(TestImages.Jxl.LosslessFloat, PixelTypes.RgbaVector, 1F, false, int.MaxValue, 7)]
     [WithFile(TestImages.Jxl.LosslessFloat, PixelTypes.RgbaVector, 3F, false, int.MaxValue, 7)]
-    [WithFile(TestImages.Jxl.LossyRgb3x3, PixelTypes.RgbaVector, 1F, true, int.MaxValue, 7)]
+    [WithFile(TestImages.Jxl.Bicycles, PixelTypes.RgbaVector, 1F, true, int.MaxValue, 7)]
     [WithFile(TestImages.Jxl.LosslessFloat, PixelTypes.RgbaVector, 1F, true, int.MaxValue, 7)]
     [WithFile(TestImages.Jxl.Dice, PixelTypes.RgbaVector, 1F, false, 30208, 7)]
     [WithFile(TestImages.Jxl.Dice, PixelTypes.RgbaVector, 1F, true, 30208, 7)]
@@ -211,7 +211,7 @@ public class JxlEncoderTests
     /// </summary>
     /// <param name="provider">The original XYB reference image.</param>
     [Theory]
-    [WithFile(TestImages.Jxl.LossyRgb3x3, PixelTypes.Rgba32)]
+    [WithFile(TestImages.Jxl.Bicycles, PixelTypes.Rgba32)]
     public void EncodeDecodedXybMatchesNativePixels(TestImageProvider<Rgba32> provider)
     {
         provider.Configuration = new(new JxlConfigurationModule());
@@ -370,8 +370,8 @@ public class JxlEncoderTests
     [WithFile(TestImages.Jxl.CroppedTrafficLight, PixelTypes.Rgba32, 0F, false)]
     [WithFile(TestImages.Jxl.CroppedTrafficLightLongDuration, PixelTypes.Rgba32, 0F, false)]
     [WithFile(TestImages.Jxl.AnimationIcos4d, PixelTypes.Rgba32, 0F, false)]
-    [WithFile(TestImages.Jxl.CroppedTrafficLight, PixelTypes.Rgba32, 1F, true)]
-    [WithFile(TestImages.Jxl.AnimationIcos4d, PixelTypes.Rgba32, 1F, false)]
+    [WithFile(TestImages.Jxl.AnimationNewtonsCradle, PixelTypes.Rgba32, 1F, true)]
+    [WithFile(TestImages.Jxl.AnimationNewtonsCradle, PixelTypes.Rgba32, 1F, false)]
     public void EncodeAnimationMatchesNativePixels(TestImageProvider<Rgba32> provider, float distance, bool progressive)
         => ValidateAnimationPixels(provider, distance, progressive);
 
@@ -596,6 +596,67 @@ public class JxlEncoderTests
     }
 
     /// <summary>
+    /// Checks that a failure of any encoder allocation at effort 9 releases every encoder buffer.
+    /// </summary>
+    /// <remarks>
+    /// The grayscale images are large enough for the butteraugli search, the EPF sharpness search and the coefficient order counts, and
+    /// their text has repeated glyphs for the patch search. The 264x64 crop has two AC groups, so the token buffers grow. The color crop
+    /// tries the color palette and runs the lossless RCT search.
+    /// </remarks>
+    /// <param name="provider">The stored native pixel input.</param>
+    /// <param name="width">The width of the encoded top-left crop.</param>
+    /// <param name="height">The height of the encoded top-left crop.</param>
+    /// <param name="distance">Zero for lossless modular output or positive for lossy VarDCT output.</param>
+    /// <param name="progressive">Whether the frame is progressive.</param>
+    [Theory]
+    [WithFile(TestImages.Jxl.GrayscalePatches, PixelTypes.Rgba32, 169, 118, 0F, false)]
+    [WithFile(TestImages.Jxl.GrayscalePatches, PixelTypes.Rgba32, 169, 118, 1F, true)]
+    [WithFile(TestImages.Jxl.GrayscalePatchesVarDct, PixelTypes.Rgba32, 264, 64, 1F, false)]
+    [WithFile(TestImages.Jxl.Dice, PixelTypes.Rgba32, 64, 64, 0F, false)]
+    public void EncodeReturnsBuffersAfterEveryAllocationFailure(
+        TestImageProvider<Rgba32> provider,
+        int width,
+        int height,
+        float distance,
+        bool progressive)
+    {
+        TestMemoryAllocator allocator = new();
+        allocator.EnableNonThreadSafeLogging();
+        provider.Configuration = new(new JxlConfigurationModule()) { MemoryAllocator = allocator };
+        DecoderOptions options = new(provider.Configuration) { MaxFrames = 1, ColorProfileHandling = ColorProfileHandling.Convert, SkipMetadata = true };
+        JxlEncoder encoder = new() { Distance = distance, Effort = 9, Progressive = progressive, SkipMetadata = true };
+
+        using (Image<Rgba32> source = provider.GetImage(LibJxlReferenceDecoder.Instance, options))
+        {
+            source.Mutate(x => x.Crop(width, height));
+            long sourceBytes = allocator.LiveBufferBytes;
+
+            // Each attempt fails one more encoder allocation than the attempt before. The first attempt that does not fail has passed
+            // every allocation of the encoder.
+            for (int failedAllocation = 1; ; failedAllocation++)
+            {
+                using MemoryStream stream = new();
+                allocator.FailAtAllocation = allocator.AllocationAttemptCount + failedAllocation;
+                try
+                {
+                    source.Save(stream, encoder);
+                }
+                catch (InvalidMemoryOperationException)
+                {
+                    Assert.Equal(sourceBytes, allocator.LiveBufferBytes);
+                    continue;
+                }
+
+                Assert.Equal(sourceBytes, allocator.LiveBufferBytes);
+                Assert.True(failedAllocation > 1);
+                break;
+            }
+        }
+
+        Assert.Equal(0, allocator.LiveBufferBytes);
+    }
+
+    /// <summary>
     /// Checks cancellation before encoding and during output, including cleanup of allocator-owned workspace.
     /// </summary>
     /// <param name="provider">The stored native pixel input.</param>
@@ -667,12 +728,12 @@ public class JxlEncoderTests
     /// <param name="bits">The explicit sample precision.</param>
     /// <param name="expectedColorType">The expected encoded color model.</param>
     [Theory]
-    [WithFile(TestImages.Jxl.LossyRgb3x3, PixelTypes.L16, JxlColorType.Luminance, 0F, 16, JxlColorType.Luminance)]
-    [WithFile(TestImages.Jxl.LossyRgb3x3, PixelTypes.RgbaVector, JxlColorType.Rgb, 0F, 32, JxlColorType.Rgb)]
-    [WithFile(TestImages.Jxl.LossyRgb3x3, PixelTypes.RgbaVector, JxlColorType.Luminance, 0F, 32, JxlColorType.Luminance)]
-    [WithFile(TestImages.Jxl.LossyRgb3x3, PixelTypes.RgbaVector, JxlColorType.Rgb, 1F, 32, JxlColorType.Rgb)]
-    [WithFile(TestImages.Jxl.LossyRgb3x3, PixelTypes.RgbaVector, JxlColorType.Xyb, 1F, 32, JxlColorType.Rgb)]
-    [WithFile(TestImages.Jxl.LossyRgb3x3, PixelTypes.RgbaVector, JxlColorType.Luminance, 1F, 32, JxlColorType.Luminance)]
+    [WithFile(TestImages.Jxl.Bicycles, PixelTypes.L16, JxlColorType.Luminance, 0F, 16, JxlColorType.Luminance)]
+    [WithFile(TestImages.Jxl.Bicycles, PixelTypes.RgbaVector, JxlColorType.Rgb, 0F, 32, JxlColorType.Rgb)]
+    [WithFile(TestImages.Jxl.Bicycles, PixelTypes.RgbaVector, JxlColorType.Luminance, 0F, 32, JxlColorType.Luminance)]
+    [WithFile(TestImages.Jxl.Bicycles, PixelTypes.RgbaVector, JxlColorType.Rgb, 1F, 32, JxlColorType.Rgb)]
+    [WithFile(TestImages.Jxl.Bicycles, PixelTypes.RgbaVector, JxlColorType.Xyb, 1F, 32, JxlColorType.Rgb)]
+    [WithFile(TestImages.Jxl.Bicycles, PixelTypes.RgbaVector, JxlColorType.Luminance, 1F, 32, JxlColorType.Luminance)]
     [WithFile(TestImages.Jxl.LosslessFloat, PixelTypes.RgbaVector, JxlColorType.Luminance, 1F, 32, JxlColorType.Luminance)]
     [WithFile(TestImages.Jxl.WithIcc, PixelTypes.RgbaVector, JxlColorType.Other, 0F, 32, JxlColorType.Luminance)]
     public void EncoderOptionsOverrideMetadata<TPixel>(

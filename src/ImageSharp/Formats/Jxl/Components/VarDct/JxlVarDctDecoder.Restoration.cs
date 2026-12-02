@@ -60,10 +60,29 @@ internal sealed partial class JxlVarDctDecoder
     /// </remarks>
     public readonly struct VarDctSigmaSource : JxlRestoration.ISigmaSource
     {
+        /// <summary>
+        /// The restoration parameters of the frame.
+        /// </summary>
         private readonly JxlRestorationFilter filter;
+
+        /// <summary>
+        /// The strategy of each block: bit zero marks the first block of a transform, and bits one through seven hold the raw strategy.
+        /// </summary>
         private readonly Buffer2DRegion<byte> strategies;
+
+        /// <summary>
+        /// The raw quantizer of each block.
+        /// </summary>
         private readonly Buffer2DRegion<int> quantization;
+
+        /// <summary>
+        /// The EPF sharpness of each block.
+        /// </summary>
         private readonly Buffer2DRegion<byte> sharpness;
+
+        /// <summary>
+        /// The global scale divided by its denominator. The product with a raw quantizer is the quantizer of the sigma formula.
+        /// </summary>
         private readonly float quantizationScale;
 
         /// <summary>

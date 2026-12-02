@@ -133,7 +133,11 @@ internal sealed partial class JxlEncoderCore
             {
                 // libjxl searches lossless modular frames for patches at effort 5 and up with at most 16 bits per sample, outside its
                 // streaming mode. The patch frame goes to the destination first. LF-global of this frame then starts with the dictionary.
-                bool findPatches = !this.streaming && JxlPatchDictionaryEncoder.IsEnabled(true, this.encoder.Effort, this.bitDepth.BitsPerSample);
+                // libjxl also searches float samples of 16 bits or fewer. This encoder does not: the subtracted samples round to the
+                // sample format, so the sum with the patch is not always the source sample, and the frame is then not lossless.
+                bool findPatches = !this.streaming && this.bitDepth.ExponentBits == 0
+                    && JxlPatchDictionaryEncoder.IsEnabled(true, this.encoder.Effort, this.bitDepth.BitsPerSample);
+
                 using JxlPatchDictionaryEncoder? patches = findPatches ? this.FindModularPatches(channels, cancellationToken) : null;
 
                 this.hasPatches = patches is not null;
@@ -212,20 +216,9 @@ internal sealed partial class JxlEncoderCore
             this.WriteU32((uint)varDct.DcQuantizer, (0, 16), (5, 1), (8, 1), (16, 1), output);
             this.WriteBlockContextMap(varDct, output);
 
-            // The all-default color correlation has the color factor 84, the base correlations 0 and 1, and no DC correlation.
-            bool defaultCorrelation = varDct.ColorFactor == 84 && varDct.BaseCorrelationX == 0 && varDct.BaseCorrelationB == 1
-                && varDct.CorrelationXDc == 0 && varDct.CorrelationBDc == 0;
-
-            this.WriteBits(1, defaultCorrelation ? 1U : 0U, output);
-            if (!defaultCorrelation)
-            {
-                this.WriteU32((uint)varDct.ColorFactor, (0, 84), (0, 256), (8, 2), (16, 258), output);
-                this.WriteBits(16, HalfTypeHelper.Pack(varDct.BaseCorrelationX), output);
-                this.WriteBits(16, HalfTypeHelper.Pack(varDct.BaseCorrelationB), output);
-                this.WriteBits(8, (uint)(varDct.CorrelationXDc + 128), output);
-                this.WriteBits(8, (uint)(varDct.CorrelationBDc + 128), output);
-            }
-
+            // The encoder always uses the default color correlation: the color factor of the chroma from luma search, the base
+            // correlations 0 and 1, and no DC correlation. One set bit codes all these values.
+            this.WriteBits(1, 1, output);
             this.WriteModularGlobal(set, output);
             if (!combined)
             {
@@ -321,31 +314,36 @@ internal sealed partial class JxlEncoderCore
         MemoryAllocator allocator = this.memoryAllocator;
         JxlBitDepth depth = this.bitDepth;
         int colorCount = this.colorComponents;
-        Buffer2D<float>[] planes = new Buffer2D<float>[colorCount];
+
+        // The planes are counted as soon as they exist, so the finally block returns them when a later allocation fails.
+        InlineArray3<Buffer2D<float>> planeArray = default;
+        Span<Buffer2D<float>> planes = planeArray;
+        int planeCount = 0;
+        JxlPatchDictionaryEncoder? patches = null;
         try
         {
-            for (int c = 0; c < colorCount; c++)
+            for (; planeCount < colorCount; planeCount++)
             {
-                planes[c] = allocator.Allocate2D<float>(this.size.Width, this.size.Height);
+                Buffer2D<float> plane = allocator.Allocate2D<float>(this.size.Width, this.size.Height);
+                planes[planeCount] = plane;
                 for (int y = 0; y < this.size.Height; y++)
                 {
-                    JxlSampleConverter.Convert(channels[c].GetRow<int>(y), planes[c].DangerousGetRowSpan(y), depth, depth);
+                    JxlSampleConverter.Convert(channels[planeCount].GetRow<int>(y), plane.DangerousGetRowSpan(y), depth, depth);
                 }
             }
 
+            planes = planes[..colorCount];
             ReadOnlySpan<Buffer2D<float>> colors = colorCount == 1 ? [planes[0], planes[0], planes[0]] : planes;
 
             // A lossless frame has the distance 0, so the dot search does not run.
-            JxlPatchDictionaryEncoder? patches = JxlPatchDictionaryEncoder.Find(
-                colors, this.size, false, false, this.extraChannels.Length, allocator, cancellationToken);
-
+            patches = JxlPatchDictionaryEncoder.Find(colors, this.size, false, false, this.extraChannels.Length, allocator, cancellationToken);
             if (patches is null)
             {
                 return null;
             }
 
             patches.QuantizeLossless(colorCount, depth, allocator);
-            patches.SubtractFrom(planes);
+            patches.Apply(planes, true);
             for (int c = 0; c < colorCount; c++)
             {
                 for (int y = 0; y < this.size.Height; y++)
@@ -354,13 +352,17 @@ internal sealed partial class JxlEncoderCore
                 }
             }
 
-            return patches;
+            JxlPatchDictionaryEncoder result = patches;
+            patches = null;
+            return result;
         }
         finally
         {
-            foreach (Buffer2D<float>? plane in planes)
+            // The dictionary is still set only when a step after the search failed. Then the caller never receives it.
+            patches?.Dispose();
+            foreach (Buffer2D<float> plane in planeArray[..planeCount])
             {
-                plane?.Dispose();
+                plane.Dispose();
             }
         }
     }
@@ -713,14 +715,14 @@ internal sealed partial class JxlEncoderCore
                 }
                 else if (varDct is not null && stream < firstModularDcStream)
                 {
-                    // The VarDCT DC stream of the DC group: the quantized DC in Y, X, B order (libjxl AddVarDCTDC).
+                    // The VarDCT DC stream of the DC group: the quantized DC in Y, X, B order.
                     Rectangle blocks = GetDcGroupBlocks(stream - firstVarDctDcStream, dcColumns, groupDimension, varDct.Blocks);
                     AddVarDctDcChannels(varDct, blocks, channels);
-                    streamOptions[stream] = GetVarDctDcOptions(varDctOptions, effort, varDct);
+                    streamOptions[stream] = GetVarDctDcOptions(varDctOptions, effort);
                 }
                 else if (varDct is not null && stream >= firstAcMetadataStream && stream < firstQuantizationTableStream)
                 {
-                    // The AC metadata stream of the DC group (libjxl AddACMetadata).
+                    // The AC metadata stream of the DC group.
                     Rectangle blocks = GetDcGroupBlocks(stream - firstAcMetadataStream, dcColumns, groupDimension, varDct.Blocks);
                     AddAcMetadataChannels(allocator, varDct, blocks, channels);
                     streamOptions[stream] = GetAcMetadataOptions(varDctOptions, effort);
@@ -764,7 +766,7 @@ internal sealed partial class JxlEncoderCore
             ReadOnlySpan<JxlModularChannel> allChannels = CollectionsMarshal.AsSpan(channels);
             using JxlModularEncoderTree tree = new(allocator);
 
-            // libjxl ComputeTree: a VarDCT frame and the modular frames of effort 4 and higher get one tree for each run of streams of the
+            // As in libjxl, a VarDCT frame and the modular frames of effort 4 and higher get one tree for each run of streams of the
             // same kind, merged on the stream ID. A modular frame has one run. Efforts 2 and 3 of a modular frame use one fixed tree, and
             // effort 1 one gradient leaf.
             if (effort >= 4 || !modularMode)
@@ -870,7 +872,7 @@ internal sealed partial class JxlEncoderCore
     }
 
     /// <summary>
-    /// Learns or selects one tree for each run of streams with samples, and merges the trees on the stream ID, as libjxl ComputeTree does.
+    /// Learns or selects one tree for each run of streams with samples, and merges the trees on the stream ID, as libjxl does.
     /// </summary>
     /// <param name="allocator">The allocator of the run trees.</param>
     /// <param name="channels">The channels of all streams, in stream order.</param>
@@ -1060,12 +1062,12 @@ internal sealed partial class JxlEncoderCore
         {
             int component = encodedComponent < 2 ? encodedComponent ^ 1 : encodedComponent;
             Rectangle region = new(blocks.X, (component * blockRows) + blocks.Y, blocks.Width, blocks.Height);
-            channels.Add(JxlModularChannel.FromRegion(dc.GetSubRegion(region), 0, 0));
+            channels.Add(JxlModularChannel.FromRegion(dc.GetSubRegion(region)));
         }
     }
 
     /// <summary>
-    /// Adds the channels of the AC metadata stream of one DC group, as libjxl AddACMetadata builds them: the Y-to-X and Y-to-B correlation
+    /// Adds the channels of the AC metadata stream of one DC group, as libjxl builds them: the Y-to-X and Y-to-B correlation
     /// of each 64x64 tile, the raw strategy and the quantizer minus one of each transform, and the EPF sharpness of each block.
     /// </summary>
     /// <param name="allocator">The allocator of the channels. The channel list owns them.</param>
@@ -1137,40 +1139,26 @@ internal sealed partial class JxlEncoderCore
     }
 
     /// <summary>
-    /// Gets the tree options of a VarDCT DC stream, as libjxl AddVarDCTDC sets them.
+    /// Gets the tree options of a VarDCT DC stream, as libjxl sets them.
     /// </summary>
     /// <param name="options">The default options of the frame, with the learned tree kind.</param>
     /// <param name="effort">The encoding effort, from 1 to 10.</param>
-    /// <param name="varDct">The quantized VarDCT frame.</param>
     /// <returns>The options of the stream.</returns>
-    private static JxlModularTreeOptions GetVarDctDcOptions(in JxlModularTreeOptions options, int effort, JxlVarDctEncoder varDct)
+    private static JxlModularTreeOptions GetVarDctDcOptions(in JxlModularTreeOptions options, int effort)
     {
-        // The DC uses the weighted predictor alone, with the fixed weighted DC tree up to effort 7. From effort 8, a linear DC learns
-        // its tree with the variable predictor set at effort 9 and up, or the best predictor at effort 8. A nonlinear DC keeps the
-        // weighted predictor, because its quantization predicts with it. The gradient DC selects the fixed gradient DC tree.
-        JxlModularTreeOptions result = options with
+        // The DC uses the weighted predictor alone at every effort, with the fixed weighted DC tree up to effort 7. From effort 8, the
+        // stream learns its tree. From effort 4, the nonlinear DC quantization also predicts with the weighted predictor.
+        return options with
         {
             MaxChannelSize = MaximumStreamChannelSize,
             Predictor = JxlModularTreePredictor.Weighted,
             TreeMode = JxlModularTreeMode.WeightedOnly,
             TreeKind = effort <= 7 ? JxlModularTreeKind.WeightedFixedDc : options.TreeKind,
         };
-
-        if (effort >= 8 && varDct.DcPrecision == 0)
-        {
-            result = result with
-            {
-                Predictor = effort >= 9 ? JxlModularTreePredictor.Variable : JxlModularTreePredictor.Best,
-                TreeMode = JxlModularTreeMode.Default,
-                TreeKind = JxlModularTreeKind.Learn,
-            };
-        }
-
-        return varDct.DcUsesGradient ? result with { TreeKind = JxlModularTreeKind.GradientFixedDc } : result;
     }
 
     /// <summary>
-    /// Gets the tree options of an AC metadata stream, as libjxl AddACMetadata sets them.
+    /// Gets the tree options of an AC metadata stream, as libjxl sets them.
     /// </summary>
     /// <param name="options">The default options of the frame, with the learned tree kind.</param>
     /// <param name="effort">The encoding effort, from 1 to 10.</param>

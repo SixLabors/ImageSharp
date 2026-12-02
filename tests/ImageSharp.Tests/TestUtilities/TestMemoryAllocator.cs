@@ -44,6 +44,11 @@ internal class TestMemoryAllocator : MemoryAllocator
     /// </summary>
     public int FailAtAllocation { get; set; }
 
+    /// <summary>
+    /// Gets the number of allocation attempts so far, including failed attempts. The next attempt is this value plus one.
+    /// </summary>
+    public int AllocationAttemptCount => this.nextAllocationId;
+
     public IReadOnlyList<AllocationRequest> AllocationLog
         => this.allocationLog ?? throw new InvalidOperationException("Call TestMemoryAllocator.EnableLogging() first!");
 

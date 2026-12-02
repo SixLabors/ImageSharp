@@ -163,14 +163,23 @@ internal sealed partial class JxlButteraugliComparator : IDisposable
             return;
         }
 
-        this.level = new Level(allocator, red, green, blue, parameters);
-
-        // The half-resolution image rounds up. The reference encoder adds its map only when both sides are at least eight pixels.
-        int halfWidth = (this.Width + 1) / 2;
-        int halfHeight = (this.Height + 1) / 2;
-        if (halfWidth >= MinimumSize && halfHeight >= MinimumSize)
+        try
         {
-            this.half = new HalfResolution(allocator, red, green, blue, parameters);
+            this.level = new Level(allocator, red, green, blue, parameters);
+
+            // The half-resolution image rounds up. The reference encoder adds its map only when both sides are at least eight pixels.
+            int halfWidth = (this.Width + 1) / 2;
+            int halfHeight = (this.Height + 1) / 2;
+            if (halfWidth >= MinimumSize && halfHeight >= MinimumSize)
+            {
+                this.half = new HalfResolution(allocator, red, green, blue, parameters);
+            }
+        }
+        catch
+        {
+            // The caller gets no instance to dispose. Release the full-resolution analysis when the half-resolution analysis fails.
+            this.Dispose();
+            throw;
         }
     }
 
@@ -306,16 +315,25 @@ internal sealed partial class JxlButteraugliComparator : IDisposable
         {
             int width = (red.Width + 1) / 2;
             int height = (red.Height + 1) / 2;
-            this.Red = allocator.Allocate2D<float>(width, height, true);
-            this.Green = allocator.Allocate2D<float>(width, height, true);
-            this.Blue = allocator.Allocate2D<float>(width, height, true);
-            this.Diffmap = allocator.Allocate2D<float>(width, height, true);
+            try
+            {
+                this.Red = allocator.Allocate2D<float>(width, height, true);
+                this.Green = allocator.Allocate2D<float>(width, height, true);
+                this.Blue = allocator.Allocate2D<float>(width, height, true);
+                this.Diffmap = allocator.Allocate2D<float>(width, height, true);
 
-            // The subsampled reference planes are only needed to build the analysis. The same planes then hold each subsampled distorted image.
-            SubSample(red, this.Red);
-            SubSample(green, this.Green);
-            SubSample(blue, this.Blue);
-            this.Level = new Level(allocator, this.Red, this.Green, this.Blue, parameters);
+                // The subsampled reference planes are only needed to build the analysis. The same planes then hold each subsampled distorted image.
+                SubSample(red, this.Red);
+                SubSample(green, this.Green);
+                SubSample(blue, this.Blue);
+                this.Level = new Level(allocator, this.Red, this.Green, this.Blue, parameters);
+            }
+            catch
+            {
+                // The caller gets no instance to dispose. Release the planes that were allocated before the failure.
+                this.Dispose();
+                throw;
+            }
         }
 
         /// <summary>
@@ -358,13 +376,16 @@ internal sealed partial class JxlButteraugliComparator : IDisposable
         }
 
         /// <inheritdoc/>
+        /// <remarks>
+        /// A failed constructor also calls this method, so a member can be <see langword="null"/>.
+        /// </remarks>
         public void Dispose()
         {
-            this.Level.Dispose();
-            this.Red.Dispose();
-            this.Green.Dispose();
-            this.Blue.Dispose();
-            this.Diffmap.Dispose();
+            this.Level?.Dispose();
+            this.Red?.Dispose();
+            this.Green?.Dispose();
+            this.Blue?.Dispose();
+            this.Diffmap?.Dispose();
         }
     }
 }

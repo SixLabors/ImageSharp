@@ -635,7 +635,7 @@ internal sealed partial class JxlEncoderCore : IDisposable
         // A modular frame selects its group size by the image size. VarDCT and fast lossless frames use 256 pixels.
         bool modularFrame = !this.usesXyb && !this.fastLossless;
         this.layout = new FrameLayout(size, modularFrame ? FrameLayout.GetModularGroupSizeShift(size) : 1);
-        this.streaming = UsesStreamingEncoding(encoder.Effort, this.distance, this.usesXyb && encoder.Progressive, this.layout.GroupCount);
+        this.streaming = UsesStreamingEncoding(encoder.Effort, this.distance, encoder.Progressive, this.layout.GroupCount);
 
         // Modular and VarDCT frames convert the image row by row into whole-image planes, so their scratch rows span the image width.
         // The fast lossless mode converts each coding group.
@@ -702,8 +702,12 @@ internal sealed partial class JxlEncoderCore : IDisposable
             {
                 // The VarDCT frame keeps the whole-frame XYB planes and the quantized frame data until all sections are written.
                 // As in libjxl, the butteraugli search maps the value one to 80 nits, or to the intensity target for PQ and HLG.
-                float butteraugliIntensity = this.transferCharacteristics is CicpTransferCharacteristics.SmpteSt2084 or CicpTransferCharacteristics.AribStdB67
-                    ? this.intensityTarget : 80F;
+                // The test reads the transfer function of the image header. The header signals PQ or HLG only when it has no ICC
+                // profile and no gamma, because it writes the profile or the gamma in place of the transfer function.
+                bool headerSignalsPqOrHlg = this.profile is null && this.gamma is null
+                    && this.transferCharacteristics is CicpTransferCharacteristics.SmpteSt2084 or CicpTransferCharacteristics.AribStdB67;
+
+                float butteraugliIntensity = headerSignalsPqOrHlg ? this.intensityTarget : 80F;
                 varDct = new(
                     allocator,
                     size,
@@ -746,27 +750,27 @@ internal sealed partial class JxlEncoderCore : IDisposable
     /// </summary>
     /// <param name="effort">The encoder effort from 1 through 10.</param>
     /// <param name="distance">The perceptual distance, or 0 for lossless coding.</param>
-    /// <param name="progressiveAc">Whether the frame has progressive AC passes.</param>
+    /// <param name="progressive">Whether the frame is progressive: progressive AC passes, or a progressive lossless frame.</param>
     /// <param name="groupCount">The number of groups of the frame.</param>
     /// <returns><see langword="true"/> when libjxl uses the streaming mode.</returns>
     /// <remarks>
     /// <para>
     /// libjxl keeps the whole frame for effort 10, for efforts 8 and 9 above distance 0.5, and for effort 7 from distance 3. It also
-    /// keeps the whole frame when the frame has at most 8 groups, or progressive AC passes. Otherwise it encodes the frame in its
+    /// keeps the whole frame when the frame has at most 8 groups, or when it is progressive. Otherwise it encodes the frame in its
     /// streaming mode. That mode has no patch search and no butteraugli search.
     /// </para>
     /// <para>
     /// libjxl also keeps the whole frame for LF frames, resampling and a lossy palette. The encoder does not write those features.
     /// </para>
     /// </remarks>
-    private static bool UsesStreamingEncoding(int effort, float distance, bool progressiveAc, int groupCount)
+    private static bool UsesStreamingEncoding(int effort, float distance, bool progressive, int groupCount)
     {
         if (effort == 10 || (effort >= 8 && distance > .5F) || (effort == 7 && distance >= 3F))
         {
             return false;
         }
 
-        return groupCount > 8 && !progressiveAc;
+        return groupCount > 8 && !progressive;
     }
 
     /// <summary>
@@ -1550,6 +1554,18 @@ internal sealed partial class JxlEncoderCore : IDisposable
                 first.CopyTo(varDct.GetColorRow(0, bounds.Y + y)[bounds.X..]);
                 second.CopyTo(varDct.GetColorRow(1, bounds.Y + y)[bounds.X..]);
                 third.CopyTo(varDct.GetColorRow(2, bounds.Y + y)[bounds.X..]);
+
+                // The XYB converter expands the borrowed row to linear sRGB in place before its forward transform. The butteraugli
+                // search uses these values as its reference. They come before the forward XYB, which clamps negative mixed values.
+                if (varDct.UsesLinearFrame)
+                {
+                    SimdUtils.DeinterleaveFloatPlanes(
+                        vectors,
+                        varDct.GetLinearRow(0, bounds.Y + y).Slice(bounds.X, bounds.Width),
+                        varDct.GetLinearRow(1, bounds.Y + y).Slice(bounds.X, bounds.Width),
+                        varDct.GetLinearRow(2, bounds.Y + y).Slice(bounds.X, bounds.Width),
+                        []);
+                }
             }
             else
             {
@@ -1977,11 +1993,23 @@ internal sealed partial class JxlEncoderCore : IDisposable
         }
 
         this.WriteBits(2, 0, output); // Empty frame name.
+        this.WriteFrameHeaderEnd(this.varDct?.UsesGaborish ?? false, this.varDct?.EpfIterations ?? 0, sectionSizes, output);
+    }
 
+    /// <summary>
+    /// Writes the last frame header fields: the restoration filter, the frame extensions and the table of contents.
+    /// </summary>
+    /// <param name="gaborish">Whether the frame uses Gaborish with the default weights.</param>
+    /// <param name="iterations">
+    /// The number of EPF iterations, from 0 through 3, with the default parameters. A nonzero count also writes the sharpness field,
+    /// which only VarDCT frames have, so a modular frame passes 0.
+    /// </param>
+    /// <param name="sectionSizes">The complete ordered byte lengths of the sections.</param>
+    /// <param name="output">The retained output buffer.</param>
+    private void WriteFrameHeaderEnd(bool gaborish, int iterations, ReadOnlySpan<uint> sectionSizes, Span<byte> output)
+    {
         // The restoration filter (ISO/IEC 18181-1, RestorationFilter). The all-default form selects Gaborish with default weights and two
         // EPF iterations with default parameters, so it replaces the explicit fields when the frame uses exactly those.
-        bool gaborish = this.varDct?.UsesGaborish ?? false;
-        int iterations = this.varDct?.EpfIterations ?? 0;
         if (gaborish && iterations == 2)
         {
             this.WriteBits(1, 1, output);
@@ -2065,22 +2093,8 @@ internal sealed partial class JxlEncoderCore : IDisposable
         this.WriteBits(1, 1, output); // Save the samples before the color transform.
         this.WriteBits(2, 0, output); // Empty frame name.
 
-        // A modular frame has no Gaborish and no EPF iterations, so the restoration filter is not the all-default form.
-        this.WriteBits(1, 0, output);
-        this.WriteBits(1, 0, output); // No Gaborish.
-        this.WriteBits(2, 0, output); // No EPF iterations.
-        this.WriteBits(2, 0, output); // No restoration extensions.
-
-        this.WriteBits(2, 0, output); // No frame extensions.
-        this.WriteBits(1, 0, output); // Natural section order; no TOC permutation.
-        this.WriteBits((-this.pendingBits) & 7, 0, output);
-
-        foreach (uint sectionSize in sectionSizes)
-        {
-            this.WriteU32(sectionSize, (10, 0), (14, 1024), (22, 17408), (30, 4211712), output);
-        }
-
-        this.FlushBits(output);
+        // A modular frame has no Gaborish and no EPF iterations.
+        this.WriteFrameHeaderEnd(false, 0, sectionSizes, output);
     }
 
     /// <summary>

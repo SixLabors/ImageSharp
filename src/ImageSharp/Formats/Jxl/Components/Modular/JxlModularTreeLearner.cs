@@ -130,9 +130,20 @@ internal static partial class JxlModularTreeLearner
         Span<uint> channelSampleCounts = channelCountOwner.Memory.Span;
         Span<int> channelIds = channelIdOwner.Memory.Span;
 
-        // The quantization samples grow while they are collected, so the owners change. They are released in the finally block.
+        // The quantization samples grow while they are collected, so the owners change. They are released in the finally block, and
+        // the first owner also when the second allocation fails.
         IMemoryOwner<int> pixelOwner = allocator.Allocate<int>(InitialPixelSampleCapacity);
-        IMemoryOwner<int> differenceOwner = allocator.Allocate<int>(InitialPixelSampleCapacity);
+        IMemoryOwner<int> differenceOwner;
+        try
+        {
+            differenceOwner = allocator.Allocate<int>(InitialPixelSampleCapacity);
+        }
+        catch
+        {
+            pixelOwner.Dispose();
+            throw;
+        }
+
         try
         {
             int pixelSampleCount = 0;

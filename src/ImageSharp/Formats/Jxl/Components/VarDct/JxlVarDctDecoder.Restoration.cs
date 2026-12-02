@@ -37,7 +37,14 @@ internal sealed partial class JxlVarDctDecoder
         }
 
         VarDctSigmaSource sigma = new(frame.RestorationFilter, this.Strategies, this.Quantization, this.Sharpness, this.GlobalScale);
-        JxlRestoration.Apply(this.reconstructedChannels, size, frame.RestorationFilter, sigma, allocator, cancellationToken);
+        Rectangle bounds = new(Point.Empty, size);
+        Buffer2D<float>[] channels = this.reconstructedChannels;
+        JxlRestoration.Apply(
+            [channels[0].GetRegion(bounds), channels[1].GetRegion(bounds), channels[2].GetRegion(bounds)],
+            frame.RestorationFilter,
+            sigma,
+            allocator,
+            cancellationToken);
     }
 
     /// <summary>
@@ -81,7 +88,7 @@ internal sealed partial class JxlVarDctDecoder
         private readonly Buffer2DRegion<byte> sharpness;
 
         /// <summary>
-        /// The global scale divided by its denominator. The product with a raw quantizer is the quantizer of the sigma formula.
+        /// The global scale divided by its denominator. The product of this value and a raw quantizer is the quantizer of the sigma formula.
         /// </summary>
         private readonly float quantizationScale;
 
@@ -93,7 +100,7 @@ internal sealed partial class JxlVarDctDecoder
         /// The strategy of each block. Bit zero marks the first block of a transform, and bits one through seven hold the raw strategy.
         /// </param>
         /// <param name="quantization">The raw quantizer of each block. Only the first block of each transform is read.</param>
-        /// <param name="sharpness">The EPF sharpness of each block, from 0 through 7.</param>
+        /// <param name="sharpness">The EPF sharpness of each block, from 0 to 7.</param>
         /// <param name="globalScale">The global scale of the frame, with sixteen fraction bits.</param>
         public VarDctSigmaSource(
             JxlRestorationFilter filter,

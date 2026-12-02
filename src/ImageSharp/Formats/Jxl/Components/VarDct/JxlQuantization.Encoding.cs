@@ -56,9 +56,12 @@ internal static partial class JxlQuantization
     /// <summary>
     /// Selects the X and B matrix scale codes of a VarDCT frame.
     /// </summary>
-    /// <param name="x">The X plane, padded to whole blocks, before inverse Gaborish.</param>
-    /// <param name="y">The Y plane, with the same layout.</param>
-    /// <param name="b">The B plane, with the same layout.</param>
+    /// <param name="x">
+    /// The X plane area of the statistics, padded to whole blocks, before inverse Gaborish. This is the whole frame, or the first DC
+    /// group in the streaming mode.
+    /// </param>
+    /// <param name="y">The Y plane area, with the same layout.</param>
+    /// <param name="b">The B plane area, with the same layout.</param>
     /// <param name="distance">The positive perceptual distance.</param>
     /// <param name="effort">The encoder effort, from 1 through 10.</param>
     /// <param name="xScale">The 3-bit X scale code. Each code above two multiplies the X weights by 1.25.</param>
@@ -67,7 +70,14 @@ internal static partial class JxlQuantization
     /// The X code starts at three and increases by one at each distance above 2.5, 5.5 and 9.5. At effort 7 and up, the
     /// largest neighbor differences of the frame can increase both codes. Frames with sharp chroma edges then keep more chroma precision.
     /// </remarks>
-    public static void ComputeMatrixScales(Buffer2D<float> x, Buffer2D<float> y, Buffer2D<float> b, float distance, int effort, out int xScale, out int bScale)
+    public static void ComputeMatrixScales(
+        Buffer2DRegion<float> x,
+        Buffer2DRegion<float> y,
+        Buffer2DRegion<float> b,
+        float distance,
+        int effort,
+        out int xScale,
+        out int bScale)
     {
         xScale = 3;
         xScale += distance > 2.5F ? 1 : 0;

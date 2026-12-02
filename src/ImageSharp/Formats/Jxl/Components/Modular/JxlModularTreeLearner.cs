@@ -55,16 +55,6 @@ internal static partial class JxlModularTreeLearner
     private const int InitialPixelSampleCapacity = 1024;
 
     /// <summary>
-    /// The first state word of the sample selection generator, xorshift128+.
-    /// </summary>
-    private const ulong RandomSeed0 = 0x94D049BB133111EB;
-
-    /// <summary>
-    /// The second state word of the sample selection generator. The quantization sample generator adds the stream ID to it.
-    /// </summary>
-    private const ulong RandomSeed1 = 0xBF58476D1CE4E5B9;
-
-    /// <summary>
     /// Gets the 33 sorted split values of the fixed DC trees.
     /// </summary>
     private static ReadOnlySpan<int> FixedTreeCutoffs =>
@@ -130,8 +120,8 @@ internal static partial class JxlModularTreeLearner
         Span<uint> channelSampleCounts = channelCountOwner.Memory.Span;
         Span<int> channelIds = channelIdOwner.Memory.Span;
 
-        // The quantization samples grow while they are collected, so the owners change. They are released in the finally block, and
-        // the first owner also when the second allocation fails.
+        // The quantization samples grow during the collection, so the owners change. The finally block disposes both owners. If the
+        // second allocation fails, the catch block disposes the first owner.
         IMemoryOwner<int> pixelOwner = allocator.Allocate<int>(InitialPixelSampleCapacity);
         IMemoryOwner<int> differenceOwner;
         try
@@ -293,7 +283,7 @@ internal static partial class JxlModularTreeLearner
                     return;
                 }
 
-                // Channel 0 and 1 are the chroma from luma factors, channel 2 the AC strategy and the quantization field, and channel 3 the
+                // Channel 0 and 1 are the chroma-from-luma factors, channel 2 the AC strategy and the quantization field, and channel 3 the
                 // edge-preserving filter field. Each split names its left child. The right child follows the left child.
                 // Nodes 0 to 2 split on the channel.
                 AddSplit(tree, 0, 1, 1);
@@ -304,7 +294,7 @@ internal static partial class JxlModularTreeLearner
                 AddSplit(tree, 6, 3, 21);
                 AddSplit(tree, 2, 0, 7);
 
-                // Nodes 5 and 6 are the chroma from luma factors.
+                // Nodes 5 and 6 are the chroma-from-luma factors.
                 tree.Add(JxlModularEncoderTree.Node.Leaf(JxlModularTreePredictor.Gradient));
                 tree.Add(JxlModularEncoderTree.Node.Leaf(JxlModularTreePredictor.Gradient));
 
@@ -607,13 +597,13 @@ internal static partial class JxlModularTreeLearner
         Span<int> differences = differenceOwner.Memory.Span;
 
         // The gaps between selected samples follow a geometric distribution, so each sample is selected with the given fraction.
-        ulong state0 = RandomSeed0;
-        ulong state1 = RandomSeed1 + (ulong)streamId;
+        // The quantization sample generator adds the stream ID to the second seed word.
+        JxlXorShift128Plus random = new((ulong)streamId);
         int index = 0;
         int y = 0;
         ulong x = 0;
-        AdvanceSample(channels, selectedIds, NextGeometric(ref state0, ref state1, inverseLog), ref index, ref y, ref x);
-        for (; index < selectedIds.Length; AdvanceSample(channels, selectedIds, NextGeometric(ref state0, ref state1, inverseLog) + 1, ref index, ref y, ref x))
+        AdvanceSample(channels, selectedIds, NextGeometric(ref random, inverseLog), ref index, ref y, ref x);
+        for (; index < selectedIds.Length; AdvanceSample(channels, selectedIds, NextGeometric(ref random, inverseLog) + 1, ref index, ref y, ref x))
         {
             // The random gaps can select more samples than the expected count. The storage then grows, and the spans follow it.
             if (sampleCount == pixels.Length)
@@ -696,7 +686,7 @@ internal static partial class JxlModularTreeLearner
     /// <param name="channels">The channels of the stream. The earlier channels are the references.</param>
     /// <param name="channelIndex">The channel.</param>
     /// <param name="streamId">The stream ID, property 1.</param>
-    /// <param name="weightedPredictor">The weighted predictor with the header of the stream. The method resets it for the channel.</param>
+    /// <param name="weightedPredictor">The weighted predictor with the header of the stream. This method resets it for the channel.</param>
     /// <param name="options">The tree options of the stream.</param>
     /// <param name="samples">The sample set.</param>
     /// <param name="properties">The scratch property rows, at least the property row count times the channel width.</param>
@@ -737,8 +727,7 @@ internal static partial class JxlModularTreeLearner
 
         // A sample is selected when the high half of the next random value is at most this threshold.
         ulong threshold = (ulong)((ulong.MaxValue >> 32) * pixelFraction);
-        ulong state0 = RandomSeed0;
-        ulong state1 = RandomSeed1;
+        JxlXorShift128Plus random = new(0);
         samples.PrepareForSamples((long)((pixelFraction * height * width) + 64));
 
         // One predictor needs only its own prediction. A predictor set needs all of them, indexed by predictor code.
@@ -766,7 +755,7 @@ internal static partial class JxlModularTreeLearner
             // The random sequence is serial, so the selection is a scalar loop. Only the selected columns compute predictions.
             for (int x = 0; x < width; x++)
             {
-                if ((NextRandom(ref state0, ref state1) >> 32) > threshold)
+                if ((random.Next() >> 32) > threshold)
                 {
                     continue;
                 }
@@ -788,34 +777,15 @@ internal static partial class JxlModularTreeLearner
     }
 
     /// <summary>
-    /// Gets the next value of the xorshift128+ generator.
-    /// </summary>
-    /// <param name="state0">The first state word.</param>
-    /// <param name="state1">The second state word.</param>
-    /// <returns>The sum of the two state words before the step.</returns>
-    private static ulong NextRandom(ref ulong state0, ref ulong state1)
-    {
-        ulong mixed = state0;
-        ulong next = state1;
-        ulong result = mixed + next;
-        state0 = next;
-        mixed ^= mixed << 23;
-        mixed ^= next ^ (mixed >> 18) ^ (next >> 5);
-        state1 = mixed;
-        return result;
-    }
-
-    /// <summary>
     /// Gets the next value of a geometric distribution: the number of failed trials before the first success.
     /// </summary>
-    /// <param name="state0">The first state word of the generator.</param>
-    /// <param name="state1">The second state word of the generator.</param>
+    /// <param name="random">The generator.</param>
     /// <param name="inverseLog">One divided by the natural logarithm of one minus the success probability.</param>
     /// <returns>The number of failed trials.</returns>
-    private static uint NextGeometric(ref ulong state0, ref ulong state1, float inverseLog)
+    private static uint NextGeometric(ref JxlXorShift128Plus random, float inverseLog)
     {
         // The top 23 bits are the mantissa of a float in [1, 2). Minus one, this is a uniform float in [0, 1).
-        float uniform = BitConverter.UInt32BitsToSingle((uint)(NextRandom(ref state0, ref state1) >> 41) | 0x3F800000U) - 1F;
+        float uniform = BitConverter.UInt32BitsToSingle((uint)(random.Next() >> 41) | 0x3F800000U) - 1F;
         return (uint)(MathF.Log(1F - uniform) * inverseLog);
     }
 }

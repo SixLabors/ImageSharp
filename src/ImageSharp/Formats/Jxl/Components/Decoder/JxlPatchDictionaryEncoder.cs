@@ -190,14 +190,14 @@ internal sealed class JxlPatchDictionaryEncoder : IDisposable
 
     /// <summary>
     /// The color channels of the patch frame: Y, X and B minus Y for a lossy XYB frame, or the color samples of a lossless frame.
-    /// <see cref="QuantizeXyb"/> or <see cref="QuantizeLossless"/> allocates them. The first <see cref="quantizedChannelCount"/>
-    /// entries are valid, and this instance owns them.
+    /// <see cref="QuantizeXyb"/> or <see cref="QuantizeLossless"/> allocates them. Only the first <see cref="quantizedChannelCount"/>
+    /// entries are valid. This instance owns these entries.
     /// </summary>
     private InlineArray3<JxlModularChannel> quantizedChannels;
 
     /// <summary>
-    /// The number of allocated <see cref="quantizedChannels"/>: 3 for a lossy XYB patch frame, 1 or 3 for a lossless patch frame,
-    /// or 0 before the quantization.
+    /// The number of allocated <see cref="quantizedChannels"/>: 3 for a lossy XYB patch frame, and 1 or 3 for a lossless patch frame.
+    /// Before the quantization, the number is 0. After a failed allocation, the number can be smaller than the channel count.
     /// </summary>
     private int quantizedChannelCount;
 
@@ -212,7 +212,7 @@ internal sealed class JxlPatchDictionaryEncoder : IDisposable
     private int lfFactorCount;
 
     /// <summary>
-    /// Indicates whether the owned buffers have been released.
+    /// Indicates whether this instance disposed the owned buffers.
     /// </summary>
     private bool isDisposed;
 
@@ -287,7 +287,7 @@ internal sealed class JxlPatchDictionaryEncoder : IDisposable
     /// Gets a value indicating whether the search should run for the selected frame encoding and effort.
     /// </summary>
     /// <param name="modular">Whether the frame uses modular encoding.</param>
-    /// <param name="effort">The encoder effort from 1 through 10.</param>
+    /// <param name="effort">The encoder effort from 1 to 10.</param>
     /// <param name="bitsPerSample">The image bit depth.</param>
     /// <returns><see langword="true"/> when libjxl runs the patch search for these settings.</returns>
     /// <remarks>
@@ -463,7 +463,7 @@ internal sealed class JxlPatchDictionaryEncoder : IDisposable
     /// Quantizes the reference planes for the lossy XYB patch frame. Then replaces each plane with the samples that the decoder
     /// reconstructs from the quantized values.
     /// </summary>
-    /// <param name="distance">The perceptual distance of the image, from 0.05 through 25.</param>
+    /// <param name="distance">The perceptual distance of the image, from 0.05 to 25.</param>
     /// <param name="bitsPerSample">The image bit depth. Above 22 bits, X and Y use double-precision products, as in libjxl.</param>
     /// <param name="allocator">The allocator of <see cref="QuantizedChannels"/>.</param>
     /// <remarks>
@@ -493,7 +493,7 @@ internal sealed class JxlPatchDictionaryEncoder : IDisposable
         {
             float scale = c == 0 ? 65536F * (1F / (1F + (23F * distance))) : 4096F * (1F / (1F + (14F * distance)));
 
-            // Clearing the 13 low mantissa bits keeps the bits that the libjxl F16 writer keeps. For every distance from 0.05 through 25,
+            // Clearing the 13 low mantissa bits keeps the bits that the libjxl F16 writer keeps. For every distance from 0.05 to 25,
             // the cleared value is a normal F16 number, so the F16 conversion is exact.
             float stored = BitConverter.UInt32BitsToSingle(BitConverter.SingleToUInt32Bits((1F / scale) * 128F) & 0xFFFFE000U);
             lfFactors[c] = HalfTypeHelper.Pack(stored);
@@ -548,7 +548,7 @@ internal sealed class JxlPatchDictionaryEncoder : IDisposable
     /// <param name="allocator">The allocator of <see cref="QuantizedChannels"/>.</param>
     /// <remarks>
     /// The reference samples are copies of integer frame samples, so each converts back to its integer code exactly.
-    /// Thus the decoder reconstructs the reference planes unchanged, and <see cref="Apply"/> can use them directly.
+    /// Thus the decoder reconstructs the reference planes unchanged. As a result, <see cref="Apply"/> can use the reference planes directly.
     /// </remarks>
     public void QuantizeLossless(int channelCount, JxlBitDepth bitDepth, MemoryAllocator allocator)
     {
@@ -564,23 +564,25 @@ internal sealed class JxlPatchDictionaryEncoder : IDisposable
     }
 
     /// <summary>
-    /// Adds the patch content to a reconstructed frame, as the decoder does after the restoration filters, or removes it from the
-    /// frame before the frame is encoded.
+    /// Adds the patch content to a reconstructed frame, or removes the patch content from a source frame.
+    /// The decoder adds the content after the restoration filters. The encoder removes the content before it codes the frame.
     /// </summary>
     /// <param name="colors">The frame planes to change: three XYB planes, or the color planes of the image.</param>
     /// <param name="remove">
-    /// <see langword="true"/> to remove the patch content before encoding; <see langword="false"/> to add it to a reconstruction.
+    /// <see langword="true"/> removes the patch content before the encoder codes the frame. <see langword="false"/> adds the patch
+    /// content to a reconstructed frame.
     /// </param>
     /// <remarks>
     /// <para>
-    /// The reference samples are the samples that the decoder sees: call <see cref="QuantizeXyb"/> first for a lossy patch frame.
-    /// Additive placements add or subtract the reference samples. Replacing placements copy them, or clear the samples when the
-    /// content is removed. Placements without a color blend leave the samples unchanged. Only the color record of each placement
-    /// is used, as in libjxl.
+    /// The reference samples are the samples that the decoder sees. For a lossy patch frame, call <see cref="QuantizeXyb"/> first.
+    /// Additive placements add or subtract the reference samples. Placements with the <c>Replace</c> mode copy the reference samples.
+    /// When <paramref name="remove"/> is <see langword="true"/>, these placements clear the samples. Placements without a color blend
+    /// leave the samples unchanged. This method reads only the color record of each placement, as libjxl does.
     /// </para>
     /// <para>
-    /// Placements are applied in dictionary order, as in the decoder. libjxl removes overlapping placements in row order, so the
-    /// float result of overlapping additive placements can differ in the last bit.
+    /// This method applies the placements in dictionary order, as the decoder does. libjxl removes placements that overlap in row
+    /// order. Thus, when <paramref name="remove"/> is <see langword="true"/>, the float result of additive placements that overlap
+    /// can differ from libjxl in the last bit.
     /// </para>
     /// </remarks>
     public void Apply(ReadOnlySpan<Buffer2D<float>> colors, bool remove)
@@ -664,8 +666,8 @@ internal sealed class JxlPatchDictionaryEncoder : IDisposable
     /// <param name="allocator">The allocator of the channels.</param>
     /// <returns>The channels, which this instance owns.</returns>
     /// <remarks>
-    /// Each channel is counted as soon as it exists. Thus <see cref="Dispose"/> returns the channels that were allocated before a
-    /// failed allocation.
+    /// This method counts each channel as soon as the channel exists. Thus, if an allocation fails, <see cref="Dispose"/> disposes
+    /// the channels that this method allocated before the failure.
     /// </remarks>
     private Span<JxlModularChannel> AllocateChannels(int channelCount, MemoryAllocator allocator)
     {
@@ -865,7 +867,7 @@ internal sealed class JxlPatchDictionaryEncoder : IDisposable
                 for (int x = 0; x < width; x++)
                 {
                     // Background runs are long in screenshot areas. The vectorized span search skips to the next
-                    // foreground pixel. libjxl starts a search at a visited pixel too; that search keeps nothing.
+                    // foreground pixel. libjxl also starts a search at a visited pixel. That search keeps nothing.
                     int skip = maskRow[x..].IndexOf((byte)0);
                     if (skip < 0)
                     {
@@ -1036,7 +1038,7 @@ internal sealed class JxlPatchDictionaryEncoder : IDisposable
     }
 
     /// <summary>
-    /// Sorts the candidates by quantized content and keeps each run of equal candidates that occurs often enough.
+    /// Sorts the candidates by quantized content and keeps each run of candidates with equal content that occurs often enough.
     /// </summary>
     /// <param name="candidates">The text-like candidates.</param>
     /// <param name="order">The destination of the sorted candidate indices.</param>
@@ -1044,7 +1046,8 @@ internal sealed class JxlPatchDictionaryEncoder : IDisposable
     /// <returns>The number of kept runs, or zero when the largest kept patch is too small.</returns>
     /// <remarks>
     /// The first candidate of a run supplies the reference samples, and every candidate of the run supplies one placement.
-    /// Equal candidates are ordered by their top-left position, X first, as libjxl orders the positions of equal patches.
+    /// The sort orders candidates with equal content by their top-left position, X first. libjxl orders the positions of equal
+    /// patches in the same way.
     /// </remarks>
     private static int GroupRepeatedPatches(Candidates candidates, Span<int> order, Span<PatchGroup> groups)
     {
@@ -1584,7 +1587,8 @@ internal sealed class JxlPatchDictionaryEncoder : IDisposable
                 return content;
             }
 
-            // Two candidates never share a position, so the order is total.
+            // Only candidates of the same size get to this line. Two such candidates with the same top-left position have the same
+            // bounds. Two different 8-connected components cannot have the same bounds, because they do not touch. Thus the order is total.
             return first.X != second.X ? first.X.CompareTo(second.X) : first.Y.CompareTo(second.Y);
         }
     }
@@ -1603,7 +1607,7 @@ internal sealed class JxlPatchDictionaryEncoder : IDisposable
     /// </summary>
     /// <remarks>
     /// Each candidate owns 3 * width * height samples in channel, row and column order, and the same number of quantized samples.
-    /// Dots have no quantized samples; their quantized block is zero and is never compared.
+    /// Dots have no quantized samples. Their quantized block is zero, and the search never compares it.
     /// </remarks>
     public sealed class Candidates : IDisposable
     {
@@ -1653,7 +1657,7 @@ internal sealed class JxlPatchDictionaryEncoder : IDisposable
             }
             catch
             {
-                // The caller gets no instance to dispose, so the buffers that exist return to the pool here.
+                // The caller gets no instance to dispose. Thus this constructor disposes the buffers that exist.
                 this.Dispose();
                 throw;
             }
@@ -1746,7 +1750,7 @@ internal sealed class JxlPatchDictionaryEncoder : IDisposable
         /// <inheritdoc/>
         public void Dispose()
         {
-            // A failed constructor calls this method, so a buffer can be missing.
+            // A failed constructor also calls this method, so a buffer can be null.
             this.quantized?.Dispose();
             this.samples?.Dispose();
             this.offsets?.Dispose();

@@ -638,11 +638,15 @@ internal static class JxlAdaptiveQuantization
     /// <summary>
     /// Reduces a butteraugli distance map to one value per transform with a 16-norm.
     /// </summary>
-    /// <remarks>Each block covers eight-by-eight map pixels. This is correct for frames without resampling.</remarks>
-    /// <param name="distanceMap">The butteraugli distance of each visible pixel. Transforms at the frame edge use only their visible pixels.</param>
+    /// <remarks>
+    /// Each block covers <paramref name="tileSize"/> x <paramref name="tileSize"/> map pixels: 8 for a frame without resampling, and 8
+    /// times the resampling for a downsampled frame, because the map has the image size.
+    /// </remarks>
+    /// <param name="distanceMap">The butteraugli distance of each visible pixel. Transforms at the image edge use only their visible pixels.</param>
     /// <param name="strategies">The strategy map.</param>
+    /// <param name="tileSize">The number of map pixels on each axis of one block.</param>
     /// <param name="tileDistanceMap">The block map. Each covered block of a transform gets the transform value.</param>
-    public static void ComputeTileDistanceMap(Buffer2D<float> distanceMap, Buffer2D<byte> strategies, Buffer2D<float> tileDistanceMap)
+    public static void ComputeTileDistanceMap(Buffer2D<float> distanceMap, Buffer2D<byte> strategies, int tileSize, Buffer2D<float> tileDistanceMap)
     {
         for (int blockRow = 0; blockRow < tileDistanceMap.Height; blockRow++)
         {
@@ -658,10 +662,10 @@ internal static class JxlAdaptiveQuantization
                 int strategy = packed >> 1;
                 int coveredX = JxlCoefficientOrder.StrategyWidths[strategy];
                 int coveredY = JxlCoefficientOrder.StrategyHeights[strategy];
-                int top = blockRow * 8;
-                int bottom = Math.Min(distanceMap.Height, top + (coveredY * 8));
-                int left = blockColumn * 8;
-                int right = Math.Min(distanceMap.Width, left + (coveredX * 8));
+                int top = blockRow * tileSize;
+                int bottom = Math.Min(distanceMap.Height, top + (coveredY * tileSize));
+                int left = blockColumn * tileSize;
+                int right = Math.Min(distanceMap.Width, left + (coveredX * tileSize));
                 float norm = 0F;
                 for (int row = top; row < bottom; row++)
                 {

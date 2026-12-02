@@ -167,7 +167,7 @@ internal sealed partial class JxlButteraugliComparator : IDisposable
         {
             this.level = new Level(allocator, red, green, blue, parameters);
 
-            // The half-resolution image rounds up. The reference encoder adds its map only when both sides are at least eight pixels.
+            // The half-resolution size rounds up. The reference encoder adds its map only when both sides are at least eight pixels.
             int halfWidth = (this.Width + 1) / 2;
             int halfHeight = (this.Height + 1) / 2;
             if (halfWidth >= MinimumSize && halfHeight >= MinimumSize)
@@ -177,7 +177,7 @@ internal sealed partial class JxlButteraugliComparator : IDisposable
         }
         catch
         {
-            // The caller gets no instance to dispose. Release the full-resolution analysis when the half-resolution analysis fails.
+            // The caller gets no instance to dispose. If the half-resolution analysis fails, this constructor disposes the full-resolution analysis.
             this.Dispose();
             throw;
         }
@@ -322,7 +322,7 @@ internal sealed partial class JxlButteraugliComparator : IDisposable
                 this.Blue = allocator.Allocate2D<float>(width, height, true);
                 this.Diffmap = allocator.Allocate2D<float>(width, height, true);
 
-                // The subsampled reference planes are only needed to build the analysis. The same planes then hold each subsampled distorted image.
+                // Only the Level constructor reads the subsampled reference planes. Then the same planes hold each subsampled distorted image.
                 SubSample(red, this.Red);
                 SubSample(green, this.Green);
                 SubSample(blue, this.Blue);
@@ -330,7 +330,7 @@ internal sealed partial class JxlButteraugliComparator : IDisposable
             }
             catch
             {
-                // The caller gets no instance to dispose. Release the planes that were allocated before the failure.
+                // The caller gets no instance to dispose. Thus this constructor disposes the planes that it allocated before the failure.
                 this.Dispose();
                 throw;
             }

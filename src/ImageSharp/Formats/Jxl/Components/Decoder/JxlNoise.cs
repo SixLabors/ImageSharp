@@ -274,7 +274,7 @@ internal readonly partial struct JxlNoise
         uint left,
         uint top)
     {
-        Xorshift128Plus random = new(visibleFrame, nonvisibleFrame, left, top);
+        NoiseRandom random = new(visibleFrame, nonvisibleFrame, left, top);
         InlineArray16<float> tailStorage = default;
         Span<float> tail = tailStorage;
         for (int channel = 0; channel < ColorChannels; channel++)

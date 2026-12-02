@@ -1308,7 +1308,13 @@ internal sealed class JxlFrame : IDisposable
             // Modular coding signals one physical sigma instead of VarDCT's quantizer/sharpness map.
             // Only that setup differs. Both coding modes share the same float row rings and SIMD kernels.
             JxlRestoration.ModularSigmaSource sigma = new(frame.CodingSize.Width, filter.ModularSigma);
-            JxlRestoration.Apply(colors, frame.CodingSize, filter, sigma, allocator, cancellationToken);
+            Rectangle bounds = new(Point.Empty, frame.CodingSize);
+            JxlRestoration.Apply(
+                [colors[0].GetRegion(bounds), colors[1].GetRegion(bounds), colors[2].GetRegion(bounds)],
+                filter,
+                sigma,
+                allocator,
+                cancellationToken);
         }
     }
 

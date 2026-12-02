@@ -3,6 +3,7 @@
 
 using System.Buffers;
 using System.Buffers.Binary;
+using System.IO.Compression;
 using System.Numerics;
 using System.Runtime.CompilerServices;
 using System.Text;
@@ -205,9 +206,35 @@ internal sealed partial class JxlEncoderCore : IDisposable
     private readonly JxlEncoder encoder;
 
     /// <summary>
-    /// The payload stream during section construction, then the caller's stream during final emission.
+    /// The payload stream during section construction, then the codestream destination during final emission.
     /// </summary>
     private Stream outputStream;
+
+    /// <summary>
+    /// The caller's stream when the output uses the container. Then the codestream bytes go to <see cref="codestream"/> until
+    /// their box size is known. Otherwise <see langword="null"/>.
+    /// </summary>
+    private Stream? containerStream;
+
+    /// <summary>
+    /// The retained codestream bytes of the next codestream box when the output uses the container.
+    /// </summary>
+    private ChunkedMemoryStream? codestream;
+
+    /// <summary>
+    /// The number of partial codestream boxes written so far. It is the index of the next partial box.
+    /// </summary>
+    private uint partialCodestreamCount;
+
+    /// <summary>
+    /// The EXIF data of the container, without the 4-byte TIFF header offset that starts the EXIF box, or <see langword="null"/>.
+    /// </summary>
+    private byte[]? exifData;
+
+    /// <summary>
+    /// The XMP payload of the container, or <see langword="null"/>.
+    /// </summary>
+    private byte[]? xmpPayload;
 
     /// <summary>
     /// The original compatible output profile, retained without a clone or a changed rendering intent.
@@ -225,11 +252,16 @@ internal sealed partial class JxlEncoderCore : IDisposable
     private readonly bool narrowSamples;
 
     /// <summary>
-    /// Whether the frames use the fast lossless mode: effort 1, lossless, not progressive, and only color and alpha channels of the same
-    /// depth: integers of at most 16 bits, or binary16 floats as their 16-bit patterns. libjxl uses its fast lossless mode only at effort 1
-    /// for these frames, except for animation frames. An animation frame replaces the full canvas, so the mode is valid for it too.
+    /// Whether the frame uses the fast lossless mode: effort 1, lossless, not progressive, one frame, and only color and alpha channels of
+    /// the same depth: integers of 8 or 16 bits, or binary16 floats as their 16-bit patterns. libjxl uses its fast lossless mode only at
+    /// effort 1 for these images. An animation, or integers of another depth, use the modular frame writer at effort 1, as in libjxl.
     /// </summary>
     private readonly bool fastLossless;
+
+    /// <summary>
+    /// The effort of the frame tools. libjxl handles effort 1 only in its fast lossless mode. It codes every other frame at effort 2.
+    /// </summary>
+    private readonly int effort;
 
     /// <summary>
     /// Whether image features or displayed frame rates require a Level 10 container declaration.
@@ -286,6 +318,11 @@ internal sealed partial class JxlEncoderCore : IDisposable
     /// distance, is raised to 0.05.
     /// </summary>
     private readonly float distance;
+
+    /// <summary>
+    /// The factor by which the decoder upsamples the color of each frame: 1, or 2 for a lossy frame at a distance of 10 or more.
+    /// </summary>
+    private readonly int resampling;
 
     /// <summary>
     /// The forward transform workspace and retained coefficients for lossy VarDCT frames.
@@ -465,6 +502,9 @@ internal sealed partial class JxlEncoderCore : IDisposable
         this.bitDepth = bitDepth;
         this.usesXyb = encoder.Distance > 0;
         this.distance = this.usesXyb ? MathF.Max(encoder.Distance, .05F) : 0F;
+
+        // As in libjxl, a lossy image at a distance of 10 or more is coded at half size. The decoder upsamples the frame by two.
+        this.resampling = this.distance >= 10F ? 2 : 1;
         this.alphaBitDepth = alpha?.BitDepth ?? bitDepth;
         this.blackBitDepth = black?.BitDepth ?? bitDepth;
         this.alphaName = alpha?.Name ?? string.Empty;
@@ -517,8 +557,11 @@ internal sealed partial class JxlEncoderCore : IDisposable
         int narrowBits = encoder.Progressive ? 12 : 14;
         this.narrowSamples = !this.usesXyb && bitDepth.ExponentBits == 0 && bitDepth.BitsPerSample <= narrowBits;
         this.fastLossless = encoder.Effort == 1 && !this.usesXyb && !encoder.Progressive && !this.hasBlack && encoder.ExtraChannels.Count == 0
-            && ((bitDepth.ExponentBits == 0 && bitDepth.BitsPerSample <= 16) || (bitDepth.ExponentBits == 5 && bitDepth.BitsPerSample == 16))
+            && image.Frames.Count == 1
+            && ((bitDepth.ExponentBits == 0 && bitDepth.BitsPerSample is 8 or 16) || (bitDepth.ExponentBits == 5 && bitDepth.BitsPerSample == 16))
             && this.alphaBitDepth == bitDepth;
+
+        this.effort = this.fastLossless || encoder.Effort != 1 ? encoder.Effort : 2;
         bool hasBlackChannel = false;
 
         foreach (JxlExtraChannelMetadata channel in this.extraChannels)
@@ -632,10 +675,12 @@ internal sealed partial class JxlEncoderCore : IDisposable
         this.colorConverter = JxlColorConverterBase.CreateForEncoding(
             this.colorType, this.usesXyb, xybTransform, this.hasBlack, targetWorkingSpace);
 
-        // A modular frame selects its group size by the image size. VarDCT and fast lossless frames use 256 pixels.
+        // A modular frame selects its group size by the image size. VarDCT and fast lossless frames use 256 pixels. The groups of a
+        // resampled frame cover the coded frame.
         bool modularFrame = !this.usesXyb && !this.fastLossless;
-        this.layout = new FrameLayout(size, modularFrame ? FrameLayout.GetModularGroupSizeShift(size) : 1);
-        this.streaming = UsesStreamingEncoding(encoder.Effort, this.distance, encoder.Progressive, this.layout.GroupCount);
+        Size codedSize = new(((size.Width - 1) / this.resampling) + 1, ((size.Height - 1) / this.resampling) + 1);
+        this.layout = new FrameLayout(codedSize, modularFrame ? FrameLayout.GetModularGroupSizeShift(size) : 1);
+        this.streaming = UsesStreamingEncoding(this.effort, this.distance, encoder.Progressive, this.resampling, this.layout.GroupCount);
 
         // Modular and VarDCT frames convert the image row by row into whole-image planes, so their scratch rows span the image width.
         // The fast lossless mode converts each coding group.
@@ -703,19 +748,41 @@ internal sealed partial class JxlEncoderCore : IDisposable
                 // The VarDCT frame keeps the whole-frame XYB planes and the quantized frame data until all sections are written.
                 // As in libjxl, the butteraugli search maps the value one to 80 nits, or to the intensity target for PQ and HLG.
                 // The test reads the transfer function of the image header. The header signals PQ or HLG only when it has no ICC
-                // profile and no gamma, because it writes the profile or the gamma in place of the transfer function.
+                // profile and no gamma. The encoder writes the profile or the gamma in place of the transfer function.
                 bool headerSignalsPqOrHlg = this.profile is null && this.gamma is null
                     && this.transferCharacteristics is CicpTransferCharacteristics.SmpteSt2084 or CicpTransferCharacteristics.AribStdB67;
 
                 float butteraugliIntensity = headerSignalsPqOrHlg ? this.intensityTarget : 80F;
+
+                // A resampled frame uses a quarter of the distance plus 0.25. That gives about the same bits per pixel as the image
+                // distance at full size.
+                float frameDistance = this.resampling == 1 ? this.distance : (this.distance * .25F) + .25F;
+
+                // As in libjxl, the cleared colors of the invisible samples of an image with unassociated alpha get the mean color of
+                // their neighbors. That makes the frame smaller.
+                bool smoothsInvisible = encoder.TransparentColorMode == TransparentColorMode.Clear && hasAlpha && !this.alphaAssociated
+                    && (this.suppliedAlphaIndex >= 0 || image.PixelType.AlphaRepresentation == PixelAlphaRepresentation.Unassociated);
+
+                // With patches, the decoder requires that every extra channel has the upsampling of the color. A resampled extra channel
+                // with a dimension shift of 2 or more has a larger upsampling.
+                bool allowsPatches = true;
+                foreach (JxlExtraChannelMetadata channel in this.extraChannels)
+                {
+                    allowsPatches &= this.resampling == 1 || channel.DimensionShift <= 1;
+                }
+
                 varDct = new(
                     allocator,
                     size,
+                    this.resampling,
+                    frameDistance,
                     this.distance,
-                    encoder.Effort,
+                    this.effort,
                     bitDepth.BitsPerSample,
                     this.extraChannels.Length,
                     this.streaming,
+                    allowsPatches,
+                    smoothsInvisible,
                     xybTransform,
                     new JxlButteraugliParameters(1F, 1F, butteraugliIntensity));
             }
@@ -748,29 +815,30 @@ internal sealed partial class JxlEncoderCore : IDisposable
     /// <summary>
     /// Gets a value indicating whether libjxl encodes a frame in its streaming mode with its default buffering setting.
     /// </summary>
-    /// <param name="effort">The encoder effort from 1 through 10.</param>
+    /// <param name="effort">The encoder effort from 1 to 10.</param>
     /// <param name="distance">The perceptual distance, or 0 for lossless coding.</param>
     /// <param name="progressive">Whether the frame is progressive: progressive AC passes, or a progressive lossless frame.</param>
+    /// <param name="resampling">The factor by which the decoder upsamples the frame.</param>
     /// <param name="groupCount">The number of groups of the frame.</param>
     /// <returns><see langword="true"/> when libjxl uses the streaming mode.</returns>
     /// <remarks>
     /// <para>
-    /// libjxl keeps the whole frame for effort 10, for efforts 8 and 9 above distance 0.5, and for effort 7 from distance 3. It also
-    /// keeps the whole frame when the frame has at most 8 groups, or when it is progressive. Otherwise it encodes the frame in its
-    /// streaming mode. That mode has no patch search and no butteraugli search.
+    /// libjxl keeps the whole frame for effort 10, for efforts 8 and 9 at a distance of more than 0.5, and for effort 7 at a distance
+    /// of 3 or more. It also keeps the whole frame when the frame has at most 8 groups, when it is progressive, or when it is
+    /// resampled. Otherwise it encodes the frame in its streaming mode. That mode has no patch search and no butteraugli search.
     /// </para>
     /// <para>
-    /// libjxl also keeps the whole frame for LF frames, resampling and a lossy palette. The encoder does not write those features.
+    /// libjxl also keeps the whole frame for LF frames and a lossy palette. The encoder does not write those features.
     /// </para>
     /// </remarks>
-    private static bool UsesStreamingEncoding(int effort, float distance, bool progressive, int groupCount)
+    private static bool UsesStreamingEncoding(int effort, float distance, bool progressive, int resampling, int groupCount)
     {
         if (effort == 10 || (effort >= 8 && distance > .5F) || (effort == 7 && distance >= 3F))
         {
             return false;
         }
 
-        return groupCount > 8 && !progressive;
+        return groupCount > 8 && !progressive && resampling == 1;
     }
 
     /// <summary>
@@ -784,7 +852,7 @@ internal sealed partial class JxlEncoderCore : IDisposable
     {
         cancellationToken.ThrowIfCancellationRequested();
         this.PrepareAnimation(image);
-        this.WriteContainerMetadata(image.Metadata);
+        this.WriteContainerHeader(image.Metadata);
 
         if (this.usesXyb)
         {
@@ -831,6 +899,7 @@ internal sealed partial class JxlEncoderCore : IDisposable
         this.pixelRow.Dispose();
         this.samples?.Dispose();
         this.payload.Dispose();
+        this.codestream?.Dispose();
     }
 
     /// <summary>
@@ -961,10 +1030,16 @@ internal sealed partial class JxlEncoderCore : IDisposable
     }
 
     /// <summary>
-    /// Writes the required level declaration and retained ancillary metadata before the final codestream box.
+    /// Writes the container signature, the file type box and the level box when the output needs the container. Then sends the
+    /// codestream to the retained codestream stream, so that each codestream box gets its exact size.
     /// </summary>
     /// <param name="metadata">The source image metadata, borrowed without changes.</param>
-    private void WriteContainerMetadata(SixLabors.ImageSharp.Metadata.ImageMetadata metadata)
+    /// <remarks>
+    /// libjxl uses the container when the image has metadata boxes or needs Level 10. It writes the codestream headers in a first
+    /// partial codestream box before the metadata boxes. It writes each frame in a partial codestream box, or the whole codestream
+    /// in one complete codestream box when no partial box comes before the last frame. Each box has its size.
+    /// </remarks>
+    private void WriteContainerHeader(SixLabors.ImageSharp.Metadata.ImageMetadata metadata)
     {
         byte[]? exif = this.encoder.SkipMetadata ? null : metadata.ExifProfile?.GetDataForEncoding();
         byte[]? xmp = this.encoder.SkipMetadata ? null : metadata.XmpProfile?.GetDataForEncoding();
@@ -993,28 +1068,95 @@ internal sealed partial class JxlEncoderCore : IDisposable
             this.outputStream.Write(header[..9]);
         }
 
-        // An array length is at most int.MaxValue. Thus each box size below fits in the 32-bit size field.
-        if (exif is not null)
+        this.exifData = exif;
+        this.xmpPayload = xmp;
+        this.containerStream = this.outputStream;
+        this.codestream = new ChunkedMemoryStream(this.memoryAllocator);
+        this.outputStream = this.codestream;
+    }
+
+    /// <summary>
+    /// Writes the retained codestream bytes and the bytes that follow them in one codestream box.
+    /// </summary>
+    /// <param name="container">The caller's stream.</param>
+    /// <param name="followingLength">The number of codestream bytes that the caller writes after this method returns.</param>
+    /// <param name="last">Whether the box holds the end of the codestream.</param>
+    /// <param name="cancellationToken">The token checked during the transfer.</param>
+    private void WriteCodestreamBox(Stream container, long followingLength, bool last, CancellationToken cancellationToken)
+    {
+        ChunkedMemoryStream codestream = this.codestream!;
+        long retained = codestream.Position;
+
+        // The last box is a complete codestream box when no partial box comes before it. A partial box starts with its 4-byte index.
+        // The high bit of the index marks the last partial box.
+        bool complete = last && this.partialCodestreamCount == 0;
+        long contentLength = retained + followingLength + (complete ? 0 : 4);
+        Span<byte> header = stackalloc byte[20];
+        int headerLength;
+        if (contentLength + 8 <= uint.MaxValue)
         {
-            BinaryPrimitives.WriteUInt32BigEndian(header, (uint)exif.Length + 12U);
-            BinaryPrimitives.WriteUInt32BigEndian(header[4..], JxlConstants.ExifBox);
-            BinaryPrimitives.WriteUInt32BigEndian(header[8..], 0);
-            this.outputStream.Write(header[..12]);
-            this.outputStream.Write(exif);
+            BinaryPrimitives.WriteUInt32BigEndian(header, (uint)(contentLength + 8));
+            BinaryPrimitives.WriteUInt32BigEndian(header[4..], complete ? JxlConstants.CompleteCodestreamBox : JxlConstants.PartialCodestreamBox);
+            headerLength = 8;
+        }
+        else
+        {
+            // A box of 2^32 bytes or more has the size 1 and the 64-bit size after its type.
+            BinaryPrimitives.WriteUInt32BigEndian(header, 1);
+            BinaryPrimitives.WriteUInt32BigEndian(header[4..], complete ? JxlConstants.CompleteCodestreamBox : JxlConstants.PartialCodestreamBox);
+            BinaryPrimitives.WriteUInt64BigEndian(header[8..], (ulong)(contentLength + 16));
+            headerLength = 16;
         }
 
-        if (xmp is not null)
+        if (!complete)
         {
-            BinaryPrimitives.WriteUInt32BigEndian(header, (uint)xmp.Length + 8U);
-            BinaryPrimitives.WriteUInt32BigEndian(header[4..], JxlConstants.XmlBox);
-            this.outputStream.Write(header[..8]);
-            this.outputStream.Write(xmp);
+            BinaryPrimitives.WriteUInt32BigEndian(header[headerLength..], this.partialCodestreamCount++ | (last ? 0x80000000U : 0U));
+            headerLength += 4;
         }
 
-        // The final box extends to EOF. The codec can write its codestream directly without another retained copy.
-        BinaryPrimitives.WriteUInt32BigEndian(header, 0);
-        BinaryPrimitives.WriteUInt32BigEndian(header[4..], JxlConstants.CompleteCodestreamBox);
-        this.outputStream.Write(header[..8]);
+        container.Write(header[..headerLength]);
+        codestream.WriteTo(container, retained, cancellationToken);
+        codestream.Position = 0;
+    }
+
+    /// <summary>
+    /// Writes one metadata box as a Brotli-compressed box, as libjxl writes metadata boxes by default.
+    /// </summary>
+    /// <param name="container">The caller's stream.</param>
+    /// <param name="type">The type of the metadata box.</param>
+    /// <param name="zeroCount">The number of zero bytes, at most 4, that start the box content before the data.</param>
+    /// <param name="data">The data of the box content, or <see langword="null"/> when the image has no such metadata.</param>
+    /// <remarks>
+    /// The Brotli box holds the original box type, then the Brotli stream of the content. libjxl compresses at quality 4 with the
+    /// default window of 22 bits.
+    /// </remarks>
+    private void WriteCompressedMetadataBox(Stream container, uint type, int zeroCount, byte[]? data)
+    {
+        if (data is null)
+        {
+            return;
+        }
+
+        int contentLength = zeroCount + data.Length;
+        using IMemoryOwner<byte> compressedOwner = this.memoryAllocator.Allocate<byte>(BrotliEncoder.GetMaxCompressedLength(contentLength));
+        Span<byte> compressed = compressedOwner.Memory.Span;
+
+        // One Brotli stream compresses the zero bytes, then the data, so the content needs no joined copy. The buffer has the maximum
+        // compressed length of the content, so the final call completes the stream.
+        using BrotliEncoder brotli = new(4, 22);
+        ReadOnlySpan<byte> zeros = [0, 0, 0, 0];
+        _ = brotli.Compress(zeros[..zeroCount], compressed, out _, out int zeroBytes, false);
+        _ = brotli.Compress(data, compressed[zeroBytes..], out _, out int dataBytes, true);
+        int compressedLength = zeroBytes + dataBytes;
+
+        // An array length is at most int.MaxValue, and the compressed length is at most the maximum compressed length. Thus the box size
+        // fits in the 32-bit size field.
+        Span<byte> header = stackalloc byte[12];
+        BinaryPrimitives.WriteUInt32BigEndian(header, (uint)compressedLength + 12U);
+        BinaryPrimitives.WriteUInt32BigEndian(header[4..], JxlConstants.CompressedMetadataBox);
+        BinaryPrimitives.WriteUInt32BigEndian(header[8..], type);
+        container.Write(header);
+        container.Write(compressed[..compressedLength]);
     }
 
     /// <summary>
@@ -1262,6 +1404,15 @@ internal sealed partial class JxlEncoderCore : IDisposable
         ChunkedMemoryStream payload = this.payload;
         this.WriteImageHeader(output);
 
+        // libjxl writes the codestream headers in the first partial codestream box when metadata boxes follow them.
+        if (this.containerStream is Stream metadataContainer && (this.exifData is not null || this.xmpPayload is not null))
+        {
+            // The EXIF box starts with the 4-byte offset of the TIFF header, which is zero here.
+            this.WriteCodestreamBox(metadataContainer, 0, false, cancellationToken);
+            this.WriteCompressedMetadataBox(metadataContainer, JxlConstants.ExifBox, 4, this.exifData);
+            this.WriteCompressedMetadataBox(metadataContainer, JxlConstants.XmlBox, 0, this.xmpPayload);
+        }
+
         int frameIndex = 0;
 
         foreach (ImageFrame<TPixel> image in source.Frames)
@@ -1324,7 +1475,16 @@ internal sealed partial class JxlEncoderCore : IDisposable
 
             // Section lengths precede the entropy payload. Once the table is written, transfer this frame's
             // completed bytes directly from retained chunks without copying them through the output workspace.
-            payload.WriteTo(stream, remaining, cancellationToken);
+            // In the container, one codestream box holds the retained codestream bytes and the payload of the frame.
+            if (this.containerStream is Stream container)
+            {
+                this.WriteCodestreamBox(container, remaining, last, cancellationToken);
+                payload.WriteTo(container, remaining, cancellationToken);
+            }
+            else
+            {
+                payload.WriteTo(stream, remaining, cancellationToken);
+            }
         }
     }
 
@@ -1347,12 +1507,54 @@ internal sealed partial class JxlEncoderCore : IDisposable
     /// Gets a supplied or derived extra channel's coded dimensions and grid reduction.
     /// </summary>
     /// <param name="index">The extra-channel index in encoded order.</param>
-    /// <param name="frameSize">The size of the frame: the image size, or the size of a patch reference frame.</param>
+    /// <param name="frameSize">The size of the frame before resampling: the image size, or the size of a patch reference frame.</param>
+    /// <param name="resampling">The factor by which the decoder upsamples the color of the frame: 1 or 2.</param>
     /// <returns>The channel layout before modular transforms.</returns>
-    private JxlModularChannelLayout GetExtraChannelLayout(int index, Size frameSize)
+    /// <remarks>
+    /// The decoder upsamples an extra channel by the factor of its frame header field times two to the power of its dimension
+    /// shift. That factor is at least the color upsampling. The frame header writes the field 2 for a channel without a shift
+    /// in a resampled frame, and 1 for all other channels. The channel shift relative to the coded color is then the shift of
+    /// that factor less the shift of the color upsampling.
+    /// </remarks>
+    private JxlModularChannelLayout GetExtraChannelLayout(int index, Size frameSize, int resampling)
     {
-        int shift = this.extraChannels[index].DimensionShift;
-        return new(new Size(((frameSize.Width - 1) >> shift) + 1, ((frameSize.Height - 1) >> shift) + 1), shift, shift);
+        int colorShift = BitOperations.Log2((uint)resampling);
+        int factorShift = Math.Max(this.extraChannels[index].DimensionShift, colorShift);
+        int shift = factorShift - colorShift;
+        return new(new Size(((frameSize.Width - 1) >> factorShift) + 1, ((frameSize.Height - 1) >> factorShift) + 1), shift, shift);
+    }
+
+    /// <summary>
+    /// Downsamples an extra channel without a dimension shift by the resampling of the frame, with the box average, as libjxl does.
+    /// </summary>
+    /// <param name="index">The extra-channel index in encoded order.</param>
+    /// <param name="source">The channel at the image size. The caller keeps the ownership.</param>
+    /// <param name="cancellationToken">The token checked between rows.</param>
+    /// <returns>The channel at the coded size. The caller owns it.</returns>
+    /// <remarks>
+    /// The source samples are already quantized to the channel precision. The box average of the samples is then quantized again.
+    /// </remarks>
+    private JxlModularChannel DownsampleExtraChannel(int index, JxlModularChannel source, CancellationToken cancellationToken)
+    {
+        MemoryAllocator allocator = this.memoryAllocator;
+        JxlBitDepth depth = this.extraChannels[index].BitDepth;
+        Size sourceSize = source.Size;
+        JxlModularChannelLayout layout = this.GetExtraChannelLayout(index, this.size, this.resampling);
+        using Buffer2D<float> samples = allocator.Allocate2D<float>(sourceSize.Width, sourceSize.Height);
+        using Buffer2D<float> reduced = allocator.Allocate2D<float>(layout.Size.Width, layout.Size.Height);
+        for (int y = 0; y < sourceSize.Height; y++)
+        {
+            JxlSampleConverter.Convert(source.GetRow<int>(y), samples.DangerousGetRowSpan(y), depth, depth);
+        }
+
+        JxlDownsampler.DownsampleBox(samples, sourceSize.Width, sourceSize.Height, this.resampling, reduced, cancellationToken);
+        JxlModularChannel destination = JxlModularChannel.Allocate(allocator, layout, false, AllocationOptions.None);
+        for (int y = 0; y < layout.Size.Height; y++)
+        {
+            JxlSampleConverter.Encode(reduced.DangerousGetRowSpan(y)[..layout.Size.Width], destination.GetRow<int>(y), depth);
+        }
+
+        return destination;
     }
 
     /// <summary>
@@ -1549,14 +1751,21 @@ internal sealed partial class JxlEncoderCore : IDisposable
 
             if (this.varDct is JxlVarDctEncoder varDct)
             {
-                // VarDCT quantizes frequency coefficients. Keep the converted XYB samples at float precision until the forward
-                // transform; modular sample quantization does not apply here. The planes span the whole frame.
+                // VarDCT quantizes frequency coefficients. The encoder keeps the converted XYB samples at float precision until the
+                // forward transform. Modular sample quantization does not apply here. The planes span the whole frame.
                 first.CopyTo(varDct.GetColorRow(0, bounds.Y + y)[bounds.X..]);
                 second.CopyTo(varDct.GetColorRow(1, bounds.Y + y)[bounds.X..]);
                 third.CopyTo(varDct.GetColorRow(2, bounds.Y + y)[bounds.X..]);
 
+                // The smoothing of the invisible samples reads the alpha of the neighbor rows, so the encoder keeps the whole alpha plane.
+                if (varDct.SmoothsInvisible)
+                {
+                    alpha.CopyTo(varDct.GetAlphaRow(bounds.Y + y)[bounds.X..]);
+                }
+
                 // The XYB converter expands the borrowed row to linear sRGB in place before its forward transform. The butteraugli
-                // search uses these values as its reference. They come before the forward XYB, which clamps negative mixed values.
+                // search uses these values as its reference. The search needs the values before the forward XYB, because the forward
+                // XYB clamps negative mixed values.
                 if (varDct.UsesLinearFrame)
                 {
                     SimdUtils.DeinterleaveFloatPlanes(
@@ -1933,11 +2142,14 @@ internal sealed partial class JxlEncoderCore : IDisposable
             this.WriteBits(1, 0, output); // Original-color samples do not use JPEG YCbCr.
         }
 
-        this.WriteBits(2, 0, output); // Full-resolution color.
+        // The color upsampling: code 0 for 1, code 1 for 2. In a resampled frame, an extra channel without a dimension shift has the
+        // upsampling 2. The other extra channels have no reduction beyond their dimension shift, which is at least the color upsampling.
+        this.WriteBits(2, this.resampling == 1 ? 0U : 1U, output);
 
         for (int i = this.colorComponents; i < this.componentCount; i++)
         {
-            this.WriteBits(2, 0, output); // No additional reduction beyond the channel's declared dimension shift.
+            bool reduced = this.resampling != 1 && this.extraChannels[i - this.colorComponents].DimensionShift == 0;
+            this.WriteBits(2, reduced ? 1U : 0U, output);
         }
 
         if (this.varDct is JxlVarDctEncoder varDct)
@@ -1955,7 +2167,10 @@ internal sealed partial class JxlEncoderCore : IDisposable
         if (this.encoder.Progressive)
         {
             this.WriteBits(2, this.usesXyb ? 2U : 1U, output);
-            this.WriteBits(2, 0, output); // First-pass coefficients retain their full precision.
+
+            // libjxl writes the shift 1 for the first pass of a progressive lossless frame. A modular frame has no coefficients, so the
+            // shift has no effect on its samples. The first pass of a VarDCT frame keeps the full coefficient precision.
+            this.WriteBits(2, this.usesXyb ? 0U : 1U, output);
 
             if (this.usesXyb)
             {
@@ -2001,8 +2216,8 @@ internal sealed partial class JxlEncoderCore : IDisposable
     /// </summary>
     /// <param name="gaborish">Whether the frame uses Gaborish with the default weights.</param>
     /// <param name="iterations">
-    /// The number of EPF iterations, from 0 through 3, with the default parameters. A nonzero count also writes the sharpness field,
-    /// which only VarDCT frames have, so a modular frame passes 0.
+    /// The number of EPF iterations, from 0 to 3, with the default parameters. If the count is not zero, this method also writes the
+    /// sharpness field. Only VarDCT frames have this field, so a modular frame passes 0.
     /// </param>
     /// <param name="sectionSizes">The complete ordered byte lengths of the sections.</param>
     /// <param name="output">The retained output buffer.</param>

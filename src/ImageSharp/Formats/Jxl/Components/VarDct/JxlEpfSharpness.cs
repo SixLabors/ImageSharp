@@ -1,8 +1,6 @@
 // Copyright (c) Six Labors.
 // Licensed under the Six Labors Split License.
 
-using System.Buffers;
-using System.Numerics.Tensors;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using System.Runtime.Intrinsics;
@@ -17,7 +15,7 @@ namespace SixLabors.ImageSharp.Formats.Jxl.Components.VarDct;
 /// The dynamic sharpness search decodes the frame once for each sharpness candidate. The caller does that reconstruction.
 /// This type computes the block errors of each reconstruction and selects the sharpness of each block from them.
 /// </remarks>
-internal static class JxlEpfSharpness
+internal static partial class JxlEpfSharpness
 {
     /// <summary>
     /// The sharpness of each block when the dynamic search does not run.
@@ -43,6 +41,16 @@ internal static class JxlEpfSharpness
     /// The width and height of one block in samples.
     /// </summary>
     private const int BlockDimension = 8;
+
+    /// <summary>
+    /// The number of blocks in one Vector256 or Vector128 run. The registers of a run hold one 8x8 matrix with one block in each row.
+    /// </summary>
+    private const int BlockRun = 8;
+
+    /// <summary>
+    /// The number of blocks in one Vector512 run. Each register holds the same row of two blocks.
+    /// </summary>
+    private const int TwoBlockRun = 16;
 
     /// <summary>
     /// The error weight of the X component.
@@ -101,7 +109,7 @@ internal static class JxlEpfSharpness
         => effort >= MinimumDynamicEffort && distance >= MinimumDynamicDistance && iterations > 0;
 
     /// <summary>
-    /// Gets the sharpness candidates of the dynamic search, in ascending order. The first candidate is always zero.
+    /// Gets the sharpness candidates of the dynamic search, in increasing order. The first candidate is always zero.
     /// </summary>
     /// <param name="distance">The positive perceptual distance of the frame.</param>
     /// <returns>The candidates. The caller reconstructs the frame once with each candidate on every block.</returns>
@@ -111,93 +119,141 @@ internal static class JxlEpfSharpness
     /// Computes the masked and weighted squared error of each block between the original and a reconstructed frame.
     /// </summary>
     /// <remarks>
-    /// The error of a block is 12.339 * eX + eY + 0.2 * eB, where each component error is the sum over the samples of the block of
-    /// mask^2 * d * d, and d is the difference of the original and the reconstructed XYB sample. Blocks at the right and bottom edges
-    /// count only their samples inside the frame. Each component sum adds its terms in single precision in row-major order in the block,
-    /// and the weights apply in double precision with one rounding to single. The result is the libjxl result bit for bit when libjxl
-    /// does not fuse the multiply and add of a term, as in the default x86-64 builds.
+    /// The error of a block is 12.339 * eX + eY + 0.2 * eB. Each component error is the sum of mask^2 * d * d over the samples of the
+    /// block. d is the difference of the original and the reconstructed XYB sample. Blocks at the right and bottom edges count only
+    /// their samples inside the frame. Each component sum adds its terms in single precision, in row-major order in the block. The
+    /// weighted sum uses double precision and rounds once to single precision. If libjxl does not fuse the multiply and the add of a
+    /// term, the result is bit-exact with libjxl. The default x86-64 builds do not fuse them.
     /// </remarks>
     /// <param name="original">The X, Y and B planes before inverse Gaborish, at least the frame size.</param>
     /// <param name="decoded">The X, Y and B planes of the reconstruction, at least the frame size.</param>
     /// <param name="mask">The per-sample quantization mask of the initial quantization field, at least the frame size.</param>
     /// <param name="size">The frame size in samples.</param>
     /// <param name="errors">The block errors, one sample for each block of the frame.</param>
-    /// <param name="allocator">The allocator for the terms of one row and the sums of one block row.</param>
     public static void ComputeBlockErrors(
         ReadOnlySpan<Buffer2D<float>> original,
         ReadOnlySpan<Buffer2D<float>> decoded,
         Buffer2D<float> mask,
         Size size,
-        Buffer2D<float> errors,
-        MemoryAllocator allocator)
+        Buffer2D<float> errors)
     {
         int width = size.Width;
         int blockColumns = (width + BlockDimension - 1) / BlockDimension;
 
-        // Rows 0 to 2 of the term buffer hold the X, Y and B terms of one sample row, rows 3 and 4 the squared mask and the masked
-        // difference of that row. One row per value keeps each length at the frame width. The sum buffer holds the X, Y and B sums of
-        // each block of one block row.
-        using Buffer2D<float> termBuffer = allocator.Allocate2D<float>(width, 5);
-        using IMemoryOwner<float> sumOwner = allocator.Allocate<float>(3 * blockColumns);
-        Span<float> maskSquared = termBuffer.DangerousGetRowSpan(3);
-        Span<float> masked = termBuffer.DangerousGetRowSpan(4);
-        Span<float> sums = sumOwner.Memory.Span[..(3 * blockColumns)];
-        ref float xTerms = ref MemoryMarshal.GetReference(termBuffer.DangerousGetRowSpan(0));
-        ref float yTerms = ref MemoryMarshal.GetReference(termBuffer.DangerousGetRowSpan(1));
-        ref float bTerms = ref MemoryMarshal.GetReference(termBuffer.DangerousGetRowSpan(2));
-        ref float xSums = ref MemoryMarshal.GetReference(sums);
-        ref float ySums = ref Unsafe.Add(ref xSums, (nuint)blockColumns);
-        ref float bSums = ref Unsafe.Add(ref ySums, (nuint)blockColumns);
+        // A vector run loads whole block rows, so it covers only the blocks that end inside the frame width.
+        int fullBlockColumns = width / BlockDimension;
         for (int blockY = 0; blockY * BlockDimension < size.Height; blockY++)
         {
             int rowStart = blockY * BlockDimension;
             int rowEnd = Math.Min(rowStart + BlockDimension, size.Height);
-            sums.Clear();
-            for (int y = rowStart; y < rowEnd; y++)
-            {
-                // The terms are element-wise products, so the vectorized operations give the scalar values: (mask * mask * d) * d.
-                ReadOnlySpan<float> maskRow = mask.DangerousGetRowSpan(y)[..width];
-                TensorPrimitives.Multiply(maskRow, maskRow, maskSquared);
-                for (int component = 0; component < 3; component++)
-                {
-                    // The difference row becomes the term row in place.
-                    Span<float> difference = termBuffer.DangerousGetRowSpan(component);
-                    ReadOnlySpan<float> originalRow = original[component].DangerousGetRowSpan(y)[..width];
-                    TensorPrimitives.Subtract(originalRow, decoded[component].DangerousGetRowSpan(y)[..width], difference);
-                    TensorPrimitives.Multiply(maskSquared, difference, masked);
-                    TensorPrimitives.Multiply(masked, difference, difference);
-                }
+            Span<float> errorRow = errors.DangerousGetRowSpan(blockY);
+            int blockX = 0;
 
-                // The rows are visited in order, and each row adds its terms of a block from left to right, so each block sum adds its
-                // terms in row-major order in the block, as in libjxl. A vector sum would add the terms in another order and change the
-                // rounding, so the sums stay scalar.
-                for (int blockX = 0; blockX < blockColumns; blockX++)
+            // Each lane holds the sums of one block. Lane-wise adds round as the scalar adds do. The block transposes keep the
+            // row-major order of the terms in each block. Thus the vector sums are the scalar sums bit for bit.
+            if (Vector512.IsHardwareAccelerated)
+            {
+                for (; blockX + TwoBlockRun <= fullBlockColumns; blockX += TwoBlockRun)
                 {
                     int columnStart = blockX * BlockDimension;
-                    int columnEnd = Math.Min(columnStart + BlockDimension, width);
-                    float sumX = Unsafe.Add(ref xSums, (nuint)blockX);
-                    float sumY = Unsafe.Add(ref ySums, (nuint)blockX);
-                    float sumB = Unsafe.Add(ref bSums, (nuint)blockX);
-                    for (int column = columnStart; column < columnEnd; column++)
+                    Vector512<float> sumX = Vector512<float>.Zero;
+                    Vector512<float> sumY = Vector512<float>.Zero;
+                    Vector512<float> sumB = Vector512<float>.Zero;
+                    for (int y = rowStart; y < rowEnd; y++)
                     {
-                        sumX += Unsafe.Add(ref xTerms, (nuint)column);
-                        sumY += Unsafe.Add(ref yTerms, (nuint)column);
-                        sumB += Unsafe.Add(ref bTerms, (nuint)column);
+                        ref float maskRow = ref Unsafe.Add(ref MemoryMarshal.GetReference(mask.DangerousGetRowSpan(y)), (nuint)columnStart);
+                        AddBlockTerms(original[0], decoded[0], ref maskRow, y, columnStart, ref sumX);
+                        AddBlockTerms(original[1], decoded[1], ref maskRow, y, columnStart, ref sumY);
+                        AddBlockTerms(original[2], decoded[2], ref maskRow, y, columnStart, ref sumB);
                     }
 
-                    Unsafe.Add(ref xSums, (nuint)blockX) = sumX;
-                    Unsafe.Add(ref ySums, (nuint)blockX) = sumY;
-                    Unsafe.Add(ref bSums, (nuint)blockX) = sumB;
+                    // Lane j of the low half holds block 2j of the run. Lane j of the high half holds block 2j + 1.
+                    for (int lane = 0; lane < Vector512<float>.Count; lane++)
+                    {
+                        int block = blockX + ((lane & 7) * 2) + (lane >> 3);
+                        errorRow[block] = GetWeightedError(sumX.GetElement(lane), sumY.GetElement(lane), sumB.GetElement(lane));
+                    }
                 }
             }
 
-            Span<float> errorRow = errors.DangerousGetRowSpan(blockY);
-            for (int blockX = 0; blockX < blockColumns; blockX++)
+            if (Vector256.IsHardwareAccelerated)
             {
-                float sumX = Unsafe.Add(ref xSums, (nuint)blockX);
-                float sumY = Unsafe.Add(ref ySums, (nuint)blockX);
-                float sumB = Unsafe.Add(ref bSums, (nuint)blockX);
-                errorRow[blockX] = (float)((XErrorWeight * sumX) + (YErrorWeight * sumY) + (BErrorWeight * sumB));
+                for (; blockX + BlockRun <= fullBlockColumns; blockX += BlockRun)
+                {
+                    int columnStart = blockX * BlockDimension;
+                    Vector256<float> sumX = Vector256<float>.Zero;
+                    Vector256<float> sumY = Vector256<float>.Zero;
+                    Vector256<float> sumB = Vector256<float>.Zero;
+                    for (int y = rowStart; y < rowEnd; y++)
+                    {
+                        ref float maskRow = ref Unsafe.Add(ref MemoryMarshal.GetReference(mask.DangerousGetRowSpan(y)), (nuint)columnStart);
+                        AddBlockTerms(original[0], decoded[0], ref maskRow, y, columnStart, ref sumX);
+                        AddBlockTerms(original[1], decoded[1], ref maskRow, y, columnStart, ref sumY);
+                        AddBlockTerms(original[2], decoded[2], ref maskRow, y, columnStart, ref sumB);
+                    }
+
+                    // Lane j holds block j of the run.
+                    for (int lane = 0; lane < Vector256<float>.Count; lane++)
+                    {
+                        errorRow[blockX + lane] = GetWeightedError(sumX.GetElement(lane), sumY.GetElement(lane), sumB.GetElement(lane));
+                    }
+                }
+            }
+
+            if (Vector128.IsHardwareAccelerated)
+            {
+                for (; blockX + BlockRun <= fullBlockColumns; blockX += BlockRun)
+                {
+                    int columnStart = blockX * BlockDimension;
+                    Vector128<float> leftX = Vector128<float>.Zero;
+                    Vector128<float> leftY = Vector128<float>.Zero;
+                    Vector128<float> leftB = Vector128<float>.Zero;
+                    Vector128<float> rightX = Vector128<float>.Zero;
+                    Vector128<float> rightY = Vector128<float>.Zero;
+                    Vector128<float> rightB = Vector128<float>.Zero;
+                    for (int y = rowStart; y < rowEnd; y++)
+                    {
+                        ref float maskRow = ref Unsafe.Add(ref MemoryMarshal.GetReference(mask.DangerousGetRowSpan(y)), (nuint)columnStart);
+                        AddBlockTerms(original[0], decoded[0], ref maskRow, y, columnStart, ref leftX, ref rightX);
+                        AddBlockTerms(original[1], decoded[1], ref maskRow, y, columnStart, ref leftY, ref rightY);
+                        AddBlockTerms(original[2], decoded[2], ref maskRow, y, columnStart, ref leftB, ref rightB);
+                    }
+
+                    // Lane j of the left sums holds block j of the run. Lane j of the right sums holds block j + 4.
+                    for (int lane = 0; lane < Vector128<float>.Count; lane++)
+                    {
+                        errorRow[blockX + lane] = GetWeightedError(leftX.GetElement(lane), leftY.GetElement(lane), leftB.GetElement(lane));
+                        errorRow[blockX + lane + 4] = GetWeightedError(rightX.GetElement(lane), rightY.GetElement(lane), rightB.GetElement(lane));
+                    }
+                }
+            }
+
+            // The remaining blocks, and the partial block at the right edge, add their terms in the same row-major order.
+            for (; blockX < blockColumns; blockX++)
+            {
+                int columnStart = blockX * BlockDimension;
+                int columnEnd = Math.Min(columnStart + BlockDimension, width);
+                float sumX = 0;
+                float sumY = 0;
+                float sumB = 0;
+                for (int y = rowStart; y < rowEnd; y++)
+                {
+                    ReadOnlySpan<float> maskRow = mask.DangerousGetRowSpan(y);
+                    ReadOnlySpan<float> originalX = original[0].DangerousGetRowSpan(y);
+                    ReadOnlySpan<float> originalY = original[1].DangerousGetRowSpan(y);
+                    ReadOnlySpan<float> originalB = original[2].DangerousGetRowSpan(y);
+                    ReadOnlySpan<float> decodedX = decoded[0].DangerousGetRowSpan(y);
+                    ReadOnlySpan<float> decodedY = decoded[1].DangerousGetRowSpan(y);
+                    ReadOnlySpan<float> decodedB = decoded[2].DangerousGetRowSpan(y);
+                    for (int column = columnStart; column < columnEnd; column++)
+                    {
+                        sumX += BlockErrorTermOperator.Invoke(maskRow[column], originalX[column], decodedX[column]);
+                        sumY += BlockErrorTermOperator.Invoke(maskRow[column], originalY[column], decodedY[column]);
+                        sumB += BlockErrorTermOperator.Invoke(maskRow[column], originalB[column], decodedB[column]);
+                    }
+                }
+
+                errorRow[blockX] = GetWeightedError(sumX, sumY, sumB);
             }
         }
     }
@@ -207,7 +263,7 @@ internal static class JxlEpfSharpness
     /// </summary>
     /// <remarks>
     /// The selection is the libjxl result. For each block, the candidate with the smallest weighted error wins. The error of
-    /// candidate zero (no smoothing) is multiplied by max(0.8597, 0.98017^min(distance, 5)), so zero wins more often. A tie keeps
+    /// candidate zero (no smoothing) gets the multiplier max(0.8597, 0.98017^min(distance, 5)), so zero wins more often. A tie keeps
     /// the earlier candidate. libjxl also counts the choices in neighbor contexts and adds a factor
     /// 1 / (1 + c * log1p(count / total)) for each context. That quotient is an integer division, and each count is less than
     /// its total, so the quotient is always zero and the factor is always one. The context pass therefore does not change
@@ -239,11 +295,9 @@ internal static class JxlEpfSharpness
             ref byte output = ref MemoryMarshal.GetReference(sharpness.DangerousGetRowSpan(y));
             int x = 0;
 
-            // Lane i is block x+i. The best error starts at float.MaxValue and the best value at zero, as in libjxl. Each
-            // candidate replaces a lane only when its weighted error is strictly less, so NaN and ties keep the earlier choice,
-            // the same as the scalar comparison. The values are 0 through 7, so two truncating narrows from 32 to 8 bits keep
-            // each value and the lane order. The narrows fill the upper halves with zero lanes, and the store writes only the
-            // bytes of the populated lanes.
+            // Lane i is block x + i. The best error starts at float.MaxValue and the best value at zero, as in libjxl. The values are
+            // 0 to 7, so two truncating narrows from 32 to 8 bits keep each value and the lane order. The narrows fill the upper halves
+            // with zero lanes, and the store writes only the bytes of the lanes that hold values.
             if (Vector512.IsHardwareAccelerated)
             {
                 nuint count = width.Vector512Count<float>();
@@ -254,10 +308,7 @@ internal static class JxlEpfSharpness
                     for (int i = 0; i < candidates.Length; i++)
                     {
                         ref float row = ref MemoryMarshal.GetReference(errors[i].DangerousGetRowSpan(y));
-                        Vector512<float> error = Vector512.LoadUnsafe(ref row, (nuint)x) * Vector512.Create(multipliers[i]);
-                        Vector512<float> better = Vector512.LessThan(error, best);
-                        best = Vector512.ConditionalSelect(better, error, best);
-                        value = Vector512.ConditionalSelect(better.AsInt32(), Vector512.Create((int)candidates[i]), value);
+                        SharpnessChoiceOperator.Invoke(Vector512.LoadUnsafe(ref row, (nuint)x), multipliers[i], candidates[i], ref best, ref value);
                     }
 
                     Vector256<ushort> words = Vector512.Narrow(value.AsUInt32(), Vector512<uint>.Zero).GetLower();
@@ -275,10 +326,7 @@ internal static class JxlEpfSharpness
                     for (int i = 0; i < candidates.Length; i++)
                     {
                         ref float row = ref MemoryMarshal.GetReference(errors[i].DangerousGetRowSpan(y));
-                        Vector256<float> error = Vector256.LoadUnsafe(ref row, (nuint)x) * Vector256.Create(multipliers[i]);
-                        Vector256<float> better = Vector256.LessThan(error, best);
-                        best = Vector256.ConditionalSelect(better, error, best);
-                        value = Vector256.ConditionalSelect(better.AsInt32(), Vector256.Create((int)candidates[i]), value);
+                        SharpnessChoiceOperator.Invoke(Vector256.LoadUnsafe(ref row, (nuint)x), multipliers[i], candidates[i], ref best, ref value);
                     }
 
                     Vector128<ushort> words = Vector256.Narrow(value.AsUInt32(), Vector256<uint>.Zero).GetLower();
@@ -296,10 +344,7 @@ internal static class JxlEpfSharpness
                     for (int i = 0; i < candidates.Length; i++)
                     {
                         ref float row = ref MemoryMarshal.GetReference(errors[i].DangerousGetRowSpan(y));
-                        Vector128<float> error = Vector128.LoadUnsafe(ref row, (nuint)x) * Vector128.Create(multipliers[i]);
-                        Vector128<float> better = Vector128.LessThan(error, best);
-                        best = Vector128.ConditionalSelect(better, error, best);
-                        value = Vector128.ConditionalSelect(better.AsInt32(), Vector128.Create((int)candidates[i]), value);
+                        SharpnessChoiceOperator.Invoke(Vector128.LoadUnsafe(ref row, (nuint)x), multipliers[i], candidates[i], ref best, ref value);
                     }
 
                     Vector128<ushort> words = Vector128.Narrow(value.AsUInt32(), Vector128<uint>.Zero);
@@ -314,16 +359,24 @@ internal static class JxlEpfSharpness
                 int value = 0;
                 for (int i = 0; i < candidates.Length; i++)
                 {
-                    float error = errors[i].DangerousGetRowSpan(y)[x] * multipliers[i];
-                    if (error < best)
-                    {
-                        best = error;
-                        value = candidates[i];
-                    }
+                    SharpnessChoiceOperator.Invoke(errors[i].DangerousGetRowSpan(y)[x], multipliers[i], candidates[i], ref best, ref value);
                 }
 
                 Unsafe.Add(ref output, (nuint)x) = (byte)value;
             }
         }
     }
+
+    /// <summary>
+    /// Gets the weighted error of a block from its component sums.
+    /// </summary>
+    /// <remarks>
+    /// The weights apply in double precision, and the result rounds once to single precision.
+    /// </remarks>
+    /// <param name="sumX">The X sum of the block.</param>
+    /// <param name="sumY">The Y sum of the block.</param>
+    /// <param name="sumB">The B sum of the block.</param>
+    /// <returns>The weighted error.</returns>
+    private static float GetWeightedError(float sumX, float sumY, float sumB)
+        => (float)((XErrorWeight * sumX) + (YErrorWeight * sumY) + (BErrorWeight * sumB));
 }

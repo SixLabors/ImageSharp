@@ -17,8 +17,8 @@ namespace SixLabors.ImageSharp.Formats.Jxl.Components.VarDct;
 /// <remarks>
 /// <para>
 /// The search runs at effort 5 and higher. Lower efforts use DCT8 for every block. The search first chooses the best eight-by-eight
-/// transform of each block. Effort 5 tries DCT8, DCT4X4, DCT2X2 and IDENTITY; effort 6 and higher also try DCT4X8, DCT8X4 and the
-/// four AFV transforms. Then the search merges blocks into larger DCTs, up to 64x64, when the estimated cost goes down. Effort 5
+/// transform of each block. Effort 5 tries DCT8, DCT4X4, DCT2X2 and IDENTITY. Effort 6 and higher also try DCT4X8, DCT8X4 and the
+/// four AFV transforms. Then the search merges blocks into larger DCTs, up to 64x64, when the estimated cost decreases. Effort 5
 /// tries only the merges at aligned positions. Effort 6 and higher also try 16x16 and 32x32 merges at unaligned positions.
 /// </para>
 /// <para>
@@ -55,7 +55,7 @@ internal sealed class JxlAcStrategySearch : IDisposable
     private const int MaximumCoefficientArea = TileArea;
 
     /// <summary>
-    /// The number of quantization matrix families that the searched strategies use: DCT8 through DCT64X32.
+    /// The number of quantization matrix families that the searched strategies use: from DCT8 to DCT64X32.
     /// </summary>
     private const int MatrixFamilyCount = 13;
 
@@ -284,7 +284,7 @@ internal sealed class JxlAcStrategySearch : IDisposable
     /// </summary>
     /// <param name="allocator">The allocator of the workspace.</param>
     /// <param name="distance">The positive perceptual distance.</param>
-    /// <param name="effort">The effort, from 5 through 10. See <see cref="UsesSearch"/>.</param>
+    /// <param name="effort">The effort, from 5 to 10. See <see cref="UsesSearch"/>.</param>
     /// <param name="matrixOffsets">The offset of the three weight planes of each family in the matrices of <see cref="Search"/>.</param>
     /// <param name="matrixLength">The length of all weight planes. The dequantization planes follow at this offset.</param>
     public JxlAcStrategySearch(
@@ -336,7 +336,7 @@ internal sealed class JxlAcStrategySearch : IDisposable
             adjusted[i] = multiplier;
         }
 
-        // The searched strategies use the matrix families 0 through 12. Each family has three component planes. The caller
+        // The searched strategies use the matrix families 0 to 12. Each family has three component planes. The caller
         // generates the matrices once for the frame and passes them to each search.
         matrixOffsets[..MatrixFamilyCount].CopyTo(this.matrixOffsets);
         this.scratchLength = JxlDct.GetScratchLength(Dct64X64);
@@ -394,7 +394,7 @@ internal sealed class JxlAcStrategySearch : IDisposable
     /// <summary>
     /// Gets a value indicating whether an effort runs the strategy search. Lower efforts use DCT8 for every block.
     /// </summary>
-    /// <param name="effort">The effort, from 1 through 10.</param>
+    /// <param name="effort">The effort, from 1 to 10.</param>
     /// <returns><see langword="true"/> at effort 5 and higher.</returns>
     public static bool UsesSearch(int effort) => effort >= 5;
 
@@ -412,7 +412,7 @@ internal sealed class JxlAcStrategySearch : IDisposable
     /// <param name="baseCorrelationB">The base Y-to-B correlation of the frame.</param>
     /// <param name="colorScale">The scale of one correlation map step: one divided by the color factor.</param>
     /// <param name="matrices">
-    /// The weight planes of the matrix families 0 through 12, then their dequantization planes, as
+    /// The weight planes of the matrix families 0 to 12, then their dequantization planes, as
     /// <see cref="JxlQuantization.GenerateLibraryMatrices"/> writes them. The lowest-frequency weights are zero.
     /// </param>
     /// <param name="strategies">
@@ -730,7 +730,7 @@ internal sealed class JxlAcStrategySearch : IDisposable
     /// <param name="splitMultiplier">The cost multiplier of the half transforms.</param>
     /// <param name="squareMultiplier">The cost multiplier of the square transform.</param>
     /// <remarks>
-    /// A square can have vertical halves or horizontal halves, but not both. The method compares the two splits fairly: each
+    /// A square can have vertical halves or horizontal halves, but not both. This method compares the two splits fairly: each
     /// half takes the lower of its own cost and the cost of the transforms that it covers.
     /// </remarks>
     private void FindBestFirstLevelDivision(

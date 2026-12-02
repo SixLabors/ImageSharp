@@ -90,6 +90,51 @@ internal static partial class JxlDct
     }
 
     /// <summary>
+    /// Reconstructs two DCT8 blocks that are adjacent in one row of samples.
+    /// </summary>
+    /// <param name="first">The mutable 64 dequantized coefficients of the first block.</param>
+    /// <param name="firstDc">The DC sample of the first block.</param>
+    /// <param name="second">The mutable 64 dequantized coefficients of the second block.</param>
+    /// <param name="secondDc">The DC sample of the second block.</param>
+    /// <param name="destination">The first output sample of the first block. Each of the 8 rows holds at least 16 samples.</param>
+    /// <param name="destinationStride">The destination row stride in floats.</param>
+    /// <param name="scratch">Reusable storage of at least <see cref="GetScratchLength"/> floats for the DCT8.</param>
+    /// <remarks>
+    /// The second block writes the 8 samples after the first block in each row. The result is the same as one
+    /// <see cref="Transform(byte, Span{float}, Buffer2DRegion{float}, Span{float}, int, Span{float})"/> call with the DCT8 strategy for each block.
+    /// </remarks>
+    public static void Transform(
+        Span<float> first,
+        float firstDc,
+        Span<float> second,
+        float secondDc,
+        Span<float> destination,
+        int destinationStride,
+        Span<float> scratch)
+    {
+        // The DC sample of a DCT8 is coefficient zero, as in the low-frequency insertion of the one-block transform.
+        first[0] = firstDc;
+        second[0] = secondDc;
+        if (Vector512.IsHardwareAccelerated)
+        {
+            ref float output = ref MemoryMarshal.GetReference(destination);
+            TransformBlock<InverseTransformOperator>(
+                ref MemoryMarshal.GetReference(first),
+                ref MemoryMarshal.GetReference(second),
+                8,
+                ref output,
+                ref Unsafe.Add(ref output, 8),
+                (uint)destinationStride);
+
+            return;
+        }
+
+        // The Vector512 form needs two blocks. Without it, each block uses the Vector256 or Vector128 form, or the general path.
+        InverseDct(first, 8, 8, destination, destinationStride, scratch);
+        InverseDct(second, 8, 8, destination[8..], destinationStride, scratch);
+    }
+
+    /// <summary>
     /// Restores the low-frequency rectangle from the DC samples, including the downsampling scale on both axes.
     /// </summary>
     /// <param name="coefficients">The normalized coefficient rectangle.</param>
@@ -136,10 +181,11 @@ internal static partial class JxlDct
 
     /// <summary>
     /// Computes the DC samples of one transform from its lowest frequencies. This is the inverse of the low-frequency insertion of
-    /// <see cref="Transform"/>.
+    /// <see cref="Transform(byte, Span{float}, Buffer2DRegion{float}, Span{float}, int, Span{float})"/>.
     /// </summary>
     /// <param name="strategy">The raw strategy, from zero through 26.</param>
-    /// <param name="coefficients">The coefficients in the layout of <see cref="TransformFromPixels"/>. The method does not change them.</param>
+    /// <param name="coefficients">The coefficients in the layout of
+    /// <see cref="TransformFromPixels(byte, ReadOnlySpan{float}, int, Span{float}, Span{float})"/>. The method does not change them.</param>
     /// <param name="dc">The covered DC-grid rectangle: one sample for each covered block.</param>
     /// <param name="scratch">Reusable storage of at least <see cref="GetScratchLength"/> floats. It must not overlap the input or output.</param>
     public static void ExtractLowFrequencies(byte strategy, ReadOnlySpan<float> coefficients, Buffer2DRegion<float> dc, Span<float> scratch)
@@ -207,6 +253,15 @@ internal static partial class JxlDct
         Span<float> temporary,
         Span<float> scratch)
     {
+        // An 8x8 block uses the block operators, as the JPEG transform does.
+        if (rows == 8 && columns == 8)
+        {
+            TransformBlock<ForwardTransformOperator>(
+                ref MemoryMarshal.GetReference(source), (uint)sourceStride, ref MemoryMarshal.GetReference(destination), 8);
+
+            return;
+        }
+
         if (rows < columns)
         {
             TransformAxis(source, sourceStride, temporary, columns, rows, columns, scratch, false);
@@ -233,9 +288,12 @@ internal static partial class JxlDct
     /// <param name="scratch">One matrix plane followed by axis storage.</param>
     private static void InverseDct(Span<float> coefficients, int rows, int columns, Span<float> destination, int stride, Span<float> scratch)
     {
-        if (rows == 8 && columns == 8 && Vector256.IsHardwareAccelerated)
+        // An 8x8 block uses the block operators, as the JPEG transform does.
+        if (rows == 8 && columns == 8)
         {
-            InverseDct8By8(coefficients, destination, stride);
+            TransformBlock<InverseTransformOperator>(
+                ref MemoryMarshal.GetReference(coefficients), 8, ref MemoryMarshal.GetReference(destination), (uint)stride);
+
             return;
         }
 

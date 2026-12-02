@@ -95,32 +95,12 @@ internal sealed partial class JxlEncoderCore
     private static ReadOnlySpan<byte> FastMaximumLengths8 => [7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 10];
 
     /// <summary>
-    /// Gets the shortest code lengths of the literal symbols and the copy symbol of samples of 9 to 13 bits: no limit.
-    /// </summary>
-    private static ReadOnlySpan<byte> FastMinimumLengths13 => [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
-
-    /// <summary>
-    /// Gets the longest code lengths of the literal symbols and the copy symbol of samples of 9 to 13 bits.
-    /// </summary>
-    private static ReadOnlySpan<byte> FastMaximumLengths13 => [8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 10];
-
-    /// <summary>
-    /// Gets the shortest code lengths of the literal symbols and the copy symbol of samples of 14 bits.
-    /// </summary>
-    private static ReadOnlySpan<byte> FastMinimumLengths14 => [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 8, 8, 7];
-
-    /// <summary>
-    /// Gets the longest code lengths of the literal symbols and the copy symbol of samples of 14 bits.
-    /// </summary>
-    private static ReadOnlySpan<byte> FastMaximumLengths14 => [7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 8, 8, 10];
-
-    /// <summary>
-    /// Gets the shortest code lengths of the literal symbols and the copy symbol of samples of 15 and 16 bits.
+    /// Gets the shortest code lengths of the literal symbols and the copy symbol of 16-bit samples.
     /// </summary>
     private static ReadOnlySpan<byte> FastMinimumLengths16 => [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 8, 8, 8, 8, 8, 8, 7];
 
     /// <summary>
-    /// Gets the longest code lengths of the literal symbols and the copy symbol of samples of 15 and 16 bits.
+    /// Gets the longest code lengths of the literal symbols and the copy symbol of 16-bit samples.
     /// </summary>
     private static ReadOnlySpan<byte> FastMaximumLengths16 => [7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 8, 8, 8, 8, 8, 8, 10];
 
@@ -284,8 +264,8 @@ internal sealed partial class JxlEncoderCore
         }
 
         // The literal symbols above the largest token of the samples get no base count. YCoCg adds one bit to the chroma channels, and
-        // the gradient residual adds one more bit. A palette index has at most 9 bits.
-        int symbolCount = depth <= 13 ? depth + (this.colorComponents == 3 || paletteColors != 0 ? 3 : 2) : depth == 14 ? 17 : 19;
+        // the gradient residual adds one more bit. A palette index has at most 9 bits. The mode takes only 8-bit and 16-bit samples.
+        int symbolCount = depth == 8 ? depth + (this.colorComponents == 3 || paletteColors != 0 ? 3 : 2) : 19;
         for (int c = 0; c < 4; c++)
         {
             Span<ulong> raw = rawCounts.Slice(c * FastRawSymbolCount, FastRawSymbolCount);
@@ -317,11 +297,8 @@ internal sealed partial class JxlEncoderCore
             }
         }
 
-        ReadOnlySpan<byte> minimum = depth <= 8 ? FastMinimumLengths8
-            : depth <= 13 ? FastMinimumLengths13 : depth == 14 ? FastMinimumLengths14 : FastMinimumLengths16;
-
-        ReadOnlySpan<byte> maximum = depth <= 8 ? FastMaximumLengths8
-            : depth <= 13 ? FastMaximumLengths13 : depth == 14 ? FastMaximumLengths14 : FastMaximumLengths16;
+        ReadOnlySpan<byte> minimum = depth == 8 ? FastMinimumLengths8 : FastMinimumLengths16;
+        ReadOnlySpan<byte> maximum = depth == 8 ? FastMaximumLengths8 : FastMaximumLengths16;
 
         for (int c = 0; c < 4; c++)
         {
@@ -334,7 +311,7 @@ internal sealed partial class JxlEncoderCore
         }
 
         // A literal of a sample of at most 8 bits has at most 16 bits, so four literals fit one field.
-        bool narrow = depth <= 8;
+        bool narrow = depth == 8;
         this.WriteFastLosslessGlobal(codes, paletteColors, output);
         if (paletteColors != 0)
         {

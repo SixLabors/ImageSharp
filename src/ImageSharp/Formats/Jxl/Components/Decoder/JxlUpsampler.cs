@@ -217,6 +217,20 @@ internal sealed partial class JxlUpsampler : IDisposable
     }
 
     /// <summary>
+    /// Expands the default weights of a factor into every phase kernel.
+    /// </summary>
+    /// <param name="factor">The twofold, fourfold or eightfold factor.</param>
+    /// <param name="kernels">
+    /// The destination, with factor * factor * 25 entries. The 5 x 5 kernel of output phase (y, x) starts at
+    /// ((y * factor) + x) * 25, and its taps are in row-major order.
+    /// </param>
+    /// <remarks>
+    /// The encoder uses these kernels to predict the decoder upsampling of a downsampled frame.
+    /// </remarks>
+    public static void PrepareDefaultKernels(int factor, Span<float> kernels)
+        => PrepareUpsamplingKernels(factor, GetDefaultUpsamplingWeights(factor), kernels);
+
+    /// <summary>
     /// Expands the triangular weight representation into every reflected phase kernel.
     /// </summary>
     /// <param name="factor">The twofold, fourfold or eightfold factor.</param>

@@ -84,7 +84,7 @@ internal sealed partial class JxlButteraugliComparator
             }
             catch
             {
-                // The caller gets no instance to dispose. Release the planes that were allocated before the failure.
+                // The caller gets no instance to dispose. Thus this constructor disposes the planes that it allocated before the failure.
                 this.Dispose();
                 throw;
             }
@@ -359,7 +359,7 @@ internal sealed partial class JxlButteraugliComparator
             }
             catch
             {
-                // The caller gets no instance to dispose. Release the planes that were allocated before the failure.
+                // The caller gets no instance to dispose. Thus this constructor disposes the planes that it allocated before the failure.
                 this.Dispose();
                 throw;
             }

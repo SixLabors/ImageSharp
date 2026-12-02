@@ -87,10 +87,15 @@ internal sealed class JxlCoefficientOrderEncoder : IDisposable
     private const int FalconEffort = 3;
 
     /// <summary>
-    /// The highest effort that uses the libjxl speed tier Squirrel or faster. Those tiers sample half of the blocks when only
-    /// the DCT8 order can change.
+    /// The highest effort that uses the libjxl speed tier Squirrel or faster. When only the DCT8 order can change, those tiers count
+    /// about half of the transforms.
     /// </summary>
     private const int SquirrelEffort = 7;
+
+    /// <summary>
+    /// The largest value of the upper 32 random bits that selects a transform: (2^32 - 1) * 0.5, truncated to an integer.
+    /// </summary>
+    private const ulong SampleThreshold = (ulong)(uint.MaxValue * .5D);
 
     /// <summary>
     /// The zero count of each coefficient position, for the order families that can change. Null when no order can change.
@@ -108,46 +113,20 @@ internal sealed class JxlCoefficientOrderEncoder : IDisposable
     private readonly uint customizableOrders;
 
     /// <summary>
-    /// The largest value of the upper 32 random bits that selects a block. Ignored when <see cref="samplesAllBlocks"/> is set.
-    /// </summary>
-    private readonly ulong sampleThreshold;
-
-    /// <summary>
-    /// Whether every block is counted. Then the random generator does not run, because every sample passes.
-    /// </summary>
-    private readonly bool samplesAllBlocks;
-
-    /// <summary>
     /// The start of each family in <see cref="zeroCounts"/>: its 3 components follow each other. Unused for families that cannot change.
     /// </summary>
     private readonly InlineArray13<int> countOffsets;
 
     /// <summary>
-    /// The first word of the xorshift128+ state that selects the sampled blocks.
-    /// </summary>
-    private ulong state0 = 0x94D049BB133111EBUL;
-
-    /// <summary>
-    /// The second word of the xorshift128+ state that selects the sampled blocks.
-    /// </summary>
-    private ulong state1 = 0xBF58476D1CE4E5B9UL;
-
-    /// <summary>
     /// Initializes a new instance of the <see cref="JxlCoefficientOrderEncoder"/> class for one pass.
     /// </summary>
     /// <param name="allocator">The allocator for the zero counts.</param>
-    /// <param name="effort">The encoding effort, from 1 to 10.</param>
     /// <param name="usedOrders">The used order families from <see cref="ComputeUsedOrders"/>.</param>
     /// <param name="customizableOrders">The order families that can change, from <see cref="ComputeUsedOrders"/>.</param>
-    public JxlCoefficientOrderEncoder(MemoryAllocator allocator, int effort, uint usedOrders, uint customizableOrders)
+    public JxlCoefficientOrderEncoder(MemoryAllocator allocator, uint usedOrders, uint customizableOrders)
     {
         this.usedOrders = usedOrders;
         this.customizableOrders = customizableOrders;
-
-        // The threshold is (2^32 - 1) times the fraction, converted from double to an integer with truncation.
-        double fraction = UsesBlockSampling(effort, customizableOrders) ? .5D : 1D;
-        this.sampleThreshold = (ulong)(uint.MaxValue * fraction);
-        this.samplesAllBlocks = fraction == 1D;
 
         // Counts are needed only for the families that can change. Each one holds 3 components of its order size.
         int length = 0;
@@ -194,10 +173,10 @@ internal sealed class JxlCoefficientOrderEncoder : IDisposable
     /// change. A frame smaller than 5x5 blocks in both directions uses only the default orders.
     /// </remarks>
     /// <param name="effort">The encoding effort, from 1 to 10.</param>
-    /// <param name="strategies">The strategy map of the frame.</param>
+    /// <param name="strategies">The strategy map of the frame, or of one DC group in the streaming mode.</param>
     /// <param name="customizableOrders">The order families that the encoder can change.</param>
     /// <returns>The order families that the transforms use.</returns>
-    public static uint ComputeUsedOrders(int effort, Buffer2D<byte> strategies, out uint customizableOrders)
+    public static uint ComputeUsedOrders(int effort, Buffer2DRegion<byte> strategies, out uint customizableOrders)
     {
         if (effort <= FalconEffort)
         {
@@ -228,46 +207,38 @@ internal sealed class JxlCoefficientOrderEncoder : IDisposable
     }
 
     /// <summary>
-    /// Gets a value indicating whether the zero counts sample the transforms.
+    /// Returns whether the zero counts use only a sample of the transforms.
     /// </summary>
-    /// <remarks>libjxl counts only half of the transforms at effort 7 and lower when only the DCT8 order can change.</remarks>
+    /// <remarks>When only the DCT8 order can change at effort 7 and lower, libjxl counts about half of the transforms.</remarks>
     /// <param name="effort">The encoding effort, from 1 to 10.</param>
     /// <param name="customizableOrders">The order families that can change, from <see cref="ComputeUsedOrders"/>.</param>
     /// <returns><see langword="true"/> when <see cref="SampleBlock"/> selects only some transforms.</returns>
     public static bool UsesBlockSampling(int effort, uint customizableOrders) => effort <= SquirrelEffort && customizableOrders == 1;
 
     /// <summary>
-    /// Advances the block sampler and tests whether the zero counts include the next transform.
+    /// Advances the block sampler. Returns whether the zero counts include the next transform.
     /// </summary>
     /// <remarks>
-    /// Call this for the first block of every transform of the frame, group by group, and in raster order in each group, also for a
-    /// transform whose order family cannot change. The sampled blocks depend on this call order, as in libjxl. The samplers of all
-    /// passes start in the same state and select the same transforms, so one sampler can decide for all passes.
+    /// <para>
+    /// Call this method for the first block of every transform of the frame, or of one DC group in the streaming mode. Call it group
+    /// by group, and in raster order in each group. Also call it for a transform whose order family cannot change. The sampled
+    /// transforms depend on this call order, as in libjxl.
+    /// </para>
+    /// <para>
+    /// In libjxl, each pass has its own sampler. All these samplers start in the same state, so they select the same transforms. Thus
+    /// one sampler can decide for all passes.
+    /// </para>
     /// </remarks>
-    /// <returns><see langword="true"/> when the upper 32 bits of the xorshift128+ output are at most the sample threshold.</returns>
-    public bool SampleBlock()
-    {
-        if (this.samplesAllBlocks)
-        {
-            return true;
-        }
-
-        ulong s1 = this.state0;
-        ulong s0 = this.state1;
-        ulong bits = s1 + s0;
-        this.state0 = s0;
-        s1 ^= s1 << 23;
-        s1 ^= s0 ^ (s1 >> 18) ^ (s0 >> 5);
-        this.state1 = s1;
-        return (bits >> 32) <= this.sampleThreshold;
-    }
+    /// <param name="random">The sampler of the frame or of the DC group, created with the increment 0.</param>
+    /// <returns><see langword="true"/> when the upper 32 bits of the next value are at most half of <see cref="uint.MaxValue"/>.</returns>
+    public static bool SampleBlock(ref JxlXorShift128Plus random) => (random.Next() >> 32) <= SampleThreshold;
 
     /// <summary>
-    /// Counts the zero coefficients of one transform.
+    /// Counts the zero values that one counted transform reads. The counts go to the order family of the transform.
     /// </summary>
     /// <remarks>
-    /// Call this only for a transform that <see cref="SampleBlock"/> selected and whose order family can change. Those calls exist only
-    /// when some order family can change, so the zero counts are allocated.
+    /// Call this method only for a counted transform whose order family can change. The caller makes these calls only when some order
+    /// family can change. In that case, the constructor allocates the zero counts.
     /// </remarks>
     /// <param name="strategy">The raw strategy of the transform, from 0 to 26.</param>
     /// <param name="x">The X values that the transform counts, in the coefficient layout of its order family.</param>
@@ -514,8 +485,11 @@ internal sealed class JxlCoefficientOrderEncoder : IDisposable
     /// </remarks>
     /// <param name="effort">The encoding effort, from 1 to 10.</param>
     /// <param name="distance">The perceptual distance of the frame, at least 0.01 as libjxl clamps it at its boundary.</param>
-    /// <param name="rawQuantizationField">The raw quantization field, from 1 to 256 on every block, including covered blocks.</param>
-    /// <param name="strategies">The strategy map of the frame.</param>
+    /// <param name="rawQuantizationField">
+    /// The raw quantization field, from 1 to 256 on every block, including covered blocks. This is the whole frame, or the first DC
+    /// group in the streaming mode.
+    /// </param>
+    /// <param name="strategies">The strategy map of the same blocks.</param>
     /// <param name="allocator">The allocator for the occurrence counts.</param>
     /// <param name="quantizationThresholds">The quantization field thresholds, at least <see cref="MaximumQuantizationThresholds"/> long.</param>
     /// <param name="thresholdCount">The number of thresholds written.</param>
@@ -528,8 +502,8 @@ internal sealed class JxlCoefficientOrderEncoder : IDisposable
     public static bool TryFindBlockContextMap(
         int effort,
         float distance,
-        Buffer2D<int> rawQuantizationField,
-        Buffer2D<byte> strategies,
+        Buffer2DRegion<int> rawQuantizationField,
+        Buffer2DRegion<byte> strategies,
         MemoryAllocator allocator,
         Span<uint> quantizationThresholds,
         out int thresholdCount,

@@ -19,7 +19,7 @@ internal static class JxlModularSqueezeEncoder
     /// <summary>
     /// Applies the default squeeze steps to the global stream image, as libjxl does for progressive (responsive) frames.
     /// </summary>
-    /// <param name="channels">The channel list of the global stream. The method replaces and adds channels.</param>
+    /// <param name="channels">The channel list of the global stream. This method replaces and adds channels.</param>
     /// <param name="metadataCount">The number of leading metadata channels.</param>
     /// <param name="groupSizeShift">The group size shift of the frame header: the group size is 128 shifted left by this value.</param>
     /// <param name="allocator">The allocator of the average and residual channels.</param>
@@ -140,7 +140,7 @@ internal static class JxlModularSqueezeEncoder
         }
         catch
         {
-            // The caller gets no channels when the second allocation fails, so the averages return to the pool here.
+            // If the second allocation fails, the caller gets no channels. Thus this method disposes the averages here.
             averages.Dispose();
             throw;
         }
@@ -173,7 +173,7 @@ internal static class JxlModularSqueezeEncoder
         }
         catch
         {
-            // The caller gets no channels when the second allocation fails, so the averages return to the pool here.
+            // If the second allocation fails, the caller gets no channels. Thus this method disposes the averages here.
             averages.Dispose();
             throw;
         }

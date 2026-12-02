@@ -141,6 +141,18 @@ public readonly struct Buffer2DRegion<T>
     }
 
     /// <summary>
+    /// Copies the elements of this <see cref="Buffer2DRegion{T}"/> to a destination region with the same size.
+    /// </summary>
+    /// <param name="destination">The destination region.</param>
+    internal void CopyTo(Buffer2DRegion<T> destination)
+    {
+        for (int y = 0; y < this.Bounds.Height; y++)
+        {
+            this.DangerousGetRowSpan(y).CopyTo(destination.DangerousGetRowSpan(y));
+        }
+    }
+
+    /// <summary>
     /// Clears the contents of this <see cref="Buffer2DRegion{T}"/>.
     /// </summary>
     internal void Clear()

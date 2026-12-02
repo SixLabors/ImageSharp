@@ -6,6 +6,7 @@ using System.Numerics;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using System.Runtime.Intrinsics;
+using SixLabors.ImageSharp.Formats.Jxl.Components.ColorConverters;
 using SixLabors.ImageSharp.Memory;
 
 namespace SixLabors.ImageSharp.Formats.Jxl.Components.Entropy;
@@ -37,6 +38,12 @@ internal static class JxlHybridUintSearch
     /// The number of partial histograms of <see cref="AddTokens"/>.
     /// </summary>
     private const int PartialHistogramCount = 4;
+
+    /// <summary>
+    /// The number of values that <see cref="AddTokens"/> converts to tokens before it counts them. It is a multiple of
+    /// <see cref="PartialHistogramCount"/>, so each token keeps the partial histogram of its value position.
+    /// </summary>
+    private const int TokenChunkLength = 64;
 
     /// <summary>
     /// Gets the configurations of <see cref="JxlHybridUintMethod.Fast"/> as the split exponent, the leading bits and the trailing bits of
@@ -75,6 +82,9 @@ internal static class JxlHybridUintSearch
     /// </param>
     /// <param name="contextMap">The cluster of each context.</param>
     /// <param name="usePrefixCodes">Whether the stream uses prefix codes. Otherwise it uses ANS.</param>
+    /// <param name="streaming">
+    /// Whether the stream uses the histogram parameters of the libjxl streaming mode. Then no method searches, and ANS uses 8 bits.
+    /// </param>
     /// <param name="copyLengthConfiguration">The configuration of the copy lengths. The search does not change it.</param>
     /// <param name="minimumCopySymbol">The first copy length symbol, or <see cref="uint.MaxValue"/> for a stream without copies.</param>
     /// <param name="allocator">The allocator of the scratch memory.</param>
@@ -91,7 +101,7 @@ internal static class JxlHybridUintSearch
     /// <param name="configurations">Receives the configuration of each cluster. The length is the number of clusters.</param>
     /// <returns>
     /// The base-2 logarithm of the alphabet size: 15 for prefix codes. For ANS, the smallest value from 5 that holds the largest symbol of
-    /// the searched histograms, else 8 for a stream with copies and 7 for a stream without copies.
+    /// the searched histograms, else 8 in the streaming mode or for a stream with copies, and 7 for a stream without copies.
     /// </returns>
     public static int ChooseConfigurations(
         JxlHybridUintMethod method,
@@ -99,6 +109,7 @@ internal static class JxlHybridUintSearch
         ReadOnlySpan<uint> contexts,
         ReadOnlySpan<byte> contextMap,
         bool usePrefixCodes,
+        bool streaming,
         JxlHybridUint copyLengthConfiguration,
         uint minimumCopySymbol,
         MemoryAllocator allocator,
@@ -109,11 +120,12 @@ internal static class JxlHybridUintSearch
         const int prefixAlphabetBits = 15;
 
         // The fixed methods give every cluster one configuration, and the histograms that the caller counted with it stay valid.
-        // libjxl also uses 4/2/0 for each cluster of the searched methods when no configuration of the list fits the alphabet.
+        // libjxl also uses 4/2/0 for each cluster of the searched methods when no configuration of the list fits the alphabet. In
+        // the streaming mode, libjxl does not search and keeps the default configuration.
         configurations.Fill(method == JxlHybridUintMethod.ContextMap ? ContextMapConfiguration : JxlHybridUint.Split420);
-        if (method != JxlHybridUintMethod.Fast && method != JxlHybridUintMethod.Best)
+        if (streaming || (method != JxlHybridUintMethod.Fast && method != JxlHybridUintMethod.Best))
         {
-            return usePrefixCodes ? prefixAlphabetBits : minimumCopySymbol != uint.MaxValue ? 8 : 7;
+            return usePrefixCodes ? prefixAlphabetBits : streaming || minimumCopySymbol != uint.MaxValue ? 8 : 7;
         }
 
         // The values of each cluster go together, and after them the copy lengths of each cluster. Group g holds the values of cluster
@@ -262,9 +274,10 @@ internal static class JxlHybridUintSearch
     /// Adds the tokens of values with a configuration to a histogram.
     /// </summary>
     /// <remarks>
-    /// The vector forms of <see cref="JxlHybridUint.Encode(Vector128{uint}, out Vector128{uint}, out Vector128{uint}, out Vector128{uint})"/>
-    /// make the tokens of a block, and a scalar loop makes the tokens of the remainder. The token counts go to four partial histograms
-    /// by position, so that equal tokens of adjacent values do not wait for the same counter.
+    /// <see cref="JxlSampleConverter.Encode{TSource, TDestination, TOperator}"/> converts each chunk of values to tokens with the vector
+    /// forms of <see cref="JxlHybridUint.Encode(Vector128{uint}, out Vector128{uint}, out Vector128{uint}, out Vector128{uint})"/>. The
+    /// token counts then go to four partial histograms by position, so that equal tokens of adjacent values do not wait for the same
+    /// counter.
     /// </remarks>
     /// <param name="values">The values.</param>
     /// <param name="configuration">The configuration of the values.</param>
@@ -285,46 +298,16 @@ internal static class JxlHybridUintSearch
             partials.Slice(p * HistogramStride, symbolCount).Clear();
         }
 
-        ref uint source = ref MemoryMarshal.GetReference(values);
-        ref uint counts = ref MemoryMarshal.GetReference(partials);
-        InlineArray16<uint> tokenStorage = default;
-        ref uint tokens = ref Unsafe.As<InlineArray16<uint>, uint>(ref tokenStorage);
-        nuint length = (uint)values.Length;
-        nuint i = 0;
-
-        // Lane k of a block counts in partial histogram k mod 4. The lane count of each width is a multiple of 4.
-        if (Vector512.IsHardwareAccelerated)
+        // Each chunk starts at a multiple of 4, so token k of a chunk has the partial histogram of its value position.
+        InlineArray64<uint> tokenStorage = default;
+        Span<uint> tokens = tokenStorage;
+        TokenOperator operation = new(configuration);
+        for (int start = 0; start < values.Length; start += TokenChunkLength)
         {
-            for (; i + (uint)Vector512<uint>.Count <= length; i += (uint)Vector512<uint>.Count)
-            {
-                configuration.Encode(Vector512.LoadUnsafe(ref source, i), out Vector512<uint> token, out _, out _);
-                token.StoreUnsafe(ref tokens);
-                AddPartialCounts(MemoryMarshal.CreateReadOnlySpan(ref tokens, Vector512<uint>.Count), partials, HistogramStride);
-            }
-        }
-        else if (Vector256.IsHardwareAccelerated)
-        {
-            for (; i + (uint)Vector256<uint>.Count <= length; i += (uint)Vector256<uint>.Count)
-            {
-                configuration.Encode(Vector256.LoadUnsafe(ref source, i), out Vector256<uint> token, out _, out _);
-                token.StoreUnsafe(ref tokens);
-                AddPartialCounts(MemoryMarshal.CreateReadOnlySpan(ref tokens, Vector256<uint>.Count), partials, HistogramStride);
-            }
-        }
-        else if (Vector128.IsHardwareAccelerated)
-        {
-            for (; i + (uint)Vector128<uint>.Count <= length; i += (uint)Vector128<uint>.Count)
-            {
-                configuration.Encode(Vector128.LoadUnsafe(ref source, i), out Vector128<uint> token, out _, out _);
-                token.StoreUnsafe(ref tokens);
-                AddPartialCounts(MemoryMarshal.CreateReadOnlySpan(ref tokens, Vector128<uint>.Count), partials, HistogramStride);
-            }
-        }
-
-        for (; i < length; i++)
-        {
-            configuration.Encode(Unsafe.Add(ref source, i), out uint token, out _, out _);
-            Unsafe.Add(ref counts, ((i & 3) * HistogramStride) + token)++;
+            ReadOnlySpan<uint> chunk = values.Slice(start, Math.Min(TokenChunkLength, values.Length - start));
+            Span<uint> chunkTokens = tokens[..chunk.Length];
+            JxlSampleConverter.Encode(chunk, chunkTokens, operation);
+            AddPartialCounts(chunkTokens, partials, HistogramStride);
         }
 
         for (int token = 0; token < symbolCount; token++)
@@ -333,6 +316,58 @@ internal static class JxlHybridUintSearch
                 + partials[HistogramStride + token]
                 + partials[(2 * HistogramStride) + token]
                 + partials[(3 * HistogramStride) + token];
+        }
+    }
+
+    /// <summary>
+    /// Replaces values with their tokens in one hybrid integer configuration.
+    /// </summary>
+    /// <remarks>
+    /// Each uint lane holds one value. The vector forms of the configuration give the scalar token in each lane.
+    /// </remarks>
+    private readonly struct TokenOperator : JxlSampleConverter.IConversionOperator<uint, uint>
+    {
+        /// <summary>
+        /// The configuration of the values.
+        /// </summary>
+        private readonly JxlHybridUint configuration;
+
+        /// <summary>
+        /// Initializes a new instance of the <see cref="TokenOperator"/> struct.
+        /// </summary>
+        /// <param name="configuration">The configuration of the values.</param>
+        public TokenOperator(JxlHybridUint configuration) => this.configuration = configuration;
+
+        /// <inheritdoc />
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public uint Invoke(uint value)
+        {
+            this.configuration.Encode(value, out uint token, out _, out _);
+            return token;
+        }
+
+        /// <inheritdoc />
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public Vector128<uint> Invoke(Vector128<uint> value)
+        {
+            this.configuration.Encode(value, out Vector128<uint> token, out _, out _);
+            return token;
+        }
+
+        /// <inheritdoc />
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public Vector256<uint> Invoke(Vector256<uint> value)
+        {
+            this.configuration.Encode(value, out Vector256<uint> token, out _, out _);
+            return token;
+        }
+
+        /// <inheritdoc />
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public Vector512<uint> Invoke(Vector512<uint> value)
+        {
+            this.configuration.Encode(value, out Vector512<uint> token, out _, out _);
+            return token;
         }
     }
 }

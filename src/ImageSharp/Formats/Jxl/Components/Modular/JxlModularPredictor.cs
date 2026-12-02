@@ -104,7 +104,7 @@ internal static class JxlModularPredictor
     /// <remarks>
     /// The caller selects gradient coding only when its residuals fit signed 32-bit storage. A leaf multiplier divides every
     /// residual of its leaf, so the arithmetic right shift is the exact quotient.
-    /// Raw floating-point carriers use <see cref="PackZeroResiduals"/> so their bit patterns need no overflowing subtraction.
+    /// Raw floating-point carriers use <see cref="JxlSignedPacking.PackOperator"/> so their bit patterns need no overflowing subtraction.
     /// </remarks>
     public static void PackGradientResiduals(int multiplierShift, ReadOnlySpan<int> row, ReadOnlySpan<int> topRow, Span<uint> destination)
     {
@@ -175,60 +175,6 @@ internal static class JxlModularPredictor
             int left = row[x - 1];
             ReferenceOperator.Apply(row[x], left, hasTop ? topRow[x] : left, hasTop ? topRow[x - 1] : left, out _, out _, out int residual);
             destination[x] = JxlSignedPacking.PackSigned(residual >> multiplierShift);
-        }
-    }
-
-    /// <summary>
-    /// Packs raw signed sample carriers into unsigned zigzag order without prediction or subtraction.
-    /// </summary>
-    /// <param name="row">The complete signed carrier row, including any binary32 bit patterns.</param>
-    /// <param name="destination">Caller-owned storage for one packed value per source sample.</param>
-    public static void PackZeroResiduals(ReadOnlySpan<int> row, Span<uint> destination)
-    {
-        ref int input = ref MemoryMarshal.GetReference(row);
-        ref uint output = ref MemoryMarshal.GetReference(destination);
-        int x = 0;
-
-        // Each signed int lane becomes one uint in the same position. Arithmetic sign extension supplies the zigzag mask.
-        // Left shifts retain the low 32 bits, so int.MinValue maps to uint.MaxValue without an absolute-value overflow.
-        // These unaligned loads cover complete registers only; the scalar tail never reads beyond the source row.
-        if (Vector512.IsHardwareAccelerated)
-        {
-            nuint count = (row.Length - x).Vector512Count<int>();
-
-            for (nuint block = 0; block < count; block++, x += Vector512<int>.Count)
-            {
-                Vector512<int> value = Vector512.LoadUnsafe(ref input, (nuint)x);
-                JxlSignedPacking.PackSigned(value).StoreUnsafe(ref output, (nuint)x);
-            }
-        }
-
-        if (Vector256.IsHardwareAccelerated)
-        {
-            nuint count = (row.Length - x).Vector256Count<int>();
-
-            for (nuint block = 0; block < count; block++, x += Vector256<int>.Count)
-            {
-                Vector256<int> value = Vector256.LoadUnsafe(ref input, (nuint)x);
-                JxlSignedPacking.PackSigned(value).StoreUnsafe(ref output, (nuint)x);
-            }
-        }
-
-        if (Vector128.IsHardwareAccelerated)
-        {
-            nuint count = (row.Length - x).Vector128Count<int>();
-
-            for (nuint block = 0; block < count; block++, x += Vector128<int>.Count)
-            {
-                Vector128<int> value = Vector128.LoadUnsafe(ref input, (nuint)x);
-                JxlSignedPacking.PackSigned(value).StoreUnsafe(ref output, (nuint)x);
-            }
-        }
-
-        for (; x < row.Length; x++)
-        {
-            int value = row[x];
-            destination[x] = JxlSignedPacking.PackSigned(value);
         }
     }
 

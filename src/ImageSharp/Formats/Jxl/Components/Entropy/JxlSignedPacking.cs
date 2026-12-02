@@ -3,6 +3,7 @@
 
 using System.Runtime.CompilerServices;
 using System.Runtime.Intrinsics;
+using SixLabors.ImageSharp.Formats.Jxl.Components.ColorConverters;
 
 namespace SixLabors.ImageSharp.Formats.Jxl.Components.Entropy;
 
@@ -63,5 +64,30 @@ internal static class JxlSignedPacking
         // -(value & 1) is zero for an even value and all ones for an odd value. The exclusive or with all ones
         // gives -(value >> 1) - 1, the negative value of an odd input.
         return (int)(value >> 1) ^ -(int)(value & 1);
+    }
+
+    /// <summary>
+    /// Maps signed values to their unsigned entropy values for <see cref="JxlSampleConverter.Encode{TSource, TDestination, TOperator}"/>.
+    /// </summary>
+    /// <remarks>
+    /// Each int lane gives the uint lane at the same position. Each lane matches <see cref="PackSigned(int)"/>.
+    /// </remarks>
+    public readonly struct PackOperator : JxlSampleConverter.IConversionOperator<int, uint>
+    {
+        /// <inheritdoc />
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public uint Invoke(int value) => PackSigned(value);
+
+        /// <inheritdoc />
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public Vector128<uint> Invoke(Vector128<int> value) => PackSigned(value);
+
+        /// <inheritdoc />
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public Vector256<uint> Invoke(Vector256<int> value) => PackSigned(value);
+
+        /// <inheritdoc />
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public Vector512<uint> Invoke(Vector512<int> value) => PackSigned(value);
     }
 }

@@ -67,7 +67,7 @@ internal sealed class JxlChromaFromLumaSearch : IDisposable
 
     /// <summary>
     /// The start of the pre-pass storage in the store, after the four tile planes. The pre-pass storage holds the X, Y and B
-    /// DCT8 coefficients of one block, one staged source block, and the transform scratch.
+    /// DCT8 coefficients of two blocks, two staged source blocks, and the transform scratch.
     /// </summary>
     private const int PrePassOffset = 4 * TileCoefficientCount;
 
@@ -148,7 +148,7 @@ internal sealed class JxlChromaFromLumaSearch : IDisposable
     /// </summary>
     /// <param name="allocator">The allocator of the tile planes and the pre-pass storage.</param>
     public JxlChromaFromLumaSearch(MemoryAllocator allocator)
-        => this.store = allocator.Allocate<float>(PrePassOffset + (4 * BlockSize) + JxlDct.GetScratchLength(Dct8Strategy));
+        => this.store = allocator.Allocate<float>(PrePassOffset + (8 * BlockSize) + JxlDct.GetScratchLength(Dct8Strategy));
 
     /// <summary>
     /// Gets a value indicating whether an effort runs the DCT8 pre-pass before the AC strategy search.
@@ -192,9 +192,15 @@ internal sealed class JxlChromaFromLumaSearch : IDisposable
     {
         this.BeginTile(tile);
         Span<float> prePass = this.store.Memory.Span[PrePassOffset..];
-        Span<float> transformed = prePass[..(3 * BlockSize)];
-        Span<float> sourceBlock = prePass.Slice(3 * BlockSize, BlockSize);
-        Span<float> scratch = prePass[(4 * BlockSize)..];
+        Span<float> transformed = prePass[..(6 * BlockSize)];
+        Span<float> sourceBlocks = prePass.Slice(6 * BlockSize, 2 * BlockSize);
+        Span<float> scratch = prePass[(8 * BlockSize)..];
+        Span<float> firstX = transformed[..BlockSize];
+        Span<float> firstY = transformed.Slice(BlockSize, BlockSize);
+        Span<float> firstB = transformed.Slice(2 * BlockSize, BlockSize);
+        Span<float> secondX = transformed.Slice(3 * BlockSize, BlockSize);
+        Span<float> secondY = transformed.Slice(4 * BlockSize, BlockSize);
+        Span<float> secondB = transformed.Slice(5 * BlockSize, BlockSize);
         int stride = x.Width;
 
         for (int blockY = tile.Top; blockY < tile.Bottom; blockY++)
@@ -202,27 +208,35 @@ internal sealed class JxlChromaFromLumaSearch : IDisposable
             int row = blockY * 8;
 
             // Borrow the eight source rows of each plane once per block row. An empty span means that an allocator
-            // segment divides the rows. Then each block of that plane is staged in the source block.
+            // segment divides the rows. Then the blocks of that plane are staged in the source blocks.
             _ = x.DangerousTryGetPaddedRowSpan(row, 7 * stride, out Span<float> rowsX);
             _ = y.DangerousTryGetPaddedRowSpan(row, 7 * stride, out Span<float> rowsY);
             _ = b.DangerousTryGetPaddedRowSpan(row, 7 * stride, out Span<float> rowsB);
 
-            for (int blockX = tile.Left; blockX < tile.Right; blockX++)
+            // Two adjacent blocks use one two-block transform, as the JPEG encoder does. The last block of an odd row uses the
+            // one-block transform. The first block has its X, Y and B coefficients in the first three slots, and the second block
+            // in the next three slots. The blocks are added in raster order.
+            for (int blockX = tile.Left; blockX < tile.Right; blockX += 2)
             {
-                TransformBlock(x, rowsX, row, blockX, sourceBlock, transformed[..BlockSize], scratch);
-                TransformBlock(y, rowsY, row, blockX, sourceBlock, transformed.Slice(BlockSize, BlockSize), scratch);
-                TransformBlock(b, rowsB, row, blockX, sourceBlock, transformed.Slice(2 * BlockSize, BlockSize), scratch);
+                int blockCount = Math.Min(2, tile.Right - blockX);
+                TransformBlocks(x, rowsX, row, blockX, blockCount, sourceBlocks, firstX, secondX, scratch);
+                TransformBlocks(y, rowsY, row, blockX, blockCount, sourceBlocks, firstY, secondY, scratch);
+                TransformBlocks(b, rowsB, row, blockX, blockCount, sourceBlocks, firstB, secondB, scratch);
 
                 // The pre-pass has no quantizer yet. The coefficient scale is one.
-                this.Append(
-                    transformed[..BlockSize],
-                    transformed.Slice(BlockSize, BlockSize),
-                    transformed.Slice(2 * BlockSize, BlockSize),
-                    weights[..BlockSize],
-                    weights.Slice(2 * BlockSize, BlockSize),
-                    1F,
-                    1,
-                    1);
+                for (int i = 0; i < blockCount; i++)
+                {
+                    Span<float> block = transformed.Slice(i * 3 * BlockSize, 3 * BlockSize);
+                    this.Append(
+                        block[..BlockSize],
+                        block.Slice(BlockSize, BlockSize),
+                        block.Slice(2 * BlockSize, BlockSize),
+                        weights[..BlockSize],
+                        weights.Slice(2 * BlockSize, BlockSize),
+                        1F,
+                        1,
+                        1);
+                }
             }
         }
 
@@ -296,36 +310,55 @@ internal sealed class JxlChromaFromLumaSearch : IDisposable
     public void Dispose() => this.store.Dispose();
 
     /// <summary>
-    /// Applies the forward DCT8 to one block of one plane.
+    /// Applies the forward DCT8 to one block, or to two adjacent blocks, of one plane.
     /// </summary>
     /// <param name="plane">The plane, padded to whole blocks.</param>
     /// <param name="rows">The eight source rows of the block row, or an empty span when an allocator segment divides them.</param>
     /// <param name="row">The first pixel row of the block row.</param>
-    /// <param name="blockX">The block column.</param>
-    /// <param name="sourceBlock">The 64-value staging block for divided rows.</param>
-    /// <param name="coefficients">The 64 DCT8 coefficients.</param>
+    /// <param name="blockX">The block column of the first block.</param>
+    /// <param name="blockCount">The number of blocks: 1 or 2.</param>
+    /// <param name="sourceBlocks">The 128-value staging plane for divided rows.</param>
+    /// <param name="first">The 64 DCT8 coefficients of the first block.</param>
+    /// <param name="second">The 64 DCT8 coefficients of the second block. This method does not write them for one block.</param>
     /// <param name="scratch">The transform scratch, with <see cref="JxlDct.GetScratchLength"/> values for the DCT8.</param>
-    private static void TransformBlock(
+    private static void TransformBlocks(
         Buffer2D<float> plane,
         ReadOnlySpan<float> rows,
         int row,
         int blockX,
-        Span<float> sourceBlock,
-        Span<float> coefficients,
+        int blockCount,
+        Span<float> sourceBlocks,
+        Span<float> first,
+        Span<float> second,
         Span<float> scratch)
     {
+        ReadOnlySpan<float> pixels;
+        int stride;
         if (!rows.IsEmpty)
         {
-            JxlDct.TransformFromPixels(Dct8Strategy, rows[(blockX * 8)..], plane.Width, coefficients, scratch);
-            return;
+            pixels = rows[(blockX * 8)..];
+            stride = plane.Width;
         }
-
-        for (int dy = 0; dy < 8; dy++)
+        else
         {
-            plane.DangerousGetRowSpan(row + dy).Slice(blockX * 8, 8).CopyTo(sourceBlock.Slice(dy * 8, 8));
+            int width = blockCount * 8;
+            for (int dy = 0; dy < 8; dy++)
+            {
+                plane.DangerousGetRowSpan(row + dy).Slice(blockX * 8, width).CopyTo(sourceBlocks.Slice(dy * width, width));
+            }
+
+            pixels = sourceBlocks;
+            stride = width;
         }
 
-        JxlDct.TransformFromPixels(Dct8Strategy, sourceBlock, 8, coefficients, scratch);
+        if (blockCount == 2)
+        {
+            JxlDct.TransformFromPixels(pixels, stride, first, second, scratch);
+        }
+        else
+        {
+            JxlDct.TransformFromPixels(Dct8Strategy, pixels, stride, first, scratch);
+        }
     }
 
     /// <summary>

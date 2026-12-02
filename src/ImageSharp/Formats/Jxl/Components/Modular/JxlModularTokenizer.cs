@@ -736,9 +736,10 @@ internal sealed class JxlModularTokenizer : IDisposable
 
         if (plainLeaf && leaf.Predictor == JxlModularProperties.ZeroPredictor)
         {
+            // The zero predictor codes the raw signed carriers, also float bit patterns, in zigzag order without a subtraction.
             for (int y = 0; y < channel.Height; y++)
             {
-                JxlModularPredictor.PackZeroResiduals(channel.GetRow<int>(y), values.Slice(y * width, width));
+                JxlSampleConverter.Encode(channel.GetRow<int>(y), values.Slice(y * width, width), default(JxlSignedPacking.PackOperator));
             }
 
             contexts.Fill((uint)leaf.FirstChild);

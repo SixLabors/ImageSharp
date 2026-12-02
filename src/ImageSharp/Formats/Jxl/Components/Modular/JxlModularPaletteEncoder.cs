@@ -62,7 +62,7 @@ internal static class JxlModularPaletteEncoder
     private const int LargeCubeEntries = 125;
 
     /// <summary>
-    /// The number of implicit delta indices, from -143 through -1.
+    /// The number of implicit delta indices, from -143 to -1.
     /// </summary>
     private const int ImplicitDeltaCount = 143;
 
@@ -107,16 +107,17 @@ internal static class JxlModularPaletteEncoder
     /// <param name="lossless">Whether the modular part of the frame is lossless.</param>
     /// <param name="xyb">Whether the frame uses XYB.</param>
     /// <param name="lossyPalette">Whether the lossy palette option is set.</param>
-    /// <param name="effort">The encoding effort from 1 through 10.</param>
-    /// <param name="hasColor">Whether the image has color channels.</param>
-    /// <param name="bitsPerSample">The bits per sample of the color channels.</param>
     /// <returns>The percentage to give <see cref="TryPalettes"/>, or 0 for no channel palettes.</returns>
-    public static float GetGlobalChannelColorsPercent(bool lossless, bool xyb, bool lossyPalette, int effort, bool hasColor, int bitsPerSample)
+    /// <remarks>
+    /// libjxl also skips channel palettes at effort 1 for gray or narrow images. It codes effort 1 at effort 2 outside its fast lossless
+    /// mode, so that rule never applies here.
+    /// </remarks>
+    public static float GetGlobalChannelColorsPercent(bool lossless, bool xyb, bool lossyPalette)
     {
         // Lossy coding clears the lossy palette option, and lossy XYB coding also clears the channel palette before the color transform.
         bool lossyPaletteUsed = lossless && lossyPalette;
         float percent = !lossless && xyb ? 0 : DefaultChannelColorsPreTransformPercent;
-        return !lossyPaletteUsed && (effort >= 2 || (hasColor && bitsPerSample > 8)) ? percent : 0;
+        return !lossyPaletteUsed ? percent : 0;
     }
 
     /// <summary>
@@ -140,7 +141,7 @@ internal static class JxlModularPaletteEncoder
     /// <param name="lossless">Whether the modular part of the frame is lossless.</param>
     /// <param name="responsive">Whether the frame uses the progressive squeeze.</param>
     /// <param name="lossyPalette">Whether the lossy palette option is set.</param>
-    /// <param name="effort">The encoding effort from 1 through 10.</param>
+    /// <param name="effort">The encoding effort from 1 to 10.</param>
     /// <returns>True when the caller runs <see cref="TryPalettes"/> on each group stream with <see cref="DefaultChannelColorsPercent"/>.</returns>
     public static bool UsesLocalPalettes(bool lossless, bool responsive, bool lossyPalette, int effort)
         => lossless && !responsive && !lossyPalette && effort >= 5;
@@ -160,7 +161,7 @@ internal static class JxlModularPaletteEncoder
     /// </param>
     /// <param name="lossyPalette">Whether a three-channel color palette can be lossy. Lossy modular coding gives false.</param>
     /// <param name="channelColorsPercent">The channel palette percentage, or 0 for no channel palettes.</param>
-    /// <param name="effort">The encoding effort from 1 through 10.</param>
+    /// <param name="effort">The encoding effort from 1 to 10.</param>
     /// <param name="allocator">The allocator of the channel and scratch buffers.</param>
     /// <param name="headers">The list that receives the header of each applied palette, in order.</param>
     /// <remarks>
@@ -217,7 +218,6 @@ internal static class JxlModularPaletteEncoder
                     lossy,
                     predictor,
                     bitDepth,
-                    effort,
                     costBefore,
                     allocator,
                     sources,
@@ -240,7 +240,6 @@ internal static class JxlModularPaletteEncoder
                     lossyPalette,
                     predictor,
                     bitDepth,
-                    effort,
                     costBefore,
                     allocator,
                     sources,
@@ -281,14 +280,13 @@ internal static class JxlModularPaletteEncoder
                 minimum,
                 maximum,
                 bitDepth,
-                effort,
                 costBefore,
                 allocator,
                 sources,
                 headers,
                 out int colorCount))
             {
-                // The indices are 0 through colorCount - 1 and each index occurs, so the largest index is colorCount - 1. The bit depth
+                // The indices are 0 to colorCount - 1 and each index occurs, so the largest index is colorCount - 1. The bit depth
                 // is ceil(log2(largest index)), as libjxl computes it.
                 int largest = colorCount - 1;
                 maxValue = Math.Min(maxValue, largest);
@@ -303,50 +301,7 @@ internal static class JxlModularPaletteEncoder
     }
 
     /// <summary>
-    /// Applies one forward palette to a run of equally shaped nonmetadata channels.
-    /// </summary>
-    /// <param name="channels">The channel list. On success the index channel replaces the run and the palette becomes channel 0.</param>
-    /// <param name="metadataCount">The number of leading metadata channels. On success it grows by one.</param>
-    /// <param name="begin">The first channel of the run.</param>
-    /// <param name="channelCount">The number of channels of the run. A lossy palette needs 3 or more channels.</param>
-    /// <param name="colorLimit">The largest number of explicit colors. More colors cancel a lossless palette.</param>
-    /// <param name="ordered">Whether the colors are in luma order instead of image order.</param>
-    /// <param name="lossy">Whether the palette can change colors, with error diffusion and delta entries.</param>
-    /// <param name="predictor">The predictor of the delta entries: the zero predictor or another nonweighted predictor.</param>
-    /// <param name="bitDepth">The bit depth of the stream image.</param>
-    /// <param name="allocator">The allocator of the channel and scratch buffers.</param>
-    /// <param name="header">The header of the palette, when the method returns true.</param>
-    /// <returns>True when the palette is applied; false when the channels do not fit the palette rules.</returns>
-    public static bool Forward(
-        List<JxlModularChannel> channels,
-        ref int metadataCount,
-        int begin,
-        int channelCount,
-        int colorLimit,
-        bool ordered,
-        bool lossy,
-        byte predictor,
-        int bitDepth,
-        MemoryAllocator allocator,
-        out JxlModularTransformHeader header)
-    {
-        if (!lossy && channelCount == 1)
-        {
-            header = default;
-            if (!CanForward(channels, begin, 1, colorLimit, false, bitDepth))
-            {
-                return false;
-            }
-
-            GetRange(channels[begin], out int minimum, out int maximum);
-            return ForwardChannel(channels, ref metadataCount, begin, colorLimit, minimum, maximum, allocator, null, out header);
-        }
-
-        return ForwardColors(channels, ref metadataCount, begin, channelCount, colorLimit, ordered, lossy, predictor, bitDepth, allocator, null, out header);
-    }
-
-    /// <summary>
-    /// Applies a color palette and keeps it only when the cost rules of the effort accept it.
+    /// Applies a color palette. With a source list, keeps it only when the estimated coded size does not increase.
     /// </summary>
     /// <param name="channels">The channel list.</param>
     /// <param name="metadataCount">The number of leading metadata channels.</param>
@@ -357,7 +312,6 @@ internal static class JxlModularPaletteEncoder
     /// <param name="lossy">Whether the palette can change colors.</param>
     /// <param name="predictor">The predictor of the delta entries.</param>
     /// <param name="bitDepth">The bit depth of the stream image.</param>
-    /// <param name="effort">The encoding effort.</param>
     /// <param name="costBefore">The estimated size before the palette.</param>
     /// <param name="allocator">The allocator.</param>
     /// <param name="sources">The list that holds the source channels until the cost decision, or null when no decision is needed.</param>
@@ -373,7 +327,6 @@ internal static class JxlModularPaletteEncoder
         bool lossy,
         byte predictor,
         int bitDepth,
-        int effort,
         float costBefore,
         MemoryAllocator allocator,
         List<JxlModularChannel>? sources,
@@ -396,11 +349,11 @@ internal static class JxlModularPaletteEncoder
             return false;
         }
 
-        return Decide(channels, ref metadataCount, begin, effort, costBefore, allocator, sources, headers, header);
+        return Decide(channels, ref metadataCount, begin, costBefore, allocator, sources, headers, header);
     }
 
     /// <summary>
-    /// Applies a channel palette and keeps it only when the cost rules of the effort accept it.
+    /// Applies a channel palette. With a source list, keeps it only when the estimated coded size does not increase.
     /// </summary>
     /// <param name="channels">The channel list.</param>
     /// <param name="metadataCount">The number of leading metadata channels.</param>
@@ -409,7 +362,6 @@ internal static class JxlModularPaletteEncoder
     /// <param name="minimum">The smallest value of the channel.</param>
     /// <param name="maximum">The largest value of the channel.</param>
     /// <param name="bitDepth">The bit depth of the stream image.</param>
-    /// <param name="effort">The encoding effort.</param>
     /// <param name="costBefore">The estimated size before the palette.</param>
     /// <param name="allocator">The allocator.</param>
     /// <param name="sources">The list that holds the source channel until the cost decision, or null when no decision is needed.</param>
@@ -424,7 +376,6 @@ internal static class JxlModularPaletteEncoder
         int minimum,
         int maximum,
         int bitDepth,
-        int effort,
         float costBefore,
         MemoryAllocator allocator,
         List<JxlModularChannel>? sources,
@@ -439,19 +390,20 @@ internal static class JxlModularPaletteEncoder
         }
 
         colorCount = header.ColorCount;
-        return Decide(channels, ref metadataCount, begin, effort, costBefore, allocator, sources, headers, header);
+        return Decide(channels, ref metadataCount, begin, costBefore, allocator, sources, headers, header);
     }
 
     /// <summary>
-    /// Keeps an applied palette, or removes it when effort 8 or higher estimates a larger coded size.
+    /// Keeps an applied palette. With a source list, removes it when the estimated coded size increases.
     /// </summary>
     /// <param name="channels">The channel list after the palette.</param>
     /// <param name="metadataCount">The number of leading metadata channels after the palette.</param>
     /// <param name="begin">The first source channel position before the palette.</param>
-    /// <param name="effort">The encoding effort.</param>
     /// <param name="costBefore">The estimated size before the palette.</param>
     /// <param name="allocator">The allocator.</param>
-    /// <param name="sources">The source channels, or null when the palette was applied in place.</param>
+    /// <param name="sources">
+    /// The source channels, or null when the palette wrote the indices in place. The caller creates the list only at effort 8 and higher.
+    /// </param>
     /// <param name="headers">The list that receives the header of a kept palette.</param>
     /// <param name="header">The header of the palette.</param>
     /// <returns>True when the palette stays.</returns>
@@ -459,58 +411,55 @@ internal static class JxlModularPaletteEncoder
         List<JxlModularChannel> channels,
         ref int metadataCount,
         int begin,
-        int effort,
         float costBefore,
         MemoryAllocator allocator,
         List<JxlModularChannel>? sources,
         List<JxlModularTransformHeader> headers,
         JxlModularTransformHeader header)
     {
-        if (sources is null || effort < 8)
+        // The caller creates the source list only at effort 8 and higher. Lower efforts keep every applied palette.
+        if (sources is null)
         {
             headers.Add(header);
             return true;
         }
 
-        float costAfter;
+        bool restored = false;
         try
         {
-            costAfter = JxlModularRct.EstimateCost(CollectionsMarshal.AsSpan(channels), allocator);
-        }
-        catch
-        {
-            // The channel list holds the palette and the index channel, which the caller disposes. The source channels are only in
-            // the source list, so they return to the pool here.
-            foreach (JxlModularChannel source in sources)
+            if (JxlModularRct.EstimateCost(CollectionsMarshal.AsSpan(channels), allocator) > costBefore)
             {
-                source.Dispose();
+                // This block removes the palette and the new index channel. Then it restores the unchanged source channels in the list.
+                // This is the exact inverse of the palette. The insert comes first, because only the insert can throw. Thus the list
+                // owns all source channels or none.
+                channels[0].Dispose();
+                channels.RemoveAt(0);
+                metadataCount--;
+                channels.InsertRange(begin + 1, CollectionsMarshal.AsSpan(sources)[1..]);
+                channels[begin].Dispose();
+                channels[begin] = sources[0];
+                restored = true;
+                return false;
+            }
+
+            headers.Add(header);
+            return true;
+        }
+        finally
+        {
+            // If this method does not restore the source channels, only the source list holds them. This occurs when the palette
+            // stays and when an exception occurs. Thus this block disposes the source channels. The caller disposes the channels
+            // of the channel list.
+            if (!restored)
+            {
+                foreach (JxlModularChannel source in sources)
+                {
+                    source.Dispose();
+                }
             }
 
             sources.Clear();
-            throw;
         }
-
-        if (costAfter > costBefore)
-        {
-            // Remove the palette and the new index channel, and put the untouched source channels back. This is the exact inverse.
-            channels[0].Dispose();
-            channels.RemoveAt(0);
-            metadataCount--;
-            channels[begin].Dispose();
-            channels[begin] = sources[0];
-            channels.InsertRange(begin + 1, CollectionsMarshal.AsSpan(sources)[1..]);
-            sources.Clear();
-            return false;
-        }
-
-        foreach (JxlModularChannel source in sources)
-        {
-            source.Dispose();
-        }
-
-        sources.Clear();
-        headers.Add(header);
-        return true;
     }
 
     /// <summary>
@@ -561,7 +510,7 @@ internal static class JxlModularPaletteEncoder
     }
 
     /// <summary>
-    /// Applies a lossless palette to one channel: the palette holds the values that occur, in ascending order.
+    /// Applies a lossless palette to one channel: the palette holds the values that occur, in increasing order.
     /// </summary>
     /// <param name="channels">The channel list.</param>
     /// <param name="metadataCount">The number of leading metadata channels.</param>
@@ -588,7 +537,8 @@ internal static class JxlModularPaletteEncoder
         JxlModularChannel source = channels[begin];
         long range = (long)maximum - minimum + 1;
 
-        // An index channel separate from the source is owned here until the commit. In place, it is the source, which the list owns.
+        // Until the commit, this method owns an index channel that is separate from the source. When sources is null, the index
+        // channel is the source, and the list owns it.
         JxlModularChannel palette = default;
         JxlModularChannel indices = default;
         try
@@ -596,7 +546,7 @@ internal static class JxlModularPaletteEncoder
             int colorCount;
             if (range > MaximumLookupTableSize)
             {
-                // A lookup table over the range would use too much memory. A hash table holds the values instead. A channel has at most
+                // A lookup table over the range uses too much memory. A hash table holds the values instead. A channel has at most
                 // one value for each sample, so the sample count also limits the table size.
                 int capacity = (int)Math.Min(colorLimit, (long)source.Width * source.Height) + 1;
                 using IMemoryOwner<int> tableOwner = allocator.Allocate<int>(ColorTable.GetBufferLength(capacity, 1));
@@ -630,7 +580,7 @@ internal static class JxlModularPaletteEncoder
                     values[entry] = table.GetColor(entry)[0];
                 }
 
-                // The palette is in ascending order. The value of a table entry becomes its palette index.
+                // The palette is in increasing order. The value of a table entry becomes its palette index.
                 values.Sort();
                 for (int index = 0; index < colorCount; index++)
                 {
@@ -646,7 +596,8 @@ internal static class JxlModularPaletteEncoder
                     int index = 0;
                     for (int x = 0; x < row.Length; x++)
                     {
-                        // In place, output[x - 1] has replaced row[x - 1]. So the test uses the saved previous value, not row[x - 1].
+                        // When the index channel is the source, output[x - 1] replaces row[x - 1]. Thus the test uses the saved previous
+                        // value, not row[x - 1].
                         int current = row[x];
                         if (x == 0 || current != value[0])
                         {
@@ -660,7 +611,7 @@ internal static class JxlModularPaletteEncoder
             }
             else
             {
-                // Mark each value that occurs. The marks are scatter writes to data-dependent addresses, so this pass is scalar.
+                // This pass marks each value that occurs. The marks are scatter writes to data-dependent addresses, so the pass is scalar.
                 using IMemoryOwner<int> lookupOwner = allocator.Allocate<int>((int)range, AllocationOptions.Clean);
                 Span<int> lookup = lookupOwner.Memory.Span;
                 colorCount = 0;
@@ -727,7 +678,10 @@ internal static class JxlModularPaletteEncoder
     /// <param name="channelCount">The number of source channels.</param>
     /// <param name="indices">The index channel. It is the first source channel when <paramref name="sources"/> is null.</param>
     /// <param name="palette">The palette channel.</param>
-    /// <param name="sources">The list that receives the source channels, or null to release them.</param>
+    /// <param name="sources">
+    /// The list that receives the source channels, or null. When this list is null, this method disposes each source channel after the
+    /// first. The first source channel holds the indices.
+    /// </param>
     private static void Commit(
         List<JxlModularChannel> channels,
         ref int metadataCount,
@@ -1019,8 +973,8 @@ internal static class JxlModularPaletteEncoder
             JxlModularChannel palette = JxlModularChannel.Allocate(
                 allocator, new JxlModularChannelLayout(new Size(colorCount, channelCount), -1, -1), false, AllocationOptions.Clean);
 
-            // An index channel separate from the first color is owned here until the commit. In place, it is the first color, which
-            // the list owns.
+            // Until the commit, this method owns an index channel that is separate from the first color. When sources is null, the
+            // index channel is the first color, and the list owns it.
             JxlModularChannel indices = default;
             try
             {
@@ -1328,7 +1282,7 @@ internal static class JxlModularPaletteEncoder
     /// Doubles the capacity of a color table and copies its entries and counts.
     /// </summary>
     /// <param name="table">The table. It is replaced.</param>
-    /// <param name="owner">The owner of the table buffer. It is replaced and the old owner is released.</param>
+    /// <param name="owner">The owner of the table buffer. This method replaces it and disposes the old owner.</param>
     /// <param name="capacity">The capacity. It doubles.</param>
     /// <param name="channelCount">The number of components.</param>
     /// <param name="allocator">The allocator.</param>
@@ -1839,7 +1793,7 @@ internal static class JxlModularPaletteEncoder
     /// <summary>
     /// Selects one of three error rows.
     /// </summary>
-    /// <param name="row">The row number from 0 through 2.</param>
+    /// <param name="row">The row number from 0 to 2.</param>
     /// <param name="row0">Row 0.</param>
     /// <param name="row1">Row 1.</param>
     /// <param name="row2">Row 2.</param>

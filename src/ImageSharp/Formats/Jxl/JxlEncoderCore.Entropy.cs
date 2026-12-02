@@ -1014,24 +1014,41 @@ internal sealed partial class JxlEncoderCore
     /// Then the histogram farthest from all clusters starts the next cluster, until all histograms are near a cluster or the cluster limit
     /// is reached. Each other histogram then joins its nearest cluster.
     /// </summary>
+    /// <remarks>
+    /// The clustering can also add new clusters after earlier clusters with stored codes, as libjxl does for the histogram sets of its
+    /// streaming mode. The distance from a histogram to an earlier cluster is the extra cost of the stored code. The histogram farthest
+    /// from the earlier clusters then starts the first new cluster, and only the new clusters take counts.
+    /// </remarks>
     /// <param name="histograms">The histograms, with <paramref name="stride"/> counts each.</param>
     /// <param name="stride">The number of counts of each histogram and cluster.</param>
-    /// <param name="maximumClusters">The largest number of clusters, at most 255.</param>
+    /// <param name="previousCount">The number of earlier clusters. The new clusters follow them.</param>
+    /// <param name="previousBits">
+    /// The code length of each symbol in the stored code of each earlier cluster, with <paramref name="stride"/> lengths each. A symbol that
+    /// a code cannot code has an infinite length.
+    /// </param>
+    /// <param name="maximumClusters">The largest number of clusters, with the earlier clusters, at most 255.</param>
     /// <param name="prefixCodes">
     /// Whether the stream always uses prefix codes. Then a merge costs at least one bit for each value of a histogram with one used
     /// symbol, as libjxl measures it for forced prefix codes.
     /// </param>
     /// <param name="clusterOf">Receives the cluster of each histogram. An empty histogram gets cluster 0. The length is the histogram count.</param>
-    /// <param name="clusters">Receives the counts of each cluster, with <paramref name="stride"/> counts each.</param>
+    /// <param name="clusters">
+    /// Receives the counts of each new cluster, with <paramref name="stride"/> counts each. The rows of the earlier clusters do not change.
+    /// </param>
     /// <param name="totals">
     /// Scratch for the totals and the used symbol lengths of the histograms and of the clusters. The length is twice the histogram count
     /// plus twice the cluster limit.
     /// </param>
-    /// <param name="scratch">Scratch for the entropies and the distances. The length is twice the histogram count plus the cluster limit.</param>
-    /// <returns>The number of clusters.</returns>
+    /// <param name="scratch">
+    /// Scratch for the entropies, the distances and the nearest earlier cluster of each histogram. The length is 4 times the histogram
+    /// count plus the cluster limit.
+    /// </param>
+    /// <returns>The number of clusters, with the earlier clusters.</returns>
     private static int ClusterHistograms(
         ReadOnlySpan<uint> histograms,
         int stride,
+        int previousCount,
+        ReadOnlySpan<float> previousBits,
         int maximumClusters,
         bool prefixCodes,
         Span<byte> clusterOf,
@@ -1045,7 +1062,12 @@ internal sealed partial class JxlEncoderCore
         Span<float> entropies = scratch[..count];
         Span<float> distances = scratch.Slice(count, count);
         Span<float> clusterEntropies = scratch.Slice(2 * count, maximumClusters);
-        int maximum = Math.Min(maximumClusters, count);
+
+        // The nearest earlier cluster of each histogram and its distance. The assignment starts from them, so it does not measure the
+        // stored codes again.
+        Span<float> earlierDistances = scratch.Slice((2 * count) + maximumClusters, count);
+        Span<int> earlierClusters = MemoryMarshal.Cast<float, int>(scratch.Slice((3 * count) + maximumClusters, count));
+        int maximum = Math.Min(maximumClusters, previousCount + count);
 
         // Each histogram and cluster keeps the length of its used symbols: one more than its last used symbol. The distance loops stop
         // there, because most contexts use few symbols.
@@ -1075,7 +1097,46 @@ internal sealed partial class JxlEncoderCore
             }
         }
 
-        int clusterCount = 0;
+        if (previousCount > 0)
+        {
+            // Each distance starts at the smallest extra cost of an earlier code. The first histogram with the largest distance starts
+            // the first new cluster. When no distance is positive, the largest histogram starts it. The first earlier cluster with the
+            // smallest cost is the nearest, as in the assignment below. When no earlier code can code a histogram, cluster 0 is kept.
+            int farthest = 0;
+            for (int i = 0; i < count; i++)
+            {
+                if (distances[i] == 0F)
+                {
+                    continue;
+                }
+
+                ReadOnlySpan<uint> histogram = histograms.Slice(i * stride, lengths[i]);
+                int nearest = 0;
+                for (int j = 0; j < previousCount; j++)
+                {
+                    float divergence = GetDivergence(histogram, entropies[i], previousBits.Slice(j * stride, lengths[i]));
+                    if (divergence < distances[i])
+                    {
+                        nearest = j;
+                        distances[i] = divergence;
+                    }
+                }
+
+                earlierDistances[i] = distances[i];
+                earlierClusters[i] = nearest;
+                if (distances[i] > distances[farthest])
+                {
+                    farthest = i;
+                }
+            }
+
+            if (distances[farthest] > 0F)
+            {
+                largest = farthest;
+            }
+        }
+
+        int clusterCount = previousCount;
         while (clusterCount < maximum)
         {
             Span<uint> cluster = clusters.Slice(clusterCount * stride, stride);
@@ -1126,10 +1187,11 @@ internal sealed partial class JxlEncoderCore
                 continue;
             }
 
+            // The nearest earlier cluster comes first, so a new cluster must be strictly nearer to replace it.
             ReadOnlySpan<uint> histogram = histograms.Slice(i * stride, stride);
-            int best = 0;
-            float bestDistance = float.MaxValue;
-            for (int j = 0; j < clusterCount; j++)
+            int best = previousCount > 0 ? earlierClusters[i] : 0;
+            float bestDistance = previousCount > 0 ? earlierDistances[i] : float.MaxValue;
+            for (int j = previousCount; j < clusterCount; j++)
             {
                 int length = Math.Max(lengths[i], clusterLengths[j]);
                 float distance = GetClusterDistance(
@@ -1148,6 +1210,13 @@ internal sealed partial class JxlEncoderCore
                 }
             }
 
+            // An earlier cluster keeps its stored code, so only a new cluster takes the counts.
+            clusterOf[i] = (byte)best;
+            if (best < previousCount)
+            {
+                continue;
+            }
+
             Span<uint> cluster = clusters.Slice(best * stride, stride);
             for (int k = 0; k < lengths[i]; k++)
             {
@@ -1157,10 +1226,83 @@ internal sealed partial class JxlEncoderCore
             clusterLengths[best] = Math.Max(clusterLengths[best], lengths[i]);
             clusterTotals[best] += totals[i];
             clusterEntropies[best] = GetEntropy(cluster[..clusterLengths[best]], clusterTotals[best]);
-            clusterOf[i] = (byte)best;
         }
 
         return clusterCount;
+    }
+
+    /// <summary>
+    /// Gets the extra cost in bits when a stored code codes a histogram instead of the ideal code of the histogram: the code length of
+    /// each count less the entropy of the histogram (the Kullback-Leibler divergence), as libjxl measures it.
+    /// </summary>
+    /// <param name="histogram">The used counts of the histogram.</param>
+    /// <param name="entropy">The entropy of the histogram.</param>
+    /// <param name="bits">
+    /// The code length of each symbol in the stored code, with the length of <paramref name="histogram"/>. A symbol that the code cannot
+    /// code has an infinite length.
+    /// </param>
+    /// <returns>The extra cost. It is infinite when the histogram uses a symbol that the code cannot code.</returns>
+    private static float GetDivergence(ReadOnlySpan<uint> histogram, float entropy, ReadOnlySpan<float> bits)
+    {
+        // Lane k holds symbol i + k. A zero count adds nothing, also for an infinite length, so the lanes with a zero count add zero
+        // instead of their product (0 * infinity is NaN). The counts fit in int, so the signed conversion is exact. The lane sums give
+        // the scalar sum in another order.
+        ref uint countBase = ref MemoryMarshal.GetReference(histogram);
+        ref float bitBase = ref MemoryMarshal.GetReference(bits);
+        float cost = 0F;
+        int i = 0;
+        if (Vector512.IsHardwareAccelerated)
+        {
+            Vector512<float> sum = Vector512<float>.Zero;
+            nuint blockCount = (histogram.Length - i).Vector512Count<float>();
+            for (nuint block = 0; block < blockCount; block++, i += Vector512<float>.Count)
+            {
+                Vector512<float> counts = Vector512.ConvertToSingle(Vector512.LoadUnsafe(ref countBase, (nuint)i).AsInt32());
+                Vector512<float> product = counts * Vector512.LoadUnsafe(ref bitBase, (nuint)i);
+                sum += Vector512.ConditionalSelect(Vector512.Equals(counts, Vector512<float>.Zero), Vector512<float>.Zero, product);
+            }
+
+            cost += Vector512.Sum(sum);
+        }
+
+        if (Vector256.IsHardwareAccelerated)
+        {
+            Vector256<float> sum = Vector256<float>.Zero;
+            nuint blockCount = (histogram.Length - i).Vector256Count<float>();
+            for (nuint block = 0; block < blockCount; block++, i += Vector256<float>.Count)
+            {
+                Vector256<float> counts = Vector256.ConvertToSingle(Vector256.LoadUnsafe(ref countBase, (nuint)i).AsInt32());
+                Vector256<float> product = counts * Vector256.LoadUnsafe(ref bitBase, (nuint)i);
+                sum += Vector256.ConditionalSelect(Vector256.Equals(counts, Vector256<float>.Zero), Vector256<float>.Zero, product);
+            }
+
+            cost += Vector256.Sum(sum);
+        }
+
+        if (Vector128.IsHardwareAccelerated)
+        {
+            Vector128<float> sum = Vector128<float>.Zero;
+            nuint blockCount = (histogram.Length - i).Vector128Count<float>();
+            for (nuint block = 0; block < blockCount; block++, i += Vector128<float>.Count)
+            {
+                Vector128<float> counts = Vector128.ConvertToSingle(Vector128.LoadUnsafe(ref countBase, (nuint)i).AsInt32());
+                Vector128<float> product = counts * Vector128.LoadUnsafe(ref bitBase, (nuint)i);
+                sum += Vector128.ConditionalSelect(Vector128.Equals(counts, Vector128<float>.Zero), Vector128<float>.Zero, product);
+            }
+
+            cost += Vector128.Sum(sum);
+        }
+
+        for (; i < histogram.Length; i++)
+        {
+            uint count = Unsafe.Add(ref countBase, (nuint)i);
+            if (count != 0)
+            {
+                cost += count * Unsafe.Add(ref bitBase, (nuint)i);
+            }
+        }
+
+        return cost - entropy;
     }
 
     /// <summary>

@@ -21,18 +21,24 @@ internal readonly struct JxlEntropyOptions
     /// <param name="lz77Method">The search for copies.</param>
     /// <param name="ansHistogramStrategy">The search for the stored ANS distribution of each cluster.</param>
     /// <param name="forcePrefixCodes">Whether the stream always uses prefix codes.</param>
+    /// <param name="streaming">Whether the stream uses the histogram parameters of the libjxl streaming mode.</param>
+    /// <param name="histogramSetCount">The number of histogram sets, or 0 for a stream without sets.</param>
     public JxlEntropyOptions(
         JxlClustering clustering,
         JxlHybridUintMethod hybridUintMethod,
         JxlLz77Method lz77Method,
         JxlAnsHistogramStrategy ansHistogramStrategy,
-        bool forcePrefixCodes)
+        bool forcePrefixCodes,
+        bool streaming,
+        int histogramSetCount)
     {
         this.Clustering = clustering;
         this.HybridUintMethod = hybridUintMethod;
         this.Lz77Method = lz77Method;
         this.AnsHistogramStrategy = ansHistogramStrategy;
         this.ForcePrefixCodes = forcePrefixCodes;
+        this.Streaming = streaming;
+        this.HistogramSetCount = histogramSetCount;
     }
 
     /// <summary>
@@ -62,9 +68,22 @@ internal readonly struct JxlEntropyOptions
     public bool ForcePrefixCodes { get; }
 
     /// <summary>
+    /// Gets a value indicating whether the stream uses the histogram parameters of the libjxl streaming mode. Then every cluster keeps
+    /// the hybrid integer configuration 4/2/0, also for a searched method, and an ANS code has an alphabet of 2^8 symbols.
+    /// </summary>
+    public bool Streaming { get; }
+
+    /// <summary>
+    /// Gets the number of histogram sets of the stream, or 0 for a stream without sets. The contexts of the stream are the contexts of
+    /// each set, set after set. libjxl clusters each set in turn against the clusters of the earlier sets, with a fixed flat
+    /// histogram before the first set. The first set selects prefix codes or ANS for all sets.
+    /// </summary>
+    public int HistogramSetCount { get; }
+
+    /// <summary>
     /// Gets the choices for the MA tree stream and the modular sample streams, as libjxl makes them for modular streams.
     /// </summary>
-    /// <param name="effort">The encoding effort, from 1 to 10.</param>
+    /// <param name="effort">The frame effort, from 2 to 10. libjxl codes effort 1 at effort 2 outside its fast lossless mode.</param>
     /// <param name="zeroPredictor">
     /// Whether the samples use the zero predictor. Then the residuals are the samples, so libjxl searches copies at a lower effort.
     /// </param>
@@ -73,11 +92,12 @@ internal readonly struct JxlEntropyOptions
     /// search below effort 8, and the zero predictor does not change their copy search.
     /// </param>
     /// <param name="extraDcPrecision">
-    /// Whether the VarDCT DC streams use an extra DC precision bit. Then efforts 1 to 7 also search two hybrid integer configurations,
+    /// Whether the VarDCT DC streams use an extra DC precision bit. Then efforts 2 to 7 also search two hybrid integer configurations,
     /// because the finer DC residuals need a better configuration.
     /// </param>
+    /// <param name="streaming">Whether libjxl encodes the frame in its streaming mode.</param>
     /// <returns>The options.</returns>
-    public static JxlEntropyOptions ForModular(int effort, bool zeroPredictor, bool modularMode, bool extraDcPrecision)
+    public static JxlEntropyOptions ForModular(int effort, bool zeroPredictor, bool modularMode, bool extraDcPrecision, bool streaming)
     {
         JxlClustering clustering = JxlClustering.Best;
         JxlHybridUintMethod hybridUintMethod = JxlHybridUintMethod.Best;
@@ -85,10 +105,10 @@ internal readonly struct JxlEntropyOptions
         JxlLz77Method lz77Method;
         if (effort <= 7)
         {
-            // Effort 1 uses the fastest distribution search. In a modular frame, efforts 5 to 7 search run copies and two hybrid integer
-            // configurations. A VarDCT frame with the extra DC precision searches the two configurations at every effort up to 7.
+            // In a modular frame, efforts 5 to 7 search run copies and two hybrid integer configurations. A VarDCT frame with the extra
+            // DC precision searches the two configurations at every effort up to 7.
             clustering = JxlClustering.Fast;
-            ansHistogramStrategy = effort == 1 ? JxlAnsHistogramStrategy.Fast : JxlAnsHistogramStrategy.Approximate;
+            ansHistogramStrategy = JxlAnsHistogramStrategy.Approximate;
             lz77Method = modularMode && effort >= 5 ? JxlLz77Method.Rle : JxlLz77Method.None;
             hybridUintMethod = extraDcPrecision || (modularMode && effort >= 5) ? JxlHybridUintMethod.Fast : JxlHybridUintMethod.None;
         }
@@ -105,22 +125,34 @@ internal readonly struct JxlEntropyOptions
                 : JxlLz77Method.Optimal;
         }
 
-        return new JxlEntropyOptions(clustering, hybridUintMethod, lz77Method, ansHistogramStrategy, false);
+        return new JxlEntropyOptions(clustering, hybridUintMethod, lz77Method, ansHistogramStrategy, false, streaming, 0);
     }
 
     /// <summary>
     /// Gets the choices for the VarDCT AC coefficient stream, as libjxl makes them for the AC histograms.
     /// </summary>
-    /// <param name="effort">The encoding effort, from 1 to 10.</param>
+    /// <param name="effort">The frame effort, from 2 to 10. libjxl codes effort 1 at effort 2 outside its fast lossless mode.</param>
+    /// <param name="histogramSetCount">
+    /// The number of AC histogram sets: one for each DC group in the libjxl streaming mode, else 0. The streaming mode uses the
+    /// streaming histogram parameters.
+    /// </param>
     /// <returns>The options.</returns>
-    public static JxlEntropyOptions ForAc(int effort)
+    public static JxlEntropyOptions ForAc(int effort, int histogramSetCount)
     {
-        // Efforts 1 and 2 use at most 4 clusters, so they use prefix codes. Copies are searched only at efforts 9 and 10.
+        // Effort 2 uses at most 4 clusters, so it uses prefix codes. Copies are searched only at efforts 9 and 10. With more than one
+        // set, the copy distance context does not fit the context layout of the sets, so the stream has no copies.
         JxlClustering clustering = effort <= 2 ? JxlClustering.Fastest : effort <= 8 ? JxlClustering.Fast : JxlClustering.Best;
         JxlHybridUintMethod hybridUintMethod = effort <= 8 ? JxlHybridUintMethod.None : JxlHybridUintMethod.Best;
         JxlAnsHistogramStrategy ansHistogramStrategy = effort <= 7 ? JxlAnsHistogramStrategy.Approximate : JxlAnsHistogramStrategy.Precise;
-        JxlLz77Method lz77Method = effort <= 8 ? JxlLz77Method.None : JxlLz77Method.Rle;
-        return new JxlEntropyOptions(clustering, hybridUintMethod, lz77Method, ansHistogramStrategy, false);
+        JxlLz77Method lz77Method = effort <= 8 || histogramSetCount > 1 ? JxlLz77Method.None : JxlLz77Method.Rle;
+        return new JxlEntropyOptions(
+            clustering,
+            hybridUintMethod,
+            lz77Method,
+            ansHistogramStrategy,
+            false,
+            histogramSetCount != 0,
+            histogramSetCount);
     }
 
     /// <summary>
@@ -130,7 +162,7 @@ internal readonly struct JxlEntropyOptions
     /// </summary>
     /// <returns>The options.</returns>
     public static JxlEntropyOptions ForDefaultHistograms()
-        => new(JxlClustering.Best, JxlHybridUintMethod.Best, JxlLz77Method.Rle, JxlAnsHistogramStrategy.Precise, false);
+        => new(JxlClustering.Best, JxlHybridUintMethod.Best, JxlLz77Method.Rle, JxlAnsHistogramStrategy.Precise, false, false, 0);
 
     /// <summary>
     /// Gets the choices for the stream of an entropy-coded context map, as libjxl makes them at every effort. The stream of a context
@@ -141,7 +173,7 @@ internal readonly struct JxlEntropyOptions
     public static JxlEntropyOptions ForContextMap(int entryCount)
     {
         JxlLz77Method lz77Method = entryCount > 2 ? JxlLz77Method.Rle : JxlLz77Method.None;
-        return new JxlEntropyOptions(JxlClustering.Best, JxlHybridUintMethod.ContextMap, lz77Method, JxlAnsHistogramStrategy.Precise, false);
+        return new JxlEntropyOptions(JxlClustering.Best, JxlHybridUintMethod.ContextMap, lz77Method, JxlAnsHistogramStrategy.Precise, false, false, 0);
     }
 
     /// <summary>
@@ -153,6 +185,6 @@ internal readonly struct JxlEntropyOptions
     public static JxlEntropyOptions ForIcc(int length)
     {
         JxlLz77Method lz77Method = length < 16384 ? JxlLz77Method.Optimal : JxlLz77Method.Greedy;
-        return new JxlEntropyOptions(JxlClustering.Best, JxlHybridUintMethod.Best, lz77Method, JxlAnsHistogramStrategy.Precise, true);
+        return new JxlEntropyOptions(JxlClustering.Best, JxlHybridUintMethod.Best, lz77Method, JxlAnsHistogramStrategy.Precise, true, false, 0);
     }
 }

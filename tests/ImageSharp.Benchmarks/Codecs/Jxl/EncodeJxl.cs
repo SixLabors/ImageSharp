@@ -71,9 +71,9 @@ public unsafe class EncodeJxl
     public bool Progressive { get; set; }
 
     /// <summary>
-    /// Gets or sets the encoding effort of both encoders: the fastest effort, and the default effort of libjxl.
+    /// Gets or sets the encoding effort of both encoders: each libjxl effort from 1 through 10.
     /// </summary>
-    [Params(1, 7)]
+    [Params(1, 2, 3, 4, 5, 6, 7, 8, 9, 10)]
     public int Effort { get; set; }
 
     /// <summary>

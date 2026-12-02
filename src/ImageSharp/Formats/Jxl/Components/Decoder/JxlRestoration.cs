@@ -66,8 +66,10 @@ internal static partial class JxlRestoration
     /// Applies Gaborish and edge-preserving filters in place with the selected sigma source.
     /// </summary>
     /// <typeparam name="TSigmaSource">The constant modular or quantizer-dependent VarDCT sigma preparation.</typeparam>
-    /// <param name="channels">Three distinct final-capacity float planes containing completed coding-resolution color samples.</param>
-    /// <param name="size">The positive coding dimensions after chroma expansion.</param>
+    /// <param name="channels">
+    /// Three distinct float regions of equal positive size with completed coding-resolution color samples. The filters treat the region
+    /// bounds as the image edges.
+    /// </param>
     /// <param name="filter">The parsed Gaborish and edge-preserving filter parameters.</param>
     /// <param name="sigmaSource">The ready sigma preparation, borrowing any required frame metadata for this call.</param>
     /// <param name="allocator">The tracked allocator for one combined row-window and sigma allocation.</param>
@@ -78,8 +80,7 @@ internal static partial class JxlRestoration
     /// Sigma preparation runs only at block-row boundaries; the SIMD filter workers do not dispatch through the source.
     /// </remarks>
     public static void Apply<TSigmaSource>(
-        ReadOnlySpan<Buffer2D<float>> channels,
-        Size size,
+        ReadOnlySpan<Buffer2DRegion<float>> channels,
         JxlRestorationFilter filter,
         TSigmaSource sigmaSource,
         MemoryAllocator allocator,
@@ -90,6 +91,8 @@ internal static partial class JxlRestoration
         {
             return;
         }
+
+        Size size = channels[0].Size;
 
         // The largest EPF neighborhood retains at most seven physical rows per component.
         // Gaborish supplies the first EPF's ring directly; standalone Gaborish uses this ring for original rows.
@@ -186,7 +189,7 @@ internal static partial class JxlRestoration
     /// <summary>
     /// Applies the normalized symmetric three-by-three Gaborish kernel with original rows retained until their final use.
     /// </summary>
-    /// <param name="channels">The three borrowed color planes.</param>
+    /// <param name="channels">The three borrowed color regions.</param>
     /// <param name="filter">The validated per-component kernel weights.</param>
     /// <param name="size">The full coding-resolution dimensions after chroma expansion.</param>
     /// <param name="window">The shared three-component ring storage.</param>
@@ -194,7 +197,7 @@ internal static partial class JxlRestoration
     /// <param name="ringRows">The number of physical rows retained per component.</param>
     /// <param name="cancellationToken">The token checked between rows.</param>
     private static void ApplyGaborish(
-        ReadOnlySpan<Buffer2D<float>> channels,
+        ReadOnlySpan<Buffer2DRegion<float>> channels,
         JxlRestorationFilter filter,
         Size size,
         Span<float> window,
@@ -242,7 +245,7 @@ internal static partial class JxlRestoration
     /// </summary>
     /// <typeparam name="TNeighborhood">The fixed neighbor and patch shape selected before traversal.</typeparam>
     /// <typeparam name="TSigmaSource">The block-row preparation selected before filtering.</typeparam>
-    /// <param name="channels">The three borrowed color planes.</param>
+    /// <param name="channels">The three borrowed color regions.</param>
     /// <param name="filter">The parsed channel, border and sigma parameters.</param>
     /// <param name="size">The full coding-resolution dimensions.</param>
     /// <param name="window">The reusable three-component ring.</param>
@@ -255,7 +258,7 @@ internal static partial class JxlRestoration
     /// <param name="sigmaSource">The prepared constant or quantizer-dependent sigma source.</param>
     /// <param name="cancellationToken">The token checked between rows.</param>
     private static void ApplyEpf<TNeighborhood, TSigmaSource>(
-        ReadOnlySpan<Buffer2D<float>> channels,
+        ReadOnlySpan<Buffer2DRegion<float>> channels,
         JxlRestorationFilter filter,
         Size size,
         Span<float> window,
@@ -333,7 +336,7 @@ internal static partial class JxlRestoration
     /// <summary>
     /// Supplies the next physical EPF input row, either from completed planes or directly from Gaborish.
     /// </summary>
-    /// <param name="channels">The three borrowed color planes.</param>
+    /// <param name="channels">The three borrowed color regions.</param>
     /// <param name="window">The EPF input ring, partitioned into three component ranges.</param>
     /// <param name="firstPassGaborish">Whether to filter original component rows directly into the first EPF input ring.</param>
     /// <param name="gaborish">The prepared Gaborish operators, used only by the first pass when Gaborish is enabled.</param>
@@ -342,7 +345,7 @@ internal static partial class JxlRestoration
     /// <param name="ringRows">The number of physical rows retained for each EPF component.</param>
     /// <param name="row">The next physical row. Calls start at zero and advance by one.</param>
     private static void LoadEpfRow(
-        ReadOnlySpan<Buffer2D<float>> channels,
+        ReadOnlySpan<Buffer2DRegion<float>> channels,
         Span<float> window,
         bool firstPassGaborish,
         ReadOnlySpan<GaborishOperator> gaborish,
@@ -364,7 +367,7 @@ internal static partial class JxlRestoration
 
         for (int component = 0; component < 3; component++)
         {
-            Buffer2D<float> channel = channels[component];
+            Buffer2DRegion<float> channel = channels[component];
             ReadOnlySpan<float> top = channel.DangerousGetRowSpan(topRow)[..size.Width];
             ReadOnlySpan<float> middle = channel.DangerousGetRowSpan(row)[..size.Width];
             ReadOnlySpan<float> bottom = channel.DangerousGetRowSpan(bottomRow)[..size.Width];
@@ -377,13 +380,13 @@ internal static partial class JxlRestoration
     /// <summary>
     /// Copies one original physical row into its reusable ring slot and fills its mirrored horizontal border.
     /// </summary>
-    /// <param name="channels">The three borrowed color planes.</param>
+    /// <param name="channels">The three borrowed color regions.</param>
     /// <param name="window">The shared ring storage.</param>
     /// <param name="stride">The padded row stride.</param>
     /// <param name="ringRows">The number of physical rows retained per component.</param>
     /// <param name="width">The current logical component width.</param>
     /// <param name="row">The original physical row to retain before output overwrites it.</param>
-    private static void LoadRestorationRow(ReadOnlySpan<Buffer2D<float>> channels, Span<float> window, int stride, int ringRows, int width, int row)
+    private static void LoadRestorationRow(ReadOnlySpan<Buffer2DRegion<float>> channels, Span<float> window, int stride, int ringRows, int width, int row)
     {
         for (int component = 0; component < 3; component++)
         {

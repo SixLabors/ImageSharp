@@ -59,10 +59,17 @@ public sealed unsafe class LibJxlReferenceEncoder : ImageEncoder
     /// </summary>
     public JxlExtraChannel ExtraChannel { get; init; }
 
+    /// <summary>
+    /// Gets a value indicating whether the native encoder keeps the color of fully transparent pixels.
+    /// The default is <see langword="true"/>. Set it to <see langword="false"/> to compare with encoders that change invisible pixels.
+    /// </summary>
+    public bool KeepInvisible { get; init; } = true;
+
     /// <inheritdoc/>
     protected override void Encode<TPixel>(Image<TPixel> image, Stream stream, CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();
+
         // ICC conversion uses full-precision RGB input. Libjxl applies the declared output precision after conversion.
         bool halfInput = this.IccProfile is null && this.Distance == 0 && this.BitDepth == new SampleBitDepth(16, 5);
         ColorProfileConverter profileConverter = this.IccProfile is null ? null : new(new ColorConversionOptions
@@ -179,7 +186,8 @@ public sealed unsafe class LibJxlReferenceEncoder : ImageEncoder
                 Check(encoder, NativeJxl.JxlEncoderFrameSettingsSetOption(settings, JxlEncoderFrameSettingId.JXL_ENC_FRAME_SETTING_MODULAR_PREDICTOR, 0));
             }
 
-            Check(encoder, NativeJxl.JxlEncoderFrameSettingsSetOption(settings, JxlEncoderFrameSettingId.JXL_ENC_FRAME_SETTING_KEEP_INVISIBLE, 1));
+            Check(encoder, NativeJxl.JxlEncoderFrameSettingsSetOption(
+                settings, JxlEncoderFrameSettingId.JXL_ENC_FRAME_SETTING_KEEP_INVISIBLE, this.KeepInvisible ? 1 : 0));
 
             // Lossless output uses modular coding. Positive distance uses the native VarDCT path, with the same effort and spectral
             // progression as the managed encoder.

@@ -3,6 +3,7 @@
 
 using System.Buffers;
 using System.Buffers.Binary;
+using System.Numerics.Tensors;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using System.Runtime.Intrinsics;
@@ -29,7 +30,7 @@ internal sealed partial class JxlEncoderCore
 
     /// <summary>
     /// The number of counts of each histogram of a stream without copies: the ANS alphabet of 256 symbols. Each literal token of a
-    /// configuration of the hybrid integer search is below it.
+    /// configuration of the hybrid integer search is less than it.
     /// </summary>
     private const int LiteralSymbolStride = 256;
 
@@ -104,8 +105,8 @@ internal sealed partial class JxlEncoderCore
     /// </summary>
     /// <param name="options">The entropy options of the stream type.</param>
     /// <param name="values">
-    /// The unsigned values, in stream order. The stream has at least one value: the callers write no stream for an empty modular channel,
-    /// and the other streams always have values.
+    /// The unsigned values, in stream order. Only the samples of a modular stream with a local tree can be empty: the global stream codes
+    /// no channel when all channels are larger than a group. Then the code has one empty cluster with prefix codes.
     /// </param>
     /// <param name="contexts">The context of each value, or empty when all values use context 0.</param>
     /// <param name="contextCount">The number of contexts of the stream syntax.</param>
@@ -129,7 +130,7 @@ internal sealed partial class JxlEncoderCore
     /// each stream for <see cref="WriteStreamTokens"/>.
     /// </summary>
     /// <remarks>
-    /// The method follows libjxl for a list of streams. It counts the 4/2/0 tokens of each context in all streams, and the copy search of
+    /// This method follows libjxl for a list of streams. It counts the 4/2/0 tokens of each context in all streams, and the copy search of
     /// the options selects copies inside each stream: a copy never crosses a stream boundary, because each stream starts a new decoder
     /// history. libjxl keeps the copies of all streams only when they save more than 0.2 bits for each value plus 16 bits. The histograms
     /// of the contexts, with the copy lengths and the copy distances, go to clusters. The streams use prefix codes for forced prefix codes,
@@ -199,7 +200,7 @@ internal sealed partial class JxlEncoderCore
         Span<int> copyStarts = indexOwner.GetSpan().Slice(copyCapacity, streamCount + 1);
         Span<int> tokenStarts = indexOwner.GetSpan().Slice(copyCapacity + streamCount + 1, streamCount + 1);
 
-        // The streams take the index and token owners at the end. A failure before that returns them to the pool here.
+        // The returned streams take the index and token owners. If a step fails before the return, the catch block disposes both owners.
         IMemoryOwner<uint>? tokenOwner = null;
         try
         {
@@ -215,10 +216,10 @@ internal sealed partial class JxlEncoderCore
             streamStarts.CopyTo(tokenStarts);
             if (useCopies)
             {
-                // The tokens of each stream in order, with the context of each token. A copy gives a length token in the context of its
-                // first value, marked with the copy length flag, and a distance token in the distance context after the contexts of the
-                // syntax. Each copy replaces its values with two tokens, so a stream has its value count less the copied values plus two
-                // tokens for each copy.
+                // The tokens of each stream in order, with the context of each token. A copy gives a length token and a distance token.
+                // The length token uses the context of the first copied value and has the copy length flag. The distance token uses the
+                // distance context, after the contexts of the syntax. Each copy replaces its values with two tokens. Thus a stream has its
+                // value count, less the copied values, plus two tokens for each copy.
                 int copiedValues = 0;
                 for (int c = 0; c < copyCount; c++)
                 {
@@ -261,7 +262,7 @@ internal sealed partial class JxlEncoderCore
             }
 
             // The entropy code of all streams from their tokens. The contexts of the streams are the contexts of their syntax.
-            EntropyCode code = this.WriteEntropyCode(options, tokenValues, tokenContexts, contextCount, useCopies, [], literalCounts, output);
+            EntropyCode code = this.WriteEntropyCode(options, tokenValues, tokenContexts, contextCount, useCopies, literalCounts, output);
             return new EntropyStreams(code, indexOwner, streamCount, copyCapacity, tokenOwner, tokenCount);
         }
         catch
@@ -304,7 +305,7 @@ internal sealed partial class JxlEncoderCore
     /// Builds the entropy code of the tokens of one or more streams that share it, and writes the stream header with the code.
     /// </summary>
     /// <remarks>
-    /// The method follows libjxl: it counts the symbols of each context, selects prefix codes or ANS, groups the context histograms in
+    /// This method follows libjxl: it counts the symbols of each context, selects prefix codes or ANS, groups the context histograms in
     /// clusters, chooses the hybrid integer configuration of each cluster, numbers the clusters in the order of their first context, and
     /// writes the copy fields, the context map, the code type, the configurations and the codes.
     /// </remarks>
@@ -316,10 +317,6 @@ internal sealed partial class JxlEncoderCore
     /// </param>
     /// <param name="contextCount">The number of contexts of the tokens, without the distance context.</param>
     /// <param name="useCopies">Whether the streams have copies.</param>
-    /// <param name="mappedContexts">
-    /// The token context of each context of the stored context map, or -1 for a context without tokens, which gets cluster 0. Empty when
-    /// the token contexts are the contexts of the stored map.
-    /// </param>
     /// <param name="literalCounts">
     /// The 4/2/0 token counts of streams without copies, with <see cref="TokenAlphabetSize"/> counts for each context, when the caller
     /// has them, else empty. Then the method does not count the tokens again.
@@ -332,14 +329,13 @@ internal sealed partial class JxlEncoderCore
         ReadOnlySpan<uint> tokenContexts,
         int contextCount,
         bool useCopies,
-        ReadOnlySpan<int> mappedContexts,
         ReadOnlySpan<uint> literalCounts,
         Span<byte> output)
     {
         // The coded symbols of each context with the configuration of the options. A copy of fewer than 2^31 values has a 0/0/0 length
         // token of at most 32, so the copy symbols end before the first copy symbol plus 33.
         // libjxl puts the copy symbols at 512 for forced prefix codes, else at 224. Each literal token of a searched configuration is
-        // below 256, so a stream without copies needs 256 counts for each context.
+        // less than 256, so a stream without copies needs 256 counts for each context.
         int minimumSymbol = options.ForcePrefixCodes ? 512 : CopySymbolStart;
         int stride = useCopies ? minimumSymbol + 33 : LiteralSymbolStride;
         int symbolContexts = contextCount + (useCopies ? 1 : 0);
@@ -382,16 +378,30 @@ internal sealed partial class JxlEncoderCore
         }
 
         // libjxl codes a stream with prefix codes when ANS cannot help: forced prefix codes, few tokens, the fastest clustering, or one
-        // symbol in each context.
-        bool usePrefixCodes = !UsesAns(symbolCounts, stride, tokenValues.Length, options);
+        // symbol in each context. A stream with histogram sets decides from the tokens of its first set.
+        int setCount = options.HistogramSetCount;
+        bool usePrefixCodes;
+        if (setCount == 0)
+        {
+            usePrefixCodes = !UsesAns(symbolCounts, stride, tokenValues.Length, options);
+        }
+        else
+        {
+            ReadOnlySpan<uint> firstSet = symbolCounts[..(symbolContexts / setCount * stride)];
+            usePrefixCodes = !UsesAns(firstSet, stride, TensorPrimitives.Sum(firstSet), options);
+        }
 
-        // The clusters: at most 4 for the fastest clustering, else at most 128. The best clustering then merges cluster pairs.
+        // The clusters: at most 4 for the fastest clustering, else at most 128. The best clustering then merges cluster pairs. Histogram
+        // sets share at most 128 clusters, and their budget limits the clusters of each set.
         // The cluster scratch holds the cluster counts, a copy of them for the renumbering, and the totals and the used symbol lengths of
         // the clustering. The fast clustering penalizes a merge with a one-symbol histogram only for forced prefix codes, as libjxl does.
-        int maximumClusters = Math.Min(symbolContexts, options.Clustering == JxlClustering.Fastest ? MaximumClusterCount : MaximumFastClusterCount);
+        int maximumClusters = setCount != 0
+            ? MaximumFastClusterCount
+            : Math.Min(symbolContexts, options.Clustering == JxlClustering.Fastest ? MaximumClusterCount : MaximumFastClusterCount);
         IMemoryOwner<byte> contextMapOwner = this.memoryAllocator.Allocate<byte>(symbolContexts);
 
-        // The entropy code takes these owners when it is returned. A failure before that returns them to the pool here.
+        // The returned entropy code takes these owners and contextMapOwner. If a step fails before the return, the catch block disposes
+        // them.
         IMemoryOwner<JxlHybridUint>? configurationOwner = null;
         IMemoryOwner<ushort>? tableOwner = null;
         IMemoryOwner<byte>? lengthOwner = null;
@@ -400,16 +410,26 @@ internal sealed partial class JxlEncoderCore
         {
             int clusterLength = (2 * maximumClusters * stride) + (2 * (symbolContexts + maximumClusters));
             using IMemoryOwner<uint> clusterOwner = this.memoryAllocator.Allocate<uint>(clusterLength);
-            using IMemoryOwner<float> clusterScratchOwner = this.memoryAllocator.Allocate<float>((2 * symbolContexts) + maximumClusters);
+            using IMemoryOwner<float> clusterScratchOwner = this.memoryAllocator.Allocate<float>((4 * symbolContexts) + maximumClusters);
             Span<byte> contextMap = contextMapOwner.GetSpan()[..symbolContexts];
             Span<uint> clusters = clusterOwner.GetSpan()[..(maximumClusters * stride)];
             Span<uint> clusterScratchRows = clusterOwner.GetSpan().Slice(clusters.Length, clusters.Length);
             Span<uint> totals = clusterOwner.GetSpan().Slice(2 * clusters.Length, 2 * (symbolContexts + maximumClusters));
-            Span<float> clusterScratch = clusterScratchOwner.GetSpan()[..((2 * symbolContexts) + maximumClusters)];
-            int clusterCount = ClusterHistograms(symbolCounts, stride, maximumClusters, options.ForcePrefixCodes, contextMap, clusters, totals, clusterScratch);
-            if (options.Clustering == JxlClustering.Best && clusterCount > 1)
+            Span<float> clusterScratch = clusterScratchOwner.GetSpan()[..((4 * symbolContexts) + maximumClusters)];
+            int clusterCount;
+            if (setCount != 0)
             {
-                clusterCount = this.MergeClusters(clusters, stride, clusterCount, contextMap);
+                clusterCount = this.ClusterHistogramSets(symbolCounts, stride, options, usePrefixCodes, contextMap, clusters, totals, clusterScratch);
+            }
+            else
+            {
+                clusterCount = ClusterHistograms(
+                    symbolCounts, stride, 0, [], maximumClusters, options.ForcePrefixCodes, contextMap, clusters, totals, clusterScratch);
+
+                if (options.Clustering == JxlClustering.Best && clusterCount > 1)
+                {
+                    clusterCount = this.MergeClusters(clusters, stride, clusterCount, contextMap);
+                }
             }
 
             clusters = clusters[..(clusterCount * stride)];
@@ -424,6 +444,7 @@ internal sealed partial class JxlEncoderCore
                 tokenContexts,
                 contextMap,
                 usePrefixCodes,
+                options.Streaming,
                 JxlHybridUint.Zero,
                 useCopies ? (uint)minimumSymbol : uint.MaxValue,
                 this.memoryAllocator,
@@ -431,40 +452,20 @@ internal sealed partial class JxlEncoderCore
                 clusters,
                 configurations);
 
-            // The stored context map: the cluster of each context of the map, with the distance context last. A token context gives its
-            // cluster. A map context without tokens gets cluster 0, as libjxl gives an empty histogram cluster 0.
-            int mapContexts = mappedContexts.IsEmpty ? symbolContexts : mappedContexts.Length + (useCopies ? 1 : 0);
-            using IMemoryOwner<byte> storedMapOwner = this.memoryAllocator.Allocate<byte>(mapContexts);
-            Span<byte> storedMap = storedMapOwner.GetSpan()[..mapContexts];
-            if (mappedContexts.IsEmpty)
-            {
-                contextMap.CopyTo(storedMap);
-            }
-            else
-            {
-                for (int c = 0; c < mappedContexts.Length; c++)
-                {
-                    storedMap[c] = mappedContexts[c] < 0 ? (byte)0 : contextMap[mappedContexts[c]];
-                }
+            // The clusters in the order of their first context, as libjxl stores them. Then the context map numbers the clusters densely
+            // from zero, and its move-to-front form is short. The stored context map is the token context map, with the distance context
+            // last. A cluster without a context is not stored.
+            clusterCount = this.RenumberClusters(contextMap, clusters, stride, configurations, clusterScratchRows[..clusters.Length]);
+            clusters = clusters[..(clusterCount * stride)];
+            configurations = configurations[..clusterCount];
 
-                if (useCopies)
-                {
-                    storedMap[^1] = contextMap[contextCount];
-                }
-            }
-
-            // The clusters in the order of their first context of the stored map, as libjxl stores them. Then the context map numbers the
-            // clusters densely from zero, and its move-to-front form is short.
-            this.RenumberClusters(storedMap, contextMap, clusters, stride, configurations, clusterScratchRows[..clusters.Length]);
-
-            // The stream header in the order that the decoder reads it: the copy fields, the context map of all contexts with the distance
-            // context, the code type with the ANS alphabet size, the configuration of each cluster, and the codes. A stream with one context
-            // has no context map.
+            // The decoder reads the stream header in this order: the copy fields, the context map with the distance context, the code type
+            // with the ANS alphabet size, the configuration of each cluster, and the codes. A stream with one context has no context map.
             this.WriteStreamHeader(useCopies, minimumSymbol, output);
-            if (mapContexts > 1)
+            if (symbolContexts > 1)
             {
-                using IMemoryOwner<uint> mapValueOwner = this.memoryAllocator.Allocate<uint>(2 * mapContexts);
-                this.WriteContextMap(storedMap, clusterCount, mapValueOwner.GetSpan()[..(2 * mapContexts)], output);
+                using IMemoryOwner<uint> mapValueOwner = this.memoryAllocator.Allocate<uint>(2 * symbolContexts);
+                this.WriteContextMap(contextMap, clusterCount, mapValueOwner.GetSpan()[..(2 * symbolContexts)], output);
             }
 
             this.WriteBits(1, usePrefixCodes ? 1U : 0U, output);
@@ -660,7 +661,7 @@ internal sealed partial class JxlEncoderCore
         }
 
         // The optimal search estimates its token costs from the tokens of the greedy copies of all streams, with one more context for
-        // the distances. Each context row holds the 4/2/0 literal tokens, below 128, then the 33 copy length tokens.
+        // the distances. Each context row holds the 4/2/0 literal tokens, less than 128, then the 33 copy length tokens.
         int stride = TokenAlphabetSize + 33;
         int costRows = contextCount + 1;
         using IMemoryOwner<uint> countOwner = this.memoryAllocator.Allocate<uint>(costRows * stride, AllocationOptions.Clean);
@@ -716,8 +717,8 @@ internal sealed partial class JxlEncoderCore
     private Buffer2D<uint> FindMatches(ReadOnlySpan<uint> values, int distanceMultiplier, int candidates)
     {
         // The match search reads the values as a plane at their flat positions. A row must fit one buffer of the allocator, so the rows
-        // have at most one buffer of values. The positions past the values are not read, because the search and the parses take the
-        // value count.
+        // have at most one buffer of values. The search and the parses take the value count, so they do not read the positions past the
+        // values.
         int width = Math.Min(values.Length, Math.Max(1, this.memoryAllocator.GetBufferCapacityInBytes() / sizeof(uint)));
         int height = ((values.Length - 1) / width) + 1;
         using Buffer2D<uint> plane = this.memoryAllocator.Allocate2D<uint>(width, height);
@@ -735,7 +736,7 @@ internal sealed partial class JxlEncoderCore
         }
         catch
         {
-            // The caller gets no plane to dispose when the search fails.
+            // If the search fails, the caller gets no plane to dispose. Thus this method disposes offsetLength here.
             offsetLength.Dispose();
             throw;
         }
@@ -965,18 +966,17 @@ internal sealed partial class JxlEncoderCore
     }
 
     /// <summary>
-    /// Numbers the clusters in the order of their first context of the stored context map, as libjxl stores them. The stored map, the
-    /// token context map, the cluster counts and the configurations get the new order. Then the stored context map numbers the clusters
-    /// densely from zero.
+    /// Numbers the clusters in the order of their first context, as libjxl stores them. The context map, the cluster counts and the
+    /// configurations get the new order. Then the context map numbers the clusters densely from zero. A cluster without a context is
+    /// removed, as libjxl removes the unused histograms of its histogram sets.
     /// </summary>
-    /// <param name="storedMap">The cluster of each context of the stored map. Each cluster has at least one context.</param>
-    /// <param name="contextMap">The cluster of each token context. It can be the same memory as <paramref name="storedMap"/>.</param>
-    /// <param name="clusters">The counts of each cluster, with <paramref name="stride"/> counts each.</param>
+    /// <param name="contextMap">The cluster of each context.</param>
+    /// <param name="clusters">The counts of each cluster, with <paramref name="stride"/> counts each. The used clusters move to the front.</param>
     /// <param name="stride">The number of counts of each cluster.</param>
-    /// <param name="configurations">The configuration of each cluster.</param>
+    /// <param name="configurations">The configuration of each cluster. The used configurations move to the front.</param>
     /// <param name="scratch">Scratch with the length of <paramref name="clusters"/>.</param>
-    private void RenumberClusters(
-        Span<byte> storedMap,
+    /// <returns>The number of used clusters.</returns>
+    private int RenumberClusters(
         Span<byte> contextMap,
         Span<uint> clusters,
         int stride,
@@ -988,10 +988,9 @@ internal sealed partial class JxlEncoderCore
         Span<byte> numbers = numberStorage[..clusterCount];
         numbers.Fill(byte.MaxValue);
 
-        // The first context of each cluster in the stored map gives the cluster its new number. Each cluster has a token context, and
-        // each token context is in the stored map, so each cluster gets a number.
+        // The first context of each cluster gives the cluster its new number. A cluster without a context keeps no number.
         int next = 0;
-        foreach (byte cluster in storedMap)
+        foreach (byte cluster in contextMap)
         {
             if (numbers[cluster] == byte.MaxValue)
             {
@@ -999,18 +998,9 @@ internal sealed partial class JxlEncoderCore
             }
         }
 
-        for (int c = 0; c < storedMap.Length; c++)
+        for (int c = 0; c < contextMap.Length; c++)
         {
-            storedMap[c] = numbers[storedMap[c]];
-        }
-
-        // A separate token context map gets the same new numbers. The streams use one map, so they skip this step.
-        if (!contextMap.Overlaps(storedMap))
-        {
-            for (int c = 0; c < contextMap.Length; c++)
-            {
-                contextMap[c] = numbers[contextMap[c]];
-            }
+            contextMap[c] = numbers[contextMap[c]];
         }
 
         using IMemoryOwner<JxlHybridUint> configurationOwner = this.memoryAllocator.Allocate<JxlHybridUint>(clusterCount);
@@ -1021,9 +1011,138 @@ internal sealed partial class JxlEncoderCore
         clusters.CopyTo(scratch);
         for (int c = 0; c < clusterCount; c++)
         {
+            if (numbers[c] == byte.MaxValue)
+            {
+                continue;
+            }
+
             configurations[numbers[c]] = oldConfigurations[c];
             scratch.Slice(c * stride, stride).CopyTo(clusters.Slice(numbers[c] * stride, stride));
         }
+
+        return next;
+    }
+
+    /// <summary>
+    /// Groups the context histograms of each histogram set in clusters, as libjxl does for the AC histograms of its streaming mode.
+    /// </summary>
+    /// <remarks>
+    /// <para>
+    /// Cluster 0 is a fixed flat histogram with 16 of each of 256 symbols, which libjxl adds before the first set. Then each set in turn
+    /// gets a budget of new clusters: a quarter of the clusters left of 128, or at most 4 when fewer than 20 are left. The budget is at
+    /// most the context count of a set, and at most 4 for the fastest clustering.
+    /// </para>
+    /// <para>
+    /// The fast clustering of a set measures each histogram against the stored code of each earlier cluster, and against its new
+    /// clusters with the merge cost. Only the new clusters take the counts of the set, so the counts of a cluster at the end of its set
+    /// give its stored code. The pair merge of the best clustering does not run, because the flat cluster is always an earlier cluster.
+    /// <see cref="RenumberClusters"/> later removes the clusters without a context.
+    /// </para>
+    /// </remarks>
+    /// <param name="histograms">The histograms of all sets, set after set, with <paramref name="stride"/> counts each.</param>
+    /// <param name="stride">The number of counts of each histogram and cluster, at least 256.</param>
+    /// <param name="options">The entropy options, with the set count.</param>
+    /// <param name="usePrefixCodes">Whether the stream uses prefix codes. Otherwise it uses ANS.</param>
+    /// <param name="contextMap">Receives the cluster of each context.</param>
+    /// <param name="clusters">Receives the counts of each cluster, with space for 128 clusters.</param>
+    /// <param name="totals">The totals scratch of the clustering of one set, as <see cref="ClusterHistograms"/> describes it, for 128 clusters.</param>
+    /// <param name="scratch">The entropy and distance scratch of the clustering of one set, for 128 clusters.</param>
+    /// <returns>The number of clusters.</returns>
+    private int ClusterHistogramSets(
+        ReadOnlySpan<uint> histograms,
+        int stride,
+        in JxlEntropyOptions options,
+        bool usePrefixCodes,
+        Span<byte> contextMap,
+        Span<uint> clusters,
+        Span<uint> totals,
+        Span<float> scratch)
+    {
+        const int flatCount = 16;
+        int setCount = options.HistogramSetCount;
+        int setContexts = contextMap.Length / setCount;
+
+        // The code length of each symbol in the stored code of each cluster, then the scratch of one code.
+        using IMemoryOwner<float> bitOwner = this.memoryAllocator.Allocate<float>(MaximumFastClusterCount * stride);
+        using IMemoryOwner<byte> lengthOwner = this.memoryAllocator.Allocate<byte>(stride);
+        using IMemoryOwner<int> frequencyOwner = this.memoryAllocator.Allocate<int>(LiteralSymbolStride + JxlAnsHistogram.ScratchLength);
+        using IMemoryOwner<ulong> fieldOwner = this.memoryAllocator.Allocate<ulong>(JxlAnsHistogram.MaximumFieldCount);
+        Span<float> bits = bitOwner.GetSpan()[..(MaximumFastClusterCount * stride)];
+        Span<byte> lengths = lengthOwner.GetSpan()[..stride];
+        Span<int> frequencies = frequencyOwner.GetSpan()[..LiteralSymbolStride];
+        Span<int> normalizeScratch = frequencyOwner.GetSpan().Slice(LiteralSymbolStride, JxlAnsHistogram.ScratchLength);
+        Span<ulong> fields = fieldOwner.GetSpan()[..JxlAnsHistogram.MaximumFieldCount];
+
+        // The flat cluster: 4096 counts in all. Its ANS code and its prefix code both give each of its symbols 8 bits.
+        Span<uint> flat = clusters[..stride];
+        flat[..LiteralSymbolStride].Fill(flatCount);
+        flat[LiteralSymbolStride..].Clear();
+        bits[..LiteralSymbolStride].Fill(8F);
+        bits[LiteralSymbolStride..stride].Fill(float.PositiveInfinity);
+        int clusterCount = 1;
+        for (int set = 0; set < setCount; set++)
+        {
+            int remaining = MaximumFastClusterCount - clusterCount;
+            int budget = Math.Min(remaining < 20 ? Math.Min(remaining, 4) : remaining / 4, setContexts);
+            if (options.Clustering == JxlClustering.Fastest)
+            {
+                budget = Math.Min(budget, MaximumClusterCount);
+            }
+
+            int previousCount = clusterCount;
+            clusterCount = ClusterHistograms(
+                histograms.Slice(set * setContexts * stride, setContexts * stride),
+                stride,
+                previousCount,
+                bits[..(previousCount * stride)],
+                previousCount + budget,
+                options.ForcePrefixCodes,
+                contextMap.Slice(set * setContexts, setContexts),
+                clusters,
+                totals,
+                scratch);
+
+            // The stored code of each new cluster gives the code lengths of the later sets. ANS codes symbol s with
+            // 12 - log2(frequency) bits of its 4096 states. A prefix code gives each used symbol its code length. A prefix code with
+            // one symbol stores no length, so it cannot code any later histogram, as in libjxl.
+            for (int c = previousCount; c < clusterCount; c++)
+            {
+                ReadOnlySpan<uint> cluster = clusters.Slice(c * stride, stride);
+                Span<float> clusterBits = bits.Slice(c * stride, stride);
+                clusterBits.Fill(float.PositiveInfinity);
+                if (!usePrefixCodes)
+                {
+                    JxlAnsHistogram.Normalize(cluster[..LiteralSymbolStride], options.AnsHistogramStrategy, frequencies, fields, normalizeScratch);
+                    for (int s = 0; s < LiteralSymbolStride; s++)
+                    {
+                        if (frequencies[s] != 0)
+                        {
+                            clusterBits[s] = JxlAnsDecoder.ProbabilityBits - EntropyEstimates.FastLog2((uint)frequencies[s]);
+                        }
+                    }
+
+                    continue;
+                }
+
+                int alphabetSize = GetAlphabetSize(cluster);
+                int first = cluster.IndexOfAnyExcept(0U);
+                if (first < 0 || cluster[(first + 1)..alphabetSize].IndexOfAnyExcept(0U) < 0)
+                {
+                    continue;
+                }
+
+                this.BuildCodeLengths(cluster[..alphabetSize], MaximumPrefixCodeLength, lengths[..alphabetSize]);
+                for (int s = 0; s < alphabetSize; s++)
+                {
+                    if (lengths[s] != 0)
+                    {
+                        clusterBits[s] = lengths[s];
+                    }
+                }
+            }
+        }
+
+        return clusterCount;
     }
 
     /// <summary>
@@ -1083,7 +1202,7 @@ internal sealed partial class JxlEncoderCore
     /// <param name="copies">The start, the length and the distance symbol of each copy, in stream order.</param>
     /// <param name="minimumSymbol">The first copy length symbol.</param>
     /// <param name="lengths">The code lengths of the cluster.</param>
-    /// <param name="codes">The codes of the cluster. The method adds the code length in the high 16 bits of each entry.</param>
+    /// <param name="codes">The codes of the cluster. This method adds the code length in the high 16 bits of each entry.</param>
     /// <param name="output">The retained output buffer.</param>
     private void WriteSingleClusterTokens(
         ReadOnlySpan<uint> values,
@@ -1655,7 +1774,7 @@ internal sealed partial class JxlEncoderCore
             => this.tokenOwner!.GetSpan().Slice(this.tokenCount, this.tokenCount)[this.GetTokenRange(stream)];
 
         /// <summary>
-        /// Returns the pooled buffers of the code and the tokens.
+        /// Disposes the pooled buffers of the code and the tokens.
         /// </summary>
         public void Dispose()
         {
@@ -1794,7 +1913,7 @@ internal sealed partial class JxlEncoderCore
         public Span<uint> Codes => this.codeOwner is null ? [] : this.codeOwner.GetSpan()[..(this.ClusterCount * this.Stride)];
 
         /// <summary>
-        /// Returns the pooled buffers of the code.
+        /// Disposes the pooled buffers of the code.
         /// </summary>
         public void Dispose()
         {

@@ -94,11 +94,16 @@ internal sealed partial class JxlEncoderCore
         try
         {
             // The global stream has the colors of a modular frame, then the extra channels in header order, each with its declared size.
+            // In a resampled frame, an extra channel without a dimension shift starts at the image size, and the box average below
+            // reduces it.
             for (int c = firstComponent; c < this.componentCount; c++)
             {
                 JxlModularChannelLayout layout = c < this.colorComponents
                     ? new(this.size, 0, 0)
-                    : this.GetExtraChannelLayout(c - this.colorComponents, this.size);
+                    : this.GetExtraChannelLayout(
+                        c - this.colorComponents,
+                        this.size,
+                        this.extraChannels[c - this.colorComponents].DimensionShift == 0 ? 1 : this.resampling);
 
                 channels.Add(JxlModularChannel.Allocate(this.memoryAllocator, layout, false, AllocationOptions.None));
             }
@@ -129,14 +134,28 @@ internal sealed partial class JxlEncoderCore
                 this.EncodeSuppliedSamples(c, new Rectangle(Point.Empty, channel.Size), channel.Region, cancellationToken);
             }
 
+            // Only a VarDCT frame is resampled, so the list holds only the extra channels here.
+            if (this.resampling != 1)
+            {
+                for (int c = 0; c < this.extraChannels.Length; c++)
+                {
+                    if (this.extraChannels[c].DimensionShift == 0)
+                    {
+                        JxlModularChannel reduced = this.DownsampleExtraChannel(c, channels[c], cancellationToken);
+                        channels[c].Dispose();
+                        channels[c] = reduced;
+                    }
+                }
+            }
+
             if (varDct is null)
             {
-                // libjxl searches lossless modular frames for patches at effort 5 and up with at most 16 bits per sample, outside its
+                // libjxl searches lossless modular frames for patches at effort 5 and higher with at most 16 bits per sample, outside its
                 // streaming mode. The patch frame goes to the destination first. LF-global of this frame then starts with the dictionary.
-                // libjxl also searches float samples of 16 bits or fewer. This encoder does not: the subtracted samples round to the
-                // sample format, so the sum with the patch is not always the source sample, and the frame is then not lossless.
+                // libjxl also searches float samples of 16 bits or fewer. This encoder does not search them. The subtracted samples round
+                // to the sample format. Thus the sum with the patch is not always the source sample, and the frame is not lossless.
                 bool findPatches = !this.streaming && this.bitDepth.ExponentBits == 0
-                    && JxlPatchDictionaryEncoder.IsEnabled(true, this.encoder.Effort, this.bitDepth.BitsPerSample);
+                    && JxlPatchDictionaryEncoder.IsEnabled(true, this.effort, this.bitDepth.BitsPerSample);
 
                 using JxlPatchDictionaryEncoder? patches = findPatches ? this.FindModularPatches(channels, cancellationToken) : null;
 
@@ -173,7 +192,7 @@ internal sealed partial class JxlEncoderCore
     /// <param name="varDct">The VarDCT frame. The caller wrote every visible row of its XYB planes.</param>
     /// <param name="stream">The destination stream. The patch frame goes there before the sections of this frame.</param>
     /// <param name="channels">
-    /// The extra channels of the global stream, in header order. The method changes them with the global transforms and appends the
+    /// The extra channels of the global stream, in header order. This method changes them with the global transforms and appends the
     /// channels of the other streams. The caller disposes every channel in the list.
     /// </param>
     /// <param name="combined">Whether the frame writes all its data in one section.</param>
@@ -216,8 +235,8 @@ internal sealed partial class JxlEncoderCore
             this.WriteU32((uint)varDct.DcQuantizer, (0, 16), (5, 1), (8, 1), (16, 1), output);
             this.WriteBlockContextMap(varDct, output);
 
-            // The encoder always uses the default color correlation: the color factor of the chroma from luma search, the base
-            // correlations 0 and 1, and no DC correlation. One set bit codes all these values.
+            // The encoder always uses the default color correlation: the color factor 84, the base correlations 0 and 1, and no DC
+            // correlation. One set bit codes these values. JxlChromaFromLumaSearch holds them for the reconstruction.
             this.WriteBits(1, 1, output);
             this.WriteModularGlobal(set, output);
             if (!combined)
@@ -258,7 +277,7 @@ internal sealed partial class JxlEncoderCore
             // orders and the AC entropy code of each pass.
             long acGlobalStart = this.payload.Position;
             this.WriteBits(1, 1, output);
-            this.WriteBits(32 - BitOperations.LeadingZeroCount((uint)this.layout.GroupCount - 1), AcHistogramSetCount - 1, output);
+            this.WriteBits(32 - BitOperations.LeadingZeroCount((uint)this.layout.GroupCount - 1), (uint)(this.AcHistogramSetCount - 1), output);
             this.WriteAcGlobal(varDct, output);
             if (!combined)
             {
@@ -315,7 +334,8 @@ internal sealed partial class JxlEncoderCore
         JxlBitDepth depth = this.bitDepth;
         int colorCount = this.colorComponents;
 
-        // The planes are counted as soon as they exist, so the finally block returns them when a later allocation fails.
+        // planeCount counts each plane after this method fills it. The finally block disposes every counted plane, also when a later
+        // allocation fails.
         InlineArray3<Buffer2D<float>> planeArray = default;
         Span<Buffer2D<float>> planes = planeArray;
         int planeCount = 0;
@@ -358,7 +378,8 @@ internal sealed partial class JxlEncoderCore
         }
         finally
         {
-            // The dictionary is still set only when a step after the search failed. Then the caller never receives it.
+            // patches is not null here only when a step after the search fails. In that case, the caller does not get the dictionary,
+            // so this block disposes it.
             patches?.Dispose();
             foreach (Buffer2D<float> plane in planeArray[..planeCount])
             {
@@ -414,7 +435,7 @@ internal sealed partial class JxlEncoderCore
 
             for (int i = 0; i < this.extraChannels.Length; i++)
             {
-                channels.Add(JxlModularChannel.Allocate(this.memoryAllocator, this.GetExtraChannelLayout(i, size)));
+                channels.Add(JxlModularChannel.Allocate(this.memoryAllocator, this.GetExtraChannelLayout(i, size, 1)));
             }
 
             this.WriteModularStreams(channels, layout, 1, patches.LfFactors, true, layout.GroupCount == 1, sectionSizes, output, cancellationToken);
@@ -441,7 +462,7 @@ internal sealed partial class JxlEncoderCore
     /// AC group streams.
     /// </summary>
     /// <param name="channels">
-    /// The channels of the global stream, in stream order. The method changes them with the global transforms and appends the channels
+    /// The channels of the global stream, in stream order. This method changes them with the global transforms and appends the channels
     /// of the group streams. The caller disposes every channel in the list.
     /// </param>
     /// <param name="layout">The group layout of the frame.</param>
@@ -517,7 +538,7 @@ internal sealed partial class JxlEncoderCore
     /// </summary>
     /// <param name="channels">
     /// The channels of the global stream, in stream order: the colors and the extra channels of a modular frame, or the extra channels of a
-    /// VarDCT frame. The method changes them with the global transforms and appends the channels of the other streams. The caller
+    /// VarDCT frame. This method changes them with the global transforms and appends the channels of the other streams. The caller
     /// disposes every channel in the list.
     /// </param>
     /// <param name="layout">The group layout of the frame.</param>
@@ -545,7 +566,7 @@ internal sealed partial class JxlEncoderCore
         CancellationToken cancellationToken)
     {
         MemoryAllocator allocator = this.memoryAllocator;
-        int effort = this.encoder.Effort;
+        int effort = this.effort;
 
         // libjxl encodes the patch reference frame without the progressive options of the image.
         bool responsive = !patchFrame && this.encoder.Progressive;
@@ -559,7 +580,7 @@ internal sealed partial class JxlEncoderCore
         // ISO/IEC 18181-1 numbers the modular streams: 0 is the global stream, 1 + g the VarDCT DC stream of DC group g, 1 + D + g the
         // modular DC stream of DC group g, 1 + 2D + g the AC metadata of DC group g, then the 17 quantization tables, then the modular AC
         // stream of each pass and group, pass after pass. D is the number of DC groups. A modular frame uses only the global, the modular
-        // DC and the modular AC streams; the other streams have no channels.
+        // DC and the modular AC streams. The other streams have no channels.
         int firstVarDctDcStream = 1;
         int firstModularDcStream = 1 + dcGroupCount;
         int firstAcMetadataStream = 1 + (2 * dcGroupCount);
@@ -580,7 +601,10 @@ internal sealed partial class JxlEncoderCore
             options = options with { Predictor = JxlModularTreePredictor.Gradient };
         }
 
-        ModularStreamSet set = new(allocator, streamCount, firstModularDcStream, firstAcMetadataStream, firstAcStream);
+        // libjxl codes each stream with its own tree in its streaming mode, and in a progressive lossless frame below effort 10. Then the
+        // frame has no global tree, and each stream learns its tree when it is written.
+        bool localTrees = !patchFrame && (this.streaming || (responsive && modularMode && effort <= 9));
+        ModularStreamSet set = new(allocator, channels, streamCount, firstModularDcStream, firstAcMetadataStream, firstAcStream);
         Span<int> streamStarts = set.StreamStarts;
         Span<int> transformStarts = set.TransformStarts;
         Span<int> tokenStarts = set.TokenStarts;
@@ -590,7 +614,7 @@ internal sealed partial class JxlEncoderCore
         List<JxlModularTransformHeader> transforms = set.Transforms;
         Array.Fill(streamOptions, options);
         List<JxlModularChannel> local = [];
-        using JxlModularTokenizer tokenizer = new(allocator);
+        JxlModularTokenizer tokenizer = set.Tokenizer;
 
         try
         {
@@ -603,12 +627,13 @@ internal sealed partial class JxlEncoderCore
             }
 
             // The global palettes come first. A progressive lossless frame has no global palette, and a VarDCT frame without extra
-            // channels has no global channel. A lossy frame sets no palette colors in libjxl, so the XYB frame has no palette.
+            // channels has no global channel. A lossy frame sets no palette colors in libjxl, so the XYB frame has no palette. The
+            // streaming mode codes each group alone, so it has no global palette.
             int maxValue = bits < 32 ? (int)((1U << bits) - 1) : 0;
             int metadataCount = 0;
-            if (!xyb && channels.Count != 0 && JxlModularPaletteEncoder.UsesGlobalPalettes(false, true, responsive, false))
+            if (!xyb && !this.streaming && channels.Count != 0 && JxlModularPaletteEncoder.UsesGlobalPalettes(false, true, responsive, false))
             {
-                float percent = JxlModularPaletteEncoder.GetGlobalChannelColorsPercent(true, !modularMode, false, effort, modularMode, bits);
+                float percent = JxlModularPaletteEncoder.GetGlobalChannelColorsPercent(true, !modularMode, false);
                 JxlModularPaletteEncoder.TryPalettes(
                     channels,
                     ref metadataCount,
@@ -688,7 +713,7 @@ internal sealed partial class JxlEncoderCore
                 streamIds[stream] = stream;
 
                 // A DC group stream takes the channels with a shift of 3 or more. An AC group stream takes the channels in the shift
-                // range of its pass. The other streams select no channel: their maximum shift is below every channel shift.
+                // range of its pass. The other streams select no channel: their maximum shift is less than every channel shift.
                 Rectangle rectangle = default;
                 int minimumShift = 0;
                 int maximumShift = -1;
@@ -763,12 +788,21 @@ internal sealed partial class JxlEncoderCore
                 transformStarts[stream + 1] = transforms.Count;
             }
 
+            // The streams with local trees use the stream histogram parameters of libjxl, which have no extra DC precision.
+            bool zeroPredictor = options.Predictor == JxlModularTreePredictor.Zero;
+            if (localTrees)
+            {
+                set.LocalTrees = true;
+                set.EntropyOptions = JxlEntropyOptions.ForModular(effort, zeroPredictor, modularMode, false, this.streaming);
+                return set;
+            }
+
             ReadOnlySpan<JxlModularChannel> allChannels = CollectionsMarshal.AsSpan(channels);
             using JxlModularEncoderTree tree = new(allocator);
 
             // As in libjxl, a VarDCT frame and the modular frames of effort 4 and higher get one tree for each run of streams of the
-            // same kind, merged on the stream ID. A modular frame has one run. Efforts 2 and 3 of a modular frame use one fixed tree, and
-            // effort 1 one gradient leaf.
+            // same kind. The trees merge on the stream ID. A modular frame has one run. Efforts 2 and 3 of a modular frame use one fixed
+            // tree.
             if (effort >= 4 || !modularMode)
             {
                 InlineArray8<int> splitStorage = default;
@@ -787,7 +821,7 @@ internal sealed partial class JxlEncoderCore
                 treeSplits[splitCount++] = streamCount;
                 set.HasTree = LearnStreamTrees(allocator, allChannels, streamStarts, streamIds, streamOptions, treeSplits[..splitCount], tree);
             }
-            else if (effort >= 2)
+            else
             {
                 // The fixed trees scale with the sample count of all stream images. The global stream keeps all image channels, also
                 // the ones that the group streams code, so those samples count twice, as in libjxl.
@@ -798,11 +832,6 @@ internal sealed partial class JxlEncoderCore
                 }
 
                 JxlModularTreeLearner.PredefinedTree(options.TreeKind, totalPixels, bits, options.ReferenceChannelCount, tree);
-                set.HasTree = true;
-            }
-            else
-            {
-                tree.Add(JxlModularEncoderTree.Node.Leaf(JxlModularTreePredictor.Gradient));
                 set.HasTree = true;
             }
 
@@ -851,8 +880,7 @@ internal sealed partial class JxlEncoderCore
                     contexts.Slice(start, count));
             }
 
-            set.EntropyOptions = JxlEntropyOptions.ForModular(
-                effort, options.Predictor == JxlModularTreePredictor.Zero, modularMode, varDct is not null && varDct.DcPrecision != 0);
+            set.EntropyOptions = JxlEntropyOptions.ForModular(effort, zeroPredictor, modularMode, varDct is not null && varDct.DcPrecision != 0, false);
 
             return set;
         }
@@ -983,12 +1011,19 @@ internal sealed partial class JxlEncoderCore
 
     /// <summary>
     /// Writes the global modular section: the global tree flag, the tree and the shared entropy code of all streams, then the global
-    /// stream (ISO/IEC 18181-1, GlobalModular).
+    /// stream (ISO/IEC 18181-1, GlobalModular). A frame with local trees writes the flag 0, then the global stream with its own tree.
     /// </summary>
-    /// <param name="set">The prepared streams. The method keeps the entropy code in it for the other streams.</param>
+    /// <param name="set">The prepared streams. This method keeps the entropy code in it for the other streams.</param>
     /// <param name="output">The retained output byte buffer.</param>
     private void WriteModularGlobal(ModularStreamSet set, Span<byte> output)
     {
+        if (set.LocalTrees)
+        {
+            this.WriteBits(1, 0, output);
+            this.WriteModularStream(set, 0, output);
+            return;
+        }
+
         if (!set.HasTree)
         {
             this.WriteBits(1, 0, output);
@@ -1005,7 +1040,8 @@ internal sealed partial class JxlEncoderCore
 
     /// <summary>
     /// Writes one modular stream: the stream header with the global tree flag, the weighted predictor parameters and the local transforms,
-    /// then the tokens with the shared entropy code. A stream without channels writes nothing, because the decoder reads no header for it.
+    /// then the tokens with the shared entropy code, or the local tree and the tokens with their own codes. A stream without channels
+    /// writes nothing, because the decoder reads no header for it.
     /// </summary>
     /// <param name="set">The prepared streams, after <see cref="WriteModularGlobal"/>.</param>
     /// <param name="stream">The stream ID.</param>
@@ -1019,9 +1055,14 @@ internal sealed partial class JxlEncoderCore
         }
 
         Span<int> transformStarts = set.TransformStarts;
-        this.WriteBits(1, 1, output);
+        this.WriteBits(1, set.LocalTrees ? 0U : 1U, output);
         this.WriteWeightedPredictorHeader(JxlWeightedPredictor.Create(set.StreamOptions[stream].WeightedPredictorMode), output);
         this.WriteModularTransforms(CollectionsMarshal.AsSpan(set.Transforms)[transformStarts[stream]..transformStarts[stream + 1]], output);
+        if (set.LocalTrees)
+        {
+            this.WriteLocalTreeStream(set, stream, output);
+            return;
+        }
 
         // A stream without coded samples has no tokens.
         int start = set.TokenStarts[stream];
@@ -1030,6 +1071,75 @@ internal sealed partial class JxlEncoderCore
         {
             this.WriteStreamTokens(set.Streams, stream, set.Values[start..end], set.Contexts[start..end], output);
         }
+    }
+
+    /// <summary>
+    /// Learns the local tree of one modular stream and writes the tree, then the samples, each with its own entropy code, as libjxl
+    /// codes a stream without a global tree.
+    /// </summary>
+    /// <param name="set">The prepared streams with local trees.</param>
+    /// <param name="stream">The stream ID. The stream has at least one channel.</param>
+    /// <param name="output">The retained output byte buffer.</param>
+    /// <remarks>
+    /// libjxl learns the tree from the samples of the stream alone, with the stream index 0 for the stream property and for the sample
+    /// selection. A fixed tree scales with the coded samples of the stream. The samples are then tokenized with the real stream ID. The
+    /// sample code has one context for each leaf.
+    /// </remarks>
+    private void WriteLocalTreeStream(ModularStreamSet set, int stream, Span<byte> output)
+    {
+        MemoryAllocator allocator = this.memoryAllocator;
+        ReadOnlySpan<JxlModularChannel> channels = CollectionsMarshal.AsSpan(set.Channels);
+        ReadOnlySpan<int> streamStarts = set.StreamStarts.Slice(stream, 2);
+        ReadOnlySpan<JxlModularTreeOptions> streamOptions = set.StreamOptions.AsSpan(stream, 1);
+        ref readonly JxlModularTreeOptions options = ref streamOptions[0];
+        ReadOnlySpan<JxlModularChannel> image = channels[streamStarts[0]..streamStarts[1]];
+
+        using JxlModularEncoderTree tree = new(allocator);
+        if (options.TreeKind == JxlModularTreeKind.Learn)
+        {
+            JxlModularTreeLearner.LearnTree(allocator, channels, streamStarts, [0], streamOptions, 0, 1, [], tree);
+        }
+        else
+        {
+            // The coded samples are the channels before the first nonmetadata channel larger than the largest coded channel size.
+            long totalPixels = 0;
+            foreach (JxlModularChannel channel in image)
+            {
+                if (!channel.IsMetadata && (channel.Width > options.MaxChannelSize || channel.Height > options.MaxChannelSize))
+                {
+                    break;
+                }
+
+                totalPixels += (long)channel.Width * channel.Height;
+            }
+
+            // libjxl gives the images of the VarDCT DC and AC metadata streams 8 bits, and the other stream images the image bit depth.
+            bool varDctStream = (stream > 0 && stream < set.FirstModularDcStream) || (stream >= set.FirstAcMetadataStream && stream < set.FirstAcStream);
+            int bits = varDctStream ? 8 : this.bitDepth.BitsPerSample;
+            JxlModularTreeLearner.PredefinedTree(options.TreeKind, Math.Max(totalPixels, 1), bits, options.ReferenceChannelCount, tree);
+        }
+
+        // The tree tokens and the sample tokens use one buffer in turn. A stream codes at most one group, so its count fits an int.
+        int treeTokenCapacity = tree.TokenCount;
+        int tokenCount = (int)JxlModularTokenizer.GetTokenCount(image, options.MaxChannelSize);
+        int capacity = Math.Max(treeTokenCapacity, tokenCount);
+        using IMemoryOwner<uint> tokenOwner = allocator.Allocate<uint>(2 * capacity);
+        using IMemoryOwner<JxlModularTree.Node> nodeOwner = allocator.Allocate<JxlModularTree.Node>(tree.Count);
+        Span<uint> tokens = tokenOwner.GetSpan()[..(2 * capacity)];
+        Span<JxlModularTree.Node> nodes = nodeOwner.GetSpan()[..tree.Count];
+        JxlEntropyOptions entropyOptions = set.EntropyOptions;
+
+        Span<uint> treeValues = tokens[..treeTokenCapacity];
+        Span<uint> treeContexts = tokens.Slice(treeTokenCapacity, treeTokenCapacity);
+        int treeTokenCount = JxlModularTreeLearner.TokenizeTree(allocator, tree, treeValues, treeContexts, nodes);
+        this.WriteSampleStream(entropyOptions, treeValues[..treeTokenCount], treeContexts[..treeTokenCount], JxlConstants.TreeContextCount, 0, output);
+
+        Span<uint> values = tokens[..tokenCount];
+        Span<uint> contexts = tokens.Slice(tokenCount, tokenCount);
+        int width = set.Tokenizer.Tokenize(
+            image, stream, nodes, JxlWeightedPredictor.Create(options.WeightedPredictorMode), options.MaxChannelSize, values, contexts);
+
+        this.WriteSampleStream(entropyOptions, values, contexts, (tree.Count + 1) / 2, width, output);
     }
 
     /// <summary>
@@ -1067,8 +1177,9 @@ internal sealed partial class JxlEncoderCore
     }
 
     /// <summary>
-    /// Adds the channels of the AC metadata stream of one DC group, as libjxl builds them: the Y-to-X and Y-to-B correlation
-    /// of each 64x64 tile, the raw strategy and the quantizer minus one of each transform, and the EPF sharpness of each block.
+    /// Adds the channels of the AC metadata stream of one DC group, as libjxl builds them. These channels are the Y-to-X and
+    /// Y-to-B correlation of each 64x64 tile, the raw strategy and the quantizer minus one of each transform, and the EPF sharpness
+    /// of each block.
     /// </summary>
     /// <param name="allocator">The allocator of the channels. The channel list owns them.</param>
     /// <param name="varDct">The quantized VarDCT frame.</param>
@@ -1146,8 +1257,9 @@ internal sealed partial class JxlEncoderCore
     /// <returns>The options of the stream.</returns>
     private static JxlModularTreeOptions GetVarDctDcOptions(in JxlModularTreeOptions options, int effort)
     {
-        // The DC uses the weighted predictor alone at every effort, with the fixed weighted DC tree up to effort 7. From effort 8, the
-        // stream learns its tree. From effort 4, the nonlinear DC quantization also predicts with the weighted predictor.
+        // The DC uses only the weighted predictor at every effort. At effort 7 and lower, the DC uses the fixed weighted DC tree. At
+        // effort 8 and higher, the stream learns its tree. At effort 4 and higher, the nonlinear DC quantization also predicts with the
+        // weighted predictor.
         return options with
         {
             MaxChannelSize = MaximumStreamChannelSize,
@@ -1165,8 +1277,8 @@ internal sealed partial class JxlEncoderCore
     /// <returns>The options of the stream.</returns>
     private static JxlModularTreeOptions GetAcMetadataOptions(in JxlModularTreeOptions options, int effort)
     {
-        // Without the weighted predictor, the tree does not use the weighted property. Efforts 1 to 3 use the fast AC metadata tree,
-        // efforts 4 to 7 the AC metadata tree, and the higher efforts learn the tree.
+        // Without the weighted predictor, the tree does not use the weighted property. Efforts 1 to 3 use the fast AC metadata tree.
+        // Efforts 4 to 7 use the AC metadata tree. Effort 8 and higher learn the tree.
         return options with
         {
             MaxChannelSize = MaximumStreamChannelSize,
@@ -1187,7 +1299,7 @@ internal sealed partial class JxlEncoderCore
     /// <param name="options">The tree options of the frame.</param>
     /// <param name="tokenizer">The tokenizer that estimates the cost of each weighted predictor mode.</param>
     /// <param name="transforms">The list that receives the header of each applied transform, in order.</param>
-    /// <returns>The weighted predictor mode of the stream header, from 0 through 4.</returns>
+    /// <returns>The weighted predictor mode of the stream header, from 0 to 4.</returns>
     private int PrepareModularStream(
         List<JxlModularChannel> channels,
         int metadataCount,
@@ -1199,7 +1311,7 @@ internal sealed partial class JxlEncoderCore
         JxlModularTokenizer tokenizer,
         List<JxlModularTransformHeader> transforms)
     {
-        int effort = this.encoder.Effort;
+        int effort = this.effort;
         if (groupStream && JxlModularPaletteEncoder.UsesLocalPalettes(lossless, responsive, false, effort))
         {
             // The local palettes do not change the bit depth of the frame, so they get scratch values.
@@ -1332,7 +1444,7 @@ internal sealed partial class JxlEncoderCore
         /// Initializes a new instance of the <see cref="FrameLayout"/> struct.
         /// </summary>
         /// <param name="size">The frame size.</param>
-        /// <param name="groupSizeShift">The group size shift of the frame header, from 0 through 3.</param>
+        /// <param name="groupSizeShift">The group size shift of the frame header, from 0 to 3.</param>
         public FrameLayout(Size size, int groupSizeShift)
         {
             this.GroupSizeShift = groupSizeShift;
@@ -1406,6 +1518,7 @@ internal sealed partial class JxlEncoderCore
     /// <remarks>
     /// Stream s has the channels <see cref="StreamStarts"/>[s] to [s + 1] of the frame channel list, the transforms
     /// <see cref="TransformStarts"/>[s] to [s + 1] and the tokens <see cref="TokenStarts"/>[s] to [s + 1]. The caller owns the channels.
+    /// A set with <see cref="LocalTrees"/> has no global tree and no tokens: each stream gets its tree and tokens when it is written.
     /// </remarks>
     private sealed class ModularStreamSet : IDisposable
     {
@@ -1458,20 +1571,39 @@ internal sealed partial class JxlEncoderCore
         /// Initializes a new instance of the <see cref="ModularStreamSet"/> class.
         /// </summary>
         /// <param name="allocator">The allocator of the index and token buffers.</param>
+        /// <param name="channels">The frame channel list. The caller owns the channels.</param>
         /// <param name="streamCount">The number of streams of the frame.</param>
         /// <param name="firstModularDcStream">The ID of the modular DC stream of the first DC group.</param>
         /// <param name="firstAcMetadataStream">The ID of the AC metadata stream of the first DC group.</param>
         /// <param name="firstAcStream">The ID of the modular AC stream of the first pass and group.</param>
-        public ModularStreamSet(MemoryAllocator allocator, int streamCount, int firstModularDcStream, int firstAcMetadataStream, int firstAcStream)
+        public ModularStreamSet(
+            MemoryAllocator allocator,
+            List<JxlModularChannel> channels,
+            int streamCount,
+            int firstModularDcStream,
+            int firstAcMetadataStream,
+            int firstAcStream)
         {
             this.allocator = allocator;
+            this.Channels = channels;
             this.streamCount = streamCount;
+            this.Tokenizer = new JxlModularTokenizer(allocator);
             this.indexOwner = allocator.Allocate<int>((5 * streamCount) + 3);
             this.StreamOptions = new JxlModularTreeOptions[streamCount];
             this.FirstModularDcStream = firstModularDcStream;
             this.FirstAcMetadataStream = firstAcMetadataStream;
             this.FirstAcStream = firstAcStream;
         }
+
+        /// <summary>
+        /// Gets the frame channel list: the channels of all streams, in stream order.
+        /// </summary>
+        public List<JxlModularChannel> Channels { get; }
+
+        /// <summary>
+        /// Gets the tokenizer of the weighted predictor search and of the stream samples.
+        /// </summary>
+        public JxlModularTokenizer Tokenizer { get; }
 
         /// <summary>
         /// Gets the ID of the modular DC stream of the first DC group.
@@ -1527,6 +1659,11 @@ internal sealed partial class JxlEncoderCore
         /// Gets or sets a value indicating whether the frame has a global tree. A frame without samples in any stream has none.
         /// </summary>
         public bool HasTree { get; set; }
+
+        /// <summary>
+        /// Gets or sets a value indicating whether each stream has its own tree and entropy codes instead of the global tree.
+        /// </summary>
+        public bool LocalTrees { get; set; }
 
         /// <summary>
         /// Gets or sets the entropy options of the tree and of the sample streams.
@@ -1611,6 +1748,7 @@ internal sealed partial class JxlEncoderCore
             this.tokenOwner = null;
             this.treeTokenOwner?.Dispose();
             this.treeTokenOwner = null;
+            this.Tokenizer.Dispose();
             this.indexOwner.Dispose();
         }
     }

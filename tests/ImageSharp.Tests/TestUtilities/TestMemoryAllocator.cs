@@ -45,7 +45,7 @@ internal class TestMemoryAllocator : MemoryAllocator
     public int FailAtAllocation { get; set; }
 
     /// <summary>
-    /// Gets the number of allocation attempts so far, including failed attempts. The next attempt is this value plus one.
+    /// Gets the number of allocation attempts so far. This count also includes failed attempts. The next attempt is this value plus one.
     /// </summary>
     public int AllocationAttemptCount => this.nextAllocationId;
 

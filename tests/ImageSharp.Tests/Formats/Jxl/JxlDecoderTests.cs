@@ -547,7 +547,8 @@ public class JxlDecoderTests
             // packing store that writes a complete register instead of its four, eight or sixteen valid bytes.
             contexts.AsSpan().Fill(byte.MaxValue);
 
-            // The factors are the DC multipliers divided by 2 to the power of the extra precision, which is 1 for the expected bits.
+            // The factors are the DC multipliers divided by 2 to the power of the extra precision. The expected bits use the extra
+            // precision 1.
             JxlVarDctDecoder.DequantizeDcRow(
                 x[..length],
                 y[..length],
@@ -908,8 +909,8 @@ public class JxlDecoderTests
     }
 
     /// <summary>
-    /// Verifies that a damaged later frame header is damaged image data. The Strict and IgnoreAncillary modes throw. The IgnoreImageData mode keeps the canvases
-    /// that the decoder decoded before the damaged frame.
+    /// Verifies that a damaged later frame header is damaged image data. The Strict and IgnoreAncillary modes throw.
+    /// The IgnoreImageData mode keeps the canvases that the decoder decoded before the damaged frame.
     /// </summary>
     [Fact]
     public void DecodeRetainsCompleteFramesBeforeDamagedFrameHeader()

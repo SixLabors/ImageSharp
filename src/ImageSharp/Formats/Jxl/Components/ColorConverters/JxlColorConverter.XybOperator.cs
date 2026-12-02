@@ -80,7 +80,7 @@ internal abstract partial class JxlColorConverterBase
     internal readonly struct XybForwardOperator : IJxlColorConverterOperator
     {
         /// <summary>
-        /// The shared forward arithmetic. Its matrix maps linear sRGB directly to absorbance and takes the inputs [1, B, G, R].
+        /// The shared forward arithmetic. Its matrix maps linear sRGB directly to absorbance. The matrix takes the inputs [1, B, G, R].
         /// </summary>
         private readonly Xyb.ForwardOperator forward;
 

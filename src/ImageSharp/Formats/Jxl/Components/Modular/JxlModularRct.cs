@@ -90,8 +90,8 @@ internal static class JxlModularRct
     /// <summary>
     /// Gets the RCT type of the global modular stream by the libjxl rules.
     /// </summary>
-    /// <param name="colorspace">The requested RCT type from 1 through 41, 0 for no RCT, or a negative value for the automatic choice.</param>
-    /// <param name="effort">The encoding effort from 1 through 10.</param>
+    /// <param name="colorspace">The requested RCT type from 1 to 41, 0 for no RCT, or a negative value for the automatic choice.</param>
+    /// <param name="effort">The encoding effort from 1 to 10.</param>
     /// <param name="lossless">Whether the modular part of the frame is lossless.</param>
     /// <param name="responsive">Whether the frame uses the progressive squeeze.</param>
     /// <returns>The RCT type to apply to the first three nonmetadata channels, or 0 for no global RCT.</returns>
@@ -120,9 +120,9 @@ internal static class JxlModularRct
     /// <summary>
     /// Applies one forward RCT to three equally shaped channels in place.
     /// </summary>
-    /// <param name="channels">The channel list. The method permutes the three channel entries and changes their samples.</param>
+    /// <param name="channels">The channel list. This method permutes the three channel entries and changes their samples.</param>
     /// <param name="begin">The first of the three channels.</param>
-    /// <param name="rctType">The RCT type from 1 through 41.</param>
+    /// <param name="rctType">The RCT type from 1 to 41.</param>
     /// <returns>The header of the transform.</returns>
     public static JxlModularTransformHeader Forward(List<JxlModularChannel> channels, int begin, int rctType)
     {
@@ -154,13 +154,13 @@ internal static class JxlModularRct
     /// </summary>
     /// <param name="channels">The channel list of the group stream. The first three nonmetadata channels have the same shape.</param>
     /// <param name="metadataCount">The number of leading metadata channels.</param>
-    /// <param name="effort">The encoding effort from 1 through 10. It sets the number of RCT types to try.</param>
+    /// <param name="effort">The encoding effort from 1 to 10. It sets the number of RCT types to try.</param>
     /// <param name="allocator">The allocator of the candidate planes and the cost buffers.</param>
     /// <param name="header">The header of the applied transform, when the method returns true.</param>
     /// <returns>True when an RCT is applied; false when no candidate is smaller than the untransformed channels.</returns>
     /// <remarks>
     /// Call this method only for lossless modular data without XYB, with color, with the automatic RCT choice, without the progressive
-    /// squeeze, and when the global stream keeps a spare bit for an RCT. The method needs 3 or more nonmetadata channels.
+    /// squeeze, and when the global stream keeps a spare bit for an RCT. This method needs 3 or more nonmetadata channels.
     /// </remarks>
     public static bool Search(
         List<JxlModularChannel> channels,
@@ -191,8 +191,8 @@ internal static class JxlModularRct
         Span<JxlModularChannel> image = CollectionsMarshal.AsSpan(channels);
         float bestCost = EstimateCost(image, allocator);
 
-        // Keep the source planes aside. The list entries receive candidate planes, so the cost estimate sees the complete stream image
-        // with the candidate in place of the three source channels.
+        // The locals keep the source planes. The list entries receive candidate planes. Thus the cost estimate sees the complete stream
+        // image with the candidate in place of the three source channels.
         Span<JxlModularChannel> colors = image.Slice(metadataCount, 3);
         JxlModularChannel first = colors[0];
         JxlModularChannel second = colors[1];
@@ -200,6 +200,7 @@ internal static class JxlModularRct
         int bestType = 0;
         int lastType = 0;
         int candidateCount = 0;
+        bool applied = false;
         try
         {
             for (; candidateCount < 3; candidateCount++)
@@ -207,7 +208,7 @@ internal static class JxlModularRct
                 colors[candidateCount] = JxlModularChannel.Allocate(allocator, first.Layout, false, AllocationOptions.None);
             }
 
-            // A candidate replaces the best type only with a strictly smaller cost, so ties keep the earlier type.
+            // A candidate replaces the best type only when its cost is strictly smaller. Thus ties keep the earlier type.
             for (int i = 1; i < count; i++)
             {
                 lastType = SearchTypes[i];
@@ -219,39 +220,40 @@ internal static class JxlModularRct
                     bestType = lastType;
                 }
             }
-        }
-        catch
-        {
-            // Only the locals hold the replaced source channels. The candidates that exist return to the pool, and the list gets its
-            // source channels back, so the caller disposes them with the list.
-            for (int c = 0; c < candidateCount; c++)
+
+            if (bestType == 0)
             {
-                colors[c].Dispose();
+                return false;
             }
 
-            colors[0] = first;
-            colors[1] = second;
-            colors[2] = third;
-            throw;
-        }
+            // The candidate planes already hold the last type. If the best type is a different type, this method computes it again
+            // from the source planes.
+            if (bestType != lastType)
+            {
+                ForwardCopy(first, second, third, colors, bestType);
+            }
 
-        if (bestType == 0)
+            applied = true;
+        }
+        finally
         {
-            colors[0].Dispose();
-            colors[1].Dispose();
-            colors[2].Dispose();
-            colors[0] = first;
-            colors[1] = second;
-            colors[2] = third;
-            return false;
+            // If this method applies no type, or if an exception occurs, only the locals hold the replaced source channels. Thus this
+            // block disposes the candidates that exist. Then it restores the source channels in the list, so the caller disposes them
+            // with the list.
+            if (!applied)
+            {
+                for (int c = 0; c < candidateCount; c++)
+                {
+                    colors[c].Dispose();
+                }
+
+                colors[0] = first;
+                colors[1] = second;
+                colors[2] = third;
+            }
         }
 
-        // The candidate planes already hold the last type. Another best type is computed again from the source planes.
-        if (bestType != lastType)
-        {
-            ForwardCopy(first, second, third, colors, bestType);
-        }
-
+        // The candidate planes replace the source planes in the list. Thus this method disposes the source planes.
         first.Dispose();
         second.Dispose();
         third.Dispose();
@@ -262,7 +264,7 @@ internal static class JxlModularRct
     /// <summary>
     /// Moves one channel to the front of each run of channels with channel permutations, as the libjxl move-to-front option does.
     /// </summary>
-    /// <param name="channels">The channel list. The method permutes the channel entries.</param>
+    /// <param name="channels">The channel list. This method permutes the channel entries.</param>
     /// <param name="metadataCount">The number of leading metadata channels.</param>
     /// <param name="fromChannel">The distance of the channel to move, or zero or a negative value for no move.</param>
     /// <param name="headers">The list that receives the header of each applied permutation, in order.</param>
@@ -421,7 +423,7 @@ internal static class JxlModularRct
     /// <param name="second">The second source channel.</param>
     /// <param name="third">The third source channel.</param>
     /// <param name="outputs">The three output channels with the source shape.</param>
-    /// <param name="rctType">The RCT type from 1 through 41.</param>
+    /// <param name="rctType">The RCT type from 1 to 41.</param>
     private static void ForwardCopy(
         JxlModularChannel first,
         JxlModularChannel second,
@@ -448,7 +450,7 @@ internal static class JxlModularRct
     /// <summary>
     /// Applies one forward RCT operation to all rows of three equally shaped channels.
     /// </summary>
-    /// <param name="operation">The arithmetic operation from 0 through 6.</param>
+    /// <param name="operation">The arithmetic operation from 0 to 6.</param>
     /// <param name="first">The first source channel.</param>
     /// <param name="second">The second source channel.</param>
     /// <param name="third">The third source channel.</param>

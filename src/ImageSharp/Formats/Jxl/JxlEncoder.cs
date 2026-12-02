@@ -34,6 +34,21 @@ public sealed class JxlEncoder : AlphaAwareImageEncoder
     private IReadOnlyList<JxlExtraChannel> extraChannels = [];
 
     /// <summary>
+    /// Initializes a new instance of the <see cref="JxlEncoder"/> class.
+    /// </summary>
+    /// <remarks>
+    /// The default <see cref="AlphaAwareImageEncoder.TransparentColorMode"/> is <see cref="TransparentColorMode.Clear"/>. Lossless output
+    /// then sets the color of fully transparent pixels to zero. Lossy output replaces it with a smooth color from the nearby pixels,
+    /// which compresses better.
+    /// </remarks>
+    public JxlEncoder()
+
+        // Transparent colors are cleared by default for better compression, as in the WebP encoder.
+        : base(TransparentColorMode.Clear)
+    {
+    }
+
+    /// <summary>
     /// Gets the output color model. When null, the encoder uses the image's JPEG XL metadata.
     /// XYB metadata selects RGB output for a lossless replacement. Explicit XYB selects the coding transform
     /// and retains the original compact color description or ICC profile. It requires a positive <see cref="Distance"/>.

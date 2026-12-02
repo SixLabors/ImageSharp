@@ -20,7 +20,7 @@ internal sealed partial class JxlVarDctDecoder
     private Buffer2DRegion<float> reconstructedGroupRegion;
 
     // Restoration retains only its filter neighborhoods. The row processor borrows this memory once
-    // before group traversal; the decoder releases it with the other reconstruction storage.
+    // before group traversal. The decoder disposes it with the other reconstruction storage.
     private IMemoryOwner<float>? restorationWorkspace;
     private Memory<float> restorationMemory;
     private int reconstructedGroupTop;
@@ -107,8 +107,8 @@ internal sealed partial class JxlVarDctDecoder
             return;
         }
 
-        // Publish all three owners together. Allocation failure releases only completed entries;
-        // the decoder still owns the reconstruction workspace allocated before this retained path.
+        // This method publishes all three owners together. If an allocation fails, the catch block disposes only the
+        // completed entries. The decoder still owns the reconstruction workspace that it allocated before this retained path.
         Buffer2D<float>[] channels = new Buffer2D<float>[3];
         int allocated = 0;
         try
@@ -178,11 +178,12 @@ internal sealed partial class JxlVarDctDecoder
     }
 
     /// <summary>
-    /// Gets the components of a transform that reconstruct to one constant DC value.
+    /// Gets the components of a transform whose reconstruction is one constant DC value.
     /// </summary>
     /// <remarks>
-    /// Only a single-block transform can be constant. A component is constant when it has no AC in any progressive pass. X and B
-    /// also get AC from Y when Y has AC and their correlation ratio is not zero. The encoder reconstruction uses the same rule.
+    /// Only a single-block transform can be constant. A component is constant when it has no AC in any progressive pass. When Y has
+    /// AC and the correlation ratio of X or B is not zero, that component also gets AC from Y. The encoder reconstruction uses the
+    /// same rule.
     /// </remarks>
     /// <param name="area">The coefficient count of the transform.</param>
     /// <param name="hasAc">A bit for each component that has AC in any pass: 1 for X, 2 for Y, 4 for B.</param>
@@ -323,7 +324,7 @@ internal sealed partial class JxlVarDctDecoder
     }
 
     /// <summary>
-    /// Releases the reconstructed component planes and the frame's reusable transform workspace.
+    /// Disposes the reconstructed component planes and the reusable transform workspace of the frame.
     /// </summary>
     private void DisposeReconstruction()
     {

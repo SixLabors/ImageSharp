@@ -4,6 +4,7 @@
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using System.Runtime.Intrinsics;
+using SixLabors.ImageSharp.Memory;
 
 namespace SixLabors.ImageSharp.Formats.Jxl.Components.VarDct;
 
@@ -128,7 +129,40 @@ internal static partial class JxlDct
     }
 
     /// <summary>
-    /// Restores the samples of one complete coefficient block, as <see cref="TransformFromPixels"/> writes it.
+    /// Applies the normalized forward DCT8 to two blocks that are adjacent in one row of samples.
+    /// </summary>
+    /// <param name="pixels">The first sample of the first block. Each of the 8 rows holds at least 16 samples.</param>
+    /// <param name="pixelStride">The distance between two source rows, in floats.</param>
+    /// <param name="first">The 64 coefficients of the first block, in the layout of
+    /// <see cref="TransformFromPixels(byte, ReadOnlySpan{float}, int, Span{float}, Span{float})"/>.</param>
+    /// <param name="second">The 64 coefficients of the second block, which starts 8 samples after the first block.</param>
+    /// <param name="scratch">Reusable storage of at least <see cref="GetScratchLength"/> floats for the DCT8.</param>
+    /// <remarks>The result is the same as one <see cref="TransformFromPixels(byte, ReadOnlySpan{float}, int, Span{float}, Span{float})"/> call with the DCT8
+    /// strategy for each block.</remarks>
+    public static void TransformFromPixels(ReadOnlySpan<float> pixels, int pixelStride, Span<float> first, Span<float> second, Span<float> scratch)
+    {
+        if (Vector512.IsHardwareAccelerated)
+        {
+            ref float source = ref MemoryMarshal.GetReference(pixels);
+            TransformBlock<ForwardTransformOperator>(
+                ref source,
+                ref Unsafe.Add(ref source, 8),
+                (uint)pixelStride,
+                ref MemoryMarshal.GetReference(first),
+                ref MemoryMarshal.GetReference(second),
+                8);
+
+            return;
+        }
+
+        // The Vector512 form needs two blocks. Without it, each block uses the Vector256 or Vector128 form, or the general path.
+        ForwardDct(pixels, pixelStride, 8, 8, first, scratch[..64], scratch[64..]);
+        ForwardDct(pixels[8..], pixelStride, 8, 8, second, scratch[..64], scratch[64..]);
+    }
+
+    /// <summary>
+    /// Restores the samples of one complete coefficient block, as <see cref="TransformFromPixels(byte, ReadOnlySpan{float}, int, Span{float}, Span{float})"/>
+    /// writes it.
     /// </summary>
     /// <param name="strategy">The raw strategy, from zero through twenty-six.</param>
     /// <param name="coefficients">The complete coefficient block, with its low frequencies. The method overwrites it.</param>
@@ -136,7 +170,8 @@ internal static partial class JxlDct
     /// <param name="destinationStride">The destination row stride in floats.</param>
     /// <param name="scratch">Reusable storage of at least <see cref="GetScratchLength"/> floats. It must not overlap the input or output.</param>
     /// <remarks>
-    /// <see cref="Transform"/> first replaces the low frequencies with values from the DC samples. This method uses the low
+    /// <see cref="Transform(byte, Span{float}, Buffer2DRegion{float}, Span{float}, int, Span{float})"/> first replaces the low frequencies with values from the
+    /// DC samples. This method uses the low
     /// frequencies of the block as they are. Thus the encoder can measure the spatial effect of an error in any coefficient.
     /// </remarks>
     public static void TransformToPixels(byte strategy, Span<float> coefficients, Span<float> destination, int destinationStride, Span<float> scratch)

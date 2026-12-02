@@ -18,8 +18,8 @@ namespace SixLabors.ImageSharp.Formats.Jxl.Components.VarDct;
 /// <remarks>
 /// <para>
 /// The caller writes the visible XYB samples with <see cref="GetColorRow"/> and then calls <see cref="Encode"/> once.
-/// The steps follow the lossy frame heuristics of libjxl in this order: edge padding, the X and B matrix scales, the initial
-/// quantization field and the global scale, inverse Gaborish, the chroma-from-luma pre-pass, the AC strategy search, the
+/// The steps follow the lossy frame heuristics of libjxl in this order: edge padding, the X and B matrix scales, the patch search and
+/// subtraction, the initial quantization field and the global scale, inverse Gaborish, the chroma-from-luma pre-pass, the AC strategy search, the
 /// adjusted and raw quantization fields with the chroma-from-luma tile search, the butteraugli refinement of the quantization
 /// field, the transforms and the quantization of every varblock, the DC quantization, and the EPF sharpness.
 /// </para>
@@ -89,6 +89,21 @@ internal sealed class JxlVarDctEncoder : IDisposable
     /// The encoder effort, from 1 through 10.
     /// </summary>
     private readonly int effort;
+
+    /// <summary>
+    /// The image bit depth. The quantization of the patch frame selects its precision by this depth.
+    /// </summary>
+    private readonly int bitsPerSample;
+
+    /// <summary>
+    /// The number of extra channels of the image. Each patch placement has one blend record for each extra channel.
+    /// </summary>
+    private readonly int extraChannelCount;
+
+    /// <summary>
+    /// Whether libjxl encodes this frame in its streaming mode. That mode has no patch search and no butteraugli search.
+    /// </summary>
+    private readonly bool streaming;
 
     /// <summary>
     /// The coefficient count of the largest transform that the effort can choose.
@@ -163,6 +178,9 @@ internal sealed class JxlVarDctEncoder : IDisposable
     /// <param name="size">The validated frame size.</param>
     /// <param name="distance">The perceptual distance, at least 0.05.</param>
     /// <param name="effort">The encoder effort, from 1 through 10.</param>
+    /// <param name="bitsPerSample">The image bit depth.</param>
+    /// <param name="extraChannelCount">The number of extra channels of the image.</param>
+    /// <param name="streaming">Whether libjxl encodes this frame in its streaming mode.</param>
     /// <param name="xybTransform">The XYB transform of the frame samples.</param>
     /// <param name="butteraugliParameters">The settings of the butteraugli comparison of the quantization field search.</param>
     public JxlVarDctEncoder(
@@ -170,6 +188,9 @@ internal sealed class JxlVarDctEncoder : IDisposable
         Size size,
         float distance,
         int effort,
+        int bitsPerSample,
+        int extraChannelCount,
+        bool streaming,
         XybTransform xybTransform,
         JxlButteraugliParameters butteraugliParameters)
     {
@@ -177,6 +198,9 @@ internal sealed class JxlVarDctEncoder : IDisposable
         this.size = size;
         this.distance = distance;
         this.effort = effort;
+        this.bitsPerSample = bitsPerSample;
+        this.extraChannelCount = extraChannelCount;
+        this.streaming = streaming;
         this.inverseXyb = new JxlColorConverterBase.XybOperator(xybTransform);
         this.butteraugliParameters = butteraugliParameters;
         this.Blocks = new Size(((size.Width - 1) / BlockDimension) + 1, ((size.Height - 1) / BlockDimension) + 1);
@@ -331,6 +355,12 @@ internal sealed class JxlVarDctEncoder : IDisposable
     public Buffer2D<int> Dc { get; }
 
     /// <summary>
+    /// Gets the patch dictionary of the last encoded frame, with its quantized patch frame, or <see langword="null"/> when the frame has
+    /// no patches. This instance owns it. The next call to <see cref="Encode"/> replaces it.
+    /// </summary>
+    public JxlPatchDictionaryEncoder? Patches { get; private set; }
+
+    /// <summary>
     /// Gets a value indicating whether the frame uses the default block context map. Then its LfGlobal field is one bit.
     /// </summary>
     public bool UsesDefaultBlockContextMap { get; private set; }
@@ -385,6 +415,8 @@ internal sealed class JxlVarDctEncoder : IDisposable
         int width = this.size.Width;
         int height = this.size.Height;
         ReadOnlySpan<Buffer2D<float>> planes = [this.x, this.y, this.b];
+        this.Patches?.Dispose();
+        this.Patches = null;
 
         // Pad by edge replication: the last visible sample fills the rest of each row, and the last visible row fills the rows below.
         foreach (Buffer2D<float> plane in planes)
@@ -407,48 +439,26 @@ internal sealed class JxlVarDctEncoder : IDisposable
         this.XQuantizationScale = xScale;
         this.BQuantizationScale = bScale;
 
-        // The initial quantization field also uses the frame before inverse Gaborish. Effort 5 and up computes it from the image,
-        // together with the per-sample mask of the AC strategy search. Lower efforts use a constant field.
+        // The initial quantization field uses the frame after the patch subtraction and before inverse Gaborish. Effort 5 and up
+        // computes it from the image, together with the per-sample mask of the AC strategy search. Lower efforts use a constant field.
         using Buffer2D<float> quantField = this.allocator.Allocate2D<float>(blockColumns, blockRows);
         Buffer2D<float>? masking = null;
 
-        // The EPF sharpness search (effort 6 and up) compares its reconstructions with the visible frame before inverse Gaborish.
+        // The EPF sharpness search (effort 6 and up) compares its reconstructions with the visible frame before the patch subtraction
+        // and before inverse Gaborish.
         bool dynamicSharpness = JxlEpfSharpness.UsesDynamicSharpness(this.effort, this.distance, this.EpfIterations);
         Buffer2D<float>? originalX = null;
         Buffer2D<float>? originalY = null;
         Buffer2D<float>? originalB = null;
 
-        // The butteraugli search (effort 8 and up) compares its round trips with the visible frame in linear sRGB.
-        bool quantFieldSearch = JxlAdaptiveQuantization.UsesButteraugliSearch(this.effort);
+        // The butteraugli search (effort 8 and up) compares its round trips with the visible frame in linear sRGB, before the patch
+        // subtraction.
+        bool quantFieldSearch = !this.streaming && JxlAdaptiveQuantization.UsesButteraugliSearch(this.effort);
         Buffer2D<float>? linearRed = null;
         Buffer2D<float>? linearGreen = null;
         Buffer2D<float>? linearBlue = null;
         try
         {
-            float quantAc;
-            if (JxlAdaptiveQuantization.UsesInitialQuantField(this.effort))
-            {
-                masking = this.allocator.Allocate2D<float>(this.x.Width, this.x.Height);
-                quantAc = JxlAdaptiveQuantization.ComputeInitialQuantField(
-                    this.allocator,
-                    this.x,
-                    this.y,
-                    this.b,
-                    this.distance,
-                    this.UsesGaborish,
-                    quantField,
-                    masking);
-            }
-            else
-            {
-                quantAc = JxlAdaptiveQuantization.FillConstantQuantField(this.distance, quantField);
-            }
-
-            float quantDc = JxlAdaptiveQuantization.InitialQuantDc(this.distance);
-            JxlAdaptiveQuantization.ComputeGlobalScale(quantDc, quantAc, 0F, out int globalScale, out int dcQuantizer);
-            this.GlobalScale = globalScale;
-            this.DcQuantizer = dcQuantizer;
-
             if (dynamicSharpness)
             {
                 originalX = this.allocator.Allocate2D<float>(width, height);
@@ -472,6 +482,43 @@ internal sealed class JxlVarDctEncoder : IDisposable
                 linearBlue = this.allocator.Allocate2D<float>(width, height);
                 this.ConvertToLinear(planes, [linearRed, linearGreen, linearBlue]);
             }
+
+            // libjxl finds the patches at effort 7 and up, after the matrix scales. The decoder adds the decoded patch frame, so the
+            // frame loses the decoded reference samples, not the original samples.
+            if (!this.streaming && JxlPatchDictionaryEncoder.IsEnabled(false, this.effort, this.bitsPerSample))
+            {
+                bool findDots = JxlDotDetector.IsEnabled(this.effort, this.distance);
+                this.Patches = JxlPatchDictionaryEncoder.Find(planes, this.size, true, findDots, this.extraChannelCount, this.allocator, cancellationToken);
+                if (this.Patches is JxlPatchDictionaryEncoder patches)
+                {
+                    patches.QuantizeXyb(this.distance, this.bitsPerSample, this.allocator);
+                    patches.SubtractFrom(planes);
+                }
+            }
+
+            float quantAc;
+            if (JxlAdaptiveQuantization.UsesInitialQuantField(this.effort))
+            {
+                masking = this.allocator.Allocate2D<float>(this.x.Width, this.x.Height);
+                quantAc = JxlAdaptiveQuantization.ComputeInitialQuantField(
+                    this.allocator,
+                    this.x,
+                    this.y,
+                    this.b,
+                    this.distance,
+                    this.UsesGaborish,
+                    quantField,
+                    masking);
+            }
+            else
+            {
+                quantAc = JxlAdaptiveQuantization.FillConstantQuantField(this.distance, quantField);
+            }
+
+            float quantDc = JxlAdaptiveQuantization.InitialQuantDc(this.distance);
+            JxlAdaptiveQuantization.ComputeGlobalScale(quantDc, quantAc, 0F, out int globalScale, out int dcQuantizer);
+            this.GlobalScale = globalScale;
+            this.DcQuantizer = dcQuantizer;
 
             if (this.UsesGaborish)
             {
@@ -670,6 +717,7 @@ internal sealed class JxlVarDctEncoder : IDisposable
     /// <inheritdoc />
     public void Dispose()
     {
+        this.Patches?.Dispose();
         this.x?.Dispose();
         this.y?.Dispose();
         this.b?.Dispose();
@@ -1124,6 +1172,7 @@ internal sealed class JxlVarDctEncoder : IDisposable
                 this.Sharpness.GetRegion(),
                 this.GlobalScale);
 
+            // libjxl makes these round trips before the frame header gets the patch flag, so they do not add the patches.
             JxlRestoration.Apply(reconstructed, this.size, filter, sigma, this.allocator, cancellationToken);
             this.ConvertToLinear(reconstructed, linear);
             comparator.Compare(linear[0], linear[1], linear[2], distanceMap);
@@ -1212,7 +1261,9 @@ internal sealed class JxlVarDctEncoder : IDisposable
                     this.Sharpness.GetRegion(),
                     this.GlobalScale);
 
+                // The libjxl sharpness search reconstructs with the patch flag set, so it adds the patches after the restoration.
                 JxlRestoration.Apply(channels, this.size, filter, sigma, this.allocator, cancellationToken);
+                this.Patches?.AddTo(channels);
                 errors[i] = this.allocator.Allocate2D<float>(blockColumns, blockRows);
                 JxlEpfSharpness.ComputeBlockErrors(original, channels, masking, this.size, errors[i], this.allocator);
             }

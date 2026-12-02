@@ -49,15 +49,15 @@ internal sealed partial class JxlEncoderCore : IDisposable
     private readonly int suppliedScratchOffset;
 
     /// <summary>
-    /// The group size shift of the frame header. The coding group width and height is 128 shifted left by this value.
+    /// The group layout of the image frames. The coding group size is <see cref="GroupDimension"/> for VarDCT and fast lossless frames,
+    /// else 128, 256 or 512 by the image size.
     /// </summary>
-    private readonly int groupSizeShift;
+    private readonly FrameLayout layout;
 
     /// <summary>
-    /// The width and height of a coding group: <see cref="GroupDimension"/> for VarDCT and fast lossless frames, else 128, 256 or 512 by
-    /// the image size.
+    /// Whether libjxl encodes the frames of this image in its streaming mode. See <see cref="UsesStreamingEncoding"/>.
     /// </summary>
-    private readonly int groupDimension;
+    private readonly bool streaming;
 
     /// <summary>
     /// One converted pixel row, reused before the next source row is read.
@@ -133,26 +133,6 @@ internal sealed partial class JxlEncoderCore : IDisposable
     /// Whether color samples are associated with alpha.
     /// </summary>
     private readonly bool alphaAssociated;
-
-    /// <summary>
-    /// The number of coding groups across the image.
-    /// </summary>
-    private readonly int groupColumns;
-
-    /// <summary>
-    /// The number of coding groups down the image.
-    /// </summary>
-    private readonly int groupRows;
-
-    /// <summary>
-    /// The total number of coding groups.
-    /// </summary>
-    private readonly int groupCount;
-
-    /// <summary>
-    /// The total number of DC groups.
-    /// </summary>
-    private readonly int dcGroupCount;
 
     /// <summary>
     /// The number of entries in the frame section table.
@@ -311,6 +291,11 @@ internal sealed partial class JxlEncoderCore : IDisposable
     /// The forward transform workspace and retained coefficients for lossy VarDCT frames.
     /// </summary>
     private readonly JxlVarDctEncoder? varDct;
+
+    /// <summary>
+    /// Whether the current frame has patches. The frame writer sets it before <see cref="WriteFrameHeader"/> writes the patch flag.
+    /// </summary>
+    private bool hasPatches;
 
     /// <summary>
     /// Whether the image contains a displayed frame sequence.
@@ -647,31 +632,18 @@ internal sealed partial class JxlEncoderCore : IDisposable
         this.colorConverter = JxlColorConverterBase.CreateForEncoding(
             this.colorType, this.usesXyb, xybTransform, this.hasBlack, targetWorkingSpace);
 
-        // A modular frame uses the smallest group that holds the image up to 256 x 256 pixels, and 512 pixels up to 400 x 400 pixels.
-        // Larger images use 256 pixels: more groups do not help when only one group is full. VarDCT and fast lossless frames use 256.
+        // A modular frame selects its group size by the image size. VarDCT and fast lossless frames use 256 pixels.
         bool modularFrame = !this.usesXyb && !this.fastLossless;
-        this.groupSizeShift = !modularFrame ? 1
-            : size.Width <= 128 && size.Height <= 128 ? 0
-            : size.Width <= 256 && size.Height <= 256 ? 1
-            : size.Width <= 400 && size.Height <= 400 ? 2
-            : 1;
-        this.groupDimension = 128 << this.groupSizeShift;
+        this.layout = new FrameLayout(size, modularFrame ? FrameLayout.GetModularGroupSizeShift(size) : 1);
+        this.streaming = UsesStreamingEncoding(encoder.Effort, this.distance, this.usesXyb && encoder.Progressive, this.layout.GroupCount);
 
         // Modular and VarDCT frames convert the image row by row into whole-image planes, so their scratch rows span the image width.
         // The fast lossless mode converts each coding group.
         this.groupWidth = this.fastLossless ? Math.Min(size.Width, GroupDimension) : size.Width;
         this.groupHeight = this.fastLossless ? Math.Min(size.Height, GroupDimension) : 1;
-        this.groupColumns = ((size.Width - 1) / this.groupDimension) + 1;
-        this.groupRows = ((size.Height - 1) / this.groupDimension) + 1;
 
-        // The constructor limits each axis to 2^30 pixels and the area to 2^40 pixels. Thus there are fewer than
-        // 2^25 coding groups, and the group, DC group and section counts fit in int.
-        this.groupCount = this.groupColumns * this.groupRows;
-
-        // Each DC group spans eight coding groups on each axis. A single coding group combines every section.
-        this.dcGroupCount = (((this.groupColumns - 1) / 8) + 1) * (((this.groupRows - 1) / 8) + 1);
-        this.sectionCount = this.groupCount == 1 && !encoder.Progressive ? 1
-            : 2 + this.dcGroupCount + (this.groupCount * (encoder.Progressive ? this.usesXyb ? 3 : 2 : 1));
+        // A progressive VarDCT frame has three passes, a progressive modular frame two.
+        this.sectionCount = this.layout.GetSectionCount(encoder.Progressive ? this.usesXyb ? 3 : 2 : 1);
 
         MemoryAllocator allocator = configuration.MemoryAllocator;
 
@@ -732,7 +704,16 @@ internal sealed partial class JxlEncoderCore : IDisposable
                 // As in libjxl, the butteraugli search maps the value one to 80 nits, or to the intensity target for PQ and HLG.
                 float butteraugliIntensity = this.transferCharacteristics is CicpTransferCharacteristics.SmpteSt2084 or CicpTransferCharacteristics.AribStdB67
                     ? this.intensityTarget : 80F;
-                varDct = new(allocator, size, this.distance, encoder.Effort, xybTransform, new JxlButteraugliParameters(1F, 1F, butteraugliIntensity));
+                varDct = new(
+                    allocator,
+                    size,
+                    this.distance,
+                    encoder.Effort,
+                    bitDepth.BitsPerSample,
+                    this.extraChannels.Length,
+                    this.streaming,
+                    xybTransform,
+                    new JxlButteraugliParameters(1F, 1F, butteraugliIntensity));
             }
 
             // Sections with no selected samples emit no header. Clean lengths keep those TOC entries at zero.
@@ -758,6 +739,34 @@ internal sealed partial class JxlEncoderCore : IDisposable
         this.expandedAlpha = expandedAlpha;
         this.alphaUpsampler = alphaUpsampler;
         this.varDct = varDct;
+    }
+
+    /// <summary>
+    /// Gets a value indicating whether libjxl encodes a frame in its streaming mode with its default buffering setting.
+    /// </summary>
+    /// <param name="effort">The encoder effort from 1 through 10.</param>
+    /// <param name="distance">The perceptual distance, or 0 for lossless coding.</param>
+    /// <param name="progressiveAc">Whether the frame has progressive AC passes.</param>
+    /// <param name="groupCount">The number of groups of the frame.</param>
+    /// <returns><see langword="true"/> when libjxl uses the streaming mode.</returns>
+    /// <remarks>
+    /// <para>
+    /// libjxl keeps the whole frame for effort 10, for efforts 8 and 9 above distance 0.5, and for effort 7 from distance 3. It also
+    /// keeps the whole frame when the frame has at most 8 groups, or progressive AC passes. Otherwise it encodes the frame in its
+    /// streaming mode. That mode has no patch search and no butteraugli search.
+    /// </para>
+    /// <para>
+    /// libjxl also keeps the whole frame for LF frames, resampling and a lossy palette. The encoder does not write those features.
+    /// </para>
+    /// </remarks>
+    private static bool UsesStreamingEncoding(int effort, float distance, bool progressiveAc, int groupCount)
+    {
+        if (effort == 10 || (effort >= 8 && distance > .5F) || (effort == 7 && distance >= 3F))
+        {
+            return false;
+        }
+
+        return groupCount > 8 && !progressiveAc;
     }
 
     /// <summary>
@@ -1237,7 +1246,7 @@ internal sealed partial class JxlEncoderCore : IDisposable
         using IMemoryOwner<byte> outputOwner = allocator.Allocate<byte>(Math.Max(SymbolBatchBytes, configuration.StreamProcessingBufferSize));
         Span<byte> output = outputOwner.Memory.Span;
 
-        bool combined = this.groupCount == 1 && !this.encoder.Progressive;
+        bool combined = this.layout.GroupCount == 1 && !this.encoder.Progressive;
 
         bool clearTransparent = this.suppliedAlphaIndex >= 0
             ? this.encoder.TransparentColorMode == TransparentColorMode.Clear
@@ -1283,6 +1292,7 @@ internal sealed partial class JxlEncoderCore : IDisposable
                 // Every other frame has one global tree and one entropy code for all its modular streams, as libjxl codes them.
                 this.WriteFrame(
                     image,
+                    stream,
                     combined,
                     clearTransparent,
                     pixelRow,
@@ -1324,8 +1334,8 @@ internal sealed partial class JxlEncoderCore : IDisposable
     private Rectangle GetGroupBounds<TPixel>(ImageFrame<TPixel> image, int index)
         where TPixel : unmanaged, IPixel<TPixel>
     {
-        int x = (index % this.groupColumns) * GroupDimension;
-        int y = (index / this.groupColumns) * GroupDimension;
+        int x = (index % this.layout.GroupColumns) * GroupDimension;
+        int y = (index / this.layout.GroupColumns) * GroupDimension;
         return new(x, y, Math.Min(GroupDimension, image.Width - x), Math.Min(GroupDimension, image.Height - y));
     }
 
@@ -1333,11 +1343,12 @@ internal sealed partial class JxlEncoderCore : IDisposable
     /// Gets a supplied or derived extra channel's coded dimensions and grid reduction.
     /// </summary>
     /// <param name="index">The extra-channel index in encoded order.</param>
+    /// <param name="frameSize">The size of the frame: the image size, or the size of a patch reference frame.</param>
     /// <returns>The channel layout before modular transforms.</returns>
-    private JxlModularChannelLayout GetExtraChannelLayout(int index)
+    private JxlModularChannelLayout GetExtraChannelLayout(int index, Size frameSize)
     {
         int shift = this.extraChannels[index].DimensionShift;
-        return new(new Size(((this.size.Width - 1) >> shift) + 1, ((this.size.Height - 1) >> shift) + 1), shift, shift);
+        return new(new Size(((frameSize.Width - 1) >> shift) + 1, ((frameSize.Height - 1) >> shift) + 1), shift, shift);
     }
 
     /// <summary>
@@ -1888,7 +1899,18 @@ internal sealed partial class JxlEncoderCore : IDisposable
         this.WriteBits(1, 0, output); // Explicit frame fields.
         this.WriteBits(2, 0, output); // Regular displayed frame.
         this.WriteBits(1, this.usesXyb ? 0U : 1U, output);
-        this.WriteBits(2, 0, output); // U64 zero: no frame feature flags.
+
+        // The frame feature flags are a U64. A frame with patches has only the patch flag 2: selector 1 with four bits of the value
+        // minus one.
+        if (this.hasPatches)
+        {
+            this.WriteBits(2, 1, output);
+            this.WriteBits(4, 1, output);
+        }
+        else
+        {
+            this.WriteBits(2, 0, output);
+        }
 
         if (!this.usesXyb)
         {
@@ -1909,7 +1931,7 @@ internal sealed partial class JxlEncoderCore : IDisposable
         }
         else
         {
-            this.WriteBits(2, (uint)this.groupSizeShift, output); // The group size is 128 pixels shifted left by this value.
+            this.WriteBits(2, (uint)this.layout.GroupSizeShift, output); // The group size is 128 pixels shifted left by this value.
         }
 
         this.WriteBits(2, this.encoder.Progressive ? this.usesXyb ? 2U : 1U : 0U, output);
@@ -1991,6 +2013,71 @@ internal sealed partial class JxlEncoderCore : IDisposable
         foreach (uint size in sectionSizes)
         {
             this.WriteU32(size, (10, 0), (14, 1024), (22, 17408), (30, 4211712), output);
+        }
+
+        this.FlushBits(output);
+    }
+
+    /// <summary>
+    /// Writes the header of a patch reference frame and its ordered section lengths.
+    /// </summary>
+    /// <param name="size">The size of the patch frame.</param>
+    /// <param name="groupSizeShift">The group size shift of the patch frame.</param>
+    /// <param name="sectionSizes">The complete ordered byte lengths of the sections.</param>
+    /// <param name="output">The retained output buffer.</param>
+    /// <remarks>
+    /// The frame is a modular frame of the reference-only type (ISO/IEC 18181-1, FrameHeader). The decoder does not show it. It saves
+    /// the frame in reference slot 3 before the color transform, so the patches add samples in the coded color space: XYB for a lossy
+    /// image, the original color for a lossless image. A reference-only frame has no passes,
+    /// no origin, no blending and no animation fields, and it is never the last frame.
+    /// </remarks>
+    private void WritePatchFrameHeader(Size size, int groupSizeShift, ReadOnlySpan<uint> sectionSizes, Span<byte> output)
+    {
+        this.WriteBits(1, 0, output); // Explicit frame fields.
+        this.WriteBits(2, 2, output); // Reference-only frame.
+        this.WriteBits(1, 1, output); // Modular encoding.
+        this.WriteBits(2, 0, output); // U64 zero: no frame feature flags.
+
+        if (!this.usesXyb)
+        {
+            this.WriteBits(1, 0, output); // Original-color samples do not use JPEG YCbCr.
+        }
+
+        this.WriteBits(2, 0, output); // Full-resolution color.
+
+        for (int i = this.colorComponents; i < this.componentCount; i++)
+        {
+            this.WriteBits(2, 0, output); // No additional reduction beyond the channel's declared dimension shift.
+        }
+
+        this.WriteBits(2, (uint)groupSizeShift, output);
+
+        // A frame with the image size needs no custom size. The size uses the U32 alternatives of the frame size fields.
+        bool customSize = size != this.size;
+        this.WriteBits(1, customSize ? 1U : 0U, output);
+        if (customSize)
+        {
+            this.WriteU32((uint)size.Width, (8, 0), (11, 256), (14, 2304), (30, 18688), output);
+            this.WriteU32((uint)size.Height, (8, 0), (11, 256), (14, 2304), (30, 18688), output);
+        }
+
+        this.WriteBits(2, JxlPatchDictionaryEncoder.ReferenceSlot, output);
+        this.WriteBits(1, 1, output); // Save the samples before the color transform.
+        this.WriteBits(2, 0, output); // Empty frame name.
+
+        // A modular frame has no Gaborish and no EPF iterations, so the restoration filter is not the all-default form.
+        this.WriteBits(1, 0, output);
+        this.WriteBits(1, 0, output); // No Gaborish.
+        this.WriteBits(2, 0, output); // No EPF iterations.
+        this.WriteBits(2, 0, output); // No restoration extensions.
+
+        this.WriteBits(2, 0, output); // No frame extensions.
+        this.WriteBits(1, 0, output); // Natural section order; no TOC permutation.
+        this.WriteBits((-this.pendingBits) & 7, 0, output);
+
+        foreach (uint sectionSize in sectionSizes)
+        {
+            this.WriteU32(sectionSize, (10, 0), (14, 1024), (22, 17408), (30, 4211712), output);
         }
 
         this.FlushBits(output);

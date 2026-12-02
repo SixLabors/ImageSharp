@@ -132,6 +132,9 @@ public class JxlEncoderTests
     [WithFile(TestImages.Jxl.PermutedSections, PixelTypes.Rgb24, 8, true, 2)]
     [WithFile(TestImages.Jxl.PermutedSections, PixelTypes.Rgb24, 8, true, 10)]
     [WithFile(TestImages.Jxl.LosslessFloat, PixelTypes.RgbaVector, 32, false, 9)]
+    [WithFile(TestImages.Jxl.Patches, PixelTypes.Rgba32, 8, false, 5)]
+    [WithFile(TestImages.Jxl.GrayscalePatches, PixelTypes.Rgba32 | PixelTypes.L8, 8, false, 5)]
+    [WithFile(TestImages.Jxl.GrayscalePatches, PixelTypes.Rgba64, 16, true, 7)]
     public void EncodeLosslessMatchesNativePixels<TPixel>(TestImageProvider<TPixel> provider, int bits, bool progressive, int effort)
         where TPixel : unmanaged, IPixel<TPixel>
         => PixelTests<TPixel>.ValidateEncodedPixels(provider, bits, progressive, effort);
@@ -171,6 +174,11 @@ public class JxlEncoderTests
     [WithFile(TestImages.Jxl.Dice, PixelTypes.RgbaVector, 1F, false, int.MaxValue, 8)]
     [WithFile(TestImages.Jxl.Dice, PixelTypes.RgbaVector, 1F, false, int.MaxValue, 9)]
     [WithFile(TestImages.Jxl.Dice, PixelTypes.RgbaVector, 1F, true, 30208, 10)]
+    [WithFile(TestImages.Jxl.Patches, PixelTypes.RgbaVector, 1F, false, int.MaxValue, 7)]
+    [WithFile(TestImages.Jxl.Patches, PixelTypes.RgbaVector, 3F, false, int.MaxValue, 7)]
+    [WithFile(TestImages.Jxl.Patches, PixelTypes.RgbaVector, 3F, false, int.MaxValue, 8)]
+    [WithFile(TestImages.Jxl.GrayscalePatchesVarDct, PixelTypes.RgbaVector, 3F, false, int.MaxValue, 7)]
+    [WithFile(TestImages.Jxl.SpotColor, PixelTypes.RgbaVector, 3F, false, int.MaxValue, 7)]
     public void EncodeLossyMatchesNativePixels(TestImageProvider<RgbaVector> provider, float distance, bool progressive, int bufferCapacity, int effort)
         => ValidateLossyPixels(provider, distance, progressive, bufferCapacity, effort);
 
@@ -926,6 +934,8 @@ public class JxlEncoderTests
         ImageComparer.Tolerant(0.00052F).VerifySimilarity(expected, native);
         ImageComparer.Tolerant(0.00052F).VerifySimilarity(native, actual);
         ImageComparer.Exact.VerifySimilarity(original, source);
+        referenceStream.Position = 0;
+        VerifyFramesMatchNative(path, referenceStream, provider.Configuration);
         Assert.Equal(JxlColorType.Xyb, actual.Metadata.GetFormatMetadata(JxlFormat.Instance).ColorType);
         Assert.Equal(sourceColorType, metadata.ColorType);
         Assert.Equal(sourceBitDepth, metadata.BitDepth);
@@ -1236,22 +1246,74 @@ public class JxlEncoderTests
     }
 
     /// <summary>
-    /// Checks the pass count in the file produced through Image.Save.
+    /// Checks the encoding and the pass count of the image frame in the file produced through Image.Save.
     /// </summary>
     /// <param name="path">The emitted file in the normal test output directory.</param>
     /// <param name="configuration">The configuration used to encode and decode the image.</param>
     /// <param name="progressive">Whether the requested output has progressive passes.</param>
     /// <param name="distance">Zero for lossless modular coding or positive for lossy VarDCT coding.</param>
+    /// <remarks>
+    /// A frame with patches comes after its patch reference frame. That frame is always modular and has one pass, so the check skips
+    /// the reference-only frames.
+    /// </remarks>
     private static void VerifyPassCount(string path, Configuration configuration, bool progressive, float distance)
     {
         using FileStream stream = File.OpenRead(path);
         using BufferedReadStream buffered = new(configuration, stream);
         JxlBitReader reader = new(new JxlCodestreamReader(buffered, SegmentIntegrityHandling.Strict));
         JxlHeader header = JxlHeader.Read(ref reader, configuration.MemoryAllocator, SegmentIntegrityHandling.Strict, CancellationToken.None);
+        MemoryAllocator allocator = configuration.MemoryAllocator;
         JxlFrameHeader frame = JxlFrameHeader.Read(ref reader, header, false, SegmentIntegrityHandling.Strict, false)!;
+        while (frame.Type == JxlFrameHeader.FrameType.ReferenceOnly)
+        {
+            JxlFrameSections.Skip(ref reader, allocator, frame.SectionCount, SegmentIntegrityHandling.Strict, false, CancellationToken.None);
+            frame = JxlFrameHeader.Read(ref reader, header, false, SegmentIntegrityHandling.Strict, false)!;
+        }
 
         Assert.Equal(distance == 0, frame.Modular);
         Assert.Equal(progressive ? distance > 0 ? 3 : 2 : 1, frame.PassCount);
+    }
+
+    /// <summary>
+    /// Checks that the managed file has the frames of the libjxl file at the same settings: the type, the size and the encoding of
+    /// each frame, in order.
+    /// </summary>
+    /// <param name="path">The managed file.</param>
+    /// <param name="reference">The libjxl file, read from its current position.</param>
+    /// <param name="configuration">The configuration used to read the headers.</param>
+    /// <remarks>
+    /// A frame with patches comes after its patch reference frame. That frame has the size of the packed patches, so equal frames
+    /// show that the patch search kept the same patches as libjxl.
+    /// </remarks>
+    private static void VerifyFramesMatchNative(string path, Stream reference, Configuration configuration)
+    {
+        using FileStream stream = File.OpenRead(path);
+        Assert.Equal(ReadFrames(reference, configuration), ReadFrames(stream, configuration));
+    }
+
+    /// <summary>
+    /// Reads the type, the size and the encoding of each frame of a file.
+    /// </summary>
+    /// <param name="stream">The file, read from its current position.</param>
+    /// <param name="configuration">The configuration used to read the headers.</param>
+    /// <returns>The frames in file order.</returns>
+    private static List<(JxlFrameHeader.FrameType Type, Size Size, bool Modular)> ReadFrames(Stream stream, Configuration configuration)
+    {
+        MemoryAllocator allocator = configuration.MemoryAllocator;
+        using BufferedReadStream buffered = new(configuration, stream);
+        JxlBitReader reader = new(new JxlCodestreamReader(buffered, SegmentIntegrityHandling.Strict));
+        JxlHeader header = JxlHeader.Read(ref reader, allocator, SegmentIntegrityHandling.Strict, CancellationToken.None);
+        List<(JxlFrameHeader.FrameType Type, Size Size, bool Modular)> frames = [];
+        JxlFrameHeader frame;
+        do
+        {
+            frame = JxlFrameHeader.Read(ref reader, header, false, SegmentIntegrityHandling.Strict, false)!;
+            frames.Add((frame.Type, frame.Size, frame.Modular));
+            JxlFrameSections.Skip(ref reader, allocator, frame.SectionCount, SegmentIntegrityHandling.Strict, false, CancellationToken.None);
+        }
+        while (!frame.IsLast);
+
+        return frames;
     }
 
     /// <summary>
@@ -1397,6 +1459,17 @@ public class JxlEncoderTests
             ImageComparer.Exact.VerifySimilarity(source, native);
             ImageComparer.Exact.VerifySimilarity(source, actual);
             ImageComparer.Exact.VerifySimilarity(original, source);
+
+            // libjxl at the same effort gives the frames to expect, for example a patch reference frame at effort 5 and up. The libjxl
+            // encoder accepts integer samples with at most 24 bits.
+            if (depth.ExponentBits != 0 || bits <= 24)
+            {
+                using MemoryStream referenceStream = new();
+                source.Save(referenceStream, new LibJxlReferenceEncoder { BitDepth = depth, Progressive = progressive, Effort = effort });
+                referenceStream.Position = 0;
+                VerifyFramesMatchNative(path, referenceStream, provider.Configuration);
+            }
+
             Assert.Equal(depth, actual.Metadata.GetFormatMetadata(JxlFormat.Instance).BitDepth);
             Assert.Equal(colorType, actual.Metadata.GetFormatMetadata(JxlFormat.Instance).ColorType);
             Assert.Equal(depth, metadata.BitDepth);

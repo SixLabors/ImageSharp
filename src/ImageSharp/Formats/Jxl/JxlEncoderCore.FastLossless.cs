@@ -232,7 +232,7 @@ internal sealed partial class JxlEncoderCore
 
         // The sampling reads 4 rows of each full group: the rows in the center of the group, after one row that only gives the
         // predictions. It reads complete chunks of each row only.
-        for (int index = 0; index < this.groupCount; index++)
+        for (int index = 0; index < this.layout.GroupCount; index++)
         {
             cancellationToken.ThrowIfCancellationRequested();
             Rectangle bounds = this.GetGroupBounds(image, index);
@@ -349,7 +349,7 @@ internal sealed partial class JxlEncoderCore
             sectionSizes[0] = GetSectionSize(this.payload.Position);
         }
 
-        for (int index = 0; index < this.groupCount; index++)
+        for (int index = 0; index < this.layout.GroupCount; index++)
         {
             cancellationToken.ThrowIfCancellationRequested();
             Rectangle bounds = this.GetGroupBounds(image, index);
@@ -382,7 +382,7 @@ internal sealed partial class JxlEncoderCore
             }
 
             this.FlushBits(output);
-            sectionSizes[combined ? 0 : 2 + this.dcGroupCount + index] = GetSectionSize(this.payload.Position - sectionStart);
+            sectionSizes[combined ? 0 : 2 + this.layout.DcGroupCount + index] = GetSectionSize(this.payload.Position - sectionStart);
         }
     }
 
@@ -435,7 +435,7 @@ internal sealed partial class JxlEncoderCore
         // The rows are converted one at a time, so the detection stops at the first row with a collision. The first color is never
         // equal to the previous color, because a packed color has at most 32 bits and the previous color starts above them.
         ulong previous = ulong.MaxValue;
-        for (int index = 0; index < this.groupCount; index++)
+        for (int index = 0; index < this.layout.GroupCount; index++)
         {
             Rectangle bounds = this.GetGroupBounds(image, index);
             for (int y = 0; y < bounds.Height; y++)

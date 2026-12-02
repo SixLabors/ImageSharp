@@ -98,6 +98,29 @@ internal static class JxlSampleConverter
     }
 
     /// <summary>
+    /// Packs samples that can be outside [0, 1], for example a frame after the patch subtraction, into their modular carriers.
+    /// </summary>
+    /// <param name="source">The component samples in their encoded color space.</param>
+    /// <param name="destination">Signed modular carrier storage with at least the source length.</param>
+    /// <param name="bitDepth">The validated layout: integer samples with at most 22 bits, or a floating-point layout.</param>
+    /// <remarks>
+    /// The libjxl modular frame encoder does not clamp integer samples. It scales them in single precision and rounds half away from
+    /// zero, so a negative residual keeps its sign. Floating-point samples pack their bits as
+    /// <see cref="Encode(ReadOnlySpan{float}, Span{int}, JxlBitDepth)"/> does.
+    /// </remarks>
+    public static void EncodeUnclamped(ReadOnlySpan<float> source, Span<int> destination, JxlBitDepth bitDepth)
+    {
+        if (bitDepth.ExponentBits == 0)
+        {
+            Encode(source, destination, new ScaledIntegerEncodingOperator((1U << bitDepth.BitsPerSample) - 1U, true));
+        }
+        else
+        {
+            Encode(source, destination, bitDepth);
+        }
+    }
+
+    /// <summary>
     /// Converts a complete component row with one sample representation selected before traversal.
     /// </summary>
     /// <param name="source">Reconstructed signed integer carriers, including raw bits for floating-point samples.</param>

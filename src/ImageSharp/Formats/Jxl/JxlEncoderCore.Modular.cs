@@ -6,6 +6,7 @@ using System.Numerics;
 using System.Numerics.Tensors;
 using System.Runtime.InteropServices;
 using SixLabors.ImageSharp.Formats.Jxl.Components.ColorConverters;
+using SixLabors.ImageSharp.Formats.Jxl.Components.Decoder;
 using SixLabors.ImageSharp.Formats.Jxl.Components.Entropy;
 using SixLabors.ImageSharp.Formats.Jxl.Components.Modular;
 using SixLabors.ImageSharp.Formats.Jxl.Components.VarDct;
@@ -47,6 +48,7 @@ internal sealed partial class JxlEncoderCore
     /// <typeparam name="TBlack">The prepared black-component conversion.</typeparam>
     /// <typeparam name="TAlphaDecode">The prepared primary-alpha reconstruction.</typeparam>
     /// <param name="image">The unchanged source frame.</param>
+    /// <param name="stream">The destination stream. A VarDCT frame with patches writes its patch frame there first.</param>
     /// <param name="combined">Whether the frame writes all its data in one section.</param>
     /// <param name="clearTransparent">Whether the conversion clears hidden transparent colors.</param>
     /// <param name="pixelRow">The retained working pixel row.</param>
@@ -64,6 +66,7 @@ internal sealed partial class JxlEncoderCore
     /// </remarks>
     private void WriteFrame<TPixel, TColor, TAlpha, TBlack, TAlphaDecode>(
         ImageFrame<TPixel> image,
+        Stream stream,
         bool combined,
         bool clearTransparent,
         Span<Vector4> pixelRow,
@@ -93,7 +96,10 @@ internal sealed partial class JxlEncoderCore
             // The global stream has the colors of a modular frame, then the extra channels in header order, each with its declared size.
             for (int c = firstComponent; c < this.componentCount; c++)
             {
-                JxlModularChannelLayout layout = c < this.colorComponents ? new(this.size, 0, 0) : this.GetExtraChannelLayout(c - this.colorComponents);
+                JxlModularChannelLayout layout = c < this.colorComponents
+                    ? new(this.size, 0, 0)
+                    : this.GetExtraChannelLayout(c - this.colorComponents, this.size);
+
                 channels.Add(JxlModularChannel.Allocate(this.memoryAllocator, layout, false, AllocationOptions.None));
             }
 
@@ -125,11 +131,25 @@ internal sealed partial class JxlEncoderCore
 
             if (varDct is null)
             {
-                this.WriteModularStreams(channels, combined, sectionSizes, output, cancellationToken);
+                // libjxl searches lossless modular frames for patches at effort 5 and up with at most 16 bits per sample, outside its
+                // streaming mode. The patch frame goes to the destination first. LF-global of this frame then starts with the dictionary.
+                bool findPatches = !this.streaming && JxlPatchDictionaryEncoder.IsEnabled(true, this.encoder.Effort, this.bitDepth.BitsPerSample);
+                using JxlPatchDictionaryEncoder? patches = findPatches ? this.FindModularPatches(channels, cancellationToken) : null;
+
+                this.hasPatches = patches is not null;
+                if (patches is not null)
+                {
+                    this.WritePatchFrame(patches, stream, output, cancellationToken);
+                    this.WritePatchDictionary(patches, output);
+                }
+
+                // A progressive frame has two passes: pass 0 holds the channels with a shift of 1 or 2, pass 1 the channels with shift 0.
+                this.WriteModularStreams(
+                    channels, this.layout, this.encoder.Progressive ? 2 : 1, [], false, combined, sectionSizes, output, cancellationToken);
             }
             else
             {
-                this.WriteVarDctSections(varDct, channels, combined, sectionSizes, output, cancellationToken);
+                this.WriteVarDctSections(varDct, stream, channels, combined, sectionSizes, output, cancellationToken);
             }
         }
         finally
@@ -147,6 +167,7 @@ internal sealed partial class JxlEncoderCore
     /// pass (ISO/IEC 18181-1, LfGlobal, LfGroup, HfGlobal and PassGroup).
     /// </summary>
     /// <param name="varDct">The VarDCT frame. The caller wrote every visible row of its XYB planes.</param>
+    /// <param name="stream">The destination stream. The patch frame goes there before the sections of this frame.</param>
     /// <param name="channels">
     /// The extra channels of the global stream, in header order. The method changes them with the global transforms and appends the
     /// channels of the other streams. The caller disposes every channel in the list.
@@ -157,6 +178,7 @@ internal sealed partial class JxlEncoderCore
     /// <param name="cancellationToken">The token checked between streams and groups.</param>
     private void WriteVarDctSections(
         JxlVarDctEncoder varDct,
+        Stream stream,
         List<JxlModularChannel> channels,
         bool combined,
         Span<uint> sectionSizes,
@@ -166,13 +188,25 @@ internal sealed partial class JxlEncoderCore
         // A progressive VarDCT frame has three passes: the 2x2 frequency region, the 3x3 region, then the rest.
         int passCount = this.encoder.Progressive ? 3 : 1;
         varDct.Encode(cancellationToken);
+        JxlPatchDictionaryEncoder? patches = varDct.Patches;
+        this.hasPatches = patches is not null;
+        if (patches is not null)
+        {
+            this.WritePatchFrame(patches, stream, output, cancellationToken);
+        }
+
         try
         {
             this.PrepareAc(varDct, passCount, cancellationToken);
-            using ModularStreamSet set = this.PrepareModularStreams(channels, passCount, varDct, cancellationToken);
+            using ModularStreamSet set = this.PrepareModularStreams(channels, this.layout, passCount, varDct, false, false, cancellationToken);
 
-            // LF-global: the default LF channel dequantization, the quantizer, the block context map, the color correlation, then the
-            // global modular section.
+            // LF-global: the patch dictionary, the default LF channel dequantization, the quantizer, the block context map, the color
+            // correlation, then the global modular section.
+            if (patches is not null)
+            {
+                this.WritePatchDictionary(patches, output);
+            }
+
             this.WriteBits(1, 1, output);
             this.WriteU32((uint)varDct.GlobalScale, (11, 1), (11, 2049), (12, 4097), (16, 8193), output);
             this.WriteU32((uint)varDct.DcQuantizer, (0, 16), (5, 1), (8, 1), (16, 1), output);
@@ -201,10 +235,10 @@ internal sealed partial class JxlEncoderCore
 
             // Each DC group: the extra DC precision, the VarDCT DC stream, the modular DC stream, then the AC metadata with its
             // transform count minus one in ceil(log2(block count)) bits.
-            int dcColumns = ((this.groupColumns - 1) / 8) + 1;
+            int dcColumns = ((this.layout.GroupColumns - 1) / 8) + 1;
             Span<int> streamStarts = set.StreamStarts;
             ReadOnlySpan<JxlModularChannel> allChannels = CollectionsMarshal.AsSpan(channels);
-            for (int group = 0; group < this.dcGroupCount; group++)
+            for (int group = 0; group < this.layout.DcGroupCount; group++)
             {
                 cancellationToken.ThrowIfCancellationRequested();
                 long start = this.payload.Position;
@@ -215,7 +249,7 @@ internal sealed partial class JxlEncoderCore
                 // The third channel of the AC metadata stream has one column for each transform.
                 int metadataStream = set.FirstAcMetadataStream + group;
                 int transformCount = allChannels[streamStarts[metadataStream] + 2].Width;
-                Rectangle blocks = GetDcGroupBlocks(group, dcColumns, this.groupDimension, varDct.Blocks);
+                Rectangle blocks = GetDcGroupBlocks(group, dcColumns, this.layout.GroupDimension, varDct.Blocks);
                 int area = blocks.Width * blocks.Height;
                 this.WriteBits(32 - BitOperations.LeadingZeroCount((uint)area - 1), (uint)transformCount - 1, output);
                 this.WriteModularStream(set, metadataStream, output);
@@ -231,29 +265,29 @@ internal sealed partial class JxlEncoderCore
             // orders and the AC entropy code of each pass.
             long acGlobalStart = this.payload.Position;
             this.WriteBits(1, 1, output);
-            this.WriteBits(32 - BitOperations.LeadingZeroCount((uint)this.groupCount - 1), AcHistogramSetCount - 1, output);
+            this.WriteBits(32 - BitOperations.LeadingZeroCount((uint)this.layout.GroupCount - 1), AcHistogramSetCount - 1, output);
             this.WriteAcGlobal(varDct, output);
             if (!combined)
             {
                 this.FlushBits(output);
-                sectionSizes[1 + this.dcGroupCount] = GetSectionSize(this.payload.Position - acGlobalStart);
+                sectionSizes[1 + this.layout.DcGroupCount] = GetSectionSize(this.payload.Position - acGlobalStart);
             }
 
             // Each AC group of each pass: the AC tokens, then the modular AC stream of the group.
             for (int pass = 0; pass < passCount; pass++)
             {
-                for (int group = 0; group < this.groupCount; group++)
+                for (int group = 0; group < this.layout.GroupCount; group++)
                 {
                     cancellationToken.ThrowIfCancellationRequested();
                     long start = this.payload.Position;
-                    int index = (pass * this.groupCount) + group;
+                    int index = (pass * this.layout.GroupCount) + group;
                     this.WriteAcGroup(pass, group, output);
                     this.WriteModularStream(set, set.FirstAcStream + index, output);
 
                     if (!combined)
                     {
                         this.FlushBits(output);
-                        sectionSizes[2 + this.dcGroupCount + index] = GetSectionSize(this.payload.Position - start);
+                        sectionSizes[2 + this.layout.DcGroupCount + index] = GetSectionSize(this.payload.Position - start);
                     }
                 }
             }
@@ -271,6 +305,136 @@ internal sealed partial class JxlEncoderCore
     }
 
     /// <summary>
+    /// Finds the patches of a lossless modular frame and removes them from its color channels.
+    /// </summary>
+    /// <param name="channels">The channels of the global stream. The first <see cref="colorComponents"/> channels hold the colors.</param>
+    /// <param name="cancellationToken">The token checked between rows.</param>
+    /// <returns>The dictionary with its lossless patch frame, or <see langword="null"/> when the frame has no patches.</returns>
+    /// <remarks>
+    /// libjxl searches the float samples of the frame: integer codes times the reciprocal of the largest code, or the values of float
+    /// samples. A gray image has three equal planes there, so the search reads the gray plane three times. The decoder adds the
+    /// reference samples, so the color channels lose them. libjxl converts the difference back without a clamp, so a residual can be
+    /// negative. The reference planes are copies of frame samples, so all samples outside the patches convert back unchanged.
+    /// </remarks>
+    private JxlPatchDictionaryEncoder? FindModularPatches(List<JxlModularChannel> channels, CancellationToken cancellationToken)
+    {
+        MemoryAllocator allocator = this.memoryAllocator;
+        JxlBitDepth depth = this.bitDepth;
+        int colorCount = this.colorComponents;
+        Buffer2D<float>[] planes = new Buffer2D<float>[colorCount];
+        try
+        {
+            for (int c = 0; c < colorCount; c++)
+            {
+                planes[c] = allocator.Allocate2D<float>(this.size.Width, this.size.Height);
+                for (int y = 0; y < this.size.Height; y++)
+                {
+                    JxlSampleConverter.Convert(channels[c].GetRow<int>(y), planes[c].DangerousGetRowSpan(y), depth, depth);
+                }
+            }
+
+            ReadOnlySpan<Buffer2D<float>> colors = colorCount == 1 ? [planes[0], planes[0], planes[0]] : planes;
+
+            // A lossless frame has the distance 0, so the dot search does not run.
+            JxlPatchDictionaryEncoder? patches = JxlPatchDictionaryEncoder.Find(
+                colors, this.size, false, false, this.extraChannels.Length, allocator, cancellationToken);
+
+            if (patches is null)
+            {
+                return null;
+            }
+
+            patches.QuantizeLossless(colorCount, depth, allocator);
+            patches.SubtractFrom(planes);
+            for (int c = 0; c < colorCount; c++)
+            {
+                for (int y = 0; y < this.size.Height; y++)
+                {
+                    JxlSampleConverter.EncodeUnclamped(planes[c].DangerousGetRowSpan(y), channels[c].GetRow<int>(y), depth);
+                }
+            }
+
+            return patches;
+        }
+        finally
+        {
+            foreach (Buffer2D<float>? plane in planes)
+            {
+                plane?.Dispose();
+            }
+        }
+    }
+
+    /// <summary>
+    /// Writes the patch dictionary at the start of LF-global (ISO/IEC 18181-1, LfGlobal and Patches).
+    /// </summary>
+    /// <param name="patches">The patch dictionary.</param>
+    /// <param name="output">The retained output byte buffer.</param>
+    /// <remarks>libjxl writes the dictionary with its default histogram parameters.</remarks>
+    private void WritePatchDictionary(JxlPatchDictionaryEncoder patches, Span<byte> output)
+    {
+        int tokenCount = patches.TokenCount;
+        using IMemoryOwner<uint> tokenOwner = this.memoryAllocator.Allocate<uint>(2 * tokenCount);
+        Span<uint> values = tokenOwner.Memory.Span[..tokenCount];
+        Span<uint> contexts = tokenOwner.Memory.Span.Slice(tokenCount, tokenCount);
+        patches.GetTokens(values, contexts);
+        this.WriteSampleStream(JxlEntropyOptions.ForDefaultHistograms(), values, contexts, JxlPatchDictionaryEncoder.ContextCount, 0, output);
+    }
+
+    /// <summary>
+    /// Writes the patch reference frame of a frame to the destination stream: the frame header, then the sections.
+    /// </summary>
+    /// <param name="patches">The patch dictionary with its quantized patch frame.</param>
+    /// <param name="stream">The destination stream.</param>
+    /// <param name="output">The retained output byte buffer.</param>
+    /// <param name="cancellationToken">The token checked between streams and output transfers.</param>
+    /// <remarks>
+    /// libjxl encodes the patch frame as a modular frame with the gradient predictor and without the progressive options of the image:
+    /// a lossy XYB frame for a VarDCT image, or a lossless frame for a lossless image. Each extra channel gets a zero placeholder with
+    /// the reduced size of the channel. The sections use the payload stream, which is empty again when this method returns, so the
+    /// sections of the image frame start at its start.
+    /// </remarks>
+    private void WritePatchFrame(JxlPatchDictionaryEncoder patches, Stream stream, Span<byte> output, CancellationToken cancellationToken)
+    {
+        Size size = patches.ReferenceSize;
+        FrameLayout layout = new(size, FrameLayout.GetModularGroupSizeShift(size));
+        int sectionCount = layout.GetSectionCount(1);
+        using IMemoryOwner<uint> sectionOwner = this.memoryAllocator.Allocate<uint>(sectionCount, AllocationOptions.Clean);
+        Span<uint> sectionSizes = sectionOwner.Memory.Span[..sectionCount];
+        List<JxlModularChannel> channels = new(patches.QuantizedChannels.Length + this.extraChannels.Length);
+        try
+        {
+            // The color channels borrow the quantized samples. The dictionary owns them, so the disposal of a borrowed channel does nothing.
+            foreach (JxlModularChannel channel in patches.QuantizedChannels)
+            {
+                channels.Add(channel.Borrow(new Rectangle(Point.Empty, channel.Size)));
+            }
+
+            for (int i = 0; i < this.extraChannels.Length; i++)
+            {
+                channels.Add(JxlModularChannel.Allocate(this.memoryAllocator, this.GetExtraChannelLayout(i, size)));
+            }
+
+            this.WriteModularStreams(channels, layout, 1, patches.LfFactors, true, layout.GroupCount == 1, sectionSizes, output, cancellationToken);
+        }
+        finally
+        {
+            foreach (JxlModularChannel channel in channels)
+            {
+                channel.Dispose();
+            }
+        }
+
+        // The frame header holds the section lengths, so it goes to the destination after the sections are complete.
+        long length = this.payload.Position;
+        this.outputStream = stream;
+        this.WritePatchFrameHeader(size, layout.GroupSizeShift, sectionSizes, output);
+        this.payload.WriteTo(stream, length, cancellationToken);
+        this.payload.Position = 0;
+        this.outputStream = this.payload;
+    }
+
+    /// <summary>
     /// Writes all sections of a modular frame: LF-global with the tree, the shared entropy code and the global stream, then the DC and
     /// AC group streams.
     /// </summary>
@@ -278,42 +442,57 @@ internal sealed partial class JxlEncoderCore
     /// The channels of the global stream, in stream order. The method changes them with the global transforms and appends the channels
     /// of the group streams. The caller disposes every channel in the list.
     /// </param>
+    /// <param name="layout">The group layout of the frame.</param>
+    /// <param name="passCount">The number of passes of the frame.</param>
+    /// <param name="lfFactors">
+    /// The three F16 LF dequantization factors of a lossy XYB frame, in X, Y, B order, or empty for the default factors of a lossless
+    /// frame. Only the patch reference frame of a VarDCT image is a lossy XYB modular frame.
+    /// </param>
+    /// <param name="patchFrame">Whether the frame is a patch reference frame.</param>
     /// <param name="combined">Whether the frame writes all its data in one section.</param>
     /// <param name="sectionSizes">The retained section lengths.</param>
     /// <param name="output">The retained output byte buffer.</param>
     /// <param name="cancellationToken">The token checked between streams.</param>
     private void WriteModularStreams(
         List<JxlModularChannel> channels,
+        in FrameLayout layout,
+        int passCount,
+        ReadOnlySpan<ushort> lfFactors,
+        bool patchFrame,
         bool combined,
         Span<uint> sectionSizes,
         Span<byte> output,
         CancellationToken cancellationToken)
     {
-        // A progressive frame has two passes: pass 0 holds the channels with a shift of 1 or 2, pass 1 the channels with shift 0.
-        int passCount = this.encoder.Progressive ? 2 : 1;
-        using ModularStreamSet set = this.PrepareModularStreams(channels, passCount, null, cancellationToken);
+        bool xyb = !lfFactors.IsEmpty;
+        using ModularStreamSet set = this.PrepareModularStreams(channels, layout, passCount, null, patchFrame, xyb, cancellationToken);
 
-        // LF-global of a modular frame: the default LF channel dequantization, then the global modular section
-        // (ISO/IEC 18181-1, LfGlobal and GlobalModular).
-        this.WriteBits(1, 1, output);
+        // LF-global of a modular frame: the LF channel dequantization, then the global modular section (ISO/IEC 18181-1, LfGlobal,
+        // LfChannelDequantization and GlobalModular). A lossy XYB frame writes its factors. They scale the quantized samples.
+        this.WriteBits(1, xyb ? 0U : 1U, output);
+        foreach (ushort factor in lfFactors)
+        {
+            this.WriteBits(16, factor, output);
+        }
+
         this.WriteModularGlobal(set, output);
 
         // The sections in format order: LF-global, the DC groups, the empty AC-global section, then the AC groups pass after pass.
         // A combined frame writes the same data as one section.
-        int logicalSectionCount = 2 + this.dcGroupCount + (passCount * this.groupCount);
+        int logicalSectionCount = 2 + layout.DcGroupCount + (passCount * layout.GroupCount);
         for (int section = 0; section < logicalSectionCount; section++)
         {
             cancellationToken.ThrowIfCancellationRequested();
 
             // LF-global starts at the frame payload start. The other sections start after the flush of the section before them.
             long sectionStart = section == 0 ? 0 : this.payload.Position;
-            if (section > 0 && section <= this.dcGroupCount)
+            if (section > 0 && section <= layout.DcGroupCount)
             {
                 this.WriteModularStream(set, set.FirstModularDcStream + section - 1, output);
             }
-            else if (section > this.dcGroupCount + 1)
+            else if (section > layout.DcGroupCount + 1)
             {
-                this.WriteModularStream(set, set.FirstAcStream + section - this.dcGroupCount - 2, output);
+                this.WriteModularStream(set, set.FirstAcStream + section - layout.DcGroupCount - 2, output);
             }
 
             if (!combined)
@@ -339,28 +518,41 @@ internal sealed partial class JxlEncoderCore
     /// VarDCT frame. The method changes them with the global transforms and appends the channels of the other streams. The caller
     /// disposes every channel in the list.
     /// </param>
+    /// <param name="layout">The group layout of the frame.</param>
     /// <param name="passCount">The number of passes of the frame. Each pass has one modular AC stream for each group.</param>
     /// <param name="varDct">
     /// The quantized VarDCT frame, or <see langword="null"/> for a modular frame. A VarDCT frame adds the VarDCT DC stream and the AC
     /// metadata stream of each DC group.
     /// </param>
+    /// <param name="patchFrame">
+    /// Whether the frame is a patch reference frame. libjxl encodes it without squeeze and with the gradient predictor.
+    /// </param>
+    /// <param name="xyb">
+    /// Whether the frame is a lossy XYB modular frame: the patch reference frame of a VarDCT image. Its color channels hold quantized Y, X
+    /// and B minus Y samples. It has no palette and no RCT.
+    /// </param>
     /// <param name="cancellationToken">The token checked between streams.</param>
     /// <returns>The streams with their tree and tokens. The caller disposes it after the sections are written.</returns>
     private ModularStreamSet PrepareModularStreams(
         List<JxlModularChannel> channels,
+        in FrameLayout layout,
         int passCount,
         JxlVarDctEncoder? varDct,
+        bool patchFrame,
+        bool xyb,
         CancellationToken cancellationToken)
     {
         MemoryAllocator allocator = this.memoryAllocator;
         int effort = this.encoder.Effort;
-        bool responsive = this.encoder.Progressive;
+
+        // libjxl encodes the patch reference frame without the progressive options of the image.
+        bool responsive = !patchFrame && this.encoder.Progressive;
         bool modularMode = varDct is null;
         JxlBitDepth depth = this.bitDepth;
         int bits = depth.BitsPerSample;
-        int groupDimension = this.groupDimension;
-        int dcGroupCount = this.dcGroupCount;
-        int groupCount = this.groupCount;
+        int groupDimension = layout.GroupDimension;
+        int dcGroupCount = layout.DcGroupCount;
+        int groupCount = layout.GroupCount;
 
         // ISO/IEC 18181-1 numbers the modular streams: 0 is the global stream, 1 + g the VarDCT DC stream of DC group g, 1 + D + g the
         // modular DC stream of DC group g, 1 + 2D + g the AC metadata of DC group g, then the 17 quantization tables, then the modular AC
@@ -374,9 +566,17 @@ internal sealed partial class JxlEncoderCore
         int streamCount = firstAcStream + (passCount * groupCount);
 
         // libjxl codes the modular channels losslessly here, with the default decoding speed, no channel reference properties and no lossy
-        // palette. Each stream starts with these options. The streams with local parameters then select their weighted predictor mode.
+        // palette. Only the XYB patch frame is lossy: its samples are quantized before this method. Each stream starts with these options.
+        // The streams with local parameters then select their weighted predictor mode.
+        // libjxl sets the gradient predictor for the patch frame. A preset predictor skips the default selection and the weighted
+        // predictor mode search, so the replacement here gives the same options.
         JxlModularTreeOptions options = JxlModularTreeOptions.Create(
-            effort, 0, modularMode, true, responsive, false, streamCount, groupDimension, 0, this.extraChannels.Length, this.colorComponents == 1);
+            effort, 0, modularMode, !xyb, responsive, false, streamCount, groupDimension, 0, this.extraChannels.Length, this.colorComponents == 1);
+
+        if (patchFrame)
+        {
+            options = options with { Predictor = JxlModularTreePredictor.Gradient };
+        }
 
         ModularStreamSet set = new(allocator, streamCount, firstModularDcStream, firstAcMetadataStream, firstAcStream);
         Span<int> streamStarts = set.StreamStarts;
@@ -393,18 +593,18 @@ internal sealed partial class JxlEncoderCore
         try
         {
             // The color channels count only in a modular frame: a VarDCT frame codes them as frequencies. The largest channel bit depth
-            // includes the sign bit of integer samples. A float sample keeps its raw bits.
-            int maxBitDepth = modularMode ? bits + (depth.ExponentBits == 0 ? 1 : 0) : 0;
+            // includes the sign bit of integer samples. A float sample keeps its raw bits. libjxl gives the quantized XYB samples 12 bits.
+            int maxBitDepth = xyb ? 12 : modularMode ? bits + (depth.ExponentBits == 0 ? 1 : 0) : 0;
             foreach (JxlExtraChannelMetadata extra in this.extraChannels)
             {
                 maxBitDepth = Math.Max(maxBitDepth, extra.BitDepth.BitsPerSample + (extra.BitDepth.ExponentBits == 0 ? 1 : 0));
             }
 
             // The global palettes come first. A progressive lossless frame has no global palette, and a VarDCT frame without extra
-            // channels has no global channel.
+            // channels has no global channel. A lossy frame sets no palette colors in libjxl, so the XYB frame has no palette.
             int maxValue = bits < 32 ? (int)((1U << bits) - 1) : 0;
             int metadataCount = 0;
-            if (channels.Count != 0 && JxlModularPaletteEncoder.UsesGlobalPalettes(false, true, responsive, false))
+            if (!xyb && channels.Count != 0 && JxlModularPaletteEncoder.UsesGlobalPalettes(false, true, responsive, false))
             {
                 float percent = JxlModularPaletteEncoder.GetGlobalChannelColorsPercent(true, !modularMode, false, effort, modularMode, bits);
                 JxlModularPaletteEncoder.TryPalettes(
@@ -422,8 +622,8 @@ internal sealed partial class JxlEncoderCore
             }
 
             // The global RCT applies to the colors only, so a VarDCT frame has none. It needs a spare bit. A selected type adds the bit also
-            // when the three channels do not have the same shape and the RCT does not apply, as libjxl does.
-            if (modularMode && channels.Count - metadataCount >= 3 && maxBitDepth + 1 < ModularMaxBitDepth)
+            // when the three channels do not have the same shape and the RCT does not apply, as libjxl does. XYB samples get no RCT.
+            if (modularMode && !xyb && channels.Count - metadataCount >= 3 && maxBitDepth + 1 < ModularMaxBitDepth)
             {
                 int rctType = JxlModularRct.GetGlobalType(-1, effort, true, responsive);
                 if (rctType != 0)
@@ -441,7 +641,7 @@ internal sealed partial class JxlEncoderCore
             // empty, as libjxl does.
             if (responsive && channels.Count != 0 && maxBitDepth + 2 < ModularMaxBitDepth)
             {
-                if (JxlModularSqueezeEncoder.ForwardGlobal(channels, metadataCount, this.groupSizeShift, allocator, out JxlModularTransformHeader squeeze))
+                if (JxlModularSqueezeEncoder.ForwardGlobal(channels, metadataCount, layout.GroupSizeShift, allocator, out JxlModularTransformHeader squeeze))
                 {
                     transforms.Add(squeeze);
                 }
@@ -450,13 +650,14 @@ internal sealed partial class JxlEncoderCore
             }
 
             // Without a spare bit, the group streams get no RCT. The local RCT search also needs the colors, so a VarDCT frame has none.
-            bool groupRct = modularMode && maxBitDepth + 1 <= ModularMaxBitDepth;
+            // libjxl searches the local RCT only for lossless original colors, so the XYB frame has none.
+            bool groupRct = modularMode && !xyb && maxBitDepth + 1 <= ModularMaxBitDepth;
 
             // A frame with one DC group and one AC stream holds all channels in the global stream. That stream then gets the local
             // parameters of a group stream, but no local palette.
             if (dcGroupCount == 1 && passCount * groupCount == 1)
             {
-                int mode = this.PrepareModularStream(channels, metadataCount, false, groupRct, options, tokenizer, transforms);
+                int mode = this.PrepareModularStream(channels, metadataCount, false, !xyb, responsive, groupRct, options, tokenizer, transforms);
                 streamOptions[0] = options with { WeightedPredictorMode = mode };
             }
 
@@ -477,7 +678,7 @@ internal sealed partial class JxlEncoderCore
 
             // The VarDCT streams start from the libjxl default options, not from the options of the global stream.
             JxlModularTreeOptions varDctOptions = options with { TreeKind = JxlModularTreeKind.Learn };
-            int dcColumns = ((this.groupColumns - 1) / 8) + 1;
+            int dcColumns = ((layout.GroupColumns - 1) / 8) + 1;
             int dcDimension = 8 * groupDimension;
             for (int stream = 1; stream < streamCount; stream++)
             {
@@ -494,7 +695,9 @@ internal sealed partial class JxlEncoderCore
                     int index = stream - firstAcStream;
                     int pass = index / groupCount;
                     int group = index % groupCount;
-                    rectangle = new((group % this.groupColumns) * groupDimension, (group / this.groupColumns) * groupDimension, groupDimension, groupDimension);
+                    int column = group % layout.GroupColumns;
+                    int row = group / layout.GroupColumns;
+                    rectangle = new(column * groupDimension, row * groupDimension, groupDimension, groupDimension);
 
                     // The downsampling bracket of each pass (ISO/IEC 18181-1, Passes): each pass takes the shifts down to the number of
                     // passes after it, and the first pass also takes the shifts up to 2. The last pass ends at shift 0.
@@ -548,7 +751,7 @@ internal sealed partial class JxlEncoderCore
                 // global channel samples after the global prefix, which the global stream does not code.
                 if (local.Count != 0)
                 {
-                    int mode = this.PrepareModularStream(local, 0, true, groupRct, options, tokenizer, transforms);
+                    int mode = this.PrepareModularStream(local, 0, true, !xyb, responsive, groupRct, options, tokenizer, transforms);
                     streamOptions[stream] = options with { WeightedPredictorMode = mode };
                     channels.AddRange(local);
                     local.Clear();
@@ -990,7 +1193,9 @@ internal sealed partial class JxlEncoderCore
     /// <param name="channels">The channel list of the stream. The transforms change it.</param>
     /// <param name="metadataCount">The number of leading metadata channels.</param>
     /// <param name="groupStream">Whether the stream is a DC or AC group stream. Only a group stream tries local palettes.</param>
-    /// <param name="groupRct">Whether the global transforms left a spare bit for an RCT.</param>
+    /// <param name="lossless">Whether the frame is lossless. Only a lossless frame tries local palettes.</param>
+    /// <param name="responsive">Whether the frame uses the progressive squeeze.</param>
+    /// <param name="groupRct">Whether the stream tries the RCT search: the global transforms left a spare bit for an RCT of lossless colors.</param>
     /// <param name="options">The tree options of the frame.</param>
     /// <param name="tokenizer">The tokenizer that estimates the cost of each weighted predictor mode.</param>
     /// <param name="transforms">The list that receives the header of each applied transform, in order.</param>
@@ -999,14 +1204,15 @@ internal sealed partial class JxlEncoderCore
         List<JxlModularChannel> channels,
         int metadataCount,
         bool groupStream,
+        bool lossless,
+        bool responsive,
         bool groupRct,
         in JxlModularTreeOptions options,
         JxlModularTokenizer tokenizer,
         List<JxlModularTransformHeader> transforms)
     {
         int effort = this.encoder.Effort;
-        bool responsive = this.encoder.Progressive;
-        if (groupStream && JxlModularPaletteEncoder.UsesLocalPalettes(true, responsive, false, effort))
+        if (groupStream && JxlModularPaletteEncoder.UsesLocalPalettes(lossless, responsive, false, effort))
         {
             // The local palettes do not change the bit depth of the frame, so they get scratch values.
             int maxBitDepth = 0;
@@ -1124,6 +1330,85 @@ internal sealed partial class JxlEncoderCore
             this.WriteU32((uint)transform.DeltaCount, (0, 0), (8, 1), (10, 257), (16, 1281), output);
             this.WriteBits(4, transform.Predictor, output);
         }
+    }
+
+    /// <summary>
+    /// Holds the group layout of one frame: the coding group size and the number of coding groups and DC groups.
+    /// </summary>
+    /// <remarks>
+    /// The image frames and the patch reference frame have their own sizes, so each frame writer gets the layout of its frame.
+    /// </remarks>
+    private readonly struct FrameLayout
+    {
+        /// <summary>
+        /// Initializes a new instance of the <see cref="FrameLayout"/> struct.
+        /// </summary>
+        /// <param name="size">The frame size.</param>
+        /// <param name="groupSizeShift">The group size shift of the frame header, from 0 through 3.</param>
+        public FrameLayout(Size size, int groupSizeShift)
+        {
+            this.GroupSizeShift = groupSizeShift;
+            this.GroupDimension = 128 << groupSizeShift;
+            this.GroupColumns = ((size.Width - 1) / this.GroupDimension) + 1;
+            this.GroupRows = ((size.Height - 1) / this.GroupDimension) + 1;
+
+            // The encoder limits each axis to 2^30 pixels and the area to 2^40 pixels. Thus there are fewer than 2^25 coding groups,
+            // and the group, DC group and section counts fit in int. Each DC group spans eight coding groups on each axis.
+            this.GroupCount = this.GroupColumns * this.GroupRows;
+            this.DcGroupCount = (((this.GroupColumns - 1) / 8) + 1) * (((this.GroupRows - 1) / 8) + 1);
+        }
+
+        /// <summary>
+        /// Gets the group size shift of the frame header. The coding group width and height is 128 shifted left by this value.
+        /// </summary>
+        public int GroupSizeShift { get; }
+
+        /// <summary>
+        /// Gets the width and height of a coding group.
+        /// </summary>
+        public int GroupDimension { get; }
+
+        /// <summary>
+        /// Gets the number of coding groups across the frame.
+        /// </summary>
+        public int GroupColumns { get; }
+
+        /// <summary>
+        /// Gets the number of coding groups down the frame.
+        /// </summary>
+        public int GroupRows { get; }
+
+        /// <summary>
+        /// Gets the total number of coding groups.
+        /// </summary>
+        public int GroupCount { get; }
+
+        /// <summary>
+        /// Gets the total number of DC groups.
+        /// </summary>
+        public int DcGroupCount { get; }
+
+        /// <summary>
+        /// Gets the group size shift of a modular frame, as libjxl selects it at the default decoding speed.
+        /// </summary>
+        /// <param name="size">The frame size.</param>
+        /// <returns>
+        /// The smallest group that holds the frame up to 256 x 256 pixels, and 512 pixels up to 400 x 400 pixels. Larger frames use 256
+        /// pixels, because more groups do not help when only one group is full.
+        /// </returns>
+        public static int GetModularGroupSizeShift(Size size)
+            => size.Width <= 128 && size.Height <= 128 ? 0
+            : size.Width <= 256 && size.Height <= 256 ? 1
+            : size.Width <= 400 && size.Height <= 400 ? 2
+            : 1;
+
+        /// <summary>
+        /// Gets the number of entries in the section table of the frame.
+        /// </summary>
+        /// <param name="passCount">The number of passes of the frame.</param>
+        /// <returns>One when a single coding group and a single pass combine every section, else the count of all sections.</returns>
+        public int GetSectionCount(int passCount)
+            => this.GroupCount == 1 && passCount == 1 ? 1 : 2 + this.DcGroupCount + (this.GroupCount * passCount);
     }
 
     /// <summary>

@@ -121,7 +121,7 @@ internal sealed partial class JxlEncoderCore
         this.acPassCount = passes;
         for (int pass = 0; pass < passes; pass++)
         {
-            this.acPasses[pass] = new AcPass(allocator, this.groupCount, capacity);
+            this.acPasses[pass] = new AcPass(allocator, this.layout.GroupCount, capacity);
         }
 
         InlineArray4<JxlCoefficientOrderEncoder?> orderEncoders = default;
@@ -159,7 +159,7 @@ internal sealed partial class JxlEncoderCore
         // The nonzero counts of each pass and component of one group. Each pass predicts from its own counts, as the decoder does.
         using IMemoryOwner<byte> nonzeroOwner = allocator.Allocate<byte>(passes * 3 * AcGroupBlocks);
         Span<byte> nonzeros = nonzeroOwner.GetSpan()[..(passes * 3 * AcGroupBlocks)];
-        for (int group = 0; group < this.groupCount; group++)
+        for (int group = 0; group < this.layout.GroupCount; group++)
         {
             this.TokenizeAcGroup(varDct, group, blocks, maximumSize, scratch, nonzeros, cancellationToken);
         }
@@ -200,7 +200,7 @@ internal sealed partial class JxlEncoderCore
         ReadOnlySpan<byte> widths = JxlCoefficientOrder.StrategyWidths;
         ReadOnlySpan<byte> heights = JxlCoefficientOrder.StrategyHeights;
         int passes = this.acPassCount;
-        for (int group = 0; group < this.groupCount; group++)
+        for (int group = 0; group < this.layout.GroupCount; group++)
         {
             Rectangle rectangle = this.GetAcGroupBlocks(group, blocks);
             for (int y = rectangle.Y; y < rectangle.Bottom; y++)
@@ -562,7 +562,7 @@ internal sealed partial class JxlEncoderCore
     /// <param name="output">The retained output buffer.</param>
     private void WriteAcGlobal(JxlVarDctEncoder varDct, Span<byte> output)
     {
-        JxlEntropyOptions orderOptions = JxlEntropyOptions.ForCoefficientOrders();
+        JxlEntropyOptions orderOptions = JxlEntropyOptions.ForDefaultHistograms();
         JxlEntropyOptions acOptions = JxlEntropyOptions.ForAc(this.encoder.Effort);
         int contextCount = AcHistogramSetCount * varDct.BlockContextCount * AcBlockContextSize;
         for (int pass = 0; pass < this.acPassCount; pass++)
@@ -627,8 +627,8 @@ internal sealed partial class JxlEncoderCore
     /// <returns>The group in block coordinates.</returns>
     private Rectangle GetAcGroupBlocks(int group, Size blocks)
     {
-        int x = (group % this.groupColumns) * AcGroupBlockDimension;
-        int y = (group / this.groupColumns) * AcGroupBlockDimension;
+        int x = (group % this.layout.GroupColumns) * AcGroupBlockDimension;
+        int y = (group / this.layout.GroupColumns) * AcGroupBlockDimension;
         return new Rectangle(x, y, Math.Min(AcGroupBlockDimension, blocks.Width - x), Math.Min(AcGroupBlockDimension, blocks.Height - y));
     }
 

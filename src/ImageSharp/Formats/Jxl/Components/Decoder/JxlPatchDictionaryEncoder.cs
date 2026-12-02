@@ -7,8 +7,11 @@ using System.Numerics.Tensors;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using System.Runtime.Intrinsics;
+using SixLabors.ImageSharp.Formats.Jxl.Components.ColorConverters;
 using SixLabors.ImageSharp.Formats.Jxl.Components.Entropy;
+using SixLabors.ImageSharp.Formats.Jxl.Components.Modular;
 using SixLabors.ImageSharp.Memory;
+using SixLabors.ImageSharp.PixelFormats;
 using Blending = SixLabors.ImageSharp.Formats.Jxl.Components.Decoder.JxlBlending;
 using BlendMode = SixLabors.ImageSharp.Formats.Jxl.Components.Decoder.JxlBlending.BlendMode;
 
@@ -186,6 +189,22 @@ internal sealed class JxlPatchDictionaryEncoder : IDisposable
     private readonly int blendingStride;
 
     /// <summary>
+    /// The color channels of the patch frame: Y, X and B minus Y for a lossy XYB frame, or the color samples of a lossless frame.
+    /// <see cref="QuantizeXyb"/> or <see cref="QuantizeLossless"/> allocates them.
+    /// </summary>
+    private JxlModularChannel[] quantizedChannels = [];
+
+    /// <summary>
+    /// The F16 LF dequantization factors of the lossy XYB patch frame, in X, Y, B order.
+    /// </summary>
+    private InlineArray3<ushort> lfFactors;
+
+    /// <summary>
+    /// The number of valid <see cref="lfFactors"/>: 3 for a lossy XYB patch frame, 0 for a lossless patch frame.
+    /// </summary>
+    private int lfFactorCount;
+
+    /// <summary>
     /// Indicates whether the owned buffers have been released.
     /// </summary>
     private bool isDisposed;
@@ -243,6 +262,19 @@ internal sealed class JxlPatchDictionaryEncoder : IDisposable
     /// Gets the number of entropy values that <see cref="GetTokens"/> writes.
     /// </summary>
     public int TokenCount { get; }
+
+    /// <summary>
+    /// Gets the color channels of the patch frame, with the size <see cref="ReferenceSize"/>: Y, X and B minus Y for a lossy XYB
+    /// frame, or the color samples of a lossless frame. <see cref="QuantizeXyb"/> or <see cref="QuantizeLossless"/> fills them. This
+    /// instance owns them.
+    /// </summary>
+    public ReadOnlySpan<JxlModularChannel> QuantizedChannels => this.quantizedChannels;
+
+    /// <summary>
+    /// Gets the three F16 LF dequantization factors of a lossy XYB patch frame, in X, Y, B order, or no factors for a lossless patch
+    /// frame. <see cref="QuantizeXyb"/> sets them.
+    /// </summary>
+    public ReadOnlySpan<ushort> LfFactors => ((ReadOnlySpan<ushort>)this.lfFactors)[..this.lfFactorCount];
 
     /// <summary>
     /// Gets a value indicating whether the search should run for the selected frame encoding and effort.
@@ -421,19 +453,118 @@ internal sealed class JxlPatchDictionaryEncoder : IDisposable
     }
 
     /// <summary>
-    /// Removes the patch content from the frame before the frame is encoded.
+    /// Quantizes the reference planes for the lossy XYB patch frame. Then replaces each plane with the samples that the decoder
+    /// reconstructs from the quantized values.
     /// </summary>
-    /// <param name="colors">The three frame planes to change.</param>
-    /// <param name="reference">
-    /// The three reference planes that the decoder sees: the decoded patch frame for a lossy patch frame, or <see cref="ReferenceColors"/>.
-    /// </param>
+    /// <param name="distance">The perceptual distance of the image, from 0.05 through 25.</param>
+    /// <param name="bitsPerSample">The image bit depth. Above 22 bits, X and Y use double-precision products, as in libjxl.</param>
+    /// <param name="allocator">The allocator of <see cref="QuantizedChannels"/>.</param>
     /// <remarks>
-    /// Additive placements subtract the reference samples, replacing placements clear the samples, and placements without
-    /// a color blend leave the samples unchanged. Only the color record of each placement is used, as in libjxl.
-    /// Placements are applied in dictionary order. libjxl applies overlapping placements in row order, so the float result of
-    /// overlapping additive placements can differ in the last bit.
+    /// <para>
+    /// libjxl encodes the patch frame as a modular frame with the XYB color transform. It scales X by 65536 / (1 + 23d), and Y and B
+    /// by 4096 / (1 + 14d), where d is the distance. The LF-global section stores the reciprocal of each scale times 128 as an F16 value.
+    /// The libjxl F16 writer truncates the mantissa, so the decoder step is not the reciprocal of the encoder scale. libjxl reads the
+    /// F16 values back before it quantizes, so the quantization also uses the decoder steps.
+    /// </para>
+    /// <para>
+    /// X and Y round half away from zero. B adds a positive half in double precision, then loses the quantized Y. The decoder multiplies
+    /// X and Y by their steps, and the sum of B minus Y and Y by the B step. The quantized values have fewer than 24 bits, so each
+    /// integer converts to float exactly. Thus the single-precision product here equals the double-precision product that the decoder
+    /// uses at 23 bits and more.
+    /// </para>
     /// </remarks>
-    public void SubtractFrom(ReadOnlySpan<Buffer2D<float>> colors, ReadOnlySpan<Buffer2D<float>> reference)
+    public void QuantizeXyb(float distance, int bitsPerSample, MemoryAllocator allocator)
+    {
+        // Every sample of the reference frame is written below, so the channels need no clean allocation.
+        Size size = this.ReferenceSize;
+        JxlModularChannel[] channels = this.AllocateChannels(3, allocator);
+        Span<ushort> lfFactors = this.lfFactors;
+        this.lfFactorCount = 3;
+        InlineArray3<float> steps = default;
+        InlineArray3<float> scales = default;
+        for (int c = 0; c < 3; c++)
+        {
+            float scale = c == 0 ? 65536F * (1F / (1F + (23F * distance))) : 4096F * (1F / (1F + (14F * distance)));
+
+            // Clearing the 13 low mantissa bits keeps the bits that the libjxl F16 writer keeps. For every distance from 0.05 through 25,
+            // the cleared value is a normal F16 number, so the F16 conversion is exact.
+            float stored = BitConverter.UInt32BitsToSingle(BitConverter.SingleToUInt32Bits((1F / scale) * 128F) & 0xFFFFE000U);
+            lfFactors[c] = HalfTypeHelper.Pack(stored);
+            steps[c] = HalfTypeHelper.Unpack(lfFactors[c]) * (1F / 128F);
+            scales[c] = 1F / steps[c];
+        }
+
+        // The modular channels are in Y, X, B order. libjxl selects the double-precision X and Y products by the image bit depth.
+        bool accurate = bitsPerSample > 22;
+        JxlSampleConverter.ScaledIntegerEncodingOperator encodeX = new(scales[0], true);
+        JxlSampleConverter.ScaledIntegerEncodingOperator encodeY = new(scales[1], true);
+        JxlSampleConverter.AccurateScaledIntegerEncodingOperator accurateX = new(scales[0], true);
+        JxlSampleConverter.AccurateScaledIntegerEncodingOperator accurateY = new(scales[1], true);
+        JxlSampleConverter.AccurateScaledIntegerEncodingOperator encodeB = new(scales[2], false);
+        for (int row = 0; row < size.Height; row++)
+        {
+            Span<float> sampleX = this.referenceColors[0].DangerousGetRowSpan(row)[..size.Width];
+            Span<float> sampleY = this.referenceColors[1].DangerousGetRowSpan(row)[..size.Width];
+            Span<float> sampleB = this.referenceColors[2].DangerousGetRowSpan(row)[..size.Width];
+            Span<int> rowY = channels[0].GetRow<int>(row);
+            Span<int> rowX = channels[1].GetRow<int>(row);
+            Span<int> rowB = channels[2].GetRow<int>(row);
+            if (accurate)
+            {
+                JxlSampleConverter.Encode(sampleX, rowX, accurateX);
+                JxlSampleConverter.Encode(sampleY, rowY, accurateY);
+            }
+            else
+            {
+                JxlSampleConverter.Encode(sampleX, rowX, encodeX);
+                JxlSampleConverter.Encode(sampleY, rowY, encodeY);
+            }
+
+            JxlSampleConverter.Encode(sampleB, rowB, encodeB);
+
+            // The decoder adds the stored Y back to B minus Y, so it converts the quantized B. Convert B before the Y is removed.
+            TensorPrimitives.ConvertChecked<int, float>(rowX, sampleX);
+            TensorPrimitives.Multiply(sampleX, steps[0], sampleX);
+            TensorPrimitives.ConvertChecked<int, float>(rowY, sampleY);
+            TensorPrimitives.Multiply(sampleY, steps[1], sampleY);
+            TensorPrimitives.ConvertChecked<int, float>(rowB, sampleB);
+            TensorPrimitives.Multiply(sampleB, steps[2], sampleB);
+            TensorPrimitives.Subtract<int>(rowB, rowY, rowB);
+        }
+    }
+
+    /// <summary>
+    /// Converts the reference planes to the modular channels of the lossless patch frame.
+    /// </summary>
+    /// <param name="channelCount">The number of color channels of the image: 1 for gray, 3 otherwise. Gray uses the first plane.</param>
+    /// <param name="bitDepth">The image bit depth, with at most 16 bits per sample.</param>
+    /// <param name="allocator">The allocator of <see cref="QuantizedChannels"/>.</param>
+    /// <remarks>
+    /// The reference samples are copies of frame samples, so each converts back to its integer code or float bit pattern exactly.
+    /// Thus the decoder reconstructs the reference planes unchanged, and <see cref="SubtractFrom"/> can use them directly.
+    /// </remarks>
+    public void QuantizeLossless(int channelCount, JxlBitDepth bitDepth, MemoryAllocator allocator)
+    {
+        Size size = this.ReferenceSize;
+        JxlModularChannel[] channels = this.AllocateChannels(channelCount, allocator);
+        for (int c = 0; c < channels.Length; c++)
+        {
+            for (int row = 0; row < size.Height; row++)
+            {
+                JxlSampleConverter.EncodeUnclamped(this.referenceColors[c].DangerousGetRowSpan(row)[..size.Width], channels[c].GetRow<int>(row), bitDepth);
+            }
+        }
+    }
+
+    /// <summary>
+    /// Adds the patch content to a reconstructed frame, as the decoder does after the restoration filters.
+    /// </summary>
+    /// <param name="colors">The frame planes to change: three XYB planes, or the color planes of the image.</param>
+    /// <remarks>
+    /// Additive placements add the samples of <see cref="ReferenceColors"/>, replacing placements copy them, and placements without
+    /// a color blend leave the samples unchanged. Placements are applied in dictionary order, as in the decoder.
+    /// </remarks>
+    public void AddTo(ReadOnlySpan<Buffer2D<float>> colors)
     {
         ReadOnlySpan<Rectangle> sourceValues = this.sources.Memory.Span[..this.sourceCount];
         ReadOnlySpan<Placement> placementValues = this.placements.Memory.Span[..this.placementCount];
@@ -448,7 +579,55 @@ internal sealed class JxlPatchDictionaryEncoder : IDisposable
 
             Placement placement = placementValues[i];
             Rectangle source = sourceValues[placement.Source];
-            for (int c = 0; c < 3; c++)
+            for (int c = 0; c < colors.Length; c++)
+            {
+                for (int y = 0; y < source.Height; y++)
+                {
+                    Span<float> destination = colors[c].DangerousGetRowSpan(placement.Position.Y + y).Slice(placement.Position.X, source.Width);
+                    ReadOnlySpan<float> patch = this.referenceColors[c].DangerousGetRowSpan(source.Y + y).Slice(source.X, source.Width);
+                    if (mode == BlendMode.Add)
+                    {
+                        // The shared tensor operator processes Vector512, Vector256 and Vector128 blocks and a scalar tail.
+                        // Each lane computes the scalar sum of one sample, so the result equals the scalar loop.
+                        TensorPrimitives.Add(destination, patch, destination);
+                    }
+                    else
+                    {
+                        patch.CopyTo(destination);
+                    }
+                }
+            }
+        }
+    }
+
+    /// <summary>
+    /// Removes the patch content from the frame before the frame is encoded.
+    /// </summary>
+    /// <param name="colors">The frame planes to change: three XYB planes, or the color planes of the image.</param>
+    /// <remarks>
+    /// The reference samples are the samples that the decoder sees: call <see cref="QuantizeXyb"/> first for a lossy patch frame.
+    /// Additive placements subtract the reference samples, replacing placements clear the samples, and placements without
+    /// a color blend leave the samples unchanged. Only the color record of each placement is used, as in libjxl.
+    /// Placements are applied in dictionary order. libjxl applies overlapping placements in row order, so the float result of
+    /// overlapping additive placements can differ in the last bit.
+    /// </remarks>
+    public void SubtractFrom(ReadOnlySpan<Buffer2D<float>> colors)
+    {
+        ReadOnlySpan<Buffer2D<float>> reference = this.referenceColors;
+        ReadOnlySpan<Rectangle> sourceValues = this.sources.Memory.Span[..this.sourceCount];
+        ReadOnlySpan<Placement> placementValues = this.placements.Memory.Span[..this.placementCount];
+        ReadOnlySpan<Blending> blendingValues = this.blendings.Memory.Span[..(this.placementCount * this.blendingStride)];
+        for (int i = 0; i < placementValues.Length; i++)
+        {
+            BlendMode mode = blendingValues[i * this.blendingStride].Mode;
+            if (mode == BlendMode.None)
+            {
+                continue;
+            }
+
+            Placement placement = placementValues[i];
+            Rectangle source = sourceValues[placement.Source];
+            for (int c = 0; c < colors.Length; c++)
             {
                 for (int y = 0; y < source.Height; y++)
                 {
@@ -482,10 +661,34 @@ internal sealed class JxlPatchDictionaryEncoder : IDisposable
             plane.Dispose();
         }
 
+        // The channels exist only after the quantization of the patch frame.
+        foreach (JxlModularChannel channel in this.quantizedChannels)
+        {
+            channel.Dispose();
+        }
+
         this.blendings.Dispose();
         this.placements.Dispose();
         this.sources.Dispose();
         this.isDisposed = true;
+    }
+
+    /// <summary>
+    /// Allocates the color channels of the patch frame with the reference size. The caller writes every sample.
+    /// </summary>
+    /// <param name="channelCount">The number of channels.</param>
+    /// <param name="allocator">The allocator of the channels.</param>
+    /// <returns>The channels, which this instance owns.</returns>
+    private JxlModularChannel[] AllocateChannels(int channelCount, MemoryAllocator allocator)
+    {
+        JxlModularChannel[] channels = new JxlModularChannel[channelCount];
+        for (int c = 0; c < channels.Length; c++)
+        {
+            channels[c] = JxlModularChannel.Allocate(allocator, new JxlModularChannelLayout(this.ReferenceSize, 0, 0), false, AllocationOptions.None);
+        }
+
+        this.quantizedChannels = channels;
+        return channels;
     }
 
     /// <summary>
@@ -525,9 +728,11 @@ internal sealed class JxlPatchDictionaryEncoder : IDisposable
         Vector3 weights = isXyb ? new Vector3(30F, 3F, 1F) : new Vector3((float)(.017 * 255), (float)(.02 * 255), (float)(.017 * 255));
 
         // Stage 1: a seed block is a flat 4x4 block whose block-corner neighborhood mostly has the same color.
+        // libjxl scans the block rows from 1 up to, but not including, blockRows - 2. Thus the last inner block row has no seed.
+        // The block columns go up to blockColumns - 2, inclusive.
         using Buffer2D<byte> seeds = allocator.Allocate2D<byte>(blockColumns, blockRows, AllocationOptions.Clean);
         int seedCount = 0;
-        for (int blockY = 1; blockY < blockRows - 1; blockY++)
+        for (int blockY = 1; blockY < blockRows - 2; blockY++)
         {
             cancellationToken.ThrowIfCancellationRequested();
             Span<byte> seedRow = seeds.DangerousGetRowSpan(blockY);

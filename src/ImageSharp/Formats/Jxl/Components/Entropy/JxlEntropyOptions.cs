@@ -124,11 +124,12 @@ internal readonly struct JxlEntropyOptions
     }
 
     /// <summary>
-    /// Gets the choices for the coefficient order stream of a VarDCT pass, as libjxl makes them at every effort: its default histogram
-    /// parameters, with the best clustering, the best hybrid integer search, run copies and the precise distribution search.
+    /// Gets the libjxl default histogram parameters, which libjxl uses at every effort: the best clustering, the best hybrid integer
+    /// search, run copies and the precise distribution search. The coefficient order stream of a VarDCT pass and the patch dictionary
+    /// use them.
     /// </summary>
     /// <returns>The options.</returns>
-    public static JxlEntropyOptions ForCoefficientOrders()
+    public static JxlEntropyOptions ForDefaultHistograms()
         => new(JxlClustering.Best, JxlHybridUintMethod.Best, JxlLz77Method.Rle, JxlAnsHistogramStrategy.Precise, false);
 
     /// <summary>

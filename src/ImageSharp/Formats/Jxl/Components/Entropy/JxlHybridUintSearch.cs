@@ -70,7 +70,8 @@ internal static class JxlHybridUintSearch
     /// <param name="method">The search method.</param>
     /// <param name="values">The value of each token of the stream, in any order.</param>
     /// <param name="contexts">
-    /// The context of each token. <see cref="CopyLengthFlag"/> marks a token whose value is a copy length less the shortest copy length.
+    /// The context of each token, or empty when all tokens use context 0. <see cref="CopyLengthFlag"/> marks a token whose value is a copy
+    /// length less the shortest copy length.
     /// </param>
     /// <param name="contextMap">The cluster of each context.</param>
     /// <param name="usePrefixCodes">Whether the stream uses prefix codes. Otherwise it uses ANS.</param>
@@ -140,7 +141,7 @@ internal static class JxlHybridUintSearch
         maxima.Clear();
         for (int i = 0; i < values.Length; i++)
         {
-            uint context = contexts[i];
+            uint context = contexts.IsEmpty ? 0U : contexts[i];
             int group = contextMap[(int)(context & ~CopyLengthFlag)] + ((int)(context >> 31) * clusterCount);
             positions[group]++;
             maxima[group] = Math.Max(maxima[group], values[i]);
@@ -155,7 +156,7 @@ internal static class JxlHybridUintSearch
         offsets[..groupCount].CopyTo(positions);
         for (int i = 0; i < values.Length; i++)
         {
-            uint context = contexts[i];
+            uint context = contexts.IsEmpty ? 0U : contexts[i];
             int group = contextMap[(int)(context & ~CopyLengthFlag)] + ((int)(context >> 31) * clusterCount);
             grouped[positions[group]++] = values[i];
         }
@@ -237,6 +238,27 @@ internal static class JxlHybridUintSearch
     }
 
     /// <summary>
+    /// Adds the tokens of one block to four partial histograms. Token k of the block goes to partial histogram k mod 4.
+    /// </summary>
+    /// <remarks>
+    /// Equal tokens of adjacent values go to different counters, so their increments do not wait for each other. The caller adds the
+    /// partial histograms together when it needs the totals.
+    /// </remarks>
+    /// <param name="tokens">The tokens of the block. Each token is less than <paramref name="stride"/>.</param>
+    /// <param name="partials">The four partial histograms, one after the other.</param>
+    /// <param name="stride">The number of counts of one partial histogram.</param>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public static void AddPartialCounts(ReadOnlySpan<uint> tokens, Span<uint> partials, int stride)
+    {
+        ref uint token = ref MemoryMarshal.GetReference(tokens);
+        ref uint counts = ref MemoryMarshal.GetReference(partials);
+        for (nuint k = 0; k < (uint)tokens.Length; k++)
+        {
+            Unsafe.Add(ref counts, ((k & 3) * (nuint)stride) + Unsafe.Add(ref token, k))++;
+        }
+    }
+
+    /// <summary>
     /// Adds the tokens of values with a configuration to a histogram.
     /// </summary>
     /// <remarks>
@@ -277,10 +299,7 @@ internal static class JxlHybridUintSearch
             {
                 configuration.Encode(Vector512.LoadUnsafe(ref source, i), out Vector512<uint> token, out _, out _);
                 token.StoreUnsafe(ref tokens);
-                for (nuint k = 0; k < (uint)Vector512<uint>.Count; k++)
-                {
-                    Unsafe.Add(ref counts, ((k & 3) * HistogramStride) + Unsafe.Add(ref tokens, k))++;
-                }
+                AddPartialCounts(MemoryMarshal.CreateReadOnlySpan(ref tokens, Vector512<uint>.Count), partials, HistogramStride);
             }
         }
         else if (Vector256.IsHardwareAccelerated)
@@ -289,10 +308,7 @@ internal static class JxlHybridUintSearch
             {
                 configuration.Encode(Vector256.LoadUnsafe(ref source, i), out Vector256<uint> token, out _, out _);
                 token.StoreUnsafe(ref tokens);
-                for (nuint k = 0; k < (uint)Vector256<uint>.Count; k++)
-                {
-                    Unsafe.Add(ref counts, ((k & 3) * HistogramStride) + Unsafe.Add(ref tokens, k))++;
-                }
+                AddPartialCounts(MemoryMarshal.CreateReadOnlySpan(ref tokens, Vector256<uint>.Count), partials, HistogramStride);
             }
         }
         else if (Vector128.IsHardwareAccelerated)
@@ -301,10 +317,7 @@ internal static class JxlHybridUintSearch
             {
                 configuration.Encode(Vector128.LoadUnsafe(ref source, i), out Vector128<uint> token, out _, out _);
                 token.StoreUnsafe(ref tokens);
-                for (nuint k = 0; k < (uint)Vector128<uint>.Count; k++)
-                {
-                    Unsafe.Add(ref counts, ((k & 3) * HistogramStride) + Unsafe.Add(ref tokens, k))++;
-                }
+                AddPartialCounts(MemoryMarshal.CreateReadOnlySpan(ref tokens, Vector128<uint>.Count), partials, HistogramStride);
             }
         }
 

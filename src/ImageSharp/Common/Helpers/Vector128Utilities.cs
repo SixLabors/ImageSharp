@@ -92,6 +92,29 @@ internal static class Vector128_
     }
 
     /// <summary>
+    /// Approximates base-two logarithms in single-precision SIMD lanes.
+    /// </summary>
+    /// <param name="value">The positive, normal and finite values.</param>
+    /// <returns>The approximate logarithms. The approximation is not exactly zero at one.</returns>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public static Vector128<float> Log2(Vector128<float> value)
+    {
+        const float ExponentScale = 1F / (1 << 23);
+        const float Offset = 124.225514990F;
+        const float Linear = 1.498030302F;
+        const float Numerator = 1.725879990F;
+        const float Denominator = 0.3520887068F;
+
+        // Keep the 23 mantissa bits and set exponent 126 to put the mantissa in [0.5,1).
+        // Combine the encoded exponent and the rational mantissa correction to approximate log2.
+        Vector128<int> bits = value.AsInt32();
+        Vector128<float> mantissa = ((bits & Vector128.Create(0x007FFFFF)) | Vector128.Create(0x3F000000)).AsSingle();
+        Vector128<float> logarithm = (Vector128.ConvertToSingle(bits) * Vector128.Create(ExponentScale)) - Vector128.Create(Offset);
+        logarithm -= Vector128.Create(Linear) * mantissa;
+        return logarithm - (Vector128.Create(Numerator) / (Vector128.Create(Denominator) + mantissa));
+    }
+
+    /// <summary>
     /// Raises nonnegative values to a nonzero finite power with single-precision SIMD log2 and exp2 approximations.
     /// </summary>
     /// <param name="value">The nonnegative bases.</param>
@@ -100,11 +123,6 @@ internal static class Vector128_
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public static Vector128<float> Pow(Vector128<float> value, float exponent)
     {
-        const float ExponentScale = 1F / (1 << 23);
-        const float Offset = 124.225514990F;
-        const float Linear = 1.498030302F;
-        const float Numerator = 1.725879990F;
-        const float Denominator = 0.3520887068F;
         const uint SmallestNormalBits = 0x00800000;
         const uint InfinityBits = 0x7F800000;
         const float SubnormalScale = 1 << 24;
@@ -133,13 +151,7 @@ internal static class Vector128_
             normalized = Vector128.ConditionalSelect(small.AsSingle(), positive * Vector128.Create(SubnormalScale), positive);
         }
 
-        // Keep the 23 mantissa bits and set exponent 126 to put the mantissa in [0.5,1).
-        // Combine the encoded exponent and the rational mantissa correction to approximate log2.
-        Vector128<int> bits = normalized.AsInt32();
-        Vector128<float> mantissa = ((bits & Vector128.Create(0x007FFFFF)) | Vector128.Create(0x3F000000)).AsSingle();
-        Vector128<float> logarithm = (Vector128.ConvertToSingle(bits) * Vector128.Create(ExponentScale)) - Vector128.Create(Offset);
-        logarithm -= Vector128.Create(Linear) * mantissa;
-        logarithm -= Vector128.Create(Numerator) / (Vector128.Create(Denominator) + mantissa);
+        Vector128<float> logarithm = Log2(normalized);
         if (special)
         {
             logarithm -= Vector128.ConditionalSelect(small.AsSingle(), Vector128.Create(24F), Vector128<float>.Zero);
@@ -228,6 +240,31 @@ internal static class Vector128_
         // (a & b) + ((a ^ b) >> 1) equals (a + b) >> 1 without the carry into a wider lane:
         // a + b = 2 * (a & b) + (a ^ b), and the shift drops the low bit of the differing bits.
         return (left & right) + ((left ^ right) >>> 1);
+    }
+
+    /// <summary>
+    /// Average packed signed 32-bit integers in <paramref name="left"/> and <paramref name="right"/>, rounding toward zero, and store the results.
+    /// </summary>
+    /// <param name="left">
+    /// The first vector containing packed signed 32-bit integers to average.
+    /// </param>
+    /// <param name="right">
+    /// The second vector containing packed signed 32-bit integers to average.
+    /// </param>
+    /// <returns>
+    /// A vector containing (<paramref name="left"/> + <paramref name="right"/>) / 2, rounded toward zero, in each of its 4 lanes.
+    /// </returns>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public static Vector128<int> AverageRoundToZero(Vector128<int> left, Vector128<int> right)
+    {
+        // (a & b) + ((a ^ b) >> 1) equals (a + b) >> 1, rounded down, without a 33-bit sum:
+        // a + b = 2 * (a & b) + (a ^ b), and the arithmetic shift keeps the sign.
+        Vector128<int> difference = left ^ right;
+        Vector128<int> floor = (left & right) + (difference >> 1);
+
+        // Division rounds toward zero, so a negative floor of an odd sum is one too low.
+        // floor >>> 31 is one only when the floor is negative, and bit zero of a ^ b is one only when the sum is odd.
+        return floor + (difference & (floor >>> 31));
     }
 
     /// <summary>

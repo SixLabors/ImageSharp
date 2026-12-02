@@ -479,7 +479,7 @@ internal sealed partial class JxlEncoderCore
         using IMemoryOwner<int> mappedOwner = this.memoryAllocator.Allocate<int>(AcContextCount);
         Span<int> mappedContexts = mappedOwner.GetSpan()[..AcContextCount];
         GetAcHistogramOfContexts(mappedContexts);
-        return this.WriteEntropyCode(options, values, contexts, AcHistogramCount, useCopies, mappedContexts, output);
+        return this.WriteEntropyCode(options, values, contexts, AcHistogramCount, useCopies, mappedContexts, [], output);
     }
 
     /// <summary>
@@ -525,7 +525,7 @@ internal sealed partial class JxlEncoderCore
             // The run search of the stream writer finds the runs. Its partial histograms are not used here.
             ReadOnlySpan<uint> groupValues = values.Slice(start, length);
             partialOwner.GetSpan().Clear();
-            int runCount = CountTokens(groupValues, partialOwner.GetSpan(), runs);
+            int runCount = CountTokens(groupValues, [], partialOwner.GetSpan(), runs);
             ReadOnlySpan<uint> groupContexts = contexts.Slice(start, length);
             int copyCount = SelectRunCopies(groupValues, groupContexts, tokenBits, runs[..(2 * runCount)], 0, copies[copyEntries..], out float groupSaving);
             saving += groupSaving;

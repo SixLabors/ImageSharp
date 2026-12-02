@@ -7,6 +7,7 @@ using System.Runtime.InteropServices;
 using System.Runtime.Intrinsics;
 using SixLabors.ImageSharp.ColorProfiles;
 using SixLabors.ImageSharp.Common.Helpers;
+using SixLabors.ImageSharp.Formats.Jxl.Components.VarDct;
 using SixLabors.ImageSharp.Memory;
 
 namespace SixLabors.ImageSharp.Formats.Jxl.Components.Decoder;
@@ -103,31 +104,6 @@ internal sealed partial class JxlUpsampler : IDisposable
     public Size TargetSize { get; }
 
     /// <summary>
-    /// Mirrors a neighborhood coordinate about the half-sample image border, repeating the border sample.
-    /// </summary>
-    /// <param name="index">The possibly out-of-range neighborhood coordinate.</param>
-    /// <param name="length">The positive axis extent.</param>
-    /// <returns>The original physical sample index.</returns>
-    public static int MirrorIndex(long index, int length)
-    {
-        // This is the symmetric border used by libjxl's render pipeline and convolution's mirror rule.
-        // Widening the doubled period also handles an int-sized vertical extent without overflow.
-        if ((ulong)index < (uint)length)
-        {
-            return (int)index;
-        }
-
-        long period = 2L * length;
-        long position = index % period;
-        if (position < 0)
-        {
-            position += period;
-        }
-
-        return (int)(position < length ? position : period - 1 - position);
-    }
-
-    /// <summary>
     /// Expands one float plane in place with the selected factor. A factor of one leaves the plane unchanged.
     /// </summary>
     /// <param name="plane">The final-capacity plane, with original samples in its top-left source rectangle.</param>
@@ -183,7 +159,7 @@ internal sealed partial class JxlUpsampler : IDisposable
             cancellationToken.ThrowIfCancellationRequested();
             for (int offset = -UpsamplingRadius; offset <= UpsamplingRadius; offset++)
             {
-                int physical = MirrorIndex((long)y + offset, height);
+                int physical = JxlSymmetricConvolution.Mirror((long)y + offset, height);
                 rows[offset + UpsamplingRadius] = (physical % ringRows) * stride;
             }
 
@@ -235,8 +211,8 @@ internal sealed partial class JxlUpsampler : IDisposable
         plane.DangerousGetRowSpan(row)[..width].CopyTo(target.Slice(UpsamplingRadius, width));
         for (int border = 0; border < UpsamplingRadius; border++)
         {
-            target[border] = target[UpsamplingRadius + MirrorIndex(border - UpsamplingRadius, width)];
-            target[UpsamplingRadius + width + border] = target[UpsamplingRadius + MirrorIndex((long)width + border, width)];
+            target[border] = target[UpsamplingRadius + JxlSymmetricConvolution.Mirror(border - UpsamplingRadius, width)];
+            target[UpsamplingRadius + width + border] = target[UpsamplingRadius + JxlSymmetricConvolution.Mirror((long)width + border, width)];
         }
     }
 

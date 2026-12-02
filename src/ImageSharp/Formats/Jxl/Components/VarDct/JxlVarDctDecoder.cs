@@ -340,7 +340,7 @@ internal sealed partial class JxlVarDctDecoder : IDisposable
             // The last U32 choice adds its offset in unsigned 32-bit units, as in native code.
             // Signed unpacking maps even values to nonnegative thresholds and odd values to negative thresholds.
             uint value = reader.ReadU32((4, 0), (8, 16), (16, 272), (32, 65808));
-            destination[i] = (int)(value >> 1) ^ -(int)(value & 1);
+            destination[i] = JxlSignedPacking.UnpackSigned(value);
         }
 
         return count;

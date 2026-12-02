@@ -14,32 +14,16 @@ internal static partial class JxlQuantization
     /// <summary>
     /// Prepares the fast DCT8 quantizers and frame fields for a positive perceptual distance.
     /// </summary>
-    /// <param name="distance">The positive distance selected by the encoder.</param>
+    /// <param name="distance">The perceptual distance, at least 0.05.</param>
     /// <returns>The serialized quantizers and the multipliers shared by every frame block.</returns>
     public static EncoderSettings CreateEncoderSettings(float distance)
     {
-        // VarDCT uses a minimum perceptual distance of 0.05 before it prepares quantizers and frame fields.
-        distance = MathF.Max(distance, .05F);
+        float quantDc = JxlAdaptiveQuantization.InitialQuantDc(distance);
 
-        // DC precision follows a power curve above distance 0.3. The half-distance floor limits its
-        // reduction at large distances, while the cap of 50 bounds the precision at small distances.
-        float dcDistance = MathF.Max(
-            .5F * distance, MathF.Min(distance, .3F * MathF.Pow((1F / .3F) * distance, .83F)));
-
-        float quantDc = MathF.Min(1.095924047623553F / dcDistance, 50F);
-
-        // The constant AC field is measured in inverse XYB coefficient units. Map its target value
-        // to integer five, then encode the scale as a fixed-point value with sixteen fraction bits.
-        // Preserve the double division used to prepare the single-precision AC field.
-        float quantAc = (float)(.79D / distance);
-        int globalScale = (int)Math.Clamp(65536F * quantAc / 5F, 1F, 32768F);
-
-        // Keep the integer DC quantizer at least ten where the scale range permits it.
-        // The 4096 numerator and factor 1.6 set that limit before the quantizers are rounded.
-        int dcScaleLimit = (int)(quantDc * 4096F * 1.6D);
-        globalScale = Math.Max(1, Math.Min(globalScale, dcScaleLimit));
+        // The fast path uses the constant field of the efforts below 5. Its median is the AC target, and its deviation is zero.
+        float quantAc = JxlAdaptiveQuantization.GetConstantQuant(distance);
+        JxlAdaptiveQuantization.ComputeGlobalScale(quantDc, quantAc, 0F, out int globalScale, out int dcQuantizer);
         float inverseScale = 65536F / globalScale;
-        int dcQuantizer = (int)MathF.Min((quantDc * inverseScale) + .5F, 65536F);
         int acQuantizer = (int)Math.Clamp((quantAc * inverseScale) + .5F, 1F, 256F);
 
         // X precision increases at these distance boundaries. The fast path does not scan pixels
@@ -49,11 +33,8 @@ internal static partial class JxlQuantization
         xScale += distance > 5.5F ? 1 : 0;
         xScale += distance > 9.5F ? 1 : 0;
 
-        // Each distance threshold enables one additional edge-preserving filter iteration.
         // The fast path does not apply inverse Gaborish before the forward DCT.
-        int epfIterations = distance >= .7F ? 1 : 0;
-        epfIterations += distance >= 1.5F ? 1 : 0;
-        epfIterations += distance >= 4F ? 1 : 0;
+        int epfIterations = JxlEpfSharpness.GetIterations(distance);
         return new EncoderSettings(globalScale, dcQuantizer, acQuantizer, xScale, 2, epfIterations);
     }
 
@@ -120,8 +101,8 @@ internal static partial class JxlQuantization
                     thresholdY);
 
                 quantizedY.StoreUnsafe(ref outputY, (nuint)i);
-                Vector512<float> reconstructedY = (AdjustBias(Vector512.ConvertToSingle(quantizedY), bias.Y, bias.W)
-                    * Vector512.LoadUnsafe(ref inverse, (nuint)(64 + i))) * Vector512.Create(settings.InverseAcScale);
+                Vector512<float> reconstructedY = DequantizeAc(
+                    quantizedY, Vector512.LoadUnsafe(ref inverse, (nuint)(64 + i)), settings.InverseAcScale, bias.Y, bias.W);
 
                 reconstructedY.StoreUnsafe(ref input, (nuint)(64 + i));
                 Vector512<float> residualX = Vector512.MultiplyAddEstimate(
@@ -162,8 +143,8 @@ internal static partial class JxlQuantization
                     thresholdY);
 
                 quantizedY.StoreUnsafe(ref outputY, (nuint)i);
-                Vector256<float> reconstructedY = (AdjustBias(Vector256.ConvertToSingle(quantizedY), bias.Y, bias.W)
-                    * Vector256.LoadUnsafe(ref inverse, (nuint)(64 + i))) * Vector256.Create(settings.InverseAcScale);
+                Vector256<float> reconstructedY = DequantizeAc(
+                    quantizedY, Vector256.LoadUnsafe(ref inverse, (nuint)(64 + i)), settings.InverseAcScale, bias.Y, bias.W);
 
                 reconstructedY.StoreUnsafe(ref input, (nuint)(64 + i));
                 Vector256<float> residualX = Vector256.MultiplyAddEstimate(
@@ -204,8 +185,8 @@ internal static partial class JxlQuantization
                     thresholdY);
 
                 quantizedY.StoreUnsafe(ref outputY, (nuint)i);
-                Vector128<float> reconstructedY = (AdjustBias(Vector128.ConvertToSingle(quantizedY), bias.Y, bias.W)
-                    * Vector128.LoadUnsafe(ref inverse, (nuint)(64 + i))) * Vector128.Create(settings.InverseAcScale);
+                Vector128<float> reconstructedY = DequantizeAc(
+                    quantizedY, Vector128.LoadUnsafe(ref inverse, (nuint)(64 + i)), settings.InverseAcScale, bias.Y, bias.W);
 
                 reconstructedY.StoreUnsafe(ref input, (nuint)(64 + i));
                 Vector128<float> residualX = Vector128.MultiplyAddEstimate(
@@ -229,12 +210,69 @@ internal static partial class JxlQuantization
             float thresholdChroma = low ? .58F : .62F;
             int quantizedY = QuantizeAc(Unsafe.Add(ref input, 64 + i), Unsafe.Add(ref forward, 64 + i), settings.AcMultipliers.Y, thresholdY);
             Unsafe.Add(ref outputY, i) = quantizedY;
-            float reconstructedY = (AdjustBias(quantizedY, bias.Y, bias.W) * Unsafe.Add(ref inverse, 64 + i)) * settings.InverseAcScale;
+            float reconstructedY = DequantizeAc(quantizedY, Unsafe.Add(ref inverse, 64 + i), settings.InverseAcScale, bias.Y, bias.W);
             Unsafe.Add(ref input, 64 + i) = reconstructedY;
             float residualX = float.MultiplyAddEstimate(-correlation.X, reconstructedY, Unsafe.Add(ref input, i));
             float residualB = float.MultiplyAddEstimate(-correlation.Y, reconstructedY, Unsafe.Add(ref input, 128 + i));
             Unsafe.Add(ref outputX, i) = QuantizeAc(residualX, Unsafe.Add(ref forward, i), settings.AcMultipliers.X, thresholdChroma);
             Unsafe.Add(ref outputB, i) = QuantizeAc(residualB, Unsafe.Add(ref forward, 128 + i), settings.AcMultipliers.Z, thresholdChroma);
+        }
+    }
+
+    /// <summary>
+    /// Quantizes one run of AC coefficients with one dead zone.
+    /// </summary>
+    /// <param name="input">The signed coefficients.</param>
+    /// <param name="weights">The positive forward matrix weights, one for each coefficient.</param>
+    /// <param name="multiplier">The quantizer scale times the matrix multiplier.</param>
+    /// <param name="threshold">The minimum retained magnitude in quantized coefficient units.</param>
+    /// <param name="output">The quantized signed coefficients, one for each coefficient.</param>
+    public static void QuantizeAc(ReadOnlySpan<float> input, ReadOnlySpan<float> weights, float multiplier, float threshold, Span<int> output)
+    {
+        int count = input.Length;
+        ref float coefficient = ref MemoryMarshal.GetReference(input);
+        ref float weight = ref MemoryMarshal.GetReference(weights[..count]);
+        ref int destination = ref MemoryMarshal.GetReference(output[..count]);
+        int i = 0;
+
+        // Each lane quantizes one coefficient with the same helpers as the DCT8 block path. The scalar remainder
+        // applies the same equation, so every width gives the same result.
+        if (Vector512.IsHardwareAccelerated)
+        {
+            Vector512<float> limit = Vector512.Create(threshold);
+            nuint vectors = count.Vector512Count<float>();
+            for (nuint vector = 0; vector < vectors; vector++, i += Vector512<float>.Count)
+            {
+                QuantizeAc(Vector512.LoadUnsafe(ref coefficient, (nuint)i), Vector512.LoadUnsafe(ref weight, (nuint)i), multiplier, limit)
+                    .StoreUnsafe(ref destination, (nuint)i);
+            }
+        }
+
+        if (Vector256.IsHardwareAccelerated)
+        {
+            Vector256<float> limit = Vector256.Create(threshold);
+            nuint vectors = (count - i).Vector256Count<float>();
+            for (nuint vector = 0; vector < vectors; vector++, i += Vector256<float>.Count)
+            {
+                QuantizeAc(Vector256.LoadUnsafe(ref coefficient, (nuint)i), Vector256.LoadUnsafe(ref weight, (nuint)i), multiplier, limit)
+                    .StoreUnsafe(ref destination, (nuint)i);
+            }
+        }
+
+        if (Vector128.IsHardwareAccelerated)
+        {
+            Vector128<float> limit = Vector128.Create(threshold);
+            nuint vectors = (count - i).Vector128Count<float>();
+            for (nuint vector = 0; vector < vectors; vector++, i += Vector128<float>.Count)
+            {
+                QuantizeAc(Vector128.LoadUnsafe(ref coefficient, (nuint)i), Vector128.LoadUnsafe(ref weight, (nuint)i), multiplier, limit)
+                    .StoreUnsafe(ref destination, (nuint)i);
+            }
+        }
+
+        for (; i < count; i++)
+        {
+            Unsafe.Add(ref destination, (nuint)i) = QuantizeAc(Unsafe.Add(ref coefficient, (nuint)i), Unsafe.Add(ref weight, (nuint)i), multiplier, threshold);
         }
     }
 
@@ -282,6 +320,35 @@ internal static partial class JxlQuantization
         scaled = Vector512.ConditionalSelect(Vector512.GreaterThanOrEqual(Vector512.Abs(scaled), threshold), scaled, Vector512<float>.Zero);
         return Vector512_.ConvertToInt32RoundToEven(scaled);
     }
+
+    /// <summary>
+    /// Reconstructs one quantized AC coefficient as the decoder does: the bias-adjusted value times the dequantization weight,
+    /// then times the AC step. The encoder uses it to remove the reconstructed Y from X and B before they are quantized.
+    /// </summary>
+    /// <param name="quantized">The quantized signed coefficient.</param>
+    /// <param name="inverseWeight">The dequantization matrix weight of the coefficient position.</param>
+    /// <param name="step">The AC step: the global scale denominator over the global scale, over the block quantizer.</param>
+    /// <param name="unitBias">The component's unit-magnitude bias.</param>
+    /// <param name="numerator">The correction numerator for magnitudes of at least two.</param>
+    /// <returns>The reconstructed coefficient.</returns>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public static float DequantizeAc(int quantized, float inverseWeight, float step, float unitBias, float numerator)
+        => (AdjustBias(quantized, unitBias, numerator) * inverseWeight) * step;
+
+    /// <inheritdoc cref="DequantizeAc(int, float, float, float, float)" />
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public static Vector128<float> DequantizeAc(Vector128<int> quantized, Vector128<float> inverseWeight, float step, float unitBias, float numerator)
+        => (AdjustBias(Vector128.ConvertToSingle(quantized), unitBias, numerator) * inverseWeight) * Vector128.Create(step);
+
+    /// <inheritdoc cref="DequantizeAc(int, float, float, float, float)" />
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public static Vector256<float> DequantizeAc(Vector256<int> quantized, Vector256<float> inverseWeight, float step, float unitBias, float numerator)
+        => (AdjustBias(Vector256.ConvertToSingle(quantized), unitBias, numerator) * inverseWeight) * Vector256.Create(step);
+
+    /// <inheritdoc cref="DequantizeAc(int, float, float, float, float)" />
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public static Vector512<float> DequantizeAc(Vector512<int> quantized, Vector512<float> inverseWeight, float step, float unitBias, float numerator)
+        => (AdjustBias(Vector512.ConvertToSingle(quantized), unitBias, numerator) * inverseWeight) * Vector512.Create(step);
 
     /// <summary>
     /// Retains serialized frame quantizers and their derived single-precision multipliers.

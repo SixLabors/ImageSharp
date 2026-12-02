@@ -664,10 +664,10 @@ internal sealed partial class JxlEncoderCore
 
         for (int y = 0; y < size.Height; y++)
         {
-            JxlModularColorTransform.ApplyRgbToYCoCg(
-                this.GetComponentRow(0, y)[..size.Width],
-                this.GetComponentRow(1, y)[..size.Width],
-                this.GetComponentRow(2, y)[..size.Width]);
+            Span<int> red = this.GetComponentRow(0, y)[..size.Width];
+            Span<int> green = this.GetComponentRow(1, y)[..size.Width];
+            Span<int> blue = this.GetComponentRow(2, y)[..size.Width];
+            JxlModularColorTransform.ApplyForward(6, red, green, blue, red, green, blue);
         }
     }
 
@@ -692,6 +692,7 @@ internal sealed partial class JxlEncoderCore
         for (int y = 1; y < size.Height; y++)
         {
             JxlModularPredictor.PackGradientResiduals(
+                0,
                 channel.DangerousGetRowSpan(y)[..size.Width],
                 channel.DangerousGetRowSpan(y - 1)[..size.Width],
                 residuals[..size.Width]);
@@ -802,6 +803,7 @@ internal sealed partial class JxlEncoderCore
             }
 
             JxlModularPredictor.PackGradientResiduals(
+                0,
                 channel.DangerousGetRowSpan(y)[..size.Width],
                 y == 0 ? [] : channel.DangerousGetRowSpan(y - 1)[..size.Width],
                 residuals[..size.Width]);

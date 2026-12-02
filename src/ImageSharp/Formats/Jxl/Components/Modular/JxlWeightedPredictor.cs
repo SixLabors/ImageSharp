@@ -111,6 +111,51 @@ internal struct JxlWeightedPredictor : JxlModularPredictor.IWeightedPredictor
     ];
 
     /// <summary>
+    /// Gets a value indicating whether every parameter equals the format default.
+    /// The header then stores only its all-default flag.
+    /// </summary>
+    public readonly bool IsDefault
+        => this.northPredictionCoefficient == 16 && this.westPredictionCoefficient == 10 && this.northWestErrorCoefficient == 7
+        && this.northErrorCoefficient == 7 && this.northEastErrorCoefficient == 7 && this.northDifferenceCoefficient == 0
+        && this.westDifferenceCoefficient == 0 && this.maximumWeights[0] == 13 && this.maximumWeights[1] == 12
+        && this.maximumWeights[2] == 12 && this.maximumWeights[3] == 12;
+
+    /// <summary>
+    /// Gets the first header coefficient. It scales the W, N and NE errors in the north correction prediction.
+    /// </summary>
+    public readonly byte NorthPredictionCoefficient => this.northPredictionCoefficient;
+
+    /// <summary>
+    /// Gets the second header coefficient. It scales the W, N and NW errors in the west correction prediction.
+    /// </summary>
+    public readonly byte WestPredictionCoefficient => this.westPredictionCoefficient;
+
+    /// <summary>
+    /// Gets the third header coefficient. It scales the NW error in the combined correction prediction.
+    /// </summary>
+    public readonly byte NorthWestErrorCoefficient => this.northWestErrorCoefficient;
+
+    /// <summary>
+    /// Gets the fourth header coefficient. It scales the N error in the combined correction prediction.
+    /// </summary>
+    public readonly byte NorthErrorCoefficient => this.northErrorCoefficient;
+
+    /// <summary>
+    /// Gets the fifth header coefficient. It scales the NE error in the combined correction prediction.
+    /// </summary>
+    public readonly byte NorthEastErrorCoefficient => this.northEastErrorCoefficient;
+
+    /// <summary>
+    /// Gets the sixth header coefficient. It scales the NN minus N difference in the combined correction prediction.
+    /// </summary>
+    public readonly byte NorthDifferenceCoefficient => this.northDifferenceCoefficient;
+
+    /// <summary>
+    /// Gets the seventh header coefficient. It scales the NW minus W difference in the combined correction prediction.
+    /// </summary>
+    public readonly byte WestDifferenceCoefficient => this.westDifferenceCoefficient;
+
+    /// <summary>
     /// Reads the modular group's weighted prediction coefficients, including the serialized all-default flag.
     /// </summary>
     /// <param name="reader">The group reader before the weighted parameter header.</param>
@@ -146,6 +191,48 @@ internal struct JxlWeightedPredictor : JxlModularPredictor.IWeightedPredictor
 
         return result;
     }
+
+    /// <summary>
+    /// Creates the weighted prediction parameters of one encoder preset.
+    /// </summary>
+    /// <param name="mode">
+    /// The preset: 0 is the format default, 1 the default 8-bit set, 2 the west set, 3 the north set, and 4 the alternative set.
+    /// Other values select preset 4, as in libjxl.
+    /// </param>
+    /// <returns>The parameters with uninitialized channel state. Call <see cref="Reset"/> before each channel.</returns>
+    public static JxlWeightedPredictor Create(int mode)
+    {
+        // Each row gives the seven correction coefficients in header order (N, W, NW error, N error, NE error,
+        // NN-N difference, NW-W difference), then the four maximum weights.
+        JxlWeightedPredictor result = default;
+        switch (mode)
+        {
+            case 0:
+                result.SetParameters(16, 10, 7, 7, 7, 0, 0, 13, 12, 12, 12);
+                break;
+            case 1:
+                result.SetParameters(8, 8, 4, 0, 3, 23, 2, 13, 12, 12, 11);
+                break;
+            case 2:
+                result.SetParameters(10, 9, 7, 0, 0, 16, 9, 13, 12, 13, 12);
+                break;
+            case 3:
+                result.SetParameters(16, 8, 0, 16, 0, 23, 0, 13, 13, 12, 12);
+                break;
+            default:
+                result.SetParameters(10, 10, 5, 5, 5, 12, 4, 13, 12, 12, 12);
+                break;
+        }
+
+        return result;
+    }
+
+    /// <summary>
+    /// Gets the four-bit maximum weight of one of the four predictions, in header order.
+    /// </summary>
+    /// <param name="index">The prediction index, from zero through three.</param>
+    /// <returns>The maximum weight, from zero through 15.</returns>
+    public readonly uint GetMaximumWeight(int index) => this.maximumWeights[index];
 
     /// <summary>
     /// Calculates the format's four exact integer predictor weights from wrapped local error sums.
@@ -327,6 +414,46 @@ internal struct JxlWeightedPredictor : JxlModularPredictor.IWeightedPredictor
         int shift = Math.Max(0, BitOperations.Log2((ulong)error + 1) - ErrorWeightMagnitudeBits);
         ref uint table = ref MemoryMarshal.GetReference(Reciprocals);
         return MinimumWeight + ((maximumWeight * Unsafe.Add(ref table, (int)(error >> shift))) >> shift);
+    }
+
+    /// <summary>
+    /// Stores the header parameters of one encoder preset.
+    /// </summary>
+    /// <param name="north">The north correction coefficient.</param>
+    /// <param name="west">The west correction coefficient.</param>
+    /// <param name="northWestError">The NW error coefficient.</param>
+    /// <param name="northError">The N error coefficient.</param>
+    /// <param name="northEastError">The NE error coefficient.</param>
+    /// <param name="northDifference">The NN minus N difference coefficient.</param>
+    /// <param name="westDifference">The NW minus W difference coefficient.</param>
+    /// <param name="weight0">The maximum weight of the first prediction.</param>
+    /// <param name="weight1">The maximum weight of the second prediction.</param>
+    /// <param name="weight2">The maximum weight of the third prediction.</param>
+    /// <param name="weight3">The maximum weight of the fourth prediction.</param>
+    private void SetParameters(
+        byte north,
+        byte west,
+        byte northWestError,
+        byte northError,
+        byte northEastError,
+        byte northDifference,
+        byte westDifference,
+        uint weight0,
+        uint weight1,
+        uint weight2,
+        uint weight3)
+    {
+        this.northPredictionCoefficient = north;
+        this.westPredictionCoefficient = west;
+        this.northWestErrorCoefficient = northWestError;
+        this.northErrorCoefficient = northError;
+        this.northEastErrorCoefficient = northEastError;
+        this.northDifferenceCoefficient = northDifference;
+        this.westDifferenceCoefficient = westDifference;
+        this.maximumWeights[0] = weight0;
+        this.maximumWeights[1] = weight1;
+        this.maximumWeights[2] = weight2;
+        this.maximumWeights[3] = weight3;
     }
 
     /// <summary>

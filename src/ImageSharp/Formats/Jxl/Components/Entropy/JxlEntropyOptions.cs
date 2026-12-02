@@ -68,8 +68,12 @@ internal readonly struct JxlEntropyOptions
     /// <param name="zeroPredictor">
     /// Whether the samples use the zero predictor. Then the residuals are the samples, so libjxl searches copies at a lower effort.
     /// </param>
+    /// <param name="modularMode">
+    /// Whether the streams belong to a modular frame. The modular streams of a VarDCT frame get no run copies and no hybrid integer
+    /// search below effort 8, and the zero predictor does not change their copy search.
+    /// </param>
     /// <returns>The options.</returns>
-    public static JxlEntropyOptions ForModular(int effort, bool zeroPredictor)
+    public static JxlEntropyOptions ForModular(int effort, bool zeroPredictor, bool modularMode)
     {
         JxlClustering clustering = JxlClustering.Best;
         JxlHybridUintMethod hybridUintMethod = JxlHybridUintMethod.Best;
@@ -77,18 +81,19 @@ internal readonly struct JxlEntropyOptions
         JxlLz77Method lz77Method;
         if (effort <= 7)
         {
-            // Effort 1 uses the fastest distribution search, efforts 5 to 7 search run copies and two hybrid integer configurations.
+            // Effort 1 uses the fastest distribution search. In a modular frame, efforts 5 to 7 search run copies and two hybrid integer
+            // configurations.
             clustering = JxlClustering.Fast;
             ansHistogramStrategy = effort == 1 ? JxlAnsHistogramStrategy.Fast : JxlAnsHistogramStrategy.Approximate;
-            lz77Method = effort >= 5 ? JxlLz77Method.Rle : JxlLz77Method.None;
-            hybridUintMethod = effort >= 5 ? JxlHybridUintMethod.Fast : JxlHybridUintMethod.None;
+            lz77Method = modularMode && effort >= 5 ? JxlLz77Method.Rle : JxlLz77Method.None;
+            hybridUintMethod = modularMode && effort >= 5 ? JxlHybridUintMethod.Fast : JxlHybridUintMethod.None;
         }
         else
         {
             lz77Method = effort >= 9 ? JxlLz77Method.Optimal : JxlLz77Method.Greedy;
         }
 
-        if (zeroPredictor)
+        if (zeroPredictor && modularMode)
         {
             lz77Method = effort <= 3 ? JxlLz77Method.None
                 : effort <= 5 ? JxlLz77Method.Rle

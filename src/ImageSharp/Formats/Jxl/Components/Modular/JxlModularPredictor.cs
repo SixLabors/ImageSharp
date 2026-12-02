@@ -5,6 +5,7 @@ using System.Numerics;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using System.Runtime.Intrinsics;
+using SixLabors.ImageSharp.Formats.Jxl.Components.Entropy;
 
 namespace SixLabors.ImageSharp.Formats.Jxl.Components.Modular;
 
@@ -96,14 +97,16 @@ internal static class JxlModularPredictor
     /// <summary>
     /// Packs a complete row's clamped-gradient residuals into unsigned zigzag order.
     /// </summary>
+    /// <param name="multiplierShift">The base-two logarithm of the leaf multiplier, from 0 through 30. Each residual is divided by the multiplier.</param>
     /// <param name="row">The nonempty reconstructed source row in signed modular sample units.</param>
     /// <param name="topRow">The preceding row with the same width, or empty for the first row.</param>
     /// <param name="destination">Caller-owned storage for one packed residual per sample, separate from both source rows.</param>
     /// <remarks>
-    /// The caller selects gradient coding only when its residuals fit signed 32-bit storage.
+    /// The caller selects gradient coding only when its residuals fit signed 32-bit storage. A leaf multiplier divides every
+    /// residual of its leaf, so the arithmetic right shift is the exact quotient.
     /// Raw floating-point carriers use <see cref="PackZeroResiduals"/> so their bit patterns need no overflowing subtraction.
     /// </remarks>
-    public static void PackGradientResiduals(ReadOnlySpan<int> row, ReadOnlySpan<int> topRow, Span<uint> destination)
+    public static void PackGradientResiduals(int multiplierShift, ReadOnlySpan<int> row, ReadOnlySpan<int> topRow, Span<uint> destination)
     {
         bool hasTop = !topRow.IsEmpty;
         int edge = hasTop ? topRow[0] : 0;
@@ -111,7 +114,7 @@ internal static class JxlModularPredictor
         // Column zero predicts its above sample, or zero on the first row. Process it before shifted left loads,
         // which must never address column minus one. Equal neighbors give that same edge prediction through the shared operator.
         ReferenceOperator.Apply(row[0], edge, edge, edge, out _, out _, out int first);
-        destination[0] = (uint)((first << 1) ^ (first >> 31));
+        destination[0] = JxlSignedPacking.PackSigned(first >> multiplierShift);
 
         ref int input = ref MemoryMarshal.GetReference(row);
         ref int above = ref MemoryMarshal.GetReference(topRow);
@@ -132,7 +135,7 @@ internal static class JxlModularPredictor
                 Vector512<int> top = hasTop ? Vector512.LoadUnsafe(ref above, (nuint)x) : left;
                 Vector512<int> topLeft = hasTop ? Vector512.LoadUnsafe(ref above, (nuint)(x - 1)) : left;
                 ReferenceOperator.Apply(value, left, top, topLeft, out _, out _, out Vector512<int> residual);
-                ((residual << 1) ^ (residual >> 31)).AsUInt32().StoreUnsafe(ref output, (nuint)x);
+                JxlSignedPacking.PackSigned(residual >> multiplierShift).StoreUnsafe(ref output, (nuint)x);
             }
         }
 
@@ -147,7 +150,7 @@ internal static class JxlModularPredictor
                 Vector256<int> top = hasTop ? Vector256.LoadUnsafe(ref above, (nuint)x) : left;
                 Vector256<int> topLeft = hasTop ? Vector256.LoadUnsafe(ref above, (nuint)(x - 1)) : left;
                 ReferenceOperator.Apply(value, left, top, topLeft, out _, out _, out Vector256<int> residual);
-                ((residual << 1) ^ (residual >> 31)).AsUInt32().StoreUnsafe(ref output, (nuint)x);
+                JxlSignedPacking.PackSigned(residual >> multiplierShift).StoreUnsafe(ref output, (nuint)x);
             }
         }
 
@@ -162,7 +165,7 @@ internal static class JxlModularPredictor
                 Vector128<int> top = hasTop ? Vector128.LoadUnsafe(ref above, (nuint)x) : left;
                 Vector128<int> topLeft = hasTop ? Vector128.LoadUnsafe(ref above, (nuint)(x - 1)) : left;
                 ReferenceOperator.Apply(value, left, top, topLeft, out _, out _, out Vector128<int> residual);
-                ((residual << 1) ^ (residual >> 31)).AsUInt32().StoreUnsafe(ref output, (nuint)x);
+                JxlSignedPacking.PackSigned(residual >> multiplierShift).StoreUnsafe(ref output, (nuint)x);
             }
         }
 
@@ -171,7 +174,7 @@ internal static class JxlModularPredictor
         {
             int left = row[x - 1];
             ReferenceOperator.Apply(row[x], left, hasTop ? topRow[x] : left, hasTop ? topRow[x - 1] : left, out _, out _, out int residual);
-            destination[x] = (uint)((residual << 1) ^ (residual >> 31));
+            destination[x] = JxlSignedPacking.PackSigned(residual >> multiplierShift);
         }
     }
 
@@ -196,7 +199,7 @@ internal static class JxlModularPredictor
             for (nuint block = 0; block < count; block++, x += Vector512<int>.Count)
             {
                 Vector512<int> value = Vector512.LoadUnsafe(ref input, (nuint)x);
-                ((value << 1) ^ (value >> 31)).AsUInt32().StoreUnsafe(ref output, (nuint)x);
+                JxlSignedPacking.PackSigned(value).StoreUnsafe(ref output, (nuint)x);
             }
         }
 
@@ -207,7 +210,7 @@ internal static class JxlModularPredictor
             for (nuint block = 0; block < count; block++, x += Vector256<int>.Count)
             {
                 Vector256<int> value = Vector256.LoadUnsafe(ref input, (nuint)x);
-                ((value << 1) ^ (value >> 31)).AsUInt32().StoreUnsafe(ref output, (nuint)x);
+                JxlSignedPacking.PackSigned(value).StoreUnsafe(ref output, (nuint)x);
             }
         }
 
@@ -218,14 +221,14 @@ internal static class JxlModularPredictor
             for (nuint block = 0; block < count; block++, x += Vector128<int>.Count)
             {
                 Vector128<int> value = Vector128.LoadUnsafe(ref input, (nuint)x);
-                ((value << 1) ^ (value >> 31)).AsUInt32().StoreUnsafe(ref output, (nuint)x);
+                JxlSignedPacking.PackSigned(value).StoreUnsafe(ref output, (nuint)x);
             }
         }
 
         for (; x < row.Length; x++)
         {
             int value = row[x];
-            destination[x] = (uint)((value << 1) ^ (value >> 31));
+            destination[x] = JxlSignedPacking.PackSigned(value);
         }
     }
 

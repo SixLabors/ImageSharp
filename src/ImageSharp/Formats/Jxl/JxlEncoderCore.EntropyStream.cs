@@ -102,13 +102,6 @@ internal sealed partial class JxlEncoderCore
     /// Writes one entropy-coded stream with the entropy options of its stream type: the stream header with the entropy code, then the
     /// values.
     /// </summary>
-    /// <remarks>
-    /// The method follows libjxl for one stream. It counts the 4/2/0 tokens of each context, and the copy search of the options selects
-    /// copies of earlier values. The histograms of the contexts, with the copy lengths and the copy distances, go to clusters. The stream
-    /// uses prefix codes for forced prefix codes, fewer than 100 tokens, the fastest clustering, or contexts with one symbol each, and ANS
-    /// for the other streams. A stream with one context, one cluster, the 4/2/0 configuration and prefix codes writes its literals with
-    /// the vector field operator.
-    /// </remarks>
     /// <param name="options">The entropy options of the stream type.</param>
     /// <param name="values">
     /// The unsigned values, in stream order. The stream has at least one value: the callers write no stream for an empty modular channel,
@@ -126,16 +119,64 @@ internal sealed partial class JxlEncoderCore
         int distanceMultiplier,
         Span<byte> output)
     {
-        // One pass gives the 4/2/0 token counts and the runs of values equal to the value before them. A run has at least 3 values, and
-        // a different value ends it, so the stream has fewer than n / 4 + 1 runs. The counts of a stream without contexts go to four
-        // partial histograms, so the count rows have at least four histograms.
-        int runCapacity = 2 * ((values.Length / (CopyMinimumLength + 1)) + 1);
+        // One stream is the shortest list of streams that share a code. The header with the code comes first, then the tokens.
+        using EntropyStreams streams = this.WriteStreamsCode(options, values, contexts, contextCount, [0, values.Length], [distanceMultiplier], output);
+        this.WriteStreamTokens(streams, 0, values, contexts, output);
+    }
+
+    /// <summary>
+    /// Builds the entropy code that one or more streams share and writes the stream header with the code. The result keeps the tokens of
+    /// each stream for <see cref="WriteStreamTokens"/>.
+    /// </summary>
+    /// <remarks>
+    /// The method follows libjxl for a list of streams. It counts the 4/2/0 tokens of each context in all streams, and the copy search of
+    /// the options selects copies inside each stream: a copy never crosses a stream boundary, because each stream starts a new decoder
+    /// history. libjxl keeps the copies of all streams only when they save more than 0.2 bits for each value plus 16 bits. The histograms
+    /// of the contexts, with the copy lengths and the copy distances, go to clusters. The streams use prefix codes for forced prefix codes,
+    /// fewer than 100 tokens, the fastest clustering, or contexts with one symbol each, and ANS for the other streams.
+    /// </remarks>
+    /// <param name="options">The entropy options of the stream type.</param>
+    /// <param name="values">The unsigned values of all streams, stream after stream, each in stream order.</param>
+    /// <param name="contexts">The context of each value, or empty when all values use context 0.</param>
+    /// <param name="contextCount">The number of contexts of the stream syntax.</param>
+    /// <param name="streamStarts">The index of the first value of each stream, then the value count.</param>
+    /// <param name="rowWidths">The row width of each stream for the short copy distances, or 0 for a stream without rows.</param>
+    /// <param name="output">The retained output buffer.</param>
+    /// <returns>The entropy code with the tokens of each stream. The caller disposes it.</returns>
+    private EntropyStreams WriteStreamsCode(
+        in JxlEntropyOptions options,
+        ReadOnlySpan<uint> values,
+        ReadOnlySpan<uint> contexts,
+        int contextCount,
+        ReadOnlySpan<int> streamStarts,
+        ReadOnlySpan<int> rowWidths,
+        Span<byte> output)
+    {
+        // One pass over each stream gives the 4/2/0 token counts and the runs of values equal to the value before them. A run has at
+        // least 3 values, and a different value or the end of its stream ends it, so a stream of n values has fewer than n / 4 + 1 runs.
+        // The counts of streams without contexts go to four partial histograms, so the count rows have at least four histograms.
+        int streamCount = rowWidths.Length;
+        int runCapacity = 2 * ((values.Length / (CopyMinimumLength + 1)) + streamCount);
         int countRows = Math.Max(4, contextCount);
-        using IMemoryOwner<int> runOwner = this.memoryAllocator.Allocate<int>(runCapacity);
+        using IMemoryOwner<int> runOwner = this.memoryAllocator.Allocate<int>(runCapacity + streamCount + 1);
         using IMemoryOwner<uint> tokenCountOwner = this.memoryAllocator.Allocate<uint>(countRows * TokenAlphabetSize, AllocationOptions.Clean);
         Span<int> runs = runOwner.GetSpan()[..runCapacity];
+        Span<int> runStarts = runOwner.GetSpan().Slice(runCapacity, streamCount + 1);
         Span<uint> tokenCounts = tokenCountOwner.GetSpan()[..(countRows * TokenAlphabetSize)];
-        int runCount = CountTokens(values, tokenCounts, runs);
+        int runCount = 0;
+        for (int stream = 0; stream < streamCount; stream++)
+        {
+            runStarts[stream] = runCount;
+            int start = streamStarts[stream];
+            int length = streamStarts[stream + 1] - start;
+            if (length != 0)
+            {
+                ReadOnlySpan<uint> streamContexts = contexts.IsEmpty ? [] : contexts.Slice(start, length);
+                runCount += CountTokens(values.Slice(start, length), streamContexts, tokenCounts, runs[(2 * runCount)..]);
+            }
+        }
+
+        runStarts[streamCount] = runCount;
         if (contexts.IsEmpty)
         {
             // The four partial histograms give the token counts of context 0.
@@ -145,56 +186,107 @@ internal sealed partial class JxlEncoderCore
                     + tokenCounts[(3 * TokenAlphabetSize) + token];
             }
         }
-        else
-        {
-            // A stream with contexts is short: the MA tree, the ICC stream. Its counts go to the row of each context.
-            tokenCounts.Clear();
-            for (int i = 0; i < values.Length; i++)
-            {
-                JxlHybridUint.Encode420(values[i], out uint token, out _, out _);
-                tokenCounts[((int)contexts[i] * TokenAlphabetSize) + (int)token]++;
-            }
-        }
 
-        // The partial rows of a stream without contexts are no longer needed. The copy search reads one row for each context.
+        // The partial rows of streams without contexts are no longer needed. The copy search reads one row for each context.
         tokenCounts = tokenCounts[..(contextCount * TokenAlphabetSize)];
 
-        // The copies: the start, the length and the distance symbol of each copy, in stream order. A copy covers at least 3 values.
-        int copyCapacity = 3 * ((values.Length / CopyMinimumLength) + 1);
-        using IMemoryOwner<int> copyOwner = this.memoryAllocator.Allocate<int>(copyCapacity);
-        Span<int> copies = copyOwner.GetSpan()[..copyCapacity];
-        int copyCount = this.FindCopies(options, values, contexts, contextCount, tokenCounts, runs[..(2 * runCount)], distanceMultiplier, copies);
-        copies = copies[..(3 * copyCount)];
+        // The copies of each stream: the start in the stream, the length and the distance symbol of each copy, in stream order. A copy
+        // covers at least 3 values, so a stream of n values has at most n / 3 copies. The index storage then holds the first copy and the
+        // first token of each stream, each with the end of the last stream.
+        int copyCapacity = 3 * ((values.Length / CopyMinimumLength) + streamCount);
+        IMemoryOwner<int> indexOwner = this.memoryAllocator.Allocate<int>(copyCapacity + (2 * (streamCount + 1)));
+        Span<int> copies = indexOwner.GetSpan()[..copyCapacity];
+        Span<int> copyStarts = indexOwner.GetSpan().Slice(copyCapacity, streamCount + 1);
+        Span<int> tokenStarts = indexOwner.GetSpan().Slice(copyCapacity + streamCount + 1, streamCount + 1);
+        int copyCount = this.FindCopies(options, values, contexts, contextCount, tokenCounts, runs, runStarts, streamStarts, rowWidths, copies, copyStarts);
         bool useCopies = copyCount > 0;
 
-        // The tokens of the stream in order, with the context of each token. A copy gives a length token in the context of its first
-        // value, marked with the copy length flag, and a distance token in the distance context after the contexts of the syntax.
-        // Each copy replaces its values with two tokens, so the token count is the value count less the copied values plus two for
-        // each copy.
-        int copiedValues = 0;
-        for (int c = 0; c < copyCount; c++)
+        // Without copies, the values are the tokens with their own contexts, and the run search already counted their 4/2/0 tokens. Then
+        // the streams need no token copy and no second count.
+        ReadOnlySpan<uint> tokenValues = values;
+        ReadOnlySpan<uint> tokenContexts = contexts;
+        ReadOnlySpan<uint> literalCounts = tokenCounts;
+        IMemoryOwner<uint>? tokenOwner = null;
+        int tokenCount = values.Length;
+        streamStarts.CopyTo(tokenStarts);
+        if (useCopies)
         {
-            copiedValues += copies[(3 * c) + 1];
+            // The tokens of each stream in order, with the context of each token. A copy gives a length token in the context of its
+            // first value, marked with the copy length flag, and a distance token in the distance context after the contexts of the
+            // syntax. Each copy replaces its values with two tokens, so a stream has its value count less the copied values plus two
+            // tokens for each copy.
+            int copiedValues = 0;
+            for (int c = 0; c < copyCount; c++)
+            {
+                copiedValues += copies[(3 * c) + 1];
+            }
+
+            tokenCount = values.Length - copiedValues + (2 * copyCount);
+            tokenOwner = this.memoryAllocator.Allocate<uint>(2 * tokenCount);
+            Span<uint> storedValues = tokenOwner.GetSpan()[..tokenCount];
+            Span<uint> storedContexts = tokenOwner.GetSpan().Slice(tokenCount, tokenCount);
+            int written = 0;
+            for (int stream = 0; stream < streamCount; stream++)
+            {
+                int start = streamStarts[stream];
+                int length = streamStarts[stream + 1] - start;
+                ReadOnlySpan<int> streamCopies = copies[(3 * copyStarts[stream])..(3 * copyStarts[stream + 1])];
+                int streamTokens = length + (2 * (streamCopies.Length / 3));
+                for (int c = 1; c < streamCopies.Length; c += 3)
+                {
+                    streamTokens -= streamCopies[c];
+                }
+
+                tokenStarts[stream] = written;
+                ReadOnlySpan<uint> streamContexts = contexts.IsEmpty ? [] : contexts.Slice(start, length);
+                GetTokens(
+                    values.Slice(start, length),
+                    streamContexts,
+                    streamCopies,
+                    contextCount,
+                    storedValues.Slice(written, streamTokens),
+                    storedContexts.Slice(written, streamTokens));
+
+                written += streamTokens;
+            }
+
+            tokenStarts[streamCount] = written;
+            tokenValues = storedValues;
+            tokenContexts = storedContexts;
+            literalCounts = [];
         }
 
-        int tokenCount = values.Length - copiedValues + (2 * copyCount);
-        using IMemoryOwner<uint> tokenOwner = this.memoryAllocator.Allocate<uint>(2 * tokenCount);
-        Span<uint> tokenValues = tokenOwner.GetSpan()[..tokenCount];
-        Span<uint> tokenContexts = tokenOwner.GetSpan().Slice(tokenCount, tokenCount);
-        GetTokens(values, contexts, copies, contextCount, tokenValues, tokenContexts);
+        // The entropy code of all streams from their tokens. The contexts of the streams are the contexts of their syntax.
+        EntropyCode code = this.WriteEntropyCode(options, tokenValues, tokenContexts, contextCount, useCopies, [], literalCounts, output);
+        return new EntropyStreams(code, indexOwner, streamCount, copyCapacity, tokenOwner, tokenCount);
+    }
 
-        // The entropy code of the stream from its tokens. The contexts of the stream are the contexts of its syntax.
-        using EntropyCode code = this.WriteEntropyCode(options, tokenValues, tokenContexts, contextCount, useCopies, [], output);
-
-        // The codes are ready, so the tokens follow in stream order. One cluster with the 4/2/0 configuration and prefix codes writes its
-        // literals with the vector field operator.
+    /// <summary>
+    /// Writes the tokens of one stream with the entropy code that it shares with the other streams of <see cref="WriteStreamsCode"/>.
+    /// </summary>
+    /// <param name="streams">The entropy code and the tokens of the streams.</param>
+    /// <param name="stream">The index of the stream.</param>
+    /// <param name="values">The values of the stream, as the code got them.</param>
+    /// <param name="contexts">The contexts of the values of the stream, or empty when all values use context 0.</param>
+    /// <param name="output">The retained output buffer.</param>
+    private void WriteStreamTokens(in EntropyStreams streams, int stream, ReadOnlySpan<uint> values, ReadOnlySpan<uint> contexts, Span<byte> output)
+    {
+        // One cluster with the 4/2/0 configuration and prefix codes writes its literals with the vector field operator.
+        EntropyCode code = streams.Code;
         if (code.UsesPrefixCodes && code.ClusterCount == 1 && code.Configurations[0].Is420)
         {
-            this.WriteSingleClusterTokens(values, copies, code.MinimumSymbol, code.Lengths, code.Codes, output);
+            this.WriteSingleClusterTokens(values, streams.GetCopies(stream), code.MinimumSymbol, code.Lengths, code.Codes, output);
             return;
         }
 
-        this.WriteEntropyTokens(code, tokenValues, tokenContexts, output);
+        // Without copies, the values are the tokens with their own contexts.
+        if (streams.HasTokens)
+        {
+            this.WriteEntropyTokens(code, streams.GetTokenValues(stream), streams.GetTokenContexts(stream), output);
+            return;
+        }
+
+        this.WriteEntropyTokens(code, values, contexts, output);
     }
 
     /// <summary>
@@ -217,6 +309,10 @@ internal sealed partial class JxlEncoderCore
     /// The token context of each context of the stored context map, or -1 for a context without tokens, which gets cluster 0. Empty when
     /// the token contexts are the contexts of the stored map.
     /// </param>
+    /// <param name="literalCounts">
+    /// The 4/2/0 token counts of streams without copies, with <see cref="TokenAlphabetSize"/> counts for each context, when the caller
+    /// has them, else empty. Then the method does not count the tokens again.
+    /// </param>
     /// <param name="output">The retained output buffer.</param>
     /// <returns>The entropy code. The caller disposes it.</returns>
     private EntropyCode WriteEntropyCode(
@@ -226,6 +322,7 @@ internal sealed partial class JxlEncoderCore
         int contextCount,
         bool useCopies,
         ReadOnlySpan<int> mappedContexts,
+        ReadOnlySpan<uint> literalCounts,
         Span<byte> output)
     {
         // The coded symbols of each context with the configuration of the options. A copy of fewer than 2^31 values has a 0/0/0 length
@@ -244,20 +341,32 @@ internal sealed partial class JxlEncoderCore
 
         using IMemoryOwner<uint> symbolCountOwner = this.memoryAllocator.Allocate<uint>(symbolContexts * stride, AllocationOptions.Clean);
         Span<uint> symbolCounts = symbolCountOwner.GetSpan()[..(symbolContexts * stride)];
-        for (int i = 0; i < tokenValues.Length; i++)
+        if (!literalCounts.IsEmpty && configuration.Is420)
         {
-            uint context = tokenContexts[i];
-            if (context >= JxlHybridUintSearch.CopyLengthFlag)
+            // The caller counted the 4/2/0 tokens of each context of streams without copies. Each row goes to the row of its context.
+            for (int c = 0; c < contextCount; c++)
             {
-                // A copy length uses the 0/0/0 configuration of the stream header, and its symbol follows the first copy symbol.
-                JxlHybridUint.Zero.Encode(tokenValues[i], out uint lengthToken, out _, out _);
-                symbolCounts[((int)(context ^ JxlHybridUintSearch.CopyLengthFlag) * stride) + minimumSymbol + (int)lengthToken]++;
+                literalCounts.Slice(c * TokenAlphabetSize, TokenAlphabetSize).CopyTo(symbolCounts[(c * stride)..]);
             }
-            else
+        }
+        else
+        {
+            for (int i = 0; i < tokenValues.Length; i++)
             {
-                // A literal and a copy distance use the configuration of their cluster. The distance context is the last row.
-                configuration.Encode(tokenValues[i], out uint token, out _, out _);
-                symbolCounts[((int)context * stride) + (int)token]++;
+                // An empty context span means that all tokens use context 0.
+                uint context = tokenContexts.IsEmpty ? 0U : tokenContexts[i];
+                if (context >= JxlHybridUintSearch.CopyLengthFlag)
+                {
+                    // A copy length uses the 0/0/0 configuration of the stream header, and its symbol follows the first copy symbol.
+                    JxlHybridUint.Zero.Encode(tokenValues[i], out uint lengthToken, out _, out _);
+                    symbolCounts[((int)(context ^ JxlHybridUintSearch.CopyLengthFlag) * stride) + minimumSymbol + (int)lengthToken]++;
+                }
+                else
+                {
+                    // A literal and a copy distance use the configuration of their cluster. The distance context is the last row.
+                    configuration.Encode(tokenValues[i], out uint token, out _, out _);
+                    symbolCounts[((int)context * stride) + (int)token]++;
+                }
             }
         }
 
@@ -389,21 +498,26 @@ internal sealed partial class JxlEncoderCore
     }
 
     /// <summary>
-    /// Finds the copies of a stream with the copy search of its options, as libjxl does.
+    /// Finds the copies of a list of streams with the copy search of their options, as libjxl does.
     /// </summary>
     /// <remarks>
-    /// The run search copies runs of values equal to the value before them. The greedy search copies the longest match at each position
-    /// and keeps the copies when they save bits by the fixed copy costs of libjxl. The optimal search runs the greedy search first. When
-    /// the greedy copies save bits, it estimates the token costs from the greedy tokens and finds the cheapest literals and copies.
+    /// The run search copies runs of values equal to the value before them. The greedy search copies the longest match at each position.
+    /// The optimal search runs the greedy search first. When the greedy copies save bits, it estimates the token costs from the greedy
+    /// tokens of all streams and finds the cheapest literals and copies of each stream. libjxl keeps the run and greedy copies of all
+    /// streams only when they save more than 0.2 bits for each value plus 16 bits. Each stream has its own matches, and a copy never
+    /// crosses a stream boundary.
     /// </remarks>
-    /// <param name="options">The entropy options of the stream.</param>
-    /// <param name="values">The values of the stream.</param>
+    /// <param name="options">The entropy options of the streams.</param>
+    /// <param name="values">The values of all streams.</param>
     /// <param name="contexts">The context of each value, or empty when all values use context 0.</param>
     /// <param name="contextCount">The number of contexts of the stream syntax.</param>
-    /// <param name="tokenCounts">The 4/2/0 token counts, with <see cref="TokenAlphabetSize"/> counts for each context.</param>
-    /// <param name="runs">The runs of values equal to the value before them: the start, then the length of each run.</param>
-    /// <param name="distanceMultiplier">The row width of the stream, or 0.</param>
-    /// <param name="copies">Receives the start, the length and the distance symbol of each copy.</param>
+    /// <param name="tokenCounts">The 4/2/0 token counts of all streams, with <see cref="TokenAlphabetSize"/> counts for each context.</param>
+    /// <param name="runs">The runs of each stream: the start in its stream, then the length of each run.</param>
+    /// <param name="runStarts">The index of the first run of each stream, then the run count.</param>
+    /// <param name="streamStarts">The index of the first value of each stream, then the value count.</param>
+    /// <param name="rowWidths">The row width of each stream, or 0.</param>
+    /// <param name="copies">Receives the start in its stream, the length and the distance symbol of each copy, stream after stream.</param>
+    /// <param name="copyStarts">Receives the index of the first copy of each stream, then the copy count.</param>
     /// <returns>The number of copies.</returns>
     private int FindCopies(
         in JxlEntropyOptions options,
@@ -412,47 +526,101 @@ internal sealed partial class JxlEncoderCore
         int contextCount,
         ReadOnlySpan<uint> tokenCounts,
         ReadOnlySpan<int> runs,
-        int distanceMultiplier,
-        Span<int> copies)
+        ReadOnlySpan<int> runStarts,
+        ReadOnlySpan<int> streamStarts,
+        ReadOnlySpan<int> rowWidths,
+        Span<int> copies,
+        Span<int> copyStarts)
     {
+        int streamCount = rowWidths.Length;
+        copyStarts.Clear();
         if (options.Lz77Method == JxlLz77Method.None || values.Length <= CopyMinimumLength)
         {
             return 0;
         }
 
-        using IMemoryOwner<float> bitOwner = this.memoryAllocator.Allocate<float>(tokenCounts.Length);
+        // The token costs of each context, then the copy penalty of each context.
+        using IMemoryOwner<float> bitOwner = this.memoryAllocator.Allocate<float>(tokenCounts.Length + contextCount);
         Span<float> tokenBits = bitOwner.GetSpan()[..tokenCounts.Length];
         GetTokenBits(tokenCounts, TokenAlphabetSize, options.ForcePrefixCodes, tokenBits);
+        float minimumSaving = (values.Length * 0.2F) + 16;
+        float saving = 0;
+        int copyCount = 0;
         if (options.Lz77Method == JxlLz77Method.Rle)
         {
-            // A run copy has distance 1: the short distance symbol 1, (1, 0), of a stream with rows, else the symbol 0.
-            int runCopyCount = SelectRunCopies(values, contexts, tokenBits, runs, distanceMultiplier != 0 ? 1 : 0, copies, out float runSaving);
-            return runSaving > (values.Length * 0.2F) + 16 ? runCopyCount : 0;
+            for (int stream = 0; stream < streamCount; stream++)
+            {
+                // A run copy has distance 1: the short distance symbol 1, (1, 0), of a stream with rows, else the symbol 0.
+                int start = streamStarts[stream];
+                int length = streamStarts[stream + 1] - start;
+                ReadOnlySpan<uint> streamContexts = contexts.IsEmpty ? [] : contexts.Slice(start, length);
+                ReadOnlySpan<int> streamRuns = runs[(2 * runStarts[stream])..(2 * runStarts[stream + 1])];
+                copyStarts[stream] = copyCount;
+                copyCount += SelectRunCopies(
+                    values.Slice(start, length),
+                    streamContexts,
+                    tokenBits,
+                    streamRuns,
+                    rowWidths[stream] != 0 ? 1 : 0,
+                    copies[(3 * copyCount)..],
+                    out float streamSaving);
+
+                saving += streamSaving;
+            }
+
+            copyStarts[streamCount] = copyCount;
+            if (saving > minimumSaving)
+            {
+                return copyCount;
+            }
+
+            copyStarts.Clear();
+            return 0;
         }
 
-        // The match search reads the values as a plane at their flat positions, and finds the longest match at each position with the
-        // window of libjxl. A row must fit one buffer of the allocator, so the rows have at most one buffer of values. The positions past
-        // the values are not read, because the search and the parses take the value count.
-        int width = Math.Min(values.Length, Math.Max(1, this.memoryAllocator.GetBufferCapacityInBytes() / sizeof(uint)));
-        int height = ((values.Length - 1) / width) + 1;
-        using Buffer2D<uint> plane = this.memoryAllocator.Allocate2D<uint>(width, height);
-        using Buffer2D<uint> offsetLength = this.memoryAllocator.Allocate2D<uint>(width, height);
-        for (int y = 0; y < height; y++)
+        // The penalty of a context is 6 bits less the mean cost of its tokens, and at least 0: a copy symbol costs more in a context
+        // whose tokens are cheap.
+        Span<float> penalties = bitOwner.GetSpan().Slice(tokenCounts.Length, contextCount);
+        for (int c = 0; c < contextCount; c++)
         {
-            int start = y * width;
-            values.Slice(start, Math.Min(width, values.Length - start)).CopyTo(plane.DangerousGetRowSpan(y));
+            float totalCost = 0;
+            uint total = 0;
+            for (int token = 0; token < TokenAlphabetSize; token++)
+            {
+                uint count = tokenCounts[(c * TokenAlphabetSize) + token];
+                total += count;
+                totalCost += tokenBits[(c * TokenAlphabetSize) + token] * count;
+            }
+
+            penalties[c] = Math.Max(0F, 6F - (totalCost / (total + 1e-8F)));
         }
 
+        // The greedy parse copies each match of at least the shortest copy length. libjxl keeps the copies only when they save enough
+        // bits. The optimal search also stops there, because it needs the greedy tokens for its costs.
         int candidates = options.Lz77Method == JxlLz77Method.Optimal ? OptimalCopyCandidates : GreedyCopyCandidates;
-        Lz77HashChain.Fill(this.memoryAllocator, plane, values.Length, distanceMultiplier, candidates, Lz77HashChain.MaxWindowSize, false, offsetLength);
-
-        // The greedy parse copies each match of at least the shortest copy length. libjxl keeps the copies only when they save more than
-        // 0.2 bits for each value plus 16 bits. The optimal search also stops there, because it needs the greedy tokens for its costs.
-        CopyWriter writer = new(copies, distanceMultiplier);
-        Lz77Parser.ParseGreedy(offsetLength, values.Length, CopyMinimumLength, CopyMinimumLength, ref writer);
-        int copyCount = writer.Count;
-        if (this.GetGreedySaving(values, contexts, tokenCounts, tokenBits, copies[..(3 * copyCount)]) <= (values.Length * 0.2F) + 16)
+        for (int stream = 0; stream < streamCount; stream++)
         {
+            int start = streamStarts[stream];
+            int length = streamStarts[stream + 1] - start;
+            copyStarts[stream] = copyCount;
+            if (length <= CopyMinimumLength)
+            {
+                continue;
+            }
+
+            ReadOnlySpan<uint> streamValues = values.Slice(start, length);
+            ReadOnlySpan<uint> streamContexts = contexts.IsEmpty ? [] : contexts.Slice(start, length);
+            using Buffer2D<uint> offsetLength = this.FindMatches(streamValues, rowWidths[stream], candidates);
+            CopyWriter writer = new(copies[(3 * copyCount)..], rowWidths[stream]);
+            Lz77Parser.ParseGreedy(offsetLength, length, CopyMinimumLength, CopyMinimumLength, ref writer);
+            saving += GetGreedySaving(streamValues, streamContexts, tokenBits, penalties, copies.Slice(3 * copyCount, 3 * writer.Count));
+            copyCount += writer.Count;
+        }
+
+        copyStarts[streamCount] = copyCount;
+        if (saving <= minimumSaving)
+        {
+            copyStarts.Clear();
             return 0;
         }
 
@@ -461,9 +629,8 @@ internal sealed partial class JxlEncoderCore
             return copyCount;
         }
 
-        // The optimal search estimates its token costs from the tokens of the greedy copies, with one more context for the distances.
-        // Each context row holds the 4/2/0 literal tokens, below 128, then the 33 copy length tokens. The parse reuses the matches of the
-        // hash chain, and libjxl keeps all its copies without a saving test.
+        // The optimal search estimates its token costs from the tokens of the greedy copies of all streams, with one more context for
+        // the distances. Each context row holds the 4/2/0 literal tokens, below 128, then the 33 copy length tokens.
         int stride = TokenAlphabetSize + 33;
         int costRows = contextCount + 1;
         using IMemoryOwner<uint> countOwner = this.memoryAllocator.Allocate<uint>(costRows * stride, AllocationOptions.Clean);
@@ -471,14 +638,68 @@ internal sealed partial class JxlEncoderCore
         Span<uint> counts = countOwner.GetSpan()[..(costRows * stride)];
         Span<float> bits = costOwner.GetSpan()[..(costRows * stride)];
         Span<float> lengthBits = costOwner.GetSpan().Slice(costRows * stride, 33);
-        CountGreedyTokens(values, contexts, copies[..(3 * copyCount)], contextCount, stride, counts);
+        for (int stream = 0; stream < streamCount; stream++)
+        {
+            int start = streamStarts[stream];
+            int length = streamStarts[stream + 1] - start;
+            ReadOnlySpan<uint> streamContexts = contexts.IsEmpty ? [] : contexts.Slice(start, length);
+            ReadOnlySpan<int> streamCopies = copies[(3 * copyStarts[stream])..(3 * copyStarts[stream + 1])];
+            CountGreedyTokens(values.Slice(start, length), streamContexts, streamCopies, contextCount, stride, counts);
+        }
+
         GetTokenBits(counts, stride, options.ForcePrefixCodes, bits);
         GetCopyLengthBits(counts, stride, contextCount, options.ForcePrefixCodes, lengthBits);
 
-        CopyCost cost = new(values, contexts, bits, lengthBits, stride, contextCount);
-        writer = new CopyWriter(copies, distanceMultiplier);
-        Lz77Parser.ParseOptimal(this.memoryAllocator, offsetLength, values.Length, distanceMultiplier, CopyMinimumLength, ref cost, ref writer);
-        return writer.Count;
+        // The greedy copies are counted, so the optimal copies replace them. libjxl builds the matches of each stream again for the
+        // optimal parse, and keeps all its copies without a saving test.
+        copyCount = 0;
+        for (int stream = 0; stream < streamCount; stream++)
+        {
+            int start = streamStarts[stream];
+            int length = streamStarts[stream + 1] - start;
+            copyStarts[stream] = copyCount;
+            if (length <= CopyMinimumLength)
+            {
+                continue;
+            }
+
+            ReadOnlySpan<uint> streamValues = values.Slice(start, length);
+            ReadOnlySpan<uint> streamContexts = contexts.IsEmpty ? [] : contexts.Slice(start, length);
+            using Buffer2D<uint> offsetLength = this.FindMatches(streamValues, rowWidths[stream], candidates);
+            CopyCost cost = new(streamValues, streamContexts, bits, lengthBits, stride, contextCount);
+            CopyWriter writer = new(copies[(3 * copyCount)..], rowWidths[stream]);
+            Lz77Parser.ParseOptimal(this.memoryAllocator, offsetLength, length, rowWidths[stream], CopyMinimumLength, ref cost, ref writer);
+            copyCount += writer.Count;
+        }
+
+        copyStarts[streamCount] = copyCount;
+        return copyCount;
+    }
+
+    /// <summary>
+    /// Finds the longest match at each position of one stream with the window of libjxl.
+    /// </summary>
+    /// <param name="values">The values of the stream. The stream has more than <see cref="CopyMinimumLength"/> values.</param>
+    /// <param name="distanceMultiplier">The row width of the stream, or 0.</param>
+    /// <param name="candidates">The number of chain candidates of the search.</param>
+    /// <returns>The offset and the length of the match at each flat position. The caller disposes it.</returns>
+    private Buffer2D<uint> FindMatches(ReadOnlySpan<uint> values, int distanceMultiplier, int candidates)
+    {
+        // The match search reads the values as a plane at their flat positions. A row must fit one buffer of the allocator, so the rows
+        // have at most one buffer of values. The positions past the values are not read, because the search and the parses take the
+        // value count.
+        int width = Math.Min(values.Length, Math.Max(1, this.memoryAllocator.GetBufferCapacityInBytes() / sizeof(uint)));
+        int height = ((values.Length - 1) / width) + 1;
+        using Buffer2D<uint> plane = this.memoryAllocator.Allocate2D<uint>(width, height);
+        Buffer2D<uint> offsetLength = this.memoryAllocator.Allocate2D<uint>(width, height);
+        for (int y = 0; y < height; y++)
+        {
+            int start = y * width;
+            values.Slice(start, Math.Min(width, values.Length - start)).CopyTo(plane.DangerousGetRowSpan(y));
+        }
+
+        Lz77HashChain.Fill(this.memoryAllocator, plane, values.Length, distanceMultiplier, candidates, Lz77HashChain.MaxWindowSize, false, offsetLength);
+        return offsetLength;
     }
 
     /// <summary>
@@ -533,36 +754,17 @@ internal sealed partial class JxlEncoderCore
     /// </summary>
     /// <param name="values">The values of the stream.</param>
     /// <param name="contexts">The context of each value, or empty when all values use context 0.</param>
-    /// <param name="tokenCounts">The 4/2/0 token counts, with <see cref="TokenAlphabetSize"/> counts for each context.</param>
     /// <param name="tokenBits">The cost of each 4/2/0 token of each context.</param>
+    /// <param name="penalties">The penalty of a new copy symbol in each context.</param>
     /// <param name="copies">The start, the length and the distance symbol of each copy.</param>
     /// <returns>The estimated saving in bits.</returns>
-    private float GetGreedySaving(
+    private static float GetGreedySaving(
         ReadOnlySpan<uint> values,
         ReadOnlySpan<uint> contexts,
-        ReadOnlySpan<uint> tokenCounts,
         ReadOnlySpan<float> tokenBits,
+        ReadOnlySpan<float> penalties,
         ReadOnlySpan<int> copies)
     {
-        // The penalty of a context is 6 bits less the mean cost of its tokens, and at least 0: a copy symbol costs more in a context
-        // whose tokens are cheap.
-        int contextCount = tokenCounts.Length / TokenAlphabetSize;
-        using IMemoryOwner<float> penaltyOwner = this.memoryAllocator.Allocate<float>(contextCount);
-        Span<float> penalties = penaltyOwner.GetSpan()[..contextCount];
-        for (int c = 0; c < contextCount; c++)
-        {
-            float totalCost = 0;
-            uint total = 0;
-            for (int token = 0; token < TokenAlphabetSize; token++)
-            {
-                uint count = tokenCounts[(c * TokenAlphabetSize) + token];
-                total += count;
-                totalCost += tokenBits[(c * TokenAlphabetSize) + token] * count;
-            }
-
-            penalties[c] = Math.Max(0F, 6F - (totalCost / (total + 1e-8F)));
-        }
-
         // Each copy saves the cost of its literals by the token costs of the stream, less the fixed libjxl cost of its length and
         // distance tokens, less the penalty of its context.
         float saving = 0;
@@ -961,8 +1163,9 @@ internal sealed partial class JxlEncoderCore
             for (; i < end; i++)
             {
                 // The token gives its symbol and extra bits with the configuration of its cluster. A copy length uses the 0/0/0
-                // configuration of the stream header and follows the first copy symbol in the code of its cluster.
-                uint context = tokenContexts[i];
+                // configuration of the stream header and follows the first copy symbol in the code of its cluster. An empty context
+                // span means that all tokens use context 0.
+                uint context = tokenContexts.IsEmpty ? 0U : tokenContexts[i];
                 int offset;
                 int symbol;
                 int bitCount;
@@ -1011,6 +1214,13 @@ internal sealed partial class JxlEncoderCore
         ReadOnlySpan<ushort> tables,
         Span<byte> output)
     {
+        // One cluster with the 4/2/0 configuration and all tokens in context 0 codes the values directly, with no packed copy.
+        if (tokenContexts.IsEmpty && configurations.Length == 1 && configurations[0].Is420)
+        {
+            this.WriteAnsValues(tokenValues, tables, output);
+            return;
+        }
+
         // The ANS coder visits the tokens in reverse order, so it needs all tokens of the stream first.
         using IMemoryOwner<ulong> packedOwner = this.memoryAllocator.Allocate<ulong>(tokenValues.Length);
         Span<ulong> packed = packedOwner.GetSpan()[..tokenValues.Length];
@@ -1018,7 +1228,7 @@ internal sealed partial class JxlEncoderCore
         // Each packed token holds its cluster, its symbol and its extra bits, in the layout of PackAnsToken.
         for (int i = 0; i < tokenValues.Length; i++)
         {
-            uint context = tokenContexts[i];
+            uint context = tokenContexts.IsEmpty ? 0U : tokenContexts[i];
             if (context >= JxlHybridUintSearch.CopyLengthFlag)
             {
                 int cluster = contextMap[(int)(context ^ JxlHybridUintSearch.CopyLengthFlag)];
@@ -1314,6 +1524,117 @@ internal sealed partial class JxlEncoderCore
         {
             int last = histogram.LastIndexOfAnyExcept(0U);
             return last >= LiteralSymbolStride ? 0D : JxlAnsHistogram.GetPopulationCost(histogram[..(last + 1)], this.fields, this.scratch);
+        }
+    }
+
+    /// <summary>
+    /// The entropy code of one or more streams with the copies and the tokens of each stream. It owns its pooled buffers until it is
+    /// disposed. It is not a ref struct, so a frame can keep it until the sections of the streams write their tokens.
+    /// </summary>
+    private readonly struct EntropyStreams : IDisposable
+    {
+        /// <summary>
+        /// The owner of the copies, then the index of the first copy of each stream, then the index of the first token of each stream.
+        /// </summary>
+        private readonly IMemoryOwner<int> indexOwner;
+
+        /// <summary>
+        /// The owner of the token values, then the token contexts, or null when the streams have no copies and their values are the tokens.
+        /// </summary>
+        private readonly IMemoryOwner<uint>? tokenOwner;
+
+        /// <summary>
+        /// The number of streams.
+        /// </summary>
+        private readonly int streamCount;
+
+        /// <summary>
+        /// The number of copy entries before the copy indices.
+        /// </summary>
+        private readonly int copyCapacity;
+
+        /// <summary>
+        /// The number of tokens of all streams.
+        /// </summary>
+        private readonly int tokenCount;
+
+        /// <summary>
+        /// Initializes a new instance of the <see cref="EntropyStreams"/> struct. The instance takes the owners.
+        /// </summary>
+        /// <param name="code">The entropy code of the streams.</param>
+        /// <param name="indexOwner">The owner of the copies and the indices of each stream.</param>
+        /// <param name="streamCount">The number of streams.</param>
+        /// <param name="copyCapacity">The number of copy entries before the copy indices.</param>
+        /// <param name="tokenOwner">The owner of the tokens, or null when the values are the tokens.</param>
+        /// <param name="tokenCount">The number of tokens of all streams.</param>
+        public EntropyStreams(EntropyCode code, IMemoryOwner<int> indexOwner, int streamCount, int copyCapacity, IMemoryOwner<uint>? tokenOwner, int tokenCount)
+        {
+            this.Code = code;
+            this.indexOwner = indexOwner;
+            this.streamCount = streamCount;
+            this.copyCapacity = copyCapacity;
+            this.tokenOwner = tokenOwner;
+            this.tokenCount = tokenCount;
+        }
+
+        /// <summary>
+        /// Gets the entropy code of the streams.
+        /// </summary>
+        public EntropyCode Code { get; }
+
+        /// <summary>
+        /// Gets a value indicating whether the streams keep their tokens. Otherwise the values of each stream are its tokens.
+        /// </summary>
+        public bool HasTokens => this.tokenOwner is not null;
+
+        /// <summary>
+        /// Gets the copies of one stream: the start in the stream, the length and the distance symbol of each copy.
+        /// </summary>
+        /// <param name="stream">The index of the stream.</param>
+        /// <returns>The copies of the stream.</returns>
+        public ReadOnlySpan<int> GetCopies(int stream)
+        {
+            Span<int> indices = this.indexOwner.GetSpan();
+            int first = indices[this.copyCapacity + stream];
+            int end = indices[this.copyCapacity + stream + 1];
+            return indices[(3 * first)..(3 * end)];
+        }
+
+        /// <summary>
+        /// Gets the token values of one stream.
+        /// </summary>
+        /// <param name="stream">The index of the stream.</param>
+        /// <returns>The token values.</returns>
+        public ReadOnlySpan<uint> GetTokenValues(int stream) => this.tokenOwner!.GetSpan()[this.GetTokenRange(stream)];
+
+        /// <summary>
+        /// Gets the token contexts of one stream, with the copy length flag for a copy length token.
+        /// </summary>
+        /// <param name="stream">The index of the stream.</param>
+        /// <returns>The token contexts.</returns>
+        public ReadOnlySpan<uint> GetTokenContexts(int stream)
+            => this.tokenOwner!.GetSpan().Slice(this.tokenCount, this.tokenCount)[this.GetTokenRange(stream)];
+
+        /// <summary>
+        /// Returns the pooled buffers of the code and the tokens.
+        /// </summary>
+        public void Dispose()
+        {
+            this.Code.Dispose();
+            this.indexOwner.Dispose();
+            this.tokenOwner?.Dispose();
+        }
+
+        /// <summary>
+        /// Gets the token range of one stream.
+        /// </summary>
+        /// <param name="stream">The index of the stream.</param>
+        /// <returns>The range of the tokens of the stream.</returns>
+        private Range GetTokenRange(int stream)
+        {
+            int tokenStart = this.copyCapacity + this.streamCount + 1;
+            Span<int> indices = this.indexOwner.GetSpan();
+            return indices[tokenStart + stream]..indices[tokenStart + stream + 1];
         }
     }
 

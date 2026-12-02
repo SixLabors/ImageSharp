@@ -2,6 +2,7 @@
 // Licensed under the Six Labors Split License.
 
 using System.Buffers;
+using SixLabors.ImageSharp.Formats.Jxl.Components.VarDct;
 using SixLabors.ImageSharp.Memory;
 
 namespace SixLabors.ImageSharp.Formats.Jxl.Components.Decoder;
@@ -358,8 +359,8 @@ internal static partial class JxlRestoration
 
         // These original rows remain ahead of the first EPF's stores. Resolve the one-row vertical
         // neighborhood with the shared half-sample reflection, including a one-row image.
-        int topRow = JxlUpsampler.MirrorIndex((long)row - 1, size.Height);
-        int bottomRow = JxlUpsampler.MirrorIndex((long)row + 1, size.Height);
+        int topRow = JxlSymmetricConvolution.Mirror((long)row - 1, size.Height);
+        int bottomRow = JxlSymmetricConvolution.Mirror((long)row + 1, size.Height);
 
         for (int component = 0; component < 3; component++)
         {
@@ -403,8 +404,8 @@ internal static partial class JxlRestoration
         // without reading an uninitialized margin or changing the filter's source sample order.
         for (int i = 0; i < RestorationRadius; i++)
         {
-            row[i] = row[RestorationRadius + JxlUpsampler.MirrorIndex(i - RestorationRadius, width)];
-            row[RestorationRadius + width + i] = row[RestorationRadius + JxlUpsampler.MirrorIndex((long)width + i, width)];
+            row[i] = row[RestorationRadius + JxlSymmetricConvolution.Mirror(i - RestorationRadius, width)];
+            row[RestorationRadius + width + i] = row[RestorationRadius + JxlSymmetricConvolution.Mirror((long)width + i, width)];
         }
     }
 
@@ -420,7 +421,7 @@ internal static partial class JxlRestoration
     {
         for (int offset = -RestorationRadius; offset <= RestorationRadius; offset++)
         {
-            int physical = JxlUpsampler.MirrorIndex((long)row + offset, height);
+            int physical = JxlSymmetricConvolution.Mirror((long)row + offset, height);
             rows[offset + RestorationRadius] = (physical % ringRows) * stride;
         }
     }

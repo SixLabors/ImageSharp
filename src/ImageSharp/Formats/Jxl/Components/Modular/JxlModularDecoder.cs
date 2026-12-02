@@ -33,7 +33,6 @@ internal sealed partial class JxlModularDecoder : IDisposable
     private const int ReferenceBlockLength = 64;
     private const int PropertiesPerReference = 4;
     private const int FirstReferenceProperty = 16;
-    private const int MaximumFirstPreviewSize = 8;
 
     private readonly MemoryAllocator allocator;
     private readonly JxlModularWorkspace workspace;
@@ -575,35 +574,15 @@ internal sealed partial class JxlModularDecoder : IDisposable
     private static void AddDefaultSqueezes(List<JxlModularChannelLayout> channels, List<Transform> transforms, ref int metadataCount)
     {
         int normalCount = channels.Count - metadataCount;
-        int width = channels[metadataCount].Width;
-        int height = channels[metadataCount].Height;
-        if (normalCount > 2 && channels[metadataCount + 1].Size == new Size(width, height))
-        {
-            AddSqueeze(channels, transforms, metadataCount + 1, 2, true, false, ref metadataCount);
-            AddSqueeze(channels, transforms, metadataCount + 1, 2, false, false, ref metadataCount);
-        }
+        Size first = channels[metadataCount].Size;
+        bool secondMatchesFirst = normalCount > 1 && channels[metadataCount + 1].Size == first;
+        List<JxlModularTransformHeader.SqueezeStep> steps = [];
+        JxlModularSqueeze.GetDefaultSteps(first.Width, first.Height, normalCount, secondMatchesFirst, metadataCount, steps);
 
-        // The first normal channel determines the preview schedule. Only its original normal-channel prefix
-        // is squeezed again; appended residuals remain available for later resolution groups.
-        if (width <= height && height > MaximumFirstPreviewSize)
+        // Each step selects channels at or after the metadata channels, so no step changes the metadata count.
+        foreach (JxlModularTransformHeader.SqueezeStep step in steps)
         {
-            AddSqueeze(channels, transforms, metadataCount, normalCount, false, true, ref metadataCount);
-            height = (height / 2) + (height & 1);
-        }
-
-        while (width > MaximumFirstPreviewSize || height > MaximumFirstPreviewSize)
-        {
-            if (width > MaximumFirstPreviewSize)
-            {
-                AddSqueeze(channels, transforms, metadataCount, normalCount, true, true, ref metadataCount);
-                width = (width / 2) + (width & 1);
-            }
-
-            if (height > MaximumFirstPreviewSize)
-            {
-                AddSqueeze(channels, transforms, metadataCount, normalCount, false, true, ref metadataCount);
-                height = (height / 2) + (height & 1);
-            }
+            AddSqueeze(channels, transforms, step.Begin, step.ChannelCount, step.Horizontal, step.InPlace, ref metadataCount);
         }
     }
 
@@ -1530,7 +1509,7 @@ internal sealed partial class JxlModularDecoder : IDisposable
         uint multiplier = node.Multiplier;
         int cluster = node.FirstChild;
         uint residual = symbols.ReadClusteredUInt32<TOperator>(ref reader, cluster, history, TOperator.UsesLz77 ? decoded++ : 0, maximumWidth);
-        int signed = (int)(residual >> 1) ^ -(int)(residual & 1);
+        int signed = JxlSignedPacking.UnpackSigned(residual);
         int value = (int)(guess + ((long)signed * multiplier));
 
         // Weighted errors advance even when this leaf selected another predictor.
@@ -1640,7 +1619,7 @@ internal sealed partial class JxlModularDecoder : IDisposable
             for (int x = 0; x < row.Length; x++)
             {
                 uint residual = symbols.ReadClusteredUInt32<TOperator>(ref reader, cluster, history, TOperator.UsesLz77 ? decoded++ : 0, maximumWidth);
-                int signed = (int)(residual >> 1) ^ -(int)(residual & 1);
+                int signed = JxlSignedPacking.UnpackSigned(residual);
                 row[x] = TSample.CreateTruncating((int)(guess + ((long)signed * multiplier)));
             }
         }
@@ -1704,7 +1683,7 @@ internal sealed partial class JxlModularDecoder : IDisposable
                 uint multiplier = node.Multiplier;
                 int cluster = node.FirstChild;
                 uint residual = symbols.ReadClusteredUInt32<TOperator>(ref reader, cluster, history, TOperator.UsesLz77 ? decoded++ : 0, maximumWidth);
-                int signed = (int)(residual >> 1) ^ -(int)(residual & 1);
+                int signed = JxlSignedPacking.UnpackSigned(residual);
                 int value = (int)(guess + ((long)signed * multiplier));
                 row[x] = value;
                 topLeft = y == 0 ? value : top;
@@ -1784,7 +1763,7 @@ internal sealed partial class JxlModularDecoder : IDisposable
                 uint multiplier = node.Multiplier;
                 int cluster = node.FirstChild;
                 uint residual = symbols.ReadClusteredUInt32<TOperator>(ref reader, cluster, history, TOperator.UsesLz77 ? decoded++ : 0, maximumWidth);
-                int signed = (int)(residual >> 1) ^ -(int)(residual & 1);
+                int signed = JxlSignedPacking.UnpackSigned(residual);
                 int value = (int)(guess + ((long)signed * multiplier));
                 Unsafe.Add(ref first, x) = value;
                 predictor.Update(errors, x, y, value);

@@ -2,6 +2,7 @@
 // Licensed under the Six Labors Split License.
 
 using System.Buffers;
+using System.Buffers.Binary;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using SixLabors.ImageSharp.Formats.Jxl.Components.Entropy;
@@ -156,93 +157,6 @@ internal sealed partial class JxlEncoderCore
     }
 
     /// <summary>
-    /// Writes the entropy code and the tokens of a stream with one cluster for its values and one for its copy distances, with ANS.
-    /// The stream header before the prefix-code bit is already written.
-    /// </summary>
-    /// <param name="values">The unsigned values, in stream order.</param>
-    /// <param name="copies">The start and the length of each copy, in stream order.</param>
-    /// <param name="symbolCounts">The counts of the literal tokens and the copy length symbols.</param>
-    /// <param name="distanceCounts">The counts of the copy distance tokens.</param>
-    /// <param name="distanceToken">The distance token of each copy.</param>
-    /// <param name="strategy">The strategy that gives the precision shifts that the normalization tries.</param>
-    /// <param name="output">The retained output buffer.</param>
-    private void WriteAnsSampleStream(
-        ReadOnlySpan<uint> values,
-        ReadOnlySpan<int> copies,
-        ReadOnlySpan<uint> symbolCounts,
-        ReadOnlySpan<uint> distanceCounts,
-        int distanceToken,
-        JxlAnsHistogramStrategy strategy,
-        Span<byte> output)
-    {
-        // The copy length symbols start at 224, so a stream with copies needs the 256-symbol table. The 4/2/0 tokens fit 128 symbols.
-        bool useCopies = !copies.IsEmpty;
-        int logAlphabetSize = useCopies ? 8 : 7;
-        this.WriteBits(1, 0, output); // ANS.
-        this.WriteBits(2, (uint)(logAlphabetSize - 5), output);
-        uint configuration = JxlHybridUint.Split420.GetConfigurationBits(logAlphabetSize, out int configurationBitCount);
-        this.WriteBits(configurationBitCount, configuration, output);
-        if (useCopies)
-        {
-            // The distances use the configuration 0/0/0.
-            configuration = JxlHybridUint.Zero.GetConfigurationBits(logAlphabetSize, out configurationBitCount);
-            this.WriteBits(configurationBitCount, configuration, output);
-        }
-
-        using IMemoryOwner<ushort> tableOwner = this.memoryAllocator.Allocate<ushort>(2 * AnsClusterTableSize);
-        Span<ushort> tables = tableOwner.GetSpan()[..(2 * AnsClusterTableSize)];
-        this.WriteAnsDistributions(symbolCounts[..256], 256, [], 1, logAlphabetSize, strategy, tables, output);
-        if (useCopies)
-        {
-            this.WriteAnsDistributions(distanceCounts, distanceCounts.Length, [], 1, logAlphabetSize, strategy, tables[AnsClusterTableSize..], output);
-        }
-
-        // A copy gives its length token in cluster 0 and its distance token in cluster 1. The coder visits the values in reverse order,
-        // so it visits the copies from the last one.
-        int copyCount = copies.Length / 2;
-        int copiedValues = 0;
-        for (int c = 0; c < copyCount; c++)
-        {
-            copiedValues += copies[(2 * c) + 1];
-        }
-
-        int tokenCount = values.Length - copiedValues + (2 * copyCount);
-        int wordCount = (int)(((long)tokenCount * AnsMaximumTokenBits / 32) + 2);
-        using IMemoryOwner<uint> wordOwner = this.memoryAllocator.Allocate<uint>(wordCount);
-        Span<uint> words = wordOwner.GetSpan()[..wordCount];
-        int firstWord = wordCount;
-        ulong low = 0;
-        int lowBits = 0;
-        uint state = AnsInitialState;
-        ReadOnlySpan<ushort> literalTable = tables[..AnsClusterTableSize];
-        ReadOnlySpan<ushort> distanceTable = tables.Slice(AnsClusterTableSize, AnsClusterTableSize);
-        int copy = copyCount - 1;
-        int copyEnd = copy >= 0 ? copies[2 * copy] + copies[(2 * copy) + 1] : -1;
-        for (int i = values.Length - 1; i >= 0;)
-        {
-            if (i == copyEnd - 1)
-            {
-                int run = copies[(2 * copy) + 1];
-                JxlHybridUint.Zero.Encode((uint)(run - CopyMinimumLength), out uint lengthToken, out int lengthBitCount, out uint lengthBits);
-                PutAnsSymbol(distanceTable, distanceToken, 0, 0, ref state, ref low, ref lowBits, words, ref firstWord);
-                PutAnsSymbol(
-                    literalTable, CopySymbolStart + (int)lengthToken, lengthBits, lengthBitCount, ref state, ref low, ref lowBits, words, ref firstWord);
-
-                i -= run;
-                copy--;
-                copyEnd = copy >= 0 ? copies[2 * copy] + copies[(2 * copy) + 1] : -1;
-                continue;
-            }
-
-            JxlHybridUint.Encode420(values[i], out uint token, out int bitCount, out uint extraBits);
-            PutAnsSymbol(literalTable, (int)token, extraBits, bitCount, ref state, ref low, ref lowBits, words, ref firstWord);
-            i--;
-        }
-
-        this.WriteAnsBits(state, low, lowBits, words[firstWord..], output);
-    }
-
-    /// <summary>
     /// Packs one ANS token: the extra bits in bits 0 to 31, their count in bits 32 to 39, the symbol in bits 40 to 47 and the cluster in
     /// bits 48 to 55.
     /// </summary>
@@ -271,12 +185,44 @@ internal sealed partial class JxlEncoderCore
         ulong low = 0;
         int lowBits = 0;
         uint state = AnsInitialState;
+        ref ushort tableBase = ref MemoryMarshal.GetReference(tables);
+        ref ulong tokenBase = ref MemoryMarshal.GetReference(tokens);
 
-        for (int i = tokens.Length - 1; i >= 0; i--)
+        for (nuint i = (nuint)tokens.Length; i > 0;)
         {
-            ulong token = tokens[i];
-            ReadOnlySpan<ushort> table = tables.Slice((int)((token >> 48) & 255) * AnsClusterTableSize, AnsClusterTableSize);
-            PutAnsSymbol(table, (int)((token >> 40) & 255), (uint)token, (int)((token >> 32) & 255), ref state, ref low, ref lowBits, words, ref firstWord);
+            ulong token = Unsafe.Add(ref tokenBase, --i);
+            ref ushort table = ref Unsafe.Add(ref tableBase, (nuint)((token >> 48) & 255) * AnsClusterTableSize);
+            nuint symbol = (nuint)((token >> 40) & 255);
+            PutAnsSymbol(ref table, symbol, (uint)token, (int)((token >> 32) & 255), ref state, ref low, ref lowBits, words, ref firstWord);
+        }
+
+        this.WriteAnsBits(state, low, lowBits, words[firstWord..], output);
+    }
+
+    /// <summary>
+    /// Writes the values of one ANS stream with one cluster and the 4/2/0 configuration. The coder splits each value as it visits it, in
+    /// reverse order, so the stream needs no packed copy of its tokens.
+    /// </summary>
+    /// <param name="values">The values, in stream order.</param>
+    /// <param name="table">The encoding table of the cluster.</param>
+    /// <param name="output">The retained output buffer.</param>
+    private void WriteAnsValues(ReadOnlySpan<uint> values, ReadOnlySpan<ushort> table, Span<byte> output)
+    {
+        // A value writes at most a 15-bit token and 29 extra bits with the 4/2/0 configuration, below the token bits of the general coder.
+        int wordCount = (int)(((long)values.Length * AnsMaximumTokenBits / 32) + 2);
+        using IMemoryOwner<uint> wordOwner = this.memoryAllocator.Allocate<uint>(wordCount);
+        Span<uint> words = wordOwner.GetSpan()[..wordCount];
+        int firstWord = wordCount;
+        ulong low = 0;
+        int lowBits = 0;
+        uint state = AnsInitialState;
+        ref ushort tableBase = ref MemoryMarshal.GetReference(table);
+        ref uint valueBase = ref MemoryMarshal.GetReference(values);
+
+        for (nuint i = (nuint)values.Length; i > 0;)
+        {
+            JxlHybridUint.Encode420(Unsafe.Add(ref valueBase, --i), out uint token, out int bitCount, out uint extraBits);
+            PutAnsSymbol(ref tableBase, token, extraBits, bitCount, ref state, ref low, ref lowBits, words, ref firstWord);
         }
 
         this.WriteAnsBits(state, low, lowBits, words[firstWord..], output);
@@ -285,8 +231,11 @@ internal sealed partial class JxlEncoderCore
     /// <summary>
     /// Codes one symbol and its extra bits in reverse order, as libjxl does.
     /// </summary>
-    /// <param name="table">The encoding table of the cluster of the symbol.</param>
-    /// <param name="symbol">The symbol.</param>
+    /// <param name="table">
+    /// The first entry of the encoding table of the cluster of the symbol: the frequencies, the reverse-map starts, the reciprocals and
+    /// the reverse map, in the layout of <see cref="AnsClusterTableSize"/>.
+    /// </param>
+    /// <param name="symbol">The symbol, less than 256.</param>
     /// <param name="extraBits">The extra bits of the value.</param>
     /// <param name="extraBitCount">The number of extra bits.</param>
     /// <param name="state">The ANS state.</param>
@@ -296,8 +245,8 @@ internal sealed partial class JxlEncoderCore
     /// <param name="firstWord">The index of the first stored word.</param>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     private static void PutAnsSymbol(
-        ReadOnlySpan<ushort> table,
-        int symbol,
+        ref ushort table,
+        nuint symbol,
         uint extraBits,
         int extraBitCount,
         ref uint state,
@@ -306,7 +255,7 @@ internal sealed partial class JxlEncoderCore
         Span<uint> words,
         ref int firstWord)
     {
-        uint frequency = table[symbol];
+        uint frequency = Unsafe.Add(ref table, symbol);
 
         // The decoder reads the state bits of a token, then its extra bits. In reverse order, the extra bits go in first.
         PrependBits(extraBits, extraBitCount, ref low, ref lowBits, words, ref firstWord);
@@ -318,11 +267,13 @@ internal sealed partial class JxlEncoderCore
             state >>= 16;
         }
 
-        // The quotient and the remainder of the state by the frequency, with the reciprocal in place of a division.
-        ulong reciprocal = MemoryMarshal.Cast<ushort, ulong>(table.Slice(512, 4 * 256))[symbol];
+        // The quotient and the remainder of the state by the frequency, with the reciprocal in place of a division. The reciprocal is
+        // a 64-bit value in four table entries. The pool gives no 8-byte alignment, so the read is unaligned.
+        ulong reciprocal = Unsafe.ReadUnaligned<ulong>(ref Unsafe.As<ushort, byte>(ref Unsafe.Add(ref table, 512 + (4 * symbol))));
         uint quotient = (uint)((state * reciprocal) >> AnsReciprocalBits);
         uint remainder = state - (quotient * frequency);
-        state = (quotient << JxlAnsDecoder.ProbabilityBits) + table[(6 * 256) + table[256 + symbol] + (int)remainder];
+        nuint start = Unsafe.Add(ref table, 256 + symbol);
+        state = (quotient << JxlAnsDecoder.ProbabilityBits) + Unsafe.Add(ref table, (6 * 256) + start + remainder);
     }
 
     /// <summary>
@@ -338,10 +289,33 @@ internal sealed partial class JxlEncoderCore
         this.WriteBits(16, state & 0xFFFF, output);
         this.WriteBits(16, state >> 16, output);
         this.WriteBits(lowBits, (uint)low, output);
-        foreach (uint word in words)
+
+        // The words are complete 32-bit fields. Fewer than 32 bits are pending, so each word stores the low 4 bytes of the reservoir and
+        // leaves the same pending bit count. The bit state stays in locals, and each batch checks the output capacity once.
+        ulong bits = this.bits;
+        int pendingBits = this.pendingBits;
+        int bufferedBytes = this.bufferedBytes;
+        for (int i = 0; i < words.Length;)
         {
-            this.WriteBits(32, word, output);
+            if (bufferedBytes > output.Length - SymbolBatchBytes)
+            {
+                this.outputStream.Write(output[..bufferedBytes]);
+                bufferedBytes = 0;
+            }
+
+            int end = Math.Min(words.Length, i + SymbolBatchSize);
+            for (; i < end; i++)
+            {
+                bits |= (ulong)words[i] << pendingBits;
+                BinaryPrimitives.WriteUInt32LittleEndian(output[bufferedBytes..], (uint)bits);
+                bufferedBytes += sizeof(uint);
+                bits >>= 32;
+            }
         }
+
+        this.bits = bits;
+        this.pendingBits = pendingBits;
+        this.bufferedBytes = bufferedBytes;
     }
 
     /// <summary>

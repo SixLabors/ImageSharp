@@ -118,16 +118,6 @@ internal static partial class TensorPrimitives_
         /// <returns>The approximate power, including zero, infinity and NaN results.</returns>
         private static float ApproximatePower(float value, float exponent)
         {
-            const float ExponentScale = 1F / (1 << 23);
-            const float LogOffset = 124.225514990F;
-            const float LogLinear = 1.498030302F;
-            const float LogNumerator = 1.725879990F;
-            const float LogDenominator = 0.3520887068F;
-            const float ExpOffset = 121.274057500F;
-            const float ExpLinear = 1.490129070F;
-            const float ExpNumerator = 27.728023300F;
-            const float ExpDenominator = 4.84252568F;
-            const float SignificandScale = 1 << 23;
             const float SubnormalScale = 1 << 24;
 
             // Zero gives the same result as the SIMD helpers for both zero signs: zero, or infinity for a negative exponent.
@@ -146,38 +136,10 @@ internal static partial class TensorPrimitives_
                 return value;
             }
 
-            // Normalize subnormal bases before reading their exponent bits. Subtract the scaling exponent after the logarithm.
+            // Normalize subnormal bases before the logarithm. Subtract the scaling exponent after the logarithm.
             bool small = BitConverter.SingleToUInt32Bits(value) < 0x00800000;
-            int bits = BitConverter.SingleToInt32Bits(small ? value * SubnormalScale : value);
-            float mantissa = BitConverter.Int32BitsToSingle((bits & 0x007FFFFF) | 0x3F000000);
-            float logarithm = ((float)bits * ExponentScale) - LogOffset;
-            logarithm -= LogLinear * mantissa;
-            logarithm -= LogNumerator / (LogDenominator + mantissa);
-            logarithm -= small ? 24F : 0F;
-            float power = logarithm * exponent;
-            if (power < -150F)
-            {
-                return 0F;
-            }
-
-            if (power > 128F)
-            {
-                return float.PositiveInfinity;
-            }
-
-            // Construct normal exponent bits, then scale into the subnormal or upper boundary range.
-            // These bounds protect the bit conversion; they do not clip source or destination RGB values.
-            bool low = power < -126F;
-            bool high = power > 127F;
-            float adjusted = power + (low ? 24F : 0F) - (high ? 1F : 0F);
-            float fraction = adjusted - MathF.Floor(adjusted);
-            float outputBits = adjusted + ExpOffset - (ExpLinear * fraction);
-            outputBits += ExpNumerator / (ExpDenominator - fraction);
-            outputBits *= SignificandScale;
-            outputBits = Math.Clamp(outputBits, 0F, (float)0x7F800000);
-            float result = BitConverter.Int32BitsToSingle((int)outputBits);
-            result *= low ? 1F / SubnormalScale : 1F;
-            return result * (high ? 2F : 1F);
+            float logarithm = default(Log2Operator).Invoke(small ? value * SubnormalScale : value) - (small ? 24F : 0F);
+            return default(Exp2Operator).Invoke(logarithm * exponent);
         }
 
         /// <inheritdoc/>

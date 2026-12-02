@@ -184,11 +184,10 @@ internal static class Numerics
     /// Returns the absolute value of a 32-bit signed integer.
     /// Uses bit shifting to speed up the operation compared to <see cref="Math"/>.
     /// </summary>
-    /// <param name="x">
-    /// A number that is greater than <see cref="int.MinValue"/>, but less than
-    /// or equal to <see cref="int.MaxValue"/>
-    /// </param>
-    /// <returns>The <see cref="int"/></returns>
+    /// <param name="x">The number.</param>
+    /// <returns>
+    /// The absolute value. The value of <see cref="int.MinValue"/> is <see cref="int.MinValue"/>, because the negation wraps.
+    /// </returns>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public static int Abs(int x)
     {
@@ -970,6 +969,18 @@ internal static class Numerics
     /// <param name="divisor">Divisor value.</param>
     /// <returns>Ceiled division result.</returns>
     public static uint DivideCeil(uint value, uint divisor) => (value + divisor - 1) / divisor;
+
+    /// <summary>
+    /// Gets the base-two logarithm of a positive value, rounded up: the smallest n with 2^n not less than the value.
+    /// </summary>
+    /// <param name="value">The positive value.</param>
+    /// <returns>The rounded-up base-two logarithm.</returns>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public static int Log2Ceiling(ulong value)
+    {
+        // The bit length of value - 1 is the rounded-up logarithm. A value of one gives zero bits.
+        return 64 - BitOperations.LeadingZeroCount(value - 1);
+    }
 
     /// <summary>
     /// Tells whether input value is outside of the given range.

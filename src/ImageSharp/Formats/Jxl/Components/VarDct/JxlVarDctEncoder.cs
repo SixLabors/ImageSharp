@@ -99,7 +99,7 @@ internal sealed class JxlVarDctEncoder : IDisposable
     /// </summary>
     /// <param name="allocator">The operation's allocator. All retained frame and group planes use this owner.</param>
     /// <param name="size">The validated frame dimensions.</param>
-    /// <param name="distance">The positive perceptual distance selected at the encoder boundary.</param>
+    /// <param name="distance">The perceptual distance, at least 0.05.</param>
     /// <param name="retainAlpha">Whether the pixel conversion supplies a derived alpha plane.</param>
     public JxlVarDctEncoder(MemoryAllocator allocator, Size size, float distance, bool retainAlpha)
     {

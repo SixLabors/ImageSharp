@@ -184,20 +184,29 @@ internal sealed partial class JxlEncoderCore
     }
 
     /// <summary>
-    /// Counts the 4/2/0 tokens of the values and finds the runs of values equal to the value before them.
+    /// Adds the 4/2/0 token counts of the values and finds the runs of values equal to the value before them.
     /// </summary>
     /// <remarks>
-    /// The vector blocks compare each value with the value before it. A change of that equality starts or ends a run. The token counts
-    /// go to four partial histograms by lane, so that equal tokens of adjacent values do not wait for the same counter.
+    /// The vector blocks encode the tokens and compare each value with the value before it. A change of that equality starts or ends a
+    /// run. Without contexts, the counts go to four partial histograms by lane, so that equal tokens of adjacent values do not wait for
+    /// the same counter. With contexts, each count goes to the row of the context of its value.
     /// </remarks>
     /// <param name="values">The values, in stream order. The stream has at least one value.</param>
-    /// <param name="histograms">Four cleared histograms of <see cref="TokenAlphabetSize"/> counts each. Their sums are the token counts.</param>
-    /// <param name="runs">The runs of at least <see cref="CopyMinimumLength"/> values: the start, then the length of each run, in order.</param>
+    /// <param name="contexts">The context of each value, or empty when all values use context 0.</param>
+    /// <param name="histograms">
+    /// The count rows of <see cref="TokenAlphabetSize"/> counts each. The method adds to them. Without contexts, four partial histograms
+    /// whose sums are the token counts. With contexts, one row for each context.
+    /// </param>
+    /// <param name="runs">
+    /// The runs of at least <see cref="CopyMinimumLength"/> values: the start in the stream, then the length of each run, in order.
+    /// </param>
     /// <returns>The number of runs.</returns>
-    private static int CountTokens(ReadOnlySpan<uint> values, Span<uint> histograms, Span<int> runs)
+    private static int CountTokens(ReadOnlySpan<uint> values, ReadOnlySpan<uint> contexts, Span<uint> histograms, Span<int> runs)
     {
         ref uint source = ref MemoryMarshal.GetReference(values);
+        ref uint contextBase = ref MemoryMarshal.GetReference(contexts);
         ref uint histogram = ref MemoryMarshal.GetReference(histograms);
+        bool hasContexts = !contexts.IsEmpty;
         InlineArray16<uint> tokenStorage = default;
         ref uint tokens = ref Unsafe.As<InlineArray16<uint>, uint>(ref tokenStorage);
         int runCount = 0;
@@ -205,7 +214,7 @@ internal sealed partial class JxlEncoderCore
 
         // The first value has no value before it, so it does not continue a run. The blocks start after it.
         JxlHybridUint.Encode420(source, out uint firstToken, out _, out _);
-        Unsafe.Add(ref histogram, firstToken)++;
+        Unsafe.Add(ref histogram, (hasContexts ? (nuint)contextBase * TokenAlphabetSize : 0) + firstToken)++;
         int position = 1;
 
         if (Vector512.IsHardwareAccelerated)
@@ -217,13 +226,13 @@ internal sealed partial class JxlEncoderCore
                 uint equal = (uint)Vector512.Equals(lanes, previous).ExtractMostSignificantBits();
                 if (equal == (1U << Vector512<uint>.Count) - 1)
                 {
-                    SkipRun(values, ref histogram, ref position, ref runStart);
+                    SkipRun(values, contexts, ref histogram, ref position, ref runStart);
                     continue;
                 }
 
                 JxlHybridUint.Encode420(lanes, out Vector512<uint> token, out _, out _);
                 token.StoreUnsafe(ref tokens);
-                AddTokens(ref histogram, ref tokens, Vector512<uint>.Count);
+                AddTokens(ref histogram, ref tokens, hasContexts, ref Unsafe.Add(ref contextBase, (nuint)position), Vector512<uint>.Count);
                 AddRuns(equal, Vector512<uint>.Count, position, runs, ref runCount, ref runStart);
                 position += Vector512<uint>.Count;
             }
@@ -238,13 +247,13 @@ internal sealed partial class JxlEncoderCore
                 uint equal = Vector256.Equals(lanes, previous).ExtractMostSignificantBits();
                 if (equal == (1U << Vector256<uint>.Count) - 1)
                 {
-                    SkipRun(values, ref histogram, ref position, ref runStart);
+                    SkipRun(values, contexts, ref histogram, ref position, ref runStart);
                     continue;
                 }
 
                 JxlHybridUint.Encode420(lanes, out Vector256<uint> token, out _, out _);
                 token.StoreUnsafe(ref tokens);
-                AddTokens(ref histogram, ref tokens, Vector256<uint>.Count);
+                AddTokens(ref histogram, ref tokens, hasContexts, ref Unsafe.Add(ref contextBase, (nuint)position), Vector256<uint>.Count);
                 AddRuns(equal, Vector256<uint>.Count, position, runs, ref runCount, ref runStart);
                 position += Vector256<uint>.Count;
             }
@@ -259,13 +268,13 @@ internal sealed partial class JxlEncoderCore
                 uint equal = Vector128.Equals(lanes, previous).ExtractMostSignificantBits();
                 if (equal == (1U << Vector128<uint>.Count) - 1)
                 {
-                    SkipRun(values, ref histogram, ref position, ref runStart);
+                    SkipRun(values, contexts, ref histogram, ref position, ref runStart);
                     continue;
                 }
 
                 JxlHybridUint.Encode420(lanes, out Vector128<uint> token, out _, out _);
                 token.StoreUnsafe(ref tokens);
-                AddTokens(ref histogram, ref tokens, Vector128<uint>.Count);
+                AddTokens(ref histogram, ref tokens, hasContexts, ref Unsafe.Add(ref contextBase, (nuint)position), Vector128<uint>.Count);
                 AddRuns(equal, Vector128<uint>.Count, position, runs, ref runCount, ref runStart);
                 position += Vector128<uint>.Count;
             }
@@ -275,7 +284,7 @@ internal sealed partial class JxlEncoderCore
         {
             uint value = Unsafe.Add(ref source, (nuint)position);
             JxlHybridUint.Encode420(value, out uint token, out _, out _);
-            Unsafe.Add(ref histogram, token)++;
+            Unsafe.Add(ref histogram, (hasContexts ? (nuint)Unsafe.Add(ref contextBase, (nuint)position) * TokenAlphabetSize : 0) + token)++;
             AddRuns(value == Unsafe.Add(ref source, (nuint)(position - 1)) ? 1U : 0U, 1, position, runs, ref runCount, ref runStart);
         }
 
@@ -291,20 +300,32 @@ internal sealed partial class JxlEncoderCore
     /// <summary>
     /// Counts a run that continues for at least one complete vector block, and moves past it. All values of the block are equal to the
     /// value before the block, so the run is open after the call. The span search finds the end of the run, and all its values have
-    /// the token of that value, so the run adds its count in one step.
+    /// the token of that value. Without contexts, the run adds its count in one step. With contexts, each value adds one count to the row
+    /// of its context.
     /// </summary>
     /// <param name="values">The values, in stream order.</param>
-    /// <param name="histogram">The first count of the four partial histograms.</param>
+    /// <param name="contexts">The context of each value, or empty when all values use context 0.</param>
+    /// <param name="histogram">The first count of the count rows.</param>
     /// <param name="position">The stream index of the block. It moves to the first value after the run, or to the end of the stream.</param>
     /// <param name="runStart">The stream index of the first value of the open run, or -1 when no run is open.</param>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    private static void SkipRun(ReadOnlySpan<uint> values, ref uint histogram, ref int position, ref int runStart)
+    private static void SkipRun(ReadOnlySpan<uint> values, ReadOnlySpan<uint> contexts, ref uint histogram, ref int position, ref int runStart)
     {
         uint value = values[position - 1];
         int run = values[position..].IndexOfAnyExcept(value);
         run = run < 0 ? values.Length - position : run;
         JxlHybridUint.Encode420(value, out uint token, out _, out _);
-        Unsafe.Add(ref histogram, token) += (uint)run;
+        if (contexts.IsEmpty)
+        {
+            Unsafe.Add(ref histogram, token) += (uint)run;
+        }
+        else
+        {
+            foreach (uint context in contexts.Slice(position, run))
+            {
+                Unsafe.Add(ref histogram, ((nuint)context * TokenAlphabetSize) + token)++;
+            }
+        }
 
         // The equality of the block opens a run at the block when no run is open. The first value after the run closes it.
         if (runStart < 0)
@@ -316,18 +337,29 @@ internal sealed partial class JxlEncoderCore
     }
 
     /// <summary>
-    /// Adds the tokens of one vector block to the four partial histograms. Lane i goes to histogram i mod 4.
+    /// Adds the tokens of one vector block to the count rows. Without contexts, lane i goes to the partial histogram i mod 4. With
+    /// contexts, each lane goes to the row of the context of its value.
     /// </summary>
-    /// <param name="histogram">The first count of the four histograms.</param>
+    /// <param name="histogram">The first count of the count rows.</param>
     /// <param name="tokens">The first token of the block. Each token is less than <see cref="TokenAlphabetSize"/>.</param>
+    /// <param name="hasContexts">Whether the values have contexts.</param>
+    /// <param name="contexts">The context of the first value of the block. It is not read without contexts.</param>
     /// <param name="count">The number of tokens.</param>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    private static void AddTokens(ref uint histogram, ref uint tokens, int count)
+    private static void AddTokens(ref uint histogram, ref uint tokens, bool hasContexts, ref uint contexts, int count)
     {
-        for (nuint lane = 0; lane < (uint)count; lane++)
+        if (hasContexts)
         {
-            Unsafe.Add(ref histogram, ((lane & 3) * TokenAlphabetSize) + Unsafe.Add(ref tokens, lane))++;
+            for (nuint lane = 0; lane < (uint)count; lane++)
+            {
+                Unsafe.Add(ref histogram, ((nuint)Unsafe.Add(ref contexts, lane) * TokenAlphabetSize) + Unsafe.Add(ref tokens, lane))++;
+            }
+
+            return;
         }
+
+        JxlHybridUintSearch.AddPartialCounts(
+            MemoryMarshal.CreateReadOnlySpan(ref tokens, count), MemoryMarshal.CreateSpan(ref histogram, 4 * TokenAlphabetSize), TokenAlphabetSize);
     }
 
     /// <summary>

@@ -31,21 +31,18 @@ public partial class PngEncoderTests
         PngMetadata metadata = source.Metadata.GetPngMetadata();
         metadata.AnimateRootFrame = !animateRootFrame;
         metadata.RepeatCount = metadataRepeatCount;
-        metadata.TransparentColor = Color.Red;
 
         // The reference uses the same real frames with the requested values supplied through metadata.
         using Image<Rgba32> reference = source.Clone();
         PngMetadata referenceMetadata = reference.Metadata.GetPngMetadata();
         referenceMetadata.AnimateRootFrame = animateRootFrame;
         referenceMetadata.RepeatCount = encoderRepeatCount;
-        referenceMetadata.TransparentColor = Color.Blue;
         PngEncoder referenceEncoder = new() { ColorType = colorType };
         PngEncoder encoder = new()
         {
             ColorType = colorType,
             AnimateRootFrame = animateRootFrame,
-            RepeatCount = encoderRepeatCount,
-            BackgroundColor = Color.Blue
+            RepeatCount = encoderRepeatCount
         };
 
         using MemoryStream expected = new();
@@ -66,7 +63,6 @@ public partial class PngEncoderTests
         // Overrides apply to the output. The source must retain its conflicting metadata values.
         Assert.Equal(!animateRootFrame, metadata.AnimateRootFrame);
         Assert.Equal((uint)metadataRepeatCount, metadata.RepeatCount);
-        Assert.Equal(Color.Red, metadata.TransparentColor);
         source.DebugSave(provider, testOutputDetails: $"{colorType}_{animateRootFrame}", extension: "png", encoder: encoder);
     }
 }

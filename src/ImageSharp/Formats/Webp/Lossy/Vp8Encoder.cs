@@ -582,7 +582,6 @@ internal class Vp8Encoder : IDisposable
     /// <param name="stream">The stream to encode the image data to.</param>
     /// <param name="bounds">The region of interest within the frame to encode. It is at most the constructor size.</param>
     /// <param name="frameMetadata">The frame metadata.</param>
-    /// <param name="blendMode">The blend mode that the frame header writes.</param>
     /// <param name="iccProfile">The profile selected for the complete WebP resource.</param>
     /// <param name="converter">The return transform from sRGB to the encoded profile, or null.</param>
     /// <param name="vectors">Reusable straight RGBA row scratch, empty when no transform and no clear is required.</param>
@@ -592,12 +591,11 @@ internal class Vp8Encoder : IDisposable
         Stream stream,
         Rectangle bounds,
         WebpFrameMetadata frameMetadata,
-        FrameBlendMode blendMode,
         IccProfile iccProfile,
         ColorProfileConverter converter,
         Span<Vector4> vectors)
         where TPixel : unmanaged, IPixel<TPixel>
-        => this.Encode(stream, frame, bounds, frameMetadata, blendMode, true, null, iccProfile, converter, vectors);
+        => this.Encode(stream, frame, bounds, frameMetadata, true, null, iccProfile, converter, vectors);
 
     /// <summary>
     /// Encodes the static image frame to the specified stream.
@@ -617,8 +615,7 @@ internal class Vp8Encoder : IDisposable
         where TPixel : unmanaged, IPixel<TPixel>
     {
         ImageFrame<TPixel> frame = image.Frames.RootFrame;
-        WebpFrameMetadata frameMetadata = frame.Metadata.GetWebpMetadata();
-        this.Encode(stream, frame, image.Bounds, frameMetadata, frameMetadata.BlendMode, false, image, iccProfile, converter, vectors);
+        this.Encode(stream, frame, image.Bounds, frame.Metadata.GetWebpMetadata(), false, image, iccProfile, converter, vectors);
     }
 
     /// <summary>
@@ -629,7 +626,6 @@ internal class Vp8Encoder : IDisposable
     /// <param name="frame">The image frame to encode from.</param>
     /// <param name="bounds">The region of interest within the frame to encode. It is at most the constructor size.</param>
     /// <param name="frameMetadata">The frame metadata.</param>
-    /// <param name="blendMode">The blend mode that the frame header writes.</param>
     /// <param name="hasAnimation">Flag indicating, if an animation parameter is present.</param>
     /// <param name="image">The image to encode from.</param>
     /// <param name="iccProfile">The profile matching the encoded RGB samples, or null.</param>
@@ -641,7 +637,6 @@ internal class Vp8Encoder : IDisposable
         ImageFrame<TPixel> frame,
         Rectangle bounds,
         WebpFrameMetadata frameMetadata,
-        FrameBlendMode blendMode,
         bool hasAnimation,
         Image<TPixel> image,
         IccProfile iccProfile,
@@ -720,7 +715,7 @@ internal class Vp8Encoder : IDisposable
                 (uint)bounds.Width,
                 (uint)bounds.Height,
                 frameMetadata.FrameDelay,
-                blendMode,
+                frameMetadata.BlendMode,
                 frameMetadata.DisposalMode)
                 .WriteHeaderTo(stream);
         }

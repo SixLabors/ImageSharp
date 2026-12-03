@@ -38,8 +38,8 @@ public sealed class JxlEncoder : AlphaAwareImageEncoder
     /// </summary>
     /// <remarks>
     /// The default <see cref="AlphaAwareImageEncoder.TransparentColorMode"/> is <see cref="TransparentColorMode.Clear"/>. Lossless output
-    /// then sets the color of fully transparent pixels to zero. Lossy output replaces it with a smooth color from the nearby pixels,
-    /// which compresses better.
+    /// then sets the color of fully transparent pixels to zero. Lossy output with unassociated alpha replaces it with a smooth color from
+    /// the nearby pixels, which compresses better. Lossy output with associated alpha sets it to zero.
     /// </remarks>
     public JxlEncoder()
 
@@ -107,10 +107,26 @@ public sealed class JxlEncoder : AlphaAwareImageEncoder
 
     /// <summary>
     /// Gets a value indicating whether to write progressive passes.
-    /// Lossy output uses three passes with increasing color detail.
+    /// Lossy output uses three passes with increasing color detail. A progressive 1:8 image comes before these passes when the image
+    /// has no extra channels, the frame has no resampling, and the frame covers the whole image.
     /// Lossless output uses two passes. Integer colors with sufficient precision first appear at half resolution.
     /// </summary>
     public bool Progressive { get; init; }
+
+    /// <summary>
+    /// Gets a value indicating whether to write a frame index box. The default is <see langword="false"/>.
+    /// </summary>
+    /// <remarks>
+    /// <para>
+    /// The frame index lists the first frame and each keyframe. A keyframe and the frames after it do not use a frame before the keyframe.
+    /// A decoder can start at a listed frame to seek in an animation. The encoder writes the index only when it lists a keyframe.
+    /// The index requires the container format.
+    /// </para>
+    /// <para>
+    /// At effort 1, the index turns off the fast lossless mode. The encoder then uses the effort 2 lossless mode.
+    /// </para>
+    /// </remarks>
+    public bool WriteFrameIndex { get; init; }
 
     /// <summary>
     /// Gets the main color sample precision. When null, the encoder uses the image's JPEG XL metadata.

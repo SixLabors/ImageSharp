@@ -596,13 +596,11 @@ internal static class JxlAdaptiveQuantization
         out int globalScale,
         out int dcQuantizer)
     {
-        int width = quantField.Width;
-        int count = width * quantField.Height;
+        int count = quantField.Width * quantField.Height;
         values = values[..count];
-        for (int row = 0; row < quantField.Height; row++)
-        {
-            quantField.DangerousGetRowSpan(row).CopyTo(values.Slice(row * width, width));
-        }
+
+        // The encoder allocates the field, so its row stride is its width and the copy is packed.
+        quantField.CopyTo(values);
 
         // The selection only reorders the values, so the deviations can replace them in place.
         float median = SelectNth(values, count / 2);

@@ -345,7 +345,6 @@ internal class Vp8LEncoder : IDisposable
     /// <param name="frame">The image frame to encode from.</param>
     /// <param name="bounds">The region of interest within the frame to encode.</param>
     /// <param name="frameMetadata">The frame metadata.</param>
-    /// <param name="blendMode">The blend mode that the frame header writes.</param>
     /// <param name="stream">The <see cref="Stream"/> to encode the image data to.</param>
     /// <param name="hasAnimation">Flag indicating, if an animation parameter is present.</param>
     /// <param name="converter">The return transform from sRGB to the encoded profile, or null.</param>
@@ -355,7 +354,6 @@ internal class Vp8LEncoder : IDisposable
         ImageFrame<TPixel> frame,
         Rectangle bounds,
         WebpFrameMetadata frameMetadata,
-        FrameBlendMode blendMode,
         Stream stream,
         bool hasAnimation,
         ColorProfileConverter converter,
@@ -391,7 +389,7 @@ internal class Vp8LEncoder : IDisposable
                     (uint)bounds.Width,
                     (uint)bounds.Height,
                     frameMetadata.FrameDelay,
-                    blendMode,
+                    frameMetadata.BlendMode,
                     frameMetadata.DisposalMode)
                 .WriteHeaderTo(stream);
         }

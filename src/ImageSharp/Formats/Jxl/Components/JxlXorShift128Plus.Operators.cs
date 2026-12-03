@@ -18,7 +18,7 @@ internal partial struct JxlXorShift128Plus
     /// two state words of generator <c>i</c>. The vector forms step 2, 4 or 8 generators at the same time. Each lane gets the same
     /// result as the scalar form. The shifts are logical, and the sum wraps to 64 bits.
     /// </remarks>
-    internal readonly struct StepOperator
+    public readonly struct StepOperator
     {
         /// <summary>
         /// Advances one generator.

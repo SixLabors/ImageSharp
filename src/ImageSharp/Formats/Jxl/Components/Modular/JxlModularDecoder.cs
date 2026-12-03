@@ -303,11 +303,8 @@ internal sealed partial class JxlModularDecoder : IDisposable
                             continue;
                         }
 
-                        for (int y = 0; y < local[c].Height; y++)
-                        {
-                            cancellationToken.ThrowIfCancellationRequested();
-                            source.DangerousGetRowSpan(y).CopyTo(target.DangerousGetRowSpan(y));
-                        }
+                        cancellationToken.ThrowIfCancellationRequested();
+                        source.CopyTo(target);
                     }
                     else
                     {
@@ -318,11 +315,8 @@ internal sealed partial class JxlModularDecoder : IDisposable
                             continue;
                         }
 
-                        for (int y = 0; y < local[c].Height; y++)
-                        {
-                            cancellationToken.ThrowIfCancellationRequested();
-                            source.DangerousGetRowSpan(y).CopyTo(target.DangerousGetRowSpan(y));
-                        }
+                        cancellationToken.ThrowIfCancellationRequested();
+                        source.CopyTo(target);
                     }
                 }
             }

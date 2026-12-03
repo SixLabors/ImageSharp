@@ -227,13 +227,17 @@ internal sealed class PngEncoderCore : IDisposable
 
             bool clearTransparency = EncodingUtilities.ShouldReplaceTransparentPixels<TPixel>(this.encoder.TransparentColorMode);
 
+            // The transparent color of the metadata replaces each transparent pixel. PNG Third Edition section 11.3.1.1 gives gray
+            // and RGB samples no alpha, and only a sample equal to the tRNS color decodes as transparent.
+            Color replacement = pngMetadata.TransparentColor ?? Color.Transparent;
+
             // No need to clone when quantizing. The quantizer will do it for us.
             // TODO: We should really try to avoid the clone entirely.
             if (clearTransparency && this.colorType is not PngColorType.Palette)
             {
                 currentFrame = clonedFrame = currentFrame.Clone();
                 currentFrameRegion = currentFrame.PixelBuffer.GetRegion();
-                EncodingUtilities.ReplaceTransparentPixels(this.configuration, in currentFrameRegion);
+                EncodingUtilities.ReplaceTransparentPixels(this.configuration, in currentFrameRegion, replacement);
             }
 
             // Do not move this. We require an accurate bit depth for the header chunk.
@@ -309,7 +313,7 @@ internal sealed class PngEncoderCore : IDisposable
                 }
 
                 PngFrameMetadata frameMetadata = currentFrame.Metadata.GetPngMetadata();
-                FrameControl frameControl = this.WriteFrameControlChunk(stream, frameMetadata, frameMetadata.BlendMode, currentFrame.Bounds, 0);
+                FrameControl frameControl = this.WriteFrameControlChunk(stream, frameMetadata, currentFrame.Bounds, 0);
                 uint sequenceNumber = 1;
                 if (animateRootFrame)
                 {
@@ -340,16 +344,13 @@ internal sealed class PngEncoderCore : IDisposable
 
                     frameMetadata = currentFrame.Metadata.GetPngMetadata();
 
-                    // With Over, a transparent pixel keeps the reference pixel, so matching pixels become transparent. A color type
-                    // without alpha cannot store a transparent pixel. Over and Source give the same result for opaque pixels, so such a
-                    // frame is compared with Source and keeps the blend mode of its metadata. PNG Third Edition section 11.3.6.2 starts
-                    // and clears the output buffer with fully transparent black, so the canvas is transparent.
-                    bool hasAlpha = this.colorType is not (PngColorType.Rgb or PngColorType.Grayscale);
-                    AnimationBlendMode blendMode = hasAlpha && frameMetadata.BlendMode == FrameBlendMode.Over
+                    // PNG Third Edition section 11.3.6.2 starts and clears the output buffer with fully transparent black, so the
+                    // canvas is transparent.
+                    AnimationBlendMode blendMode = frameMetadata.BlendMode == FrameBlendMode.Over
                         ? AnimationBlendMode.Over
                         : AnimationBlendMode.Source;
 
-                    (_, Rectangle bounds, blendMode) =
+                    (_, Rectangle bounds) =
                         AnimationUtilities.DeDuplicatePixels(
                             image.Configuration,
                             referenceFrame,
@@ -357,7 +358,7 @@ internal sealed class PngEncoderCore : IDisposable
                             nextFrame,
                             encodingFrame,
                             Color.Transparent,
-                            Color.Transparent,
+                            replacement,
                             blendMode);
 
                     // PNG Third Edition section 11.3.6.2 clears only the area of a RestoreToBackground frame to transparent black. The
@@ -369,13 +370,11 @@ internal sealed class PngEncoderCore : IDisposable
 
                     if (clearTransparency && this.colorType is not PngColorType.Palette)
                     {
-                        EncodingUtilities.ReplaceTransparentPixels(encodingFrame);
+                        EncodingUtilities.ReplaceTransparentPixels(encodingFrame, replacement);
                     }
 
                     // Each frame control sequence number must be incremented by the number of frame data chunks that follow.
-                    // An Over frame that changes to Source must write Source, because source-over blending cannot lower alpha.
-                    FrameBlendMode frameBlendMode = hasAlpha && blendMode == AnimationBlendMode.Source ? FrameBlendMode.Source : frameMetadata.BlendMode;
-                    frameControl = this.WriteFrameControlChunk(stream, frameMetadata, frameBlendMode, bounds, sequenceNumber);
+                    frameControl = this.WriteFrameControlChunk(stream, frameMetadata, bounds, sequenceNumber);
 
                     // Dispose of previous quantized frame and reassign.
                     quantized?.Dispose();
@@ -1255,9 +1254,13 @@ internal sealed class PngEncoderCore : IDisposable
             }
             else
             {
+                // The key is a color. Its sample uses the scale and the rounding of the pixel samples in CollectGrayscaleBytes, so
+                // a transparent pixel and the key give the same sample. PNG Third Edition section 11.3.1.1 stores the sample in
+                // the low bits.
                 L8 l8 = pngMetadata.TransparentColor.Value.ToPixel<L8>();
+                int scale = 255 / (ColorNumerics.GetColorCountForBitDepth(this.bitDepth) - 1);
                 alpha.Clear();
-                alpha[1] = l8.PackedValue;
+                alpha[1] = (byte)MathF.Round(l8.PackedValue / (float)scale);
                 this.WriteChunk(stream, PngChunkType.Transparency, this.chunkDataBuffer, 0, 2);
             }
         }
@@ -1298,16 +1301,10 @@ internal sealed class PngEncoderCore : IDisposable
     /// </summary>
     /// <param name="stream">The <see cref="Stream"/> containing image data.</param>
     /// <param name="frameMetadata">The frame metadata.</param>
-    /// <param name="blendMode">The blend mode to write. It can differ from the metadata when Over cannot give the frame.</param>
     /// <param name="bounds">The frame area of interest.</param>
     /// <param name="sequenceNumber">The frame sequence number.</param>
     /// <returns>The written frame control.</returns>
-    private FrameControl WriteFrameControlChunk(
-        Stream stream,
-        PngFrameMetadata frameMetadata,
-        FrameBlendMode blendMode,
-        Rectangle bounds,
-        uint sequenceNumber)
+    private FrameControl WriteFrameControlChunk(Stream stream, PngFrameMetadata frameMetadata, Rectangle bounds, uint sequenceNumber)
     {
         (ushort delayNumerator, ushort delayDenominator) = GetFrameDelayFraction(frameMetadata.FrameDelay);
         FrameControl fcTL = new(
@@ -1319,7 +1316,7 @@ internal sealed class PngEncoderCore : IDisposable
             delayNumerator: delayNumerator,
             delayDenominator: delayDenominator,
             disposalMode: frameMetadata.DisposalMode,
-            blendMode: blendMode);
+            blendMode: frameMetadata.BlendMode);
 
         fcTL.WriteTo(this.chunkDataBuffer);
 

@@ -111,7 +111,7 @@ public class EncodeWebp
         this.webp.Save(this.outputStream, encoder);
     }
 
-    /* Results 01.12.2026
+    /* Results 01.12.2026. The Lossless rows are from 03.12.2026.
     BenchmarkDotNet v0.15.8, Windows 11 (10.0.26300.10075)
     AMD RYZEN AI MAX+ 395 w/ Radeon 8060S 3.00GHz, 1 CPU, 32 logical and 16 physical cores
     .NET SDK 11.0.100
@@ -122,8 +122,8 @@ public class EncodeWebp
 
     | Method            | Layout      | Mean       | Error     | StdDev   | Ratio | RatioSD | Gen0      | Gen1      | Gen2      | Allocated | Alloc Ratio |
     |------------------ |------------ |-----------:|----------:|---------:|------:|--------:|----------:|----------:|----------:|----------:|------------:|
-    | 'Magick Webp'     | Lossless    | 2,130.6 ms | 209.58 ms | 11.49 ms |  1.00 |    0.01 |         - |         - |         - |  14.61 KB |        1.00 |
-    | 'ImageSharp Webp' | Lossless    | 1,218.6 ms |  62.01 ms |  3.40 ms |  0.57 |    0.00 | 1000.0000 | 1000.0000 | 1000.0000 | 172.62 KB |       11.82 |
+    | 'Magick Webp'     | Lossless    | 2,125.0 ms |  195.1 ms |  10.7 ms |  1.00 |       - |         - |         - |         - |  14.61 KB |        1.00 |
+    | 'ImageSharp Webp' | Lossless    | 1,167.0 ms |  238.0 ms |  13.0 ms |  0.55 |       - | 4000.0000 | 4000.0000 | 4000.0000 | 4038.73 KB |     276.45 |
     | 'Magick Webp'     | LossyAlpha  |   425.4 ms |  53.59 ms |  2.94 ms |  1.00 |    0.01 |         - |         - |         - |  15.58 KB |        1.00 |
     | 'ImageSharp Webp' | LossyAlpha  |   401.9 ms | 147.98 ms |  8.11 ms |  0.94 |    0.02 |         - |         - |         - | 157.42 KB |       10.11 |
     | 'Magick Webp'     | LossyOpaque |   178.3 ms |  12.54 ms |  0.69 ms |  1.00 |    0.00 |         - |         - |         - |   6.72 KB |        1.00 |

@@ -92,10 +92,7 @@ internal abstract class IconDecoderCore : ImageDecoderCore
                     frames[i] = target;
                     initializedFrameCount++;
 
-                    for (int y = 0; y < source.Height; y++)
-                    {
-                        source.PixelBuffer.DangerousGetRowSpan(y).CopyTo(target.PixelBuffer.DangerousGetRowSpan(y));
-                    }
+                    source.PixelBuffer.CopyTo(target.PixelBuffer);
 
                     this.SetEntryMetadata(metadata, target.Metadata, i, ref entry, decodedEntries[i].Compression, decoded.Metadata);
                 }

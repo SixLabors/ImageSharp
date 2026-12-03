@@ -109,20 +109,18 @@ public partial class WebpEncoderTests
     }
 
     /// <summary>
-    /// Verifies that a lossless animated encode of decoded animation frames decodes to the same frames. The fixtures have partly
-    /// transparent pixels that change over visible pixels of the previous frame. WebP has no RestoreToPrevious disposal, so the
-    /// encoder can write Source blending where a frame must lower alpha. Thus, the test compares the frames, not the blend modes.
+    /// Verifies that a lossless animated encode of decoded WebP animation frames decodes to the same frames, blend modes and disposal
+    /// modes.
     /// </summary>
     /// <typeparam name="TPixel">The pixel format.</typeparam>
     /// <param name="provider">The animation fixture.</param>
     [Theory]
-    [WithFile(TestImages.Png.APng, PixelTypes.Rgba32)]
-    [WithFile(TestImages.Png.FrameOffset, PixelTypes.Rgba32)]
-    [WithFile(TestImages.Png.Issue2882, PixelTypes.Rgba32)]
+    [WithFile(Lossless.Animated, PixelTypes.Rgba32)]
+    [WithFile(Lossy.Animated, PixelTypes.Rgba32)]
     public void Encode_AnimatedLossless_RoundTripsFrames<TPixel>(TestImageProvider<TPixel> provider)
         where TPixel : unmanaged, IPixel<TPixel>
     {
-        using Image<TPixel> image = provider.GetImage(PngDecoder.Instance);
+        using Image<TPixel> image = provider.GetImage(WebpDecoder.Instance);
 
         // The lossless format stores each Rgba32 sample. Preserve keeps the color of transparent pixels for the exact compare.
         WebpEncoder encoder = new()
@@ -139,6 +137,14 @@ public partial class WebpEncoderTests
         using Image<TPixel> output = Image.Load<TPixel>(stream);
         Assert.Equal(image.Frames.Count, output.Frames.Count);
         ImageComparer.Exact.VerifySimilarity(image, output);
+
+        for (int i = 0; i < image.Frames.Count; i++)
+        {
+            WebpFrameMetadata expected = image.Frames[i].Metadata.GetWebpMetadata();
+            WebpFrameMetadata actual = output.Frames[i].Metadata.GetWebpMetadata();
+            Assert.Equal(expected.BlendMode, actual.BlendMode);
+            Assert.Equal(expected.DisposalMode, actual.DisposalMode);
+        }
     }
 
     [Theory]

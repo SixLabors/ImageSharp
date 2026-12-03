@@ -171,9 +171,6 @@ internal abstract class TiffBaseDecompressor : TiffBaseCompression
         }
 
         // Edge tiles include padding outside the TIFF image. Copy only the visible TPixel values; no color conversion follows.
-        for (int y = 0; y < destination.Height; y++)
-        {
-            pixels.DangerousGetRowSpan(y)[..destination.Width].CopyTo(destination.DangerousGetRowSpan(y));
-        }
+        pixels.GetRegion(0, 0, destination.Width, destination.Height).CopyTo(destination);
     }
 }

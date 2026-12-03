@@ -467,77 +467,23 @@ internal sealed class JxlPatchDictionaryEncoder : IDisposable
     /// <param name="bitsPerSample">The image bit depth. Above 22 bits, X and Y use double-precision products, as in libjxl.</param>
     /// <param name="allocator">The allocator of <see cref="QuantizedChannels"/>.</param>
     /// <remarks>
-    /// <para>
-    /// libjxl encodes the patch frame as a modular frame with the XYB color transform. It scales X by 65536 / (1 + 23d), and Y and B
-    /// by 4096 / (1 + 14d), where d is the distance. The LF-global section stores the reciprocal of each scale times 128 as an F16 value.
-    /// The libjxl F16 writer truncates the mantissa, so the decoder step is not the reciprocal of the encoder scale. libjxl reads the
-    /// F16 values back before it quantizes, so the quantization also uses the decoder steps.
-    /// </para>
-    /// <para>
-    /// X and Y round half away from zero. B adds a positive half in double precision, then loses the quantized Y. The decoder multiplies
-    /// X and Y by their steps, and the sum of B minus Y and Y by the B step. The quantized values have fewer than 24 bits, so each
-    /// integer converts to float exactly. Thus the single-precision product here equals the double-precision product that the decoder
-    /// uses at 23 bits and more.
-    /// </para>
+    /// libjxl encodes the patch frame as a modular frame with the XYB color transform, without squeeze. Thus the distance scales the
+    /// steps. <see cref="JxlModularXyb"/> holds the quantization and the reconstruction rules.
     /// </remarks>
     public void QuantizeXyb(float distance, int bitsPerSample, MemoryAllocator allocator)
     {
         // Every sample of the reference frame is written below, so the channels need no clean allocation.
-        Size size = this.ReferenceSize;
+        Rectangle area = new(Point.Empty, this.ReferenceSize);
         Span<JxlModularChannel> channels = this.AllocateChannels(3, allocator);
-        Span<ushort> lfFactors = this.lfFactors;
-        this.lfFactorCount = 3;
+        Buffer2DRegion<float> x = this.referenceColors[0].GetRegion(area);
+        Buffer2DRegion<float> y = this.referenceColors[1].GetRegion(area);
+        Buffer2DRegion<float> b = this.referenceColors[2].GetRegion(area);
         InlineArray3<float> steps = default;
-        InlineArray3<float> scales = default;
-        for (int c = 0; c < 3; c++)
-        {
-            float scale = c == 0 ? 65536F * (1F / (1F + (23F * distance))) : 4096F * (1F / (1F + (14F * distance)));
+        this.lfFactorCount = 3;
+        JxlModularXyb.Quantize(x, y, b, distance, bitsPerSample, channels, this.lfFactors, steps);
 
-            // Clearing the 13 low mantissa bits keeps the bits that the libjxl F16 writer keeps. For every distance from 0.05 to 25,
-            // the cleared value is a normal F16 number, so the F16 conversion is exact.
-            float stored = BitConverter.UInt32BitsToSingle(BitConverter.SingleToUInt32Bits((1F / scale) * 128F) & 0xFFFFE000U);
-            lfFactors[c] = HalfTypeHelper.Pack(stored);
-            steps[c] = HalfTypeHelper.Unpack(lfFactors[c]) * (1F / 128F);
-            scales[c] = 1F / steps[c];
-        }
-
-        // The modular channels are in Y, X, B order. libjxl selects the double-precision X and Y products by the image bit depth.
-        bool accurate = bitsPerSample > 22;
-        JxlSampleConverter.ScaledIntegerEncodingOperator encodeX = new(scales[0], true);
-        JxlSampleConverter.ScaledIntegerEncodingOperator encodeY = new(scales[1], true);
-        JxlSampleConverter.AccurateScaledIntegerEncodingOperator accurateX = new(scales[0], true);
-        JxlSampleConverter.AccurateScaledIntegerEncodingOperator accurateY = new(scales[1], true);
-        JxlSampleConverter.AccurateScaledIntegerEncodingOperator encodeB = new(scales[2], false);
-        for (int row = 0; row < size.Height; row++)
-        {
-            Span<float> sampleX = this.referenceColors[0].DangerousGetRowSpan(row)[..size.Width];
-            Span<float> sampleY = this.referenceColors[1].DangerousGetRowSpan(row)[..size.Width];
-            Span<float> sampleB = this.referenceColors[2].DangerousGetRowSpan(row)[..size.Width];
-            Span<int> rowY = channels[0].GetRow<int>(row);
-            Span<int> rowX = channels[1].GetRow<int>(row);
-            Span<int> rowB = channels[2].GetRow<int>(row);
-            if (accurate)
-            {
-                JxlSampleConverter.Encode(sampleX, rowX, accurateX);
-                JxlSampleConverter.Encode(sampleY, rowY, accurateY);
-            }
-            else
-            {
-                JxlSampleConverter.Encode(sampleX, rowX, encodeX);
-                JxlSampleConverter.Encode(sampleY, rowY, encodeY);
-            }
-
-            JxlSampleConverter.Encode(sampleB, rowB, encodeB);
-
-            // The decoder adds the stored Y back to B minus Y, so it converts the quantized B. Convert B before the Y is removed.
-            TensorPrimitives.ConvertChecked<int, float>(rowX, sampleX);
-            TensorPrimitives.Multiply(sampleX, steps[0], sampleX);
-            TensorPrimitives.ConvertChecked<int, float>(rowY, sampleY);
-            TensorPrimitives.Multiply(sampleY, steps[1], sampleY);
-            TensorPrimitives.ConvertChecked<int, float>(rowB, sampleB);
-            TensorPrimitives.Multiply(sampleB, steps[2], sampleB);
-            TensorPrimitives.Subtract<int>(rowB, rowY, rowB);
-        }
+        // The patch subtraction and the placement search use the samples that the decoder sees.
+        JxlModularXyb.Dequantize(channels, steps, x, y, b);
     }
 
     /// <summary>

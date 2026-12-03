@@ -85,7 +85,6 @@ internal static class AnimationUtilities
         /// <param name="replacement">The replacement in the row representation.</param>
         /// <param name="left">The leftmost changed pixel.</param>
         /// <param name="right">The exclusive rightmost changed pixel.</param>
-        /// <param name="blends">Becomes false when a changed pixel needs alpha that source-over blending cannot give.</param>
         /// <returns>Whether the row needs inclusion in the changed bounds.</returns>
         static abstract bool CompareRow<TBlend>(
             ReadOnlySpan<TRowPixel> reference,
@@ -93,8 +92,7 @@ internal static class AnimationUtilities
             ReadOnlySpan<TRowPixel> next,
             TRowPixel replacement,
             ref int left,
-            ref int right,
-            ref bool blends)
+            ref int right)
             where TBlend : struct, IFrameBlend;
     }
 
@@ -111,8 +109,7 @@ internal static class AnimationUtilities
     /// With <see cref="AnimationBlendMode.Over"/>, the decoder draws the result on the reference frame with source-over blending. A
     /// changed pixel that is partly transparent would then mix with the reference pixel. Thus the result holds the unblended pixel
     /// s: the pixel that source-over blending on the reference pixel turns back into the current pixel d. When the reference alpha
-    /// is 0 or the alpha of d is 1, s is d. When the alpha of d is not above the reference alpha, no s exists. Source-over blending
-    /// cannot lower alpha, so the method then uses <see cref="AnimationBlendMode.Source"/> for the frame and returns that mode.
+    /// is 0 or the alpha of d is 1, s is d.
     /// </para>
     /// </remarks>
     /// <typeparam name="TPixel">The type of pixel format.</typeparam>
@@ -125,11 +122,8 @@ internal static class AnimationUtilities
     /// <param name="replacement">The color to write for pixels that match the reference frame.</param>
     /// <param name="blendMode">How the decoder draws the frame on the reference frame.</param>
     /// <param name="clampingMode">Whether the bounds require even left and top coordinates.</param>
-    /// <returns>
-    /// Whether pixels differ, the rectangle required to encode the frame, and the blend mode that the encoder must write for the
-    /// frame.
-    /// </returns>
-    public static (bool Difference, Rectangle Bounds, AnimationBlendMode BlendMode) DeDuplicatePixels<TPixel>(
+    /// <returns>Whether pixels differ, and the rectangle required to encode the frame.</returns>
+    public static (bool Difference, Rectangle Bounds) DeDuplicatePixels<TPixel>(
         Configuration configuration,
         ImageFrame<TPixel>? referenceFrame,
         ImageFrame<TPixel> currentFrame,
@@ -219,8 +213,8 @@ internal static class AnimationUtilities
     /// <param name="replacement">The color to write for pixels that match the reference frame.</param>
     /// <param name="blendMode">How the decoder draws the frame on the reference frame.</param>
     /// <param name="clampingMode">Whether the bounds require even left and top coordinates.</param>
-    /// <returns>Whether pixels differ, the rectangle required to encode the frame, and the blend mode of the result.</returns>
-    private static (bool Difference, Rectangle Bounds, AnimationBlendMode BlendMode) DeDuplicatePixels<TPixel, TRowPixel, TRowOperator>(
+    /// <returns>Whether pixels differ, and the rectangle required to encode the frame.</returns>
+    private static (bool Difference, Rectangle Bounds) DeDuplicatePixels<TPixel, TRowPixel, TRowOperator>(
         Configuration configuration,
         ImageFrame<TPixel>? referenceFrame,
         ImageFrame<TPixel> currentFrame,
@@ -233,32 +227,15 @@ internal static class AnimationUtilities
         where TPixel : unmanaged, IPixel<TPixel>
         where TRowPixel : unmanaged
         where TRowOperator : struct, IRowOperator<TRowPixel>
-    {
-        bool difference;
-        Rectangle bounds;
-        if (blendMode == AnimationBlendMode.Over)
+        => blendMode switch
         {
-            (difference, bounds, bool blends) = DeDuplicatePixels<TPixel, TRowPixel, TRowOperator, OverBlend>(
-                configuration, referenceFrame, currentFrame, nextFrame, resultFrame, canvas, replacement, clampingMode);
-
-            if (blends)
-            {
-                return (difference, bounds, AnimationBlendMode.Over);
-            }
-
-            // Source-over blending cannot lower alpha. A frame with such a change needs Source blending, which writes each pixel as
-            // it is. That pass writes the whole result again, so no Over result remains.
-            blendMode = AnimationBlendMode.Source;
-        }
-
-        (difference, bounds, _) = blendMode == AnimationBlendMode.Mask
-            ? DeDuplicatePixels<TPixel, TRowPixel, TRowOperator, MaskBlend>(
-                configuration, referenceFrame, currentFrame, nextFrame, resultFrame, canvas, replacement, clampingMode)
-            : DeDuplicatePixels<TPixel, TRowPixel, TRowOperator, SourceBlend>(
-                configuration, referenceFrame, currentFrame, nextFrame, resultFrame, canvas, replacement, clampingMode);
-
-        return (difference, bounds, blendMode);
-    }
+            AnimationBlendMode.Over => DeDuplicatePixels<TPixel, TRowPixel, TRowOperator, OverBlend>(
+                configuration, referenceFrame, currentFrame, nextFrame, resultFrame, canvas, replacement, clampingMode),
+            AnimationBlendMode.Mask => DeDuplicatePixels<TPixel, TRowPixel, TRowOperator, MaskBlend>(
+                configuration, referenceFrame, currentFrame, nextFrame, resultFrame, canvas, replacement, clampingMode),
+            _ => DeDuplicatePixels<TPixel, TRowPixel, TRowOperator, SourceBlend>(
+                configuration, referenceFrame, currentFrame, nextFrame, resultFrame, canvas, replacement, clampingMode),
+        };
 
     /// <summary>
     /// Traverses animation frames using the selected row representation without changing the bounds or replacement rules.
@@ -275,13 +252,10 @@ internal static class AnimationUtilities
     /// <param name="canvas">The color of the decoder canvas when <paramref name="referenceFrame"/> is null.</param>
     /// <param name="replacement">The color to write for pixels that match the reference frame.</param>
     /// <param name="clampingMode">Whether the bounds require even left and top coordinates.</param>
-    /// <returns>
-    /// Whether pixels differ, the rectangle required to encode the frame, and whether source-over blending of the result gives the
-    /// current frame.
-    /// </returns>
+    /// <returns>Whether pixels differ, and the rectangle required to encode the frame.</returns>
     // Keep this loop out of callers so each row representation has its own compiled frame traversal.
     [MethodImpl(MethodImplOptions.NoInlining)]
-    private static (bool Difference, Rectangle Bounds, bool Blends) DeDuplicatePixels<TPixel, TRowPixel, TRowOperator, TBlend>(
+    private static (bool Difference, Rectangle Bounds) DeDuplicatePixels<TPixel, TRowPixel, TRowOperator, TBlend>(
         Configuration configuration,
         ImageFrame<TPixel>? referenceFrame,
         ImageFrame<TPixel> currentFrame,
@@ -324,7 +298,6 @@ internal static class AnimationUtilities
         int left = int.MaxValue;
         int right = int.MinValue;
         bool hasDiff = false;
-        bool blends = true;
 
         for (int y = 0; y < currentFrame.Height; y++)
         {
@@ -342,7 +315,7 @@ internal static class AnimationUtilities
             }
 
             Span<TPixel> resultRow = resultFrame.DangerousGetPixelRowMemory(y).Span;
-            bool hasRowDiff = TRowOperator.CompareRow<TBlend>(reference, current, following, replacementPixel, ref left, ref right, ref blends);
+            bool hasRowDiff = TRowOperator.CompareRow<TBlend>(reference, current, following, replacementPixel, ref left, ref right);
 
             // The frame's blend mode is constant. The JIT removes the unused output path and its condition.
             if (TBlend.ReplacesMatches)
@@ -384,7 +357,7 @@ internal static class AnimationUtilities
             bounds.Y = Math.Max(0, bounds.Y - (bounds.Y & 1));
         }
 
-        return (hasDiff, bounds, blends);
+        return (hasDiff, bounds);
     }
 
     /// <summary>
@@ -404,7 +377,6 @@ internal static class AnimationUtilities
     /// <param name="replacement">The replacement in the same pixel format as the frame.</param>
     /// <param name="left">The leftmost changed pixel found so far.</param>
     /// <param name="right">The exclusive rightmost changed pixel found so far.</param>
-    /// <param name="blends">Becomes false when a changed pixel needs alpha that source-over blending cannot give.</param>
     /// <returns>Whether any pixel differs or has alpha that decreases in the next frame.</returns>
     private static bool DeDuplicatePixelRow<TBlend, TAssociate, TUnassociate>(
         ReadOnlySpan<Vector4> reference,
@@ -412,8 +384,7 @@ internal static class AnimationUtilities
         ReadOnlySpan<Vector4> next,
         Vector4 replacement,
         ref int left,
-        ref int right,
-        ref bool blends)
+        ref int right)
         where TBlend : struct, IFrameBlend
         where TAssociate : struct, PixelOperations.IAlphaOperator
         where TUnassociate : struct, PixelOperations.IAlphaOperator
@@ -425,9 +396,6 @@ internal static class AnimationUtilities
         bool hasNextFrame = !next.IsEmpty;
         nuint offset = 0;
         uint rowDifferences = 0;
-
-        // Set alpha-lane bits mark changed pixels that source-over blending cannot give.
-        uint blocked = 0;
 
         // Keep both bounds in registers throughout the row. Only changed blocks update them.
         // Only lane zero is used; copy it back to the frame bounds after all blocks have been compared.
@@ -486,10 +454,6 @@ internal static class AnimationUtilities
                         Vector512<float> partial = Vector512.LessThan(value, Vector512<float>.One)
                             & Vector512.GreaterThan(referenceValue, Vector512<float>.Zero);
                         Vector512<float> blended = above & partial;
-
-                        // A changed pixel that is partly transparent over a visible reference pixel, with alpha not above the reference alpha, has
-                        // no unblended pixel. Source-over blending cannot lower alpha, so the frame needs Source blending.
-                        blocked |= (uint)Vector512.AndNot(partial, above | equal.AsSingle()).ExtractMostSignificantBits() & 0x8888U;
 
                         if ((blended.ExtractMostSignificantBits() & 0x8888UL) != 0)
                         {
@@ -555,10 +519,6 @@ internal static class AnimationUtilities
                             & Vector256.GreaterThan(referenceValue, Vector256<float>.Zero);
                         Vector256<float> blended = above & partial;
 
-                        // A changed pixel that is partly transparent over a visible reference pixel, with alpha not above the reference alpha, has
-                        // no unblended pixel. Source-over blending cannot lower alpha, so the frame needs Source blending.
-                        blocked |= Vector256.AndNot(partial, above | equal.AsSingle()).ExtractMostSignificantBits() & 0x88U;
-
                         if ((blended.ExtractMostSignificantBits() & 0x88U) != 0)
                         {
                             // Copy each alpha-lane mask to the four lanes of its pixel, so the select replaces whole pixels.
@@ -618,10 +578,6 @@ internal static class AnimationUtilities
                         & Vector128.GreaterThan(referenceValue, Vector128<float>.Zero);
                     Vector128<float> blended = above & partial;
 
-                    // A changed pixel that is partly transparent over a visible reference pixel, with alpha not above the reference alpha, has
-                    // no unblended pixel. Source-over blending cannot lower alpha, so the frame needs Source blending.
-                    blocked |= Vector128.AndNot(partial, above | equal.AsSingle()).ExtractMostSignificantBits() & 0x8U;
-
                     if ((blended.ExtractMostSignificantBits() & 0x8U) != 0)
                     {
                         value = Unblend<TAssociate, TUnassociate>(referenceValue, value);
@@ -638,7 +594,6 @@ internal static class AnimationUtilities
 
         left = leftBound.ToScalar();
         right = rightBound.ToScalar();
-        blends &= blocked == 0;
         return rowDifferences != 0;
     }
 
@@ -659,7 +614,6 @@ internal static class AnimationUtilities
     /// <param name="replacement">The replacement packed in the same alpha representation as the row.</param>
     /// <param name="left">The leftmost changed pixel found so far.</param>
     /// <param name="right">The exclusive rightmost changed pixel found so far.</param>
-    /// <param name="blends">Becomes false when a changed pixel needs alpha that source-over blending cannot give.</param>
     /// <returns>Whether any pixel differs or has alpha that decreases in the next frame.</returns>
     private static bool DeDuplicateByteRow<TBlend, TAssociate, TUnassociate>(
         ReadOnlySpan<uint> reference,
@@ -667,8 +621,7 @@ internal static class AnimationUtilities
         ReadOnlySpan<uint> next,
         uint replacement,
         ref int left,
-        ref int right,
-        ref bool blends)
+        ref int right)
         where TBlend : struct, IFrameBlend
         where TAssociate : struct, PixelOperations.IAlphaOperator
         where TUnassociate : struct, PixelOperations.IAlphaOperator
@@ -685,8 +638,6 @@ internal static class AnimationUtilities
         nuint offset = 0;
         uint rowDifferences = 0;
 
-        // Set bits mark changed pixels that source-over blending cannot give.
-        uint blocked = 0;
         int leftBound = left;
         int rightBound = right;
 
@@ -728,10 +679,6 @@ internal static class AnimationUtilities
                         Vector512<uint> above = Vector512.GreaterThan(value >> 24, referenceValue >> 24);
                         Vector512<uint> partial = Vector512.LessThan(value, opaque) & Vector512.GreaterThan(referenceValue, transparent);
                         Vector512<uint> blended = above & partial;
-
-                        // A changed pixel that is partly transparent over a visible reference pixel, with alpha not above the reference alpha, has
-                        // no unblended pixel. Source-over blending cannot lower alpha, so the frame needs Source blending.
-                        blocked |= (uint)Vector512.AndNot(partial, above | equal).ExtractMostSignificantBits();
 
                         if (blended != Vector512<uint>.Zero)
                         {
@@ -786,10 +733,6 @@ internal static class AnimationUtilities
                         Vector256<uint> partial = Vector256.LessThan(value, opaque) & Vector256.GreaterThan(referenceValue, transparent);
                         Vector256<uint> blended = above & partial;
 
-                        // A changed pixel that is partly transparent over a visible reference pixel, with alpha not above the reference alpha, has
-                        // no unblended pixel. Source-over blending cannot lower alpha, so the frame needs Source blending.
-                        blocked |= Vector256.AndNot(partial, above | equal).ExtractMostSignificantBits();
-
                         if (blended != Vector256<uint>.Zero)
                         {
                             value = Vector256.ConditionalSelect(blended, Unblend<TAssociate, TUnassociate>(referenceValue, value), value);
@@ -840,10 +783,6 @@ internal static class AnimationUtilities
                         Vector128<uint> partial = Vector128.LessThan(value, opaque) & Vector128.GreaterThan(referenceValue, transparent);
                         Vector128<uint> blended = above & partial;
 
-                        // A changed pixel that is partly transparent over a visible reference pixel, with alpha not above the reference alpha, has
-                        // no unblended pixel. Source-over blending cannot lower alpha, so the frame needs Source blending.
-                        blocked |= Vector128.AndNot(partial, above | equal).ExtractMostSignificantBits();
-
                         if (blended != Vector128<uint>.Zero)
                         {
                             value = Vector128.ConditionalSelect(blended, Unblend<TAssociate, TUnassociate>(referenceValue, value), value);
@@ -883,11 +822,6 @@ internal static class AnimationUtilities
                     {
                         value = Unblend<TAssociate, TUnassociate>(Vector128.CreateScalar(referenceValue), Vector128.CreateScalar(value)).ToScalar();
                     }
-                    else if (!equal)
-                    {
-                        // Source-over blending cannot lower alpha, so this changed pixel needs Source blending for the frame.
-                        blocked = 1;
-                    }
                 }
 
                 Unsafe.Add(ref currentRef, offset) = equal ? replacement : value;
@@ -896,7 +830,6 @@ internal static class AnimationUtilities
 
         left = leftBound;
         right = rightBound;
-        blends &= blocked == 0;
         return rowDifferences != 0;
     }
 
@@ -911,8 +844,8 @@ internal static class AnimationUtilities
     /// </para>
     /// <para>
     /// The callers use the result only when a_c is above zero and a_d is above a_c and below one. Thus 1 - a_c is above zero and
-    /// a_s is in (0, 1). When a_c is 0 or a_d is 1, s is d. When a_d is not above a_c, no s exists, so the frame needs Source
-    /// blending. A color component can still have no exact solution. The clamp then gives the nearest valid s, with each color component in [0, a_s].
+    /// a_s is in (0, 1). When a_c is 0 or a_d is 1, s is d. A color component can still have no exact solution. The clamp then
+    /// gives the nearest valid s, with each color component in [0, a_s].
     /// </para>
     /// </remarks>
     /// <typeparam name="TAssociate">Converts the input pixels to associated alpha.</typeparam>
@@ -1146,8 +1079,7 @@ internal static class AnimationUtilities
             ReadOnlySpan<Rgba32> next,
             Rgba32 replacement,
             ref int left,
-            ref int right,
-            ref bool blends)
+            ref int right)
             where TBlend : struct, IFrameBlend
             => DeDuplicateByteRow<TBlend, PixelOperations.AssociateOperator, PixelOperations.UnassociateOperator>(
                 MemoryMarshal.Cast<Rgba32, uint>(reference),
@@ -1155,8 +1087,7 @@ internal static class AnimationUtilities
                 MemoryMarshal.Cast<Rgba32, uint>(next),
                 replacement.PackedValue,
                 ref left,
-                ref right,
-                ref blends);
+                ref right);
     }
 
     /// <summary>
@@ -1187,8 +1118,7 @@ internal static class AnimationUtilities
             ReadOnlySpan<Rgba32P> next,
             Rgba32P replacement,
             ref int left,
-            ref int right,
-            ref bool blends)
+            ref int right)
             where TBlend : struct, IFrameBlend
             => DeDuplicateByteRow<TBlend, PixelOperations.NoAlphaOperator, PixelOperations.NoAlphaOperator>(
                 MemoryMarshal.Cast<Rgba32P, uint>(reference),
@@ -1196,8 +1126,7 @@ internal static class AnimationUtilities
                 MemoryMarshal.Cast<Rgba32P, uint>(next),
                 replacement.PackedValue,
                 ref left,
-                ref right,
-                ref blends);
+                ref right);
     }
 
     /// <summary>
@@ -1233,10 +1162,9 @@ internal static class AnimationUtilities
             ReadOnlySpan<Vector4> next,
             Vector4 replacement,
             ref int left,
-            ref int right,
-            ref bool blends)
+            ref int right)
             where TBlend : struct, IFrameBlend
-            => DeDuplicatePixelRow<TBlend, TAssociate, TUnassociate>(reference, current, next, replacement, ref left, ref right, ref blends);
+            => DeDuplicatePixelRow<TBlend, TAssociate, TUnassociate>(reference, current, next, replacement, ref left, ref right);
     }
 
     /// <summary>

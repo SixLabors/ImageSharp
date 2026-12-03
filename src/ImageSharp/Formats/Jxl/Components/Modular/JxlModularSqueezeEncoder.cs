@@ -23,6 +23,7 @@ internal static class JxlModularSqueezeEncoder
     /// <param name="metadataCount">The number of leading metadata channels.</param>
     /// <param name="groupSizeShift">The group size shift of the frame header: the group size is 128 shifted left by this value.</param>
     /// <param name="allocator">The allocator of the average and residual channels.</param>
+    /// <param name="steps">An empty list that receives the applied steps, in order. <see cref="Inverse"/> reverses them.</param>
     /// <param name="header">The header of the applied squeeze, when the method returns true.</param>
     /// <returns>True when the method applies a squeeze; false when the default steps are empty.</returns>
     /// <remarks>
@@ -35,6 +36,7 @@ internal static class JxlModularSqueezeEncoder
         int metadataCount,
         int groupSizeShift,
         MemoryAllocator allocator,
+        List<JxlModularTransformHeader.SqueezeStep> steps,
         out JxlModularTransformHeader header)
     {
         header = default;
@@ -43,7 +45,6 @@ internal static class JxlModularSqueezeEncoder
             return false;
         }
 
-        List<JxlModularTransformHeader.SqueezeStep> steps = [];
         JxlModularChannel first = channels[metadataCount];
         int channelCount = channels.Count - metadataCount;
         bool secondMatchesFirst = channelCount > 1 && channels[metadataCount + 1].Width == first.Width && channels[metadataCount + 1].Height == first.Height;
@@ -117,6 +118,45 @@ internal static class JxlModularSqueezeEncoder
                 channels[c] = averages;
                 channels.Insert(offset + c - step.Begin, residuals);
             }
+        }
+    }
+
+    /// <summary>
+    /// Reverses squeeze steps on a channel list, as the decoder does.
+    /// </summary>
+    /// <param name="channels">
+    /// The channel list after the steps. Each reversed step replaces each average channel with the reconstructed channel and removes its
+    /// residual channel. This method disposes the consumed channels.
+    /// </param>
+    /// <param name="steps">The steps in the order of <see cref="Forward"/>. This method reverses them from the last step.</param>
+    /// <param name="allocator">The allocator of the reconstructed channels.</param>
+    public static void Inverse(List<JxlModularChannel> channels, ReadOnlySpan<JxlModularTransformHeader.SqueezeStep> steps, MemoryAllocator allocator)
+    {
+        for (int i = steps.Length - 1; i >= 0; i--)
+        {
+            JxlModularTransformHeader.SqueezeStep step = steps[i];
+
+            // The forward step put in-place residuals after the selected channels, and the other residuals at the end of the list.
+            int residualStart = step.InPlace ? step.Begin + step.ChannelCount : channels.Count - step.ChannelCount;
+            for (int c = 0; c < step.ChannelCount; c++)
+            {
+                JxlModularChannel averages = channels[step.Begin + c];
+                JxlModularChannel residuals = channels[residualStart + c];
+
+                // The forward step added one to the shift of the halved direction. The reconstructed channel has the shift before it.
+                JxlModularChannelLayout layout = step.Horizontal
+                    ? new(new Size(averages.Width + residuals.Width, averages.Height), averages.HorizontalShift - 1, averages.VerticalShift)
+                    : new(new Size(averages.Width, averages.Height + residuals.Height), averages.HorizontalShift, averages.VerticalShift - 1);
+
+                // The inverse squeeze writes every output sample before any read.
+                JxlModularChannel output = JxlModularChannel.Allocate(allocator, layout, false, AllocationOptions.None);
+                JxlModularSqueeze.Apply(averages, residuals, output, step.Horizontal, CancellationToken.None);
+                averages.Dispose();
+                residuals.Dispose();
+                channels[step.Begin + c] = output;
+            }
+
+            channels.RemoveRange(residualStart, step.ChannelCount);
         }
     }
 

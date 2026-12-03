@@ -141,12 +141,47 @@ public readonly struct Buffer2DRegion<T>
     }
 
     /// <summary>
-    /// Copies the elements of this <see cref="Buffer2DRegion{T}"/> to a destination region with the same size.
+    /// Copies the elements of this <see cref="Buffer2DRegion{T}"/> to the top left of a destination region.
     /// </summary>
-    /// <param name="destination">The destination region.</param>
-    internal void CopyTo(Buffer2DRegion<T> destination)
+    /// <param name="destination">
+    /// The destination region. It must be at least as wide and as tall as this region. Its elements outside the copied area do not change.
+    /// It can overlap this region in the same buffer.
+    /// </param>
+    /// <exception cref="ArgumentOutOfRangeException">
+    /// The destination region is narrower or shorter than this region, or a region is not inside its buffer.
+    /// </exception>
+    public void CopyTo(Buffer2DRegion<T> destination)
     {
-        for (int y = 0; y < this.Bounds.Height; y++)
+        Guard.MustBeGreaterThanOrEqualTo(destination.Width, this.Width, nameof(destination));
+        Guard.MustBeGreaterThanOrEqualTo(destination.Height, this.Height, nameof(destination));
+
+        // An empty region copies nothing. A default region has no buffer, so it must not reach the buffer checks below.
+        if (this.Width == 0 || this.Height == 0)
+        {
+            return;
+        }
+
+        // Two full buffer areas copy the buffer. When both buffers have packed rows, that copy moves whole memory segments.
+        if (this.IsFullBufferArea && destination.IsFullBufferArea && !ReferenceEquals(this.Buffer, destination.Buffer))
+        {
+            this.Buffer.CopyTo(destination.Buffer);
+            return;
+        }
+
+        // Span<T>.CopyTo is correct when a source row and a destination row overlap. Two regions of the same buffer share buffer rows
+        // when their row ranges overlap. When the destination starts below the source, a top-down copy writes a buffer row before it
+        // reads that row as a source row. Thus that case copies from the bottom row up, so each source row is read before it is written.
+        if (ReferenceEquals(this.Buffer, destination.Buffer) && destination.Bounds.Y > this.Bounds.Y)
+        {
+            for (int y = this.Height - 1; y >= 0; y--)
+            {
+                this.DangerousGetRowSpan(y).CopyTo(destination.DangerousGetRowSpan(y));
+            }
+
+            return;
+        }
+
+        for (int y = 0; y < this.Height; y++)
         {
             this.DangerousGetRowSpan(y).CopyTo(destination.DangerousGetRowSpan(y));
         }

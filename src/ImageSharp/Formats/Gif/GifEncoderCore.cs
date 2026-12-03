@@ -437,7 +437,7 @@ internal sealed class GifEncoderCore
         // The encoder compares the frame with the reference frame and quantizes only the changed area. A GIF decoder keeps the
         // reference pixel under a transparent index, so matching pixels become the transparent placeholder. A frame without changes
         // still holds placeholders, so each additional frame needs a transparent index.
-        (_, Rectangle bounds, _) =
+        (_, Rectangle bounds) =
             AnimationUtilities.DeDuplicatePixels(
                 this.configuration,
                 referenceFrame,

@@ -89,13 +89,7 @@ internal static partial class Histogram
         {
             // Every strip has finished reading the source. Copy only completed output pixels;
             // the target has no initialized pixels outside bounds, and the source retains those pixels unchanged.
-            Buffer2DRegion<TPixel> output = target.GetRegion(bounds);
-            Buffer2DRegion<TPixel> destination = source.GetRegion(bounds);
-
-            for (int y = 0; y < bounds.Height; y++)
-            {
-                output.DangerousGetRowSpan(y).CopyTo(destination.DangerousGetRowSpan(y));
-            }
+            target.GetRegion(bounds).CopyTo(source.GetRegion(bounds));
         }
     }
 

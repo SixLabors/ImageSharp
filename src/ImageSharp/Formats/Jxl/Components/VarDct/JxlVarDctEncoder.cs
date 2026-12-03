@@ -136,6 +136,11 @@ internal sealed class JxlVarDctEncoder : IDisposable
     private readonly bool allowsPatches;
 
     /// <summary>
+    /// The group size shift of the LF frame header. Only a frame without <see cref="Dc"/> has an LF frame.
+    /// </summary>
+    private readonly int lfGroupSizeShift;
+
+    /// <summary>
     /// The coefficient count of the largest transform that the effort can choose.
     /// </summary>
     private readonly int maximumArea;
@@ -237,6 +242,8 @@ internal sealed class JxlVarDctEncoder : IDisposable
     /// <param name="extraChannelCount">The number of extra channels of the image.</param>
     /// <param name="streaming">Whether libjxl encodes this frame in its streaming mode.</param>
     /// <param name="allowsPatches">Whether the frame can have patches.</param>
+    /// <param name="usesLfFrame">Whether the frame reads its DC from an LF frame, as a progressive frame does.</param>
+    /// <param name="lfGroupSizeShift">The group size shift of the LF frame header. It is not used without an LF frame.</param>
     /// <param name="smoothsInvisible">
     /// Whether the encoder replaces the colors of the samples with zero alpha with the mean of their neighbors. The caller then writes
     /// the alpha rows.
@@ -254,6 +261,8 @@ internal sealed class JxlVarDctEncoder : IDisposable
         int extraChannelCount,
         bool streaming,
         bool allowsPatches,
+        bool usesLfFrame,
+        int lfGroupSizeShift,
         bool smoothsInvisible,
         XybTransform xybTransform,
         JxlButteraugliParameters butteraugliParameters)
@@ -269,12 +278,15 @@ internal sealed class JxlVarDctEncoder : IDisposable
         this.extraChannelCount = extraChannelCount;
         this.streaming = streaming;
         this.allowsPatches = allowsPatches;
+        this.lfGroupSizeShift = lfGroupSizeShift;
         this.inverseXyb = new JxlColorConverterBase.XybOperator(xybTransform);
         this.butteraugliParameters = butteraugliParameters;
         this.Blocks = new Size(((this.size.Width - 1) / BlockDimension) + 1, ((this.size.Height - 1) / BlockDimension) + 1);
         this.UsesGaborish = JxlGaborishEncoder.IsEnabled(effort, distance);
         this.EpfIterations = JxlEpfSharpness.GetIterations(distance);
-        this.DcPrecision = effort >= NonlinearDcEffort ? 1 : 0;
+
+        // A frame with an LF frame has no DC streams, so it has no extra DC precision.
+        this.DcPrecision = !usesLfFrame && effort >= NonlinearDcEffort ? 1 : 0;
 
         // The streaming mode has no butteraugli search. A downsampled frame uses the search only at an image distance of more than
         // four times the resampling. At lower distances, the search makes the frame larger for little gain.
@@ -312,7 +324,10 @@ internal sealed class JxlVarDctEncoder : IDisposable
             this.Strategies = allocator.Allocate2D<byte>(blockColumns, blockRows);
             this.RawQuantField = allocator.Allocate2D<int>(blockColumns, blockRows);
             this.Sharpness = allocator.Allocate2D<byte>(blockColumns, blockRows);
-            this.Dc = allocator.Allocate2D<int>(blockColumns, 3 * blockRows);
+            if (!usesLfFrame)
+            {
+                this.Dc = allocator.Allocate2D<int>(blockColumns, 3 * blockRows);
+            }
 
             // Efforts without the tile search keep every factor zero.
             this.CorrelationX = allocator.Allocate2D<sbyte>(tileColumns, tileRows, AllocationOptions.Clean);
@@ -375,6 +390,7 @@ internal sealed class JxlVarDctEncoder : IDisposable
 
     /// <summary>
     /// Gets the extra DC precision of every DC group: one when the DC uses the nonlinear quantization (effort 4 and higher), else zero.
+    /// A frame with an LF frame codes no DC in its DC groups, so its precision is zero.
     /// </summary>
     public int DcPrecision { get; }
 
@@ -418,14 +434,21 @@ internal sealed class JxlVarDctEncoder : IDisposable
 
     /// <summary>
     /// Gets the quantized DC image. Row (component * Blocks.Height) + blockY holds one component row, with X = 0, Y = 1 and B = 2.
+    /// The value is <see langword="null"/> when the frame reads its DC from an LF frame. Then <see cref="LfFrame"/> holds the DC.
     /// </summary>
-    public Buffer2D<int> Dc { get; }
+    public Buffer2D<int>? Dc { get; }
 
     /// <summary>
     /// Gets the patch dictionary of the last encoded frame, with its quantized patch frame, or <see langword="null"/> when the frame has
     /// no patches. This instance owns it. The next call to <see cref="Encode"/> replaces it.
     /// </summary>
     public JxlPatchDictionaryEncoder? Patches { get; private set; }
+
+    /// <summary>
+    /// Gets the LF frame of the last encoded frame, or <see langword="null"/> when the frame has its own quantized DC in <see cref="Dc"/>.
+    /// This instance owns it. Each quantization of the DC replaces it.
+    /// </summary>
+    public JxlLfFrameEncoder? LfFrame { get; private set; }
 
     /// <summary>
     /// Gets a value indicating whether the frame uses the default block context map. Then its LfGlobal field is one bit.
@@ -610,10 +633,7 @@ internal sealed class JxlVarDctEncoder : IDisposable
                 ReadOnlySpan<Buffer2D<float>> originals = [originalX, originalY, originalB];
                 for (int component = 0; component < 3; component++)
                 {
-                    for (int row = 0; row < height; row++)
-                    {
-                        planes[component].DangerousGetRowSpan(row)[..width].CopyTo(originals[component].DangerousGetRowSpan(row));
-                    }
+                    planes[component].GetRegion(0, 0, width, height).CopyTo(originals[component].GetRegion());
                 }
             }
 
@@ -877,7 +897,7 @@ internal sealed class JxlVarDctEncoder : IDisposable
 
             using Buffer2D<float> dcImage = this.allocator.Allocate2D<float>(blockColumns, 3 * blockRows);
             this.ComputeCoefficients(matrices, transformed, staging, scratch, quantizedOwner.Memory.Span, dcImage, cancellationToken);
-            this.QuantizeDc(dcImage);
+            this.EncodeDc(dcImage);
 
             // libjxl selects the sharpness after the quantization of the AC and the DC.
             if (dynamicSharpness)
@@ -907,6 +927,7 @@ internal sealed class JxlVarDctEncoder : IDisposable
     public void Dispose()
     {
         this.Patches?.Dispose();
+        this.LfFrame?.Dispose();
         this.x?.Dispose();
         this.y?.Dispose();
         this.b?.Dispose();
@@ -1089,26 +1110,13 @@ internal sealed class JxlVarDctEncoder : IDisposable
                 for (int component = 0; component < 3; component++)
                 {
                     Buffer2D<float> plane = this.GetPlane(component);
-                    for (int row = 0; row < topRows; row++)
-                    {
-                        plane.DangerousGetRowSpan(patch.Top + row).Slice(patch.Left, patch.Width).CopyTo(topBorder.DangerousGetRowSpan(row));
-                    }
-
-                    for (int row = topRows; row < patch.Height; row++)
-                    {
-                        plane.DangerousGetRowSpan(patch.Top + row).Slice(patch.Left, leftColumns).CopyTo(leftBorder.DangerousGetRowSpan(row));
-                    }
-
+                    Buffer2DRegion<float> top = plane.GetRegion(patch.Left, patch.Top, patch.Width, topRows);
+                    Buffer2DRegion<float> left = plane.GetRegion(patch.Left, patch.Top + topRows, leftColumns, patch.Height - topRows);
+                    top.CopyTo(topBorder.GetRegion());
+                    left.CopyTo(leftBorder.GetRegion());
                     SmoothInvisible(plane.GetRegion(patch), alphaPatch);
-                    for (int row = 0; row < topRows; row++)
-                    {
-                        topBorder.DangerousGetRowSpan(row)[..patch.Width].CopyTo(plane.DangerousGetRowSpan(patch.Top + row)[patch.Left..]);
-                    }
-
-                    for (int row = topRows; row < patch.Height; row++)
-                    {
-                        leftBorder.DangerousGetRowSpan(row)[..leftColumns].CopyTo(plane.DangerousGetRowSpan(patch.Top + row)[patch.Left..]);
-                    }
+                    topBorder.GetRegion(0, 0, top.Width, top.Height).CopyTo(top);
+                    leftBorder.GetRegion(0, 0, left.Width, left.Height).CopyTo(left);
                 }
             }
         }
@@ -1184,22 +1192,25 @@ internal sealed class JxlVarDctEncoder : IDisposable
                 {
                     Buffer2D<float> plane = planes[component];
                     Buffer2D<float> target = patchPlanes[component];
-                    for (int row = 0; row < patch.Height; row++)
-                    {
-                        int y = patch.Y + row;
-                        Span<float> destination = target.DangerousGetRowSpan(row)[..patch.Width];
-                        if (filtered && y < groupY)
-                        {
-                            int bandRow = (BlockDimension * ((3 * (band ^ 1)) + component)) + y - (groupY - BlockDimension);
-                            bands.DangerousGetRowSpan(bandRow).Slice(patch.X, patch.Width).CopyTo(destination);
-                            continue;
-                        }
 
-                        plane.DangerousGetRowSpan(y).Slice(patch.X, patch.Width).CopyTo(destination);
-                        if (filtered && groupX > 0 && y < groupY + dcGroupDimension)
-                        {
-                            columns.DangerousGetRowSpan((component * dcGroupDimension) + y - groupY).CopyTo(destination);
-                        }
+                    // With the filter, the rows above the DC group come from the band of the row of DC groups above. The patch then
+                    // starts one block above the DC group, so the band rows start at the first row of the band of this plane.
+                    int bandRows = filtered ? groupY - patch.Y : 0;
+                    if (bandRows > 0)
+                    {
+                        bands.GetRegion(patch.X, BlockDimension * ((3 * (band ^ 1)) + component), patch.Width, bandRows)
+                            .CopyTo(target.GetRegion(0, 0, patch.Width, bandRows));
+                    }
+
+                    plane.GetRegion(patch.X, patch.Y + bandRows, patch.Width, patch.Height - bandRows)
+                        .CopyTo(target.GetRegion(0, bandRows, patch.Width, patch.Height - bandRows));
+
+                    // With the filter, the first block of columns of the DC group rows comes from the DC group to the left.
+                    if (filtered && groupX > 0)
+                    {
+                        int columnRows = Math.Min(patch.Bottom, groupY + dcGroupDimension) - groupY;
+                        columns.GetRegion(0, component * dcGroupDimension, BlockDimension, columnRows)
+                            .CopyTo(target.GetRegion(0, bandRows, BlockDimension, columnRows));
                     }
 
                     SmoothInvisible(target.GetRegion(0, 0, patch.Width, patch.Height), alphaPatch);
@@ -1619,48 +1630,58 @@ internal sealed class JxlVarDctEncoder : IDisposable
         float colorScale = 1F / JxlChromaFromLumaSearch.ColorFactor;
         float inverseGlobalScale = GlobalScaleDenominator / this.GlobalScale;
 
-        // The DC planes hold one dequantized and smoothed value for each block, as the decoder computes them. The frame has
-        // no DC thresholds, so every DC context is zero. Every round overwrites all values, so the caller can reuse the planes.
-        Vector3 dcMultipliers = JxlQuantization.DefaultDcFactors * (inverseGlobalScale / this.DcQuantizer);
-        Vector3 dcFactors = dcMultipliers * (1F / (1 << this.DcPrecision));
-
-        // The DC correlation is zero, so the DC uses the base correlations.
-        float dcCorrelationX = JxlChromaFromLumaSearch.BaseCorrelationX;
-        float dcCorrelationB = JxlChromaFromLumaSearch.BaseCorrelationB;
-        for (int row = 0; row < blockRows; row++)
+        // The DC planes hold one value for each block, as the decoder computes them. Every round overwrites all values, so the caller
+        // can reuse the planes.
+        if (this.Dc is Buffer2D<int> quantizedDc)
         {
-            JxlVarDctDecoder.DequantizeDcRow(
-                this.Dc.DangerousGetRowSpan(row),
-                this.Dc.DangerousGetRowSpan(blockRows + row),
-                this.Dc.DangerousGetRowSpan((2 * blockRows) + row),
-                dcPlanes[0].DangerousGetRowSpan(row),
-                dcPlanes[1].DangerousGetRowSpan(row),
-                dcPlanes[2].DangerousGetRowSpan(row),
-                dcContexts,
-                dcFactors,
-                dcCorrelationX,
-                dcCorrelationB,
-                default,
-                default,
-                default);
-        }
+            // The quantized DC is dequantized and smoothed. The frame has no DC thresholds, so every DC context is zero.
+            Vector3 dcMultipliers = JxlQuantization.DefaultDcFactors * (inverseGlobalScale / this.DcQuantizer);
+            Vector3 dcFactors = dcMultipliers * (1F / (1 << this.DcPrecision));
 
-        // In the streaming mode, libjxl codes each DC group as its own image, so the DC smoothing treats each DC group edge as an
-        // image edge. Otherwise one area holds all blocks.
-        int areaDimension = this.streaming ? JxlEncoderCore.GroupDimension : Math.Max(blockColumns, blockRows);
-        for (int top = 0; top < blockRows; top += areaDimension)
-        {
-            for (int left = 0; left < blockColumns; left += areaDimension)
+            // The DC correlation is zero, so the DC uses the base correlations.
+            float dcCorrelationX = JxlChromaFromLumaSearch.BaseCorrelationX;
+            float dcCorrelationB = JxlChromaFromLumaSearch.BaseCorrelationB;
+            for (int row = 0; row < blockRows; row++)
             {
-                Rectangle area = new(left, top, Math.Min(areaDimension, blockColumns - left), Math.Min(areaDimension, blockRows - top));
-                JxlVarDctDecoder.SmoothDc444(
-                    dcPlanes[0].GetRegion(area),
-                    dcPlanes[1].GetRegion(area),
-                    dcPlanes[2].GetRegion(area),
-                    dcMultipliers,
-                    this.allocator,
-                    cancellationToken);
+                JxlVarDctDecoder.DequantizeDcRow(
+                    quantizedDc.DangerousGetRowSpan(row),
+                    quantizedDc.DangerousGetRowSpan(blockRows + row),
+                    quantizedDc.DangerousGetRowSpan((2 * blockRows) + row),
+                    dcPlanes[0].DangerousGetRowSpan(row),
+                    dcPlanes[1].DangerousGetRowSpan(row),
+                    dcPlanes[2].DangerousGetRowSpan(row),
+                    dcContexts,
+                    dcFactors,
+                    dcCorrelationX,
+                    dcCorrelationB,
+                    default,
+                    default,
+                    default);
             }
+
+            // In the streaming mode, libjxl codes each DC group as its own image, so the DC smoothing treats each DC group edge as an
+            // image edge. Otherwise one area holds all blocks.
+            int areaDimension = this.streaming ? JxlEncoderCore.GroupDimension : Math.Max(blockColumns, blockRows);
+            for (int top = 0; top < blockRows; top += areaDimension)
+            {
+                for (int left = 0; left < blockColumns; left += areaDimension)
+                {
+                    Rectangle area = new(left, top, Math.Min(areaDimension, blockColumns - left), Math.Min(areaDimension, blockRows - top));
+                    JxlVarDctDecoder.SmoothDc444(
+                        dcPlanes[0].GetRegion(area),
+                        dcPlanes[1].GetRegion(area),
+                        dcPlanes[2].GetRegion(area),
+                        dcMultipliers,
+                        this.allocator,
+                        cancellationToken);
+                }
+            }
+        }
+        else
+        {
+            // A frame without quantized DC has an LF frame. The decoder reads the decoded LF frame without chroma from luma and without
+            // smoothing.
+            this.LfFrame!.Decode(dcPlanes[0].GetRegion(), dcPlanes[1].GetRegion(), dcPlanes[2].GetRegion());
         }
 
         // Each matrix scale code more than two divides the dequantization of its channel by 1.25, as in the decoder.
@@ -1856,10 +1877,7 @@ internal sealed class JxlVarDctEncoder : IDisposable
         // limits the refinement.
         JxlAdaptiveQuantization.AdjustQuantField(this.Strategies, quantField.Bounds, this.originalDistance, quantField);
         using Buffer2D<float> initialQuantField = this.allocator.Allocate2D<float>(blockColumns, blockRows);
-        for (int row = 0; row < blockRows; row++)
-        {
-            quantField.DangerousGetRowSpan(row).CopyTo(initialQuantField.DangerousGetRowSpan(row));
-        }
+        quantField.CopyTo(initialQuantField);
 
         JxlAdaptiveQuantization.GetQuantFieldBounds(initialQuantField, out float lower, out float upper);
 
@@ -1905,7 +1923,7 @@ internal sealed class JxlVarDctEncoder : IDisposable
 
             // The quantization can raise the raw quantizers. The decoder restoration reads the raised values, as in libjxl.
             this.ComputeCoefficients(matrices, coefficients, staging, scratch, quantized, dcImage, cancellationToken);
-            this.QuantizeDc(dcImage);
+            this.EncodeDc(dcImage);
             this.Reconstruct(reconstructed, matrices, coefficients, staging, scratch, quantized, dcPlanes, dcContexts, cancellationToken);
 
             JxlVarDctDecoder.VarDctSigmaSource sigma = new(
@@ -2026,10 +2044,7 @@ internal sealed class JxlVarDctEncoder : IDisposable
                 {
                     for (int component = 0; component < 3; component++)
                     {
-                        for (int row = 0; row < height; row++)
-                        {
-                            reconstructed[component].DangerousGetRowSpan(row)[..width].CopyTo(restored[component].DangerousGetRowSpan(row));
-                        }
+                        reconstructed[component].GetRegion(0, 0, width, height).CopyTo(restored[component].GetRegion());
                     }
 
                     channels = restored;
@@ -2089,9 +2104,39 @@ internal sealed class JxlVarDctEncoder : IDisposable
     }
 
     /// <summary>
+    /// Codes the DC image: quantizes it into <see cref="Dc"/>, or replaces <see cref="LfFrame"/> when the frame has no quantized DC.
+    /// </summary>
+    /// <param name="dcImage">The DC image, in the row layout of <see cref="Dc"/>.</param>
+    private void EncodeDc(Buffer2D<float> dcImage)
+    {
+        if (this.Dc is Buffer2D<int> dc)
+        {
+            this.QuantizeDc(dcImage, dc);
+            return;
+        }
+
+        // The main frame reads its DC from the decoded LF frame. libjxl encodes and decodes the LF frame again in each round of the
+        // quantization field search, so each call replaces it. The old frame goes first, so a failed construction leaves no frame.
+        int blockColumns = this.Blocks.Width;
+        int blockRows = this.Blocks.Height;
+        this.LfFrame?.Dispose();
+        this.LfFrame = null;
+        this.LfFrame = new JxlLfFrameEncoder(
+            dcImage.GetRegion(0, 0, blockColumns, blockRows),
+            dcImage.GetRegion(0, blockRows, blockColumns, blockRows),
+            dcImage.GetRegion(0, 2 * blockRows, blockColumns, blockRows),
+            this.distance,
+            this.effort,
+            this.bitsPerSample,
+            this.lfGroupSizeShift,
+            this.allocator);
+    }
+
+    /// <summary>
     /// Quantizes the DC image of each DC group into <see cref="Dc"/>, in Y, X, B order.
     /// </summary>
     /// <param name="dcImage">The DC image, in the row layout of <see cref="Dc"/>.</param>
+    /// <param name="dc">The quantized DC image, <see cref="Dc"/>.</param>
     /// <remarks>
     /// <para>
     /// The X and B values first lose the correlated part of the quantized Y value, with the DC correlations of the LF-global section.
@@ -2103,7 +2148,7 @@ internal sealed class JxlVarDctEncoder : IDisposable
     /// Lower efforts round each scaled value.
     /// </para>
     /// </remarks>
-    private void QuantizeDc(Buffer2D<float> dcImage)
+    private void QuantizeDc(Buffer2D<float> dcImage, Buffer2D<int> dc)
     {
         int blockColumns = this.Blocks.Width;
         int blockRows = this.Blocks.Height;
@@ -2147,10 +2192,10 @@ internal sealed class JxlVarDctEncoder : IDisposable
                     {
                         int row = (component * blockRows) + groupY + y;
                         ReadOnlySpan<float> source = dcImage.DangerousGetRowSpan(row).Slice(groupX, width);
-                        ReadOnlySpan<int> luma = this.Dc.DangerousGetRowSpan(blockRows + groupY + y).Slice(groupX, width);
-                        Span<int> output = this.Dc.DangerousGetRowSpan(row).Slice(groupX, width);
-                        ReadOnlySpan<int> top = y > 0 ? this.Dc.DangerousGetRowSpan(row - 1).Slice(groupX, width) : default;
-                        ReadOnlySpan<int> topTop = y > 1 ? this.Dc.DangerousGetRowSpan(row - 2).Slice(groupX, width) : default;
+                        ReadOnlySpan<int> luma = dc.DangerousGetRowSpan(blockRows + groupY + y).Slice(groupX, width);
+                        Span<int> output = dc.DangerousGetRowSpan(row).Slice(groupX, width);
+                        ReadOnlySpan<int> top = y > 0 ? dc.DangerousGetRowSpan(row - 1).Slice(groupX, width) : default;
+                        ReadOnlySpan<int> topTop = y > 1 ? dc.DangerousGetRowSpan(row - 2).Slice(groupX, width) : default;
                         for (int x = 0; x < width; x++)
                         {
                             float value = source[x];

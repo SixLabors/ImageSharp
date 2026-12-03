@@ -73,7 +73,7 @@ public class AnimationDeduplication
             ImageFrame<Rgba32> previous = this.source.Frames[frame - 1];
             ImageFrame<Rgba32> current = this.source.Frames[frame];
             ImageFrame<Rgba32> next = frame + 1 < this.source.Frames.Count ? this.source.Frames[frame + 1] : null;
-            (bool Difference, Rectangle Bounds, AnimationBlendMode BlendMode) bytes = AnimationUtilities.DeDuplicatePixels(
+            (bool Difference, Rectangle Bounds) bytes = AnimationUtilities.DeDuplicatePixels(
                 this.source.Configuration,
                 previous,
                 current,
@@ -88,7 +88,7 @@ public class AnimationDeduplication
             ImageFrame<RgbaVector> vectorCurrent = this.vectorSource.Frames[frame];
             ImageFrame<RgbaVector> vectorNext = frame + 1 < this.vectorSource.Frames.Count ? this.vectorSource.Frames[frame + 1] : null;
             ImageFrame<RgbaVector> vectorResult = this.vectorDestination.Frames.RootFrame;
-            (bool Difference, Rectangle Bounds, AnimationBlendMode BlendMode) vectors = AnimationUtilities.DeDuplicatePixels(
+            (bool Difference, Rectangle Bounds) vectors = AnimationUtilities.DeDuplicatePixels(
                 this.source.Configuration,
                 vectorPrevious,
                 vectorCurrent,
@@ -149,7 +149,7 @@ public class AnimationDeduplication
         ImageFrame<Rgba32> previous = this.source.Frames[0];
         ImageFrame<Rgba32> current = this.source.Frames[1];
         ImageFrame<Rgba32> result = this.destination.Frames.RootFrame;
-        (bool difference, Rectangle bounds, _) = AnimationUtilities.DeDuplicatePixels(
+        return AnimationUtilities.DeDuplicatePixels(
             this.source.Configuration,
             previous,
             current,
@@ -159,8 +159,6 @@ public class AnimationDeduplication
             Color.Transparent,
             this.blendMode,
             ClampingMode.None);
-
-        return (difference, bounds);
     }
 
     /// <summary>
@@ -174,7 +172,7 @@ public class AnimationDeduplication
         ImageFrame<RgbaVector> previous = this.vectorSource.Frames[0];
         ImageFrame<RgbaVector> current = this.vectorSource.Frames[1];
         ImageFrame<RgbaVector> result = this.vectorDestination.Frames.RootFrame;
-        (bool difference, Rectangle bounds, _) = AnimationUtilities.DeDuplicatePixels(
+        return AnimationUtilities.DeDuplicatePixels(
             this.source.Configuration,
             previous,
             current,
@@ -184,7 +182,5 @@ public class AnimationDeduplication
             Color.Transparent,
             this.blendMode,
             ClampingMode.None);
-
-        return (difference, bounds);
     }
 }

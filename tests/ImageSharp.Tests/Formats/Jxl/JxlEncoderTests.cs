@@ -2,6 +2,7 @@
 // Licensed under the Six Labors Split License.
 
 using System.Buffers;
+using System.Buffers.Binary;
 using System.Numerics;
 using SixLabors.ImageSharp.ColorProfiles;
 using SixLabors.ImageSharp.Formats;
@@ -242,6 +243,36 @@ public class JxlEncoderTests
         Assert.Equal(JxlColorType.Xyb, colorType);
         ImageComparer.Exact.VerifySimilarity(source, native);
         Assert.Equal(colorType, metadata.ColorType);
+    }
+
+    /// <summary>
+    /// Checks the default transparent color mode: lossless output stores fully transparent pixels as zero, as WebP does.
+    /// </summary>
+    [Fact]
+    public void EncodeLosslessClearsTransparentColorsByDefault()
+    {
+        Configuration configuration = new(new JxlConfigurationModule());
+        DecoderOptions options = new(configuration) { SkipMetadata = true };
+
+        // The right half is transparent but has color. The default mode must clear it and keep the opaque half exact.
+        Rectangle transparent = new(128, 0, 128, 256);
+        using Image<Rgba32> source = new(configuration, 256, 256, new Rgba32(20, 120, 220, 255));
+        source.Frames.RootFrame.PixelBuffer.GetRegion(transparent).Fill(new Rgba32(200, 40, 90, 0));
+        using Image<Rgba32> expected = source.Clone();
+        expected.Frames.RootFrame.PixelBuffer.GetRegion(transparent).Fill(default);
+
+        JxlEncoder encoder = new() { Distance = 0F, SkipMetadata = true };
+        Assert.Equal(TransparentColorMode.Clear, encoder.TransparentColorMode);
+
+        using MemoryStream stream = new();
+        source.Save(stream, encoder);
+        stream.Position = 0;
+        using Image<Rgba32> actual = Image.Load<Rgba32>(options, stream);
+        stream.Position = 0;
+        using Image<Rgba32> native = LibJxlReferenceDecoder.Instance.Decode<Rgba32>(options, stream);
+
+        ImageComparer.Exact.VerifySimilarity(expected, actual);
+        ImageComparer.Exact.VerifySimilarity(expected, native);
     }
 
     /// <summary>
@@ -531,6 +562,147 @@ public class JxlEncoderTests
         Assert.Equal(new LongRational(0, 1), actual.Frames[1].Metadata.GetJxlMetadata().FrameDelay);
         Assert.Equal(new LongRational(long.MaxValue, 1), source.Frames[0].Metadata.GetJxlMetadata().FrameDelay);
         Assert.Equal(source.Frames.Count, native.Frames.Count);
+    }
+
+    /// <summary>
+    /// Checks that each animation frame decodes as the source frame after each disposal mode of the frame before it.
+    /// </summary>
+    /// <param name="disposal">The disposal mode of the second frame.</param>
+    [Theory]
+    [InlineData(FrameDisposalMode.DoNotDispose)]
+    [InlineData(FrameDisposalMode.RestoreToPrevious)]
+    [InlineData(FrameDisposalMode.RestoreToBackground)]
+    public void EncodeAnimationMatchesSourceAfterEachDisposal(FrameDisposalMode disposal)
+    {
+        Configuration configuration = new(new JxlConfigurationModule());
+        DecoderOptions options = new(configuration) { SkipMetadata = true };
+        Rectangle rightHalf = new(128, 0, 128, 256);
+        Rectangle square = new(32, 32, 64, 64);
+
+        // The first frame is red. The second frame makes the right half blue.
+        using Image<Rgba32> source = new(configuration, 256, 256, Color.Red.ToPixel<Rgba32>());
+        using Image<Rgba32> second = new(configuration, 256, 256, Color.Red.ToPixel<Rgba32>());
+        second.Frames.RootFrame.PixelBuffer.GetRegion(rightHalf).Fill(Color.Blue.ToPixel<Rgba32>());
+        ImageFrame<Rgba32> secondFrame = source.Frames.AddFrame(second.Frames.RootFrame);
+        secondFrame.Metadata.GetJxlMetadata().BlendMode = FrameBlendMode.Over;
+        secondFrame.Metadata.GetJxlMetadata().DisposalMode = disposal;
+
+        // The third frame is the second frame with a green square. Its right half is the same as in the second frame. After a
+        // restore to the previous frame, the decoder builds the third frame on the red first frame, so the encoder must write the
+        // blue right half again.
+        using Image<Rgba32> third = second.Clone();
+        third.Frames.RootFrame.PixelBuffer.GetRegion(square).Fill(Color.Green.ToPixel<Rgba32>());
+        source.Frames.AddFrame(third.Frames.RootFrame).Metadata.GetJxlMetadata().BlendMode = FrameBlendMode.Over;
+
+        foreach (ImageFrame<Rgba32> frame in source.Frames)
+        {
+            frame.Metadata.GetJxlMetadata().FrameDelay = new LongRational(1, 10);
+        }
+
+        using MemoryStream stream = new();
+        source.Save(stream, new JxlEncoder { Distance = 0F, SkipMetadata = true });
+        stream.Position = 0;
+        using Image<Rgba32> actual = Image.Load<Rgba32>(options, stream);
+        stream.Position = 0;
+        using Image<Rgba32> native = LibJxlReferenceDecoder.Instance.Decode<Rgba32>(options, stream);
+
+        Assert.Equal(source.Frames.Count, actual.Frames.Count);
+        Assert.Equal(source.Frames.Count, native.Frames.Count);
+        ImageComparer.Exact.VerifySimilarity(source, actual);
+        ImageComparer.Exact.VerifySimilarity(source, native);
+    }
+
+    /// <summary>
+    /// Checks the frame index box: it lists the first frame and the keyframes, with the times and frame counts to the next listed frame.
+    /// </summary>
+    [Fact]
+    public void EncodeFrameIndexListsKeyframes()
+    {
+        Configuration configuration = new(new JxlConfigurationModule());
+
+        // The second frame changes a square, so it is cropped and is not a keyframe. The third frame replaces the whole canvas.
+        using Image<Rgba32> source = new(configuration, 256, 256, new Rgba32(255, 0, 0, 255));
+        using Image<Rgba32> second = new(configuration, 256, 256, new Rgba32(255, 0, 0, 255));
+        second.Frames.RootFrame.PixelBuffer.GetRegion(new Rectangle(32, 32, 64, 64)).Fill(new Rgba32(0, 255, 0, 255));
+        source.Frames.AddFrame(second.Frames.RootFrame);
+        using Image<Rgba32> third = new(configuration, 256, 256, new Rgba32(0, 0, 255, 255));
+        source.Frames.AddFrame(third.Frames.RootFrame);
+
+        source.Frames[0].Metadata.GetJxlMetadata().FrameDelay = new LongRational(1, 10);
+        source.Frames[1].Metadata.GetJxlMetadata().FrameDelay = new LongRational(2, 10);
+        source.Frames[2].Metadata.GetJxlMetadata().FrameDelay = new LongRational(4, 10);
+
+        using MemoryStream stream = new();
+        source.Save(stream, new JxlEncoder { Distance = 0F, SkipMetadata = true, WriteFrameIndex = true });
+        byte[] file = stream.ToArray();
+
+        // Find the frame index box and the codestream length. A partial codestream box has a 4-byte counter before its data.
+        int position = 0;
+        int indexStart = -1;
+        long codestreamLength = 0;
+        while (position < file.Length)
+        {
+            int size = (int)BinaryPrimitives.ReadUInt32BigEndian(file.AsSpan(position));
+            uint type = BinaryPrimitives.ReadUInt32BigEndian(file.AsSpan(position + 4));
+            if (type == 0x6A786C63U)
+            {
+                codestreamLength += size - 8;
+            }
+            else if (type == 0x6A786C70U)
+            {
+                codestreamLength += size - 12;
+            }
+            else if (type == 0x6A786C69U)
+            {
+                indexStart = position + 8;
+            }
+
+            position += size;
+        }
+
+        Assert.True(indexStart > 0);
+        int cursor = indexStart;
+
+        // A varint holds seven bits in each byte, low bits first. The high bit marks that another byte follows.
+        ulong ReadVarint()
+        {
+            ulong value = 0;
+            int shift = 0;
+            byte next;
+            do
+            {
+                next = file[cursor++];
+                value |= (ulong)(next & 0x7F) << shift;
+                shift += 7;
+            }
+            while ((next & 0x80) != 0);
+
+            return value;
+        }
+
+        // The first and the last frame are listed. The second frame is cropped, so it is not.
+        Assert.Equal(2UL, ReadVarint());
+        uint tickNumerator = BinaryPrimitives.ReadUInt32BigEndian(file.AsSpan(cursor));
+        uint tickDenominator = BinaryPrimitives.ReadUInt32BigEndian(file.AsSpan(cursor + 4));
+        cursor += 8;
+
+        ulong firstOffset = ReadVarint();
+        ulong firstTicks = ReadVarint();
+        ulong firstFrames = ReadVarint();
+        ulong lastOffset = ReadVarint();
+        ulong lastTicks = ReadVarint();
+        ulong lastFrames = ReadVarint();
+
+        // A tick lasts the numerator over the denominator in seconds. The first entry lasts until the third frame starts, after
+        // 0.3 seconds. The last entry lasts until the end, 0.4 seconds.
+        Assert.Equal(3UL * tickDenominator, 10UL * firstTicks * tickNumerator);
+        Assert.Equal(4UL * tickDenominator, 10UL * lastTicks * tickNumerator);
+        Assert.Equal(2UL, firstFrames);
+        Assert.Equal(1UL, lastFrames);
+        Assert.True(firstOffset > 0);
+        Assert.True(lastOffset > 0);
+        Assert.True((long)(firstOffset + lastOffset) < codestreamLength);
+        Assert.Equal(file.Length, position);
     }
 
     /// <summary>

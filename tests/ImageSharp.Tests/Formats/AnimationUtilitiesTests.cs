@@ -26,7 +26,7 @@ public class AnimationUtilitiesTests
 
         // A missing reference frame must behave like a reference frame filled with the same converted canvas color.
         // Rgb24 has no alpha channel. Both cases compare against opaque black, without restoring Color.Transparent's alpha.
-        (bool Difference, Rectangle Bounds, AnimationBlendMode BlendMode) actualBounds = AnimationUtilities.DeDuplicatePixels(
+        (bool Difference, Rectangle Bounds) actualBounds = AnimationUtilities.DeDuplicatePixels(
             provider.Configuration,
             null,
             source.Frames.RootFrame,
@@ -37,7 +37,7 @@ public class AnimationUtilitiesTests
             AnimationBlendMode.Over,
             ClampingMode.None);
 
-        (bool Difference, Rectangle Bounds, AnimationBlendMode BlendMode) expectedBounds = AnimationUtilities.DeDuplicatePixels(
+        (bool Difference, Rectangle Bounds) expectedBounds = AnimationUtilities.DeDuplicatePixels(
             provider.Configuration,
             reference,
             source.Frames.RootFrame,
@@ -82,7 +82,7 @@ public class AnimationUtilitiesTests
         ImageFrame<TPixel> frame = source.Frames.RootFrame;
 
         // Source blending must copy the original stored components even when every pixel matches the reference frame.
-        (bool difference, _, _) = AnimationUtilities.DeDuplicatePixels(
+        (bool difference, _) = AnimationUtilities.DeDuplicatePixels(
             provider.Configuration, frame, frame, null, result.Frames.RootFrame, Color.Transparent, Color.Transparent, AnimationBlendMode.Source);
 
         Assert.False(difference);
@@ -91,7 +91,7 @@ public class AnimationUtilitiesTests
         // A partial-alpha replacement must be packed once into TPixel, then copied to every duplicate without changing its association.
         Color background = Color.FromPixel(new Rgba32(128, 64, 32, 128));
         using Image<TPixel> expected = new(provider.Configuration, source.Width, source.Height, background.ToPixel<TPixel>());
-        (difference, _, _) = AnimationUtilities.DeDuplicatePixels(
+        (difference, _) = AnimationUtilities.DeDuplicatePixels(
             provider.Configuration, frame, frame, null, result.Frames.RootFrame, Color.Transparent, background, AnimationBlendMode.Over);
 
         Assert.False(difference);

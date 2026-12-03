@@ -335,10 +335,7 @@ internal static class JxlDotDetector
         MemoryAllocator allocator,
         CancellationToken cancellationToken)
     {
-        for (int y = 0; y < energy.Height; y++)
-        {
-            energy.DangerousGetRowSpan(y).CopyTo(work.DangerousGetRowSpan(y));
-        }
+        energy.CopyTo(work);
 
         // The pixel list stops after 1001 entries. Each popped pixel pushes at most eight neighbors.
         using IMemoryOwner<Point> pixelOwner = allocator.Allocate<Point>(MaximumComponentSize + 1);

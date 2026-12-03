@@ -7,6 +7,7 @@ using System.Numerics.Tensors;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using System.Runtime.Intrinsics;
+using SixLabors.ImageSharp.Formats.Jxl.Components.Decoder;
 using SixLabors.ImageSharp.Memory;
 
 namespace SixLabors.ImageSharp.Formats.Jxl.Components.VarDct;
@@ -65,11 +66,6 @@ internal sealed class JxlCoefficientOrderEncoder : IDisposable
     /// The number of coefficients in one 8x8 block.
     /// </summary>
     private const int CoefficientBlockArea = 64;
-
-    /// <summary>
-    /// The number of entropy contexts of the permutation tokens.
-    /// </summary>
-    private const int PermutationContextCount = 8;
 
     /// <summary>
     /// The number of raw quantization field values, from 1 to 256.
@@ -445,23 +441,45 @@ internal sealed class JxlCoefficientOrderEncoder : IDisposable
                     code[i] = inverse[(int)order[i]];
                 }
 
-                ComputeLehmerCode(code, tree);
-                int end = size;
-                while (end > skip && code[end - 1] == 0)
-                {
-                    end--;
-                }
-
-                values[tokenCount] = (uint)(end - skip);
-                contexts[tokenCount++] = GetPermutationContext((uint)size);
-                uint last = 0;
-                for (int i = skip; i < end; i++)
-                {
-                    values[tokenCount] = code[i];
-                    contexts[tokenCount++] = GetPermutationContext(last);
-                    last = code[i];
-                }
+                tokenCount += TokenizePermutation(code, tree, skip, values[tokenCount..], contexts[tokenCount..]);
             }
+        }
+
+        return tokenCount;
+    }
+
+    /// <summary>
+    /// Converts one permutation to permutation tokens: the number of sent Lehmer digits after the skipped prefix, then the digits.
+    /// </summary>
+    /// <remarks>
+    /// The Lehmer code is sent without its trailing zeros. The first token has the context of the permutation size. Each digit has the
+    /// context of the preceding digit. A context is the bit length of its value, limited to 7. The coefficient orders and the TOC
+    /// permutation of a frame use these tokens with one entropy code of <see cref="JxlPermutation.ContextCount"/> contexts.
+    /// </remarks>
+    /// <param name="permutation">The permutation of 0 to n-1. This method replaces it with its Lehmer code.</param>
+    /// <param name="tree">The Fenwick tree scratch of n+1 entries.</param>
+    /// <param name="skip">The number of leading digits that the decoder knows. They are not sent.</param>
+    /// <param name="values">The token values, at least n + 1 - skip long.</param>
+    /// <param name="contexts">The token contexts, from 0 to 7, with the same length.</param>
+    /// <returns>The number of tokens written.</returns>
+    public static int TokenizePermutation(Span<uint> permutation, Span<uint> tree, int skip, Span<uint> values, Span<uint> contexts)
+    {
+        ComputeLehmerCode(permutation, tree);
+        int end = permutation.Length;
+        while (end > skip && permutation[end - 1] == 0)
+        {
+            end--;
+        }
+
+        int tokenCount = 0;
+        values[tokenCount] = (uint)(end - skip);
+        contexts[tokenCount++] = GetPermutationContext((uint)permutation.Length);
+        uint last = 0;
+        for (int i = skip; i < end; i++)
+        {
+            values[tokenCount] = permutation[i];
+            contexts[tokenCount++] = GetPermutationContext(last);
+            last = permutation[i];
         }
 
         return tokenCount;
@@ -868,5 +886,5 @@ internal sealed class JxlCoefficientOrderEncoder : IDisposable
     /// </summary>
     /// <param name="value">The order size or the preceding Lehmer digit.</param>
     /// <returns>The context, from 0 to 7.</returns>
-    private static uint GetPermutationContext(uint value) => (uint)Math.Min(32 - BitOperations.LeadingZeroCount(value), PermutationContextCount - 1);
+    private static uint GetPermutationContext(uint value) => (uint)Math.Min(32 - BitOperations.LeadingZeroCount(value), JxlPermutation.ContextCount - 1);
 }

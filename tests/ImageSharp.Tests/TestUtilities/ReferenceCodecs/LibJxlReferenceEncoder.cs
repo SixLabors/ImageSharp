@@ -194,11 +194,20 @@ public sealed unsafe class LibJxlReferenceEncoder : ImageEncoder
             Check(encoder, NativeJxl.JxlEncoderFrameSettingsSetOption(
                 settings, JxlEncoderFrameSettingId.JXL_ENC_FRAME_SETTING_MODULAR, this.Distance == 0 ? 1 : 0));
 
-            Check(encoder, NativeJxl.JxlEncoderFrameSettingsSetOption(settings, JxlEncoderFrameSettingId.JXL_ENC_FRAME_SETTING_RESPONSIVE, 0));
+            // The managed progressive option writes the groups center first and writes no patches. Lossless output uses Squeeze passes.
+            // Lossy output uses an LF frame, then spectral AC passes.
+            Check(encoder, NativeJxl.JxlEncoderFrameSettingsSetOption(
+                settings, JxlEncoderFrameSettingId.JXL_ENC_FRAME_SETTING_RESPONSIVE, this.Distance == 0 && this.Progressive ? 1 : 0));
 
-            if (this.Distance > 0 && this.Progressive)
+            if (this.Progressive)
             {
-                Check(encoder, NativeJxl.JxlEncoderFrameSettingsSetOption(settings, JxlEncoderFrameSettingId.JXL_ENC_FRAME_SETTING_PROGRESSIVE_AC, 1));
+                Check(encoder, NativeJxl.JxlEncoderFrameSettingsSetOption(settings, JxlEncoderFrameSettingId.JXL_ENC_FRAME_SETTING_GROUP_ORDER, 1));
+                Check(encoder, NativeJxl.JxlEncoderFrameSettingsSetOption(settings, JxlEncoderFrameSettingId.JXL_ENC_FRAME_SETTING_PATCHES, 0));
+                if (this.Distance > 0)
+                {
+                    Check(encoder, NativeJxl.JxlEncoderFrameSettingsSetOption(settings, JxlEncoderFrameSettingId.JXL_ENC_FRAME_SETTING_PROGRESSIVE_AC, 1));
+                    Check(encoder, NativeJxl.JxlEncoderFrameSettingsSetOption(settings, JxlEncoderFrameSettingId.JXL_ENC_FRAME_SETTING_PROGRESSIVE_DC, 1));
+                }
             }
 
             if (extra is not null)

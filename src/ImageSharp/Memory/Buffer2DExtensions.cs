@@ -41,20 +41,7 @@ public static class Buffer2DExtensions
             rectangle.Height,
             configuration.PreferContiguousImageBuffers);
 
-        // Optimization for when the size of the area is the same as the buffer size.
-        Buffer2DRegion<T> sourceRegion = source.GetRegion(rectangle);
-        if (sourceRegion.IsFullBufferArea)
-        {
-            sourceRegion.Buffer.CopyTo(buffer);
-        }
-        else
-        {
-            for (int y = 0; y < rectangle.Height; y++)
-            {
-                sourceRegion.DangerousGetRowSpan(y).CopyTo(buffer.DangerousGetRowSpan(y));
-            }
-        }
-
+        source.GetRegion(rectangle).CopyTo(buffer.GetRegion());
         return buffer;
     }
 

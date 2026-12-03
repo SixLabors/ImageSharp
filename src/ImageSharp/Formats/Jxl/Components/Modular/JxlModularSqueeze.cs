@@ -353,7 +353,7 @@ internal static class JxlModularSqueeze
     /// <param name="residuals">The floor-sized residual plane.</param>
     /// <param name="destination">The complete reconstructed plane.</param>
     /// <param name="horizontal">Whether pairs occupy adjacent columns instead of adjacent rows.</param>
-    /// <param name="cancellationToken">The token checked before each row or row batch.</param>
+    /// <param name="cancellationToken">The token checked before each row batch, or once before an unpaired plane is copied.</param>
     public static void Apply(
         Buffer2DRegion<int> averages,
         Buffer2DRegion<int> residuals,
@@ -369,7 +369,7 @@ internal static class JxlModularSqueeze
     /// <param name="residuals">The floor-sized residual channel.</param>
     /// <param name="destination">The complete output channel with the same storage width.</param>
     /// <param name="horizontal">Whether pairs occupy adjacent columns instead of adjacent rows.</param>
-    /// <param name="cancellationToken">The token checked before each row or row batch.</param>
+    /// <param name="cancellationToken">The token checked before each row batch, or once before an unpaired plane is copied.</param>
     public static void Apply(
         JxlModularChannel averages,
         JxlModularChannel residuals,
@@ -397,7 +397,7 @@ internal static class JxlModularSqueeze
     /// <param name="residuals">The floor-sized residual plane.</param>
     /// <param name="destination">The complete output plane.</param>
     /// <param name="horizontal">Whether pairs occupy adjacent columns instead of adjacent rows.</param>
-    /// <param name="cancellationToken">The token checked before each row or row batch.</param>
+    /// <param name="cancellationToken">The token checked before each row batch, or once before an unpaired plane is copied.</param>
     public static void Apply<TSample>(
         Buffer2DRegion<TSample> averages,
         Buffer2DRegion<TSample> residuals,
@@ -410,12 +410,8 @@ internal static class JxlModularSqueeze
         // Copy the unpaired samples without borrowing a row from that empty channel.
         if (residuals.Width == 0 || residuals.Height == 0)
         {
-            for (int y = 0; y < destination.Height; y++)
-            {
-                cancellationToken.ThrowIfCancellationRequested();
-                averages.DangerousGetRowSpan(y).CopyTo(destination.DangerousGetRowSpan(y));
-            }
-
+            cancellationToken.ThrowIfCancellationRequested();
+            averages.CopyTo(destination);
             return;
         }
 

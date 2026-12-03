@@ -309,8 +309,7 @@ internal sealed class PngEncoderCore : IDisposable
                 }
 
                 PngFrameMetadata frameMetadata = currentFrame.Metadata.GetPngMetadata();
-                FrameDisposalMode previousDisposal = frameMetadata.DisposalMode;
-                FrameControl frameControl = this.WriteFrameControlChunk(stream, frameMetadata, currentFrame.Bounds, 0);
+                FrameControl frameControl = this.WriteFrameControlChunk(stream, frameMetadata, frameMetadata.BlendMode, currentFrame.Bounds, 0);
                 uint sequenceNumber = 1;
                 if (animateRootFrame)
                 {
@@ -323,17 +322,16 @@ internal sealed class PngEncoderCore : IDisposable
 
                 currentFrameIndex++;
 
-                // Compare later frames with the first animated frame, which may differ from the separate cover image.
-                ImageFrame<TPixel> previousFrame = currentFrame;
+                // Each later frame is compared with the frame that the decoder builds it on. The disposal mode of each frame selects that
+                // frame. The first animated frame can differ from the separate cover image.
+                ImageFrame<TPixel>? referenceFrame = AnimationUtilities.SelectReferenceFrame(frameMetadata.DisposalMode, currentFrame, null);
 
                 // This frame is reused to store de-duplicated pixel buffers.
-                using ImageFrame<TPixel> encodingFrame = new(image.Configuration, previousFrame.Size);
+                using ImageFrame<TPixel> encodingFrame = new(image.Configuration, currentFrame.Size);
 
                 for (; currentFrameIndex < image.Frames.Count; currentFrameIndex++)
                 {
                     cancellationToken.ThrowIfCancellationRequested();
-
-                    ImageFrame<TPixel>? prev = previousDisposal == FrameDisposalMode.RestoreToBackground ? null : previousFrame;
 
                     currentFrame = image.Frames[currentFrameIndex];
                     currentFrameRegion = currentFrame.PixelBuffer.GetRegion();
@@ -342,29 +340,32 @@ internal sealed class PngEncoderCore : IDisposable
 
                     frameMetadata = currentFrame.Metadata.GetPngMetadata();
 
-                    // Determine whether to blend the current frame over the existing canvas.
-                    // Blending is applied only when the blend method is 'Over' (source-over blending)
-                    // and when the frame's disposal method is not 'RestoreToPrevious', which indicates that
-                    // the frame should not permanently alter the canvas.
-                    bool blend = frameMetadata.BlendMode == FrameBlendMode.Over
-                                 && frameMetadata.DisposalMode != FrameDisposalMode.RestoreToPrevious;
+                    // With Over, a transparent pixel keeps the reference pixel, so matching pixels become transparent. A color type
+                    // without alpha cannot store a transparent pixel. Over and Source give the same result for opaque pixels, so such a
+                    // frame is compared with Source and keeps the blend mode of its metadata. PNG Third Edition section 11.3.6.2 starts
+                    // and clears the output buffer with fully transparent black, so the canvas is transparent.
+                    bool hasAlpha = this.colorType is not (PngColorType.Rgb or PngColorType.Grayscale);
+                    AnimationBlendMode blendMode = hasAlpha && frameMetadata.BlendMode == FrameBlendMode.Over
+                        ? AnimationBlendMode.Over
+                        : AnimationBlendMode.Source;
 
-                    // Establish the background color for the current frame.
-                    // If the disposal method is 'RestoreToBackground', use the predefined background color;
-                    // otherwise, use transparent, as no explicit background restoration is needed.
-                    Color background = frameMetadata.DisposalMode == FrameDisposalMode.RestoreToBackground
-                        ? this.backgroundColor.Value
-                        : Color.Transparent;
-
-                    (bool difference, Rectangle bounds) =
+                    (_, Rectangle bounds, blendMode) =
                         AnimationUtilities.DeDuplicatePixels(
                             image.Configuration,
-                            prev,
+                            referenceFrame,
                             currentFrame,
                             nextFrame,
                             encodingFrame,
-                            background,
-                            blend);
+                            Color.Transparent,
+                            Color.Transparent,
+                            blendMode);
+
+                    // PNG Third Edition section 11.3.6.2 clears only the area of a RestoreToBackground frame to transparent black. The
+                    // next frame uses a transparent canvas as its reference, so this frame must cover the full image.
+                    if (frameMetadata.DisposalMode == FrameDisposalMode.RestoreToBackground)
+                    {
+                        bounds = currentFrame.Bounds;
+                    }
 
                     if (clearTransparency && this.colorType is not PngColorType.Palette)
                     {
@@ -372,7 +373,9 @@ internal sealed class PngEncoderCore : IDisposable
                     }
 
                     // Each frame control sequence number must be incremented by the number of frame data chunks that follow.
-                    frameControl = this.WriteFrameControlChunk(stream, frameMetadata, bounds, sequenceNumber);
+                    // An Over frame that changes to Source must write Source, because source-over blending cannot lower alpha.
+                    FrameBlendMode frameBlendMode = hasAlpha && blendMode == AnimationBlendMode.Source ? FrameBlendMode.Source : frameMetadata.BlendMode;
+                    frameControl = this.WriteFrameControlChunk(stream, frameMetadata, frameBlendMode, bounds, sequenceNumber);
 
                     // Dispose of previous quantized frame and reassign.
                     quantized?.Dispose();
@@ -391,8 +394,7 @@ internal sealed class PngEncoderCore : IDisposable
                     Buffer2DRegion<TPixel> encodingFrameRegion = encodingFrame.PixelBuffer.GetRegion(bounds);
                     sequenceNumber += this.WriteDataChunks(in frameControl, in encodingFrameRegion, quantized, stream, true, colorProfileConverter) + 1;
 
-                    previousFrame = currentFrame;
-                    previousDisposal = frameMetadata.DisposalMode;
+                    referenceFrame = AnimationUtilities.SelectReferenceFrame(frameMetadata.DisposalMode, currentFrame, referenceFrame);
                 }
             }
 
@@ -1296,10 +1298,16 @@ internal sealed class PngEncoderCore : IDisposable
     /// </summary>
     /// <param name="stream">The <see cref="Stream"/> containing image data.</param>
     /// <param name="frameMetadata">The frame metadata.</param>
+    /// <param name="blendMode">The blend mode to write. It can differ from the metadata when Over cannot give the frame.</param>
     /// <param name="bounds">The frame area of interest.</param>
     /// <param name="sequenceNumber">The frame sequence number.</param>
     /// <returns>The written frame control.</returns>
-    private FrameControl WriteFrameControlChunk(Stream stream, PngFrameMetadata frameMetadata, Rectangle bounds, uint sequenceNumber)
+    private FrameControl WriteFrameControlChunk(
+        Stream stream,
+        PngFrameMetadata frameMetadata,
+        FrameBlendMode blendMode,
+        Rectangle bounds,
+        uint sequenceNumber)
     {
         (ushort delayNumerator, ushort delayDenominator) = GetFrameDelayFraction(frameMetadata.FrameDelay);
         FrameControl fcTL = new(
@@ -1311,7 +1319,7 @@ internal sealed class PngEncoderCore : IDisposable
             delayNumerator: delayNumerator,
             delayDenominator: delayDenominator,
             disposalMode: frameMetadata.DisposalMode,
-            blendMode: frameMetadata.BlendMode);
+            blendMode: blendMode);
 
         fcTL.WriteTo(this.chunkDataBuffer);
 

@@ -196,7 +196,7 @@ internal sealed class WebpEncoderCore
 
             cancellationToken.ThrowIfCancellationRequested();
 
-            hasAlpha |= encoder.Encode(previousFrame, previousFrame.Bounds, frameMetadata, stream, hasAnimation, converter, vectors);
+            hasAlpha |= encoder.Encode(previousFrame, previousFrame.Bounds, frameMetadata, frameMetadata.BlendMode, stream, hasAnimation, converter, vectors);
 
             if (hasAnimation)
             {
@@ -215,25 +215,34 @@ internal sealed class WebpEncoderCore
                     ImageFrame<TPixel>? nextFrame = i < image.Frames.Count - 1 ? image.Frames[i + 1] : null;
 
                     frameMetadata = currentFrame.Metadata.GetWebpMetadata();
-                    bool blend = frameMetadata.BlendMode == FrameBlendMode.Over;
-                    Color replacement = frameMetadata.DisposalMode == FrameDisposalMode.RestoreToBackground
-                        ? background
-                        : Color.Transparent;
 
-                    (bool difference, Rectangle bounds) =
+                    // With Over, a transparent pixel keeps the reference pixel, so matching pixels become transparent. RestoreToBackground
+                    // fills the frame area with the background color, so a frame after it uses a canvas of that color.
+                    AnimationBlendMode blendMode = frameMetadata.BlendMode == FrameBlendMode.Over ? AnimationBlendMode.Over : AnimationBlendMode.Source;
+                    (_, Rectangle bounds, blendMode) =
                         AnimationUtilities.DeDuplicatePixels(
                             image.Configuration,
                             prev,
                             currentFrame,
                             nextFrame,
                             encodingFrame,
-                            replacement,
-                            blend,
+                            background,
+                            Color.Transparent,
+                            blendMode,
                             ClampingMode.Even);
+
+                    // RestoreToBackground fills only the area of the frame with the background color. The next frame uses a canvas of
+                    // one color as its reference, so this frame must cover the full image.
+                    if (frameMetadata.DisposalMode == FrameDisposalMode.RestoreToBackground)
+                    {
+                        bounds = currentFrame.Bounds;
+                    }
 
                     // The root encoder has buffers for the whole canvas, and the bounds of a frame are inside the canvas. Each encode derives
                     // all transforms, palettes and references again, so the frames reuse the root encoder and its buffers.
-                    hasAlpha |= encoder.Encode(encodingFrame, bounds, frameMetadata, stream, hasAnimation, converter, vectors);
+                    // An Over frame that changes to Source must write Source, because source-over blending cannot lower alpha.
+                    FrameBlendMode frameBlendMode = blendMode == AnimationBlendMode.Over ? FrameBlendMode.Over : FrameBlendMode.Source;
+                    hasAlpha |= encoder.Encode(encodingFrame, bounds, frameMetadata, frameBlendMode, stream, hasAnimation, converter, vectors);
 
                     previousFrame = currentFrame;
                     previousDisposal = frameMetadata.DisposalMode;
@@ -271,7 +280,8 @@ internal sealed class WebpEncoderCore
                 WebpFrameMetadata frameMetadata = previousFrame.Metadata.GetWebpMetadata();
                 FrameDisposalMode previousDisposal = frameMetadata.DisposalMode;
 
-                hasAlpha |= encoder.EncodeAnimation(previousFrame, stream, previousFrame.Bounds, frameMetadata, outputIccProfile, converter, vectors);
+                hasAlpha |= encoder.EncodeAnimation(
+                    previousFrame, stream, previousFrame.Bounds, frameMetadata, frameMetadata.BlendMode, outputIccProfile, converter, vectors);
 
                 // Encode additional frames
                 // This frame is reused to store de-duplicated pixel buffers.
@@ -286,25 +296,35 @@ internal sealed class WebpEncoderCore
                     ImageFrame<TPixel>? nextFrame = i < image.Frames.Count - 1 ? image.Frames[i + 1] : null;
 
                     frameMetadata = currentFrame.Metadata.GetWebpMetadata();
-                    bool blend = frameMetadata.BlendMode == FrameBlendMode.Over;
-                    Color replacement = frameMetadata.DisposalMode == FrameDisposalMode.RestoreToBackground
-                        ? background
-                        : Color.Transparent;
 
-                    (bool difference, Rectangle bounds) =
+                    // With Over, a transparent pixel keeps the reference pixel, so matching pixels become transparent. RestoreToBackground
+                    // fills the frame area with the background color, so a frame after it uses a canvas of that color.
+                    AnimationBlendMode blendMode = frameMetadata.BlendMode == FrameBlendMode.Over ? AnimationBlendMode.Over : AnimationBlendMode.Source;
+                    (_, Rectangle bounds, blendMode) =
                         AnimationUtilities.DeDuplicatePixels(
                             image.Configuration,
                             prev,
                             currentFrame,
                             nextFrame,
                             encodingFrame,
-                            replacement,
-                            blend,
+                            background,
+                            Color.Transparent,
+                            blendMode,
                             ClampingMode.Even);
+
+                    // RestoreToBackground fills only the area of the frame with the background color. The next frame uses a canvas of
+                    // one color as its reference, so this frame must cover the full image.
+                    if (frameMetadata.DisposalMode == FrameDisposalMode.RestoreToBackground)
+                    {
+                        bounds = currentFrame.Bounds;
+                    }
 
                     // The frame bounds are inside the image, so the buffers of the image-size encoder hold every frame.
                     // Each frame starts from the state of a new encoder, so the output is the same as with an encoder for each frame.
-                    hasAlpha |= encoder.EncodeAnimation(encodingFrame, stream, bounds, frameMetadata, outputIccProfile, converter, vectors);
+                    // An Over frame that changes to Source must write Source, because source-over blending cannot lower alpha.
+                    FrameBlendMode frameBlendMode = blendMode == AnimationBlendMode.Over ? FrameBlendMode.Over : FrameBlendMode.Source;
+                    hasAlpha |= encoder.EncodeAnimation(
+                        encodingFrame, stream, bounds, frameMetadata, frameBlendMode, outputIccProfile, converter, vectors);
 
                     previousFrame = currentFrame;
                     previousDisposal = frameMetadata.DisposalMode;

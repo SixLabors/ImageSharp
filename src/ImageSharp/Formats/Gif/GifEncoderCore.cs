@@ -319,11 +319,12 @@ internal sealed class GifEncoderCore
         CancellationToken cancellationToken)
         where TPixel : unmanaged, IPixel<TPixel>
     {
-        // Store the first frame as a reference for de-duplication comparison.
-        ImageFrame<TPixel> previousFrame = image.Frames.RootFrame;
+        // Each frame is compared with the frame that the decoder builds it on. The disposal mode of each frame selects that frame.
+        ImageFrame<TPixel> rootFrame = image.Frames.RootFrame;
+        ImageFrame<TPixel>? referenceFrame = AnimationUtilities.SelectReferenceFrame(previousDisposalMode, rootFrame, null);
 
         // This frame is reused to store de-duplicated pixel buffers.
-        using ImageFrame<TPixel> encodingFrame = new(previousFrame.Configuration, previousFrame.Size);
+        using ImageFrame<TPixel> encodingFrame = new(rootFrame.Configuration, rootFrame.Size);
 
         for (int i = 1; i < image.Frames.Count; i++)
         {
@@ -337,7 +338,7 @@ internal sealed class GifEncoderCore
 
             this.EncodeAdditionalFrame(
                 stream,
-                previousFrame,
+                referenceFrame,
                 currentFrame,
                 nextFrame,
                 encodingFrame,
@@ -346,12 +347,10 @@ internal sealed class GifEncoderCore
                 useLocal,
                 gifMetadata,
                 backgroundColor,
-                previousDisposalMode,
                 colorProfileConverter,
                 paletteConversionBuffer);
 
-            previousFrame = currentFrame;
-            previousDisposalMode = gifMetadata.DisposalMode;
+            referenceFrame = AnimationUtilities.SelectReferenceFrame(gifMetadata.DisposalMode, currentFrame, referenceFrame);
         }
     }
 
@@ -398,7 +397,7 @@ internal sealed class GifEncoderCore
     /// </summary>
     /// <typeparam name="TPixel">The image pixel format.</typeparam>
     /// <param name="stream">The output stream.</param>
-    /// <param name="previousFrame">The preceding source frame.</param>
+    /// <param name="referenceFrame">The frame that the decoder builds this frame on, or null for the background.</param>
     /// <param name="currentFrame">The source frame to encode.</param>
     /// <param name="nextFrame">The following source frame, or null for the final frame.</param>
     /// <param name="encodingFrame">The reusable frame for changed pixels.</param>
@@ -407,12 +406,11 @@ internal sealed class GifEncoderCore
     /// <param name="useLocal">Whether this frame writes a local table.</param>
     /// <param name="metadata">The frame's GIF metadata.</param>
     /// <param name="backgroundColor">The resolved sRGB disposal background.</param>
-    /// <param name="previousDisposalMode">The preceding frame's disposal mode.</param>
     /// <param name="colorProfileConverter">The converter used only when writing color tables.</param>
     /// <param name="paletteConversionBuffer">Storage shared by all output color tables.</param>
     private void EncodeAdditionalFrame<TPixel>(
         Stream stream,
-        ImageFrame<TPixel> previousFrame,
+        ImageFrame<TPixel>? referenceFrame,
         ImageFrame<TPixel> currentFrame,
         ImageFrame<TPixel>? nextFrame,
         ImageFrame<TPixel> encodingFrame,
@@ -421,7 +419,6 @@ internal sealed class GifEncoderCore
         bool useLocal,
         GifFrameMetadata metadata,
         Color backgroundColor,
-        FrameDisposalMode previousDisposalMode,
         ColorProfileConverter? colorProfileConverter,
         Memory<float> paletteConversionBuffer)
         where TPixel : unmanaged, IPixel<TPixel>
@@ -431,34 +428,32 @@ internal sealed class GifEncoderCore
         bool useTransparency = metadata.HasTransparency;
         int transparencyIndex = useTransparency ? metadata.TransparencyIndex : -1;
 
-        ImageFrame<TPixel>? previous = previousDisposalMode == FrameDisposalMode.RestoreToBackground
-            ? null :
-            previousFrame;
+        // A reference frame never has RestoreToBackground disposal. Without a reference frame, the frame disposal mode selects the
+        // color. That color is also the canvas, so a pixel that matches the canvas gets the same color.
+        Color background = !useTransparency && referenceFrame is null && metadata.DisposalMode == FrameDisposalMode.RestoreToBackground
+            ? backgroundColor
+            : Color.Transparent;
 
-        // If the previous frame has a value we need to check the disposal mode of that frame
-        // to determine if we should use the background color to fill the encoding frame
-        // when de-duplicating.
-        FrameDisposalMode disposalMode = previous is null ?
-            metadata.DisposalMode :
-            previous.Metadata.GetGifMetadata().DisposalMode;
-
-        Color background = !useTransparency && disposalMode == FrameDisposalMode.RestoreToBackground
-                ? backgroundColor
-                : Color.Transparent;
-
-        // Deduplicate and quantize the frame capturing only required parts.
-        // Pixels matching the previous frame are replaced with the transparent placeholder.
-        // When the entire frame matches there is no captured difference, but every pixel is
-        // still a placeholder, so a transparent index is always required for additional frames.
-        (_, Rectangle bounds) =
+        // The encoder compares the frame with the reference frame and quantizes only the changed area. A GIF decoder keeps the
+        // reference pixel under a transparent index, so matching pixels become the transparent placeholder. A frame without changes
+        // still holds placeholders, so each additional frame needs a transparent index.
+        (_, Rectangle bounds, _) =
             AnimationUtilities.DeDuplicatePixels(
                 this.configuration,
-                previous,
+                referenceFrame,
                 currentFrame,
                 nextFrame,
                 encodingFrame,
                 background,
-                true);
+                background,
+                AnimationBlendMode.Mask);
+
+        // GIF89a section 23 restores only the area of a RestoreToBackground frame to the background color. The next frame uses a
+        // canvas of one color as its reference, so this frame must cover the full image.
+        if (metadata.DisposalMode == FrameDisposalMode.RestoreToBackground)
+        {
+            bounds = currentFrame.Bounds;
+        }
 
         using IndexedImageFrame<TPixel> quantized = this.QuantizeFrameAndUpdateMetadata(
                 encodingFrame,

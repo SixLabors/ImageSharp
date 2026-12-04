@@ -67,12 +67,7 @@ internal class AffineTransformProcessor<TPixel> : TransformProcessor<TPixel>, IR
         {
             // The clone will be blank here copy all the pixel data over
             Rectangle interest = Rectangle.Intersect(this.SourceRectangle, destination.Bounds);
-            Buffer2DRegion<TPixel> sourceBuffer = source.PixelBuffer.GetRegion(interest);
-            Buffer2DRegion<TPixel> destinationBuffer = destination.PixelBuffer.GetRegion(interest);
-            for (int y = 0; y < sourceBuffer.Height; y++)
-            {
-                sourceBuffer.DangerousGetRowSpan(y).CopyTo(destinationBuffer.DangerousGetRowSpan(y));
-            }
+            source.PixelBuffer.GetRegion(interest).CopyTo(destination.PixelBuffer.GetRegion(interest));
 
             return;
         }

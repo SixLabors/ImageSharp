@@ -7,6 +7,7 @@ using System.Runtime.InteropServices;
 using System.Runtime.Intrinsics;
 using System.Runtime.Intrinsics.X86;
 using SixLabors.ImageSharp.Common.Helpers;
+using SixLabors.ImageSharp.Compression;
 using SixLabors.ImageSharp.Memory;
 
 namespace SixLabors.ImageSharp.Formats.Webp.Lossless;
@@ -20,292 +21,6 @@ internal static partial class LosslessUtils
     /// The number of values that the prefix code lookup tables cover.
     /// </summary>
     private const int PrefixLookupIdxMax = 512;
-
-    /// <summary>
-    /// The number of values that the log2 lookup tables cover.
-    /// </summary>
-    private const int LogLookupIdxMax = 256;
-
-    /// <summary>
-    /// The value from which the approximate log2 adds a correction term.
-    /// </summary>
-    private const int ApproxLogMax = 4096;
-
-    /// <summary>
-    /// The value from which the log2 functions call <see cref="Math.Log(double)"/> in place of the table approximation.
-    /// </summary>
-    private const int ApproxLogWithCorrectionMax = 65536;
-
-    /// <summary>
-    /// The value of 1 / ln(2). It converts a natural logarithm to a base 2 logarithm.
-    /// </summary>
-    private const double Log2Reciprocal = 1.44269504088896338700465094007086;
-
-    /// <summary>
-    /// Gets the length of the match between two pixel sequences. A match that is not longer than <paramref name="bestLenMatch"/> is of no use
-    /// to the caller, so the method first compares the values at <paramref name="bestLenMatch"/> and returns 0 when they differ.
-    /// </summary>
-    /// <param name="array1">The first pixel sequence. It covers at least <paramref name="maxLimit"/> values.</param>
-    /// <param name="array2">The second pixel sequence. It covers at least <paramref name="maxLimit"/> values.</param>
-    /// <param name="bestLenMatch">The length of the best match found so far.</param>
-    /// <param name="maxLimit">The maximum number of values to compare.</param>
-    /// <returns>
-    /// The number of equal leading values, up to <paramref name="maxLimit"/>. The result is 0 when the values at <paramref name="bestLenMatch"/> differ.
-    /// </returns>
-    public static int FindMatchLength(ReadOnlySpan<uint> array1, ReadOnlySpan<uint> array2, int bestLenMatch, int maxLimit)
-    {
-        // Before 'expensive' linear match, check if the two arrays match at the
-        // current best length index.
-        if (array1[bestLenMatch] != array2[bestLenMatch])
-        {
-            return 0;
-        }
-
-        // The runtime compares the sequences with its SIMD prefix scan. Both views end at the limit, so an equal prefix cannot go past it.
-        return array1[..maxLimit].CommonPrefixLength(array2[..maxLimit]);
-    }
-
-    /// <summary>
-    /// Limits a copy length to the maximum length that a backward reference can store.
-    /// </summary>
-    /// <param name="len">The number of pixels available.</param>
-    /// <returns>The smaller of the length and <see cref="BackwardReferenceEncoder.MaxLength"/>.</returns>
-    [MethodImpl(InliningOptions.ShortMethod)]
-    public static int MaxFindCopyLength(int len) => len < BackwardReferenceEncoder.MaxLength ? len : BackwardReferenceEncoder.MaxLength;
-
-    /// <summary>
-    /// Gets the buffer of a plane that holds a flat position.
-    /// </summary>
-    /// <remarks>
-    /// The LZ77 passes read a plane with flat positions: the position of a value is its row times the row width plus its column.
-    /// Each buffer of the memory group holds whole rows, so the flat positions of one buffer are contiguous, and all buffers except
-    /// the last have the same length. The memory group gets the span of a buffer from its memory manager. Thus the callers keep the
-    /// span and its start position, and call again only when a position is outside the span.
-    /// </remarks>
-    /// <typeparam name="T">The value type of the plane.</typeparam>
-    /// <param name="plane">The plane.</param>
-    /// <param name="position">The flat position.</param>
-    /// <param name="start">Receives the flat position of the first value of the buffer.</param>
-    /// <returns>All values of the buffer.</returns>
-    [MethodImpl(MethodImplOptions.NoInlining)]
-    public static Span<T> GetPlaneBuffer<T>(Buffer2D<T> plane, int position, out int start)
-        where T : struct
-    {
-        MemoryGroup<T> group = plane.FastMemoryGroup;
-        int index = position / group.BufferLength;
-        start = index * group.BufferLength;
-        return group[index].Span;
-    }
-
-    /// <summary>
-    /// Gets a value of a plane at a flat position.
-    /// </summary>
-    /// <typeparam name="T">The value type of the plane.</typeparam>
-    /// <param name="plane">The plane.</param>
-    /// <param name="position">The flat position.</param>
-    /// <param name="buffer">
-    /// The buffer of the last read and its start position. The method replaces them with the buffer of <paramref name="position"/>
-    /// when the position is outside the buffer. An empty span starts the first read.
-    /// </param>
-    /// <param name="start">The flat position of the first value of <paramref name="buffer"/>.</param>
-    /// <returns>A reference to the value.</returns>
-    [MethodImpl(InliningOptions.ShortMethod)]
-    public static ref T GetPlaneValue<T>(Buffer2D<T> plane, int position, ref Span<T> buffer, ref int start)
-        where T : struct
-    {
-        // A position before the start gives a negative offset, which is a large unsigned value, so one compare tests both ends.
-        if ((uint)(position - start) >= (uint)buffer.Length)
-        {
-            buffer = GetPlaneBuffer(plane, position, out start);
-        }
-
-        return ref buffer[position - start];
-    }
-
-    /// <summary>
-    /// Copies the values of a range of flat positions of a plane. The range can cross the ends of rows and of buffers.
-    /// </summary>
-    /// <typeparam name="T">The value type of the plane.</typeparam>
-    /// <param name="plane">The plane.</param>
-    /// <param name="position">The first flat position.</param>
-    /// <param name="destination">Receives the values. Its length is the number of values to copy.</param>
-    public static void CopyPlaneRun<T>(Buffer2D<T> plane, int position, Span<T> destination)
-        where T : struct
-    {
-        // Copy the part of the range in each buffer with one call.
-        while (!destination.IsEmpty)
-        {
-            Span<T> buffer = GetPlaneBuffer(plane, position, out int start);
-            int count = Math.Min(destination.Length, buffer.Length - (position - start));
-            buffer.Slice(position - start, count).CopyTo(destination);
-            position += count;
-            destination = destination[count..];
-        }
-    }
-
-    /// <summary>
-    /// Gets the values of a range of flat positions of a plane as one span, when the range is in one buffer of the plane.
-    /// </summary>
-    /// <typeparam name="T">The value type of the plane.</typeparam>
-    /// <param name="plane">The plane.</param>
-    /// <param name="position">The first flat position.</param>
-    /// <param name="length">The number of values.</param>
-    /// <param name="run">Receives the values when the method returns <see langword="true"/>.</param>
-    /// <returns>
-    /// <see langword="true"/> when the range is in one buffer. Otherwise <see langword="false"/>, and the caller copies the range with
-    /// <see cref="CopyPlaneRun{T}"/>.
-    /// </returns>
-    public static bool TryGetPlaneRun<T>(Buffer2D<T> plane, int position, int length, out Span<T> run)
-        where T : struct
-    {
-        Span<T> buffer = GetPlaneBuffer(plane, position, out int start);
-        int offset = position - start;
-        if (buffer.Length - offset >= length)
-        {
-            run = buffer.Slice(offset, length);
-            return true;
-        }
-
-        run = default;
-        return false;
-    }
-
-    /// <summary>
-    /// Sets a range of flat positions of a plane to one value.
-    /// </summary>
-    /// <typeparam name="T">The value type of the plane.</typeparam>
-    /// <param name="plane">The plane.</param>
-    /// <param name="position">The first flat position.</param>
-    /// <param name="length">The number of values to set.</param>
-    /// <param name="value">The value.</param>
-    public static void FillPlane<T>(Buffer2D<T> plane, int position, int length, T value)
-        where T : struct
-    {
-        // Fill the part of the range in each buffer with one call.
-        while (length > 0)
-        {
-            Span<T> buffer = GetPlaneBuffer(plane, position, out int start);
-            int count = Math.Min(length, buffer.Length - (position - start));
-            buffer.Slice(position - start, count).Fill(value);
-            position += count;
-            length -= count;
-        }
-    }
-
-    /// <summary>
-    /// Gets the length of the match between the pixel sequences at two flat positions of a plane. A match that is not longer than
-    /// <paramref name="bestLenMatch"/> is of no use to the caller, so the method first compares the values at
-    /// <paramref name="bestLenMatch"/> and returns 0 when they differ.
-    /// </summary>
-    /// <param name="plane">The pixel plane.</param>
-    /// <param name="position1">The flat position of the first sequence.</param>
-    /// <param name="position2">The flat position of the second sequence.</param>
-    /// <param name="bestLenMatch">The length of the best match found so far.</param>
-    /// <param name="maxLimit">The maximum match length. Both sequences have at least this number of values in the plane.</param>
-    /// <param name="buffer1">The buffer of the last read of the first sequence. See <see cref="GetPlaneValue{T}"/>.</param>
-    /// <param name="start1">The flat position of the first value of <paramref name="buffer1"/>.</param>
-    /// <param name="buffer2">The buffer of the last read of the second sequence. See <see cref="GetPlaneValue{T}"/>.</param>
-    /// <param name="start2">The flat position of the first value of <paramref name="buffer2"/>.</param>
-    /// <returns>
-    /// The number of equal leading values, up to <paramref name="maxLimit"/>. The result is 0 when the values at <paramref name="bestLenMatch"/> differ.
-    /// </returns>
-    [MethodImpl(InliningOptions.ShortMethod)]
-    public static int FindMatchLength(
-        Buffer2D<uint> plane,
-        int position1,
-        int position2,
-        int bestLenMatch,
-        int maxLimit,
-        ref Span<uint> buffer1,
-        ref int start1,
-        ref Span<uint> buffer2,
-        ref int start2)
-    {
-        if (GetPlaneValue(plane, position1 + bestLenMatch, ref buffer1, ref start1) != GetPlaneValue(plane, position2 + bestLenMatch, ref buffer2, ref start2))
-        {
-            return 0;
-        }
-
-        return CommonPrefixLength(plane, position1, position2, maxLimit, ref buffer1, ref start1, ref buffer2, ref start2);
-    }
-
-    /// <summary>
-    /// Gets the number of equal leading values of the pixel sequences at two flat positions of a plane.
-    /// </summary>
-    /// <param name="plane">The pixel plane.</param>
-    /// <param name="position1">The flat position of the first sequence.</param>
-    /// <param name="position2">The flat position of the second sequence.</param>
-    /// <param name="maxLimit">The maximum length. Both sequences have at least this number of values in the plane.</param>
-    /// <param name="buffer1">The buffer of the last read of the first sequence. See <see cref="GetPlaneValue{T}"/>.</param>
-    /// <param name="start1">The flat position of the first value of <paramref name="buffer1"/>.</param>
-    /// <param name="buffer2">The buffer of the last read of the second sequence. See <see cref="GetPlaneValue{T}"/>.</param>
-    /// <param name="start2">The flat position of the first value of <paramref name="buffer2"/>.</param>
-    /// <returns>The number of equal leading values, up to <paramref name="maxLimit"/>.</returns>
-    [MethodImpl(InliningOptions.ShortMethod)]
-    public static int CommonPrefixLength(
-        Buffer2D<uint> plane,
-        int position1,
-        int position2,
-        int maxLimit,
-        ref Span<uint> buffer1,
-        ref int start1,
-        ref Span<uint> buffer2,
-        ref int start2)
-    {
-        // Usually both sequences are in the buffers of the last reads. Then one runtime SIMD prefix scan compares them.
-        int offset1 = position1 - start1;
-        int offset2 = position2 - start2;
-        if (offset1 >= 0 && buffer1.Length - offset1 >= maxLimit && offset2 >= 0 && buffer2.Length - offset2 >= maxLimit)
-        {
-            return buffer1.Slice(offset1, maxLimit).CommonPrefixLength(buffer2.Slice(offset2, maxLimit));
-        }
-
-        return CommonPrefixLengthAcrossBuffers(plane, position1, position2, maxLimit, ref buffer1, ref start1, ref buffer2, ref start2);
-    }
-
-    /// <summary>
-    /// Gets the number of equal leading values of two pixel sequences when a sequence is not in the buffer of its last read, or
-    /// continues after the end of that buffer.
-    /// </summary>
-    /// <param name="plane">The pixel plane.</param>
-    /// <param name="position1">The flat position of the first sequence.</param>
-    /// <param name="position2">The flat position of the second sequence.</param>
-    /// <param name="maxLimit">The maximum length. Both sequences have at least this number of values in the plane.</param>
-    /// <param name="buffer1">The buffer of the last read of the first sequence. It receives the buffer of the last compared value.</param>
-    /// <param name="start1">The flat position of the first value of <paramref name="buffer1"/>.</param>
-    /// <param name="buffer2">The buffer of the last read of the second sequence. It receives the buffer of the last compared value.</param>
-    /// <param name="start2">The flat position of the first value of <paramref name="buffer2"/>.</param>
-    /// <returns>The number of equal leading values, up to <paramref name="maxLimit"/>.</returns>
-    [MethodImpl(MethodImplOptions.NoInlining)]
-    private static int CommonPrefixLengthAcrossBuffers(
-        Buffer2D<uint> plane,
-        int position1,
-        int position2,
-        int maxLimit,
-        ref Span<uint> buffer1,
-        ref int start1,
-        ref Span<uint> buffer2,
-        ref int start2)
-    {
-        // Compare one segment at a time. A segment ends at the end of a buffer of either sequence or at the limit.
-        int length = 0;
-        while (length < maxLimit)
-        {
-            GetPlaneValue(plane, position1 + length, ref buffer1, ref start1);
-            GetPlaneValue(plane, position2 + length, ref buffer2, ref start2);
-            int offset1 = position1 + length - start1;
-            int offset2 = position2 + length - start2;
-            int count = Math.Min(maxLimit - length, Math.Min(buffer1.Length - offset1, buffer2.Length - offset2));
-            int equal = buffer1.Slice(offset1, count).CommonPrefixLength(buffer2.Slice(offset2, count));
-            length += equal;
-            if (equal < count)
-            {
-                break;
-            }
-        }
-
-        return length;
-    }
 
     /// <summary>
     /// Gets the prefix code of a distance or length and the number of its extra bits.
@@ -347,16 +62,16 @@ internal static partial class LosslessUtils
     }
 
     /// <summary>
-    /// Add green to blue and red channels (i.e. perform the inverse transform of 'subtract green').
+    /// Adds green to the blue and red channels. This is the inverse of the subtract green transform.
     /// </summary>
-    /// <param name="pixelData">The pixel data to apply the transformation.</param>
-    public static void AddGreenToBlueAndRed(Span<uint> pixelData) => TransformPixels(pixelData, default(AddGreenOperator));
+    /// <param name="pixelData">The pixels to transform in place.</param>
+    public static void AddGreenToBlueAndRed(Span<uint> pixelData) => TransformPixels<AddGreenOperator, EmptyState>(pixelData, default);
 
     /// <summary>
     /// Subtracts green from blue and red channels, the subtract green transform of the encoder.
     /// </summary>
-    /// <param name="pixelData">The pixel data to apply the transformation.</param>
-    public static void SubtractGreenFromBlueAndRed(Span<uint> pixelData) => TransformPixels(pixelData, default(SubtractGreenOperator));
+    /// <param name="pixelData">The pixels to transform in place.</param>
+    public static void SubtractGreenFromBlueAndRed(Span<uint> pixelData) => TransformPixels<SubtractGreenOperator, EmptyState>(pixelData, default);
 
     /// <summary>
     /// If there are not many unique pixel values, it is more efficient to create a color index array and replace the pixel values by the array's indices.
@@ -448,20 +163,22 @@ internal static partial class LosslessUtils
     }
 
     /// <summary>
-    /// Color transform keeps the green (G) value as it is, transforms red (R) based on green and transforms blue (B) based on green and then based on red.
+    /// Applies the color transform in place. Green does not change. Red changes with green.
+    /// Blue changes with green and with red.
     /// </summary>
-    /// <param name="m">The Vp8LMultipliers.</param>
-    /// <param name="pixelData">The pixel data to transform.</param>
-    /// <param name="numPixels">The number of pixels to process.</param>
+    /// <param name="m">The multipliers of the color transform.</param>
+    /// <param name="pixelData">The pixels to transform.</param>
+    /// <param name="numPixels">The number of pixels to transform, from the start of the row.</param>
     public static void TransformColor(Vp8LMultipliers m, Span<uint> pixelData, int numPixels)
-        => TransformPixels(pixelData[..numPixels], new TransformColorOperator(m));
+        => TransformPixels<TransformColorOperator, TransformColorOperator>(pixelData[..numPixels], new TransformColorOperator(m));
 
     /// <summary>
-    /// Reverses the color space transform.
+    /// Reverses the color transform in place.
     /// </summary>
-    /// <param name="m">The color transform element.</param>
-    /// <param name="pixelData">The pixel data to apply the inverse transform on.</param>
-    public static void TransformColorInverse(Vp8LMultipliers m, Span<uint> pixelData) => TransformPixels(pixelData, new TransformColorInverseOperator(m));
+    /// <param name="m">The multipliers of the color transform.</param>
+    /// <param name="pixelData">The pixels to transform.</param>
+    public static void TransformColorInverse(Vp8LMultipliers m, Span<uint> pixelData)
+        => TransformPixels<TransformColorInverseOperator, TransformColorInverseOperator>(pixelData, new TransformColorInverseOperator(m));
 
     /// <summary>
     /// Reverses the predictor transform: each pixel is its residual plus the prediction from the pixels before it in scan-line order.
@@ -763,7 +480,7 @@ internal static partial class LosslessUtils
             }
         }
 
-        retVal += FastSLog2(sumX) + FastSLog2(sumXY);
+        retVal += EntropyEstimates.FastSLog2(sumX) + EntropyEstimates.FastSLog2(sumXY);
         return (float)retVal;
     }
 
@@ -784,10 +501,10 @@ internal static partial class LosslessUtils
             nuint i = start + (uint)BitOperations.TrailingZeroCount(nonZero);
             nonZero &= nonZero - 1;
             uint xi = (uint)Unsafe.Add(ref xRef, i);
-            retVal -= FastSLog2(xi + (uint)Unsafe.Add(ref yRef, i));
+            retVal -= EntropyEstimates.FastSLog2(xi + (uint)Unsafe.Add(ref yRef, i));
             if (xi != 0)
             {
-                retVal -= FastSLog2(xi);
+                retVal -= EntropyEstimates.FastSLog2(xi);
             }
         }
 
@@ -828,22 +545,6 @@ internal static partial class LosslessUtils
     }
 
     /// <summary>
-    /// Fast calculation of log2(v) for integer input.
-    /// </summary>
-    /// <param name="v">The input value.</param>
-    /// <returns>The approximate base 2 logarithm of <paramref name="v"/>.</returns>
-    [MethodImpl(InliningOptions.ShortMethod)]
-    public static float FastLog2(uint v) => v < LogLookupIdxMax ? WebpLookupTables.Log2Table[(int)v] : FastLog2Slow(v);
-
-    /// <summary>
-    /// Fast calculation of v * log2(v) for integer input.
-    /// </summary>
-    /// <param name="v">The input value.</param>
-    /// <returns>The approximate value of <paramref name="v"/> * log2(<paramref name="v"/>).</returns>
-    [MethodImpl(InliningOptions.ShortMethod)]
-    public static float FastSLog2(uint v) => v < LogLookupIdxMax ? WebpLookupTables.SLog2Table[(int)v] : FastSLog2Slow(v);
-
-    /// <summary>
     /// Unpacks the color transform multipliers from a transform image pixel. Bits 0-7 hold green-to-red, bits 8-15 green-to-blue
     /// and bits 16-23 red-to-blue.
     /// </summary>
@@ -867,79 +568,6 @@ internal static partial class LosslessUtils
     /// <returns>The number of bits, from 0 to 5.</returns>
     [MethodImpl(InliningOptions.ShortMethod)]
     public static int NearLosslessBits(int nearLosslessQuality) => 5 - (nearLosslessQuality / 20);
-
-    /// <summary>
-    /// Computes an approximation of v * log2(v) for values that the lookup table does not cover.
-    /// </summary>
-    /// <param name="v">The value. It must be at least <see cref="LogLookupIdxMax"/>.</param>
-    /// <returns>The approximate value of v * log2(v).</returns>
-    private static float FastSLog2Slow(uint v)
-    {
-        DebugGuard.MustBeGreaterThanOrEqualTo<uint>(v, LogLookupIdxMax, nameof(v));
-
-        if (v < ApproxLogWithCorrectionMax)
-        {
-            int logCnt = 0;
-            uint y = 1;
-            float vF = v;
-            uint origV = v;
-            do
-            {
-                ++logCnt;
-                v >>= 1;
-                y <<= 1;
-            }
-            while (v >= LogLookupIdxMax);
-
-            // vf = (2^log_cnt) * Xf; where y = 2^log_cnt and Xf < 256
-            // Xf = floor(Xf) * (1 + (v % y) / v)
-            // log2(Xf) = log2(floor(Xf)) + log2(1 + (v % y) / v)
-            // The correction factor: log(1 + d) ~ d; for very small d values, so
-            // log2(1 + (v % y) / v) ~ LOG_2_RECIPROCAL * (v % y)/v
-            // LOG_2_RECIPROCAL ~ 23/16
-            int correction = (int)((23 * (origV & (y - 1))) >> 4);
-            return (vF * (WebpLookupTables.Log2Table[(int)v] + logCnt)) + correction;
-        }
-
-        return (float)(Log2Reciprocal * v * Math.Log(v));
-    }
-
-    /// <summary>
-    /// Computes an approximation of log2(v) for values that the lookup table does not cover.
-    /// </summary>
-    /// <param name="v">The value. It must be at least <see cref="LogLookupIdxMax"/>.</param>
-    /// <returns>The approximate value of log2(v).</returns>
-    private static float FastLog2Slow(uint v)
-    {
-        DebugGuard.MustBeGreaterThanOrEqualTo<uint>(v, LogLookupIdxMax, nameof(v));
-
-        if (v < ApproxLogWithCorrectionMax)
-        {
-            int logCnt = 0;
-            uint y = 1;
-            uint origV = v;
-            do
-            {
-                ++logCnt;
-                v >>= 1;
-                y <<= 1;
-            }
-            while (v >= LogLookupIdxMax);
-
-            double log2 = WebpLookupTables.Log2Table[(int)v] + logCnt;
-            if (origV >= ApproxLogMax)
-            {
-                // Since the division is still expensive, add this correction factor only
-                // for large values of 'v'.
-                int correction = (int)(23 * (origV & (y - 1))) >> 4;
-                log2 += (double)correction / origV;
-            }
-
-            return (float)log2;
-        }
-
-        return (float)(Log2Reciprocal * Math.Log(v));
-    }
 
     /// <summary>
     /// Splitting of distance and length codes into prefixes and

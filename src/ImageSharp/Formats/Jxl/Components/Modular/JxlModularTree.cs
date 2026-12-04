@@ -229,7 +229,7 @@ internal sealed class JxlModularTree : IDisposable
                         }
 
                         uint split = ReadValue(ref reader, ref symbols, SplitValueContext, history, ref decodedCount);
-                        int value = (int)(split >> 1) ^ -(int)(split & 1);
+                        int value = JxlSignedPacking.UnpackSigned(split);
                         nodes[count] = new Node((int)property - 1, value, count + pending + 1, 0, 1);
                         propertyCount = Math.Max(propertyCount, (int)property);
                         pending += 2;
@@ -248,7 +248,7 @@ internal sealed class JxlModularTree : IDisposable
                         // Signed residuals and offsets use the same zigzag mapping: 0, -1, 1, -2, ... .
                         // The residual multiplier must be positive and below 2^31.
                         // Widen before its construction so malformed fields cannot wrap during validation.
-                        int value = (int)(offset >> 1) ^ -(int)(offset & 1);
+                        int value = JxlSignedPacking.UnpackSigned(offset);
                         uint multiplier = (uint)(((ulong)bits + 1) << (int)logarithm);
                         nodes[count] = new Node(-1, value, leaves++, (byte)predictor, multiplier);
                     }

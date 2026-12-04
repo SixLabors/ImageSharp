@@ -181,6 +181,28 @@ internal static class JxlModularPalette
     }
 
     /// <summary>
+    /// Gets the values of one palette component for a run of consecutive signed indices.
+    /// </summary>
+    /// <param name="palette">The explicit entries of the component, or an empty span.</param>
+    /// <param name="implicitScratch">At least ImplicitEntryCount integers. The method fills them with the component's implicit table.</param>
+    /// <param name="component">The component's zero-based position within the palette transform.</param>
+    /// <param name="bitDepth">The encoded sample precision used to scale implicit colors.</param>
+    /// <param name="firstIndex">The signed index of the first value. Negative indices give the implicit deltas.</param>
+    /// <param name="destination">Receives the value of index firstIndex + i at position i.</param>
+    public static void GetValues(ReadOnlySpan<int> palette, Span<int> implicitScratch, int component, int bitDepth, int firstIndex, Span<int> destination)
+    {
+        PaletteLookupOperator lookup = new(palette, implicitScratch[..ImplicitEntryCount], component, bitDepth);
+
+        // Write the indices into the destination, then expand them in place with the decoder's SIMD lookup.
+        for (int i = 0; i < destination.Length; i++)
+        {
+            destination[i] = firstIndex + i;
+        }
+
+        ApplyLookup<int>(destination, destination, in lookup);
+    }
+
+    /// <summary>
     /// Expands independent index values with descending SIMD widths and a scalar remainder.
     /// </summary>
     /// <typeparam name="TSample">The signed modular storage type selected before traversal.</typeparam>

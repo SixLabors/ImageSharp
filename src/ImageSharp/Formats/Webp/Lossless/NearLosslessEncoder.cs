@@ -37,11 +37,7 @@ internal static class NearLosslessEncoder
         // For small icon images, don't attempt to apply near-lossless compression.
         if ((xSize < MinDimForNearLossless && ySize < MinDimForNearLossless) || ySize < 3)
         {
-            for (int y = 0; y < ySize; y++)
-            {
-                argbSrc.DangerousGetRowSpan(y)[..xSize].CopyTo(argbDst.DangerousGetRowSpan(y));
-            }
-
+            argbSrc.GetRegion(0, 0, xSize, ySize).CopyTo(argbDst.GetRegion());
             return;
         }
 

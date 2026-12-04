@@ -35,6 +35,22 @@ public interface IAnimatedImageEncoder
 /// </summary>
 public abstract class AnimatedImageEncoder : AlphaAwareImageEncoder, IAnimatedImageEncoder
 {
+    /// <summary>
+    /// Initializes a new instance of the <see cref="AnimatedImageEncoder"/> class with <see cref="TransparentColorMode.Preserve"/>.
+    /// </summary>
+    protected AnimatedImageEncoder()
+    {
+    }
+
+    /// <summary>
+    /// Initializes a new instance of the <see cref="AnimatedImageEncoder"/> class with the default transparent color mode of the format.
+    /// </summary>
+    /// <param name="transparentColorMode">The default mode that determines how transparent pixels are handled during encoding.</param>
+    protected AnimatedImageEncoder(TransparentColorMode transparentColorMode)
+        : base(transparentColorMode)
+    {
+    }
+
     /// <inheritdoc/>
     public Color? BackgroundColor { get; init; }
 

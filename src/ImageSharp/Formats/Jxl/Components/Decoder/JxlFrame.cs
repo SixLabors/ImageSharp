@@ -469,15 +469,14 @@ internal sealed class JxlFrame : IDisposable
 
             // Modular channel setup and VarDCT reconstruction both provide three distinct coding
             // planes for YCbCr, even when the declared output model is grayscale.
-            JxlColorConverterBase.YCbCrOperator operation = new();
             for (int y = 0; y < this.Size.Height; y++)
             {
                 cancellationToken.ThrowIfCancellationRequested();
-                JxlColorConverterBase.ConvertInPlace(
+                JxlColorConverterBase.ConvertInPlace<JxlColorConverterBase.YCbCrOperator, EmptyState>(
                     this.reconstructedColors[0].DangerousGetRowSpan(y),
                     this.reconstructedColors[1].DangerousGetRowSpan(y),
                     this.reconstructedColors[2].DangerousGetRowSpan(y),
-                    operation);
+                    default);
             }
 
             // YCbCr reconstructs encoded device components directly. Do not apply another transfer curve.
@@ -488,15 +487,14 @@ internal sealed class JxlFrame : IDisposable
             // Declared XYB is not RGB. The reference rescales the existing coding planes into
             // XYB device units before composition, without an opsin inverse or a transfer curve.
             // Shared in-place traversal changes all three components before storing each SIMD block.
-            JxlColorConverterBase.XybEncodingOperator operation = default;
             for (int y = 0; y < this.Size.Height; y++)
             {
                 cancellationToken.ThrowIfCancellationRequested();
-                JxlColorConverterBase.ConvertInPlace(
+                JxlColorConverterBase.ConvertInPlace<JxlColorConverterBase.XybEncodingOperator, EmptyState>(
                     this.reconstructedColors[0].DangerousGetRowSpan(y),
                     this.reconstructedColors[1].DangerousGetRowSpan(y),
                     this.reconstructedColors[2].DangerousGetRowSpan(y),
-                    operation);
+                    default);
             }
 
             this.CodingColorTransformApplied = true;
@@ -504,7 +502,6 @@ internal sealed class JxlFrame : IDisposable
         else if (this.image.UsesXybTransform && this.OriginalWorkingSpace is RgbWorkingSpace workingSpace)
         {
             JxlColorConverterBase converter = JxlColorConverterBase.CreateForOriginalColor(this.image, workingSpace);
-            JxlSampleConverter.IdentityOperator sampleOperation = default;
 
             // Every retained color plane already has final dimensions. One row holds Width Vector4
             // values (16 bytes per sample) in [R G B 1] layout. The existing working-space compander
@@ -519,7 +516,7 @@ internal sealed class JxlFrame : IDisposable
                 Span<float> green = this.reconstructedColors[1].DangerousGetRowSpan(y);
                 Span<float> blue = this.reconstructedColors[2].DangerousGetRowSpan(y);
                 JxlColorConverterBase.ComponentValues<float> source = new(red, green, blue, [], []);
-                converter.ConvertComponents(in source, row, IccColorSpaceType.Rgb, in sampleOperation);
+                converter.ConvertComponents<float, JxlSampleConverter.IdentityOperator, EmptyState>(in source, row, IccColorSpaceType.Rgb, default);
                 converter.ApplyOutputConversion(row);
                 SimdUtils.DeinterleaveFloatPlanes(row, red, green, blue, []);
             }
@@ -551,7 +548,6 @@ internal sealed class JxlFrame : IDisposable
         // Retained YCbCr planes were restored before this call. Only raw modular YCbCr can
         // still need its inverse, which runs in the normalization scratch below.
         bool deferredYcbcr = frame.YCbCr && !this.CodingColorTransformApplied;
-        JxlColorConverterBase.YCbCrOperator yCbCrOperation = deferredYcbcr ? new() : default;
         JxlFrameHeader.BlendingInfo colorInfo = frame.Blending;
         JxlBlending colorOperation = CreateFrameBlending(colorInfo);
         bool hasAlpha = this.AlphaExtra >= 0;
@@ -815,11 +811,11 @@ internal sealed class JxlFrame : IDisposable
                         {
                             // Raw modular colors already use these three bounded normalization ranges.
                             // Restore each block here instead of allocating full foreground float planes.
-                            JxlColorConverterBase.ConvertInPlace(
+                            JxlColorConverterBase.ConvertInPlace<JxlColorConverterBase.YCbCrOperator, EmptyState>(
                                 workspace[..count],
                                 workspace.Slice(blockLength, count),
                                 workspace.Slice(2 * blockLength, count),
-                                yCbCrOperation);
+                                default);
                         }
                     }
 
@@ -1308,7 +1304,13 @@ internal sealed class JxlFrame : IDisposable
             // Modular coding signals one physical sigma instead of VarDCT's quantizer/sharpness map.
             // Only that setup differs. Both coding modes share the same float row rings and SIMD kernels.
             JxlRestoration.ModularSigmaSource sigma = new(frame.CodingSize.Width, filter.ModularSigma);
-            JxlRestoration.Apply(colors, frame.CodingSize, filter, sigma, allocator, cancellationToken);
+            Rectangle bounds = new(Point.Empty, frame.CodingSize);
+            JxlRestoration.Apply(
+                [colors[0].GetRegion(bounds), colors[1].GetRegion(bounds), colors[2].GetRegion(bounds)],
+                filter,
+                sigma,
+                allocator,
+                cancellationToken);
         }
     }
 

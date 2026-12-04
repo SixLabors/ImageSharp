@@ -8,8 +8,8 @@ using System.Runtime.Intrinsics;
 namespace SixLabors.ImageSharp.Formats.Jxl.Components.Modular;
 
 /// <summary>
-/// Applies modular color arithmetic to three planar integer rows: the inverse transforms of the decoder, and the forward YCoCg transform
-/// of the encoder.
+/// Applies modular color arithmetic to three planar integer rows: the inverse transforms of the decoder, and the forward transforms of
+/// the encoder.
 /// </summary>
 /// <remarks>
 /// The frame owner validates operation codes and matching channel dimensions before calling this kernel.
@@ -28,7 +28,7 @@ internal static class JxlModularColorTransform
         /// <param name="first">The first input and output component.</param>
         /// <param name="second">The second input and output component.</param>
         /// <param name="third">The third input and output component.</param>
-        static abstract void Apply(ref int first, ref int second, ref int third);
+        static abstract void Invoke(ref int first, ref int second, ref int third);
 
         /// <summary>
         /// Transforms four independent columns, one column per signed integer lane.
@@ -36,7 +36,7 @@ internal static class JxlModularColorTransform
         /// <param name="first">The first channel's input and output lanes.</param>
         /// <param name="second">The second channel's input and output lanes.</param>
         /// <param name="third">The third channel's input and output lanes.</param>
-        static abstract void Apply(ref Vector128<int> first, ref Vector128<int> second, ref Vector128<int> third);
+        static abstract void Invoke(ref Vector128<int> first, ref Vector128<int> second, ref Vector128<int> third);
 
         /// <summary>
         /// Transforms eight independent columns, one column per signed integer lane.
@@ -44,7 +44,7 @@ internal static class JxlModularColorTransform
         /// <param name="first">The first channel's input and output lanes.</param>
         /// <param name="second">The second channel's input and output lanes.</param>
         /// <param name="third">The third channel's input and output lanes.</param>
-        static abstract void Apply(ref Vector256<int> first, ref Vector256<int> second, ref Vector256<int> third);
+        static abstract void Invoke(ref Vector256<int> first, ref Vector256<int> second, ref Vector256<int> third);
 
         /// <summary>
         /// Transforms sixteen independent columns, one column per signed integer lane.
@@ -52,7 +52,7 @@ internal static class JxlModularColorTransform
         /// <param name="first">The first channel's input and output lanes.</param>
         /// <param name="second">The second channel's input and output lanes.</param>
         /// <param name="third">The third channel's input and output lanes.</param>
-        static abstract void Apply(ref Vector512<int> first, ref Vector512<int> second, ref Vector512<int> third);
+        static abstract void Invoke(ref Vector512<int> first, ref Vector512<int> second, ref Vector512<int> third);
     }
 
     /// <summary>
@@ -66,14 +66,58 @@ internal static class JxlModularColorTransform
         => Apply<int>(operation, first, second, third);
 
     /// <summary>
-    /// Applies the forward YCoCg transform in place: RGB becomes Y, Co and Cg. The inverse transform with operation 6 restores RGB
-    /// exactly.
+    /// Applies one forward reversible color transform. The inverse transform with the same operation restores the source rows exactly.
     /// </summary>
-    /// <param name="first">The red row. It receives Y.</param>
-    /// <param name="second">The green row, with the same length as the first. It receives Co.</param>
-    /// <param name="third">The blue row, with the same length as the first. It receives Cg.</param>
-    public static void ApplyRgbToYCoCg(Span<int> first, Span<int> second, Span<int> third)
-        => Apply<int, RgbToYCoCgOperator>(first, second, third);
+    /// <param name="operation">The arithmetic operation, from zero through six. Zero copies the rows.</param>
+    /// <param name="first">The first source row.</param>
+    /// <param name="second">The second source row, with the same length as the first.</param>
+    /// <param name="third">The third source row, with the same length as the first.</param>
+    /// <param name="firstDestination">The first destination row. It can be the first source row.</param>
+    /// <param name="secondDestination">The second destination row. It can be the second source row.</param>
+    /// <param name="thirdDestination">The third destination row. It can be the third source row.</param>
+    public static void ApplyForward(
+        int operation,
+        ReadOnlySpan<int> first,
+        ReadOnlySpan<int> second,
+        ReadOnlySpan<int> third,
+        Span<int> firstDestination,
+        Span<int> secondDestination,
+        Span<int> thirdDestination)
+    {
+        // Select arithmetic once per row, as the inverse does.
+        switch (operation)
+        {
+            case 0:
+                first.CopyTo(firstDestination);
+                second.CopyTo(secondDestination);
+                third.CopyTo(thirdDestination);
+                break;
+            case 1:
+                Apply<int, SubtractFirstFromThirdOperator>(first, second, third, firstDestination, secondDestination, thirdDestination);
+                break;
+            case 2:
+                Apply<int, SubtractFirstFromSecondOperator>(first, second, third, firstDestination, secondDestination, thirdDestination);
+                break;
+            case 3:
+                Apply<int, SubtractFirstFromSecondAndThirdOperator>(first, second, third, firstDestination, secondDestination, thirdDestination);
+                break;
+            case 4:
+                Apply<int, SubtractFirstThirdAverageFromSecondOperator>(first, second, third, firstDestination, secondDestination, thirdDestination);
+                break;
+            case 5:
+                Apply<int, SubtractFirstThirdAverageFromSecondAndFirstFromThirdOperator>(
+                    first,
+                    second,
+                    third,
+                    firstDestination,
+                    secondDestination,
+                    thirdDestination);
+                break;
+            case 6:
+                Apply<int, RgbToYCoCgOperator>(first, second, third, firstDestination, secondDestination, thirdDestination);
+                break;
+        }
+    }
 
     /// <summary>
     /// Applies one inverse reversible color transform using the stream's signed sample storage.
@@ -92,22 +136,22 @@ internal static class JxlModularColorTransform
             case 0:
                 return;
             case 1:
-                Apply<TSample, AddFirstToThirdOperator>(first, second, third);
+                Apply<TSample, AddFirstToThirdOperator>(first, second, third, first, second, third);
                 break;
             case 2:
-                Apply<TSample, AddFirstToSecondOperator>(first, second, third);
+                Apply<TSample, AddFirstToSecondOperator>(first, second, third, first, second, third);
                 break;
             case 3:
-                Apply<TSample, AddFirstToSecondAndThirdOperator>(first, second, third);
+                Apply<TSample, AddFirstToSecondAndThirdOperator>(first, second, third, first, second, third);
                 break;
             case 4:
-                Apply<TSample, AddFirstThirdAverageToSecondOperator>(first, second, third);
+                Apply<TSample, AddFirstThirdAverageToSecondOperator>(first, second, third, first, second, third);
                 break;
             case 5:
-                Apply<TSample, AddFirstToThirdAndAverageToSecondOperator<TSample>>(first, second, third);
+                Apply<TSample, AddFirstToThirdAndAverageToSecondOperator<TSample>>(first, second, third, first, second, third);
                 break;
             case 6:
-                Apply<TSample, YCoCgToRgbOperator>(first, second, third);
+                Apply<TSample, YCoCgToRgbOperator>(first, second, third, first, second, third);
                 break;
         }
     }
@@ -116,11 +160,20 @@ internal static class JxlModularColorTransform
     /// Traverses equally sized channel rows with one selected arithmetic operator.
     /// </summary>
     /// <typeparam name="TSample">The selected short or int storage carrier.</typeparam>
-    /// <typeparam name="TOperator">The inverse color arithmetic selected before traversal.</typeparam>
-    /// <param name="first">The first channel row.</param>
-    /// <param name="second">The second channel row.</param>
-    /// <param name="third">The third channel row.</param>
-    private static void Apply<TSample, TOperator>(Span<TSample> first, Span<TSample> second, Span<TSample> third)
+    /// <typeparam name="TOperator">The color arithmetic selected before traversal.</typeparam>
+    /// <param name="first">The first source row.</param>
+    /// <param name="second">The second source row.</param>
+    /// <param name="third">The third source row.</param>
+    /// <param name="firstDestination">The first destination row. It is the first source row or a separate row.</param>
+    /// <param name="secondDestination">The second destination row. It is the second source row or a separate row.</param>
+    /// <param name="thirdDestination">The third destination row. It is the third source row or a separate row.</param>
+    private static void Apply<TSample, TOperator>(
+        ReadOnlySpan<TSample> first,
+        ReadOnlySpan<TSample> second,
+        ReadOnlySpan<TSample> third,
+        Span<TSample> firstDestination,
+        Span<TSample> secondDestination,
+        Span<TSample> thirdDestination)
         where TSample : unmanaged, IBinaryInteger<TSample>
         where TOperator : struct, IColorTransformOperator
     {
@@ -138,11 +191,11 @@ internal static class JxlModularColorTransform
                 Vector512<int> b = JxlModularChannel.Load512<TSample>(second, i);
                 Vector512<int> c = JxlModularChannel.Load512<TSample>(third, i);
 
-                TOperator.Apply(ref a, ref b, ref c);
+                TOperator.Invoke(ref a, ref b, ref c);
 
-                JxlModularChannel.Store512(first, i, a);
-                JxlModularChannel.Store512(second, i, b);
-                JxlModularChannel.Store512(third, i, c);
+                JxlModularChannel.Store512(firstDestination, i, a);
+                JxlModularChannel.Store512(secondDestination, i, b);
+                JxlModularChannel.Store512(thirdDestination, i, c);
             }
         }
 
@@ -156,11 +209,11 @@ internal static class JxlModularColorTransform
                 Vector256<int> b = JxlModularChannel.Load256<TSample>(second, i);
                 Vector256<int> c = JxlModularChannel.Load256<TSample>(third, i);
 
-                TOperator.Apply(ref a, ref b, ref c);
+                TOperator.Invoke(ref a, ref b, ref c);
 
-                JxlModularChannel.Store256(first, i, a);
-                JxlModularChannel.Store256(second, i, b);
-                JxlModularChannel.Store256(third, i, c);
+                JxlModularChannel.Store256(firstDestination, i, a);
+                JxlModularChannel.Store256(secondDestination, i, b);
+                JxlModularChannel.Store256(thirdDestination, i, c);
             }
         }
 
@@ -173,11 +226,11 @@ internal static class JxlModularColorTransform
                 Vector128<int> b = JxlModularChannel.Load128<TSample>(second, i);
                 Vector128<int> c = JxlModularChannel.Load128<TSample>(third, i);
 
-                TOperator.Apply(ref a, ref b, ref c);
+                TOperator.Invoke(ref a, ref b, ref c);
 
-                JxlModularChannel.Store128(first, i, a);
-                JxlModularChannel.Store128(second, i, b);
-                JxlModularChannel.Store128(third, i, c);
+                JxlModularChannel.Store128(firstDestination, i, a);
+                JxlModularChannel.Store128(secondDestination, i, b);
+                JxlModularChannel.Store128(thirdDestination, i, c);
             }
         }
 
@@ -189,11 +242,11 @@ internal static class JxlModularColorTransform
             int b = int.CreateTruncating(second[i]);
             int c = int.CreateTruncating(third[i]);
 
-            TOperator.Apply(ref a, ref b, ref c);
+            TOperator.Invoke(ref a, ref b, ref c);
 
-            first[i] = TSample.CreateTruncating(a);
-            second[i] = TSample.CreateTruncating(b);
-            third[i] = TSample.CreateTruncating(c);
+            firstDestination[i] = TSample.CreateTruncating(a);
+            secondDestination[i] = TSample.CreateTruncating(b);
+            thirdDestination[i] = TSample.CreateTruncating(c);
         }
     }
 
@@ -204,28 +257,28 @@ internal static class JxlModularColorTransform
     {
         /// <inheritdoc/>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        public static void Apply(ref int first, ref int second, ref int third)
+        public static void Invoke(ref int first, ref int second, ref int third)
         {
             third += first;
         }
 
         /// <inheritdoc/>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        public static void Apply(ref Vector128<int> first, ref Vector128<int> second, ref Vector128<int> third)
+        public static void Invoke(ref Vector128<int> first, ref Vector128<int> second, ref Vector128<int> third)
         {
             third += first;
         }
 
         /// <inheritdoc/>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        public static void Apply(ref Vector256<int> first, ref Vector256<int> second, ref Vector256<int> third)
+        public static void Invoke(ref Vector256<int> first, ref Vector256<int> second, ref Vector256<int> third)
         {
             third += first;
         }
 
         /// <inheritdoc/>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        public static void Apply(ref Vector512<int> first, ref Vector512<int> second, ref Vector512<int> third)
+        public static void Invoke(ref Vector512<int> first, ref Vector512<int> second, ref Vector512<int> third)
         {
             third += first;
         }
@@ -238,28 +291,28 @@ internal static class JxlModularColorTransform
     {
         /// <inheritdoc/>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        public static void Apply(ref int first, ref int second, ref int third)
+        public static void Invoke(ref int first, ref int second, ref int third)
         {
             second += first;
         }
 
         /// <inheritdoc/>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        public static void Apply(ref Vector128<int> first, ref Vector128<int> second, ref Vector128<int> third)
+        public static void Invoke(ref Vector128<int> first, ref Vector128<int> second, ref Vector128<int> third)
         {
             second += first;
         }
 
         /// <inheritdoc/>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        public static void Apply(ref Vector256<int> first, ref Vector256<int> second, ref Vector256<int> third)
+        public static void Invoke(ref Vector256<int> first, ref Vector256<int> second, ref Vector256<int> third)
         {
             second += first;
         }
 
         /// <inheritdoc/>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        public static void Apply(ref Vector512<int> first, ref Vector512<int> second, ref Vector512<int> third)
+        public static void Invoke(ref Vector512<int> first, ref Vector512<int> second, ref Vector512<int> third)
         {
             second += first;
         }
@@ -272,7 +325,7 @@ internal static class JxlModularColorTransform
     {
         /// <inheritdoc/>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        public static void Apply(ref int first, ref int second, ref int third)
+        public static void Invoke(ref int first, ref int second, ref int third)
         {
             second += first;
             third += first;
@@ -280,7 +333,7 @@ internal static class JxlModularColorTransform
 
         /// <inheritdoc/>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        public static void Apply(ref Vector128<int> first, ref Vector128<int> second, ref Vector128<int> third)
+        public static void Invoke(ref Vector128<int> first, ref Vector128<int> second, ref Vector128<int> third)
         {
             second += first;
             third += first;
@@ -288,7 +341,7 @@ internal static class JxlModularColorTransform
 
         /// <inheritdoc/>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        public static void Apply(ref Vector256<int> first, ref Vector256<int> second, ref Vector256<int> third)
+        public static void Invoke(ref Vector256<int> first, ref Vector256<int> second, ref Vector256<int> third)
         {
             second += first;
             third += first;
@@ -296,7 +349,7 @@ internal static class JxlModularColorTransform
 
         /// <inheritdoc/>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        public static void Apply(ref Vector512<int> first, ref Vector512<int> second, ref Vector512<int> third)
+        public static void Invoke(ref Vector512<int> first, ref Vector512<int> second, ref Vector512<int> third)
         {
             second += first;
             third += first;
@@ -310,7 +363,7 @@ internal static class JxlModularColorTransform
     {
         /// <inheritdoc/>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        public static void Apply(ref int first, ref int second, ref int third)
+        public static void Invoke(ref int first, ref int second, ref int third)
         {
             // The sum wraps before its arithmetic right shift. A negative odd sum rounds toward negative infinity, not toward zero.
             second += (first + third) >> 1;
@@ -318,21 +371,21 @@ internal static class JxlModularColorTransform
 
         /// <inheritdoc/>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        public static void Apply(ref Vector128<int> first, ref Vector128<int> second, ref Vector128<int> third)
+        public static void Invoke(ref Vector128<int> first, ref Vector128<int> second, ref Vector128<int> third)
         {
             second += (first + third) >> 1;
         }
 
         /// <inheritdoc/>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        public static void Apply(ref Vector256<int> first, ref Vector256<int> second, ref Vector256<int> third)
+        public static void Invoke(ref Vector256<int> first, ref Vector256<int> second, ref Vector256<int> third)
         {
             second += (first + third) >> 1;
         }
 
         /// <inheritdoc/>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        public static void Apply(ref Vector512<int> first, ref Vector512<int> second, ref Vector512<int> third)
+        public static void Invoke(ref Vector512<int> first, ref Vector512<int> second, ref Vector512<int> third)
         {
             second += (first + third) >> 1;
         }
@@ -347,7 +400,7 @@ internal static class JxlModularColorTransform
     {
         /// <inheritdoc/>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        public static void Apply(ref int first, ref int second, ref int third)
+        public static void Invoke(ref int first, ref int second, ref int third)
         {
             // The second channel depends on the restored third channel. Preserve this order and wrap the sum before shifting.
             third += first;
@@ -363,7 +416,7 @@ internal static class JxlModularColorTransform
 
         /// <inheritdoc/>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        public static void Apply(ref Vector128<int> first, ref Vector128<int> second, ref Vector128<int> third)
+        public static void Invoke(ref Vector128<int> first, ref Vector128<int> second, ref Vector128<int> third)
         {
             third += first;
             if (typeof(TSample) == typeof(short))
@@ -377,7 +430,7 @@ internal static class JxlModularColorTransform
 
         /// <inheritdoc/>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        public static void Apply(ref Vector256<int> first, ref Vector256<int> second, ref Vector256<int> third)
+        public static void Invoke(ref Vector256<int> first, ref Vector256<int> second, ref Vector256<int> third)
         {
             third += first;
             if (typeof(TSample) == typeof(short))
@@ -391,7 +444,7 @@ internal static class JxlModularColorTransform
 
         /// <inheritdoc/>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        public static void Apply(ref Vector512<int> first, ref Vector512<int> second, ref Vector512<int> third)
+        public static void Invoke(ref Vector512<int> first, ref Vector512<int> second, ref Vector512<int> third)
         {
             third += first;
             if (typeof(TSample) == typeof(short))
@@ -411,7 +464,7 @@ internal static class JxlModularColorTransform
     {
         /// <inheritdoc/>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        public static void Apply(ref int first, ref int second, ref int third)
+        public static void Invoke(ref int first, ref int second, ref int third)
         {
             // Inputs are Y, Co and Cg. Subtract half Cg first, then half Co; signed shifts retain the reversible integer rounding.
             int center = first - (third >> 1);
@@ -425,7 +478,7 @@ internal static class JxlModularColorTransform
 
         /// <inheritdoc/>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        public static void Apply(ref Vector128<int> first, ref Vector128<int> second, ref Vector128<int> third)
+        public static void Invoke(ref Vector128<int> first, ref Vector128<int> second, ref Vector128<int> third)
         {
             Vector128<int> center = first - (third >> 1);
             Vector128<int> green = third + center;
@@ -438,7 +491,7 @@ internal static class JxlModularColorTransform
 
         /// <inheritdoc/>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        public static void Apply(ref Vector256<int> first, ref Vector256<int> second, ref Vector256<int> third)
+        public static void Invoke(ref Vector256<int> first, ref Vector256<int> second, ref Vector256<int> third)
         {
             Vector256<int> center = first - (third >> 1);
             Vector256<int> green = third + center;
@@ -451,7 +504,7 @@ internal static class JxlModularColorTransform
 
         /// <inheritdoc/>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        public static void Apply(ref Vector512<int> first, ref Vector512<int> second, ref Vector512<int> third)
+        public static void Invoke(ref Vector512<int> first, ref Vector512<int> second, ref Vector512<int> third)
         {
             Vector512<int> center = first - (third >> 1);
             Vector512<int> green = third + center;
@@ -464,13 +517,194 @@ internal static class JxlModularColorTransform
     }
 
     /// <summary>
+    /// Subtracts the first channel from the third channel: the forward form of operation 1.
+    /// </summary>
+    private readonly struct SubtractFirstFromThirdOperator : IColorTransformOperator
+    {
+        /// <inheritdoc/>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public static void Invoke(ref int first, ref int second, ref int third)
+        {
+            third -= first;
+        }
+
+        /// <inheritdoc/>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public static void Invoke(ref Vector128<int> first, ref Vector128<int> second, ref Vector128<int> third)
+        {
+            third -= first;
+        }
+
+        /// <inheritdoc/>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public static void Invoke(ref Vector256<int> first, ref Vector256<int> second, ref Vector256<int> third)
+        {
+            third -= first;
+        }
+
+        /// <inheritdoc/>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public static void Invoke(ref Vector512<int> first, ref Vector512<int> second, ref Vector512<int> third)
+        {
+            third -= first;
+        }
+    }
+
+    /// <summary>
+    /// Subtracts the first channel from the second channel: the forward form of operation 2.
+    /// </summary>
+    private readonly struct SubtractFirstFromSecondOperator : IColorTransformOperator
+    {
+        /// <inheritdoc/>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public static void Invoke(ref int first, ref int second, ref int third)
+        {
+            second -= first;
+        }
+
+        /// <inheritdoc/>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public static void Invoke(ref Vector128<int> first, ref Vector128<int> second, ref Vector128<int> third)
+        {
+            second -= first;
+        }
+
+        /// <inheritdoc/>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public static void Invoke(ref Vector256<int> first, ref Vector256<int> second, ref Vector256<int> third)
+        {
+            second -= first;
+        }
+
+        /// <inheritdoc/>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public static void Invoke(ref Vector512<int> first, ref Vector512<int> second, ref Vector512<int> third)
+        {
+            second -= first;
+        }
+    }
+
+    /// <summary>
+    /// Subtracts the first channel from the second and third channels: the forward form of operation 3.
+    /// </summary>
+    private readonly struct SubtractFirstFromSecondAndThirdOperator : IColorTransformOperator
+    {
+        /// <inheritdoc/>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public static void Invoke(ref int first, ref int second, ref int third)
+        {
+            second -= first;
+            third -= first;
+        }
+
+        /// <inheritdoc/>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public static void Invoke(ref Vector128<int> first, ref Vector128<int> second, ref Vector128<int> third)
+        {
+            second -= first;
+            third -= first;
+        }
+
+        /// <inheritdoc/>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public static void Invoke(ref Vector256<int> first, ref Vector256<int> second, ref Vector256<int> third)
+        {
+            second -= first;
+            third -= first;
+        }
+
+        /// <inheritdoc/>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public static void Invoke(ref Vector512<int> first, ref Vector512<int> second, ref Vector512<int> third)
+        {
+            second -= first;
+            third -= first;
+        }
+    }
+
+    /// <summary>
+    /// Subtracts the signed average of the first and third channels from the second channel: the forward form of operation 4.
+    /// </summary>
+    private readonly struct SubtractFirstThirdAverageFromSecondOperator : IColorTransformOperator
+    {
+        /// <inheritdoc/>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public static void Invoke(ref int first, ref int second, ref int third)
+        {
+            // The sum wraps before its arithmetic right shift, as in the inverse, so the inverse adds back the same value.
+            second -= (first + third) >> 1;
+        }
+
+        /// <inheritdoc/>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public static void Invoke(ref Vector128<int> first, ref Vector128<int> second, ref Vector128<int> third)
+        {
+            second -= (first + third) >> 1;
+        }
+
+        /// <inheritdoc/>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public static void Invoke(ref Vector256<int> first, ref Vector256<int> second, ref Vector256<int> third)
+        {
+            second -= (first + third) >> 1;
+        }
+
+        /// <inheritdoc/>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public static void Invoke(ref Vector512<int> first, ref Vector512<int> second, ref Vector512<int> third)
+        {
+            second -= (first + third) >> 1;
+        }
+    }
+
+    /// <summary>
+    /// Subtracts the signed average of the first and source third channels from the second channel, then subtracts the first channel
+    /// from the third channel: the forward form of operation 5.
+    /// </summary>
+    private readonly struct SubtractFirstThirdAverageFromSecondAndFirstFromThirdOperator : IColorTransformOperator
+    {
+        /// <inheritdoc/>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public static void Invoke(ref int first, ref int second, ref int third)
+        {
+            // The average reads the source third channel. The inverse restores the third channel first, then adds the same average.
+            second -= (first + third) >> 1;
+            third -= first;
+        }
+
+        /// <inheritdoc/>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public static void Invoke(ref Vector128<int> first, ref Vector128<int> second, ref Vector128<int> third)
+        {
+            second -= (first + third) >> 1;
+            third -= first;
+        }
+
+        /// <inheritdoc/>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public static void Invoke(ref Vector256<int> first, ref Vector256<int> second, ref Vector256<int> third)
+        {
+            second -= (first + third) >> 1;
+            third -= first;
+        }
+
+        /// <inheritdoc/>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public static void Invoke(ref Vector512<int> first, ref Vector512<int> second, ref Vector512<int> third)
+        {
+            second -= (first + third) >> 1;
+            third -= first;
+        }
+    }
+
+    /// <summary>
     /// Converts RGB to reversible YCoCg components.
     /// </summary>
     private readonly struct RgbToYCoCgOperator : IColorTransformOperator
     {
         /// <inheritdoc/>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        public static void Apply(ref int first, ref int second, ref int third)
+        public static void Invoke(ref int first, ref int second, ref int third)
         {
             // Inputs are R, G and B. Co is R - B. Cg is G minus the center B + Co / 2, and Y is the center plus Cg / 2. The signed shifts
             // give the same rounding as the inverse transform, so the inverse restores each input exactly.
@@ -485,7 +719,7 @@ internal static class JxlModularColorTransform
 
         /// <inheritdoc/>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        public static void Apply(ref Vector128<int> first, ref Vector128<int> second, ref Vector128<int> third)
+        public static void Invoke(ref Vector128<int> first, ref Vector128<int> second, ref Vector128<int> third)
         {
             Vector128<int> co = first - third;
             Vector128<int> center = third + (co >> 1);
@@ -498,7 +732,7 @@ internal static class JxlModularColorTransform
 
         /// <inheritdoc/>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        public static void Apply(ref Vector256<int> first, ref Vector256<int> second, ref Vector256<int> third)
+        public static void Invoke(ref Vector256<int> first, ref Vector256<int> second, ref Vector256<int> third)
         {
             Vector256<int> co = first - third;
             Vector256<int> center = third + (co >> 1);
@@ -511,7 +745,7 @@ internal static class JxlModularColorTransform
 
         /// <inheritdoc/>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        public static void Apply(ref Vector512<int> first, ref Vector512<int> second, ref Vector512<int> third)
+        public static void Invoke(ref Vector512<int> first, ref Vector512<int> second, ref Vector512<int> third)
         {
             Vector512<int> co = first - third;
             Vector512<int> center = third + (co >> 1);

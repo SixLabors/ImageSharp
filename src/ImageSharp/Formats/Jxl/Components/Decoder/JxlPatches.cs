@@ -715,8 +715,8 @@ internal sealed class JxlPatches : IDisposable
                 {
                     uint deltaX = ReadValue<TOperator>(ref symbols, ref reader, PositionOffsetContext, history, ref decoded);
                     uint deltaY = ReadValue<TOperator>(ref symbols, ref reader, PositionOffsetContext, history, ref decoded);
-                    x += (int)(deltaX >> 1) ^ -(int)(deltaX & 1);
-                    y += (int)(deltaY >> 1) ^ -(int)(deltaY & 1);
+                    x += JxlSignedPacking.UnpackSigned(deltaX);
+                    y += JxlSignedPacking.UnpackSigned(deltaY);
                 }
 
                 // Each preceding position was bounded by the coding dimensions. Adding a signed

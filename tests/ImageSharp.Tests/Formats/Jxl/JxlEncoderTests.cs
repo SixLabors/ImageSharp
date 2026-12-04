@@ -2,9 +2,12 @@
 // Licensed under the Six Labors Split License.
 
 using System.Buffers;
+using System.Buffers.Binary;
 using System.Numerics;
 using SixLabors.ImageSharp.ColorProfiles;
 using SixLabors.ImageSharp.Formats;
+using SixLabors.ImageSharp.Formats.Exr;
+using SixLabors.ImageSharp.Formats.Exr.Constants;
 using SixLabors.ImageSharp.Formats.Jxl;
 using SixLabors.ImageSharp.Formats.Jxl.Components.Decoder;
 using SixLabors.ImageSharp.IO;
@@ -76,7 +79,7 @@ public class JxlEncoderTests
     [WithFile(TestImages.Jxl.OddSizeUpsampling, PixelTypes.Rgb24, JxlExtraChannelType.SelectionMask, 2, 12, 0, false, false, false, 0F)]
     [WithFile(TestImages.Jxl.OddSizeUpsampling, PixelTypes.Rgb24, JxlExtraChannelType.ColorFilterArray, 3, 16, 0, true, false, false, 0F)]
     [WithFile(TestImages.Jxl.OddSizeUpsampling, PixelTypes.Rgb24, JxlExtraChannelType.Thermal, 1, 16, 5, false, false, false, 0F)]
-    [WithFile(TestImages.Jxl.CroppedTrafficLight, PixelTypes.Rgb24, JxlExtraChannelType.Optional, 2, 24, 0, true, false, false, 0F)]
+    [WithFile(TestImages.Jxl.Dice, PixelTypes.Rgb24, JxlExtraChannelType.Optional, 2, 24, 0, true, false, false, 0F)]
     [WithFile(TestImages.Jxl.OddSizeUpsampling, PixelTypes.Rgb24, JxlExtraChannelType.Alpha, 1, 16, 0, false, true, false, 0F)]
     [WithFile(TestImages.Jxl.OddSizeUpsampling, PixelTypes.Rgb24, JxlExtraChannelType.Alpha, 3, 32, 8, true, false, false, 0F)]
     [WithFile(TestImages.Jxl.OddSizeUpsampling, PixelTypes.Rgb24, JxlExtraChannelType.Black, 0, 8, 0, false, false, false, 0F)]
@@ -105,45 +108,90 @@ public class JxlEncoderTests
     /// <param name="provider">The stored reference image.</param>
     /// <param name="bits">The declared sample precision.</param>
     /// <param name="progressive">Whether to split the encoded components across two resolution passes.</param>
+    /// <param name="effort">
+    /// The encoding effort. Each step of the libjxl effort ladder changes the entropy coding: the fast lossless mode at 1, ANS from 2,
+    /// run copies and the hybrid integer search from 5, greedy copies and the best clustering at 8, and optimal copies from 9.
+    /// </param>
     [Theory]
-    [WithFile(TestImages.Jxl.LossyRgb3x3, PixelTypes.Rgba32 | PixelTypes.L8, 8, false)]
-    [WithFile(TestImages.Jxl.LosslessFloat, PixelTypes.Rgba64 | PixelTypes.L16, 16, false)]
-    [WithFile(TestImages.Jxl.LosslessFloat, PixelTypes.RgbaVector, 32, false)]
-    [WithFile(TestImages.Jxl.LossyRgb3x3, PixelTypes.Rgba32, 12, false)]
-    [WithFile(TestImages.Jxl.LossyRgb3x3, PixelTypes.Rgba32, 24, false)]
-    [WithFile(TestImages.Jxl.LosslessFloat, PixelTypes.Rgba32, 24, false)]
-    [WithFile(TestImages.Jxl.LosslessFloat, PixelTypes.Rgba32, 31, false)]
-    [WithFile(TestImages.Jxl.Dice, PixelTypes.Rgba32, 8, false)]
-    [WithFile(TestImages.Jxl.PermutedSections, PixelTypes.Rgb24, 8, false)]
-    [WithFile(TestImages.Jxl.OddSizeUpsampling, PixelTypes.Rgba32 | PixelTypes.L8, 8, true)]
-    [WithFile(TestImages.Jxl.PermutedSections, PixelTypes.Rgb24, 8, true)]
-    [WithFile(TestImages.Jxl.PermutedSections, PixelTypes.Rgba64, 16, true)]
-    [WithFile(TestImages.Jxl.LosslessFloat, PixelTypes.RgbaVector, 32, true)]
-    [WithFile(TestImages.Jxl.LosslessFloat, PixelTypes.Rgba32, 31, true)]
-    public void EncodeLosslessMatchesNativePixels<TPixel>(TestImageProvider<TPixel> provider, int bits, bool progressive)
+    [WithFile(TestImages.Jxl.Bicycles, PixelTypes.Rgba32 | PixelTypes.L8, 8, false, 7)]
+    [WithFile(TestImages.Jxl.LosslessFloat, PixelTypes.Rgba64 | PixelTypes.L16, 16, false, 7)]
+    [WithFile(TestImages.Jxl.LosslessFloat, PixelTypes.RgbaVector, 32, false, 7)]
+    [WithFile(TestImages.Jxl.Bicycles, PixelTypes.Rgba32, 12, false, 7)]
+    [WithFile(TestImages.Jxl.Bicycles, PixelTypes.Rgba32, 24, false, 7)]
+    [WithFile(TestImages.Jxl.LosslessFloat, PixelTypes.Rgba32, 24, false, 7)]
+    [WithFile(TestImages.Jxl.LosslessFloat, PixelTypes.Rgba32, 31, false, 7)]
+    [WithFile(TestImages.Jxl.Dice, PixelTypes.Rgba32, 8, false, 7)]
+    [WithFile(TestImages.Jxl.PermutedSections, PixelTypes.Rgb24, 8, false, 7)]
+    [WithFile(TestImages.Jxl.OddSizeUpsampling, PixelTypes.Rgba32 | PixelTypes.L8, 8, true, 7)]
+    [WithFile(TestImages.Jxl.PermutedSections, PixelTypes.Rgb24, 8, true, 7)]
+    [WithFile(TestImages.Jxl.PermutedSections, PixelTypes.Rgba64, 16, true, 7)]
+    [WithFile(TestImages.Jxl.LosslessFloat, PixelTypes.RgbaVector, 32, true, 7)]
+    [WithFile(TestImages.Jxl.LosslessFloat, PixelTypes.Rgba32, 31, true, 7)]
+    [WithFile(TestImages.Jxl.Dice, PixelTypes.Rgba32, 8, false, 1)]
+    [WithFile(TestImages.Jxl.Dice, PixelTypes.Rgba32, 8, false, 2)]
+    [WithFile(TestImages.Jxl.Dice, PixelTypes.Rgba32, 8, false, 5)]
+    [WithFile(TestImages.Jxl.Dice, PixelTypes.Rgba32, 8, false, 8)]
+    [WithFile(TestImages.Jxl.Dice, PixelTypes.Rgba32, 8, false, 9)]
+    [WithFile(TestImages.Jxl.PermutedSections, PixelTypes.Rgb24, 8, true, 2)]
+    [WithFile(TestImages.Jxl.PermutedSections, PixelTypes.Rgb24, 8, true, 10)]
+    [WithFile(TestImages.Jxl.LosslessFloat, PixelTypes.RgbaVector, 32, false, 9)]
+    [WithFile(TestImages.Jxl.Patches, PixelTypes.Rgba32, 8, false, 5)]
+    [WithFile(TestImages.Jxl.GrayscalePatches, PixelTypes.Rgba32 | PixelTypes.L8, 8, false, 5)]
+    [WithFile(TestImages.Jxl.GrayscalePatches, PixelTypes.Rgba64, 16, true, 7)]
+    public void EncodeLosslessMatchesNativePixels<TPixel>(TestImageProvider<TPixel> provider, int bits, bool progressive, int effort)
         where TPixel : unmanaged, IPixel<TPixel>
-        => PixelTests<TPixel>.ValidateEncodedPixels(provider, bits, progressive);
+        => PixelTests<TPixel>.ValidateEncodedPixels(provider, bits, progressive, effort);
 
     /// <summary>
     /// Checks native reconstruction of lossy XYB output and partial coding groups.
     /// </summary>
+    /// <remarks>
+    /// The progressive and bike images have more than one DC group, so the encoder codes the frame one DC group at a time. A distance of
+    /// 10 and up halves the frame size. The dice image has alpha. Both encoders smooth the color of its transparent pixels.
+    /// </remarks>
     /// <param name="provider">The original native pixel input.</param>
     /// <param name="distance">The requested reconstruction distance.</param>
     /// <param name="progressive">Whether to split the AC frequencies across three progressive passes.</param>
-    /// <param name="bufferCapacity">The allocator segment capacity used only during encoding.</param>
+    /// <param name="bufferCapacity">
+    /// The allocator segment capacity used only during encoding. A limited capacity holds the longest channel row: the transform row of
+    /// the AC metadata, with one 4-byte value for each transform of a DC group. The capacity allows one transform for each block of the
+    /// largest DC group, rounded up to 256 bytes.
+    /// </param>
+    /// <param name="effort">
+    /// The encoding effort. The AC tokens use prefix codes with at most 4 clusters at efforts 1 and 2, and ANS from 3. From 9 they use the
+    /// best clustering and the hybrid integer search, and run copies when the frame has one DC group.
+    /// </param>
     [Theory]
-    [WithFile(TestImages.Jxl.LossyRgb3x3, PixelTypes.RgbaVector, 1F, false, int.MaxValue)]
-    [WithFile(TestImages.Jxl.LossyRgb3x3, PixelTypes.RgbaVector, .01F, false, int.MaxValue)]
-    [WithFile(TestImages.Jxl.LossyRgb3x3, PixelTypes.RgbaVector, 3F, false, int.MaxValue)]
-    [WithFile(TestImages.Jxl.LosslessFloat, PixelTypes.RgbaVector, 1F, false, int.MaxValue)]
-    [WithFile(TestImages.Jxl.LosslessFloat, PixelTypes.RgbaVector, 3F, false, int.MaxValue)]
-    [WithFile(TestImages.Jxl.LossyRgb3x3, PixelTypes.RgbaVector, 1F, true, int.MaxValue)]
-    [WithFile(TestImages.Jxl.LosslessFloat, PixelTypes.RgbaVector, 1F, true, int.MaxValue)]
-    [WithFile(TestImages.Jxl.Dice, PixelTypes.RgbaVector, 1F, false, 1024)]
-    [WithFile(TestImages.Jxl.Dice, PixelTypes.RgbaVector, 1F, true, 1024)]
-    [WithFile(TestImages.Jxl.PermutedSections, PixelTypes.RgbaVector, 1F, false, 1024)]
-    public void EncodeLossyMatchesNativePixels(TestImageProvider<RgbaVector> provider, float distance, bool progressive, int bufferCapacity)
-        => ValidateLossyPixels(provider, distance, progressive, bufferCapacity);
+    [WithFile(TestImages.Jxl.Bicycles, PixelTypes.RgbaVector, 1F, false, int.MaxValue, 7)]
+    [WithFile(TestImages.Jxl.Bicycles, PixelTypes.RgbaVector, .01F, false, int.MaxValue, 7)]
+    [WithFile(TestImages.Jxl.Bicycles, PixelTypes.RgbaVector, 3F, false, int.MaxValue, 7)]
+    [WithFile(TestImages.Jxl.LosslessFloat, PixelTypes.RgbaVector, 1F, false, int.MaxValue, 7)]
+    [WithFile(TestImages.Jxl.LosslessFloat, PixelTypes.RgbaVector, 3F, false, int.MaxValue, 7)]
+    [WithFile(TestImages.Jxl.Bicycles, PixelTypes.RgbaVector, 1F, true, int.MaxValue, 7)]
+    [WithFile(TestImages.Jxl.LosslessFloat, PixelTypes.RgbaVector, 1F, true, int.MaxValue, 7)]
+    [WithFile(TestImages.Jxl.Dice, PixelTypes.RgbaVector, 1F, false, 30208, 7)]
+    [WithFile(TestImages.Jxl.Dice, PixelTypes.RgbaVector, 1F, true, 30208, 7)]
+    [WithFile(TestImages.Jxl.PermutedSections, PixelTypes.RgbaVector, 1F, false, 135168, 7)]
+    [WithFile(TestImages.Jxl.Dice, PixelTypes.RgbaVector, 1F, false, int.MaxValue, 1)]
+    [WithFile(TestImages.Jxl.Dice, PixelTypes.RgbaVector, 1F, false, int.MaxValue, 3)]
+    [WithFile(TestImages.Jxl.Dice, PixelTypes.RgbaVector, 1F, true, int.MaxValue, 3)]
+    [WithFile(TestImages.Jxl.Dice, PixelTypes.RgbaVector, 1F, false, int.MaxValue, 4)]
+    [WithFile(TestImages.Jxl.Dice, PixelTypes.RgbaVector, 1F, false, int.MaxValue, 5)]
+    [WithFile(TestImages.Jxl.Dice, PixelTypes.RgbaVector, 1F, false, int.MaxValue, 6)]
+    [WithFile(TestImages.Jxl.Dice, PixelTypes.RgbaVector, 1F, false, int.MaxValue, 8)]
+    [WithFile(TestImages.Jxl.Dice, PixelTypes.RgbaVector, 1F, false, int.MaxValue, 9)]
+    [WithFile(TestImages.Jxl.Dice, PixelTypes.RgbaVector, 1F, true, 30208, 10)]
+    [WithFile(TestImages.Jxl.Patches, PixelTypes.RgbaVector, 1F, false, int.MaxValue, 7)]
+    [WithFile(TestImages.Jxl.Patches, PixelTypes.RgbaVector, 3F, false, int.MaxValue, 7)]
+    [WithFile(TestImages.Jxl.Patches, PixelTypes.RgbaVector, 3F, false, int.MaxValue, 8)]
+    [WithFile(TestImages.Jxl.GrayscalePatchesVarDct, PixelTypes.RgbaVector, 3F, false, int.MaxValue, 7)]
+    [WithFile(TestImages.Jxl.SpotColor, PixelTypes.RgbaVector, 3F, false, int.MaxValue, 7)]
+    [WithFile(TestImages.Jxl.Progressive, PixelTypes.RgbaVector, 1F, false, int.MaxValue, 7)]
+    [WithFile(TestImages.Jxl.Bike, PixelTypes.RgbaVector, 1F, false, int.MaxValue, 3)]
+    [WithFile(TestImages.Jxl.Dice, PixelTypes.RgbaVector, 10F, false, int.MaxValue, 7)]
+    [WithFile(TestImages.Jxl.Dice, PixelTypes.RgbaVector, 10F, false, int.MaxValue, 10)]
+    public void EncodeLossyMatchesNativePixels(TestImageProvider<RgbaVector> provider, float distance, bool progressive, int bufferCapacity, int effort)
+        => ValidateLossyPixels(provider, distance, progressive, bufferCapacity, effort);
 
     /// <summary>
     /// Checks binary16 rounding against native output and checks other float layouts with both decoders through the public encoder.
@@ -174,7 +222,7 @@ public class JxlEncoderTests
     /// </summary>
     /// <param name="provider">The original XYB reference image.</param>
     [Theory]
-    [WithFile(TestImages.Jxl.LossyRgb3x3, PixelTypes.Rgba32)]
+    [WithFile(TestImages.Jxl.Bicycles, PixelTypes.Rgba32)]
     public void EncodeDecodedXybMatchesNativePixels(TestImageProvider<Rgba32> provider)
     {
         provider.Configuration = new(new JxlConfigurationModule());
@@ -188,7 +236,7 @@ public class JxlEncoderTests
         source.Metadata.SetFormatMetadata(JxlFormat.Instance, info.Metadata.GetFormatMetadata(JxlFormat.Instance).DeepClone());
         JxlMetadata metadata = source.Metadata.GetFormatMetadata(JxlFormat.Instance);
         JxlColorType colorType = metadata.ColorType;
-        JxlEncoder encoder = new() { SkipMetadata = true };
+        JxlEncoder encoder = new() { TransparentColorMode = TransparentColorMode.Preserve, SkipMetadata = true };
         string path = provider.Utility.SaveTestOutputFile(source, "jxl", encoder);
 
         using FileStream stream = File.OpenRead(path);
@@ -197,6 +245,36 @@ public class JxlEncoderTests
         Assert.Equal(JxlColorType.Xyb, colorType);
         ImageComparer.Exact.VerifySimilarity(source, native);
         Assert.Equal(colorType, metadata.ColorType);
+    }
+
+    /// <summary>
+    /// Checks the default transparent color mode: lossless output stores fully transparent pixels as zero, as WebP does.
+    /// </summary>
+    [Fact]
+    public void EncodeLosslessClearsTransparentColorsByDefault()
+    {
+        Configuration configuration = new(new JxlConfigurationModule());
+        DecoderOptions options = new(configuration) { SkipMetadata = true };
+
+        // The right half is transparent but has color. The default mode must clear it and keep the opaque half exact.
+        Rectangle transparent = new(128, 0, 128, 256);
+        using Image<Rgba32> source = new(configuration, 256, 256, new Rgba32(20, 120, 220, 255));
+        source.Frames.RootFrame.PixelBuffer.GetRegion(transparent).Fill(new Rgba32(200, 40, 90, 0));
+        using Image<Rgba32> expected = source.Clone();
+        expected.Frames.RootFrame.PixelBuffer.GetRegion(transparent).Fill(default);
+
+        JxlEncoder encoder = new() { Distance = 0F, SkipMetadata = true };
+        Assert.Equal(TransparentColorMode.Clear, encoder.TransparentColorMode);
+
+        using MemoryStream stream = new();
+        source.Save(stream, encoder);
+        stream.Position = 0;
+        using Image<Rgba32> actual = Image.Load<Rgba32>(options, stream);
+        stream.Position = 0;
+        using Image<Rgba32> native = LibJxlReferenceDecoder.Instance.Decode<Rgba32>(options, stream);
+
+        ImageComparer.Exact.VerifySimilarity(expected, actual);
+        ImageComparer.Exact.VerifySimilarity(expected, native);
     }
 
     /// <summary>
@@ -246,9 +324,9 @@ public class JxlEncoderTests
                 PixelAlphaRepresentation.Associated));
         }
 
-        JxlEncoder encoder = new() { BitDepth = new JxlBitDepth(32, 8), SkipMetadata = skipMetadata };
+        JxlEncoder encoder = new() { BitDepth = new JxlBitDepth(32, 8), TransparentColorMode = TransparentColorMode.Preserve, SkipMetadata = skipMetadata };
         string path = provider.Utility.SaveTestOutputFile(
-            source, "jxl", encoder, testOutputDetails: FormattableString.Invariant($"{skipMetadata}_{associated}"));
+            source, "jxl", encoder, testOutputDetails: FormattableString.Invariant($"{skipMetadata}_{associated}_{requiresIcc}"));
 
         using Image<TPixel> actual = Image.Load<TPixel>(options, path);
         using FileStream stream = File.OpenRead(path);
@@ -333,8 +411,8 @@ public class JxlEncoderTests
     [WithFile(TestImages.Jxl.CroppedTrafficLight, PixelTypes.Rgba32, 0F, false)]
     [WithFile(TestImages.Jxl.CroppedTrafficLightLongDuration, PixelTypes.Rgba32, 0F, false)]
     [WithFile(TestImages.Jxl.AnimationIcos4d, PixelTypes.Rgba32, 0F, false)]
-    [WithFile(TestImages.Jxl.CroppedTrafficLight, PixelTypes.Rgba32, 1F, true)]
-    [WithFile(TestImages.Jxl.AnimationIcos4d, PixelTypes.Rgba32, 1F, false)]
+    [WithFile(TestImages.Jxl.AnimationNewtonsCradle, PixelTypes.Rgba32, 1F, true)]
+    [WithFile(TestImages.Jxl.AnimationNewtonsCradle, PixelTypes.Rgba32, 1F, false)]
     public void EncodeAnimationMatchesNativePixels(TestImageProvider<Rgba32> provider, float distance, bool progressive)
         => ValidateAnimationPixels(provider, distance, progressive);
 
@@ -356,7 +434,14 @@ public class JxlEncoderTests
             frame.Metadata.GetFormatMetadata(JxlFormat.Instance).FrameDelay = new LongRational(0, 1);
         }
 
-        JxlEncoder encoder = new() { ColorType = JxlColorType.Rgb, BitDepth = new JxlBitDepth(8, 0), SkipMetadata = true };
+        JxlEncoder encoder = new()
+        {
+            ColorType = JxlColorType.Rgb,
+            BitDepth = new JxlBitDepth(8, 0),
+            TransparentColorMode = TransparentColorMode.Preserve,
+            SkipMetadata = true
+        };
+
         string path = provider.Utility.SaveTestOutputFile(source, "jxl", encoder);
 
         using Image<Rgba32> actual = Image.Load<Rgba32>(options, path);
@@ -482,7 +567,149 @@ public class JxlEncoderTests
     }
 
     /// <summary>
-    /// Checks that failed workspace rents release encoder buffers and retain the caller's image and stream.
+    /// Checks that each animation frame decodes as the source frame after each disposal mode of the frame before it.
+    /// </summary>
+    /// <param name="disposal">The disposal mode of the second frame.</param>
+    [Theory]
+    [InlineData(FrameDisposalMode.DoNotDispose)]
+    [InlineData(FrameDisposalMode.RestoreToPrevious)]
+    [InlineData(FrameDisposalMode.RestoreToBackground)]
+    public void EncodeAnimationMatchesSourceAfterEachDisposal(FrameDisposalMode disposal)
+    {
+        Configuration configuration = new(new JxlConfigurationModule());
+        DecoderOptions options = new(configuration) { SkipMetadata = true };
+        Rectangle rightHalf = new(128, 0, 128, 256);
+        Rectangle square = new(32, 32, 64, 64);
+
+        // The first frame is red. The second frame makes the right half blue.
+        using Image<Rgba32> source = new(configuration, 256, 256, Color.Red.ToPixel<Rgba32>());
+        using Image<Rgba32> second = new(configuration, 256, 256, Color.Red.ToPixel<Rgba32>());
+        second.Frames.RootFrame.PixelBuffer.GetRegion(rightHalf).Fill(Color.Blue.ToPixel<Rgba32>());
+        ImageFrame<Rgba32> secondFrame = source.Frames.AddFrame(second.Frames.RootFrame);
+        secondFrame.Metadata.GetJxlMetadata().BlendMode = FrameBlendMode.Over;
+        secondFrame.Metadata.GetJxlMetadata().DisposalMode = disposal;
+
+        // The third frame is the second frame with a green square. Its right half is the same as in the second frame. After a
+        // restore to the previous frame, the decoder builds the third frame on the red first frame, so the encoder must write the
+        // blue right half again.
+        using Image<Rgba32> third = second.Clone();
+        third.Frames.RootFrame.PixelBuffer.GetRegion(square).Fill(Color.Green.ToPixel<Rgba32>());
+        source.Frames.AddFrame(third.Frames.RootFrame).Metadata.GetJxlMetadata().BlendMode = FrameBlendMode.Over;
+
+        foreach (ImageFrame<Rgba32> frame in source.Frames)
+        {
+            frame.Metadata.GetJxlMetadata().FrameDelay = new LongRational(1, 10);
+        }
+
+        using MemoryStream stream = new();
+        source.Save(stream, new JxlEncoder { Distance = 0F, SkipMetadata = true });
+        stream.Position = 0;
+        using Image<Rgba32> actual = Image.Load<Rgba32>(options, stream);
+        stream.Position = 0;
+        using Image<Rgba32> native = LibJxlReferenceDecoder.Instance.Decode<Rgba32>(options, stream);
+
+        Assert.Equal(source.Frames.Count, actual.Frames.Count);
+        Assert.Equal(source.Frames.Count, native.Frames.Count);
+        ImageComparer.Exact.VerifySimilarity(source, actual);
+        ImageComparer.Exact.VerifySimilarity(source, native);
+    }
+
+    /// <summary>
+    /// Checks the frame index box: it lists the first frame and the keyframes, with the times and frame counts to the next listed frame.
+    /// </summary>
+    [Fact]
+    public void EncodeFrameIndexListsKeyframes()
+    {
+        Configuration configuration = new(new JxlConfigurationModule());
+
+        // The second frame changes a square, so it is cropped and is not a keyframe. The third frame replaces the whole canvas.
+        using Image<Rgba32> source = new(configuration, 256, 256, new Rgba32(255, 0, 0, 255));
+        using Image<Rgba32> second = new(configuration, 256, 256, new Rgba32(255, 0, 0, 255));
+        second.Frames.RootFrame.PixelBuffer.GetRegion(new Rectangle(32, 32, 64, 64)).Fill(new Rgba32(0, 255, 0, 255));
+        source.Frames.AddFrame(second.Frames.RootFrame);
+        using Image<Rgba32> third = new(configuration, 256, 256, new Rgba32(0, 0, 255, 255));
+        source.Frames.AddFrame(third.Frames.RootFrame);
+
+        source.Frames[0].Metadata.GetJxlMetadata().FrameDelay = new LongRational(1, 10);
+        source.Frames[1].Metadata.GetJxlMetadata().FrameDelay = new LongRational(2, 10);
+        source.Frames[2].Metadata.GetJxlMetadata().FrameDelay = new LongRational(4, 10);
+
+        using MemoryStream stream = new();
+        source.Save(stream, new JxlEncoder { Distance = 0F, SkipMetadata = true, WriteFrameIndex = true });
+        byte[] file = stream.ToArray();
+
+        // Find the frame index box and the codestream length. A partial codestream box has a 4-byte counter before its data.
+        int position = 0;
+        int indexStart = -1;
+        long codestreamLength = 0;
+        while (position < file.Length)
+        {
+            int size = (int)BinaryPrimitives.ReadUInt32BigEndian(file.AsSpan(position));
+            uint type = BinaryPrimitives.ReadUInt32BigEndian(file.AsSpan(position + 4));
+            if (type == 0x6A786C63U)
+            {
+                codestreamLength += size - 8;
+            }
+            else if (type == 0x6A786C70U)
+            {
+                codestreamLength += size - 12;
+            }
+            else if (type == 0x6A786C69U)
+            {
+                indexStart = position + 8;
+            }
+
+            position += size;
+        }
+
+        Assert.True(indexStart > 0);
+        int cursor = indexStart;
+
+        // A varint holds seven bits in each byte, low bits first. The high bit marks that another byte follows.
+        ulong ReadVarint()
+        {
+            ulong value = 0;
+            int shift = 0;
+            byte next;
+            do
+            {
+                next = file[cursor++];
+                value |= (ulong)(next & 0x7F) << shift;
+                shift += 7;
+            }
+            while ((next & 0x80) != 0);
+
+            return value;
+        }
+
+        // The first and the last frame are listed. The second frame is cropped, so it is not.
+        Assert.Equal(2UL, ReadVarint());
+        uint tickNumerator = BinaryPrimitives.ReadUInt32BigEndian(file.AsSpan(cursor));
+        uint tickDenominator = BinaryPrimitives.ReadUInt32BigEndian(file.AsSpan(cursor + 4));
+        cursor += 8;
+
+        ulong firstOffset = ReadVarint();
+        ulong firstTicks = ReadVarint();
+        ulong firstFrames = ReadVarint();
+        ulong lastOffset = ReadVarint();
+        ulong lastTicks = ReadVarint();
+        ulong lastFrames = ReadVarint();
+
+        // A tick lasts the numerator over the denominator in seconds. The first entry lasts until the third frame starts, after
+        // 0.3 seconds. The last entry lasts until the end, 0.4 seconds.
+        Assert.Equal(3UL * tickDenominator, 10UL * firstTicks * tickNumerator);
+        Assert.Equal(4UL * tickDenominator, 10UL * lastTicks * tickNumerator);
+        Assert.Equal(2UL, firstFrames);
+        Assert.Equal(1UL, lastFrames);
+        Assert.True(firstOffset > 0);
+        Assert.True(lastOffset > 0);
+        Assert.True((long)(firstOffset + lastOffset) < codestreamLength);
+        Assert.Equal(file.Length, position);
+    }
+
+    /// <summary>
+    /// Makes sure that the encoder disposes its buffers when a workspace rent fails, and does not dispose the image and the stream of the
+    /// caller.
     /// </summary>
     /// <param name="provider">The stored native pixel input.</param>
     /// <param name="failedAllocation">The encoder allocation attempt that fails, counted after caller-owned inputs are prepared.</param>
@@ -559,10 +786,72 @@ public class JxlEncoderTests
     }
 
     /// <summary>
+    /// Makes sure that the encoder disposes every encoder buffer when any encoder allocation fails at effort 9.
+    /// </summary>
+    /// <remarks>
+    /// The grayscale images are large enough for the butteraugli search, the EPF sharpness search and the coefficient order counts.
+    /// Their text has repeated glyphs for the patch search. The 264x64 crop has two AC groups, so the token buffers grow. The color crop
+    /// tries the color palette and runs the lossless RCT search.
+    /// </remarks>
+    /// <param name="provider">The stored native pixel input.</param>
+    /// <param name="width">The width of the encoded top-left crop.</param>
+    /// <param name="height">The height of the encoded top-left crop.</param>
+    /// <param name="distance">Zero for lossless modular output or positive for lossy VarDCT output.</param>
+    /// <param name="progressive">Whether the frame is progressive.</param>
+    [Theory]
+    [WithFile(TestImages.Jxl.GrayscalePatches, PixelTypes.Rgba32, 169, 118, 0F, false)]
+    [WithFile(TestImages.Jxl.GrayscalePatches, PixelTypes.Rgba32, 169, 118, 1F, true)]
+    [WithFile(TestImages.Jxl.GrayscalePatchesVarDct, PixelTypes.Rgba32, 264, 64, 1F, false)]
+    [WithFile(TestImages.Jxl.Dice, PixelTypes.Rgba32, 64, 64, 0F, false)]
+    public void EncodeReturnsBuffersAfterEveryAllocationFailure(
+        TestImageProvider<Rgba32> provider,
+        int width,
+        int height,
+        float distance,
+        bool progressive)
+    {
+        TestMemoryAllocator allocator = new();
+        allocator.EnableNonThreadSafeLogging();
+        provider.Configuration = new(new JxlConfigurationModule()) { MemoryAllocator = allocator };
+        DecoderOptions options = new(provider.Configuration) { MaxFrames = 1, ColorProfileHandling = ColorProfileHandling.Convert, SkipMetadata = true };
+        JxlEncoder encoder = new() { Distance = distance, Effort = 9, Progressive = progressive, SkipMetadata = true };
+
+        using (Image<Rgba32> source = provider.GetImage(LibJxlReferenceDecoder.Instance, options))
+        {
+            source.Mutate(x => x.Crop(width, height));
+            long sourceBytes = allocator.LiveBufferBytes;
+
+            // Attempt n fails only the nth encoder allocation. The first attempt that does not fail passes every allocation of the
+            // encoder.
+            for (int failedAllocation = 1; ; failedAllocation++)
+            {
+                using MemoryStream stream = new();
+                allocator.FailAtAllocation = allocator.AllocationAttemptCount + failedAllocation;
+                try
+                {
+                    source.Save(stream, encoder);
+                }
+                catch (InvalidMemoryOperationException)
+                {
+                    Assert.Equal(sourceBytes, allocator.LiveBufferBytes);
+                    continue;
+                }
+
+                Assert.Equal(sourceBytes, allocator.LiveBufferBytes);
+                Assert.True(failedAllocation > 1);
+                break;
+            }
+        }
+
+        Assert.Equal(0, allocator.LiveBufferBytes);
+    }
+
+    /// <summary>
     /// Checks cancellation before encoding and during output, including cleanup of allocator-owned workspace.
     /// </summary>
     /// <param name="provider">The stored native pixel input.</param>
     /// <param name="beforeStart">Whether to cancel before the encoder creates its workspace.</param>
+    /// <returns>A task that completes when the check is done.</returns>
     [Theory]
     [WithFile(TestImages.Jxl.LossyRgb3x3, PixelTypes.Rgba32, true)]
     [WithFile(TestImages.Jxl.LossyRgb3x3, PixelTypes.Rgba32, false)]
@@ -578,7 +867,7 @@ public class JxlEncoderTests
         stream.OnWaiting(() =>
         {
             // The first underlying output write occurs after the encoder acquires its working buffers.
-            // Release disables further pauses so the next cancellation check can return every owner.
+            // Release disables further pauses, so the next cancellation check can dispose every owner.
             cancellation.Cancel();
             stream.Release();
         });
@@ -630,12 +919,12 @@ public class JxlEncoderTests
     /// <param name="bits">The explicit sample precision.</param>
     /// <param name="expectedColorType">The expected encoded color model.</param>
     [Theory]
-    [WithFile(TestImages.Jxl.LossyRgb3x3, PixelTypes.L16, JxlColorType.Luminance, 0F, 16, JxlColorType.Luminance)]
-    [WithFile(TestImages.Jxl.LossyRgb3x3, PixelTypes.RgbaVector, JxlColorType.Rgb, 0F, 32, JxlColorType.Rgb)]
-    [WithFile(TestImages.Jxl.LossyRgb3x3, PixelTypes.RgbaVector, JxlColorType.Luminance, 0F, 32, JxlColorType.Luminance)]
-    [WithFile(TestImages.Jxl.LossyRgb3x3, PixelTypes.RgbaVector, JxlColorType.Rgb, 1F, 32, JxlColorType.Rgb)]
-    [WithFile(TestImages.Jxl.LossyRgb3x3, PixelTypes.RgbaVector, JxlColorType.Xyb, 1F, 32, JxlColorType.Rgb)]
-    [WithFile(TestImages.Jxl.LossyRgb3x3, PixelTypes.RgbaVector, JxlColorType.Luminance, 1F, 32, JxlColorType.Luminance)]
+    [WithFile(TestImages.Jxl.Bicycles, PixelTypes.L16, JxlColorType.Luminance, 0F, 16, JxlColorType.Luminance)]
+    [WithFile(TestImages.Jxl.Bicycles, PixelTypes.RgbaVector, JxlColorType.Rgb, 0F, 32, JxlColorType.Rgb)]
+    [WithFile(TestImages.Jxl.Bicycles, PixelTypes.RgbaVector, JxlColorType.Luminance, 0F, 32, JxlColorType.Luminance)]
+    [WithFile(TestImages.Jxl.Bicycles, PixelTypes.RgbaVector, JxlColorType.Rgb, 1F, 32, JxlColorType.Rgb)]
+    [WithFile(TestImages.Jxl.Bicycles, PixelTypes.RgbaVector, JxlColorType.Xyb, 1F, 32, JxlColorType.Rgb)]
+    [WithFile(TestImages.Jxl.Bicycles, PixelTypes.RgbaVector, JxlColorType.Luminance, 1F, 32, JxlColorType.Luminance)]
     [WithFile(TestImages.Jxl.LosslessFloat, PixelTypes.RgbaVector, JxlColorType.Luminance, 1F, 32, JxlColorType.Luminance)]
     [WithFile(TestImages.Jxl.WithIcc, PixelTypes.RgbaVector, JxlColorType.Other, 0F, 32, JxlColorType.Luminance)]
     public void EncoderOptionsOverrideMetadata<TPixel>(
@@ -739,7 +1028,7 @@ public class JxlEncoderTests
         }
 
         source.Metadata.SetFormatMetadata(JxlFormat.Instance, metadata);
-        JxlEncoder encoder = new() { SkipMetadata = true };
+        JxlEncoder encoder = new() { TransparentColorMode = TransparentColorMode.Preserve, SkipMetadata = true };
         string path = provider.Utility.SaveTestOutputFile(source, "jxl", encoder, testOutputDetails: encoding);
 
         using Image<RgbaVector> actual = Image.Load<RgbaVector>(options, path);
@@ -804,6 +1093,7 @@ public class JxlEncoderTests
             BitDepth = new JxlBitDepth(8, 0),
             Distance = distance,
             Progressive = progressive,
+            TransparentColorMode = TransparentColorMode.Preserve,
             SkipMetadata = true
         };
 
@@ -847,7 +1137,8 @@ public class JxlEncoderTests
     /// <param name="distance">The reconstruction distance.</param>
     /// <param name="progressive">Whether progressive encoding is enabled.</param>
     /// <param name="bufferCapacity">The encoder allocator buffer capacity in bytes.</param>
-    private static void ValidateLossyPixels(TestImageProvider<RgbaVector> provider, float distance, bool progressive, int bufferCapacity)
+    /// <param name="effort">The encoding effort.</param>
+    private static void ValidateLossyPixels(TestImageProvider<RgbaVector> provider, float distance, bool progressive, int bufferCapacity, int effort)
     {
         provider.Configuration = new(new JxlConfigurationModule());
         DecoderOptions options = new(provider.Configuration) { MaxFrames = 1, ColorProfileHandling = ColorProfileHandling.Convert, SkipMetadata = true };
@@ -864,17 +1155,18 @@ public class JxlEncoderTests
         JxlMetadata metadata = source.Metadata.GetFormatMetadata(JxlFormat.Instance);
         JxlColorType sourceColorType = metadata.ColorType;
         JxlBitDepth sourceBitDepth = metadata.BitDepth;
-        JxlEncoder encoder = new() { Distance = distance, Progressive = progressive, BitDepth = new JxlBitDepth(32, 8), SkipMetadata = true };
+        JxlEncoder encoder = new() { Distance = distance, Effort = effort, Progressive = progressive, BitDepth = new JxlBitDepth(32, 8), SkipMetadata = true };
         MemoryAllocator allocator = source.Configuration.MemoryAllocator;
+        string details = FormattableString.Invariant($"{distance}_{progressive}_{bufferCapacity}_{effort}");
         string path;
 
-        // Prepare the source with its normal allocator. Restrict only encoding so retained coefficient,
-        // DC and alpha planes must cross allocator segments even when the original pixel rows are contiguous.
+        // Prepare the source with its normal allocator. Restrict only encoding so the whole-frame planes must cross allocator
+        // segments even when the original pixel rows are contiguous. A Buffer2D row is contiguous, so one row must fit a segment.
         source.Configuration.MemoryAllocator = new TestMemoryAllocator { BufferCapacityInBytes = bufferCapacity };
 
         try
         {
-            path = provider.Utility.SaveTestOutputFile(source, "jxl", encoder, testOutputDetails: FormattableString.Invariant($"{distance}_{progressive}"));
+            path = provider.Utility.SaveTestOutputFile(source, "jxl", encoder, testOutputDetails: details);
         }
         finally
         {
@@ -887,15 +1179,37 @@ public class JxlEncoderTests
         using Image<RgbaVector> native = LibJxlReferenceDecoder.Instance.Decode<RgbaVector>(options, stream);
         using Image<RgbaVector> actual = Image.Load<RgbaVector>(options, path);
         using MemoryStream referenceStream = new();
-        LibJxlReferenceEncoder referenceEncoder = new() { BitDepth = new JxlBitDepth(32, 8), Distance = distance, Progressive = progressive };
+        LibJxlReferenceEncoder referenceEncoder = new()
+        {
+            BitDepth = new JxlBitDepth(32, 8),
+            Distance = distance,
+            Progressive = progressive,
+            Effort = effort,
+            KeepInvisible = false
+        };
+
         source.Save(referenceStream, referenceEncoder);
         referenceStream.Position = 0;
 
-        using Image<RgbaVector> expected = LibJxlReferenceDecoder.Instance.Decode<RgbaVector>(options, referenceStream);
+        if (provider.SourceFileOrDescription == TestImages.Jxl.LosslessFloat)
+        {
+            // libjxl expands sRGB to linear light with a polynomial that is fitted only on [0, 1]. This HDR source has samples
+            // above 1, where that polynomial gives wrong linear values and the encoder uses the exact power curve. Thus libjxl
+            // cannot give the expected pixels here. The expected pixels are the approved libjxl decode of the encoder output.
+            // Float EXR keeps the samples above 1 at full precision.
+            native.DebugSave(provider, details, "exr", true, true, new ExrEncoder { PixelType = ExrPixelType.Float });
+            native.CompareToReferenceOutput(ImageComparer.Tolerant(0.00052F), provider, details, "exr");
+        }
+        else
+        {
+            using Image<RgbaVector> expected = LibJxlReferenceDecoder.Instance.Decode<RgbaVector>(options, referenceStream);
+            ImageComparer.Tolerant(0.00052F).VerifySimilarity(expected, native);
+        }
 
-        ImageComparer.Tolerant(0.00052F).VerifySimilarity(expected, native);
         ImageComparer.Tolerant(0.00052F).VerifySimilarity(native, actual);
         ImageComparer.Exact.VerifySimilarity(original, source);
+        referenceStream.Position = 0;
+        VerifyFramesMatchNative(path, referenceStream, provider.Configuration);
         Assert.Equal(JxlColorType.Xyb, actual.Metadata.GetFormatMetadata(JxlFormat.Instance).ColorType);
         Assert.Equal(sourceColorType, metadata.ColorType);
         Assert.Equal(sourceBitDepth, metadata.BitDepth);
@@ -918,7 +1232,14 @@ public class JxlEncoderTests
         // Remove one column through the image API so the final group has a scalar tail after SIMD conversion.
         source.Mutate(x => x.Crop(source.Width - 1, source.Height));
 
-        JxlEncoder encoder = new() { ColorType = JxlColorType.Rgb, BitDepth = depth, SkipMetadata = true };
+        JxlEncoder encoder = new()
+        {
+            ColorType = JxlColorType.Rgb,
+            BitDepth = depth,
+            TransparentColorMode = TransparentColorMode.Preserve,
+            SkipMetadata = true
+        };
+
         string path = provider.Utility.SaveTestOutputFile(source, "jxl", encoder, testOutputDetails: FormattableString.Invariant($"{bits}_{exponentBits}"));
 
         using FileStream stream = File.OpenRead(path);
@@ -955,7 +1276,14 @@ public class JxlEncoderTests
         TestFile file = TestFile.Create(provider.SourceFileOrDescription);
         using MemoryStream originalStream = new(file.Bytes, false);
         using Image<Rgba32> expected = LibJxlReferenceDecoder.Instance.Decode<Rgba32>(options, originalStream);
-        JxlEncoder encoder = new() { ColorType = JxlColorType.Rgb, BitDepth = new JxlBitDepth(bits, 0), SkipMetadata = true };
+        JxlEncoder encoder = new()
+        {
+            ColorType = JxlColorType.Rgb,
+            BitDepth = new JxlBitDepth(bits, 0),
+            TransparentColorMode = TransparentColorMode.Preserve,
+            SkipMetadata = true
+        };
+
         string path = provider.Utility.SaveTestOutputFile(source, "jxl", encoder, bits);
 
         using FileStream stream = File.OpenRead(path);
@@ -979,8 +1307,15 @@ public class JxlEncoderTests
     /// <param name="multiple">Whether a second extra channel is supplied.</param>
     /// <param name="distance">The reconstruction distance.</param>
     private static void ValidateExtraChannelPixels(
-        TestImageProvider<Rgb24> provider, JxlExtraChannelType type, byte shift, byte bits, byte exponentBits,
-        bool progressive, bool associated, bool multiple, float distance)
+        TestImageProvider<Rgb24> provider,
+        JxlExtraChannelType type,
+        byte shift,
+        byte bits,
+        byte exponentBits,
+        bool progressive,
+        bool associated,
+        bool multiple,
+        float distance)
     {
         JxlBitDepth depth = new(bits, exponentBits);
         provider.Configuration = new(new JxlConfigurationModule());
@@ -1080,7 +1415,7 @@ public class JxlEncoderTests
                 SkipMetadata = true
             };
 
-            string details = FormattableString.Invariant($"{(int)type}_{shift}_{bits}_{exponentBits}_{progressive}_{associated}_{multiple}_{distance}");
+            string details = FormattableString.Invariant($"{type}_{shift}_{bits}_{exponentBits}_{progressive}_{associated}_{multiple}_{distance}");
             string path = provider.Utility.SaveTestOutputFile(source, "jxl", encoder, testOutputDetails: details);
 
             // Association changes the stored color components, but not their displayed color. Native
@@ -1094,7 +1429,8 @@ public class JxlEncoderTests
                 BitDepth = new JxlBitDepth(32, 8),
                 ExtraChannel = new JxlExtraChannel(referenceMetadata, planes),
                 Distance = distance,
-                Progressive = progressive
+                Progressive = progressive,
+                Effort = encoder.Effort
             };
 
             using MemoryStream referenceStream = new();
@@ -1205,22 +1541,74 @@ public class JxlEncoderTests
     }
 
     /// <summary>
-    /// Checks the pass count in the file produced through Image.Save.
+    /// Checks the encoding and the pass count of the image frame in the file produced through Image.Save.
     /// </summary>
     /// <param name="path">The emitted file in the normal test output directory.</param>
     /// <param name="configuration">The configuration used to encode and decode the image.</param>
     /// <param name="progressive">Whether the requested output has progressive passes.</param>
     /// <param name="distance">Zero for lossless modular coding or positive for lossy VarDCT coding.</param>
+    /// <remarks>
+    /// A frame with patches comes after its patch reference frame. That frame is always modular and has one pass, so the check skips
+    /// the reference-only frames.
+    /// </remarks>
     private static void VerifyPassCount(string path, Configuration configuration, bool progressive, float distance)
     {
         using FileStream stream = File.OpenRead(path);
         using BufferedReadStream buffered = new(configuration, stream);
         JxlBitReader reader = new(new JxlCodestreamReader(buffered, SegmentIntegrityHandling.Strict));
         JxlHeader header = JxlHeader.Read(ref reader, configuration.MemoryAllocator, SegmentIntegrityHandling.Strict, CancellationToken.None);
+        MemoryAllocator allocator = configuration.MemoryAllocator;
         JxlFrameHeader frame = JxlFrameHeader.Read(ref reader, header, false, SegmentIntegrityHandling.Strict, false)!;
+        while (frame.Type == JxlFrameHeader.FrameType.ReferenceOnly)
+        {
+            JxlFrameSections.Skip(ref reader, allocator, frame.SectionCount, SegmentIntegrityHandling.Strict, false, CancellationToken.None);
+            frame = JxlFrameHeader.Read(ref reader, header, false, SegmentIntegrityHandling.Strict, false)!;
+        }
 
         Assert.Equal(distance == 0, frame.Modular);
         Assert.Equal(progressive ? distance > 0 ? 3 : 2 : 1, frame.PassCount);
+    }
+
+    /// <summary>
+    /// Checks that the managed file has the frames of the libjxl file at the same settings: the type, the size and the encoding of
+    /// each frame, in order.
+    /// </summary>
+    /// <param name="path">The managed file.</param>
+    /// <param name="reference">The libjxl file, read from its current position.</param>
+    /// <param name="configuration">The configuration used to read the headers.</param>
+    /// <remarks>
+    /// A frame with patches comes after its patch reference frame. That frame has the size of the packed patches, so equal frames
+    /// show that the patch search kept the same patches as libjxl.
+    /// </remarks>
+    private static void VerifyFramesMatchNative(string path, Stream reference, Configuration configuration)
+    {
+        using FileStream stream = File.OpenRead(path);
+        Assert.Equal(ReadFrames(reference, configuration), ReadFrames(stream, configuration));
+    }
+
+    /// <summary>
+    /// Reads the type, the size and the encoding of each frame of a file.
+    /// </summary>
+    /// <param name="stream">The file, read from its current position.</param>
+    /// <param name="configuration">The configuration used to read the headers.</param>
+    /// <returns>The frames in file order.</returns>
+    private static List<(JxlFrameHeader.FrameType Type, Size Size, bool Modular)> ReadFrames(Stream stream, Configuration configuration)
+    {
+        MemoryAllocator allocator = configuration.MemoryAllocator;
+        using BufferedReadStream buffered = new(configuration, stream);
+        JxlBitReader reader = new(new JxlCodestreamReader(buffered, SegmentIntegrityHandling.Strict));
+        JxlHeader header = JxlHeader.Read(ref reader, allocator, SegmentIntegrityHandling.Strict, CancellationToken.None);
+        List<(JxlFrameHeader.FrameType Type, Size Size, bool Modular)> frames = [];
+        JxlFrameHeader frame;
+        do
+        {
+            frame = JxlFrameHeader.Read(ref reader, header, false, SegmentIntegrityHandling.Strict, false)!;
+            frames.Add((frame.Type, frame.Size, frame.Modular));
+            JxlFrameSections.Skip(ref reader, allocator, frame.SectionCount, SegmentIntegrityHandling.Strict, false, CancellationToken.None);
+        }
+        while (!frame.IsLast);
+
+        return frames;
     }
 
     /// <summary>
@@ -1268,8 +1656,16 @@ public class JxlEncoderTests
             JxlColorType metadataColorType = expectedColorType == JxlColorType.Luminance ? JxlColorType.Rgb : JxlColorType.Luminance;
             metadata.ColorType = metadataColorType;
             metadata.BitDepth = new JxlBitDepth(8, 0);
-            JxlEncoder encoder = new() { ColorType = colorType, Distance = distance, BitDepth = depth, SkipMetadata = true };
-            string details = FormattableString.Invariant($"{colorType}_{distance}_{bits}");
+            JxlEncoder encoder = new()
+            {
+                ColorType = colorType,
+                Distance = distance,
+                BitDepth = depth,
+                TransparentColorMode = TransparentColorMode.Preserve,
+                SkipMetadata = true
+            };
+
+            string details = FormattableString.Invariant($"{colorType}_{distance}_{bits}_{expectedColorType}");
             string path = provider.Utility.SaveTestOutputFile(source, "jxl", encoder, testOutputDetails: details);
 
             using FileStream stream = File.OpenRead(path);
@@ -1308,6 +1704,7 @@ public class JxlEncoderTests
                 {
                     BitDepth = depth,
                     Distance = distance,
+                    Effort = encoder.Effort,
                     IccProfile = colorType == JxlColorType.Other ? source.Metadata.IccProfile : null
                 };
 
@@ -1337,7 +1734,8 @@ public class JxlEncoderTests
         /// <param name="provider">The original file provider.</param>
         /// <param name="bits">The requested sample precision.</param>
         /// <param name="progressive">Whether progressive encoding is enabled.</param>
-        public static void ValidateEncodedPixels(TestImageProvider<TPixel> provider, int bits, bool progressive)
+        /// <param name="effort">The encoding effort.</param>
+        public static void ValidateEncodedPixels(TestImageProvider<TPixel> provider, int bits, bool progressive, int effort)
         {
             provider.Configuration = new(new JxlConfigurationModule());
             DecoderOptions options = new(provider.Configuration) { MaxFrames = 1, ColorProfileHandling = ColorProfileHandling.Convert, SkipMetadata = true };
@@ -1351,10 +1749,16 @@ public class JxlEncoderTests
             JxlMetadata metadata = source.Metadata.GetFormatMetadata(JxlFormat.Instance);
             metadata.ColorType = colorType;
             metadata.BitDepth = depth;
-            JxlEncoder encoder = new() { Progressive = progressive, SkipMetadata = true };
+            JxlEncoder encoder = new()
+            {
+                Effort = effort,
+                Progressive = progressive,
+                TransparentColorMode = TransparentColorMode.Preserve,
+                SkipMetadata = true
+            };
 
             // Keep the emitted file in the normal test output location for independent jxl-rs verification.
-            string path = provider.Utility.SaveTestOutputFile(source, "jxl", encoder, FormattableString.Invariant($"{bits}_{progressive}"));
+            string path = provider.Utility.SaveTestOutputFile(source, "jxl", encoder, FormattableString.Invariant($"{bits}_{progressive}_{effort}"));
 
             VerifyPassCount(path, provider.Configuration, progressive, 0F);
             using FileStream nativeStream = File.OpenRead(path);
@@ -1364,6 +1768,17 @@ public class JxlEncoderTests
             ImageComparer.Exact.VerifySimilarity(source, native);
             ImageComparer.Exact.VerifySimilarity(source, actual);
             ImageComparer.Exact.VerifySimilarity(original, source);
+
+            // libjxl at the same effort gives the frames to expect, for example a patch reference frame at effort 5 and up. The libjxl
+            // encoder accepts integer samples with at most 24 bits.
+            if (depth.ExponentBits != 0 || bits <= 24)
+            {
+                using MemoryStream referenceStream = new();
+                source.Save(referenceStream, new LibJxlReferenceEncoder { BitDepth = depth, Progressive = progressive, Effort = effort });
+                referenceStream.Position = 0;
+                VerifyFramesMatchNative(path, referenceStream, provider.Configuration);
+            }
+
             Assert.Equal(depth, actual.Metadata.GetFormatMetadata(JxlFormat.Instance).BitDepth);
             Assert.Equal(colorType, actual.Metadata.GetFormatMetadata(JxlFormat.Instance).ColorType);
             Assert.Equal(depth, metadata.BitDepth);

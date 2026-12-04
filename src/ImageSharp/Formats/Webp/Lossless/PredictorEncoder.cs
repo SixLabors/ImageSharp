@@ -222,10 +222,10 @@ internal static class PredictorEncoder
                 // The tile as one run: its rows at the image width stride, from the first pixel to the last pixel of the tile.
                 int tileStart = (tileYOffset * width) + tileXOffset;
                 int tileLength = ((allYMax - tileYOffset - 1) * width) + (allXMax - tileXOffset);
-                if (!LosslessUtils.TryGetPlaneRun(bgra, tileStart, tileLength, out Span<uint> tileArgb))
+                if (!Buffer2DExtensions.TryGetPlaneRun(bgra, tileStart, tileLength, out Span<uint> tileArgb))
                 {
                     tileArgb = tileCopyOwner!.GetSpan()[..tileLength];
-                    LosslessUtils.CopyPlaneRun(bgra, tileStart, tileArgb);
+                    Buffer2DExtensions.CopyPlaneRun(bgra, tileStart, tileArgb);
                 }
 
                 prevX = GetBestColorTransformForTile(
@@ -272,12 +272,12 @@ internal static class PredictorEncoder
                                 continue;
                             }
 
-                            left2 = LosslessUtils.GetPlaneValue(bgra, ix - 2, ref pixels, ref pixelsStart);
-                            left1 = LosslessUtils.GetPlaneValue(bgra, ix - 1, ref pixels, ref pixelsStart);
+                            left2 = Buffer2DExtensions.GetPlaneValue(bgra, ix - 2, ref pixels, ref pixelsStart);
+                            left1 = Buffer2DExtensions.GetPlaneValue(bgra, ix - 1, ref pixels, ref pixelsStart);
                             sameAsAbove = ix >= width + 2
-                                && left2 == LosslessUtils.GetPlaneValue(bgra, ix - width - 2, ref above, ref aboveStart)
-                                && left1 == LosslessUtils.GetPlaneValue(bgra, ix - width - 1, ref above, ref aboveStart)
-                                && pix == LosslessUtils.GetPlaneValue(bgra, ix - width, ref above, ref aboveStart);
+                                && left2 == Buffer2DExtensions.GetPlaneValue(bgra, ix - width - 2, ref above, ref aboveStart)
+                                && left1 == Buffer2DExtensions.GetPlaneValue(bgra, ix - width - 1, ref above, ref aboveStart)
+                                && pix == Buffer2DExtensions.GetPlaneValue(bgra, ix - width, ref above, ref aboveStart);
                         }
 
                         // Repeated pixels are handled by backward references.
@@ -418,7 +418,7 @@ internal static class PredictorEncoder
                 // Include a pixel to the left if it exists; include a pixel to the right
                 // in all cases (wrapping to the leftmost pixel of the next row if it does
                 // not exist). The copy reads flat positions, so the pixel after the row is the first pixel of the next row.
-                LosslessUtils.CopyPlaneRun(argb, ((startY - 1) * width) + contextStartX, currentRow.Slice(contextStartX, maxX + haveLeft + 1));
+                Buffer2DExtensions.CopyPlaneRun(argb, ((startY - 1) * width) + contextStartX, currentRow.Slice(contextStartX, maxX + haveLeft + 1));
             }
 
             for (int relativeY = 0; relativeY < maxY; relativeY++)
@@ -433,7 +433,7 @@ internal static class PredictorEncoder
                 // the image (wrapping to the leftmost pixel of the next row if it does
                 // not exist in the currentRow).
                 int offset = (y * width) + contextStartX;
-                LosslessUtils.CopyPlaneRun(argb, offset, currentRow.Slice(contextStartX, maxX + haveLeft + (y + 1 < height ? 1 : 0)));
+                Buffer2DExtensions.CopyPlaneRun(argb, offset, currentRow.Slice(contextStartX, maxX + haveLeft + (y + 1 < height ? 1 : 0)));
 
                 if (nearLossless)
                 {
@@ -751,7 +751,7 @@ internal static class PredictorEncoder
             currentRow = tmp32;
 
             // The copy reads flat positions, so the pixel after the row is the first pixel of the next row.
-            LosslessUtils.CopyPlaneRun(argb, y * width, currentRow[..(width + (y + 1 < height ? 1 : 0))]);
+            Buffer2DExtensions.CopyPlaneRun(argb, y * width, currentRow[..(width + (y + 1 < height ? 1 : 0))]);
             Span<uint> residualRow = argb.DangerousGetRowSpan(y);
 
             if (lowEffort)

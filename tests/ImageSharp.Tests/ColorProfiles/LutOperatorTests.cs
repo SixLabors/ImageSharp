@@ -163,6 +163,6 @@ public class LutOperatorTests
         Assert.Equal(expected, result, precision: 4);
 
         // The shared unary contract follows the configured direction, including inverse lookup.
-        Assert.Equal(expected, calculator.Invoke(input), precision: 4);
+        Assert.Equal(expected, LutOperator.Invoke(input, in calculator), precision: 4);
     }
 }

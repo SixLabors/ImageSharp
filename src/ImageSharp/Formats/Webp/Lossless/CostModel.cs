@@ -2,6 +2,7 @@
 // Licensed under the Six Labors Split License.
 
 using System.Runtime.CompilerServices;
+using SixLabors.ImageSharp.Compression;
 using SixLabors.ImageSharp.Memory;
 
 namespace SixLabors.ImageSharp.Formats.Webp.Lossless;
@@ -146,10 +147,10 @@ internal static class CostModel
         }
         else
         {
-            double logsum = LosslessUtils.FastLog2(sum);
+            double logsum = EntropyEstimates.FastLog2(sum);
             for (int i = 0; i < numSymbols; i++)
             {
-                output[i] = logsum - LosslessUtils.FastLog2(populationCounts[i]);
+                output[i] = logsum - EntropyEstimates.FastLog2(populationCounts[i]);
             }
         }
     }

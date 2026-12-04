@@ -31,13 +31,22 @@ internal static class Vector128_
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public static Vector128<float> Exp2(Vector128<float> value)
     {
-        const float SignificandScale = 1 << 23;
-        const float Offset = 121.274057500F;
-        const float Linear = 1.490129070F;
-        const float Numerator = 27.728023300F;
-        const float Denominator = 4.84252568F;
-        const float InfinityBits = 0x7F800000;
-        const float SubnormalScale = 1F / (1 << 24);
+        // The binary32 exponent bias. The bits (k + exponentBias) << 23 give 2^k for an integer k from -126 to 127.
+        const int exponentBias = 127;
+
+        // The coefficients of N(f) / D(f), a (3,3) rational approximation of 2^f for f in [0, 1).
+        // The coefficient with index i multiplies f^i. The coefficient of f^3 in N is one.
+        // N(0) / D(0) is almost 1 and N(1) / D(1) is almost 2. Thus the result is almost continuous where the integer part changes.
+        const float numerator0 = 9.85506591e+01F;
+        const float numerator1 = 4.88687798e+01F;
+        const float numerator2 = 1.01749063e+01F;
+        const float denominator0 = 9.85506633e+01F;
+        const float denominator1 = -1.94414990e+01F;
+        const float denominator2 = -2.22328856e-02F;
+        const float denominator3 = 2.10242958e-01F;
+
+        // The method builds outputs less than 2^-126 at 2^24 times their magnitude. A multiplication by subnormalScale (2^-24) scales them back.
+        const float subnormalScale = 1F / (1 << 24);
 
         Vector128<float> normal = Vector128.GreaterThanOrEqual(value, Vector128.Create(-126F))
             & Vector128.LessThanOrEqual(value, Vector128.Create(127F));
@@ -48,28 +57,38 @@ internal static class Vector128_
         if (hasSpecial)
         {
             // Build small outputs at 2^24 times their magnitude and large outputs at half their magnitude.
-            // Scaling afterwards retains the float range without constructing invalid exponent bits.
+            // Then the floor of each kept exponent is a normal binary32 exponent, from -126 to 127.
             low = Vector128.LessThan(value, Vector128.Create(-126F));
             high = Vector128.GreaterThan(value, Vector128.Create(127F));
             exponent += Vector128.ConditionalSelect(low, Vector128.Create(24F), Vector128<float>.Zero);
             exponent -= Vector128.ConditionalSelect(high, Vector128<float>.One, Vector128<float>.Zero);
         }
 
-        // Approximate exponent and mantissa bits together. Reinterpretation replaces a separate exponentiation step.
-        Vector128<float> fraction = exponent - Vector128.Floor(exponent);
-        Vector128<float> bits = exponent + Vector128.Create(Offset) - (Vector128.Create(Linear) * fraction);
-        bits += Vector128.Create(Numerator) / (Vector128.Create(Denominator) - fraction);
-        bits *= Vector128.Create(SignificandScale);
-        if (hasSpecial)
-        {
-            bits = Vector128.Clamp(bits, Vector128<float>.Zero, Vector128.Create(InfinityBits));
-        }
+        // Split each lane into an integer power and a fraction in [0, 1), as the scalar form does. The exponent bits give the
+        // power directly. After the low and high adjustments, lanes from -150 to 128 have floors from -126 to 127.
+        // Thus ConvertToInt32Native needs no saturation correction. NaN and out-of-range lanes give undefined powers here.
+        // The selections below replace their results.
+        Vector128<float> floor = Vector128.Floor(exponent);
+        Vector128<float> power = Vector128.ShiftLeft(Vector128.ConvertToInt32Native(floor) + Vector128.Create(exponentBias), 23).AsSingle();
+        Vector128<float> fraction = exponent - floor;
 
-        // The encoded bit range is within Int32, so native truncation needs no saturation fixups.
-        Vector128<float> result = Vector128.ConvertToInt32Native(bits).AsSingle();
+        // A (3,3) rational approximation gives 2^fraction. Horner's scheme starts from the highest coefficient.
+        // The highest numerator coefficient is one.
+        Vector128<float> numerator = fraction + Vector128.Create(numerator2);
+        numerator = Vector128.MultiplyAddEstimate(numerator, fraction, Vector128.Create(numerator1));
+        numerator = Vector128.MultiplyAddEstimate(numerator, fraction, Vector128.Create(numerator0));
+
+        Vector128<float> denominator = Vector128.MultiplyAddEstimate(fraction, Vector128.Create(denominator3), Vector128.Create(denominator2));
+        denominator = Vector128.MultiplyAddEstimate(denominator, fraction, Vector128.Create(denominator1));
+        denominator = Vector128.MultiplyAddEstimate(denominator, fraction, Vector128.Create(denominator0));
+
+        // The numerator is about 100 times the result, so a multiplication by the power first can overflow near the top of
+        // the range. The power is a power of two. Thus the division first gives the same rounded result while it is normal.
+        Vector128<float> result = numerator / denominator * power;
         if (hasSpecial)
         {
-            result *= Vector128.ConditionalSelect(low, Vector128.Create(SubnormalScale), Vector128<float>.One);
+            // Scale the built outputs back. Then set lanes less than -150 to zero, lanes more than 128 to infinity, and NaN lanes to NaN.
+            result *= Vector128.ConditionalSelect(low, Vector128.Create(subnormalScale), Vector128<float>.One);
             result *= Vector128.ConditionalSelect(high, Vector128.Create(2F), Vector128<float>.One);
             result = Vector128.ConditionalSelect(Vector128.LessThan(value, Vector128.Create(-150F)), Vector128<float>.Zero, result);
             result = Vector128.ConditionalSelect(Vector128.GreaterThan(value, Vector128.Create(128F)), Vector128.Create(float.PositiveInfinity), result);
@@ -92,6 +111,44 @@ internal static class Vector128_
     }
 
     /// <summary>
+    /// Approximates base-two logarithms in single-precision SIMD lanes.
+    /// </summary>
+    /// <param name="value">The positive, normal and finite values.</param>
+    /// <returns>The approximate logarithms. The approximation is not exactly zero at one.</returns>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public static Vector128<float> Log2(Vector128<float> value)
+    {
+        // The binary32 bits of 2/3, rounded up. The range reduction below removes the exponent of value / (2/3).
+        const int twoThirdsBits = 0x3F2AAAAB;
+
+        // The coefficients of P(x) / Q(x), a (2,2) rational approximation of log2(1 + x) for x in [-1/3, 1/3].
+        // The coefficient with index i multiplies x^i. numerator0 is almost zero because log2(1) is zero.
+        // numerator1 / denominator0 is almost 1 / ln(2), the slope of log2(1 + x) at x = 0.
+        const float numerator0 = -1.8503833400518310E-06F;
+        const float numerator1 = 1.4287160470083755E+00F;
+        const float numerator2 = 7.4245873327820566E-01F;
+        const float denominator0 = 9.9032814277590719E-01F;
+        const float denominator1 = 1.0096718572241148E+00F;
+        const float denominator2 = 1.7409343003366853E-01F;
+
+        // Reduce the range, as the scalar form does. The arithmetic shift gives the exponent of value / (2/3).
+        // The subtraction of the exponent leaves a mantissa in [2/3, 4/3), so x = mantissa - 1 is in [-1/3, 1/3].
+        Vector128<int> bits = value.AsInt32();
+        Vector128<int> exponent = Vector128.ShiftRightArithmetic(bits - Vector128.Create(twoThirdsBits), 23);
+        Vector128<float> x = (bits - Vector128.ShiftLeft(exponent, 23)).AsSingle() - Vector128<float>.One;
+
+        // A (2,2) rational approximation gives log2(1 + x). Horner's scheme starts from the highest coefficient.
+        Vector128<float> numerator = Vector128.MultiplyAddEstimate(Vector128.Create(numerator2), x, Vector128.Create(numerator1));
+        numerator = Vector128.MultiplyAddEstimate(numerator, x, Vector128.Create(numerator0));
+
+        Vector128<float> denominator = Vector128.MultiplyAddEstimate(Vector128.Create(denominator2), x, Vector128.Create(denominator1));
+        denominator = Vector128.MultiplyAddEstimate(denominator, x, Vector128.Create(denominator0));
+
+        // log2(value) = exponent + log2(mantissa).
+        return (numerator / denominator) + Vector128.ConvertToSingle(exponent);
+    }
+
+    /// <summary>
     /// Raises nonnegative values to a nonzero finite power with single-precision SIMD log2 and exp2 approximations.
     /// </summary>
     /// <param name="value">The nonnegative bases.</param>
@@ -100,11 +157,6 @@ internal static class Vector128_
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public static Vector128<float> Pow(Vector128<float> value, float exponent)
     {
-        const float ExponentScale = 1F / (1 << 23);
-        const float Offset = 124.225514990F;
-        const float Linear = 1.498030302F;
-        const float Numerator = 1.725879990F;
-        const float Denominator = 0.3520887068F;
         const uint SmallestNormalBits = 0x00800000;
         const uint InfinityBits = 0x7F800000;
         const float SubnormalScale = 1 << 24;
@@ -133,13 +185,7 @@ internal static class Vector128_
             normalized = Vector128.ConditionalSelect(small.AsSingle(), positive * Vector128.Create(SubnormalScale), positive);
         }
 
-        // Keep the 23 mantissa bits and set exponent 126 to put the mantissa in [0.5,1).
-        // Combine the encoded exponent and the rational mantissa correction to approximate log2.
-        Vector128<int> bits = normalized.AsInt32();
-        Vector128<float> mantissa = ((bits & Vector128.Create(0x007FFFFF)) | Vector128.Create(0x3F000000)).AsSingle();
-        Vector128<float> logarithm = (Vector128.ConvertToSingle(bits) * Vector128.Create(ExponentScale)) - Vector128.Create(Offset);
-        logarithm -= Vector128.Create(Linear) * mantissa;
-        logarithm -= Vector128.Create(Numerator) / (Vector128.Create(Denominator) + mantissa);
+        Vector128<float> logarithm = Log2(normalized);
         if (special)
         {
             logarithm -= Vector128.ConditionalSelect(small.AsSingle(), Vector128.Create(24F), Vector128<float>.Zero);
@@ -228,6 +274,31 @@ internal static class Vector128_
         // (a & b) + ((a ^ b) >> 1) equals (a + b) >> 1 without the carry into a wider lane:
         // a + b = 2 * (a & b) + (a ^ b), and the shift drops the low bit of the differing bits.
         return (left & right) + ((left ^ right) >>> 1);
+    }
+
+    /// <summary>
+    /// Average packed signed 32-bit integers in <paramref name="left"/> and <paramref name="right"/>, rounding toward zero, and store the results.
+    /// </summary>
+    /// <param name="left">
+    /// The first vector containing packed signed 32-bit integers to average.
+    /// </param>
+    /// <param name="right">
+    /// The second vector containing packed signed 32-bit integers to average.
+    /// </param>
+    /// <returns>
+    /// A vector containing (<paramref name="left"/> + <paramref name="right"/>) / 2, rounded toward zero, in each of its 4 lanes.
+    /// </returns>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public static Vector128<int> AverageRoundToZero(Vector128<int> left, Vector128<int> right)
+    {
+        // (a & b) + ((a ^ b) >> 1) equals (a + b) >> 1, rounded down, without a 33-bit sum:
+        // a + b = 2 * (a & b) + (a ^ b), and the arithmetic shift keeps the sign.
+        Vector128<int> difference = left ^ right;
+        Vector128<int> floor = (left & right) + (difference >> 1);
+
+        // Division rounds toward zero, so a negative floor of an odd sum is one too low.
+        // floor >>> 31 is one only when the floor is negative, and bit zero of a ^ b is one only when the sum is odd.
+        return floor + (difference & (floor >>> 31));
     }
 
     /// <summary>

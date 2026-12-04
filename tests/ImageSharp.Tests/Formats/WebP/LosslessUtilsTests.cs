@@ -50,12 +50,12 @@ public class LosslessUtilsTests
         ReadOnlySpan<uint> right = [0x01020304, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 0x01000010];
 
         // The final words differ in one byte. A byte-based SIMD scan must report complete uint values.
-        Assert.Equal(16, LosslessUtils.FindMatchLength(left, right, 0, left.Length));
-        Assert.Equal(9, LosslessUtils.FindMatchLength(left, right, 0, 9));
+        Assert.Equal(16, Lz77HashChain.FindMatchLength(left, right, 0, left.Length));
+        Assert.Equal(9, Lz77HashChain.FindMatchLength(left, right, 0, 9));
 
         // A candidate can extend the previous best only when the values at that position match.
-        Assert.Equal(16, LosslessUtils.FindMatchLength(left, right, 15, left.Length));
-        Assert.Equal(0, LosslessUtils.FindMatchLength(left, right, 16, left.Length));
+        Assert.Equal(16, Lz77HashChain.FindMatchLength(left, right, 15, left.Length));
+        Assert.Equal(0, Lz77HashChain.FindMatchLength(left, right, 16, left.Length));
     }
 
     private static void RunCombinedShannonEntropyTest()

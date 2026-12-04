@@ -10,7 +10,7 @@ using SixLabors.ImageSharp.PixelFormats;
 namespace SixLabors.ImageSharp.ColorProfiles.Companding;
 
 /// <content>
-/// Provides scalar and SIMD operators for each H.273 transfer family.
+/// Provides scalar and SIMD curves for each H.273 transfer family.
 /// </content>
 internal static partial class CicpCompanding
 {
@@ -18,68 +18,6 @@ internal static partial class CicpCompanding
     /// Converts base-ten logarithms and powers to natural logarithms and exponentials.
     /// </summary>
     private const float NaturalLogOfTen = 2.302585092994046F;
-
-    /// <summary>
-    /// Defines the two directions of one transfer curve for scalar and independent SIMD components.
-    /// </summary>
-    private interface ITransferCurve
-    {
-        /// <summary>
-        /// Applies the expand curve to independent components.
-        /// </summary>
-        /// <param name="value">The input components.</param>
-        /// <returns>The converted components.</returns>
-        public static abstract float Expand(float value);
-
-        /// <summary>
-        /// Applies the expand curve to independent components.
-        /// </summary>
-        /// <param name="value">The input components.</param>
-        /// <returns>The converted components.</returns>
-        public static abstract Vector128<float> Expand(Vector128<float> value);
-
-        /// <summary>
-        /// Applies the expand curve to independent components.
-        /// </summary>
-        /// <param name="value">The input components.</param>
-        /// <returns>The converted components.</returns>
-        public static abstract Vector256<float> Expand(Vector256<float> value);
-
-        /// <summary>
-        /// Applies the expand curve to independent components.
-        /// </summary>
-        /// <param name="value">The input components.</param>
-        /// <returns>The converted components.</returns>
-        public static abstract Vector512<float> Expand(Vector512<float> value);
-
-        /// <summary>
-        /// Applies the compress curve to independent components.
-        /// </summary>
-        /// <param name="value">The input components.</param>
-        /// <returns>The converted components.</returns>
-        public static abstract float Compress(float value);
-
-        /// <summary>
-        /// Applies the compress curve to independent components.
-        /// </summary>
-        /// <param name="value">The input components.</param>
-        /// <returns>The converted components.</returns>
-        public static abstract Vector128<float> Compress(Vector128<float> value);
-
-        /// <summary>
-        /// Applies the compress curve to independent components.
-        /// </summary>
-        /// <param name="value">The input components.</param>
-        /// <returns>The converted components.</returns>
-        public static abstract Vector256<float> Compress(Vector256<float> value);
-
-        /// <summary>
-        /// Applies the compress curve to independent components.
-        /// </summary>
-        /// <param name="value">The input components.</param>
-        /// <returns>The converted components.</returns>
-        public static abstract Vector512<float> Compress(Vector512<float> value);
-    }
 
     /// <summary>
     /// Converts nonlinear signal values to their H.273 linear-domain values using the selected SIMD width.
@@ -96,33 +34,35 @@ internal static partial class CicpCompanding
             case CicpTransferCharacteristics.ItuRBt601_7:
             case CicpTransferCharacteristics.ItuRBt2020_2_10bit:
             case CicpTransferCharacteristics.ItuRBt2020_2_12bit:
-                return CompandingUtilities.Compand(value, default(ExpandOperator<Bt709Curve>), PixelColorRange.Extended);
+                return CompandingUtilities.Expand<Bt709Curve>(value, PixelColorRange.Extended);
             case CicpTransferCharacteristics.Gamma2_2:
-                return CompandingUtilities.Compand(value, default(ExpandOperator<Gamma22Curve>), PixelColorRange.Extended);
+                return CompandingUtilities.Expand<Gamma22Curve>(value, PixelColorRange.Extended);
             case CicpTransferCharacteristics.Gamma2_8:
-                return CompandingUtilities.Compand(value, default(ExpandOperator<Gamma28Curve>), PixelColorRange.Extended);
+                return CompandingUtilities.Expand<Gamma28Curve>(value, PixelColorRange.Extended);
             case CicpTransferCharacteristics.SmpteSt240:
-                return CompandingUtilities.Compand(value, default(ExpandOperator<Smpte240Curve>), PixelColorRange.Extended);
+                return CompandingUtilities.Expand<Smpte240Curve>(value, PixelColorRange.Extended);
             case CicpTransferCharacteristics.Linear:
-                return CompandingUtilities.Compand(value, default(ExpandOperator<LinearCurve>), PixelColorRange.Extended);
+                return CompandingUtilities.Expand<LinearCurve>(value, PixelColorRange.Extended);
             case CicpTransferCharacteristics.Log100:
-                return CompandingUtilities.Compand(value, default(ExpandOperator<Log100Curve>), PixelColorRange.Extended);
+                return CompandingUtilities.Expand<Log100Curve>(value, PixelColorRange.Extended);
             case CicpTransferCharacteristics.Log100Sqrt:
-                return CompandingUtilities.Compand(value, default(ExpandOperator<Log100SqrtCurve>), PixelColorRange.Extended);
+                return CompandingUtilities.Expand<Log100SqrtCurve>(value, PixelColorRange.Extended);
             case CicpTransferCharacteristics.Iec61966_2_4:
-                return CompandingUtilities.Compand(value, default(ExpandOperator<Iec61966Curve>), PixelColorRange.Extended);
+                return CompandingUtilities.Expand<Iec61966Curve>(value, PixelColorRange.Extended);
             case CicpTransferCharacteristics.ItuRBt1361_0:
-                return CompandingUtilities.Compand(value, default(ExpandOperator<Bt1361Curve>), PixelColorRange.Extended);
+                return CompandingUtilities.Expand<Bt1361Curve>(value, PixelColorRange.Extended);
             case CicpTransferCharacteristics.Iec61966_2_1:
-                return CompandingUtilities.Compand(value, default(ExpandOperator<SrgbCurve>), PixelColorRange.Extended);
+                return CompandingUtilities.Expand<CompandingUtilities.SymmetricCurve<SRgbCompanding.PowerCurve<SrgbCoefficients>>>(
+                    value,
+                    PixelColorRange.Extended);
             case CicpTransferCharacteristics.SmpteSt2084:
-                return CompandingUtilities.Compand(value, default(ExpandOperator<PqCurve>), PixelColorRange.Extended);
+                return CompandingUtilities.Expand<PqCurve>(value, PixelColorRange.Extended);
             case CicpTransferCharacteristics.SmpteSt428_1:
-                return CompandingUtilities.Compand(value, default(ExpandOperator<Smpte428Curve>), PixelColorRange.Extended);
+                return CompandingUtilities.Expand<Smpte428Curve>(value, PixelColorRange.Extended);
             case CicpTransferCharacteristics.AribStdB67:
-                return CompandingUtilities.Compand(value, default(ExpandOperator<HlgCurve>), PixelColorRange.Extended);
+                return CompandingUtilities.Expand<HlgCurve>(value, PixelColorRange.Extended);
             default:
-                return CompandingUtilities.Compand(value, default(ExpandOperator<Bt709Curve>), PixelColorRange.Extended);
+                return CompandingUtilities.Expand<Bt709Curve>(value, PixelColorRange.Extended);
         }
     }
 
@@ -141,33 +81,35 @@ internal static partial class CicpCompanding
             case CicpTransferCharacteristics.ItuRBt601_7:
             case CicpTransferCharacteristics.ItuRBt2020_2_10bit:
             case CicpTransferCharacteristics.ItuRBt2020_2_12bit:
-                return CompandingUtilities.Compand(value, default(ExpandOperator<Bt709Curve>), PixelColorRange.Extended);
+                return CompandingUtilities.Expand<Bt709Curve>(value, PixelColorRange.Extended);
             case CicpTransferCharacteristics.Gamma2_2:
-                return CompandingUtilities.Compand(value, default(ExpandOperator<Gamma22Curve>), PixelColorRange.Extended);
+                return CompandingUtilities.Expand<Gamma22Curve>(value, PixelColorRange.Extended);
             case CicpTransferCharacteristics.Gamma2_8:
-                return CompandingUtilities.Compand(value, default(ExpandOperator<Gamma28Curve>), PixelColorRange.Extended);
+                return CompandingUtilities.Expand<Gamma28Curve>(value, PixelColorRange.Extended);
             case CicpTransferCharacteristics.SmpteSt240:
-                return CompandingUtilities.Compand(value, default(ExpandOperator<Smpte240Curve>), PixelColorRange.Extended);
+                return CompandingUtilities.Expand<Smpte240Curve>(value, PixelColorRange.Extended);
             case CicpTransferCharacteristics.Linear:
-                return CompandingUtilities.Compand(value, default(ExpandOperator<LinearCurve>), PixelColorRange.Extended);
+                return CompandingUtilities.Expand<LinearCurve>(value, PixelColorRange.Extended);
             case CicpTransferCharacteristics.Log100:
-                return CompandingUtilities.Compand(value, default(ExpandOperator<Log100Curve>), PixelColorRange.Extended);
+                return CompandingUtilities.Expand<Log100Curve>(value, PixelColorRange.Extended);
             case CicpTransferCharacteristics.Log100Sqrt:
-                return CompandingUtilities.Compand(value, default(ExpandOperator<Log100SqrtCurve>), PixelColorRange.Extended);
+                return CompandingUtilities.Expand<Log100SqrtCurve>(value, PixelColorRange.Extended);
             case CicpTransferCharacteristics.Iec61966_2_4:
-                return CompandingUtilities.Compand(value, default(ExpandOperator<Iec61966Curve>), PixelColorRange.Extended);
+                return CompandingUtilities.Expand<Iec61966Curve>(value, PixelColorRange.Extended);
             case CicpTransferCharacteristics.ItuRBt1361_0:
-                return CompandingUtilities.Compand(value, default(ExpandOperator<Bt1361Curve>), PixelColorRange.Extended);
+                return CompandingUtilities.Expand<Bt1361Curve>(value, PixelColorRange.Extended);
             case CicpTransferCharacteristics.Iec61966_2_1:
-                return CompandingUtilities.Compand(value, default(ExpandOperator<SrgbCurve>), PixelColorRange.Extended);
+                return CompandingUtilities.Expand<CompandingUtilities.SymmetricCurve<SRgbCompanding.PowerCurve<SrgbCoefficients>>>(
+                    value,
+                    PixelColorRange.Extended);
             case CicpTransferCharacteristics.SmpteSt2084:
-                return CompandingUtilities.Compand(value, default(ExpandOperator<PqCurve>), PixelColorRange.Extended);
+                return CompandingUtilities.Expand<PqCurve>(value, PixelColorRange.Extended);
             case CicpTransferCharacteristics.SmpteSt428_1:
-                return CompandingUtilities.Compand(value, default(ExpandOperator<Smpte428Curve>), PixelColorRange.Extended);
+                return CompandingUtilities.Expand<Smpte428Curve>(value, PixelColorRange.Extended);
             case CicpTransferCharacteristics.AribStdB67:
-                return CompandingUtilities.Compand(value, default(ExpandOperator<HlgCurve>), PixelColorRange.Extended);
+                return CompandingUtilities.Expand<HlgCurve>(value, PixelColorRange.Extended);
             default:
-                return CompandingUtilities.Compand(value, default(ExpandOperator<Bt709Curve>), PixelColorRange.Extended);
+                return CompandingUtilities.Expand<Bt709Curve>(value, PixelColorRange.Extended);
         }
     }
 
@@ -186,33 +128,35 @@ internal static partial class CicpCompanding
             case CicpTransferCharacteristics.ItuRBt601_7:
             case CicpTransferCharacteristics.ItuRBt2020_2_10bit:
             case CicpTransferCharacteristics.ItuRBt2020_2_12bit:
-                return CompandingUtilities.Compand(value, default(ExpandOperator<Bt709Curve>), PixelColorRange.Extended);
+                return CompandingUtilities.Expand<Bt709Curve>(value, PixelColorRange.Extended);
             case CicpTransferCharacteristics.Gamma2_2:
-                return CompandingUtilities.Compand(value, default(ExpandOperator<Gamma22Curve>), PixelColorRange.Extended);
+                return CompandingUtilities.Expand<Gamma22Curve>(value, PixelColorRange.Extended);
             case CicpTransferCharacteristics.Gamma2_8:
-                return CompandingUtilities.Compand(value, default(ExpandOperator<Gamma28Curve>), PixelColorRange.Extended);
+                return CompandingUtilities.Expand<Gamma28Curve>(value, PixelColorRange.Extended);
             case CicpTransferCharacteristics.SmpteSt240:
-                return CompandingUtilities.Compand(value, default(ExpandOperator<Smpte240Curve>), PixelColorRange.Extended);
+                return CompandingUtilities.Expand<Smpte240Curve>(value, PixelColorRange.Extended);
             case CicpTransferCharacteristics.Linear:
-                return CompandingUtilities.Compand(value, default(ExpandOperator<LinearCurve>), PixelColorRange.Extended);
+                return CompandingUtilities.Expand<LinearCurve>(value, PixelColorRange.Extended);
             case CicpTransferCharacteristics.Log100:
-                return CompandingUtilities.Compand(value, default(ExpandOperator<Log100Curve>), PixelColorRange.Extended);
+                return CompandingUtilities.Expand<Log100Curve>(value, PixelColorRange.Extended);
             case CicpTransferCharacteristics.Log100Sqrt:
-                return CompandingUtilities.Compand(value, default(ExpandOperator<Log100SqrtCurve>), PixelColorRange.Extended);
+                return CompandingUtilities.Expand<Log100SqrtCurve>(value, PixelColorRange.Extended);
             case CicpTransferCharacteristics.Iec61966_2_4:
-                return CompandingUtilities.Compand(value, default(ExpandOperator<Iec61966Curve>), PixelColorRange.Extended);
+                return CompandingUtilities.Expand<Iec61966Curve>(value, PixelColorRange.Extended);
             case CicpTransferCharacteristics.ItuRBt1361_0:
-                return CompandingUtilities.Compand(value, default(ExpandOperator<Bt1361Curve>), PixelColorRange.Extended);
+                return CompandingUtilities.Expand<Bt1361Curve>(value, PixelColorRange.Extended);
             case CicpTransferCharacteristics.Iec61966_2_1:
-                return CompandingUtilities.Compand(value, default(ExpandOperator<SrgbCurve>), PixelColorRange.Extended);
+                return CompandingUtilities.Expand<CompandingUtilities.SymmetricCurve<SRgbCompanding.PowerCurve<SrgbCoefficients>>>(
+                    value,
+                    PixelColorRange.Extended);
             case CicpTransferCharacteristics.SmpteSt2084:
-                return CompandingUtilities.Compand(value, default(ExpandOperator<PqCurve>), PixelColorRange.Extended);
+                return CompandingUtilities.Expand<PqCurve>(value, PixelColorRange.Extended);
             case CicpTransferCharacteristics.SmpteSt428_1:
-                return CompandingUtilities.Compand(value, default(ExpandOperator<Smpte428Curve>), PixelColorRange.Extended);
+                return CompandingUtilities.Expand<Smpte428Curve>(value, PixelColorRange.Extended);
             case CicpTransferCharacteristics.AribStdB67:
-                return CompandingUtilities.Compand(value, default(ExpandOperator<HlgCurve>), PixelColorRange.Extended);
+                return CompandingUtilities.Expand<HlgCurve>(value, PixelColorRange.Extended);
             default:
-                return CompandingUtilities.Compand(value, default(ExpandOperator<Bt709Curve>), PixelColorRange.Extended);
+                return CompandingUtilities.Expand<Bt709Curve>(value, PixelColorRange.Extended);
         }
     }
 
@@ -231,33 +175,35 @@ internal static partial class CicpCompanding
             case CicpTransferCharacteristics.ItuRBt601_7:
             case CicpTransferCharacteristics.ItuRBt2020_2_10bit:
             case CicpTransferCharacteristics.ItuRBt2020_2_12bit:
-                return CompandingUtilities.Compand(value, default(CompressOperator<Bt709Curve>), PixelColorRange.Extended);
+                return CompandingUtilities.Compress<Bt709Curve>(value, PixelColorRange.Extended);
             case CicpTransferCharacteristics.Gamma2_2:
-                return CompandingUtilities.Compand(value, default(CompressOperator<Gamma22Curve>), PixelColorRange.Extended);
+                return CompandingUtilities.Compress<Gamma22Curve>(value, PixelColorRange.Extended);
             case CicpTransferCharacteristics.Gamma2_8:
-                return CompandingUtilities.Compand(value, default(CompressOperator<Gamma28Curve>), PixelColorRange.Extended);
+                return CompandingUtilities.Compress<Gamma28Curve>(value, PixelColorRange.Extended);
             case CicpTransferCharacteristics.SmpteSt240:
-                return CompandingUtilities.Compand(value, default(CompressOperator<Smpte240Curve>), PixelColorRange.Extended);
+                return CompandingUtilities.Compress<Smpte240Curve>(value, PixelColorRange.Extended);
             case CicpTransferCharacteristics.Linear:
-                return CompandingUtilities.Compand(value, default(CompressOperator<LinearCurve>), PixelColorRange.Extended);
+                return CompandingUtilities.Compress<LinearCurve>(value, PixelColorRange.Extended);
             case CicpTransferCharacteristics.Log100:
-                return CompandingUtilities.Compand(value, default(CompressOperator<Log100Curve>), PixelColorRange.Extended);
+                return CompandingUtilities.Compress<Log100Curve>(value, PixelColorRange.Extended);
             case CicpTransferCharacteristics.Log100Sqrt:
-                return CompandingUtilities.Compand(value, default(CompressOperator<Log100SqrtCurve>), PixelColorRange.Extended);
+                return CompandingUtilities.Compress<Log100SqrtCurve>(value, PixelColorRange.Extended);
             case CicpTransferCharacteristics.Iec61966_2_4:
-                return CompandingUtilities.Compand(value, default(CompressOperator<Iec61966Curve>), PixelColorRange.Extended);
+                return CompandingUtilities.Compress<Iec61966Curve>(value, PixelColorRange.Extended);
             case CicpTransferCharacteristics.ItuRBt1361_0:
-                return CompandingUtilities.Compand(value, default(CompressOperator<Bt1361Curve>), PixelColorRange.Extended);
+                return CompandingUtilities.Compress<Bt1361Curve>(value, PixelColorRange.Extended);
             case CicpTransferCharacteristics.Iec61966_2_1:
-                return CompandingUtilities.Compand(value, default(CompressOperator<SrgbCurve>), PixelColorRange.Extended);
+                return CompandingUtilities.Compress<CompandingUtilities.SymmetricCurve<SRgbCompanding.PowerCurve<SrgbCoefficients>>>(
+                    value,
+                    PixelColorRange.Extended);
             case CicpTransferCharacteristics.SmpteSt2084:
-                return CompandingUtilities.Compand(value, default(CompressOperator<PqCurve>), PixelColorRange.Extended);
+                return CompandingUtilities.Compress<PqCurve>(value, PixelColorRange.Extended);
             case CicpTransferCharacteristics.SmpteSt428_1:
-                return CompandingUtilities.Compand(value, default(CompressOperator<Smpte428Curve>), PixelColorRange.Extended);
+                return CompandingUtilities.Compress<Smpte428Curve>(value, PixelColorRange.Extended);
             case CicpTransferCharacteristics.AribStdB67:
-                return CompandingUtilities.Compand(value, default(CompressOperator<HlgCurve>), PixelColorRange.Extended);
+                return CompandingUtilities.Compress<HlgCurve>(value, PixelColorRange.Extended);
             default:
-                return CompandingUtilities.Compand(value, default(CompressOperator<Bt709Curve>), PixelColorRange.Extended);
+                return CompandingUtilities.Compress<Bt709Curve>(value, PixelColorRange.Extended);
         }
     }
 
@@ -276,33 +222,35 @@ internal static partial class CicpCompanding
             case CicpTransferCharacteristics.ItuRBt601_7:
             case CicpTransferCharacteristics.ItuRBt2020_2_10bit:
             case CicpTransferCharacteristics.ItuRBt2020_2_12bit:
-                return CompandingUtilities.Compand(value, default(CompressOperator<Bt709Curve>), PixelColorRange.Extended);
+                return CompandingUtilities.Compress<Bt709Curve>(value, PixelColorRange.Extended);
             case CicpTransferCharacteristics.Gamma2_2:
-                return CompandingUtilities.Compand(value, default(CompressOperator<Gamma22Curve>), PixelColorRange.Extended);
+                return CompandingUtilities.Compress<Gamma22Curve>(value, PixelColorRange.Extended);
             case CicpTransferCharacteristics.Gamma2_8:
-                return CompandingUtilities.Compand(value, default(CompressOperator<Gamma28Curve>), PixelColorRange.Extended);
+                return CompandingUtilities.Compress<Gamma28Curve>(value, PixelColorRange.Extended);
             case CicpTransferCharacteristics.SmpteSt240:
-                return CompandingUtilities.Compand(value, default(CompressOperator<Smpte240Curve>), PixelColorRange.Extended);
+                return CompandingUtilities.Compress<Smpte240Curve>(value, PixelColorRange.Extended);
             case CicpTransferCharacteristics.Linear:
-                return CompandingUtilities.Compand(value, default(CompressOperator<LinearCurve>), PixelColorRange.Extended);
+                return CompandingUtilities.Compress<LinearCurve>(value, PixelColorRange.Extended);
             case CicpTransferCharacteristics.Log100:
-                return CompandingUtilities.Compand(value, default(CompressOperator<Log100Curve>), PixelColorRange.Extended);
+                return CompandingUtilities.Compress<Log100Curve>(value, PixelColorRange.Extended);
             case CicpTransferCharacteristics.Log100Sqrt:
-                return CompandingUtilities.Compand(value, default(CompressOperator<Log100SqrtCurve>), PixelColorRange.Extended);
+                return CompandingUtilities.Compress<Log100SqrtCurve>(value, PixelColorRange.Extended);
             case CicpTransferCharacteristics.Iec61966_2_4:
-                return CompandingUtilities.Compand(value, default(CompressOperator<Iec61966Curve>), PixelColorRange.Extended);
+                return CompandingUtilities.Compress<Iec61966Curve>(value, PixelColorRange.Extended);
             case CicpTransferCharacteristics.ItuRBt1361_0:
-                return CompandingUtilities.Compand(value, default(CompressOperator<Bt1361Curve>), PixelColorRange.Extended);
+                return CompandingUtilities.Compress<Bt1361Curve>(value, PixelColorRange.Extended);
             case CicpTransferCharacteristics.Iec61966_2_1:
-                return CompandingUtilities.Compand(value, default(CompressOperator<SrgbCurve>), PixelColorRange.Extended);
+                return CompandingUtilities.Compress<CompandingUtilities.SymmetricCurve<SRgbCompanding.PowerCurve<SrgbCoefficients>>>(
+                    value,
+                    PixelColorRange.Extended);
             case CicpTransferCharacteristics.SmpteSt2084:
-                return CompandingUtilities.Compand(value, default(CompressOperator<PqCurve>), PixelColorRange.Extended);
+                return CompandingUtilities.Compress<PqCurve>(value, PixelColorRange.Extended);
             case CicpTransferCharacteristics.SmpteSt428_1:
-                return CompandingUtilities.Compand(value, default(CompressOperator<Smpte428Curve>), PixelColorRange.Extended);
+                return CompandingUtilities.Compress<Smpte428Curve>(value, PixelColorRange.Extended);
             case CicpTransferCharacteristics.AribStdB67:
-                return CompandingUtilities.Compand(value, default(CompressOperator<HlgCurve>), PixelColorRange.Extended);
+                return CompandingUtilities.Compress<HlgCurve>(value, PixelColorRange.Extended);
             default:
-                return CompandingUtilities.Compand(value, default(CompressOperator<Bt709Curve>), PixelColorRange.Extended);
+                return CompandingUtilities.Compress<Bt709Curve>(value, PixelColorRange.Extended);
         }
     }
 
@@ -321,92 +269,60 @@ internal static partial class CicpCompanding
             case CicpTransferCharacteristics.ItuRBt601_7:
             case CicpTransferCharacteristics.ItuRBt2020_2_10bit:
             case CicpTransferCharacteristics.ItuRBt2020_2_12bit:
-                return CompandingUtilities.Compand(value, default(CompressOperator<Bt709Curve>), PixelColorRange.Extended);
+                return CompandingUtilities.Compress<Bt709Curve>(value, PixelColorRange.Extended);
             case CicpTransferCharacteristics.Gamma2_2:
-                return CompandingUtilities.Compand(value, default(CompressOperator<Gamma22Curve>), PixelColorRange.Extended);
+                return CompandingUtilities.Compress<Gamma22Curve>(value, PixelColorRange.Extended);
             case CicpTransferCharacteristics.Gamma2_8:
-                return CompandingUtilities.Compand(value, default(CompressOperator<Gamma28Curve>), PixelColorRange.Extended);
+                return CompandingUtilities.Compress<Gamma28Curve>(value, PixelColorRange.Extended);
             case CicpTransferCharacteristics.SmpteSt240:
-                return CompandingUtilities.Compand(value, default(CompressOperator<Smpte240Curve>), PixelColorRange.Extended);
+                return CompandingUtilities.Compress<Smpte240Curve>(value, PixelColorRange.Extended);
             case CicpTransferCharacteristics.Linear:
-                return CompandingUtilities.Compand(value, default(CompressOperator<LinearCurve>), PixelColorRange.Extended);
+                return CompandingUtilities.Compress<LinearCurve>(value, PixelColorRange.Extended);
             case CicpTransferCharacteristics.Log100:
-                return CompandingUtilities.Compand(value, default(CompressOperator<Log100Curve>), PixelColorRange.Extended);
+                return CompandingUtilities.Compress<Log100Curve>(value, PixelColorRange.Extended);
             case CicpTransferCharacteristics.Log100Sqrt:
-                return CompandingUtilities.Compand(value, default(CompressOperator<Log100SqrtCurve>), PixelColorRange.Extended);
+                return CompandingUtilities.Compress<Log100SqrtCurve>(value, PixelColorRange.Extended);
             case CicpTransferCharacteristics.Iec61966_2_4:
-                return CompandingUtilities.Compand(value, default(CompressOperator<Iec61966Curve>), PixelColorRange.Extended);
+                return CompandingUtilities.Compress<Iec61966Curve>(value, PixelColorRange.Extended);
             case CicpTransferCharacteristics.ItuRBt1361_0:
-                return CompandingUtilities.Compand(value, default(CompressOperator<Bt1361Curve>), PixelColorRange.Extended);
+                return CompandingUtilities.Compress<Bt1361Curve>(value, PixelColorRange.Extended);
             case CicpTransferCharacteristics.Iec61966_2_1:
-                return CompandingUtilities.Compand(value, default(CompressOperator<SrgbCurve>), PixelColorRange.Extended);
+                return CompandingUtilities.Compress<CompandingUtilities.SymmetricCurve<SRgbCompanding.PowerCurve<SrgbCoefficients>>>(
+                    value,
+                    PixelColorRange.Extended);
             case CicpTransferCharacteristics.SmpteSt2084:
-                return CompandingUtilities.Compand(value, default(CompressOperator<PqCurve>), PixelColorRange.Extended);
+                return CompandingUtilities.Compress<PqCurve>(value, PixelColorRange.Extended);
             case CicpTransferCharacteristics.SmpteSt428_1:
-                return CompandingUtilities.Compand(value, default(CompressOperator<Smpte428Curve>), PixelColorRange.Extended);
+                return CompandingUtilities.Compress<Smpte428Curve>(value, PixelColorRange.Extended);
             case CicpTransferCharacteristics.AribStdB67:
-                return CompandingUtilities.Compand(value, default(CompressOperator<HlgCurve>), PixelColorRange.Extended);
+                return CompandingUtilities.Compress<HlgCurve>(value, PixelColorRange.Extended);
             default:
-                return CompandingUtilities.Compand(value, default(CompressOperator<Bt709Curve>), PixelColorRange.Extended);
+                return CompandingUtilities.Compress<Bt709Curve>(value, PixelColorRange.Extended);
         }
     }
 
     /// <summary>
-    /// Applies one CICP curve to independent components at every supported width.
+    /// The ITU-T H.273 coefficients for the Rec. 709 curve shape.
     /// </summary>
-    /// <typeparam name="TCurve">The characteristic selected before traversal.</typeparam>
-    private readonly struct ExpandOperator<TCurve> : TensorPrimitives_.IUnaryOperator
-        where TCurve : struct, ITransferCurve
+    private readonly struct Bt709Coefficients : CompandingUtilities.ITransferCoefficients
     {
         /// <inheritdoc/>
-        public float Invoke(float value) => TCurve.Expand(value);
+        public static float Scale => Bt709Alpha;
 
         /// <inheritdoc/>
-        [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        public Vector128<float> Invoke(Vector128<float> value)
-            => TCurve.Expand(value);
+        public static float Offset => Bt709Alpha - 1F;
 
         /// <inheritdoc/>
-        [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        public Vector256<float> Invoke(Vector256<float> value)
-            => TCurve.Expand(value);
+        public static float NonlinearThreshold => Rec709Companding.LinearSlope * Bt709Beta;
 
         /// <inheritdoc/>
-        [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        public Vector512<float> Invoke(Vector512<float> value)
-            => TCurve.Expand(value);
-    }
-
-    /// <summary>
-    /// Applies one CICP curve to independent components at every supported width.
-    /// </summary>
-    /// <typeparam name="TCurve">The characteristic selected before traversal.</typeparam>
-    private readonly struct CompressOperator<TCurve> : TensorPrimitives_.IUnaryOperator
-        where TCurve : struct, ITransferCurve
-    {
-        /// <inheritdoc/>
-        public float Invoke(float value) => TCurve.Compress(value);
-
-        /// <inheritdoc/>
-        [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        public Vector128<float> Invoke(Vector128<float> value)
-            => TCurve.Compress(value);
-
-        /// <inheritdoc/>
-        [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        public Vector256<float> Invoke(Vector256<float> value)
-            => TCurve.Compress(value);
-
-        /// <inheritdoc/>
-        [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        public Vector512<float> Invoke(Vector512<float> value)
-            => TCurve.Compress(value);
+        public static float LinearThreshold => Bt709Beta;
     }
 
     /// <summary>
     /// Applies the ItuRBt709_6 transfer curve with its specified coefficients and range rules.
     /// </summary>
-    private readonly struct Bt709Curve : ITransferCurve
+    private readonly struct Bt709Curve : CompandingUtilities.ICompandingCurve
     {
         /// <summary>
         /// Applies the inverse BT.709-family opto-electronic transfer function.
@@ -426,7 +342,7 @@ internal static partial class CicpCompanding
             }
 
             return value < 1F
-                ? new Rec709Companding.ExpandOperator(Bt709Alpha, Bt709Alpha - 1F, Rec709Companding.LinearSlope * Bt709Beta).Invoke(value)
+                ? Rec709Companding.Curve<Bt709Coefficients>.Expand(value)
                 : 1F;
         }
 
@@ -439,12 +355,9 @@ internal static partial class CicpCompanding
         {
             Vector128<float> zero = Vector128.Create(0F);
             Vector128<float> one = Vector128.Create(1F);
-            Vector128<float> converted = new Rec709Companding.ExpandOperator(
-                Bt709Alpha,
-                Bt709Alpha - 1F,
-                Rec709Companding.LinearSlope * Bt709Beta).Invoke(value);
+            Vector128<float> converted = Rec709Companding.Curve<Bt709Coefficients>.Expand(value);
 
-            // H.273 bounds this curve to [0,1]. The shared operator itself retains extended RGB.
+            // H.273 limits this curve to [0,1]. The shared curve does not limit extended RGB. Thus this method limits the input.
             // Keep the original comparison order, including the result for nonfinite input.
             Vector128<float> bounded = Vector128.ConditionalSelect(Vector128.LessThan(value, one), converted, one);
             return Vector128.ConditionalSelect(Vector128.LessThan(value, zero), zero, bounded);
@@ -459,12 +372,9 @@ internal static partial class CicpCompanding
         {
             Vector256<float> zero = Vector256.Create(0F);
             Vector256<float> one = Vector256.Create(1F);
-            Vector256<float> converted = new Rec709Companding.ExpandOperator(
-                Bt709Alpha,
-                Bt709Alpha - 1F,
-                Rec709Companding.LinearSlope * Bt709Beta).Invoke(value);
+            Vector256<float> converted = Rec709Companding.Curve<Bt709Coefficients>.Expand(value);
 
-            // H.273 bounds this curve to [0,1]. The shared operator itself retains extended RGB.
+            // H.273 limits this curve to [0,1]. The shared curve does not limit extended RGB. Thus this method limits the input.
             // Keep the original comparison order, including the result for nonfinite input.
             Vector256<float> bounded = Vector256.ConditionalSelect(Vector256.LessThan(value, one), converted, one);
             return Vector256.ConditionalSelect(Vector256.LessThan(value, zero), zero, bounded);
@@ -479,12 +389,9 @@ internal static partial class CicpCompanding
         {
             Vector512<float> zero = Vector512.Create(0F);
             Vector512<float> one = Vector512.Create(1F);
-            Vector512<float> converted = new Rec709Companding.ExpandOperator(
-                Bt709Alpha,
-                Bt709Alpha - 1F,
-                Rec709Companding.LinearSlope * Bt709Beta).Invoke(value);
+            Vector512<float> converted = Rec709Companding.Curve<Bt709Coefficients>.Expand(value);
 
-            // H.273 bounds this curve to [0,1]. The shared operator itself retains extended RGB.
+            // H.273 limits this curve to [0,1]. The shared curve does not limit extended RGB. Thus this method limits the input.
             // Keep the original comparison order, including the result for nonfinite input.
             Vector512<float> bounded = Vector512.ConditionalSelect(Vector512.LessThan(value, one), converted, one);
             return Vector512.ConditionalSelect(Vector512.LessThan(value, zero), zero, bounded);
@@ -508,7 +415,7 @@ internal static partial class CicpCompanding
             }
 
             return value < 1F
-                ? new Rec709Companding.CompressOperator(Bt709Alpha, Bt709Alpha - 1F, Bt709Beta).Invoke(value)
+                ? Rec709Companding.Curve<Bt709Coefficients>.Compress(value)
                 : 1F;
         }
 
@@ -521,9 +428,9 @@ internal static partial class CicpCompanding
         {
             Vector128<float> zero = Vector128.Create(0F);
             Vector128<float> one = Vector128.Create(1F);
-            Vector128<float> converted = new Rec709Companding.CompressOperator(Bt709Alpha, Bt709Alpha - 1F, Bt709Beta).Invoke(value);
+            Vector128<float> converted = Rec709Companding.Curve<Bt709Coefficients>.Compress(value);
 
-            // H.273 bounds this curve to [0,1]. The shared operator itself retains extended RGB.
+            // H.273 limits this curve to [0,1]. The shared curve does not limit extended RGB. Thus this method limits the input.
             // Keep the original comparison order, including the result for nonfinite input.
             Vector128<float> bounded = Vector128.ConditionalSelect(Vector128.LessThan(value, one), converted, one);
             return Vector128.ConditionalSelect(Vector128.LessThan(value, zero), zero, bounded);
@@ -538,9 +445,9 @@ internal static partial class CicpCompanding
         {
             Vector256<float> zero = Vector256.Create(0F);
             Vector256<float> one = Vector256.Create(1F);
-            Vector256<float> converted = new Rec709Companding.CompressOperator(Bt709Alpha, Bt709Alpha - 1F, Bt709Beta).Invoke(value);
+            Vector256<float> converted = Rec709Companding.Curve<Bt709Coefficients>.Compress(value);
 
-            // H.273 bounds this curve to [0,1]. The shared operator itself retains extended RGB.
+            // H.273 limits this curve to [0,1]. The shared curve does not limit extended RGB. Thus this method limits the input.
             // Keep the original comparison order, including the result for nonfinite input.
             Vector256<float> bounded = Vector256.ConditionalSelect(Vector256.LessThan(value, one), converted, one);
             return Vector256.ConditionalSelect(Vector256.LessThan(value, zero), zero, bounded);
@@ -555,9 +462,9 @@ internal static partial class CicpCompanding
         {
             Vector512<float> zero = Vector512.Create(0F);
             Vector512<float> one = Vector512.Create(1F);
-            Vector512<float> converted = new Rec709Companding.CompressOperator(Bt709Alpha, Bt709Alpha - 1F, Bt709Beta).Invoke(value);
+            Vector512<float> converted = Rec709Companding.Curve<Bt709Coefficients>.Compress(value);
 
-            // H.273 bounds this curve to [0,1]. The shared operator itself retains extended RGB.
+            // H.273 limits this curve to [0,1]. The shared curve does not limit extended RGB. Thus this method limits the input.
             // Keep the original comparison order, including the result for nonfinite input.
             Vector512<float> bounded = Vector512.ConditionalSelect(Vector512.LessThan(value, one), converted, one);
             return Vector512.ConditionalSelect(Vector512.LessThan(value, zero), zero, bounded);
@@ -567,7 +474,7 @@ internal static partial class CicpCompanding
     /// <summary>
     /// Applies the Gamma2_2 transfer curve with its specified coefficients and range rules.
     /// </summary>
-    private readonly struct Gamma22Curve : ITransferCurve
+    private readonly struct Gamma22Curve : CompandingUtilities.ICompandingCurve
     {
         /// <summary>
         /// The H.273 power exponent for this transfer characteristic.
@@ -577,7 +484,7 @@ internal static partial class CicpCompanding
         /// <inheritdoc/>
         public static float Expand(float value)
         {
-            return new TensorPrimitives_.PowOperator(Gamma).Invoke(Math.Clamp(value, 0F, 1F));
+            return Numerics.Pow(Math.Clamp(value, 0F, 1F), Gamma);
         }
 
         /// <inheritdoc/>
@@ -610,7 +517,7 @@ internal static partial class CicpCompanding
         /// <inheritdoc/>
         public static float Compress(float value)
         {
-            return new TensorPrimitives_.PowOperator(1F / Gamma).Invoke(Math.Clamp(value, 0F, 1F));
+            return Numerics.Pow(Math.Clamp(value, 0F, 1F), 1F / Gamma);
         }
 
         /// <inheritdoc/>
@@ -644,7 +551,7 @@ internal static partial class CicpCompanding
     /// <summary>
     /// Applies the Gamma2_8 transfer curve with its specified coefficients and range rules.
     /// </summary>
-    private readonly struct Gamma28Curve : ITransferCurve
+    private readonly struct Gamma28Curve : CompandingUtilities.ICompandingCurve
     {
         /// <summary>
         /// The H.273 power exponent for this transfer characteristic.
@@ -654,7 +561,7 @@ internal static partial class CicpCompanding
         /// <inheritdoc/>
         public static float Expand(float value)
         {
-            return new TensorPrimitives_.PowOperator(Gamma).Invoke(Math.Clamp(value, 0F, 1F));
+            return Numerics.Pow(Math.Clamp(value, 0F, 1F), Gamma);
         }
 
         /// <inheritdoc/>
@@ -687,7 +594,7 @@ internal static partial class CicpCompanding
         /// <inheritdoc/>
         public static float Compress(float value)
         {
-            return new TensorPrimitives_.PowOperator(1F / Gamma).Invoke(Math.Clamp(value, 0F, 1F));
+            return Numerics.Pow(Math.Clamp(value, 0F, 1F), 1F / Gamma);
         }
 
         /// <inheritdoc/>
@@ -721,7 +628,7 @@ internal static partial class CicpCompanding
     /// <summary>
     /// Applies the SmpteSt240 transfer curve with its specified coefficients and range rules.
     /// </summary>
-    private readonly struct Smpte240Curve : ITransferCurve
+    private readonly struct Smpte240Curve : CompandingUtilities.ICompandingCurve
     {
         /// <summary>
         /// Applies the inverse SMPTE ST 240 opto-electronic transfer function.
@@ -741,7 +648,7 @@ internal static partial class CicpCompanding
             }
 
             return value < 1F
-                ? new TensorPrimitives_.PowOperator(1F / Rec709Companding.Exponent).Invoke((value + (Smpte240Alpha - 1F)) / Smpte240Alpha)
+                ? Numerics.Pow((value + (Smpte240Alpha - 1F)) / Smpte240Alpha, 1F / Rec709Companding.CompressExponent)
                 : 1F;
         }
 
@@ -756,7 +663,7 @@ internal static partial class CicpCompanding
             Vector128<float> one = Vector128.Create(1F);
             Vector128<float> linear = Vector128.Divide(value, Vector128.Create(4F));
             Vector128<float> baseValue = Vector128.Divide(Vector128.Add(value, Vector128.Create(Smpte240Alpha - 1F)), Vector128.Create(Smpte240Alpha));
-            Vector128<float> nonlinear = Vector128_.Pow(Vector128.Max(baseValue, zero), 1F / Rec709Companding.Exponent);
+            Vector128<float> nonlinear = Vector128_.Pow(Vector128.Max(baseValue, zero), 1F / Rec709Companding.CompressExponent);
             Vector128<float> belowOne = Vector128.ConditionalSelect(Vector128.LessThan(value, Vector128.Create(4F * Smpte240Beta)), linear, nonlinear);
             Vector128<float> bounded = Vector128.ConditionalSelect(Vector128.LessThan(value, one), belowOne, one);
             return Vector128.ConditionalSelect(Vector128.LessThan(value, zero), zero, bounded);
@@ -773,7 +680,7 @@ internal static partial class CicpCompanding
             Vector256<float> one = Vector256.Create(1F);
             Vector256<float> linear = Vector256.Divide(value, Vector256.Create(4F));
             Vector256<float> baseValue = Vector256.Divide(Vector256.Add(value, Vector256.Create(Smpte240Alpha - 1F)), Vector256.Create(Smpte240Alpha));
-            Vector256<float> nonlinear = Vector256_.Pow(Vector256.Max(baseValue, zero), 1F / Rec709Companding.Exponent);
+            Vector256<float> nonlinear = Vector256_.Pow(Vector256.Max(baseValue, zero), 1F / Rec709Companding.CompressExponent);
             Vector256<float> belowOne = Vector256.ConditionalSelect(Vector256.LessThan(value, Vector256.Create(4F * Smpte240Beta)), linear, nonlinear);
             Vector256<float> bounded = Vector256.ConditionalSelect(Vector256.LessThan(value, one), belowOne, one);
             return Vector256.ConditionalSelect(Vector256.LessThan(value, zero), zero, bounded);
@@ -790,7 +697,7 @@ internal static partial class CicpCompanding
             Vector512<float> one = Vector512.Create(1F);
             Vector512<float> linear = Vector512.Divide(value, Vector512.Create(4F));
             Vector512<float> baseValue = Vector512.Divide(Vector512.Add(value, Vector512.Create(Smpte240Alpha - 1F)), Vector512.Create(Smpte240Alpha));
-            Vector512<float> nonlinear = Vector512_.Pow(Vector512.Max(baseValue, zero), 1F / Rec709Companding.Exponent);
+            Vector512<float> nonlinear = Vector512_.Pow(Vector512.Max(baseValue, zero), 1F / Rec709Companding.CompressExponent);
             Vector512<float> belowOne = Vector512.ConditionalSelect(Vector512.LessThan(value, Vector512.Create(4F * Smpte240Beta)), linear, nonlinear);
             Vector512<float> bounded = Vector512.ConditionalSelect(Vector512.LessThan(value, one), belowOne, one);
             return Vector512.ConditionalSelect(Vector512.LessThan(value, zero), zero, bounded);
@@ -814,7 +721,7 @@ internal static partial class CicpCompanding
             }
 
             return value < 1F
-                ? (Smpte240Alpha * new TensorPrimitives_.PowOperator(Rec709Companding.Exponent).Invoke(value)) - (Smpte240Alpha - 1F)
+                ? (Smpte240Alpha * Numerics.Pow(value, Rec709Companding.CompressExponent)) - (Smpte240Alpha - 1F)
                 : 1F;
         }
 
@@ -829,7 +736,7 @@ internal static partial class CicpCompanding
             Vector128<float> one = Vector128.Create(1F);
             Vector128<float> linear = Vector128.Multiply(value, Vector128.Create(4F));
             Vector128<float> nonlinear = Vector128.Subtract(
-                Vector128.Multiply(Vector128.Create(Smpte240Alpha), Vector128_.Pow(Vector128.Max(value, zero), Rec709Companding.Exponent)),
+                Vector128.Multiply(Vector128.Create(Smpte240Alpha), Vector128_.Pow(Vector128.Max(value, zero), Rec709Companding.CompressExponent)),
                 Vector128.Create(Smpte240Alpha - 1F));
 
             Vector128<float> belowOne = Vector128.ConditionalSelect(Vector128.LessThan(value, Vector128.Create(Smpte240Beta)), linear, nonlinear);
@@ -848,7 +755,7 @@ internal static partial class CicpCompanding
             Vector256<float> one = Vector256.Create(1F);
             Vector256<float> linear = Vector256.Multiply(value, Vector256.Create(4F));
             Vector256<float> nonlinear = Vector256.Subtract(
-                Vector256.Multiply(Vector256.Create(Smpte240Alpha), Vector256_.Pow(Vector256.Max(value, zero), Rec709Companding.Exponent)),
+                Vector256.Multiply(Vector256.Create(Smpte240Alpha), Vector256_.Pow(Vector256.Max(value, zero), Rec709Companding.CompressExponent)),
                 Vector256.Create(Smpte240Alpha - 1F));
 
             Vector256<float> belowOne = Vector256.ConditionalSelect(Vector256.LessThan(value, Vector256.Create(Smpte240Beta)), linear, nonlinear);
@@ -867,7 +774,7 @@ internal static partial class CicpCompanding
             Vector512<float> one = Vector512.Create(1F);
             Vector512<float> linear = Vector512.Multiply(value, Vector512.Create(4F));
             Vector512<float> nonlinear = Vector512.Subtract(
-                Vector512.Multiply(Vector512.Create(Smpte240Alpha), Vector512_.Pow(Vector512.Max(value, zero), Rec709Companding.Exponent)),
+                Vector512.Multiply(Vector512.Create(Smpte240Alpha), Vector512_.Pow(Vector512.Max(value, zero), Rec709Companding.CompressExponent)),
                 Vector512.Create(Smpte240Alpha - 1F));
 
             Vector512<float> belowOne = Vector512.ConditionalSelect(Vector512.LessThan(value, Vector512.Create(Smpte240Beta)), linear, nonlinear);
@@ -879,7 +786,7 @@ internal static partial class CicpCompanding
     /// <summary>
     /// Applies the Linear transfer curve with its specified coefficients and range rules.
     /// </summary>
-    private readonly struct LinearCurve : ITransferCurve
+    private readonly struct LinearCurve : CompandingUtilities.ICompandingCurve
     {
         /// <inheritdoc/>
         public static float Expand(float value)
@@ -951,7 +858,7 @@ internal static partial class CicpCompanding
     /// <summary>
     /// Applies the Log100 transfer curve with its specified coefficients and range rules.
     /// </summary>
-    private readonly struct Log100Curve : ITransferCurve
+    private readonly struct Log100Curve : CompandingUtilities.ICompandingCurve
     {
         /// <summary>
         /// The largest linear input encoded as zero.
@@ -967,7 +874,10 @@ internal static partial class CicpCompanding
         public static float Expand(float value)
         {
             // Zero represents the linear interval [0,0.01]. Its midpoint minimizes the largest round-trip error.
-            return value <= 0F ? ZeroCodeValue : new TensorPrimitives_.PowOperator(2F * (MathF.Min(value, 1F) - 1F)).Invoke(10F);
+            // 10^(2(x-1)) is e^(2 ln(10) (x-1)). The SIMD exponential gives the same result as the SIMD overloads.
+            return value <= 0F
+                ? ZeroCodeValue
+                : Vector128.Exp(Vector128.CreateScalarUnsafe((MathF.Min(value, 1F) - 1F) * (2F * NaturalLogOfTen))).ToScalar();
         }
 
         /// <inheritdoc/>
@@ -1012,7 +922,10 @@ internal static partial class CicpCompanding
         /// <inheritdoc/>
         public static float Compress(float value)
         {
-            return value <= LinearCutoff ? 0F : 1F + (MathF.Log10(MathF.Min(value, 1F)) / 2F);
+            // log10(x) / 2 is ln(x) / (2 ln(10)). The SIMD logarithm gives the same result as the SIMD overloads.
+            return value <= LinearCutoff
+                ? 0F
+                : 1F + (Vector128.Log(Vector128.CreateScalarUnsafe(MathF.Min(value, 1F))).ToScalar() / (2F * NaturalLogOfTen));
         }
 
         /// <inheritdoc/>
@@ -1058,7 +971,7 @@ internal static partial class CicpCompanding
     /// <summary>
     /// Applies the Log100Sqrt transfer curve with its specified coefficients and range rules.
     /// </summary>
-    private readonly struct Log100SqrtCurve : ITransferCurve
+    private readonly struct Log100SqrtCurve : CompandingUtilities.ICompandingCurve
     {
         /// <summary>
         /// The largest linear input encoded as zero.
@@ -1074,7 +987,10 @@ internal static partial class CicpCompanding
         public static float Expand(float value)
         {
             // Use the midpoint of this logarithmic curve's interval for zero, as for Log100.
-            return value <= 0F ? ZeroCodeValue : new TensorPrimitives_.PowOperator(2.5F * (MathF.Min(value, 1F) - 1F)).Invoke(10F);
+            // 10^(2.5(x-1)) is e^(2.5 ln(10) (x-1)). The SIMD exponential gives the same result as the SIMD overloads.
+            return value <= 0F
+                ? ZeroCodeValue
+                : Vector128.Exp(Vector128.CreateScalarUnsafe((MathF.Min(value, 1F) - 1F) * (2.5F * NaturalLogOfTen))).ToScalar();
         }
 
         /// <inheritdoc/>
@@ -1113,7 +1029,10 @@ internal static partial class CicpCompanding
         /// <inheritdoc/>
         public static float Compress(float value)
         {
-            return value <= LinearCutoff ? 0F : 1F + (MathF.Log10(MathF.Min(value, 1F)) / 2.5F);
+            // log10(x) / 2.5 is ln(x) / (2.5 ln(10)). The SIMD logarithm gives the same result as the SIMD overloads.
+            return value <= LinearCutoff
+                ? 0F
+                : 1F + (Vector128.Log(Vector128.CreateScalarUnsafe(MathF.Min(value, 1F))).ToScalar() / (2.5F * NaturalLogOfTen));
         }
 
         /// <inheritdoc/>
@@ -1159,7 +1078,7 @@ internal static partial class CicpCompanding
     /// <summary>
     /// Applies the Iec61966_2_4 transfer curve with its specified coefficients and range rules.
     /// </summary>
-    private readonly struct Iec61966Curve : ITransferCurve
+    private readonly struct Iec61966Curve : CompandingUtilities.ICompandingCurve
     {
         /// <summary>
         /// Applies the inverse extended IEC 61966-2-4 transfer function.
@@ -1170,12 +1089,12 @@ internal static partial class CicpCompanding
         {
             if (value < -Rec709Companding.LinearSlope * Bt709Beta)
             {
-                return -new TensorPrimitives_.PowOperator(1F / Rec709Companding.Exponent).Invoke((value - (Bt709Alpha - 1F)) / -Bt709Alpha);
+                return -Numerics.Pow((value - (Bt709Alpha - 1F)) / -Bt709Alpha, 1F / Rec709Companding.CompressExponent);
             }
 
             return value < Rec709Companding.LinearSlope * Bt709Beta
                 ? value / Rec709Companding.LinearSlope
-                : new Rec709Companding.ExpandOperator(Bt709Alpha, Bt709Alpha - 1F, Rec709Companding.LinearSlope * Bt709Beta).Invoke(value);
+                : Rec709Companding.Curve<Bt709Coefficients>.Expand(value);
         }
 
         /// <summary>
@@ -1186,10 +1105,12 @@ internal static partial class CicpCompanding
         public static Vector128<float> Expand(Vector128<float> value)
         {
             Vector128<float> negativeBase = Vector128.Divide(Vector128.Subtract(value, Vector128.Create(Bt709Alpha - 1F)), Vector128.Create(-Bt709Alpha));
-            Vector128<float> negative = Vector128.Negate(Vector128_.Pow(Vector128.Max(negativeBase, Vector128.Create(0F)), 1F / Rec709Companding.Exponent));
+            Vector128<float> negative = Vector128.Negate(
+                Vector128_.Pow(Vector128.Max(negativeBase, Vector128.Create(0F)), 1F / Rec709Companding.CompressExponent));
+
             Vector128<float> linear = Vector128.Divide(value, Vector128.Create(Rec709Companding.LinearSlope));
             Vector128<float> positiveBase = Vector128.Divide(Vector128.Add(value, Vector128.Create(Bt709Alpha - 1F)), Vector128.Create(Bt709Alpha));
-            Vector128<float> positive = Vector128_.Pow(Vector128.Max(positiveBase, Vector128.Create(0F)), 1F / Rec709Companding.Exponent);
+            Vector128<float> positive = Vector128_.Pow(Vector128.Max(positiveBase, Vector128.Create(0F)), 1F / Rec709Companding.CompressExponent);
             Vector128<float> centerOrPositive = Vector128.ConditionalSelect(
                 Vector128.LessThan(value, Vector128.Create(Rec709Companding.LinearSlope * Bt709Beta)),
                 linear,
@@ -1209,10 +1130,12 @@ internal static partial class CicpCompanding
         public static Vector256<float> Expand(Vector256<float> value)
         {
             Vector256<float> negativeBase = Vector256.Divide(Vector256.Subtract(value, Vector256.Create(Bt709Alpha - 1F)), Vector256.Create(-Bt709Alpha));
-            Vector256<float> negative = Vector256.Negate(Vector256_.Pow(Vector256.Max(negativeBase, Vector256.Create(0F)), 1F / Rec709Companding.Exponent));
+            Vector256<float> negative = Vector256.Negate(
+                Vector256_.Pow(Vector256.Max(negativeBase, Vector256.Create(0F)), 1F / Rec709Companding.CompressExponent));
+
             Vector256<float> linear = Vector256.Divide(value, Vector256.Create(Rec709Companding.LinearSlope));
             Vector256<float> positiveBase = Vector256.Divide(Vector256.Add(value, Vector256.Create(Bt709Alpha - 1F)), Vector256.Create(Bt709Alpha));
-            Vector256<float> positive = Vector256_.Pow(Vector256.Max(positiveBase, Vector256.Create(0F)), 1F / Rec709Companding.Exponent);
+            Vector256<float> positive = Vector256_.Pow(Vector256.Max(positiveBase, Vector256.Create(0F)), 1F / Rec709Companding.CompressExponent);
             Vector256<float> centerOrPositive = Vector256.ConditionalSelect(
                 Vector256.LessThan(value, Vector256.Create(Rec709Companding.LinearSlope * Bt709Beta)),
                 linear,
@@ -1232,10 +1155,12 @@ internal static partial class CicpCompanding
         public static Vector512<float> Expand(Vector512<float> value)
         {
             Vector512<float> negativeBase = Vector512.Divide(Vector512.Subtract(value, Vector512.Create(Bt709Alpha - 1F)), Vector512.Create(-Bt709Alpha));
-            Vector512<float> negative = Vector512.Negate(Vector512_.Pow(Vector512.Max(negativeBase, Vector512.Create(0F)), 1F / Rec709Companding.Exponent));
+            Vector512<float> negative = Vector512.Negate(
+                Vector512_.Pow(Vector512.Max(negativeBase, Vector512.Create(0F)), 1F / Rec709Companding.CompressExponent));
+
             Vector512<float> linear = Vector512.Divide(value, Vector512.Create(Rec709Companding.LinearSlope));
             Vector512<float> positiveBase = Vector512.Divide(Vector512.Add(value, Vector512.Create(Bt709Alpha - 1F)), Vector512.Create(Bt709Alpha));
-            Vector512<float> positive = Vector512_.Pow(Vector512.Max(positiveBase, Vector512.Create(0F)), 1F / Rec709Companding.Exponent);
+            Vector512<float> positive = Vector512_.Pow(Vector512.Max(positiveBase, Vector512.Create(0F)), 1F / Rec709Companding.CompressExponent);
             Vector512<float> centerOrPositive = Vector512.ConditionalSelect(
                 Vector512.LessThan(value, Vector512.Create(Rec709Companding.LinearSlope * Bt709Beta)),
                 linear,
@@ -1256,12 +1181,12 @@ internal static partial class CicpCompanding
         {
             if (value < -Bt709Beta)
             {
-                return (-Bt709Alpha * new TensorPrimitives_.PowOperator(Rec709Companding.Exponent).Invoke(-value)) + (Bt709Alpha - 1F);
+                return (-Bt709Alpha * Numerics.Pow(-value, Rec709Companding.CompressExponent)) + (Bt709Alpha - 1F);
             }
 
             return value < Bt709Beta
                 ? value * Rec709Companding.LinearSlope
-                : new Rec709Companding.CompressOperator(Bt709Alpha, Bt709Alpha - 1F, Bt709Beta).Invoke(value);
+                : Rec709Companding.Curve<Bt709Coefficients>.Compress(value);
         }
 
         /// <summary>
@@ -1275,12 +1200,12 @@ internal static partial class CicpCompanding
             Vector128<float> negative = Vector128.Add(
                 Vector128.Negate(Vector128.Multiply(
                     Vector128.Create(Bt709Alpha),
-                    Vector128_.Pow(Vector128.Max(Vector128.Negate(value), zero), Rec709Companding.Exponent))),
+                    Vector128_.Pow(Vector128.Max(Vector128.Negate(value), zero), Rec709Companding.CompressExponent))),
                 Vector128.Create(Bt709Alpha - 1F));
 
             Vector128<float> linear = Vector128.Multiply(value, Vector128.Create(Rec709Companding.LinearSlope));
             Vector128<float> positive = Vector128.Subtract(
-                Vector128.Multiply(Vector128.Create(Bt709Alpha), Vector128_.Pow(Vector128.Max(value, zero), Rec709Companding.Exponent)),
+                Vector128.Multiply(Vector128.Create(Bt709Alpha), Vector128_.Pow(Vector128.Max(value, zero), Rec709Companding.CompressExponent)),
                 Vector128.Create(Bt709Alpha - 1F));
 
             Vector128<float> centerOrPositive = Vector128.ConditionalSelect(Vector128.LessThan(value, Vector128.Create(Bt709Beta)), linear, positive);
@@ -1298,12 +1223,12 @@ internal static partial class CicpCompanding
             Vector256<float> negative = Vector256.Add(
                 Vector256.Negate(Vector256.Multiply(
                     Vector256.Create(Bt709Alpha),
-                    Vector256_.Pow(Vector256.Max(Vector256.Negate(value), zero), Rec709Companding.Exponent))),
+                    Vector256_.Pow(Vector256.Max(Vector256.Negate(value), zero), Rec709Companding.CompressExponent))),
                 Vector256.Create(Bt709Alpha - 1F));
 
             Vector256<float> linear = Vector256.Multiply(value, Vector256.Create(Rec709Companding.LinearSlope));
             Vector256<float> positive = Vector256.Subtract(
-                Vector256.Multiply(Vector256.Create(Bt709Alpha), Vector256_.Pow(Vector256.Max(value, zero), Rec709Companding.Exponent)),
+                Vector256.Multiply(Vector256.Create(Bt709Alpha), Vector256_.Pow(Vector256.Max(value, zero), Rec709Companding.CompressExponent)),
                 Vector256.Create(Bt709Alpha - 1F));
 
             Vector256<float> centerOrPositive = Vector256.ConditionalSelect(Vector256.LessThan(value, Vector256.Create(Bt709Beta)), linear, positive);
@@ -1321,12 +1246,12 @@ internal static partial class CicpCompanding
             Vector512<float> negative = Vector512.Add(
                 Vector512.Negate(Vector512.Multiply(
                     Vector512.Create(Bt709Alpha),
-                    Vector512_.Pow(Vector512.Max(Vector512.Negate(value), zero), Rec709Companding.Exponent))),
+                    Vector512_.Pow(Vector512.Max(Vector512.Negate(value), zero), Rec709Companding.CompressExponent))),
                 Vector512.Create(Bt709Alpha - 1F));
 
             Vector512<float> linear = Vector512.Multiply(value, Vector512.Create(Rec709Companding.LinearSlope));
             Vector512<float> positive = Vector512.Subtract(
-                Vector512.Multiply(Vector512.Create(Bt709Alpha), Vector512_.Pow(Vector512.Max(value, zero), Rec709Companding.Exponent)),
+                Vector512.Multiply(Vector512.Create(Bt709Alpha), Vector512_.Pow(Vector512.Max(value, zero), Rec709Companding.CompressExponent)),
                 Vector512.Create(Bt709Alpha - 1F));
 
             Vector512<float> centerOrPositive = Vector512.ConditionalSelect(Vector512.LessThan(value, Vector512.Create(Bt709Beta)), linear, positive);
@@ -1337,7 +1262,7 @@ internal static partial class CicpCompanding
     /// <summary>
     /// Applies the ItuRBt1361_0 transfer curve with its specified coefficients and range rules.
     /// </summary>
-    private readonly struct Bt1361Curve : ITransferCurve
+    private readonly struct Bt1361Curve : CompandingUtilities.ICompandingCurve
     {
         /// <summary>
         /// The scale of the negative nonlinear segment specified by H.273.
@@ -1363,7 +1288,7 @@ internal static partial class CicpCompanding
 
             if (value < 0F)
             {
-                return new TensorPrimitives_.PowOperator(1F / Rec709Companding.Exponent).Invoke((value - NegativeOffset) / NegativeScale) / -4F;
+                return Numerics.Pow((value - NegativeOffset) / NegativeScale, 1F / Rec709Companding.CompressExponent) / -4F;
             }
 
             return Bt709Curve.Expand(value);
@@ -1382,7 +1307,7 @@ internal static partial class CicpCompanding
                 Vector128.Create(NegativeScale));
 
             Vector128<float> negative = Vector128.Divide(
-                Vector128_.Pow(Vector128.Max(negativeBase, zero), 1F / Rec709Companding.Exponent),
+                Vector128_.Pow(Vector128.Max(negativeBase, zero), 1F / Rec709Companding.CompressExponent),
                 Vector128.Create(-4F));
 
             Vector128<float> negativeOrPositive = Vector128.ConditionalSelect(
@@ -1406,7 +1331,7 @@ internal static partial class CicpCompanding
                 Vector256.Create(NegativeScale));
 
             Vector256<float> negative = Vector256.Divide(
-                Vector256_.Pow(Vector256.Max(negativeBase, zero), 1F / Rec709Companding.Exponent),
+                Vector256_.Pow(Vector256.Max(negativeBase, zero), 1F / Rec709Companding.CompressExponent),
                 Vector256.Create(-4F));
 
             Vector256<float> negativeOrPositive = Vector256.ConditionalSelect(
@@ -1430,7 +1355,7 @@ internal static partial class CicpCompanding
                 Vector512.Create(NegativeScale));
 
             Vector512<float> negative = Vector512.Divide(
-                Vector512_.Pow(Vector512.Max(negativeBase, zero), 1F / Rec709Companding.Exponent),
+                Vector512_.Pow(Vector512.Max(negativeBase, zero), 1F / Rec709Companding.CompressExponent),
                 Vector512.Create(-4F));
 
             Vector512<float> negativeOrPositive = Vector512.ConditionalSelect(
@@ -1455,7 +1380,7 @@ internal static partial class CicpCompanding
 
             if (value < 0F)
             {
-                return (NegativeScale * new TensorPrimitives_.PowOperator(Rec709Companding.Exponent).Invoke(-4F * value)) + NegativeOffset;
+                return (NegativeScale * Numerics.Pow(-4F * value, Rec709Companding.CompressExponent)) + NegativeOffset;
             }
 
             return Bt709Curve.Compress(value);
@@ -1469,7 +1394,10 @@ internal static partial class CicpCompanding
         public static Vector128<float> Compress(Vector128<float> value)
         {
             Vector128<float> zero = Vector128.Create(0F);
-            Vector128<float> negativePower = Vector128_.Pow(Vector128.Max(Vector128.Multiply(Vector128.Create(-4F), value), zero), Rec709Companding.Exponent);
+            Vector128<float> negativePower = Vector128_.Pow(
+                Vector128.Max(Vector128.Multiply(Vector128.Create(-4F), value), zero),
+                Rec709Companding.CompressExponent);
+
             Vector128<float> negative = Vector128.Add(
                 Vector128.Multiply(Vector128.Create(NegativeScale), negativePower),
                 Vector128.Create(NegativeOffset));
@@ -1490,7 +1418,10 @@ internal static partial class CicpCompanding
         public static Vector256<float> Compress(Vector256<float> value)
         {
             Vector256<float> zero = Vector256.Create(0F);
-            Vector256<float> negativePower = Vector256_.Pow(Vector256.Max(Vector256.Multiply(Vector256.Create(-4F), value), zero), Rec709Companding.Exponent);
+            Vector256<float> negativePower = Vector256_.Pow(
+                Vector256.Max(Vector256.Multiply(Vector256.Create(-4F), value), zero),
+                Rec709Companding.CompressExponent);
+
             Vector256<float> negative = Vector256.Add(
                 Vector256.Multiply(Vector256.Create(NegativeScale), negativePower),
                 Vector256.Create(NegativeOffset));
@@ -1511,7 +1442,10 @@ internal static partial class CicpCompanding
         public static Vector512<float> Compress(Vector512<float> value)
         {
             Vector512<float> zero = Vector512.Create(0F);
-            Vector512<float> negativePower = Vector512_.Pow(Vector512.Max(Vector512.Multiply(Vector512.Create(-4F), value), zero), Rec709Companding.Exponent);
+            Vector512<float> negativePower = Vector512_.Pow(
+                Vector512.Max(Vector512.Multiply(Vector512.Create(-4F), value), zero),
+                Rec709Companding.CompressExponent);
+
             Vector512<float> negative = Vector512.Add(
                 Vector512.Multiply(Vector512.Create(NegativeScale), negativePower),
                 Vector512.Create(NegativeOffset));
@@ -1526,79 +1460,30 @@ internal static partial class CicpCompanding
     }
 
     /// <summary>
-    /// Applies the Iec61966_2_1 transfer curve with its specified coefficients and range rules.
+    /// The ITU-T H.273 coefficients for the sRGB curve shape.
     /// </summary>
-    private readonly struct SrgbCurve : ITransferCurve
+    /// <remarks>
+    /// These coefficients make the curve continuous in value and slope. IEC 61966-2-1 publishes rounded coefficients that are different.
+    /// </remarks>
+    private readonly struct SrgbCoefficients : CompandingUtilities.ITransferCoefficients
     {
-        /// <summary>
-        /// Applies the inverse extended IEC 61966-2-1 transfer function.
-        /// </summary>
-        /// <param name="value">The nonlinear signal value.</param>
-        /// <returns>The linear signal value.</returns>
-        public static float Expand(float value)
-            => new SRgbCompanding.ExpandOperator(SrgbAlpha, SrgbAlpha - 1F, SRgbCompanding.LinearSlope * SrgbBeta).Invoke(value);
+        /// <inheritdoc/>
+        public static float Scale => SrgbAlpha;
 
-        /// <summary>
-        /// Applies the inverse extended IEC 61966-2-1 transfer function to a SIMD vector.
-        /// </summary>
-        /// <param name="value">The nonlinear signal values.</param>
-        /// <returns>The linear signal values.</returns>
-        public static Vector128<float> Expand(Vector128<float> value)
-            => new SRgbCompanding.ExpandOperator(SrgbAlpha, SrgbAlpha - 1F, SRgbCompanding.LinearSlope * SrgbBeta).Invoke(value);
+        /// <inheritdoc/>
+        public static float Offset => SrgbAlpha - 1F;
 
-        /// <summary>
-        /// Applies the inverse extended IEC 61966-2-1 transfer function to a SIMD vector.
-        /// </summary>
-        /// <param name="value">The nonlinear signal values.</param>
-        /// <returns>The linear signal values.</returns>
-        public static Vector256<float> Expand(Vector256<float> value)
-            => new SRgbCompanding.ExpandOperator(SrgbAlpha, SrgbAlpha - 1F, SRgbCompanding.LinearSlope * SrgbBeta).Invoke(value);
+        /// <inheritdoc/>
+        public static float NonlinearThreshold => SRgbCompanding.LinearSlope * SrgbBeta;
 
-        /// <summary>
-        /// Applies the inverse extended IEC 61966-2-1 transfer function to a SIMD vector.
-        /// </summary>
-        /// <param name="value">The nonlinear signal values.</param>
-        /// <returns>The linear signal values.</returns>
-        public static Vector512<float> Expand(Vector512<float> value)
-            => new SRgbCompanding.ExpandOperator(SrgbAlpha, SrgbAlpha - 1F, SRgbCompanding.LinearSlope * SrgbBeta).Invoke(value);
-
-        /// <summary>
-        /// Applies the extended IEC 61966-2-1 transfer function.
-        /// </summary>
-        /// <param name="value">The linear signal value.</param>
-        /// <returns>The nonlinear signal value.</returns>
-        public static float Compress(float value)
-            => new SRgbCompanding.CompressOperator(SrgbAlpha, SrgbAlpha - 1F, SrgbBeta).Invoke(value);
-
-        /// <summary>
-        /// Applies the extended IEC 61966-2-1 transfer function to a SIMD vector.
-        /// </summary>
-        /// <param name="value">The linear signal values.</param>
-        /// <returns>The nonlinear signal values.</returns>
-        public static Vector128<float> Compress(Vector128<float> value)
-            => new SRgbCompanding.CompressOperator(SrgbAlpha, SrgbAlpha - 1F, SrgbBeta).Invoke(value);
-
-        /// <summary>
-        /// Applies the extended IEC 61966-2-1 transfer function to a SIMD vector.
-        /// </summary>
-        /// <param name="value">The linear signal values.</param>
-        /// <returns>The nonlinear signal values.</returns>
-        public static Vector256<float> Compress(Vector256<float> value)
-            => new SRgbCompanding.CompressOperator(SrgbAlpha, SrgbAlpha - 1F, SrgbBeta).Invoke(value);
-
-        /// <summary>
-        /// Applies the extended IEC 61966-2-1 transfer function to a SIMD vector.
-        /// </summary>
-        /// <param name="value">The linear signal values.</param>
-        /// <returns>The nonlinear signal values.</returns>
-        public static Vector512<float> Compress(Vector512<float> value)
-            => new SRgbCompanding.CompressOperator(SrgbAlpha, SrgbAlpha - 1F, SrgbBeta).Invoke(value);
+        /// <inheritdoc/>
+        public static float LinearThreshold => SrgbBeta;
     }
 
     /// <summary>
     /// Applies the SmpteSt2084 transfer curve with its specified coefficients and range rules.
     /// </summary>
-    private readonly struct PqCurve : ITransferCurve
+    private readonly struct PqCurve : CompandingUtilities.ICompandingCurve
     {
         /// <summary>
         /// Applies the inverse SMPTE ST 2084 perceptual-quantizer transfer function.
@@ -1612,7 +1497,8 @@ internal static partial class CicpCompanding
                 return 0F;
             }
 
-            return PqCompanding.ExpandMagnitude(MathF.Min(value, 1F));
+            // The SIMD overloads limit the result to one. The scalar path applies the same limit.
+            return MathF.Min(PqCompanding.ExpandMagnitude(MathF.Min(value, 1F)), 1F);
         }
 
         /// <summary>
@@ -1675,7 +1561,8 @@ internal static partial class CicpCompanding
                 return 0F;
             }
 
-            return PqCompanding.CompressMagnitude(MathF.Min(value, 1F));
+            // The SIMD overloads limit the result to one. The scalar path applies the same limit.
+            return MathF.Min(PqCompanding.CompressMagnitude(MathF.Min(value, 1F)), 1F);
         }
 
         /// <summary>
@@ -1730,7 +1617,7 @@ internal static partial class CicpCompanding
     /// <summary>
     /// Applies the SmpteSt428_1 transfer curve with its specified coefficients and range rules.
     /// </summary>
-    private readonly struct Smpte428Curve : ITransferCurve
+    private readonly struct Smpte428Curve : CompandingUtilities.ICompandingCurve
     {
         /// <summary>
         /// The H.273 power exponent for this transfer characteristic.
@@ -1740,7 +1627,7 @@ internal static partial class CicpCompanding
         /// <inheritdoc/>
         public static float Expand(float value)
         {
-            return new TensorPrimitives_.PowOperator(Gamma).Invoke(MathF.Max(value, 0F)) / Smpte428Scale;
+            return Numerics.Pow(MathF.Max(value, 0F), Gamma) / Smpte428Scale;
         }
 
         /// <inheritdoc/>
@@ -1770,7 +1657,7 @@ internal static partial class CicpCompanding
         /// <inheritdoc/>
         public static float Compress(float value)
         {
-            return new TensorPrimitives_.PowOperator(1F / Gamma).Invoke(Smpte428Scale * MathF.Max(value, 0F));
+            return Numerics.Pow(Smpte428Scale * MathF.Max(value, 0F), 1F / Gamma);
         }
 
         /// <inheritdoc/>
@@ -1801,7 +1688,7 @@ internal static partial class CicpCompanding
     /// <summary>
     /// Applies the AribStdB67 transfer curve with its specified coefficients and range rules.
     /// </summary>
-    private readonly struct HlgCurve : ITransferCurve
+    private readonly struct HlgCurve : CompandingUtilities.ICompandingCurve
     {
         /// <summary>
         /// Applies the inverse HLG opto-electronic transfer function.
@@ -1815,7 +1702,7 @@ internal static partial class CicpCompanding
                 return 0F;
             }
 
-            return HlgCompanding.ExpandMagnitude(MathF.Min(value, 1F));
+            return HlgCompanding.Curve.Expand(MathF.Min(value, 1F));
         }
 
         /// <summary>
@@ -1829,7 +1716,7 @@ internal static partial class CicpCompanding
             Vector128<float> bounded = Vector128.Min(Vector128.Max(value, zero), Vector128.Create(1F));
 
             // CICP retains its specified unit domain. The shared owner supplies only the positive curve arithmetic.
-            Vector128<float> positive = HlgCompanding.ExpandMagnitude(bounded);
+            Vector128<float> positive = HlgCompanding.Curve.Expand(bounded);
             return Vector128.ConditionalSelect(Vector128.LessThanOrEqual(value, zero), zero, positive);
         }
 
@@ -1844,7 +1731,7 @@ internal static partial class CicpCompanding
             Vector256<float> bounded = Vector256.Min(Vector256.Max(value, zero), Vector256.Create(1F));
 
             // CICP retains its specified unit domain. The shared owner supplies only the positive curve arithmetic.
-            Vector256<float> positive = HlgCompanding.ExpandMagnitude(bounded);
+            Vector256<float> positive = HlgCompanding.Curve.Expand(bounded);
             return Vector256.ConditionalSelect(Vector256.LessThanOrEqual(value, zero), zero, positive);
         }
 
@@ -1859,7 +1746,7 @@ internal static partial class CicpCompanding
             Vector512<float> bounded = Vector512.Min(Vector512.Max(value, zero), Vector512.Create(1F));
 
             // CICP retains its specified unit domain. The shared owner supplies only the positive curve arithmetic.
-            Vector512<float> positive = HlgCompanding.ExpandMagnitude(bounded);
+            Vector512<float> positive = HlgCompanding.Curve.Expand(bounded);
             return Vector512.ConditionalSelect(Vector512.LessThanOrEqual(value, zero), zero, positive);
         }
 
@@ -1875,7 +1762,7 @@ internal static partial class CicpCompanding
                 return 0F;
             }
 
-            return HlgCompanding.CompressMagnitude(MathF.Min(value, 1F));
+            return HlgCompanding.Curve.Compress(MathF.Min(value, 1F));
         }
 
         /// <summary>
@@ -1889,7 +1776,7 @@ internal static partial class CicpCompanding
             Vector128<float> bounded = Vector128.Min(Vector128.Max(value, zero), Vector128.Create(1F));
 
             // CICP retains its specified unit domain. The shared owner supplies only the positive curve arithmetic.
-            Vector128<float> positive = HlgCompanding.CompressMagnitude(bounded);
+            Vector128<float> positive = HlgCompanding.Curve.Compress(bounded);
             return Vector128.ConditionalSelect(Vector128.LessThanOrEqual(value, zero), zero, positive);
         }
 
@@ -1904,7 +1791,7 @@ internal static partial class CicpCompanding
             Vector256<float> bounded = Vector256.Min(Vector256.Max(value, zero), Vector256.Create(1F));
 
             // CICP retains its specified unit domain. The shared owner supplies only the positive curve arithmetic.
-            Vector256<float> positive = HlgCompanding.CompressMagnitude(bounded);
+            Vector256<float> positive = HlgCompanding.Curve.Compress(bounded);
             return Vector256.ConditionalSelect(Vector256.LessThanOrEqual(value, zero), zero, positive);
         }
 
@@ -1919,7 +1806,7 @@ internal static partial class CicpCompanding
             Vector512<float> bounded = Vector512.Min(Vector512.Max(value, zero), Vector512.Create(1F));
 
             // CICP retains its specified unit domain. The shared owner supplies only the positive curve arithmetic.
-            Vector512<float> positive = HlgCompanding.CompressMagnitude(bounded);
+            Vector512<float> positive = HlgCompanding.Curve.Compress(bounded);
             return Vector512.ConditionalSelect(Vector512.LessThanOrEqual(value, zero), zero, positive);
         }
     }

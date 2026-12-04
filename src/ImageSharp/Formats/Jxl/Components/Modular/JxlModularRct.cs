@@ -361,7 +361,7 @@ internal static class JxlModularRct
                 {
                     // The first row predicts from the left sample. All its tokens use context 0, the context of equal neighbors.
                     JxlModularPredictor.PackGradientResiduals(0, row, [], tokens);
-                    JxlSampleConverter.Encode(tokens, tokens, default(Token420Operator));
+                    JxlSampleConverter.Encode<uint, uint, Token420Operator, EmptyState>(tokens, tokens, default);
                     foreach (uint token in tokens)
                     {
                         histograms[(int)token]++;
@@ -575,11 +575,11 @@ internal static class JxlModularRct
     /// <remarks>
     /// Each uint lane holds one packed residual. The shared hybrid integer split gives the scalar token in each lane.
     /// </remarks>
-    private readonly struct Token420Operator : JxlSampleConverter.IConversionOperator<uint, uint>
+    private readonly struct Token420Operator : JxlSampleConverter.IConversionOperator<uint, uint, EmptyState>
     {
         /// <inheritdoc />
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        public uint Invoke(uint value)
+        public static uint Invoke(uint value, in EmptyState state)
         {
             JxlHybridUint.Encode420(value, out uint token, out _, out _);
             return token;
@@ -587,7 +587,7 @@ internal static class JxlModularRct
 
         /// <inheritdoc />
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        public Vector128<uint> Invoke(Vector128<uint> value)
+        public static Vector128<uint> Invoke(Vector128<uint> value, in EmptyState state)
         {
             JxlHybridUint.Encode420(value, out Vector128<uint> token, out _, out _);
             return token;
@@ -595,7 +595,7 @@ internal static class JxlModularRct
 
         /// <inheritdoc />
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        public Vector256<uint> Invoke(Vector256<uint> value)
+        public static Vector256<uint> Invoke(Vector256<uint> value, in EmptyState state)
         {
             JxlHybridUint.Encode420(value, out Vector256<uint> token, out _, out _);
             return token;
@@ -603,7 +603,7 @@ internal static class JxlModularRct
 
         /// <inheritdoc />
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        public Vector512<uint> Invoke(Vector512<uint> value)
+        public static Vector512<uint> Invoke(Vector512<uint> value, in EmptyState state)
         {
             JxlHybridUint.Encode420(value, out Vector512<uint> token, out _, out _);
             return token;

@@ -152,42 +152,51 @@ internal sealed partial class JxlButteraugliComparator
             // B goes first, because it reads the blurred Y value before the Y scale.
             Span<float> lowX = image.LowFrequencyX.DangerousGetSingleSpan();
             Span<float> lowY = image.LowFrequencyY.DangerousGetSingleSpan();
-            ApplyPlanePairOperator(
+            ApplyPlanePairOperator<SeparateLowFrequencyBOperator, EmptyState>(
                 lowY,
                 image.MediumFrequencyB.DangerousGetSingleSpan(),
                 image.LowFrequencyB.DangerousGetSingleSpan(),
-                default(SeparateLowFrequencyBOperator));
+                default);
 
-            ApplyPlanePairOperator(lowX, image.MediumFrequencyX.DangerousGetSingleSpan(), lowX, new SeparateLowFrequencyOperator(LowFrequencyMultiplierX));
-            ApplyPlanePairOperator(lowY, image.MediumFrequencyY.DangerousGetSingleSpan(), lowY, new SeparateLowFrequencyOperator(LowFrequencyMultiplierY));
+            ApplyPlanePairOperator<SeparateLowFrequencyOperator, SeparateLowFrequencyOperator>(
+                lowX,
+                image.MediumFrequencyX.DangerousGetSingleSpan(),
+                lowX,
+                new SeparateLowFrequencyOperator(LowFrequencyMultiplierX));
+
+            ApplyPlanePairOperator<SeparateLowFrequencyOperator, SeparateLowFrequencyOperator>(
+                lowY,
+                image.MediumFrequencyY.DangerousGetSingleSpan(),
+                lowY,
+                new SeparateLowFrequencyOperator(LowFrequencyMultiplierY));
 
             // Medium frequencies: the blur of the residual. The swap moves the residual to the high-frequency plane without a copy,
             // and the blur writes the medium frequencies to the free plane. The reference copies the residual instead.
             (image.HighFrequencyX, image.MediumFrequencyX) = (image.MediumFrequencyX, image.HighFrequencyX);
             Blur(image.HighFrequencyX, HighFrequencyKernel, this.blurTemp, image.MediumFrequencyX);
             Span<float> mediumX = image.MediumFrequencyX.DangerousGetSingleSpan();
-            ApplyPlanePairOperator(mediumX, image.HighFrequencyX.DangerousGetSingleSpan(), mediumX, default(SeparateMediumFrequencyXOperator));
+            ApplyPlanePairOperator<SeparateMediumFrequencyXOperator, EmptyState>(mediumX, image.HighFrequencyX.DangerousGetSingleSpan(), mediumX, default);
             (image.HighFrequencyY, image.MediumFrequencyY) = (image.MediumFrequencyY, image.HighFrequencyY);
             Blur(image.HighFrequencyY, HighFrequencyKernel, this.blurTemp, image.MediumFrequencyY);
             Span<float> mediumY = image.MediumFrequencyY.DangerousGetSingleSpan();
-            ApplyPlanePairOperator(
+            ApplyPlanePairOperator<SeparateMediumFrequencyYOperator, EmptyState>(
                 mediumY,
                 image.HighFrequencyY.DangerousGetSingleSpan(),
                 image.HighFrequencyX.DangerousGetSingleSpan(),
-                default(SeparateMediumFrequencyYOperator));
+                default);
 
-            TensorPrimitives_.Invoke(mediumY, default(AmplifyMediumFrequencyOperator));
+            TensorPrimitives_.Invoke<AmplifyMediumFrequencyOperator, EmptyState>(mediumY, mediumY, default);
             Blur(image.MediumFrequencyB, HighFrequencyKernel, this.blurTemp, image.MediumFrequencyB);
 
             // High frequencies: the blur of the high-frequency residual, with the same swap. B has no high-frequency bands.
             (image.UltraHighFrequencyX, image.HighFrequencyX) = (image.HighFrequencyX, image.UltraHighFrequencyX);
             Blur(image.UltraHighFrequencyX, UltraHighFrequencyKernel, this.blurTemp, image.HighFrequencyX);
             Span<float> highX = image.HighFrequencyX.DangerousGetSingleSpan();
-            ApplyPlanePairOperator(highX, highX, image.UltraHighFrequencyX.DangerousGetSingleSpan(), default(SeparateHighFrequencyXOperator));
+            ApplyPlanePairOperator<SeparateHighFrequencyXOperator, EmptyState>(highX, highX, image.UltraHighFrequencyX.DangerousGetSingleSpan(), default);
             (image.UltraHighFrequencyY, image.HighFrequencyY) = (image.HighFrequencyY, image.UltraHighFrequencyY);
             Blur(image.UltraHighFrequencyY, UltraHighFrequencyKernel, this.blurTemp, image.HighFrequencyY);
             Span<float> highY = image.HighFrequencyY.DangerousGetSingleSpan();
-            ApplyPlanePairOperator(highY, highY, image.UltraHighFrequencyY.DangerousGetSingleSpan(), default(SeparateHighFrequencyYOperator));
+            ApplyPlanePairOperator<SeparateHighFrequencyYOperator, EmptyState>(highY, highY, image.UltraHighFrequencyY.DangerousGetSingleSpan(), default);
         }
 
         /// <summary>
@@ -208,65 +217,57 @@ internal sealed partial class JxlButteraugliComparator
             acB.Clear();
 
             // Malta line filters on the ultra-high, high and medium bands. The per-plane order of the additions is the reference order.
-            LowFrequencyMaltaOperator lowFrequencyMalta = default;
-            HighFrequencyMaltaOperator highFrequencyMalta = default;
-            AddMaltaDifference(
+            AddMaltaDifference<HighFrequencyMaltaOperator>(
                 reference.UltraHighFrequencyY,
                 test.UltraHighFrequencyY,
                 UltraHighFrequencyMaltaWeight * asymmetry,
                 UltraHighFrequencyMaltaWeight / asymmetry,
                 UltraHighFrequencyMaltaNorm,
-                highFrequencyMalta,
                 this.maltaDifferences,
                 acY);
 
-            AddMaltaDifference(
+            AddMaltaDifference<HighFrequencyMaltaOperator>(
                 reference.UltraHighFrequencyX,
                 test.UltraHighFrequencyX,
                 UltraHighFrequencyMaltaWeightX * asymmetry,
                 UltraHighFrequencyMaltaWeightX / asymmetry,
                 UltraHighFrequencyMaltaNormX,
-                highFrequencyMalta,
                 this.maltaDifferences,
                 acX);
 
-            AddMaltaDifference(
+            AddMaltaDifference<LowFrequencyMaltaOperator>(
                 reference.HighFrequencyY,
                 test.HighFrequencyY,
                 HighFrequencyMaltaWeight * asymmetryRoot,
                 HighFrequencyMaltaWeight / asymmetryRoot,
                 HighFrequencyMaltaNorm,
-                lowFrequencyMalta,
                 this.maltaDifferences,
                 acY);
 
-            AddMaltaDifference(
+            AddMaltaDifference<LowFrequencyMaltaOperator>(
                 reference.HighFrequencyX,
                 test.HighFrequencyX,
                 HighFrequencyMaltaWeightX * asymmetryRoot,
                 HighFrequencyMaltaWeightX / asymmetryRoot,
                 HighFrequencyMaltaNormX,
-                lowFrequencyMalta,
                 this.maltaDifferences,
                 acX);
 
-            AddMaltaDifference(
+            AddMaltaDifference<LowFrequencyMaltaOperator>(
                 reference.MediumFrequencyY,
                 test.MediumFrequencyY,
                 MediumFrequencyMaltaWeight,
                 MediumFrequencyMaltaWeight,
                 MediumFrequencyMaltaNorm,
-                lowFrequencyMalta,
                 this.maltaDifferences,
                 acY);
 
-            AddMaltaDifference(
+            AddMaltaDifference<LowFrequencyMaltaOperator>(
                 reference.MediumFrequencyX,
                 test.MediumFrequencyX,
                 MediumFrequencyMaltaWeightX,
                 MediumFrequencyMaltaWeightX,
                 MediumFrequencyMaltaNormX,
-                lowFrequencyMalta,
                 this.maltaDifferences,
                 acX);
 
@@ -280,49 +281,88 @@ internal sealed partial class JxlButteraugliComparator
             Span<float> lowX = test.LowFrequencyX.DangerousGetSingleSpan();
             Span<float> lowY = test.LowFrequencyY.DangerousGetSingleSpan();
             Span<float> lowB = test.LowFrequencyB.DangerousGetSingleSpan();
-            ApplyPlaneOperator(reference.HighFrequencyX.DangerousGetSingleSpan(), test.HighFrequencyX.DangerousGetSingleSpan(), acX, asymmetricX);
-            ApplyPlaneOperator(reference.MediumFrequencyX.DangerousGetSingleSpan(), test.MediumFrequencyX.DangerousGetSingleSpan(), acX, mediumX);
-            ApplyPlaneOperator(reference.LowFrequencyX.DangerousGetSingleSpan(), lowX, lowX, new SetSquaredDifferenceOperator((float)LowFrequencyWeightX));
-            ApplyPlaneOperator(reference.HighFrequencyY.DangerousGetSingleSpan(), test.HighFrequencyY.DangerousGetSingleSpan(), acY, asymmetricY);
-            ApplyPlaneOperator(reference.MediumFrequencyY.DangerousGetSingleSpan(), test.MediumFrequencyY.DangerousGetSingleSpan(), acY, mediumY);
-            ApplyPlaneOperator(reference.LowFrequencyY.DangerousGetSingleSpan(), lowY, lowY, new SetSquaredDifferenceOperator((float)LowFrequencyWeightY));
-            ApplyPlaneOperator(reference.MediumFrequencyB.DangerousGetSingleSpan(), test.MediumFrequencyB.DangerousGetSingleSpan(), acB, mediumB);
-            ApplyPlaneOperator(reference.LowFrequencyB.DangerousGetSingleSpan(), lowB, lowB, new SetSquaredDifferenceOperator((float)LowFrequencyWeightB));
+            ApplyPlaneOperator<AsymmetricDifferenceOperator, AsymmetricDifferenceOperator>(
+                reference.HighFrequencyX.DangerousGetSingleSpan(),
+                test.HighFrequencyX.DangerousGetSingleSpan(),
+                acX,
+                asymmetricX);
+
+            ApplyPlaneOperator<AddSquaredDifferenceOperator, AddSquaredDifferenceOperator>(
+                reference.MediumFrequencyX.DangerousGetSingleSpan(),
+                test.MediumFrequencyX.DangerousGetSingleSpan(),
+                acX,
+                mediumX);
+
+            ApplyPlaneOperator<SetSquaredDifferenceOperator, SetSquaredDifferenceOperator>(
+                reference.LowFrequencyX.DangerousGetSingleSpan(),
+                lowX,
+                lowX,
+                new SetSquaredDifferenceOperator((float)LowFrequencyWeightX));
+
+            ApplyPlaneOperator<AsymmetricDifferenceOperator, AsymmetricDifferenceOperator>(
+                reference.HighFrequencyY.DangerousGetSingleSpan(),
+                test.HighFrequencyY.DangerousGetSingleSpan(),
+                acY,
+                asymmetricY);
+
+            ApplyPlaneOperator<AddSquaredDifferenceOperator, AddSquaredDifferenceOperator>(
+                reference.MediumFrequencyY.DangerousGetSingleSpan(),
+                test.MediumFrequencyY.DangerousGetSingleSpan(),
+                acY,
+                mediumY);
+
+            ApplyPlaneOperator<SetSquaredDifferenceOperator, SetSquaredDifferenceOperator>(
+                reference.LowFrequencyY.DangerousGetSingleSpan(),
+                lowY,
+                lowY,
+                new SetSquaredDifferenceOperator((float)LowFrequencyWeightY));
+
+            ApplyPlaneOperator<AddSquaredDifferenceOperator, AddSquaredDifferenceOperator>(
+                reference.MediumFrequencyB.DangerousGetSingleSpan(),
+                test.MediumFrequencyB.DangerousGetSingleSpan(),
+                acB,
+                mediumB);
+
+            ApplyPlaneOperator<SetSquaredDifferenceOperator, SetSquaredDifferenceOperator>(
+                reference.LowFrequencyB.DangerousGetSingleSpan(),
+                lowB,
+                lowB,
+                new SetSquaredDifferenceOperator((float)LowFrequencyWeightB));
 
             // Masking. The medium-frequency planes of the distorted image are free now. X holds the reference mask input and then
             // the eroded mask, Y holds the distorted mask input and its blur, and B holds the blurred reference mask input.
             // The mask input is computed in two passes: X gives the squared X term, and Y adds the squared Y term.
             Span<float> mask = test.MediumFrequencyX.DangerousGetSingleSpan();
             Span<float> testMask = test.MediumFrequencyY.DangerousGetSingleSpan();
-            ApplyPlaneOperator(
+            ApplyPlaneOperator<MaskingInputXOperator, EmptyState>(
                 reference.HighFrequencyX.DangerousGetSingleSpan(),
                 reference.UltraHighFrequencyX.DangerousGetSingleSpan(),
                 mask,
-                default(MaskingInputXOperator));
+                default);
 
-            ApplyPlaneOperator(
+            ApplyPlaneOperator<MaskingInputYOperator, EmptyState>(
                 reference.HighFrequencyY.DangerousGetSingleSpan(),
                 reference.UltraHighFrequencyY.DangerousGetSingleSpan(),
                 mask,
-                default(MaskingInputYOperator));
+                default);
 
-            ApplyPlaneOperator(
+            ApplyPlaneOperator<MaskingInputXOperator, EmptyState>(
                 test.HighFrequencyX.DangerousGetSingleSpan(),
                 test.UltraHighFrequencyX.DangerousGetSingleSpan(),
                 testMask,
-                default(MaskingInputXOperator));
+                default);
 
-            ApplyPlaneOperator(
+            ApplyPlaneOperator<MaskingInputYOperator, EmptyState>(
                 test.HighFrequencyY.DangerousGetSingleSpan(),
                 test.UltraHighFrequencyY.DangerousGetSingleSpan(),
                 testMask,
-                default(MaskingInputYOperator));
+                default);
 
             Blur(test.MediumFrequencyX, MaskKernel, this.blurTemp, test.MediumFrequencyB);
             Span<float> blurredMask = test.MediumFrequencyB.DangerousGetSingleSpan();
             FuzzyErosion(blurredMask, mask, diffmap.Width, diffmap.Height);
             Blur(test.MediumFrequencyY, MaskKernel, this.blurTemp, test.MediumFrequencyY);
-            ApplyPlaneOperator(blurredMask, testMask, acY, default(MaskDifferenceOperator));
+            ApplyPlaneOperator<MaskDifferenceOperator, EmptyState>(blurredMask, testMask, acY, default);
 
             CombineChannels(mask, lowX, lowY, lowB, acX, acY, acB, this.parameters.XMultiplier, diffmap);
         }

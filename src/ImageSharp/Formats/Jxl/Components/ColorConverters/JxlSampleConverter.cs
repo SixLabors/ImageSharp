@@ -22,39 +22,50 @@ internal static class JxlSampleConverter
     /// <summary>
     /// Converts scalar samples and populated SIMD lanes between the declared source and destination representations.
     /// </summary>
+    /// <remarks>
+    /// The members are static, so traversal calls them through the type argument. The caller passes the prepared state of the
+    /// operation to every call. An operation with prepared values is its own state. An operation without prepared values uses
+    /// <see cref="EmptyState"/>.
+    /// </remarks>
     /// <typeparam name="TSource">The source component or modular carrier type.</typeparam>
     /// <typeparam name="TDestination">The destination component or modular carrier type.</typeparam>
-    public interface IConversionOperator<TSource, TDestination>
+    /// <typeparam name="TState">The type of the prepared state of the operation.</typeparam>
+    public interface IConversionOperator<TSource, TDestination, TState>
         where TSource : unmanaged
         where TDestination : unmanaged
+        where TState : allows ref struct
     {
         /// <summary>
         /// Converts one source value.
         /// </summary>
         /// <param name="value">The source value in the operator's declared units.</param>
+        /// <param name="state">The prepared state of the operation.</param>
         /// <returns>The converted value.</returns>
-        TDestination Invoke(TSource value);
+        public static abstract TDestination Invoke(TSource value, in TState state);
 
         /// <summary>
         /// Converts populated source lanes without changing their order.
         /// </summary>
         /// <param name="value">Source values in the low lanes. A narrower carrier uses only the lanes needed by the destination.</param>
+        /// <param name="state">The prepared state of the operation.</param>
         /// <returns>The converted values in the corresponding destination lanes.</returns>
-        Vector128<TDestination> Invoke(Vector128<TSource> value);
+        public static abstract Vector128<TDestination> Invoke(Vector128<TSource> value, in TState state);
 
         /// <summary>
         /// Converts populated source lanes without changing their order.
         /// </summary>
         /// <param name="value">Source values in the low lanes. A narrower carrier uses only the lanes needed by the destination.</param>
+        /// <param name="state">The prepared state of the operation.</param>
         /// <returns>The converted values in the corresponding destination lanes.</returns>
-        Vector256<TDestination> Invoke(Vector256<TSource> value);
+        public static abstract Vector256<TDestination> Invoke(Vector256<TSource> value, in TState state);
 
         /// <summary>
         /// Converts populated source lanes without changing their order.
         /// </summary>
         /// <param name="value">Source values in the low lanes. A narrower carrier uses only the lanes needed by the destination.</param>
+        /// <param name="state">The prepared state of the operation.</param>
         /// <returns>The converted values in the corresponding destination lanes.</returns>
-        Vector512<TDestination> Invoke(Vector512<TSource> value);
+        public static abstract Vector512<TDestination> Invoke(Vector512<TSource> value, in TState state);
     }
 
     /// <summary>
@@ -71,11 +82,17 @@ internal static class JxlSampleConverter
             // The storage carrier remains int; its size does not select the encoded precision.
             if (bitDepth.BitsPerSample < 23)
             {
-                Encode(source, destination, new IntegerEncodingOperator(bitDepth.BitsPerSample));
+                Encode<float, int, IntegerEncodingOperator, IntegerEncodingOperator>(
+                    source,
+                    destination,
+                    new IntegerEncodingOperator(bitDepth.BitsPerSample));
             }
             else
             {
-                Encode(source, destination, new AccurateIntegerEncodingOperator(bitDepth.BitsPerSample));
+                Encode<float, int, AccurateIntegerEncodingOperator, AccurateIntegerEncodingOperator>(
+                    source,
+                    destination,
+                    new AccurateIntegerEncodingOperator(bitDepth.BitsPerSample));
             }
         }
         else if (bitDepth.BitsPerSample == 32)
@@ -85,15 +102,18 @@ internal static class JxlSampleConverter
         }
         else if (bitDepth.BitsPerSample == 16 && bitDepth.ExponentBits == 5)
         {
-            Encode(source, destination, default(HalfEncodingOperator));
+            Encode<float, int, HalfEncodingOperator, EmptyState>(source, destination, default);
         }
         else if (bitDepth.ExponentBits == 8)
         {
-            Encode(source, destination, new Exponent8EncodingOperator(bitDepth.BitsPerSample));
+            Encode<float, int, Exponent8EncodingOperator, Exponent8EncodingOperator>(
+                source,
+                destination,
+                new Exponent8EncodingOperator(bitDepth.BitsPerSample));
         }
         else
         {
-            Encode(source, destination, new CustomFloatEncodingOperator(bitDepth));
+            Encode<float, int, CustomFloatEncodingOperator, CustomFloatEncodingOperator>(source, destination, new CustomFloatEncodingOperator(bitDepth));
         }
     }
 
@@ -112,7 +132,10 @@ internal static class JxlSampleConverter
     {
         if (bitDepth.ExponentBits == 0)
         {
-            Encode(source, destination, new ScaledIntegerEncodingOperator((1U << bitDepth.BitsPerSample) - 1U, true));
+            Encode<float, int, ScaledIntegerEncodingOperator, ScaledIntegerEncodingOperator>(
+                source,
+                destination,
+                new ScaledIntegerEncodingOperator((1U << bitDepth.BitsPerSample) - 1U, true));
         }
         else
         {
@@ -137,24 +160,24 @@ internal static class JxlSampleConverter
             // From 23 main-image bits onward, multiply by the double factor before rounding once to float.
             if (imageBitDepth.BitsPerSample < 23)
             {
-                Convert(source, destination, new IntegerOperator(bitDepth.BitsPerSample));
+                Convert<int, IntegerOperator, IntegerOperator>(source, destination, new IntegerOperator(bitDepth.BitsPerSample));
             }
             else
             {
-                Convert(source, destination, new AccurateIntegerOperator(bitDepth.BitsPerSample));
+                Convert<int, AccurateIntegerOperator, AccurateIntegerOperator>(source, destination, new AccurateIntegerOperator(bitDepth.BitsPerSample));
             }
         }
         else if (bitDepth.BitsPerSample == 32)
         {
-            Convert(source, destination, default(Binary32Operator));
+            Convert<int, Binary32Operator, EmptyState>(source, destination, default);
         }
         else if (bitDepth.ExponentBits == 8)
         {
-            Convert(source, destination, new Exponent8Operator(bitDepth.BitsPerSample));
+            Convert<int, Exponent8Operator, Exponent8Operator>(source, destination, new Exponent8Operator(bitDepth.BitsPerSample));
         }
         else
         {
-            Convert(source, destination, new CustomFloatOperator(bitDepth));
+            Convert<int, CustomFloatOperator, CustomFloatOperator>(source, destination, new CustomFloatOperator(bitDepth));
         }
     }
 
@@ -174,39 +197,54 @@ internal static class JxlSampleConverter
             // a narrow extra channel in a 32-bit image must retain the accurate factor multiplication.
             if (imageBitDepth.BitsPerSample < 23)
             {
-                Convert(source, destination, new Int16Operator<IntegerOperator>(new IntegerOperator(bitDepth.BitsPerSample)));
+                Convert<short, Int16Operator<IntegerOperator, IntegerOperator>, IntegerOperator>(
+                    source,
+                    destination,
+                    new IntegerOperator(bitDepth.BitsPerSample));
             }
             else
             {
-                Convert(source, destination, new Int16Operator<AccurateIntegerOperator>(new AccurateIntegerOperator(bitDepth.BitsPerSample)));
+                Convert<short, Int16Operator<AccurateIntegerOperator, AccurateIntegerOperator>, AccurateIntegerOperator>(
+                    source,
+                    destination,
+                    new AccurateIntegerOperator(bitDepth.BitsPerSample));
             }
         }
         else if (bitDepth.BitsPerSample == 32)
         {
-            Convert(source, destination, default(Int16Operator<Binary32Operator>));
+            Convert<short, Int16Operator<Binary32Operator, EmptyState>, EmptyState>(source, destination, default);
         }
         else if (bitDepth.ExponentBits == 8)
         {
-            Convert(source, destination, new Int16Operator<Exponent8Operator>(new Exponent8Operator(bitDepth.BitsPerSample)));
+            Convert<short, Int16Operator<Exponent8Operator, Exponent8Operator>, Exponent8Operator>(
+                source,
+                destination,
+                new Exponent8Operator(bitDepth.BitsPerSample));
         }
         else
         {
-            Convert(source, destination, new Int16Operator<CustomFloatOperator>(new CustomFloatOperator(bitDepth)));
+            Convert<short, Int16Operator<CustomFloatOperator, CustomFloatOperator>, CustomFloatOperator>(
+                source,
+                destination,
+                new CustomFloatOperator(bitDepth));
         }
     }
 
     /// <summary>
-    /// Traverses independent carriers with a prepared representation operator.
+    /// Traverses independent carriers with one representation operator and its prepared state.
     /// </summary>
     /// <typeparam name="TSample">The signed short or int carrier type.</typeparam>
     /// <typeparam name="TOperator">The selected sample arithmetic.</typeparam>
+    /// <typeparam name="TState">The type of the prepared state of <typeparamref name="TOperator"/>.</typeparam>
     /// <param name="source">The reconstructed carriers.</param>
     /// <param name="destination">The validated destination row.</param>
-    /// <param name="operation">The prepared factors or floating-point bit fields.</param>
-    public static void Convert<TSample, TOperator>(ReadOnlySpan<TSample> source, Span<float> destination, TOperator operation)
+    /// <param name="state">The prepared factors or floating-point bit fields, or the empty state.</param>
+    public static void Convert<TSample, TOperator, TState>(ReadOnlySpan<TSample> source, Span<float> destination, in TState state)
         where TSample : unmanaged
-        where TOperator : struct, IConversionOperator<TSample, float>
+        where TOperator : struct, IConversionOperator<TSample, float, TState>
     {
+        // Copy the prepared state once. Stores to the destination row then cannot force the JIT to reload it in each block.
+        TState prepared = state;
         ref float output = ref MemoryMarshal.GetReference(destination);
         int i = 0;
 
@@ -218,7 +256,7 @@ internal static class JxlSampleConverter
             nuint count = (source.Length - i).Vector512Count<float>();
             for (nuint block = 0; block < count; block++, i += Vector512<float>.Count)
             {
-                operation.Invoke(Load512(source, i)).StoreUnsafe(ref output, (nuint)i);
+                TOperator.Invoke(Load512(source, i), in prepared).StoreUnsafe(ref output, (nuint)i);
             }
         }
 
@@ -227,7 +265,7 @@ internal static class JxlSampleConverter
             nuint count = (source.Length - i).Vector256Count<float>();
             for (nuint block = 0; block < count; block++, i += Vector256<float>.Count)
             {
-                operation.Invoke(Load256(source, i)).StoreUnsafe(ref output, (nuint)i);
+                TOperator.Invoke(Load256(source, i), in prepared).StoreUnsafe(ref output, (nuint)i);
             }
         }
 
@@ -236,14 +274,14 @@ internal static class JxlSampleConverter
             nuint count = (source.Length - i).Vector128Count<float>();
             for (nuint block = 0; block < count; block++, i += Vector128<float>.Count)
             {
-                operation.Invoke(Load128(source, i)).StoreUnsafe(ref output, (nuint)i);
+                TOperator.Invoke(Load128(source, i), in prepared).StoreUnsafe(ref output, (nuint)i);
             }
         }
 
         // The same operator handles the remaining samples, including a complete scalar fallback.
         for (; i < source.Length; i++)
         {
-            destination[i] = operation.Invoke(source[i]);
+            destination[i] = TOperator.Invoke(source[i], in prepared);
         }
     }
 
@@ -319,14 +357,18 @@ internal static class JxlSampleConverter
     /// <typeparam name="TSource">The source sample type.</typeparam>
     /// <typeparam name="TDestination">The destination sample type. It has the same size as <typeparamref name="TSource"/>.</typeparam>
     /// <typeparam name="TOperator">The per-lane operation, for example integer quantization, floating-point bit packing or a table lookup.</typeparam>
+    /// <typeparam name="TState">The type of the prepared state of <typeparamref name="TOperator"/>.</typeparam>
     /// <param name="source">The source samples.</param>
     /// <param name="destination">The destination samples, at least as long as the source. It is disjoint from the source or starts at the same address.</param>
-    /// <param name="operation">The prepared operation.</param>
-    public static void Encode<TSource, TDestination, TOperator>(ReadOnlySpan<TSource> source, Span<TDestination> destination, TOperator operation)
+    /// <param name="state">The prepared state of the operation, or the empty state.</param>
+    public static void Encode<TSource, TDestination, TOperator, TState>(ReadOnlySpan<TSource> source, Span<TDestination> destination, in TState state)
         where TSource : unmanaged
         where TDestination : unmanaged
-        where TOperator : struct, IConversionOperator<TSource, TDestination>, allows ref struct
+        where TOperator : struct, IConversionOperator<TSource, TDestination, TState>, allows ref struct
+        where TState : allows ref struct
     {
+        // Copy the prepared state once. Stores to the destination row then cannot force the JIT to reload it in each block.
+        TState prepared = state;
         ref TSource input = ref MemoryMarshal.GetReference(source);
         ref TDestination output = ref MemoryMarshal.GetReference(destination);
         int i = 0;
@@ -341,7 +383,7 @@ internal static class JxlSampleConverter
 
             for (nuint block = 0; block < count; block++, i += Vector512<TSource>.Count)
             {
-                operation.Invoke(Vector512.LoadUnsafe(ref input, (nuint)i)).StoreUnsafe(ref output, (nuint)i);
+                TOperator.Invoke(Vector512.LoadUnsafe(ref input, (nuint)i), in prepared).StoreUnsafe(ref output, (nuint)i);
             }
         }
 
@@ -351,7 +393,7 @@ internal static class JxlSampleConverter
 
             for (nuint block = 0; block < count; block++, i += Vector256<TSource>.Count)
             {
-                operation.Invoke(Vector256.LoadUnsafe(ref input, (nuint)i)).StoreUnsafe(ref output, (nuint)i);
+                TOperator.Invoke(Vector256.LoadUnsafe(ref input, (nuint)i), in prepared).StoreUnsafe(ref output, (nuint)i);
             }
         }
 
@@ -361,20 +403,20 @@ internal static class JxlSampleConverter
 
             for (nuint block = 0; block < count; block++, i += Vector128<TSource>.Count)
             {
-                operation.Invoke(Vector128.LoadUnsafe(ref input, (nuint)i)).StoreUnsafe(ref output, (nuint)i);
+                TOperator.Invoke(Vector128.LoadUnsafe(ref input, (nuint)i), in prepared).StoreUnsafe(ref output, (nuint)i);
             }
         }
 
         for (; i < source.Length; i++)
         {
-            destination[i] = operation.Invoke(source[i]);
+            destination[i] = TOperator.Invoke(source[i], in prepared);
         }
     }
 
     /// <summary>
     /// Quantizes signed coding components with the scale declared by their reconstruction factors.
     /// </summary>
-    public readonly struct ScaledIntegerEncodingOperator : IConversionOperator<float, int>
+    public readonly struct ScaledIntegerEncodingOperator : IConversionOperator<float, int, ScaledIntegerEncodingOperator>
     {
         /// <summary>
         /// The reciprocal reconstruction step, prepared from the serialized quantizer.
@@ -399,46 +441,46 @@ internal static class JxlSampleConverter
 
         /// <inheritdoc/>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        public int Invoke(float value)
+        public static int Invoke(float value, in ScaledIntegerEncodingOperator state)
         {
             // XYB X and Y round away from zero at a midpoint. B uses a positive half before its Y residual is removed.
             // The caller selects that component rule during setup. A sign mask keeps both cases free of sample branches.
-            uint half = 0x3F000000U | (BitConverter.SingleToUInt32Bits(value) & this.signMask);
+            uint half = 0x3F000000U | (BitConverter.SingleToUInt32Bits(value) & state.signMask);
 
-            return (int)((value * this.factor) + BitConverter.UInt32BitsToSingle(half));
+            return (int)((value * state.factor) + BitConverter.UInt32BitsToSingle(half));
         }
 
         /// <inheritdoc/>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        public Vector128<int> Invoke(Vector128<float> value)
+        public static Vector128<int> Invoke(Vector128<float> value, in ScaledIntegerEncodingOperator state)
         {
             // Each lane contains one component from a consecutive pixel. Scale first, add the selected half,
             // then truncate exactly as the scalar operation does. Lane order remains unchanged.
-            Vector128<uint> half = Vector128.Create(0x3F000000U) | (value.AsUInt32() & Vector128.Create(this.signMask));
+            Vector128<uint> half = Vector128.Create(0x3F000000U) | (value.AsUInt32() & Vector128.Create(state.signMask));
 
-            return Vector128.ConvertToInt32((value * Vector128.Create(this.factor)) + half.AsSingle());
+            return Vector128.ConvertToInt32((value * Vector128.Create(state.factor)) + half.AsSingle());
         }
 
         /// <inheritdoc/>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        public Vector256<int> Invoke(Vector256<float> value)
+        public static Vector256<int> Invoke(Vector256<float> value, in ScaledIntegerEncodingOperator state)
         {
             // Each lane contains one component from a consecutive pixel. Scale first, add the selected half,
             // then truncate exactly as the scalar operation does. Lane order remains unchanged.
-            Vector256<uint> half = Vector256.Create(0x3F000000U) | (value.AsUInt32() & Vector256.Create(this.signMask));
+            Vector256<uint> half = Vector256.Create(0x3F000000U) | (value.AsUInt32() & Vector256.Create(state.signMask));
 
-            return Vector256.ConvertToInt32((value * Vector256.Create(this.factor)) + half.AsSingle());
+            return Vector256.ConvertToInt32((value * Vector256.Create(state.factor)) + half.AsSingle());
         }
 
         /// <inheritdoc/>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        public Vector512<int> Invoke(Vector512<float> value)
+        public static Vector512<int> Invoke(Vector512<float> value, in ScaledIntegerEncodingOperator state)
         {
             // Each lane contains one component from a consecutive pixel. Scale first, add the selected half,
             // then truncate exactly as the scalar operation does. Lane order remains unchanged.
-            Vector512<uint> half = Vector512.Create(0x3F000000U) | (value.AsUInt32() & Vector512.Create(this.signMask));
+            Vector512<uint> half = Vector512.Create(0x3F000000U) | (value.AsUInt32() & Vector512.Create(state.signMask));
 
-            return Vector512.ConvertToInt32((value * Vector512.Create(this.factor)) + half.AsSingle());
+            return Vector512.ConvertToInt32((value * Vector512.Create(state.factor)) + half.AsSingle());
         }
     }
 
@@ -449,7 +491,7 @@ internal static class JxlSampleConverter
     /// Native modular XYB uses this precision for X and Y at metadata depths of 23 bits or more, and for B at every depth.
     /// The scale still comes from the serialized single-precision reconstruction step. Widen it exactly before sample traversal.
     /// </remarks>
-    public readonly struct AccurateScaledIntegerEncodingOperator : IConversionOperator<float, int>
+    public readonly struct AccurateScaledIntegerEncodingOperator : IConversionOperator<float, int, AccurateScaledIntegerEncodingOperator>
     {
         /// <summary>
         /// The single-precision reciprocal reconstruction step, widened exactly during setup.
@@ -474,24 +516,24 @@ internal static class JxlSampleConverter
 
         /// <inheritdoc/>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        public int Invoke(float value)
+        public static int Invoke(float value, in AccurateScaledIntegerEncodingOperator state)
         {
             // Widen the sample before multiplication. A signed half rounds X and Y away from zero at midpoints;
             // B uses a positive half at every sign. Truncation occurs only after the double-precision addition.
-            ulong half = 0x3FE0000000000000UL | (BitConverter.DoubleToUInt64Bits(value) & this.signMask);
+            ulong half = 0x3FE0000000000000UL | (BitConverter.DoubleToUInt64Bits(value) & state.signMask);
 
-            return (int)((value * this.factor) + BitConverter.UInt64BitsToDouble(half));
+            return (int)((value * state.factor) + BitConverter.UInt64BitsToDouble(half));
         }
 
         /// <inheritdoc/>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        public Vector128<int> Invoke(Vector128<float> value)
+        public static Vector128<int> Invoke(Vector128<float> value, in AccurateScaledIntegerEncodingOperator state)
         {
             // Each float lane is one component from a consecutive pixel. Widen both halves before multiplication;
             // the prepared mask selects the scalar half-offset rule independently for every source lane.
             (Vector128<double> lower, Vector128<double> upper) = Vector128.Widen(value);
-            Vector128<double> multiplier = Vector128.Create(this.factor);
-            Vector128<ulong> sign = Vector128.Create(this.signMask);
+            Vector128<double> multiplier = Vector128.Create(state.factor);
+            Vector128<ulong> sign = Vector128.Create(state.signMask);
             Vector128<ulong> half = Vector128.Create(0x3FE0000000000000UL);
             Vector128<double> lowerHalf = (half | (lower.AsUInt64() & sign)).AsDouble();
             Vector128<double> upperHalf = (half | (upper.AsUInt64() & sign)).AsDouble();
@@ -505,13 +547,13 @@ internal static class JxlSampleConverter
 
         /// <inheritdoc/>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        public Vector256<int> Invoke(Vector256<float> value)
+        public static Vector256<int> Invoke(Vector256<float> value, in AccurateScaledIntegerEncodingOperator state)
         {
             // Each float lane is one component from a consecutive pixel. Widen both halves before multiplication;
             // the prepared mask selects the scalar half-offset rule independently for every source lane.
             (Vector256<double> lower, Vector256<double> upper) = Vector256.Widen(value);
-            Vector256<double> multiplier = Vector256.Create(this.factor);
-            Vector256<ulong> sign = Vector256.Create(this.signMask);
+            Vector256<double> multiplier = Vector256.Create(state.factor);
+            Vector256<ulong> sign = Vector256.Create(state.signMask);
             Vector256<ulong> half = Vector256.Create(0x3FE0000000000000UL);
             Vector256<double> lowerHalf = (half | (lower.AsUInt64() & sign)).AsDouble();
             Vector256<double> upperHalf = (half | (upper.AsUInt64() & sign)).AsDouble();
@@ -525,13 +567,13 @@ internal static class JxlSampleConverter
 
         /// <inheritdoc/>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        public Vector512<int> Invoke(Vector512<float> value)
+        public static Vector512<int> Invoke(Vector512<float> value, in AccurateScaledIntegerEncodingOperator state)
         {
             // Each float lane is one component from a consecutive pixel. Widen both halves before multiplication;
             // the prepared mask selects the scalar half-offset rule independently for every source lane.
             (Vector512<double> lower, Vector512<double> upper) = Vector512.Widen(value);
-            Vector512<double> multiplier = Vector512.Create(this.factor);
-            Vector512<ulong> sign = Vector512.Create(this.signMask);
+            Vector512<double> multiplier = Vector512.Create(state.factor);
+            Vector512<ulong> sign = Vector512.Create(state.signMask);
             Vector512<ulong> half = Vector512.Create(0x3FE0000000000000UL);
             Vector512<double> lowerHalf = (half | (lower.AsUInt64() & sign)).AsDouble();
             Vector512<double> upperHalf = (half | (upper.AsUInt64() & sign)).AsDouble();
@@ -547,7 +589,7 @@ internal static class JxlSampleConverter
     /// <summary>
     /// Quantizes integer samples with native single-precision scaling below 23 declared bits.
     /// </summary>
-    public readonly struct IntegerEncodingOperator : IConversionOperator<float, int>
+    public readonly struct IntegerEncodingOperator : IConversionOperator<float, int, IntegerEncodingOperator>
     {
         /// <summary>
         /// The largest unsigned sample code at the declared precision.
@@ -562,38 +604,38 @@ internal static class JxlSampleConverter
 
         /// <inheritdoc />
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        public int Invoke(float value) => (int)MathF.Round(ColorNumerics.ClampToFinite(value, 0F, 1F) * this.factor);
+        public static int Invoke(float value, in IntegerEncodingOperator state) => (int)MathF.Round(ColorNumerics.ClampToFinite(value, 0F, 1F) * state.factor);
 
         /// <inheritdoc />
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        public Vector128<int> Invoke(Vector128<float> value)
+        public static Vector128<int> Invoke(Vector128<float> value, in IntegerEncodingOperator state)
         {
             // Integer samples use the unsigned interval [0,1]. Bound extended RGB before scaling so all carriers
             // fit the declared precision. Round to nearest with ties to even, as the scalar operation does.
             value = ColorNumerics.ClampToFinite(value, Vector128<float>.Zero, Vector128<float>.One);
-            Vector128<float> scaled = value * Vector128.Create(this.factor);
+            Vector128<float> scaled = value * Vector128.Create(state.factor);
 
             return Vector128_.ConvertToInt32RoundToEven(scaled);
         }
 
         /// <inheritdoc />
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        public Vector256<int> Invoke(Vector256<float> value)
+        public static Vector256<int> Invoke(Vector256<float> value, in IntegerEncodingOperator state)
         {
             // The bounds and the rounding rule match the scalar and four-lane operations.
             value = ColorNumerics.ClampToFinite(value, Vector256<float>.Zero, Vector256<float>.One);
-            Vector256<float> scaled = value * Vector256.Create(this.factor);
+            Vector256<float> scaled = value * Vector256.Create(state.factor);
 
             return Vector256_.ConvertToInt32RoundToEven(scaled);
         }
 
         /// <inheritdoc />
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        public Vector512<int> Invoke(Vector512<float> value)
+        public static Vector512<int> Invoke(Vector512<float> value, in IntegerEncodingOperator state)
         {
             // The bounds and the rounding rule match the scalar and narrower operations.
             value = ColorNumerics.ClampToFinite(value, Vector512<float>.Zero, Vector512<float>.One);
-            Vector512<float> scaled = value * Vector512.Create(this.factor);
+            Vector512<float> scaled = value * Vector512.Create(state.factor);
 
             return Vector512_.ConvertToInt32RoundToEven(scaled);
         }
@@ -602,7 +644,7 @@ internal static class JxlSampleConverter
     /// <summary>
     /// Quantizes integer samples with native double-precision scaling from 23 through 31 declared bits.
     /// </summary>
-    public readonly struct AccurateIntegerEncodingOperator : IConversionOperator<float, int>
+    public readonly struct AccurateIntegerEncodingOperator : IConversionOperator<float, int, AccurateIntegerEncodingOperator>
     {
         /// <summary>
         /// The exact largest unsigned sample code at the declared precision.
@@ -617,17 +659,18 @@ internal static class JxlSampleConverter
 
         /// <inheritdoc />
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        public int Invoke(float value) => (int)Math.Round(ColorNumerics.ClampToFinite(value, 0F, 1F) * this.factor);
+        public static int Invoke(float value, in AccurateIntegerEncodingOperator state)
+            => (int)Math.Round(ColorNumerics.ClampToFinite(value, 0F, 1F) * state.factor);
 
         /// <inheritdoc />
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        public Vector128<int> Invoke(Vector128<float> value)
+        public static Vector128<int> Invoke(Vector128<float> value, in AccurateIntegerEncodingOperator state)
         {
             // Widen both halves before multiplication. The 31-bit maximum remains 2147483647 in double;
             // scaling in float would round that endpoint to 2147483648 before the integer conversion.
             value = ColorNumerics.ClampToFinite(value, Vector128<float>.Zero, Vector128<float>.One);
             (Vector128<double> lower, Vector128<double> upper) = Vector128.Widen(value);
-            Vector128<double> multiplier = Vector128.Create(this.factor);
+            Vector128<double> multiplier = Vector128.Create(state.factor);
             lower = Vector128.Round(lower * multiplier);
             upper = Vector128.Round(upper * multiplier);
 
@@ -638,13 +681,13 @@ internal static class JxlSampleConverter
 
         /// <inheritdoc />
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        public Vector256<int> Invoke(Vector256<float> value)
+        public static Vector256<int> Invoke(Vector256<float> value, in AccurateIntegerEncodingOperator state)
         {
             // Widen both halves before multiplication. The 31-bit maximum remains 2147483647 in double;
             // scaling in float would round that endpoint to 2147483648 before the integer conversion.
             value = ColorNumerics.ClampToFinite(value, Vector256<float>.Zero, Vector256<float>.One);
             (Vector256<double> lower, Vector256<double> upper) = Vector256.Widen(value);
-            Vector256<double> multiplier = Vector256.Create(this.factor);
+            Vector256<double> multiplier = Vector256.Create(state.factor);
             lower = Vector256.Round(lower * multiplier);
             upper = Vector256.Round(upper * multiplier);
 
@@ -654,13 +697,13 @@ internal static class JxlSampleConverter
 
         /// <inheritdoc />
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        public Vector512<int> Invoke(Vector512<float> value)
+        public static Vector512<int> Invoke(Vector512<float> value, in AccurateIntegerEncodingOperator state)
         {
             // Widen both halves before multiplication. The 31-bit maximum remains 2147483647 in double;
             // scaling in float would round that endpoint to 2147483648 before the integer conversion.
             value = ColorNumerics.ClampToFinite(value, Vector512<float>.Zero, Vector512<float>.One);
             (Vector512<double> lower, Vector512<double> upper) = Vector512.Widen(value);
-            Vector512<double> multiplier = Vector512.Create(this.factor);
+            Vector512<double> multiplier = Vector512.Create(state.factor);
             lower = Vector512.Round(lower * multiplier);
             upper = Vector512.Round(upper * multiplier);
 
@@ -672,15 +715,15 @@ internal static class JxlSampleConverter
     /// <summary>
     /// Packs the IEEE binary16 layout through the existing half-precision storage API.
     /// </summary>
-    public readonly struct HalfEncodingOperator : IConversionOperator<float, int>
+    public readonly struct HalfEncodingOperator : IConversionOperator<float, int, EmptyState>
     {
         /// <inheritdoc />
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        public int Invoke(float value) => HalfTypeHelper.Pack(value);
+        public static int Invoke(float value, in EmptyState state) => HalfTypeHelper.Pack(value);
 
         /// <inheritdoc />
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        public Vector128<int> Invoke(Vector128<float> value)
+        public static Vector128<int> Invoke(Vector128<float> value, in EmptyState state)
         {
             // Pack applies the shared binary16 rounding and special-value rules. The lower half contains
             // these input lanes. Widen only that half back to the modular int carriers in their original order.
@@ -691,7 +734,7 @@ internal static class JxlSampleConverter
 
         /// <inheritdoc />
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        public Vector256<int> Invoke(Vector256<float> value)
+        public static Vector256<int> Invoke(Vector256<float> value, in EmptyState state)
         {
             // Pack applies the shared binary16 rounding and special-value rules. The lower half contains
             // these input lanes. Widen only that half back to the modular int carriers in their original order.
@@ -702,7 +745,7 @@ internal static class JxlSampleConverter
 
         /// <inheritdoc />
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        public Vector512<int> Invoke(Vector512<float> value)
+        public static Vector512<int> Invoke(Vector512<float> value, in EmptyState state)
         {
             // Pack applies the shared binary16 rounding and special-value rules. The lower half contains
             // these input lanes. Widen only that half back to the modular int carriers in their original order.
@@ -715,7 +758,7 @@ internal static class JxlSampleConverter
     /// <summary>
     /// Rounds to a shortened IEEE exponent-eight layout without changing its exponent bias or subnormal scale.
     /// </summary>
-    public readonly struct Exponent8EncodingOperator : IConversionOperator<float, int>
+    public readonly struct Exponent8EncodingOperator : IConversionOperator<float, int, Exponent8EncodingOperator>
     {
         /// <summary>
         /// The number of low binary32 mantissa bits omitted by the declared layout.
@@ -751,89 +794,89 @@ internal static class JxlSampleConverter
 
         /// <inheritdoc />
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        public int Invoke(float value)
+        public static int Invoke(float value, in Exponent8EncodingOperator state)
         {
             uint source = BitConverter.SingleToUInt32Bits(value);
             uint magnitude = source & 0x7FFFFFFFU;
-            uint packed = magnitude >> this.mantissaShift;
+            uint packed = magnitude >> state.mantissaShift;
 
             if (magnitude < 0x7F800000U)
             {
                 // Add half an omitted unit minus one, then the retained low bit. This rounds to nearest,
                 // with an exact midpoint rounded to even. A mantissa carry advances the exponent or produces infinity.
-                packed = (magnitude + this.roundingBias + (packed & 1U)) >> this.mantissaShift;
+                packed = (magnitude + state.roundingBias + (packed & 1U)) >> state.mantissaShift;
             }
-            else if (magnitude > 0x7F800000U && packed == this.infinity)
+            else if (magnitude > 0x7F800000U && packed == state.infinity)
             {
                 // Keep a nonzero NaN payload when precision reduction removes all original payload bits.
                 packed |= 1U;
             }
 
-            return (int)(packed | ((source >> 31) << this.signShift));
+            return (int)(packed | ((source >> 31) << state.signShift));
         }
 
         /// <inheritdoc />
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        public Vector128<int> Invoke(Vector128<float> value)
+        public static Vector128<int> Invoke(Vector128<float> value, in Exponent8EncodingOperator state)
         {
             // Each lane holds one source bit pattern. Round finite magnitudes before moving their sign bits.
             // Special encodings retain their truncated payload, with a nonzero payload for every NaN.
             Vector128<uint> source = value.AsUInt32();
             Vector128<uint> magnitude = source & Vector128.Create(0x7FFFFFFFU);
-            Vector128<uint> packed = magnitude >> this.mantissaShift;
+            Vector128<uint> packed = magnitude >> state.mantissaShift;
             Vector128<uint> finite = Vector128.LessThan(magnitude, Vector128.Create(0x7F800000U));
-            Vector128<uint> rounded = magnitude + Vector128.Create(this.roundingBias) + (packed & Vector128.Create(1U));
-            packed = Vector128.ConditionalSelect(finite, rounded >> this.mantissaShift, packed);
+            Vector128<uint> rounded = magnitude + Vector128.Create(state.roundingBias) + (packed & Vector128.Create(1U));
+            packed = Vector128.ConditionalSelect(finite, rounded >> state.mantissaShift, packed);
             Vector128<uint> nan = Vector128.GreaterThan(magnitude, Vector128.Create(0x7F800000U));
-            Vector128<uint> emptyPayload = Vector128.Equals(packed, Vector128.Create(this.infinity));
+            Vector128<uint> emptyPayload = Vector128.Equals(packed, Vector128.Create(state.infinity));
             packed |= nan & emptyPayload & Vector128.Create(1U);
 
-            return (packed | ((source >> 31) << this.signShift)).AsInt32();
+            return (packed | ((source >> 31) << state.signShift)).AsInt32();
         }
 
         /// <inheritdoc />
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        public Vector256<int> Invoke(Vector256<float> value)
+        public static Vector256<int> Invoke(Vector256<float> value, in Exponent8EncodingOperator state)
         {
             // Each lane holds one source bit pattern. Round finite magnitudes before moving their sign bits.
             // Special encodings retain their truncated payload, with a nonzero payload for every NaN.
             Vector256<uint> source = value.AsUInt32();
             Vector256<uint> magnitude = source & Vector256.Create(0x7FFFFFFFU);
-            Vector256<uint> packed = magnitude >> this.mantissaShift;
+            Vector256<uint> packed = magnitude >> state.mantissaShift;
             Vector256<uint> finite = Vector256.LessThan(magnitude, Vector256.Create(0x7F800000U));
-            Vector256<uint> rounded = magnitude + Vector256.Create(this.roundingBias) + (packed & Vector256.Create(1U));
-            packed = Vector256.ConditionalSelect(finite, rounded >> this.mantissaShift, packed);
+            Vector256<uint> rounded = magnitude + Vector256.Create(state.roundingBias) + (packed & Vector256.Create(1U));
+            packed = Vector256.ConditionalSelect(finite, rounded >> state.mantissaShift, packed);
             Vector256<uint> nan = Vector256.GreaterThan(magnitude, Vector256.Create(0x7F800000U));
-            Vector256<uint> emptyPayload = Vector256.Equals(packed, Vector256.Create(this.infinity));
+            Vector256<uint> emptyPayload = Vector256.Equals(packed, Vector256.Create(state.infinity));
             packed |= nan & emptyPayload & Vector256.Create(1U);
 
-            return (packed | ((source >> 31) << this.signShift)).AsInt32();
+            return (packed | ((source >> 31) << state.signShift)).AsInt32();
         }
 
         /// <inheritdoc />
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        public Vector512<int> Invoke(Vector512<float> value)
+        public static Vector512<int> Invoke(Vector512<float> value, in Exponent8EncodingOperator state)
         {
             // Each lane holds one source bit pattern. Round finite magnitudes before moving their sign bits.
             // Special encodings retain their truncated payload, with a nonzero payload for every NaN.
             Vector512<uint> source = value.AsUInt32();
             Vector512<uint> magnitude = source & Vector512.Create(0x7FFFFFFFU);
-            Vector512<uint> packed = magnitude >> this.mantissaShift;
+            Vector512<uint> packed = magnitude >> state.mantissaShift;
             Vector512<uint> finite = Vector512.LessThan(magnitude, Vector512.Create(0x7F800000U));
-            Vector512<uint> rounded = magnitude + Vector512.Create(this.roundingBias) + (packed & Vector512.Create(1U));
-            packed = Vector512.ConditionalSelect(finite, rounded >> this.mantissaShift, packed);
+            Vector512<uint> rounded = magnitude + Vector512.Create(state.roundingBias) + (packed & Vector512.Create(1U));
+            packed = Vector512.ConditionalSelect(finite, rounded >> state.mantissaShift, packed);
             Vector512<uint> nan = Vector512.GreaterThan(magnitude, Vector512.Create(0x7F800000U));
-            Vector512<uint> emptyPayload = Vector512.Equals(packed, Vector512.Create(this.infinity));
+            Vector512<uint> emptyPayload = Vector512.Equals(packed, Vector512.Create(state.infinity));
             packed |= nan & emptyPayload & Vector512.Create(1U);
 
-            return (packed | ((source >> 31) << this.signShift)).AsInt32();
+            return (packed | ((source >> 31) << state.signShift)).AsInt32();
         }
     }
 
     /// <summary>
     /// Rounds floating-point layouts with a two- through seven-bit exponent and an explicit custom mantissa width.
     /// </summary>
-    public readonly struct CustomFloatEncodingOperator : IConversionOperator<float, int>
+    public readonly struct CustomFloatEncodingOperator : IConversionOperator<float, int, CustomFloatEncodingOperator>
     {
         /// <summary>
         /// The sign-bit position in the declared carrier.
@@ -903,43 +946,43 @@ internal static class JxlSampleConverter
 
         /// <inheritdoc />
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        public int Invoke(float value)
+        public static int Invoke(float value, in CustomFloatEncodingOperator state)
         {
             uint source = BitConverter.SingleToUInt32Bits(value);
             uint magnitude = source & 0x7FFFFFFFU;
-            uint sign = (source >> 31) << this.signShift;
+            uint sign = (source >> 31) << state.signShift;
 
             if (magnitude >= 0x7F800000U)
             {
                 uint mantissa = magnitude & 0x007FFFFFU;
-                uint payload = mantissa >> this.mantissaShift;
+                uint payload = mantissa >> state.mantissaShift;
                 payload |= mantissa != 0 && payload == 0 ? 1U : 0U;
 
-                return (int)(sign | this.infinity | payload);
+                return (int)(sign | state.infinity | payload);
             }
 
-            int exponent = (int)(magnitude >> 23) + this.exponentOffset;
+            int exponent = (int)(magnitude >> 23) + state.exponentOffset;
 
             if (exponent <= 0)
             {
                 // Subnormals have no implicit leading one. Scale to mantissa units and round to nearest even.
                 // Underflow becomes signed zero. A carry into bit mantissaBits becomes the smallest normal value.
-                float scaled = MathF.Abs(value) * this.subnormalScale;
+                float scaled = MathF.Abs(value) * state.subnormalScale;
 
                 return (int)(sign | (uint)MathF.Round(scaled, MidpointRounding.ToEven));
             }
 
             // Round the binary32 magnitude before changing its exponent bias. Keep the carry into the exponent.
             // Finite overflow becomes infinity. Adding the shifted negative bias uses unsigned modular arithmetic.
-            uint rounded = magnitude + this.roundingBias + ((magnitude >> this.mantissaShift) & this.roundingTieMask);
-            uint packed = (rounded >> this.mantissaShift) + this.exponentAdjustment;
+            uint rounded = magnitude + state.roundingBias + ((magnitude >> state.mantissaShift) & state.roundingTieMask);
+            uint packed = (rounded >> state.mantissaShift) + state.exponentAdjustment;
 
-            return (int)(sign | Math.Min(packed, this.infinity));
+            return (int)(sign | Math.Min(packed, state.infinity));
         }
 
         /// <inheritdoc />
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        public Vector128<int> Invoke(Vector128<float> value)
+        public static Vector128<int> Invoke(Vector128<float> value, in CustomFloatEncodingOperator state)
         {
             // Each lane rounds one independent sample. Round normal magnitudes before changing the exponent bias,
             // so a mantissa carry advances the exponent. Clamp only the packed magnitude at the infinity encoding.
@@ -948,36 +991,36 @@ internal static class JxlSampleConverter
             Vector128<uint> mantissa = magnitude & Vector128.Create(0x007FFFFFU);
             Vector128<uint> zero = Vector128.Equals(magnitude, Vector128<uint>.Zero);
             Vector128<uint> special = Vector128.GreaterThanOrEqual(magnitude, Vector128.Create(0x7F800000U));
-            Vector128<int> exponent = (magnitude >> 23).AsInt32() + Vector128.Create(this.exponentOffset);
+            Vector128<int> exponent = (magnitude >> 23).AsInt32() + Vector128.Create(state.exponentOffset);
             Vector128<uint> subnormal = Vector128.LessThanOrEqual(exponent, Vector128<int>.Zero).AsUInt32() & ~zero & ~special;
-            Vector128<uint> tie = (magnitude >> this.mantissaShift) & Vector128.Create(this.roundingTieMask);
-            Vector128<uint> rounded = magnitude + Vector128.Create(this.roundingBias) + tie;
-            Vector128<uint> packed = (rounded >> this.mantissaShift) + Vector128.Create(this.exponentAdjustment);
-            packed = Vector128.Min(packed, Vector128.Create(this.infinity));
+            Vector128<uint> tie = (magnitude >> state.mantissaShift) & Vector128.Create(state.roundingTieMask);
+            Vector128<uint> rounded = magnitude + Vector128.Create(state.roundingBias) + tie;
+            Vector128<uint> packed = (rounded >> state.mantissaShift) + Vector128.Create(state.exponentAdjustment);
+            packed = Vector128.Min(packed, Vector128.Create(state.infinity));
 
             if (!Vector128.EqualsAll(subnormal, Vector128<uint>.Zero))
             {
                 // Only subnormal lanes use this power-of-two product. Their rounded mantissas fit in 24 bits.
                 // Other lanes can overflow the temporary product, but the mask excludes their converted codes.
-                Vector128<float> scaled = Vector128.Abs(value) * Vector128.Create(this.subnormalScale);
+                Vector128<float> scaled = Vector128.Abs(value) * Vector128.Create(state.subnormalScale);
                 Vector128<uint> subnormalCodes = Vector128_.ConvertToInt32RoundToEven(scaled).AsUInt32();
                 packed = Vector128.ConditionalSelect(subnormal, subnormalCodes, packed);
             }
 
             // Zero retains its sign. Infinity and NaN retain their special exponent; a narrow NaN keeps a nonzero payload.
-            Vector128<uint> payload = mantissa >> this.mantissaShift;
+            Vector128<uint> payload = mantissa >> state.mantissaShift;
             Vector128<uint> emptyNan = Vector128.GreaterThan(mantissa, Vector128<uint>.Zero) & Vector128.Equals(payload, Vector128<uint>.Zero);
             payload |= emptyNan & Vector128.Create(1U);
-            Vector128<uint> specialCodes = Vector128.Create(this.infinity) | payload;
+            Vector128<uint> specialCodes = Vector128.Create(state.infinity) | payload;
             packed = Vector128.ConditionalSelect(special, specialCodes, packed);
             packed = Vector128.ConditionalSelect(zero, Vector128<uint>.Zero, packed);
 
-            return (packed | ((source >> 31) << this.signShift)).AsInt32();
+            return (packed | ((source >> 31) << state.signShift)).AsInt32();
         }
 
         /// <inheritdoc />
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        public Vector256<int> Invoke(Vector256<float> value)
+        public static Vector256<int> Invoke(Vector256<float> value, in CustomFloatEncodingOperator state)
         {
             // Each lane rounds one independent sample. Round normal magnitudes before changing the exponent bias,
             // so a mantissa carry advances the exponent. Clamp only the packed magnitude at the infinity encoding.
@@ -986,36 +1029,36 @@ internal static class JxlSampleConverter
             Vector256<uint> mantissa = magnitude & Vector256.Create(0x007FFFFFU);
             Vector256<uint> zero = Vector256.Equals(magnitude, Vector256<uint>.Zero);
             Vector256<uint> special = Vector256.GreaterThanOrEqual(magnitude, Vector256.Create(0x7F800000U));
-            Vector256<int> exponent = (magnitude >> 23).AsInt32() + Vector256.Create(this.exponentOffset);
+            Vector256<int> exponent = (magnitude >> 23).AsInt32() + Vector256.Create(state.exponentOffset);
             Vector256<uint> subnormal = Vector256.LessThanOrEqual(exponent, Vector256<int>.Zero).AsUInt32() & ~zero & ~special;
-            Vector256<uint> tie = (magnitude >> this.mantissaShift) & Vector256.Create(this.roundingTieMask);
-            Vector256<uint> rounded = magnitude + Vector256.Create(this.roundingBias) + tie;
-            Vector256<uint> packed = (rounded >> this.mantissaShift) + Vector256.Create(this.exponentAdjustment);
-            packed = Vector256.Min(packed, Vector256.Create(this.infinity));
+            Vector256<uint> tie = (magnitude >> state.mantissaShift) & Vector256.Create(state.roundingTieMask);
+            Vector256<uint> rounded = magnitude + Vector256.Create(state.roundingBias) + tie;
+            Vector256<uint> packed = (rounded >> state.mantissaShift) + Vector256.Create(state.exponentAdjustment);
+            packed = Vector256.Min(packed, Vector256.Create(state.infinity));
 
             if (!Vector256.EqualsAll(subnormal, Vector256<uint>.Zero))
             {
                 // Only subnormal lanes use this power-of-two product. Their rounded mantissas fit in 24 bits.
                 // Other lanes can overflow the temporary product, but the mask excludes their converted codes.
-                Vector256<float> scaled = Vector256.Abs(value) * Vector256.Create(this.subnormalScale);
+                Vector256<float> scaled = Vector256.Abs(value) * Vector256.Create(state.subnormalScale);
                 Vector256<uint> subnormalCodes = Vector256_.ConvertToInt32RoundToEven(scaled).AsUInt32();
                 packed = Vector256.ConditionalSelect(subnormal, subnormalCodes, packed);
             }
 
             // Zero retains its sign. Infinity and NaN retain their special exponent; a narrow NaN keeps a nonzero payload.
-            Vector256<uint> payload = mantissa >> this.mantissaShift;
+            Vector256<uint> payload = mantissa >> state.mantissaShift;
             Vector256<uint> emptyNan = Vector256.GreaterThan(mantissa, Vector256<uint>.Zero) & Vector256.Equals(payload, Vector256<uint>.Zero);
             payload |= emptyNan & Vector256.Create(1U);
-            Vector256<uint> specialCodes = Vector256.Create(this.infinity) | payload;
+            Vector256<uint> specialCodes = Vector256.Create(state.infinity) | payload;
             packed = Vector256.ConditionalSelect(special, specialCodes, packed);
             packed = Vector256.ConditionalSelect(zero, Vector256<uint>.Zero, packed);
 
-            return (packed | ((source >> 31) << this.signShift)).AsInt32();
+            return (packed | ((source >> 31) << state.signShift)).AsInt32();
         }
 
         /// <inheritdoc />
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        public Vector512<int> Invoke(Vector512<float> value)
+        public static Vector512<int> Invoke(Vector512<float> value, in CustomFloatEncodingOperator state)
         {
             // Each lane rounds one independent sample. Round normal magnitudes before changing the exponent bias,
             // so a mantissa carry advances the exponent. Clamp only the packed magnitude at the infinity encoding.
@@ -1024,31 +1067,31 @@ internal static class JxlSampleConverter
             Vector512<uint> mantissa = magnitude & Vector512.Create(0x007FFFFFU);
             Vector512<uint> zero = Vector512.Equals(magnitude, Vector512<uint>.Zero);
             Vector512<uint> special = Vector512.GreaterThanOrEqual(magnitude, Vector512.Create(0x7F800000U));
-            Vector512<int> exponent = (magnitude >> 23).AsInt32() + Vector512.Create(this.exponentOffset);
+            Vector512<int> exponent = (magnitude >> 23).AsInt32() + Vector512.Create(state.exponentOffset);
             Vector512<uint> subnormal = Vector512.LessThanOrEqual(exponent, Vector512<int>.Zero).AsUInt32() & ~zero & ~special;
-            Vector512<uint> tie = (magnitude >> this.mantissaShift) & Vector512.Create(this.roundingTieMask);
-            Vector512<uint> rounded = magnitude + Vector512.Create(this.roundingBias) + tie;
-            Vector512<uint> packed = (rounded >> this.mantissaShift) + Vector512.Create(this.exponentAdjustment);
-            packed = Vector512.Min(packed, Vector512.Create(this.infinity));
+            Vector512<uint> tie = (magnitude >> state.mantissaShift) & Vector512.Create(state.roundingTieMask);
+            Vector512<uint> rounded = magnitude + Vector512.Create(state.roundingBias) + tie;
+            Vector512<uint> packed = (rounded >> state.mantissaShift) + Vector512.Create(state.exponentAdjustment);
+            packed = Vector512.Min(packed, Vector512.Create(state.infinity));
 
             if (!Vector512.EqualsAll(subnormal, Vector512<uint>.Zero))
             {
                 // Only subnormal lanes use this power-of-two product. Their rounded mantissas fit in 24 bits.
                 // Other lanes can overflow the temporary product, but the mask excludes their converted codes.
-                Vector512<float> scaled = Vector512.Abs(value) * Vector512.Create(this.subnormalScale);
+                Vector512<float> scaled = Vector512.Abs(value) * Vector512.Create(state.subnormalScale);
                 Vector512<uint> subnormalCodes = Vector512_.ConvertToInt32RoundToEven(scaled).AsUInt32();
                 packed = Vector512.ConditionalSelect(subnormal, subnormalCodes, packed);
             }
 
             // Zero retains its sign. Infinity and NaN retain their special exponent; a narrow NaN keeps a nonzero payload.
-            Vector512<uint> payload = mantissa >> this.mantissaShift;
+            Vector512<uint> payload = mantissa >> state.mantissaShift;
             Vector512<uint> emptyNan = Vector512.GreaterThan(mantissa, Vector512<uint>.Zero) & Vector512.Equals(payload, Vector512<uint>.Zero);
             payload |= emptyNan & Vector512.Create(1U);
-            Vector512<uint> specialCodes = Vector512.Create(this.infinity) | payload;
+            Vector512<uint> specialCodes = Vector512.Create(state.infinity) | payload;
             packed = Vector512.ConditionalSelect(special, specialCodes, packed);
             packed = Vector512.ConditionalSelect(zero, Vector512<uint>.Zero, packed);
 
-            return (packed | ((source >> 31) << this.signShift)).AsInt32();
+            return (packed | ((source >> 31) << state.signShift)).AsInt32();
         }
     }
 
@@ -1056,63 +1099,56 @@ internal static class JxlSampleConverter
     /// Widens signed 16-bit modular storage before applying an existing 32-bit carrier conversion.
     /// </summary>
     /// <typeparam name="TOperator">The existing integer normalization or floating-point carrier operation.</typeparam>
-    public readonly struct Int16Operator<TOperator> : IConversionOperator<short, float>
-        where TOperator : struct, IConversionOperator<int, float>
+    /// <typeparam name="TState">The type of the prepared state of <typeparamref name="TOperator"/>.</typeparam>
+    /// <remarks>
+    /// The structure has no fields. Each member widens the short lanes and passes the state of the 32-bit operation through unchanged.
+    /// </remarks>
+    public readonly struct Int16Operator<TOperator, TState> : IConversionOperator<short, float, TState>
+        where TOperator : struct, IConversionOperator<int, float, TState>
     {
-        /// <summary>
-        /// The prepared operation over signed 32-bit carriers.
-        /// </summary>
-        private readonly TOperator operation;
-
-        /// <summary>
-        /// Initializes a new instance of the <see cref="Int16Operator{TOperator}"/> struct.
-        /// </summary>
-        /// <param name="operation">The prepared operation over signed 32-bit carriers.</param>
-        public Int16Operator(TOperator operation) => this.operation = operation;
+        /// <inheritdoc />
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public static float Invoke(short value, in TState state) => TOperator.Invoke(value, in state);
 
         /// <inheritdoc />
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        public float Invoke(short value) => this.operation.Invoke(value);
+        public static Vector128<float> Invoke(Vector128<short> value, in TState state) => TOperator.Invoke(Vector128.WidenLower(value), in state);
 
         /// <inheritdoc />
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        public Vector128<float> Invoke(Vector128<short> value) => this.operation.Invoke(Vector128.WidenLower(value));
+        public static Vector256<float> Invoke(Vector256<short> value, in TState state) => TOperator.Invoke(Vector256.WidenLower(value), in state);
 
         /// <inheritdoc />
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        public Vector256<float> Invoke(Vector256<short> value) => this.operation.Invoke(Vector256.WidenLower(value));
-
-        /// <inheritdoc />
-        [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        public Vector512<float> Invoke(Vector512<short> value) => this.operation.Invoke(Vector512.WidenLower(value));
+        public static Vector512<float> Invoke(Vector512<short> value, in TState state) => TOperator.Invoke(Vector512.WidenLower(value), in state);
     }
 
     /// <summary>
     /// Retains already-restored float samples without changing their bits or applying pixel bounds.
     /// </summary>
-    public readonly struct IdentityOperator : IConversionOperator<float, float>
+    public readonly struct IdentityOperator : IConversionOperator<float, float, EmptyState>
     {
         /// <inheritdoc />
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        public float Invoke(float value) => value;
+        public static float Invoke(float value, in EmptyState state) => value;
 
         /// <inheritdoc />
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        public Vector128<float> Invoke(Vector128<float> value) => value;
+        public static Vector128<float> Invoke(Vector128<float> value, in EmptyState state) => value;
 
         /// <inheritdoc />
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        public Vector256<float> Invoke(Vector256<float> value) => value;
+        public static Vector256<float> Invoke(Vector256<float> value, in EmptyState state) => value;
 
         /// <inheritdoc />
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        public Vector512<float> Invoke(Vector512<float> value) => value;
+        public static Vector512<float> Invoke(Vector512<float> value, in EmptyState state) => value;
     }
 
     /// <summary>
     /// Normalizes integer samples with single-precision multiplication when the main image has fewer than 23 bits per sample.
     /// </summary>
-    public readonly struct IntegerOperator : IConversionOperator<int, float>
+    public readonly struct IntegerOperator : IConversionOperator<int, float, IntegerOperator>
     {
         /// <summary>
         /// The single-precision reciprocal of the largest unsigned sample code at the declared precision.
@@ -1127,25 +1163,28 @@ internal static class JxlSampleConverter
 
         /// <inheritdoc />
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        public float Invoke(int value) => value * this.factor;
+        public static float Invoke(int value, in IntegerOperator state) => value * state.factor;
 
         /// <inheritdoc />
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        public Vector128<float> Invoke(Vector128<int> value) => Vector128.ConvertToSingle(value) * Vector128.Create(this.factor);
+        public static Vector128<float> Invoke(Vector128<int> value, in IntegerOperator state)
+            => Vector128.ConvertToSingle(value) * Vector128.Create(state.factor);
 
         /// <inheritdoc />
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        public Vector256<float> Invoke(Vector256<int> value) => Vector256.ConvertToSingle(value) * Vector256.Create(this.factor);
+        public static Vector256<float> Invoke(Vector256<int> value, in IntegerOperator state)
+            => Vector256.ConvertToSingle(value) * Vector256.Create(state.factor);
 
         /// <inheritdoc />
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        public Vector512<float> Invoke(Vector512<int> value) => Vector512.ConvertToSingle(value) * Vector512.Create(this.factor);
+        public static Vector512<float> Invoke(Vector512<int> value, in IntegerOperator state)
+            => Vector512.ConvertToSingle(value) * Vector512.Create(state.factor);
     }
 
     /// <summary>
     /// Normalizes integer samples with one final rounding to float when the main image has at least 23 bits per sample.
     /// </summary>
-    public readonly struct AccurateIntegerOperator : IConversionOperator<int, float>
+    public readonly struct AccurateIntegerOperator : IConversionOperator<int, float, AccurateIntegerOperator>
     {
         /// <summary>
         /// The double-precision reciprocal of the largest unsigned sample code at the declared precision.
@@ -1160,38 +1199,38 @@ internal static class JxlSampleConverter
 
         /// <inheritdoc />
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        public float Invoke(int value) => (float)(value * this.factor);
+        public static float Invoke(int value, in AccurateIntegerOperator state) => (float)(value * state.factor);
 
         /// <inheritdoc />
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        public Vector128<float> Invoke(Vector128<int> value)
+        public static Vector128<float> Invoke(Vector128<int> value, in AccurateIntegerOperator state)
         {
             // Both halves widen exactly. Narrow rejoins the products in their original lane order
             // and rounds once, matching the scalar native high-precision reconstruction boundary.
             (Vector128<long> lower, Vector128<long> upper) = Vector128.Widen(value);
-            Vector128<double> multiplier = Vector128.Create(this.factor);
+            Vector128<double> multiplier = Vector128.Create(state.factor);
             return Vector128.Narrow(Vector128.ConvertToDouble(lower) * multiplier, Vector128.ConvertToDouble(upper) * multiplier);
         }
 
         /// <inheritdoc />
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        public Vector256<float> Invoke(Vector256<int> value)
+        public static Vector256<float> Invoke(Vector256<int> value, in AccurateIntegerOperator state)
         {
             // Both halves widen exactly. Narrow rejoins the products in their original lane order
             // and rounds once, matching the scalar native high-precision reconstruction boundary.
             (Vector256<long> lower, Vector256<long> upper) = Vector256.Widen(value);
-            Vector256<double> multiplier = Vector256.Create(this.factor);
+            Vector256<double> multiplier = Vector256.Create(state.factor);
             return Vector256.Narrow(Vector256.ConvertToDouble(lower) * multiplier, Vector256.ConvertToDouble(upper) * multiplier);
         }
 
         /// <inheritdoc />
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        public Vector512<float> Invoke(Vector512<int> value)
+        public static Vector512<float> Invoke(Vector512<int> value, in AccurateIntegerOperator state)
         {
             // Both halves widen exactly. Narrow rejoins the products in their original lane order
             // and rounds once, matching the scalar native high-precision reconstruction boundary.
             (Vector512<long> lower, Vector512<long> upper) = Vector512.Widen(value);
-            Vector512<double> multiplier = Vector512.Create(this.factor);
+            Vector512<double> multiplier = Vector512.Create(state.factor);
             return Vector512.Narrow(Vector512.ConvertToDouble(lower) * multiplier, Vector512.ConvertToDouble(upper) * multiplier);
         }
     }
@@ -1199,45 +1238,45 @@ internal static class JxlSampleConverter
     /// <summary>
     /// Reinterprets complete IEEE single-precision bit patterns in either direction without arithmetic or NaN canonicalization.
     /// </summary>
-    public readonly struct Binary32Operator : IConversionOperator<int, float>, IConversionOperator<float, int>
+    public readonly struct Binary32Operator : IConversionOperator<int, float, EmptyState>, IConversionOperator<float, int, EmptyState>
     {
         /// <inheritdoc />
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        public float Invoke(int value) => BitConverter.Int32BitsToSingle(value);
+        public static float Invoke(int value, in EmptyState state) => BitConverter.Int32BitsToSingle(value);
 
         /// <inheritdoc />
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        public Vector128<float> Invoke(Vector128<int> value) => value.AsSingle();
+        public static Vector128<float> Invoke(Vector128<int> value, in EmptyState state) => value.AsSingle();
 
         /// <inheritdoc />
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        public Vector256<float> Invoke(Vector256<int> value) => value.AsSingle();
+        public static Vector256<float> Invoke(Vector256<int> value, in EmptyState state) => value.AsSingle();
 
         /// <inheritdoc />
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        public Vector512<float> Invoke(Vector512<int> value) => value.AsSingle();
+        public static Vector512<float> Invoke(Vector512<int> value, in EmptyState state) => value.AsSingle();
 
         /// <inheritdoc />
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        public int Invoke(float value) => BitConverter.SingleToInt32Bits(value);
+        public static int Invoke(float value, in EmptyState state) => BitConverter.SingleToInt32Bits(value);
 
         /// <inheritdoc />
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        public Vector128<int> Invoke(Vector128<float> value) => value.AsInt32();
+        public static Vector128<int> Invoke(Vector128<float> value, in EmptyState state) => value.AsInt32();
 
         /// <inheritdoc />
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        public Vector256<int> Invoke(Vector256<float> value) => value.AsInt32();
+        public static Vector256<int> Invoke(Vector256<float> value, in EmptyState state) => value.AsInt32();
 
         /// <inheritdoc />
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        public Vector512<int> Invoke(Vector512<float> value) => value.AsInt32();
+        public static Vector512<int> Invoke(Vector512<float> value, in EmptyState state) => value.AsInt32();
     }
 
     /// <summary>
     /// Expands the mantissa of a floating-point sample that already has the IEEE eight-bit exponent and its bias.
     /// </summary>
-    public readonly struct Exponent8Operator : IConversionOperator<int, float>
+    public readonly struct Exponent8Operator : IConversionOperator<int, float, Exponent8Operator>
     {
         /// <summary>
         /// The exponent and mantissa bits of the declared layout. A carrier above this mask has a negative sign.
@@ -1263,54 +1302,54 @@ internal static class JxlSampleConverter
 
         /// <inheritdoc />
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        public float Invoke(int value)
+        public static float Invoke(int value, in Exponent8Operator state)
         {
             uint carrier = (uint)value;
-            uint sign = carrier > this.magnitudeMask ? 0x80000000U : 0U;
-            return BitConverter.UInt32BitsToSingle(((carrier & this.magnitudeMask) << this.mantissaShift) | sign);
+            uint sign = carrier > state.magnitudeMask ? 0x80000000U : 0U;
+            return BitConverter.UInt32BitsToSingle(((carrier & state.magnitudeMask) << state.mantissaShift) | sign);
         }
 
         /// <inheritdoc />
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        public Vector128<float> Invoke(Vector128<int> value)
+        public static Vector128<float> Invoke(Vector128<int> value, in Exponent8Operator state)
         {
             // Exponent, subnormal and NaN encodings retain their IEEE meaning. Move the complete magnitude
             // to its binary32 position and attach the sign. Native treats any high carrier bits as a negative sign.
             Vector128<uint> carrier = value.AsUInt32();
-            Vector128<uint> mask = Vector128.Create(this.magnitudeMask);
+            Vector128<uint> mask = Vector128.Create(state.magnitudeMask);
             Vector128<uint> sign = Vector128.GreaterThan(carrier, mask) & Vector128.Create(0x80000000U);
-            return (((carrier & mask) << this.mantissaShift) | sign).AsSingle();
+            return (((carrier & mask) << state.mantissaShift) | sign).AsSingle();
         }
 
         /// <inheritdoc />
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        public Vector256<float> Invoke(Vector256<int> value)
+        public static Vector256<float> Invoke(Vector256<int> value, in Exponent8Operator state)
         {
             // Exponent, subnormal and NaN encodings retain their IEEE meaning. Move the complete magnitude
             // to its binary32 position and attach the sign. Native treats any high carrier bits as a negative sign.
             Vector256<uint> carrier = value.AsUInt32();
-            Vector256<uint> mask = Vector256.Create(this.magnitudeMask);
+            Vector256<uint> mask = Vector256.Create(state.magnitudeMask);
             Vector256<uint> sign = Vector256.GreaterThan(carrier, mask) & Vector256.Create(0x80000000U);
-            return (((carrier & mask) << this.mantissaShift) | sign).AsSingle();
+            return (((carrier & mask) << state.mantissaShift) | sign).AsSingle();
         }
 
         /// <inheritdoc />
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        public Vector512<float> Invoke(Vector512<int> value)
+        public static Vector512<float> Invoke(Vector512<int> value, in Exponent8Operator state)
         {
             // Exponent, subnormal and NaN encodings retain their IEEE meaning. Move the complete magnitude
             // to its binary32 position and attach the sign. Native treats any high carrier bits as a negative sign.
             Vector512<uint> carrier = value.AsUInt32();
-            Vector512<uint> mask = Vector512.Create(this.magnitudeMask);
+            Vector512<uint> mask = Vector512.Create(state.magnitudeMask);
             Vector512<uint> sign = Vector512.GreaterThan(carrier, mask) & Vector512.Create(0x80000000U);
-            return (((carrier & mask) << this.mantissaShift) | sign).AsSingle();
+            return (((carrier & mask) << state.mantissaShift) | sign).AsSingle();
         }
     }
 
     /// <summary>
     /// Expands floating-point samples with a two- through seven-bit exponent and a custom exponent bias.
     /// </summary>
-    public readonly struct CustomFloatOperator : IConversionOperator<int, float>
+    public readonly struct CustomFloatOperator : IConversionOperator<int, float, CustomFloatOperator>
     {
         /// <summary>
         /// The exponent and mantissa bits of the declared layout. A carrier above this mask has a negative sign.
@@ -1369,20 +1408,20 @@ internal static class JxlSampleConverter
 
         /// <inheritdoc />
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        public float Invoke(int value)
+        public static float Invoke(int value, in CustomFloatOperator state)
         {
             uint carrier = (uint)value;
-            uint sign = carrier > this.magnitudeMask ? 0x80000000U : 0U;
-            uint magnitude = carrier & this.magnitudeMask;
-            uint exponent = magnitude & this.exponentMask;
-            uint result = (magnitude << this.mantissaShift) + this.exponentOffset;
-            if (exponent == this.exponentMask)
+            uint sign = carrier > state.magnitudeMask ? 0x80000000U : 0U;
+            uint magnitude = carrier & state.magnitudeMask;
+            uint exponent = magnitude & state.exponentMask;
+            uint result = (magnitude << state.mantissaShift) + state.exponentOffset;
+            if (exponent == state.exponentMask)
             {
-                result = (magnitude << this.mantissaShift) | 0x7F800000U;
+                result = (magnitude << state.mantissaShift) | 0x7F800000U;
             }
             else if (exponent == 0)
             {
-                result = BitConverter.SingleToUInt32Bits((magnitude & this.mantissaMask) * this.subnormalScale);
+                result = BitConverter.SingleToUInt32Bits((magnitude & state.mantissaMask) * state.subnormalScale);
             }
 
             return BitConverter.UInt32BitsToSingle(result | sign);
@@ -1390,21 +1429,21 @@ internal static class JxlSampleConverter
 
         /// <inheritdoc />
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        public Vector128<float> Invoke(Vector128<int> value)
+        public static Vector128<float> Invoke(Vector128<int> value, in CustomFloatOperator state)
         {
             // Bit assembly handles normal values and special exponent encodings. Two lane masks then select
             // the exact subnormal product or the original Inf/NaN mantissa. Attaching sign last retains negative zero.
             Vector128<uint> carrier = value.AsUInt32();
-            Vector128<uint> magnitudeMask = Vector128.Create(this.magnitudeMask);
+            Vector128<uint> magnitudeMask = Vector128.Create(state.magnitudeMask);
             Vector128<uint> sign = Vector128.GreaterThan(carrier, magnitudeMask) & Vector128.Create(0x80000000U);
             Vector128<uint> magnitude = carrier & magnitudeMask;
-            Vector128<uint> exponentMask = Vector128.Create(this.exponentMask);
+            Vector128<uint> exponentMask = Vector128.Create(state.exponentMask);
             Vector128<uint> exponent = magnitude & exponentMask;
-            Vector128<uint> shifted = magnitude << this.mantissaShift;
-            Vector128<uint> normal = shifted + Vector128.Create(this.exponentOffset);
+            Vector128<uint> shifted = magnitude << state.mantissaShift;
+            Vector128<uint> normal = shifted + Vector128.Create(state.exponentOffset);
             Vector128<uint> special = shifted | Vector128.Create(0x7F800000U);
-            Vector128<float> subnormal = Vector128.ConvertToSingle(magnitude & Vector128.Create(this.mantissaMask))
-                * Vector128.Create(this.subnormalScale);
+            Vector128<float> subnormal = Vector128.ConvertToSingle(magnitude & Vector128.Create(state.mantissaMask))
+                * Vector128.Create(state.subnormalScale);
 
             Vector128<uint> result = Vector128.ConditionalSelect(Vector128.Equals(exponent, exponentMask), special, normal);
             result = Vector128.ConditionalSelect(Vector128.Equals(exponent, Vector128<uint>.Zero), subnormal.AsUInt32(), result);
@@ -1413,21 +1452,21 @@ internal static class JxlSampleConverter
 
         /// <inheritdoc />
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        public Vector256<float> Invoke(Vector256<int> value)
+        public static Vector256<float> Invoke(Vector256<int> value, in CustomFloatOperator state)
         {
             // Bit assembly handles normal values and special exponent encodings. Two lane masks then select
             // the exact subnormal product or the original Inf/NaN mantissa. Attaching sign last retains negative zero.
             Vector256<uint> carrier = value.AsUInt32();
-            Vector256<uint> magnitudeMask = Vector256.Create(this.magnitudeMask);
+            Vector256<uint> magnitudeMask = Vector256.Create(state.magnitudeMask);
             Vector256<uint> sign = Vector256.GreaterThan(carrier, magnitudeMask) & Vector256.Create(0x80000000U);
             Vector256<uint> magnitude = carrier & magnitudeMask;
-            Vector256<uint> exponentMask = Vector256.Create(this.exponentMask);
+            Vector256<uint> exponentMask = Vector256.Create(state.exponentMask);
             Vector256<uint> exponent = magnitude & exponentMask;
-            Vector256<uint> shifted = magnitude << this.mantissaShift;
-            Vector256<uint> normal = shifted + Vector256.Create(this.exponentOffset);
+            Vector256<uint> shifted = magnitude << state.mantissaShift;
+            Vector256<uint> normal = shifted + Vector256.Create(state.exponentOffset);
             Vector256<uint> special = shifted | Vector256.Create(0x7F800000U);
-            Vector256<float> subnormal = Vector256.ConvertToSingle(magnitude & Vector256.Create(this.mantissaMask))
-                * Vector256.Create(this.subnormalScale);
+            Vector256<float> subnormal = Vector256.ConvertToSingle(magnitude & Vector256.Create(state.mantissaMask))
+                * Vector256.Create(state.subnormalScale);
 
             Vector256<uint> result = Vector256.ConditionalSelect(Vector256.Equals(exponent, exponentMask), special, normal);
             result = Vector256.ConditionalSelect(Vector256.Equals(exponent, Vector256<uint>.Zero), subnormal.AsUInt32(), result);
@@ -1436,21 +1475,21 @@ internal static class JxlSampleConverter
 
         /// <inheritdoc />
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        public Vector512<float> Invoke(Vector512<int> value)
+        public static Vector512<float> Invoke(Vector512<int> value, in CustomFloatOperator state)
         {
             // Bit assembly handles normal values and special exponent encodings. Two lane masks then select
             // the exact subnormal product or the original Inf/NaN mantissa. Attaching sign last retains negative zero.
             Vector512<uint> carrier = value.AsUInt32();
-            Vector512<uint> magnitudeMask = Vector512.Create(this.magnitudeMask);
+            Vector512<uint> magnitudeMask = Vector512.Create(state.magnitudeMask);
             Vector512<uint> sign = Vector512.GreaterThan(carrier, magnitudeMask) & Vector512.Create(0x80000000U);
             Vector512<uint> magnitude = carrier & magnitudeMask;
-            Vector512<uint> exponentMask = Vector512.Create(this.exponentMask);
+            Vector512<uint> exponentMask = Vector512.Create(state.exponentMask);
             Vector512<uint> exponent = magnitude & exponentMask;
-            Vector512<uint> shifted = magnitude << this.mantissaShift;
-            Vector512<uint> normal = shifted + Vector512.Create(this.exponentOffset);
+            Vector512<uint> shifted = magnitude << state.mantissaShift;
+            Vector512<uint> normal = shifted + Vector512.Create(state.exponentOffset);
             Vector512<uint> special = shifted | Vector512.Create(0x7F800000U);
-            Vector512<float> subnormal = Vector512.ConvertToSingle(magnitude & Vector512.Create(this.mantissaMask))
-                * Vector512.Create(this.subnormalScale);
+            Vector512<float> subnormal = Vector512.ConvertToSingle(magnitude & Vector512.Create(state.mantissaMask))
+                * Vector512.Create(state.subnormalScale);
 
             Vector512<uint> result = Vector512.ConditionalSelect(Vector512.Equals(exponent, exponentMask), special, normal);
             result = Vector512.ConditionalSelect(Vector512.Equals(exponent, Vector512<uint>.Zero), subnormal.AsUInt32(), result);

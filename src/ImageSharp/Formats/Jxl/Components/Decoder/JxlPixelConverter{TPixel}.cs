@@ -201,7 +201,7 @@ internal sealed class JxlPixelConverter<TPixel> : IDisposable
             Buffer2DRegion<float> second = colors.Length == 1 ? first : colors[1].GetRegion();
             Buffer2DRegion<float> third = colors.Length == 1 ? first : colors[2].GetRegion();
 
-            this.ConvertRows(first, second, third, default(JxlSampleConverter.IdentityOperator), cancellationToken);
+            this.ConvertRows<float, JxlSampleConverter.IdentityOperator, EmptyState>(first, second, third, default, cancellationToken);
         }
         else
         {
@@ -220,7 +220,7 @@ internal sealed class JxlPixelConverter<TPixel> : IDisposable
     public void ConvertRow(int row, ReadOnlySpan<float> component0, ReadOnlySpan<float> component1, ReadOnlySpan<float> component2, Span<Vector4> vectors)
     {
         JxlColorConverterBase.ComponentValues<float> source = new(component0, component1, component2, [], []);
-        this.ConvertRow(row, in source, vectors, [], default(JxlSampleConverter.IdentityOperator));
+        this.ConvertRow<float, JxlSampleConverter.IdentityOperator, EmptyState>(row, in source, vectors, [], default);
     }
 
     /// <inheritdoc/>
@@ -251,24 +251,44 @@ internal sealed class JxlPixelConverter<TPixel> : IDisposable
         {
             if (depth.BitsPerSample < 23)
             {
-                this.ConvertModularRows(first, second, third, new JxlSampleConverter.IntegerOperator(depth.BitsPerSample), cancellationToken);
+                this.ConvertModularRows<JxlSampleConverter.IntegerOperator, JxlSampleConverter.IntegerOperator>(
+                    first,
+                    second,
+                    third,
+                    new JxlSampleConverter.IntegerOperator(depth.BitsPerSample),
+                    cancellationToken);
             }
             else
             {
-                this.ConvertModularRows(first, second, third, new JxlSampleConverter.AccurateIntegerOperator(depth.BitsPerSample), cancellationToken);
+                this.ConvertModularRows<JxlSampleConverter.AccurateIntegerOperator, JxlSampleConverter.AccurateIntegerOperator>(
+                    first,
+                    second,
+                    third,
+                    new JxlSampleConverter.AccurateIntegerOperator(depth.BitsPerSample),
+                    cancellationToken);
             }
         }
         else if (depth.BitsPerSample == 32)
         {
-            this.ConvertModularRows(first, second, third, default(JxlSampleConverter.Binary32Operator), cancellationToken);
+            this.ConvertModularRows<JxlSampleConverter.Binary32Operator, EmptyState>(first, second, third, default, cancellationToken);
         }
         else if (depth.ExponentBits == 8)
         {
-            this.ConvertModularRows(first, second, third, new JxlSampleConverter.Exponent8Operator(depth.BitsPerSample), cancellationToken);
+            this.ConvertModularRows<JxlSampleConverter.Exponent8Operator, JxlSampleConverter.Exponent8Operator>(
+                first,
+                second,
+                third,
+                new JxlSampleConverter.Exponent8Operator(depth.BitsPerSample),
+                cancellationToken);
         }
         else
         {
-            this.ConvertModularRows(first, second, third, new JxlSampleConverter.CustomFloatOperator(depth), cancellationToken);
+            this.ConvertModularRows<JxlSampleConverter.CustomFloatOperator, JxlSampleConverter.CustomFloatOperator>(
+                first,
+                second,
+                third,
+                new JxlSampleConverter.CustomFloatOperator(depth),
+                cancellationToken);
         }
     }
 
@@ -276,33 +296,34 @@ internal sealed class JxlPixelConverter<TPixel> : IDisposable
     /// Selects the modular storage width before converting all rows with the prepared sample operation.
     /// </summary>
     /// <typeparam name="TSampleOperator">The existing operation over signed 32-bit carriers.</typeparam>
+    /// <typeparam name="TSampleState">The type of the prepared state of <typeparamref name="TSampleOperator"/>.</typeparam>
     /// <param name="first">The first borrowed color channel.</param>
     /// <param name="second">The second channel, or the repeated grayscale channel.</param>
     /// <param name="third">The third channel, or the repeated grayscale channel.</param>
-    /// <param name="sampleOperator">The prepared integer normalization or floating-point decoding operation.</param>
+    /// <param name="sampleState">The prepared state of the integer normalization or floating-point decoding operation.</param>
     /// <param name="cancellationToken">The token checked before each output row.</param>
-    private void ConvertModularRows<TSampleOperator>(
+    private void ConvertModularRows<TSampleOperator, TSampleState>(
         JxlModularChannel first,
         JxlModularChannel second,
         JxlModularChannel third,
-        TSampleOperator sampleOperator,
+        in TSampleState sampleState,
         CancellationToken cancellationToken)
-        where TSampleOperator : struct, JxlSampleConverter.IConversionOperator<int, float>
+        where TSampleOperator : struct, JxlSampleConverter.IConversionOperator<int, float, TSampleState>
     {
         // All color channels use the image's modular storage width. Short storage widens in registers;
         // it uses the same sample equations without allocating or copying full-width carrier planes.
         if (first.Uses16BitStorage)
         {
-            this.ConvertRows(
+            this.ConvertRows<short, JxlSampleConverter.Int16Operator<TSampleOperator, TSampleState>, TSampleState>(
                 first.Region16,
                 second.Region16,
                 third.Region16,
-                new JxlSampleConverter.Int16Operator<TSampleOperator>(sampleOperator),
+                in sampleState,
                 cancellationToken);
         }
         else
         {
-            this.ConvertRows(first.Region, second.Region, third.Region, sampleOperator, cancellationToken);
+            this.ConvertRows<int, TSampleOperator, TSampleState>(first.Region, second.Region, third.Region, in sampleState, cancellationToken);
         }
     }
 
@@ -311,19 +332,20 @@ internal sealed class JxlPixelConverter<TPixel> : IDisposable
     /// </summary>
     /// <typeparam name="TSample">The modular integer carrier or restored float sample.</typeparam>
     /// <typeparam name="TSampleOperator">The representation selected before row traversal.</typeparam>
+    /// <typeparam name="TSampleState">The type of the prepared state of <typeparamref name="TSampleOperator"/>.</typeparam>
     /// <param name="component0">The first full-resolution component plane.</param>
     /// <param name="component1">The second plane, or the repeated luminance plane.</param>
     /// <param name="component2">The third plane, or the repeated luminance plane.</param>
-    /// <param name="sampleOperator">The prepared sample representation.</param>
+    /// <param name="sampleState">The prepared state of the sample representation, or the empty state.</param>
     /// <param name="cancellationToken">The token checked before each output row.</param>
-    private void ConvertRows<TSample, TSampleOperator>(
+    private void ConvertRows<TSample, TSampleOperator, TSampleState>(
         Buffer2DRegion<TSample> component0,
         Buffer2DRegion<TSample> component1,
         Buffer2DRegion<TSample> component2,
-        TSampleOperator sampleOperator,
+        in TSampleState sampleState,
         CancellationToken cancellationToken)
         where TSample : unmanaged
-        where TSampleOperator : struct, JxlSampleConverter.IConversionOperator<TSample, float>
+        where TSampleOperator : struct, JxlSampleConverter.IConversionOperator<TSample, float, TSampleState>
     {
         int width = this.destination.Width;
         Span<float> row = this.rowMemory.Span;
@@ -380,7 +402,7 @@ internal sealed class JxlPixelConverter<TPixel> : IDisposable
             JxlColorConverterBase.ComponentValues<TSample> source = new(
                 component0.DangerousGetRowSpan(y), component1.DangerousGetRowSpan(y), component2.DangerousGetRowSpan(y), rowBlack, rowAlpha);
 
-            this.ConvertRow(y, in source, vectors, spotWorkspace, in sampleOperator);
+            this.ConvertRow<TSample, TSampleOperator, TSampleState>(y, in source, vectors, spotWorkspace, in sampleState);
         }
     }
 
@@ -389,30 +411,31 @@ internal sealed class JxlPixelConverter<TPixel> : IDisposable
     /// </summary>
     /// <typeparam name="TSample">The native modular carrier or restored float sample.</typeparam>
     /// <typeparam name="TSampleOperator">The representation selected before traversal.</typeparam>
+    /// <typeparam name="TSampleState">The type of the prepared state of <typeparamref name="TSampleOperator"/>.</typeparam>
     /// <param name="row">The global destination row.</param>
     /// <param name="source">The complete native component rows, including ready alpha and black when present.</param>
     /// <param name="vectors">The reusable pixel-vector row.</param>
     /// <param name="spotWorkspace">The borrowed spot rows, or empty on the ordinary path.</param>
-    /// <param name="sampleOperator">The prepared native sample representation.</param>
-    private void ConvertRow<TSample, TSampleOperator>(
+    /// <param name="sampleState">The prepared state of the native sample representation, or the empty state.</param>
+    private void ConvertRow<TSample, TSampleOperator, TSampleState>(
         int row,
         in JxlColorConverterBase.ComponentValues<TSample> source,
         Span<Vector4> vectors,
         Span<float> spotWorkspace,
-        in TSampleOperator sampleOperator)
+        in TSampleState sampleState)
         where TSample : unmanaged
-        where TSampleOperator : struct, JxlSampleConverter.IConversionOperator<TSample, float>
+        where TSampleOperator : struct, JxlSampleConverter.IConversionOperator<TSample, float, TSampleState>
     {
         if (this.featureConverter is not null)
         {
             // Features consume native color components before output transfer or ICC conversion.
             // Only feature-bearing rows need separate component ranges for the spot calculation.
-            this.featureConverter.ConvertComponents(in source, vectors, IccColorSpaceType.Rgb, in sampleOperator);
+            this.featureConverter.ConvertComponents<TSample, TSampleOperator, TSampleState>(in source, vectors, IccColorSpaceType.Rgb, in sampleState);
             this.ApplySpotColors(row, vectors, spotWorkspace, source.Black, source.Alpha);
         }
         else
         {
-            this.colorConverter.ConvertComponents(in source, vectors, this.profileSpace, in sampleOperator);
+            this.colorConverter.ConvertComponents<TSample, TSampleOperator, TSampleState>(in source, vectors, this.profileSpace, in sampleState);
         }
 
         if (this.iccTransform is null)
@@ -476,8 +499,8 @@ internal sealed class JxlPixelConverter<TPixel> : IDisposable
         {
             // Declared XYB is an original device encoding, unlike coding XYB. Its image features
             // precede the device-to-linear-RGB transform, just as they precede a device ICC transform.
-            JxlColorConverterBase.ConvertInPlace(
-                red, green, blue, new JxlColorConverterBase.XybDeviceOperator<JxlColorConverterBase.RgbOperator>(default));
+            JxlColorConverterBase.ConvertInPlace<JxlColorConverterBase.XybDeviceOperator<JxlColorConverterBase.RgbOperator>, EmptyState>(
+                red, green, blue, default);
         }
 
         if (this.profileSpace == IccColorSpaceType.Cmyk)

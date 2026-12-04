@@ -1,12 +1,10 @@
 // Copyright (c) Six Labors.
 // Licensed under the Six Labors Split License.
 
-using System.Buffers;
 using System.Buffers.Binary;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using SixLabors.ImageSharp.Formats.Jxl.Components.Entropy;
-using SixLabors.ImageSharp.Memory;
 
 namespace SixLabors.ImageSharp.Formats.Jxl;
 
@@ -92,6 +90,7 @@ internal sealed partial class JxlEncoderCore
     /// <param name="logAlphabetSize">The base-2 logarithm of the ANS table length, 5 to 8.</param>
     /// <param name="strategy">The strategy that gives the precision shifts that the normalization tries.</param>
     /// <param name="tables">Receives <see cref="AnsClusterTableSize"/> entries for each cluster, in stream order.</param>
+    /// <param name="entropyScratch">The entropy scratch. It gives the fields, the frequencies and the buckets that each cluster uses in turn.</param>
     /// <param name="output">The retained output buffer.</param>
     private void WriteAnsDistributions(
         ReadOnlySpan<uint> clusters,
@@ -101,19 +100,18 @@ internal sealed partial class JxlEncoderCore
         int logAlphabetSize,
         JxlAnsHistogramStrategy strategy,
         Span<ushort> tables,
+        EntropyScratch entropyScratch,
         Span<byte> output)
     {
         int tableLength = 1 << logAlphabetSize;
         int bucketBits = JxlAnsDecoder.ProbabilityBits - logAlphabetSize;
         uint bucketMask = (1U << bucketBits) - 1;
-        using IMemoryOwner<ulong> fieldOwner = this.memoryAllocator.Allocate<ulong>(JxlAnsHistogram.MaximumFieldCount);
-        using IMemoryOwner<int> frequencyOwner = this.memoryAllocator.Allocate<int>(256 + JxlAnsHistogram.ScratchLength + JxlAnsDecoder.AliasScratchLength);
-        using IMemoryOwner<JxlAnsDecoder.Bucket> bucketOwner = this.memoryAllocator.Allocate<JxlAnsDecoder.Bucket>(tableLength);
-        Span<ulong> fields = fieldOwner.GetSpan()[..JxlAnsHistogram.MaximumFieldCount];
-        Span<int> frequencies = frequencyOwner.GetSpan()[..tableLength];
-        Span<int> scratch = frequencyOwner.GetSpan().Slice(256, JxlAnsHistogram.ScratchLength);
-        Span<int> aliasScratch = frequencyOwner.GetSpan().Slice(256 + JxlAnsHistogram.ScratchLength, JxlAnsDecoder.AliasScratchLength);
-        Span<JxlAnsDecoder.Bucket> buckets = bucketOwner.GetSpan()[..tableLength];
+        Span<ulong> fields = entropyScratch.GetFields(JxlAnsHistogram.MaximumFieldCount);
+        Span<int> frequencyStorage = entropyScratch.GetIntegers(256 + JxlAnsHistogram.ScratchLength + JxlAnsDecoder.AliasScratchLength);
+        Span<int> frequencies = frequencyStorage[..tableLength];
+        Span<int> scratch = frequencyStorage.Slice(256, JxlAnsHistogram.ScratchLength);
+        Span<int> aliasScratch = frequencyStorage.Slice(256 + JxlAnsHistogram.ScratchLength, JxlAnsDecoder.AliasScratchLength);
+        Span<JxlAnsDecoder.Bucket> buckets = entropyScratch.GetBuckets(tableLength);
 
         for (int c = 0; c < clusterCount; c++)
         {
@@ -157,62 +155,19 @@ internal sealed partial class JxlEncoderCore
     }
 
     /// <summary>
-    /// Packs one ANS token: the extra bits in bits 0 to 31, their count in bits 32 to 39, the symbol in bits 40 to 47 and the cluster in
-    /// bits 48 to 55.
-    /// </summary>
-    /// <param name="cluster">The cluster.</param>
-    /// <param name="symbol">The symbol, less than 256.</param>
-    /// <param name="extraBits">The extra bits.</param>
-    /// <param name="extraBitCount">The number of extra bits, at most 31.</param>
-    /// <returns>The packed token.</returns>
-    private static ulong PackAnsToken(int cluster, int symbol, uint extraBits, int extraBitCount)
-        => extraBits | ((ulong)(uint)extraBitCount << 32) | ((ulong)(uint)symbol << 40) | ((ulong)(uint)cluster << 48);
-
-    /// <summary>
-    /// Writes the tokens of one ANS stream. The coder visits the tokens in reverse order and puts the bits of each token before the
-    /// bits of the tokens after it. Then it writes the final state and the collected bits in stream order, as libjxl does.
-    /// </summary>
-    /// <param name="tokens">The packed tokens, in stream order. <see cref="PackAnsToken"/> gives the layout.</param>
-    /// <param name="tables">The encoding tables of the clusters.</param>
-    /// <param name="output">The retained output buffer.</param>
-    private void WriteAnsTokens(ReadOnlySpan<ulong> tokens, ReadOnlySpan<ushort> tables, Span<byte> output)
-    {
-        // The collected bits fill 32-bit words from the end of the buffer. The low register holds the bits before the stored words.
-        int wordCount = (int)(((long)tokens.Length * AnsMaximumTokenBits / 32) + 2);
-        using IMemoryOwner<uint> wordOwner = this.memoryAllocator.Allocate<uint>(wordCount);
-        Span<uint> words = wordOwner.GetSpan()[..wordCount];
-        int firstWord = wordCount;
-        ulong low = 0;
-        int lowBits = 0;
-        uint state = AnsInitialState;
-        ref ushort tableBase = ref MemoryMarshal.GetReference(tables);
-        ref ulong tokenBase = ref MemoryMarshal.GetReference(tokens);
-
-        for (nuint i = (nuint)tokens.Length; i > 0;)
-        {
-            ulong token = Unsafe.Add(ref tokenBase, --i);
-            ref ushort table = ref Unsafe.Add(ref tableBase, (nuint)((token >> 48) & 255) * AnsClusterTableSize);
-            nuint symbol = (nuint)((token >> 40) & 255);
-            PutAnsSymbol(ref table, symbol, (uint)token, (int)((token >> 32) & 255), ref state, ref low, ref lowBits, words, ref firstWord);
-        }
-
-        this.WriteAnsBits(state, low, lowBits, words[firstWord..], output);
-    }
-
-    /// <summary>
     /// Writes the values of one ANS stream with one cluster and the 4/2/0 configuration. The coder splits each value as it visits it, in
     /// reverse order, so the stream needs no packed copy of its tokens.
     /// </summary>
     /// <param name="values">The values, in stream order.</param>
     /// <param name="table">The encoding table of the cluster.</param>
+    /// <param name="words">
+    /// The collected bit words, with room for <see cref="AnsMaximumTokenBits"/> bits for each value. The coder fills them from the end.
+    /// </param>
     /// <param name="output">The retained output buffer.</param>
-    private void WriteAnsValues(ReadOnlySpan<uint> values, ReadOnlySpan<ushort> table, Span<byte> output)
+    private void WriteAnsValues(ReadOnlySpan<uint> values, ReadOnlySpan<ushort> table, Span<uint> words, Span<byte> output)
     {
-        // A value writes at most a 15-bit token and 29 extra bits with the 4/2/0 configuration, below the token bits of the general coder.
-        int wordCount = (int)(((long)values.Length * AnsMaximumTokenBits / 32) + 2);
-        using IMemoryOwner<uint> wordOwner = this.memoryAllocator.Allocate<uint>(wordCount);
-        Span<uint> words = wordOwner.GetSpan()[..wordCount];
-        int firstWord = wordCount;
+        // A value writes at most 16 state bits and 29 extra bits with the 4/2/0 configuration, within the token bits of the general coder.
+        int firstWord = words.Length;
         ulong low = 0;
         int lowBits = 0;
         uint state = AnsInitialState;

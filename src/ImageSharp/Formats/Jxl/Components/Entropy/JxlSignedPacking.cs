@@ -67,27 +67,28 @@ internal static class JxlSignedPacking
     }
 
     /// <summary>
-    /// Maps signed values to their unsigned entropy values for <see cref="JxlSampleConverter.Encode{TSource, TDestination, TOperator}"/>.
+    /// Maps signed values to their unsigned entropy values for
+    /// <see cref="JxlSampleConverter.Encode{TSource, TDestination, TOperator, TState}(ReadOnlySpan{TSource}, Span{TDestination}, in TState)"/>.
     /// </summary>
     /// <remarks>
     /// Each int lane gives the uint lane at the same position. Each lane matches <see cref="PackSigned(int)"/>.
     /// </remarks>
-    public readonly struct PackOperator : JxlSampleConverter.IConversionOperator<int, uint>
+    public readonly struct PackOperator : JxlSampleConverter.IConversionOperator<int, uint, EmptyState>
     {
         /// <inheritdoc />
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        public uint Invoke(int value) => PackSigned(value);
+        public static uint Invoke(int value, in EmptyState state) => PackSigned(value);
 
         /// <inheritdoc />
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        public Vector128<uint> Invoke(Vector128<int> value) => PackSigned(value);
+        public static Vector128<uint> Invoke(Vector128<int> value, in EmptyState state) => PackSigned(value);
 
         /// <inheritdoc />
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        public Vector256<uint> Invoke(Vector256<int> value) => PackSigned(value);
+        public static Vector256<uint> Invoke(Vector256<int> value, in EmptyState state) => PackSigned(value);
 
         /// <inheritdoc />
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        public Vector512<uint> Invoke(Vector512<int> value) => PackSigned(value);
+        public static Vector512<uint> Invoke(Vector512<int> value, in EmptyState state) => PackSigned(value);
     }
 }

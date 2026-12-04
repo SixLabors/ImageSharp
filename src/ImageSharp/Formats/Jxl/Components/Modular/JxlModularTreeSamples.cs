@@ -7,7 +7,6 @@ using System.Numerics.Tensors;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using System.Runtime.Intrinsics;
-using SixLabors.ImageSharp.Formats.Jxl.Components.ColorConverters;
 using SixLabors.ImageSharp.Formats.Jxl.Components.Entropy;
 using SixLabors.ImageSharp.Memory;
 
@@ -18,11 +17,17 @@ namespace SixLabors.ImageSharp.Formats.Jxl.Components.Modular;
 /// and the number of equal samples.
 /// </summary>
 /// <remarks>
-/// The storage is structure-of-arrays in two pooled buffers, as libjxl stores it. The byte buffer holds the token row of each predictor,
-/// then the bit count row of each predictor, then the row of each property that is not static. The 16-bit buffer holds the row of each
-/// static property, then the count row. All rows have the same stride, the sample capacity. The split search reads one row at a time,
-/// so each of its loops reads memory in order. Adding a sample reads each buffer once.
-/// Equal samples merge into one sample with a count. A two-choice hash table finds the equal samples while samples are added.
+/// <para>
+/// The storage is structure-of-arrays in two pooled 2D buffers, as libjxl stores it in one vector for each row. The byte buffer holds
+/// the token row of each predictor, then the bit count row of each predictor, then the row of each property that is not static. The
+/// 16-bit buffer holds the row of each static property, then the count row. Each property uses as many physical rows as it needs.
+/// The split search scans contiguous spans of each property in sample order.
+/// </para>
+/// <para>
+/// Equal samples merge into one sample with a count. A two-choice hash table finds the equal samples. The new samples go into a staging
+/// buffer of <see cref="BatchSize"/> samples with the same property order. Each batch hashes, compares and stores one property
+/// at a time. The stored rows can span segments, so copies use contiguous spans and indexed operations cache the current segment.
+/// </para>
 /// </remarks>
 internal sealed class JxlModularTreeSamples : IDisposable
 {
@@ -40,6 +45,23 @@ internal sealed class JxlModularTreeSamples : IDisposable
     /// The range of the sample histograms of the property quantization.
     /// </summary>
     private const int SampleRange = 512;
+
+    /// <summary>
+    /// The number of bins in one signed or absolute property histogram, including both ends of the clamped range.
+    /// </summary>
+    private const int SampleHistogramLength = (2 * SampleRange) + 1;
+
+    /// <summary>
+    /// The number of samples in one batch of new samples. It is also the number of swaps in one batch of the sample sort, and the
+    /// number of samples in one batch of the table refill.
+    /// </summary>
+    private const int BatchSize = 1024;
+
+    /// <summary>
+    /// The number of <see cref="BatchSize"/> long parts of the batch work buffer: the two table entries, the match flags, the two
+    /// candidate lists of two parts each, the new samples and their counts.
+    /// </summary>
+    private const int BatchWorkParts = 9;
 
     /// <summary>
     /// The hash table entry that holds no sample.
@@ -104,7 +126,7 @@ internal sealed class JxlModularTreeSamples : IDisposable
     private InlineArray64<int> thresholdCounts;
 
     /// <summary>
-    /// The row stride of the sample storage, the number of samples that it holds.
+    /// The reserved sample count for the current tree, excluding any padding at the end of each property row.
     /// </summary>
     private int capacity;
 
@@ -114,23 +136,68 @@ internal sealed class JxlModularTreeSamples : IDisposable
     private int thresholdStride;
 
     /// <summary>
-    /// The byte rows: the residual token row of each predictor, then the extra bit count row of each predictor, then the quantized
-    /// row of each property that is not static.
+    /// The number of new samples in the staging buffers.
     /// </summary>
-    private IMemoryOwner<byte>? byteRowOwner;
+    private int stagedCount;
 
     /// <summary>
-    /// The 16-bit rows: the quantized row of each static property, then the row of the number of equal samples of each distinct sample.
+    /// The prepared property storage, allocated on the first sampled channel and reused for later trees.
     /// </summary>
-    private IMemoryOwner<ushort>? shortRowOwner;
+    private SampleRows? sampleRows;
 
     /// <summary>
-    /// The hash table of the sample deduplication. Its length is a power of two.
+    /// The byte rows of the new samples, with the same property order as <see cref="SampleRows"/> and a row stride of <see cref="BatchSize"/>.
+    /// </summary>
+    private IMemoryOwner<byte>? stagedByteOwner;
+
+    /// <summary>
+    /// The number of entries of <see cref="stagedByteOwner"/>.
+    /// </summary>
+    private int stagedByteCapacity;
+
+    /// <summary>
+    /// The static property rows of the new samples, with a row stride of <see cref="BatchSize"/>. A new sample has a count of 1, so
+    /// the staging has no count row.
+    /// </summary>
+    private IMemoryOwner<ushort>? stagedShortOwner;
+
+    /// <summary>
+    /// The number of entries of <see cref="stagedShortOwner"/>.
+    /// </summary>
+    private int stagedShortCapacity;
+
+    /// <summary>
+    /// The work entries of one batch, <see cref="BatchWorkParts"/> parts of <see cref="BatchSize"/> entries.
+    /// </summary>
+    private IMemoryOwner<int>? batchOwner;
+
+    /// <summary>
+    /// The number of entries of <see cref="batchOwner"/>.
+    /// </summary>
+    private int batchCapacity;
+
+    /// <summary>
+    /// The two hashes of each sample of one batch, two parts of <see cref="BatchSize"/> entries.
+    /// </summary>
+    private IMemoryOwner<ulong>? hashOwner;
+
+    /// <summary>
+    /// The number of entries of <see cref="hashOwner"/>.
+    /// </summary>
+    private int hashCapacity;
+
+    /// <summary>
+    /// The hash table of the sample deduplication. The first <see cref="tableLength"/> entries are the table.
     /// </summary>
     private IMemoryOwner<uint>? tableOwner;
 
     /// <summary>
-    /// The number of entries of the hash table.
+    /// The number of entries of <see cref="tableOwner"/>.
+    /// </summary>
+    private int tableCapacity;
+
+    /// <summary>
+    /// The number of entries of the hash table, a power of two, or 0 when the table is empty.
     /// </summary>
     private int tableLength;
 
@@ -141,9 +208,19 @@ internal sealed class JxlModularTreeSamples : IDisposable
     private IMemoryOwner<int>? thresholdOwner;
 
     /// <summary>
+    /// The number of entries of <see cref="thresholdOwner"/>.
+    /// </summary>
+    private int thresholdCapacity;
+
+    /// <summary>
     /// The quantized value of each static property value from -511 to 511, one map for each static property.
     /// </summary>
     private IMemoryOwner<ushort>? staticMappingOwner;
+
+    /// <summary>
+    /// The number of entries of <see cref="staticMappingOwner"/>.
+    /// </summary>
+    private int staticMappingCapacity;
 
     /// <summary>
     /// The quantized value of each other property value from -511 to 511, one map for each property.
@@ -151,10 +228,73 @@ internal sealed class JxlModularTreeSamples : IDisposable
     private IMemoryOwner<byte>? mappingOwner;
 
     /// <summary>
+    /// The number of entries of <see cref="mappingOwner"/>.
+    /// </summary>
+    private int mappingCapacity;
+
+    /// <summary>
+    /// The work entries of the property quantization: the multiplier box edges, then the four sample threshold rows.
+    /// </summary>
+    private IMemoryOwner<int>? quantizationOwner;
+
+    /// <summary>
+    /// The number of entries of <see cref="quantizationOwner"/>.
+    /// </summary>
+    private int quantizationCapacity;
+
+    /// <summary>
+    /// The four sample histograms used for property quantization.
+    /// </summary>
+    private IMemoryOwner<uint>? histogramOwner;
+
+    /// <summary>
+    /// The number of entries of <see cref="histogramOwner"/>.
+    /// </summary>
+    private int histogramCapacity;
+
+    /// <summary>
     /// Initializes a new instance of the <see cref="JxlModularTreeSamples"/> class with no samples.
     /// </summary>
     /// <param name="allocator">The allocator of all sample storage.</param>
     public JxlModularTreeSamples(MemoryAllocator allocator) => this.allocator = allocator;
+
+    /// <summary>
+    /// One step of a sample hash: it combines one value into the hash. The vector overloads do the step in each 64-bit lane.
+    /// </summary>
+    private interface IHashOperator
+    {
+        /// <summary>
+        /// Combines one value into one hash.
+        /// </summary>
+        /// <param name="hash">The hash.</param>
+        /// <param name="value">The value.</param>
+        /// <returns>The new hash.</returns>
+        public static abstract ulong Invoke(ulong hash, ulong value);
+
+        /// <summary>
+        /// Combines the value of each lane into the hash of the same lane.
+        /// </summary>
+        /// <param name="hash">The hashes.</param>
+        /// <param name="value">The values.</param>
+        /// <returns>The new hashes.</returns>
+        public static abstract Vector128<ulong> Invoke(Vector128<ulong> hash, Vector128<ulong> value);
+
+        /// <summary>
+        /// Combines the value of each lane into the hash of the same lane.
+        /// </summary>
+        /// <param name="hash">The hashes.</param>
+        /// <param name="value">The values.</param>
+        /// <returns>The new hashes.</returns>
+        public static abstract Vector256<ulong> Invoke(Vector256<ulong> hash, Vector256<ulong> value);
+
+        /// <summary>
+        /// Combines the value of each lane into the hash of the same lane.
+        /// </summary>
+        /// <param name="hash">The hashes.</param>
+        /// <param name="value">The values.</param>
+        /// <returns>The new hashes.</returns>
+        public static abstract Vector512<ulong> Invoke(Vector512<ulong> hash, Vector512<ulong> value);
+    }
 
     /// <summary>
     /// Gets the number of predictors.
@@ -182,20 +322,54 @@ internal sealed class JxlModularTreeSamples : IDisposable
     public long SampleCount { get; private set; }
 
     /// <summary>
-    /// Gets a value indicating whether the samples have at least one sample.
+    /// Gets the staging byte rows of the new samples for <see cref="AddSample"/>. They stay in place from
+    /// <see cref="PrepareForSamples"/> until the next call of it.
     /// </summary>
-    public bool HasSamples => this.PredictorCount > 0 && this.DistinctSampleCount > 0;
+    public Span<byte> StagedBytes => this.stagedByteOwner!.GetSpan()[..(this.ByteRowCount * BatchSize)];
 
     /// <summary>
-    /// Gets the number of equal samples of each distinct sample.
+    /// Gets the staging static property rows of the new samples for <see cref="AddSample"/>. They stay in place under the same rules as
+    /// <see cref="StagedBytes"/>.
     /// </summary>
-    public Span<ushort> Counts
-        => this.shortRowOwner is null ? [] : this.shortRowOwner.Memory.Span.Slice(this.StaticPropertyCount * this.capacity, this.DistinctSampleCount);
+    public Span<ushort> StagedShorts => this.stagedShortOwner!.GetSpan()[..(this.StaticPropertyCount * BatchSize)];
+
+    /// <summary>
+    /// Gets the deduplication hash table. It stays in place from <see cref="PrepareForSamples"/> until the next call of it.
+    /// </summary>
+    public Span<uint> Table => this.tableOwner!.GetSpan()[..this.tableLength];
+
+    /// <summary>
+    /// Gets the quantization maps of the static properties, one map of 1023 entries for each static property.
+    /// </summary>
+    public ReadOnlySpan<ushort> StaticMappings => this.staticMappingOwner!.GetSpan()[..(this.StaticPropertyCount * MappingLength)];
+
+    /// <summary>
+    /// Gets the quantization maps of the properties that are not static, one map of 1023 entries for each property.
+    /// </summary>
+    public ReadOnlySpan<byte> Mappings => this.mappingOwner!.GetSpan()[..((this.PropertyCount - this.StaticPropertyCount) * MappingLength)];
+
+    /// <summary>
+    /// Gets the threshold rows of the properties, one row of the threshold stride for each property.
+    /// </summary>
+    public ReadOnlySpan<int> Thresholds => this.thresholdOwner!.GetSpan()[..(this.PropertyCount * this.thresholdStride)];
 
     /// <summary>
     /// Gets the number of byte rows: a token row and a bit count row for each predictor, and a row for each property that is not static.
     /// </summary>
     private int ByteRowCount => (2 * this.PredictorCount) + this.PropertyCount - this.StaticPropertyCount;
+
+    /// <summary>
+    /// Removes all samples, so the next tree learns from new samples. The storage stays for the next samples.
+    /// </summary>
+    public void Reset()
+    {
+        // The rows have no samples, so the next growth only checks the buffer sizes. The empty table fills all its entries again.
+        this.DistinctSampleCount = 0;
+        this.SampleCount = 0;
+        this.capacity = 0;
+        this.tableLength = 0;
+        this.stagedCount = 0;
+    }
 
     /// <summary>
     /// Sets the predictors of the token rows. Call this before adding samples.
@@ -346,74 +520,87 @@ internal sealed class JxlModularTreeSamples : IDisposable
     /// Gets the property value of a quantized value: its threshold. A property value greater than the threshold has a greater quantized
     /// value.
     /// </summary>
+    /// <param name="thresholds">The rows from <see cref="Thresholds"/>, resolved once by the caller.</param>
     /// <param name="index">The property row.</param>
     /// <param name="quantized">The quantized value, less than the number of thresholds.</param>
     /// <returns>The property value.</returns>
-    public int UnquantizeProperty(int index, int quantized) => this.thresholdOwner!.Memory.Span[(index * this.thresholdStride) + quantized];
+    public int UnquantizeProperty(ReadOnlySpan<int> thresholds, int index, int quantized) => thresholds[(index * this.thresholdStride) + quantized];
 
     /// <summary>
-    /// Gets the residual tokens of one predictor.
+    /// Gets the number of equal samples of each distinct sample.
     /// </summary>
-    /// <param name="predictorIndex">The token row.</param>
-    /// <returns>The token of each distinct sample.</returns>
-    public Span<byte> GetTokens(int predictorIndex) => this.byteRowOwner!.Memory.Span.Slice(predictorIndex * this.capacity, this.DistinctSampleCount);
+    /// <remarks>Get a row once before a loop over its samples. The storage does not move after <see cref="FinishSampling"/>.</remarks>
+    /// <param name="rows">The prepared sample storage.</param>
+    /// <returns>The count row in distinct sample order.</returns>
+    public SampleRow<ushort> GetCounts(SampleRows rows) => rows.GetShortRow(this.StaticPropertyCount);
 
     /// <summary>
     /// Gets the extra bit counts of the residual tokens of one predictor.
     /// </summary>
+    /// <param name="rows">The prepared sample storage.</param>
     /// <param name="predictorIndex">The token row.</param>
     /// <returns>The extra bit count of each distinct sample.</returns>
-    public Span<byte> GetBitCounts(int predictorIndex)
-        => this.byteRowOwner!.Memory.Span.Slice((this.PredictorCount + predictorIndex) * this.capacity, this.DistinctSampleCount);
-
-    /// <summary>
-    /// Gets the quantized values of one static property.
-    /// </summary>
-    /// <param name="index">The property row, less than <see cref="StaticPropertyCount"/>.</param>
-    /// <returns>The quantized value of each distinct sample.</returns>
-    public Span<ushort> GetStaticProperties(int index) => this.shortRowOwner!.Memory.Span.Slice(index * this.capacity, this.DistinctSampleCount);
+    public SampleRow<byte> GetBitCounts(SampleRows rows, int predictorIndex) => rows.GetByteRow(this.PredictorCount + predictorIndex);
 
     /// <summary>
     /// Gets the quantized values of one property that is not static.
     /// </summary>
+    /// <param name="rows">The prepared sample storage.</param>
     /// <param name="index">The property row less the number of static properties.</param>
     /// <returns>The quantized value of each distinct sample.</returns>
-    public Span<byte> GetProperties(int index)
-        => this.byteRowOwner!.Memory.Span.Slice(((2 * this.PredictorCount) + index) * this.capacity, this.DistinctSampleCount);
+    public SampleRow<byte> GetProperties(SampleRows rows, int index) => rows.GetByteRow((2 * this.PredictorCount) + index);
 
     /// <summary>
     /// Gets the quantized value of a static property value.
     /// </summary>
+    /// <param name="staticMappings">The maps from <see cref="StaticMappings"/>, resolved once by the caller.</param>
     /// <param name="index">The property row, less than <see cref="StaticPropertyCount"/>.</param>
     /// <param name="value">The property value.</param>
     /// <returns>The quantized value.</returns>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    public int QuantizeStaticProperty(int index, int value)
-        => this.staticMappingOwner!.Memory.Span[(index * MappingLength) + Math.Clamp(value, -PropertyRange, PropertyRange) + PropertyRange];
+    public static int QuantizeStaticProperty(ReadOnlySpan<ushort> staticMappings, int index, int value)
+        => staticMappings[(index * MappingLength) + Math.Clamp(value, -PropertyRange, PropertyRange) + PropertyRange];
 
     /// <summary>
-    /// Reserves storage for more samples and resizes the deduplication table. Call this before the samples of each channel.
+    /// Reserves the estimated sample storage and sizes the deduplication table before gathering a channel.
     /// </summary>
-    /// <param name="extraSampleCount">The expected number of samples to add.</param>
-    public void PrepareForSamples(long extraSampleCount)
+    /// <param name="estimatedCount">The number of new samples estimated by libjxl, including its allowance for overshoot.</param>
+    /// <param name="batchWork">The work entries to reuse for all batches of the channel.</param>
+    /// <param name="hashes">The sample hashes to reuse for all batches of the channel.</param>
+    /// <returns>The allocated property storage for this channel's batches.</returns>
+    public SampleRows PrepareForSamples(long estimatedCount, out Span<int> batchWork, out Span<ulong> hashes)
     {
-        long required = this.DistinctSampleCount + extraSampleCount;
-        if (required > this.capacity)
+        long required = this.DistinctSampleCount + estimatedCount;
+        if (required > int.MaxValue)
         {
-            // Grow by at least half the capacity, so many small channels do not copy the rows each time.
-            this.Grow((int)Math.Max(required, this.capacity + (this.capacity / 2)));
+            throw new ImageFormatException("The JPEG XL modular stream has too many tree samples.");
         }
 
-        // The table has at least 1.5 entries for each possible distinct sample.
+        // Reuse the existing rows when the estimate fits. If the estimate is low, a batch grows them only for distinct samples.
+        SampleRows rows = this.sampleRows is { } existing && required <= this.capacity
+            ? existing
+            : this.Grow((int)Math.Max(required, Math.Min(int.MaxValue, this.capacity + (this.capacity / 2L))));
+
+        // The staging and the batch work buffers are small and the same for each channel, so the rent only allocates on first use and
+        // when the row count grows. An empty static row set still rents one row, because an allocation has at least one entry.
+        JxlScratchBuffer.Rent(this.allocator, ref this.stagedByteOwner, ref this.stagedByteCapacity, this.ByteRowCount * BatchSize);
+        JxlScratchBuffer.Rent(this.allocator, ref this.stagedShortOwner, ref this.stagedShortCapacity, Math.Max(this.StaticPropertyCount, 1) * BatchSize);
+        batchWork = JxlScratchBuffer.Rent(this.allocator, ref this.batchOwner, ref this.batchCapacity, BatchWorkParts * BatchSize);
+        hashes = JxlScratchBuffer.Rent(this.allocator, ref this.hashOwner, ref this.hashCapacity, 2 * BatchSize);
+
+        // libjxl sizes the table from the estimate. Changing its size can change collisions and which samples merge.
         ulong tableSize = (ulong)required * 3 / 2;
         int logSize = BitOperations.Log2(tableSize) + (BitOperations.IsPow2(tableSize) ? 0 : 1);
-        this.InitTable(logSize);
+        this.InitTable(rows, logSize, batchWork, hashes);
+        return rows;
     }
 
     /// <summary>
-    /// Adds one sample: the residual token of each predictor and the quantized properties. A sample equal to an earlier sample only
-    /// increments the count of the earlier sample.
+    /// Stages one sample's residual tokens and quantized properties.
     /// </summary>
+    /// <remarks>
+    /// The caller flushes each full batch before staging another sample and flushes any remaining samples at the end of the channel.
+    /// </remarks>
     /// <param name="pixel">The sample value.</param>
     /// <param name="rowProperties">
     /// The property-major rows of the sample row, as <see cref="JxlModularProperties"/> computes them: property p of column x is at
@@ -422,15 +609,22 @@ internal sealed class JxlModularTreeSamples : IDisposable
     /// <param name="stride">The distance between two property rows.</param>
     /// <param name="column">The column of the sample.</param>
     /// <param name="predictions">The prediction of each leaf predictor, indexed by predictor code.</param>
-    public void AddSample(int pixel, ReadOnlySpan<int> rowProperties, int stride, int column, ReadOnlySpan<long> predictions)
+    /// <param name="stagedBytes">The rows from <see cref="StagedBytes"/>.</param>
+    /// <param name="stagedShorts">The rows from <see cref="StagedShorts"/>.</param>
+    /// <param name="staticMappings">The maps from <see cref="StaticMappings"/>.</param>
+    /// <param name="mappings">The maps from <see cref="Mappings"/>.</param>
+    /// <returns>Whether the batch is full.</returns>
+    public bool AddSample(
+        int pixel,
+        ReadOnlySpan<int> rowProperties,
+        int stride,
+        int column,
+        ReadOnlySpan<long> predictions,
+        Span<byte> stagedBytes,
+        Span<ushort> stagedShorts,
+        ReadOnlySpan<ushort> staticMappings,
+        ReadOnlySpan<byte> mappings)
     {
-        int index = this.DistinctSampleCount;
-        if (index == this.capacity)
-        {
-            // The sampling is random, so a channel can give more samples than PrepareForSamples reserved.
-            this.Grow(this.capacity + Math.Max(this.capacity / 2, 64));
-        }
-
         // The residual of each predictor in its token row order. The residual is the 32-bit difference, as libjxl stores it.
         // Lanes past the predictor count hold zero and are not stored.
         int predictorCount = this.PredictorCount;
@@ -444,74 +638,269 @@ internal sealed class JxlModularTreeSamples : IDisposable
         InlineArray16<uint> bitCounts = default;
         EncodeResiduals(residuals, tokens, bitCounts, predictorCount);
 
-        // The token rows come first, then the bit count rows, then the rows of the properties that are not static.
-        int capacity = this.capacity;
-        Span<byte> byteRows = this.byteRowOwner!.Memory.Span;
-        Span<ushort> shortRows = this.shortRowOwner!.Memory.Span;
-        for (int i = 0, offset = index; i < predictorCount; i++, offset += capacity)
+        // The staging rows have the layout of the rows with a stride of one batch: the token rows, the bit count rows, then the rows
+        // of the properties that are not static.
+        int index = this.stagedCount;
+        for (int i = 0, offset = index; i < predictorCount; i++, offset += BatchSize)
         {
-            byteRows[offset] = (byte)tokens[i];
-            byteRows[offset + (predictorCount * capacity)] = (byte)bitCounts[i];
+            stagedBytes[offset] = (byte)tokens[i];
+            stagedBytes[offset + (predictorCount * BatchSize)] = (byte)bitCounts[i];
         }
 
         // The static properties use their own property numbers, which are also their row indices. Each property value is a map read.
         // Only the sampled columns need it, so the loops gather one column.
         int staticCount = this.StaticPropertyCount;
-        ReadOnlySpan<ushort> staticMappings = this.staticMappingOwner!.Memory.Span;
-        for (int i = 0, offset = index, map = PropertyRange; i < staticCount; i++, offset += capacity, map += MappingLength)
+        for (int i = 0, offset = index, map = PropertyRange; i < staticCount; i++, offset += BatchSize, map += MappingLength)
         {
-            shortRows[offset] = staticMappings[map + Math.Clamp(rowProperties[(i * stride) + column], -PropertyRange, PropertyRange)];
+            stagedShorts[offset] = staticMappings[map + Math.Clamp(rowProperties[(i * stride) + column], -PropertyRange, PropertyRange)];
         }
 
-        ReadOnlySpan<byte> mappings = this.mappingOwner!.Memory.Span;
-        int propertyOffset = (2 * predictorCount * capacity) + index;
-        for (int i = staticCount, offset = propertyOffset, map = PropertyRange; i < this.PropertyCount; i++, offset += capacity, map += MappingLength)
+        int propertyOffset = (2 * predictorCount * BatchSize) + index;
+        for (int i = staticCount, offset = propertyOffset, map = PropertyRange; i < this.PropertyCount; i++, offset += BatchSize, map += MappingLength)
         {
-            byteRows[offset] = mappings[map + Math.Clamp(rowProperties[(this.properties[i] * stride) + column], -PropertyRange, PropertyRange)];
+            stagedBytes[offset] = mappings[map + Math.Clamp(rowProperties[(this.properties[i] * stride) + column], -PropertyRange, PropertyRange)];
         }
 
-        shortRows[(staticCount * capacity) + index] = 1;
         this.SampleCount++;
-        if (!this.AddToTableAndMerge(index, byteRows, shortRows))
-        {
-            this.DistinctSampleCount++;
-        }
+        this.stagedCount = index + 1;
+        return this.stagedCount == BatchSize;
     }
 
     /// <summary>
-    /// Releases the deduplication table after the last sample.
+    /// Commits a full batch or the final partial batch of a channel. A staged sample equal to an earlier sample only increments
+    /// that sample's count.
     /// </summary>
-    public void AllSamplesDone()
+    /// <remarks>
+    /// <para>
+    /// The result is the same as one sample at a time in staging order. During a batch, a table entry with a stored sample can only
+    /// become unused, because only a new sample goes into an unused entry. So the compares with the stored samples of the entries run
+    /// first, row by row. Each row keeps only the candidates that are still equal, so most candidates stop at the first rows.
+    /// </para>
+    /// <para>
+    /// The merge then runs in staging order. An entry that still holds its stored sample uses the result of the row compare. An entry
+    /// with a new sample of the same batch compares the staging rows. The new samples then go into the rows, one row at a time.
+    /// </para>
+    /// </remarks>
+    /// <param name="rows">The prepared sample storage.</param>
+    /// <param name="stagedBytes">The rows from <see cref="StagedBytes"/>.</param>
+    /// <param name="stagedShorts">The rows from <see cref="StagedShorts"/>.</param>
+    /// <param name="table">The table from <see cref="Table"/>.</param>
+    /// <param name="batchWork">The work entries reserved for the channel.</param>
+    /// <param name="hashes">The sample hashes reserved for the channel.</param>
+    public void FlushSamples(
+        SampleRows rows,
+        ReadOnlySpan<byte> stagedBytes,
+        ReadOnlySpan<ushort> stagedShorts,
+        Span<uint> table,
+        Span<int> batchWork,
+        Span<ulong> hashes)
     {
-        this.tableOwner?.Dispose();
-        this.tableOwner = null;
-        this.tableLength = 0;
-    }
-
-    /// <summary>
-    /// Swaps two samples in all rows. Does nothing when both indices are equal.
-    /// </summary>
-    /// <param name="a">The first sample.</param>
-    /// <param name="b">The second sample.</param>
-    public void Swap(int a, int b)
-    {
-        if (a == b)
+        int count = this.stagedCount;
+        if (count == 0)
         {
             return;
         }
 
-        // The count row is the last 16-bit row, so the 16-bit loop swaps the counts too.
-        Span<byte> byteRows = this.byteRowOwner!.Memory.Span;
-        for (int i = 0, offset = 0; i < this.ByteRowCount; i++, offset += this.capacity)
+        this.stagedCount = 0;
+        Span<int> firsts = batchWork[..BatchSize];
+        Span<int> seconds = batchWork.Slice(BatchSize, BatchSize);
+        Span<int> matches = batchWork.Slice(2 * BatchSize, BatchSize);
+        Span<int> candidates = batchWork.Slice(3 * BatchSize, 2 * BatchSize);
+        Span<int> candidateEntries = batchWork.Slice(5 * BatchSize, 2 * BatchSize);
+        Span<int> newSamples = batchWork.Slice(7 * BatchSize, BatchSize);
+        Span<int> newCounts = batchWork.Slice(8 * BatchSize, BatchSize);
+        this.HashStaged(stagedBytes, stagedShorts, count, hashes, firsts, seconds);
+
+        // A candidate is a staged sample and a table entry with a stored sample. Its code is the staged sample times two plus the
+        // choice: 0 for the first entry and 1 for the second entry. An unused entry is greater than all sample indices, so one compare
+        // excludes it.
+        uint stored = (uint)this.DistinctSampleCount;
+        int candidateCount = 0;
+        matches[..count].Clear();
+        for (int i = 0; i < count; i++)
         {
-            (byteRows[offset + a], byteRows[offset + b]) = (byteRows[offset + b], byteRows[offset + a]);
+            uint entry = table[firsts[i]];
+            if (entry < stored)
+            {
+                candidates[candidateCount] = i << 1;
+                candidateEntries[candidateCount++] = (int)entry;
+            }
+
+            entry = table[seconds[i]];
+            if (entry < stored)
+            {
+                candidates[candidateCount] = (i << 1) | 1;
+                candidateEntries[candidateCount++] = (int)entry;
+            }
         }
 
-        Span<ushort> shortRows = this.shortRowOwner!.Memory.Span;
-        for (int i = 0, offset = 0; i <= this.StaticPropertyCount; i++, offset += this.capacity)
+        int byteRowCount = this.ByteRowCount;
+        int staticCount = this.StaticPropertyCount;
+        for (int row = 0; row < byteRowCount && candidateCount > 0; row++)
         {
-            (shortRows[offset + a], shortRows[offset + b]) = (shortRows[offset + b], shortRows[offset + a]);
+            candidateCount = KeepEqual(
+                rows.GetByteRow(row),
+                stagedBytes.Slice(row * BatchSize, count),
+                candidates,
+                candidateEntries,
+                candidateCount);
         }
+
+        for (int row = 0; row < staticCount && candidateCount > 0; row++)
+        {
+            candidateCount = KeepEqual(
+                rows.GetShortRow(row),
+                stagedShorts.Slice(row * BatchSize, count),
+                candidates,
+                candidateEntries,
+                candidateCount);
+        }
+
+        // Bit 0 of a match flag is the first entry and bit 1 is the second entry.
+        foreach (int candidate in candidates[..candidateCount])
+        {
+            matches[candidate >> 1] |= 1 << (candidate & 1);
+        }
+
+        // The merge in staging order. A new sample gets the next index after the stored samples and the earlier new samples.
+        SampleRow<ushort> counts = this.GetCounts(rows);
+        int newCount = 0;
+        for (int i = 0; i < count; i++)
+        {
+            bool merged = false;
+            for (int choice = 0; choice < 2 && !merged; choice++)
+            {
+                int slot = choice == 0 ? firsts[i] : seconds[i];
+                uint entry = table[slot];
+                if (entry == UnusedEntry)
+                {
+                    continue;
+                }
+
+                bool same = entry < stored
+                    ? ((matches[i] >> choice) & 1) != 0
+                    : this.IsSameStagedSample(stagedBytes, stagedShorts, i, newSamples[(int)(entry - stored)]);
+
+                if (!same)
+                {
+                    continue;
+                }
+
+                // A count at its limit leaves the table, so later equal samples start a new sample.
+                int total = entry < stored ? ++counts[(int)entry] : ++newCounts[(int)(entry - stored)];
+                if (total == ushort.MaxValue)
+                {
+                    table[slot] = UnusedEntry;
+                }
+
+                merged = true;
+            }
+
+            if (!merged)
+            {
+                AddToTable(table, firsts[i], seconds[i], (int)stored + newCount);
+                newSamples[newCount] = i;
+                newCounts[newCount++] = 1;
+            }
+        }
+
+        if (newCount == 0)
+        {
+            return;
+        }
+
+        // Deduplication has finished, so the append knows exactly how many new slots it needs. The hash table stays in place.
+        if (newCount > int.MaxValue - (int)stored)
+        {
+            throw new ImageFormatException("The JPEG XL modular stream has too many tree samples.");
+        }
+
+        int required = (int)stored + newCount;
+        if (required > this.capacity)
+        {
+            long grown = this.capacity + Math.Max(this.capacity / 2L, 64);
+            rows = this.Grow((int)Math.Max(required, Math.Min(int.MaxValue, grown)));
+
+            // Growth replaces the backing buffers, so the count view must follow the new rows.
+            counts = this.GetCounts(rows);
+        }
+
+        // Each row gets the values of the new samples in staging order.
+        ReadOnlySpan<int> order = newSamples[..newCount];
+        for (int row = 0; row < byteRowCount; row++)
+        {
+            SampleRow<byte> destination = rows.GetByteRow(row);
+            Gather(stagedBytes.Slice(row * BatchSize, count), order, destination, (int)stored);
+        }
+
+        for (int row = 0; row < staticCount; row++)
+        {
+            Gather(stagedShorts.Slice(row * BatchSize, count), order, rows.GetShortRow(row), (int)stored);
+        }
+
+        // Convert each contiguous part of the append. Every count fits in ushort.
+        for (int written = 0; written < newCount;)
+        {
+            Span<ushort> destination = counts.GetSpan((int)stored + written, newCount - written);
+            TensorPrimitives.ConvertTruncating<int, ushort>(newCounts.Slice(written, destination.Length), destination);
+            written += destination.Length;
+        }
+
+        this.DistinctSampleCount = required;
+    }
+
+    /// <summary>
+    /// Finishes collection and returns the property rows available for split search.
+    /// </summary>
+    /// <returns>The allocated rows when there are distinct samples, otherwise null.</returns>
+    public SampleRows? FinishSampling()
+    {
+        if (this.PredictorCount == 0 || this.DistinctSampleCount == 0)
+        {
+            return null;
+        }
+
+        // The deduplication table is no longer used. Keep its storage for the next tree.
+        this.tableLength = 0;
+        return this.sampleRows;
+    }
+
+    /// <summary>
+    /// Sorts the samples of a node by one property: the samples at or below the split value move before <paramref name="position"/>,
+    /// and the others move after it.
+    /// </summary>
+    /// <param name="rows">The prepared sample storage.</param>
+    /// <param name="index">The property row.</param>
+    /// <param name="begin">The first sample of the node.</param>
+    /// <param name="position">The first sample above the split after the sort.</param>
+    /// <param name="end">The sample after the node.</param>
+    /// <param name="value">The quantized split value.</param>
+    public void SplitSamples(SampleRows rows, int index, int begin, int position, int end, int value)
+    {
+        Span<int> work = this.batchOwner!.GetSpan();
+        Span<int> lowers = work[..BatchSize];
+        Span<int> uppers = work.Slice(BatchSize, BatchSize);
+        if (index < this.StaticPropertyCount)
+        {
+            this.SplitSamples(rows, rows.GetShortRow(index), begin, position, end, value, lowers, uppers);
+        }
+        else
+        {
+            this.SplitSamples(rows, this.GetProperties(rows, index - this.StaticPropertyCount), begin, position, end, value, lowers, uppers);
+        }
+    }
+
+    /// <summary>
+    /// Clears the reusable histograms before the property sampling pass.
+    /// </summary>
+    /// <param name="pixels">The signed and absolute histograms for pixel values.</param>
+    /// <param name="differences">The signed and absolute histograms for differences to the neighboring pixel.</param>
+    public void PreparePropertyHistograms(out PropertyHistogram pixels, out PropertyHistogram differences)
+    {
+        Span<uint> storage = JxlScratchBuffer.Rent(this.allocator, ref this.histogramOwner, ref this.histogramCapacity, 4 * SampleHistogramLength);
+        storage.Clear();
+        pixels = new PropertyHistogram(storage[..(2 * SampleHistogramLength)]);
+        differences = new PropertyHistogram(storage[(2 * SampleHistogramLength)..]);
     }
 
     /// <summary>
@@ -527,29 +916,33 @@ internal sealed class JxlModularTreeSamples : IDisposable
     /// <param name="multiplierInfo">The multiplier boxes.</param>
     /// <param name="groupSampleCounts">The number of samples of each stream ID.</param>
     /// <param name="channelSampleCounts">The number of samples of each channel.</param>
-    /// <param name="pixelSamples">The collected sample values. The method makes them absolute.</param>
-    /// <param name="differenceSamples">The collected differences to the left sample. The method makes them absolute.</param>
+    /// <param name="pixels">The histograms of the selected pixel values.</param>
+    /// <param name="differences">The histograms of the differences to the neighboring pixel.</param>
     /// <param name="maxPropertyValues">The largest number of quantized values of one property, at most 256.</param>
     public void PreQuantizeProperties(
         JxlModularPropertyRange range,
         ReadOnlySpan<JxlModularMultiplierInfo> multiplierInfo,
         ReadOnlySpan<uint> groupSampleCounts,
         ReadOnlySpan<uint> channelSampleCounts,
-        Span<int> pixelSamples,
-        Span<int> differenceSamples,
+        PropertyHistogram pixels,
+        PropertyHistogram differences,
         int maxPropertyValues)
     {
         // A threshold row holds the largest of: the quantile thresholds (fewer than maxPropertyValues), the 55 fixed weighted predictor
         // thresholds, and the multiplier box edges (two for each box and static property).
-        this.thresholdStride = Math.Max(Math.Max(maxPropertyValues, WeightedThresholds55.Length), 2 * multiplierInfo.Length);
-        this.thresholdOwner?.Dispose();
-        this.thresholdOwner = this.allocator.Allocate<int>(this.PropertyCount * this.thresholdStride);
-        Span<int> thresholds = this.thresholdOwner.Memory.Span;
+        int thresholdStride = Math.Max(Math.Max(maxPropertyValues, WeightedThresholds55.Length), 2 * multiplierInfo.Length);
+        this.thresholdStride = thresholdStride;
+        Span<int> thresholds = JxlScratchBuffer.Rent(this.allocator, ref this.thresholdOwner, ref this.thresholdCapacity, this.PropertyCount * thresholdStride);
+
+        // The work entries are the channel edges and the stream ID edges, two of each for each multiplier box, then the four sample
+        // threshold rows.
+        int edgeLength = 2 * multiplierInfo.Length;
+        Span<int> work = JxlScratchBuffer.Rent(
+            this.allocator, ref this.quantizationOwner, ref this.quantizationCapacity, (2 * edgeLength) + (4 * thresholdStride));
 
         // The multiplier box edges that are not edges of the complete range force the channel and stream ID thresholds.
-        using IMemoryOwner<int> edgeOwner = this.allocator.Allocate<int>(Math.Max(4 * multiplierInfo.Length, 1));
-        Span<int> channelEdges = edgeOwner.Memory.Span[..(2 * multiplierInfo.Length)];
-        Span<int> groupEdges = edgeOwner.Memory.Span.Slice(2 * multiplierInfo.Length, 2 * multiplierInfo.Length);
+        Span<int> channelEdges = work[..edgeLength];
+        Span<int> groupEdges = work.Slice(edgeLength, edgeLength);
         int channelEdgeCount = 0;
         int groupEdgeCount = 0;
         foreach (ref readonly JxlModularMultiplierInfo info in multiplierInfo)
@@ -579,32 +972,30 @@ internal sealed class JxlModularTreeSamples : IDisposable
         channelEdgeCount = SortUnique(channelEdges[..channelEdgeCount]);
         groupEdgeCount = SortUnique(groupEdges[..groupEdgeCount]);
 
-        // The sample thresholds are computed once on first use. The absolute thresholds first compute the signed thresholds, then make
-        // the samples absolute in place. An empty threshold list is computed again on its next use.
-        using IMemoryOwner<int> sampleThresholdOwner = this.allocator.Allocate<int>(4 * this.thresholdStride);
-        Span<int> pixelThresholds = sampleThresholdOwner.Memory.Span[..this.thresholdStride];
-        Span<int> absolutePixelThresholds = sampleThresholdOwner.Memory.Span.Slice(this.thresholdStride, this.thresholdStride);
-        Span<int> differenceThresholds = sampleThresholdOwner.Memory.Span.Slice(2 * this.thresholdStride, this.thresholdStride);
-        Span<int> absoluteDifferenceThresholds = sampleThresholdOwner.Memory.Span.Slice(3 * this.thresholdStride, this.thresholdStride);
+        // libjxl caches nonempty signed thresholds before making the samples absolute. If the signed thresholds are empty, a later
+        // property recomputes them from the now absolute samples. Switch the active histogram to keep that behavior.
+        ReadOnlySpan<uint> pixelHistogram = pixels.Signed;
+        ReadOnlySpan<uint> differenceHistogram = differences.Signed;
+        Span<int> sampleThresholds = work[(2 * edgeLength)..];
+        Span<int> pixelThresholds = sampleThresholds[..thresholdStride];
+        Span<int> absolutePixelThresholds = sampleThresholds.Slice(thresholdStride, thresholdStride);
+        Span<int> differenceThresholds = sampleThresholds.Slice(2 * thresholdStride, thresholdStride);
+        Span<int> absoluteDifferenceThresholds = sampleThresholds.Slice(3 * thresholdStride, thresholdStride);
 
-        // The sample histogram covers the clamped sample values -512 to 512. Each quantile computation clears and reuses it.
-        using IMemoryOwner<uint> histogramOwner = this.allocator.Allocate<uint>((2 * SampleRange) + 1);
-        Span<uint> histogram = histogramOwner.Memory.Span;
         int pixelCount = 0;
         int absolutePixelCount = 0;
         int differenceCount = 0;
         int absoluteDifferenceCount = 0;
 
         int dynamicCount = this.PropertyCount - this.StaticPropertyCount;
-        this.staticMappingOwner?.Dispose();
-        this.mappingOwner?.Dispose();
-        this.staticMappingOwner = this.allocator.Allocate<ushort>(Math.Max(this.StaticPropertyCount, 1) * MappingLength);
-        this.mappingOwner = this.allocator.Allocate<byte>(Math.Max(dynamicCount, 1) * MappingLength);
+        Span<ushort> staticMappings = JxlScratchBuffer.Rent(
+            this.allocator, ref this.staticMappingOwner, ref this.staticMappingCapacity, Math.Max(this.StaticPropertyCount, 1) * MappingLength);
+        Span<byte> mappings = JxlScratchBuffer.Rent(this.allocator, ref this.mappingOwner, ref this.mappingCapacity, Math.Max(dynamicCount, 1) * MappingLength);
 
         for (int i = 0; i < this.PropertyCount; i++)
         {
             int property = this.properties[i];
-            Span<int> row = thresholds.Slice(i * this.thresholdStride, this.thresholdStride);
+            Span<int> row = thresholds.Slice(i * thresholdStride, thresholdStride);
             int count;
 
             // A reference property row has 4 properties: the absolute value, the value, the absolute and the signed gradient residual.
@@ -637,7 +1028,7 @@ internal sealed class JxlModularTreeSamples : IDisposable
             {
                 if (pixelCount == 0)
                 {
-                    pixelCount = QuantizeSamples(pixelSamples, maxPropertyValues, histogram, pixelThresholds);
+                    pixelCount = QuantizeSampleHistogram(pixelHistogram, maxPropertyValues, pixelThresholds);
                 }
 
                 count = CopyThresholds(pixelThresholds[..pixelCount], row);
@@ -648,11 +1039,11 @@ internal sealed class JxlModularTreeSamples : IDisposable
                 {
                     if (pixelCount == 0)
                     {
-                        pixelCount = QuantizeSamples(pixelSamples, maxPropertyValues, histogram, pixelThresholds);
+                        pixelCount = QuantizeSampleHistogram(pixelHistogram, maxPropertyValues, pixelThresholds);
                     }
 
-                    JxlSampleConverter.Encode(pixelSamples, pixelSamples, default(AbsoluteOperator));
-                    absolutePixelCount = QuantizeSamples(pixelSamples, maxPropertyValues, histogram, absolutePixelThresholds);
+                    pixelHistogram = pixels.Absolute;
+                    absolutePixelCount = QuantizeSampleHistogram(pixelHistogram, maxPropertyValues, absolutePixelThresholds);
                 }
 
                 count = CopyThresholds(absolutePixelThresholds[..absolutePixelCount], row);
@@ -663,11 +1054,11 @@ internal sealed class JxlModularTreeSamples : IDisposable
                 {
                     if (differenceCount == 0)
                     {
-                        differenceCount = QuantizeSamples(differenceSamples, maxPropertyValues, histogram, differenceThresholds);
+                        differenceCount = QuantizeSampleHistogram(differenceHistogram, maxPropertyValues, differenceThresholds);
                     }
 
-                    JxlSampleConverter.Encode(differenceSamples, differenceSamples, default(AbsoluteOperator));
-                    absoluteDifferenceCount = QuantizeSamples(differenceSamples, maxPropertyValues, histogram, absoluteDifferenceThresholds);
+                    differenceHistogram = differences.Absolute;
+                    absoluteDifferenceCount = QuantizeSampleHistogram(differenceHistogram, maxPropertyValues, absoluteDifferenceThresholds);
                 }
 
                 count = CopyThresholds(absoluteDifferenceThresholds[..absoluteDifferenceCount], row);
@@ -681,7 +1072,7 @@ internal sealed class JxlModularTreeSamples : IDisposable
             {
                 if (differenceCount == 0)
                 {
-                    differenceCount = QuantizeSamples(differenceSamples, maxPropertyValues, histogram, differenceThresholds);
+                    differenceCount = QuantizeSampleHistogram(differenceHistogram, maxPropertyValues, differenceThresholds);
                 }
 
                 count = CopyThresholds(differenceThresholds[..differenceCount], row);
@@ -690,11 +1081,11 @@ internal sealed class JxlModularTreeSamples : IDisposable
             this.thresholdCounts[i] = count;
             if (i < this.StaticPropertyCount)
             {
-                BuildMap(row[..count], this.staticMappingOwner.Memory.Span.Slice(i * MappingLength, MappingLength));
+                BuildMap(row[..count], staticMappings.Slice(i * MappingLength, MappingLength));
             }
             else
             {
-                BuildMap(row[..count], this.mappingOwner.Memory.Span.Slice((i - this.StaticPropertyCount) * MappingLength, MappingLength));
+                BuildMap(row[..count], mappings.Slice((i - this.StaticPropertyCount) * MappingLength, MappingLength));
             }
         }
     }
@@ -702,18 +1093,28 @@ internal sealed class JxlModularTreeSamples : IDisposable
     /// <inheritdoc/>
     public void Dispose()
     {
-        this.byteRowOwner?.Dispose();
-        this.shortRowOwner?.Dispose();
+        this.sampleRows?.Dispose();
+        this.stagedByteOwner?.Dispose();
+        this.stagedShortOwner?.Dispose();
+        this.batchOwner?.Dispose();
+        this.hashOwner?.Dispose();
         this.tableOwner?.Dispose();
         this.thresholdOwner?.Dispose();
         this.staticMappingOwner?.Dispose();
         this.mappingOwner?.Dispose();
-        this.byteRowOwner = null;
-        this.shortRowOwner = null;
+        this.quantizationOwner?.Dispose();
+        this.histogramOwner?.Dispose();
+        this.sampleRows = null;
+        this.stagedByteOwner = null;
+        this.stagedShortOwner = null;
+        this.batchOwner = null;
+        this.hashOwner = null;
         this.tableOwner = null;
         this.thresholdOwner = null;
         this.staticMappingOwner = null;
         this.mappingOwner = null;
+        this.quantizationOwner = null;
+        this.histogramOwner = null;
     }
 
     /// <summary>
@@ -861,32 +1262,18 @@ internal sealed class JxlModularTreeSamples : IDisposable
     }
 
     /// <summary>
-    /// Chooses quantile thresholds of a set of sample values from -512 to 512.
+    /// Chooses quantile thresholds of the sample histogram and converts its bin numbers back to sample values.
     /// </summary>
-    /// <param name="samples">The sample values.</param>
+    /// <param name="histogram">The counts of sample values from -512 to 512.</param>
     /// <param name="chunkCount">The number of chunks.</param>
-    /// <param name="histogram">The scratch histogram, 1025 entries. The method clears it.</param>
     /// <param name="thresholds">The thresholds, at least <paramref name="chunkCount"/> long.</param>
     /// <returns>The number of thresholds.</returns>
-    private static int QuantizeSamples(ReadOnlySpan<int> samples, int chunkCount, Span<uint> histogram, Span<int> thresholds)
+    private static int QuantizeSampleHistogram(ReadOnlySpan<uint> histogram, int chunkCount, Span<int> thresholds)
     {
-        if (samples.IsEmpty)
-        {
-            return 0;
-        }
-
-        // The histogram starts at the clamped minimum, so the clamped values index it directly.
-        int minimum = Math.Clamp(TensorPrimitives.Min(samples), -SampleRange, SampleRange);
-        histogram.Clear();
-        foreach (int sample in samples)
-        {
-            histogram[Math.Clamp(sample, -SampleRange, SampleRange) - minimum]++;
-        }
-
         int count = QuantizeHistogram(histogram, chunkCount, thresholds);
         for (int i = 0; i < count; i++)
         {
-            thresholds[i] += minimum;
+            thresholds[i] -= SampleRange;
         }
 
         return count;
@@ -936,41 +1323,316 @@ internal sealed class JxlModularTreeSamples : IDisposable
     }
 
     /// <summary>
-    /// Moves the rows to larger storage. The samples keep their indices.
+    /// Copies the values of the new samples into a row slice in staging order.
     /// </summary>
-    /// <param name="newCapacity">The new row stride, greater than the current one.</param>
-    private void Grow(int newCapacity)
+    /// <typeparam name="T">The row element type.</typeparam>
+    /// <param name="staged">The staging row of the batch.</param>
+    /// <param name="order">The staged sample of each new sample, in ascending order.</param>
+    /// <param name="destination">The row receiving the new samples.</param>
+    /// <param name="start">The index of the first new sample.</param>
+    private static void Gather<T>(ReadOnlySpan<T> staged, ReadOnlySpan<int> order, SampleRow<T> destination, int start)
+        where T : unmanaged
     {
-        // The 16-bit rows are the static property rows and the count row.
-        this.byteRowOwner = this.GrowRows(this.byteRowOwner, this.ByteRowCount, newCapacity);
-        this.shortRowOwner = this.GrowRows(this.shortRowOwner, this.StaticPropertyCount + 1, newCapacity);
-        this.capacity = newCapacity;
+        // A complete batch already has the right order. Both paths resolve the destination once per segment.
+        bool copyAll = order.Length == staged.Length;
+        for (int written = 0; written < order.Length;)
+        {
+            Span<T> row = destination.GetSpan(start + written, order.Length - written);
+            if (copyAll)
+            {
+                staged.Slice(written, row.Length).CopyTo(row);
+            }
+            else
+            {
+                for (int i = 0; i < row.Length; i++)
+                {
+                    row[i] = staged[order[written + i]];
+                }
+            }
+
+            written += row.Length;
+        }
     }
 
     /// <summary>
-    /// Copies the used part of each row to storage with a larger stride.
+    /// Removes the candidates whose stored sample has a different value in one row than their staged sample.
     /// </summary>
     /// <typeparam name="T">The row element type.</typeparam>
-    /// <param name="owner">The current storage, or null before the first sample.</param>
-    /// <param name="rowCount">The number of rows.</param>
-    /// <param name="newCapacity">The new row stride.</param>
-    /// <returns>The new storage.</returns>
-    private IMemoryOwner<T> GrowRows<T>(IMemoryOwner<T>? owner, int rowCount, int newCapacity)
-        where T : struct
+    /// <param name="row">The row of the stored samples.</param>
+    /// <param name="staged">The same row of the staged samples.</param>
+    /// <param name="candidates">The candidate codes: the staged sample times two plus the table entry choice.</param>
+    /// <param name="entries">The stored sample of each candidate.</param>
+    /// <param name="count">The number of candidates.</param>
+    /// <returns>The number of kept candidates, at the start of both spans.</returns>
+    private static int KeepEqual<T>(SampleRow<T> row, ReadOnlySpan<T> staged, Span<int> candidates, Span<int> entries, int count)
+        where T : unmanaged, IEquatable<T>
     {
-        IMemoryOwner<T> replacement = this.allocator.Allocate<T>(Math.Max(rowCount * newCapacity, 1));
-        if (owner is not null)
+        // The stored samples are at data-dependent indices, so the compare is a scalar gather. The kept candidates keep their order.
+        int kept = 0;
+        for (int i = 0; i < count; i++)
         {
-            Span<T> source = owner.Memory.Span;
-            Span<T> destination = replacement.Memory.Span;
-            for (int row = 0; row < rowCount; row++)
+            int candidate = candidates[i];
+            int entry = entries[i];
+            if (row[entry].Equals(staged[candidate >> 1]))
             {
-                source.Slice(row * this.capacity, this.DistinctSampleCount).CopyTo(destination.Slice(row * newCapacity, newCapacity));
+                candidates[kept] = candidate;
+                entries[kept++] = entry;
             }
-
-            owner.Dispose();
         }
 
+        return kept;
+    }
+
+    /// <summary>
+    /// Swaps pairs of samples in one row.
+    /// </summary>
+    /// <typeparam name="T">The row element type.</typeparam>
+    /// <param name="row">The row.</param>
+    /// <param name="lowers">The first sample of each pair.</param>
+    /// <param name="uppers">The second sample of each pair.</param>
+    private static void Swap<T>(SampleRow<T> row, ReadOnlySpan<int> lowers, ReadOnlySpan<int> uppers)
+        where T : unmanaged
+    {
+        // Each cursor caches its own segment. Both views still refer to the same samples.
+        SampleRow<T> upperRow = row;
+        for (int i = 0; i < lowers.Length; i++)
+        {
+            ref T lower = ref row[lowers[i]];
+            ref T upper = ref upperRow[uppers[i]];
+            (lower, upper) = (upper, lower);
+        }
+    }
+
+    /// <summary>
+    /// Combines one row of byte values into the hash of each sample.
+    /// </summary>
+    /// <typeparam name="TOperator">The hash step.</typeparam>
+    /// <param name="hashes">The hash of each sample.</param>
+    /// <param name="values">The value of each sample, as long as <paramref name="hashes"/>.</param>
+    private static void Combine<TOperator>(Span<ulong> hashes, ReadOnlySpan<byte> values)
+        where TOperator : IHashOperator
+    {
+        ref ulong hash = ref MemoryMarshal.GetReference(hashes);
+        ref byte value = ref MemoryMarshal.GetReference(values);
+        nuint length = (nuint)values.Length;
+        nuint i = 0;
+
+        // Each block reads 8 bytes as one 64-bit value into the low half of a vector, and widens them to 8 16-bit lanes. Each
+        // lane is one sample, so the hash steps of the lanes are independent.
+        if (Vector128.IsHardwareAccelerated)
+        {
+            for (; i + 8 <= length; i += 8)
+            {
+                Vector128<byte> packed = Vector128.CreateScalarUnsafe(Unsafe.ReadUnaligned<ulong>(ref Unsafe.Add(ref value, i))).AsByte();
+                Combine<TOperator>(ref Unsafe.Add(ref hash, i), Vector128.WidenLower(packed));
+            }
+        }
+
+        for (; i < length; i++)
+        {
+            Unsafe.Add(ref hash, i) = TOperator.Invoke(Unsafe.Add(ref hash, i), Unsafe.Add(ref value, i));
+        }
+    }
+
+    /// <summary>
+    /// Combines one row of 16-bit values into the hash of each sample.
+    /// </summary>
+    /// <typeparam name="TOperator">The hash step.</typeparam>
+    /// <param name="hashes">The hash of each sample.</param>
+    /// <param name="values">The value of each sample, as long as <paramref name="hashes"/>.</param>
+    private static void Combine<TOperator>(Span<ulong> hashes, ReadOnlySpan<ushort> values)
+        where TOperator : IHashOperator
+    {
+        ref ulong hash = ref MemoryMarshal.GetReference(hashes);
+        ref ushort value = ref MemoryMarshal.GetReference(values);
+        nuint length = (nuint)values.Length;
+        nuint i = 0;
+
+        // Each block reads 8 16-bit lanes, one sample in each lane.
+        if (Vector128.IsHardwareAccelerated)
+        {
+            for (; i + 8 <= length; i += 8)
+            {
+                Combine<TOperator>(ref Unsafe.Add(ref hash, i), Vector128.LoadUnsafe(ref value, i));
+            }
+        }
+
+        for (; i < length; i++)
+        {
+            Unsafe.Add(ref hash, i) = TOperator.Invoke(Unsafe.Add(ref hash, i), Unsafe.Add(ref value, i));
+        }
+    }
+
+    /// <summary>
+    /// Combines 8 values into the hashes of 8 samples.
+    /// </summary>
+    /// <typeparam name="TOperator">The hash step.</typeparam>
+    /// <param name="hash">The hash of the first sample. The 7 hashes after it are the hashes of the other samples.</param>
+    /// <param name="values">The value of each sample, one in each 16-bit lane.</param>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static void Combine<TOperator>(ref ulong hash, Vector128<ushort> values)
+        where TOperator : IHashOperator
+    {
+        // The values widen to 64-bit lanes, so each lane does the scalar 64-bit step with wraparound. The 512-bit path widens the low
+        // 8 lanes twice. The 256-bit path widens to 8 32-bit lanes, then to two vectors of 4 64-bit lanes. The 128-bit path makes
+        // four vectors of 2 64-bit lanes.
+        if (Vector512.IsHardwareAccelerated)
+        {
+            Vector512<ulong> wide = Vector512.WidenLower(Vector512.WidenLower(values.ToVector256Unsafe().ToVector512Unsafe()));
+            TOperator.Invoke(Vector512.LoadUnsafe(ref hash), wide).StoreUnsafe(ref hash);
+            return;
+        }
+
+        if (Vector256.IsHardwareAccelerated)
+        {
+            Vector256<uint> wide = Vector256.WidenLower(values.ToVector256Unsafe());
+            TOperator.Invoke(Vector256.LoadUnsafe(ref hash), Vector256.WidenLower(wide)).StoreUnsafe(ref hash);
+            TOperator.Invoke(Vector256.LoadUnsafe(ref hash, 4), Vector256.WidenUpper(wide)).StoreUnsafe(ref hash, 4);
+            return;
+        }
+
+        Vector128<uint> lower = Vector128.WidenLower(values);
+        Vector128<uint> upper = Vector128.WidenUpper(values);
+        TOperator.Invoke(Vector128.LoadUnsafe(ref hash), Vector128.WidenLower(lower)).StoreUnsafe(ref hash);
+        TOperator.Invoke(Vector128.LoadUnsafe(ref hash, 2), Vector128.WidenUpper(lower)).StoreUnsafe(ref hash, 2);
+        TOperator.Invoke(Vector128.LoadUnsafe(ref hash, 4), Vector128.WidenLower(upper)).StoreUnsafe(ref hash, 4);
+        TOperator.Invoke(Vector128.LoadUnsafe(ref hash, 6), Vector128.WidenUpper(upper)).StoreUnsafe(ref hash, 6);
+    }
+
+    /// <summary>
+    /// Gets the table entry of each hash: bits 16 and up, masked to the table length.
+    /// </summary>
+    /// <param name="hashes">The hashes.</param>
+    /// <param name="mask">The table length minus one.</param>
+    /// <param name="entries">The table entry of each hash.</param>
+    private static void GetEntries(ReadOnlySpan<ulong> hashes, int mask, Span<int> entries)
+    {
+        ref ulong hash = ref MemoryMarshal.GetReference(hashes);
+        ref int entry = ref MemoryMarshal.GetReference(entries);
+        nuint length = (nuint)hashes.Length;
+        nuint i = 0;
+
+        // Each 64-bit lane is one hash. The masked entry is less than 2^31, so the narrow of two vectors to one vector of 32-bit lanes
+        // keeps it, and each lane gives the scalar result.
+        if (Vector512.IsHardwareAccelerated)
+        {
+            Vector512<ulong> maskVector = Vector512.Create((ulong)mask);
+            for (; i + 16 <= length; i += 16)
+            {
+                Vector512<ulong> low = Vector512.ShiftRightLogical(Vector512.LoadUnsafe(ref hash, i), 16) & maskVector;
+                Vector512<ulong> high = Vector512.ShiftRightLogical(Vector512.LoadUnsafe(ref hash, i + 8), 16) & maskVector;
+                Vector512.Narrow(low, high).AsInt32().StoreUnsafe(ref entry, i);
+            }
+        }
+        else if (Vector256.IsHardwareAccelerated)
+        {
+            Vector256<ulong> maskVector = Vector256.Create((ulong)mask);
+            for (; i + 8 <= length; i += 8)
+            {
+                Vector256<ulong> low = Vector256.ShiftRightLogical(Vector256.LoadUnsafe(ref hash, i), 16) & maskVector;
+                Vector256<ulong> high = Vector256.ShiftRightLogical(Vector256.LoadUnsafe(ref hash, i + 4), 16) & maskVector;
+                Vector256.Narrow(low, high).AsInt32().StoreUnsafe(ref entry, i);
+            }
+        }
+        else if (Vector128.IsHardwareAccelerated)
+        {
+            Vector128<ulong> maskVector = Vector128.Create((ulong)mask);
+            for (; i + 4 <= length; i += 4)
+            {
+                Vector128<ulong> low = Vector128.ShiftRightLogical(Vector128.LoadUnsafe(ref hash, i), 16) & maskVector;
+                Vector128<ulong> high = Vector128.ShiftRightLogical(Vector128.LoadUnsafe(ref hash, i + 2), 16) & maskVector;
+                Vector128.Narrow(low, high).AsInt32().StoreUnsafe(ref entry, i);
+            }
+        }
+
+        for (; i < length; i++)
+        {
+            Unsafe.Add(ref entry, i) = (int)((Unsafe.Add(ref hash, i) >> 16) & (ulong)mask);
+        }
+    }
+
+    /// <summary>
+    /// Allocates or grows both sample buffers while preserving the existing sample indices.
+    /// </summary>
+    /// <param name="newCapacity">The minimum number of sample slots to reserve.</param>
+    /// <returns>The prepared sample storage.</returns>
+    private SampleRows Grow(int newCapacity)
+    {
+        int byteCount = this.ByteRowCount;
+        int shortCount = this.StaticPropertyCount + 1;
+        SampleRows rows;
+        if (this.sampleRows is { } existing)
+        {
+            // Keep the storage object stable while replacing either backing buffer. Callers can obtain fresh row views after a growth.
+            int byteStride = existing.ByteStride;
+            existing.Bytes = this.GrowRows(existing.Bytes, byteCount, newCapacity, ref byteStride);
+            existing.ByteStride = byteStride;
+
+            int shortStride = existing.ShortStride;
+            existing.Shorts = this.GrowRows(existing.Shorts, shortCount, newCapacity, ref shortStride);
+            existing.ShortStride = shortStride;
+            rows = existing;
+        }
+        else
+        {
+            int byteStride = 0;
+            int shortStride = 0;
+            Buffer2D<byte> bytes = this.GrowRows<byte>(null, byteCount, newCapacity, ref byteStride);
+            Buffer2D<ushort>? shorts = null;
+            try
+            {
+                shorts = this.GrowRows<ushort>(null, shortCount, newCapacity, ref shortStride);
+                rows = new SampleRows(bytes, byteStride, shorts, shortStride);
+                this.sampleRows = rows;
+            }
+            catch
+            {
+                shorts?.Dispose();
+                bytes.Dispose();
+                throw;
+            }
+        }
+
+        this.capacity = newCapacity;
+        return rows;
+    }
+
+    /// <summary>
+    /// Grows the property storage while keeping the sample indices in each row.
+    /// </summary>
+    /// <typeparam name="T">The row element type.</typeparam>
+    /// <param name="rows">The current storage, or null before the first sample.</param>
+    /// <param name="rowCount">The number of properties to store.</param>
+    /// <param name="newCapacity">The minimum number of sample slots per property.</param>
+    /// <param name="rowStride">The number of sample slots between properties, updated after a successful growth.</param>
+    /// <returns>The storage for the requested capacity.</returns>
+    private Buffer2D<T> GrowRows<T>(Buffer2D<T>? rows, int rowCount, int newCapacity, ref int rowStride)
+        where T : unmanaged
+    {
+        if (rows is not null && rowStride >= newCapacity && rows.Height / (rowStride / rows.Width) >= rowCount)
+        {
+            return rows;
+        }
+
+        // A physical row holds at most one sample batch. A property can occupy many physical rows,
+        // so growing the sample count adds rows without increasing the allocator's row alignment.
+        int width = Math.Min(newCapacity, BatchSize);
+        int blocks = ((newCapacity - 1) / width) + 1;
+        int newStride = blocks * width;
+        Buffer2D<T> replacement = this.allocator.Allocate2D<T>(width, blocks * rowCount);
+        if (rows is not null)
+        {
+            // Copy logical property rows, with the memory group handling segment boundaries and the padding between properties.
+            int count = this.DistinctSampleCount;
+            if (count > 0)
+            {
+                rows.MemoryGroup.CopyTo(rowStride, replacement.MemoryGroup, newStride, count, rowCount);
+            }
+
+            rows.Dispose();
+        }
+
+        rowStride = newStride;
         return replacement;
     }
 
@@ -979,10 +1641,14 @@ internal sealed class JxlModularTreeSamples : IDisposable
     /// </summary>
     /// <remarks>
     /// The entries below the smaller of the old and new lengths stay in place, as a resized vector keeps them, and the new entries
-    /// are unused. The samples then go into the table again in index order. A saturated sample does not go into the table.
+    /// are unused. The samples then go into the table again in index order. A saturated sample does not go into the table. Each batch
+    /// of samples copies its rows into the staging rows, so the hashes use the staging code.
     /// </remarks>
+    /// <param name="rows">The prepared sample storage.</param>
     /// <param name="logSize">The base-two logarithm of the new table length.</param>
-    private void InitTable(int logSize)
+    /// <param name="batchWork">The work entries reserved for the channel.</param>
+    /// <param name="hashes">The sample hashes reserved for the channel.</param>
+    private void InitTable(SampleRows rows, int logSize, Span<int> batchWork, Span<ulong> hashes)
     {
         int size = 1 << logSize;
         if (this.tableLength == size)
@@ -990,160 +1656,138 @@ internal sealed class JxlModularTreeSamples : IDisposable
             return;
         }
 
-        IMemoryOwner<uint> replacement = this.allocator.Allocate<uint>(size);
-        Span<uint> table = replacement.Memory.Span;
+        // Storage with enough entries keeps the table, so the kept entries stay in place. Only storage that is too short moves.
         int kept = Math.Min(size, this.tableLength);
-        if (this.tableOwner is not null)
-        {
-            this.tableOwner.Memory.Span[..kept].CopyTo(table);
-            this.tableOwner.Dispose();
-        }
-
+        Span<uint> table = JxlScratchBuffer.Grow(this.allocator, ref this.tableOwner, ref this.tableCapacity, kept, size)[..size];
         table[kept..].Fill(UnusedEntry);
-        this.tableOwner = replacement;
         this.tableLength = size;
 
-        ReadOnlySpan<byte> byteRows = this.byteRowOwner!.Memory.Span;
-        ReadOnlySpan<ushort> shortRows = this.shortRowOwner!.Memory.Span;
-        ReadOnlySpan<ushort> counts = this.Counts;
-        for (int i = 0; i < counts.Length; i++)
+        // The staging rows are empty, because each channel flushes its samples before the next PrepareForSamples call.
+        Span<byte> stagedBytes = this.StagedBytes;
+        Span<ushort> stagedShorts = this.StagedShorts;
+        Span<int> firsts = batchWork[..BatchSize];
+        Span<int> seconds = batchWork.Slice(BatchSize, BatchSize);
+        int byteRowCount = this.ByteRowCount;
+        int staticCount = this.StaticPropertyCount;
+        int sampleCount = this.DistinctSampleCount;
+        SampleRow<ushort> sampleCounts = this.GetCounts(rows);
+        for (int start = 0; start < sampleCount; start += BatchSize)
         {
-            if (counts[i] != ushort.MaxValue)
+            int count = Math.Min(BatchSize, sampleCount - start);
+            for (int row = 0; row < byteRowCount; row++)
             {
-                AddToTable(table, this.Hash1(i, byteRows, shortRows), this.Hash2(i, byteRows, shortRows), i);
+                SampleRow<byte> values = rows.GetByteRow(row);
+                values.CopyTo(start, stagedBytes.Slice(row * BatchSize, count));
+            }
+
+            for (int row = 0; row < staticCount; row++)
+            {
+                rows.GetShortRow(row).CopyTo(start, stagedShorts.Slice(row * BatchSize, count));
+            }
+
+            this.HashStaged(stagedBytes, stagedShorts, count, hashes, firsts, seconds);
+            for (int i = 0; i < count; i++)
+            {
+                if (sampleCounts[start + i] != ushort.MaxValue)
+                {
+                    AddToTable(table, firsts[i], seconds[i], start + i);
+                }
             }
         }
     }
 
     /// <summary>
-    /// Finds a sample equal to the new sample in the table. A found sample counts the new sample. Otherwise the new sample goes
-    /// into the table.
+    /// Gets the two table entries of each staged sample.
     /// </summary>
-    /// <param name="sample">The new sample, with count 1.</param>
-    /// <param name="byteRows">The byte rows.</param>
-    /// <param name="shortRows">The 16-bit rows. The count of a found sample increments.</param>
-    /// <returns>True when an equal sample was in the table.</returns>
-    private bool AddToTableAndMerge(int sample, ReadOnlySpan<byte> byteRows, Span<ushort> shortRows)
+    /// <remarks>
+    /// The first hash is a multiply-add hash of the token and the bit count of each predictor, then the static properties, then the
+    /// other properties. The second hash is a multiply-xor hash of the static properties, then the other properties, then the token
+    /// and the bit count of each predictor. Each step combines one row into the hashes of all samples, so the hash order is the row
+    /// order.
+    /// </remarks>
+    /// <param name="stagedBytes">The staging byte rows.</param>
+    /// <param name="stagedShorts">The staging static property rows.</param>
+    /// <param name="count">The number of staged samples.</param>
+    /// <param name="hashes">The hash work entries, two parts of <see cref="BatchSize"/> entries.</param>
+    /// <param name="firsts">The first table entry of each staged sample.</param>
+    /// <param name="seconds">The second table entry of each staged sample.</param>
+    private void HashStaged(
+        ReadOnlySpan<byte> stagedBytes,
+        ReadOnlySpan<ushort> stagedShorts,
+        int count,
+        Span<ulong> hashes,
+        Span<int> firsts,
+        Span<int> seconds)
     {
-        Span<uint> table = this.tableOwner!.Memory.Span;
-        int countRow = this.StaticPropertyCount * this.capacity;
-        int first = this.Hash1(sample, byteRows, shortRows);
-        int second = this.Hash2(sample, byteRows, shortRows);
-        uint entry = table[first];
-        if (entry != UnusedEntry && this.IsSameSample(sample, (int)entry, byteRows, shortRows))
-        {
-            // A count at its limit leaves the table, so later equal samples start a new sample.
-            if (++shortRows[countRow + (int)entry] == ushort.MaxValue)
-            {
-                table[first] = UnusedEntry;
-            }
-
-            return true;
-        }
-
-        entry = table[second];
-        if (entry != UnusedEntry && this.IsSameSample(sample, (int)entry, byteRows, shortRows))
-        {
-            if (++shortRows[countRow + (int)entry] == ushort.MaxValue)
-            {
-                table[second] = UnusedEntry;
-            }
-
-            return true;
-        }
-
-        AddToTable(table, first, second, sample);
-        return false;
-    }
-
-    /// <summary>
-    /// Gets the first table entry of a sample: a multiply-add hash of the token and the bit count of each predictor, then the static
-    /// properties, then the other properties.
-    /// </summary>
-    /// <param name="sample">The sample.</param>
-    /// <param name="byteRows">The byte rows.</param>
-    /// <param name="shortRows">The 16-bit rows.</param>
-    /// <returns>The table entry.</returns>
-    private int Hash1(int sample, ReadOnlySpan<byte> byteRows, ReadOnlySpan<ushort> shortRows)
-    {
-        int capacity = this.capacity;
         int predictorCount = this.PredictorCount;
-        int bitCountOffset = predictorCount * capacity;
-        ulong hash = FirstHashConstant;
-        for (int i = 0, offset = sample; i < predictorCount; i++, offset += capacity)
+        int staticCount = this.StaticPropertyCount;
+        int byteRowCount = this.ByteRowCount;
+        int bitCountRow = predictorCount * BatchSize;
+
+        Span<ulong> first = hashes[..count];
+        first.Fill(FirstHashConstant);
+        for (int i = 0, offset = 0; i < predictorCount; i++, offset += BatchSize)
         {
-            hash = (hash * FirstHashConstant) + byteRows[offset];
-            hash = (hash * FirstHashConstant) + byteRows[offset + bitCountOffset];
+            Combine<FirstHashOperator>(first, stagedBytes.Slice(offset, count));
+            Combine<FirstHashOperator>(first, stagedBytes.Slice(offset + bitCountRow, count));
         }
 
-        for (int i = 0, offset = sample; i < this.StaticPropertyCount; i++, offset += capacity)
+        for (int i = 0; i < staticCount; i++)
         {
-            hash = (hash * FirstHashConstant) + shortRows[offset];
+            Combine<FirstHashOperator>(first, stagedShorts.Slice(i * BatchSize, count));
         }
 
-        for (int i = this.StaticPropertyCount, offset = (2 * bitCountOffset) + sample; i < this.PropertyCount; i++, offset += capacity)
+        for (int row = 2 * predictorCount; row < byteRowCount; row++)
         {
-            hash = (hash * FirstHashConstant) + byteRows[offset];
+            Combine<FirstHashOperator>(first, stagedBytes.Slice(row * BatchSize, count));
         }
 
-        return (int)((hash >> 16) & (ulong)(this.tableLength - 1));
+        Span<ulong> second = hashes.Slice(BatchSize, count);
+        second.Fill(SecondHashConstant);
+        for (int i = 0; i < staticCount; i++)
+        {
+            Combine<SecondHashOperator>(second, stagedShorts.Slice(i * BatchSize, count));
+        }
+
+        for (int row = 2 * predictorCount; row < byteRowCount; row++)
+        {
+            Combine<SecondHashOperator>(second, stagedBytes.Slice(row * BatchSize, count));
+        }
+
+        for (int i = 0, offset = 0; i < predictorCount; i++, offset += BatchSize)
+        {
+            Combine<SecondHashOperator>(second, stagedBytes.Slice(offset, count));
+            Combine<SecondHashOperator>(second, stagedBytes.Slice(offset + bitCountRow, count));
+        }
+
+        int mask = this.tableLength - 1;
+        GetEntries(first, mask, firsts[..count]);
+        GetEntries(second, mask, seconds[..count]);
     }
 
     /// <summary>
-    /// Gets the second table entry of a sample: a multiply-xor hash of the static properties, then the other properties, then the
-    /// token and the bit count of each predictor.
+    /// Compares two staged samples in all staging rows.
     /// </summary>
-    /// <param name="sample">The sample.</param>
-    /// <param name="byteRows">The byte rows.</param>
-    /// <param name="shortRows">The 16-bit rows.</param>
-    /// <returns>The table entry.</returns>
-    private int Hash2(int sample, ReadOnlySpan<byte> byteRows, ReadOnlySpan<ushort> shortRows)
-    {
-        int capacity = this.capacity;
-        int predictorCount = this.PredictorCount;
-        int bitCountOffset = predictorCount * capacity;
-        ulong hash = SecondHashConstant;
-        for (int i = 0, offset = sample; i < this.StaticPropertyCount; i++, offset += capacity)
-        {
-            hash = (hash * SecondHashConstant) ^ shortRows[offset];
-        }
-
-        for (int i = this.StaticPropertyCount, offset = (2 * bitCountOffset) + sample; i < this.PropertyCount; i++, offset += capacity)
-        {
-            hash = (hash * SecondHashConstant) ^ byteRows[offset];
-        }
-
-        for (int i = 0, offset = sample; i < predictorCount; i++, offset += capacity)
-        {
-            hash = (hash * SecondHashConstant) ^ byteRows[offset];
-            hash = (hash * SecondHashConstant) ^ byteRows[offset + bitCountOffset];
-        }
-
-        return (int)((hash >> 16) & (ulong)(this.tableLength - 1));
-    }
-
-    /// <summary>
-    /// Compares two samples in all rows except the count row.
-    /// </summary>
-    /// <param name="a">The first sample.</param>
-    /// <param name="b">The second sample.</param>
-    /// <param name="byteRows">The byte rows.</param>
-    /// <param name="shortRows">The 16-bit rows.</param>
+    /// <param name="stagedBytes">The staging byte rows.</param>
+    /// <param name="stagedShorts">The staging static property rows.</param>
+    /// <param name="a">The first staged sample.</param>
+    /// <param name="b">The second staged sample.</param>
     /// <returns>True when the tokens, the bit counts and the quantized properties are equal.</returns>
-    private bool IsSameSample(int a, int b, ReadOnlySpan<byte> byteRows, ReadOnlySpan<ushort> shortRows)
+    private bool IsSameStagedSample(ReadOnlySpan<byte> stagedBytes, ReadOnlySpan<ushort> stagedShorts, int a, int b)
     {
         // The byte rows are the tokens, the bit counts and the properties that are not static, so one loop compares them all.
-        for (int i = 0, offset = 0; i < this.ByteRowCount; i++, offset += this.capacity)
+        int byteRowCount = this.ByteRowCount;
+        for (int i = 0, offset = 0; i < byteRowCount; i++, offset += BatchSize)
         {
-            if (byteRows[offset + a] != byteRows[offset + b])
+            if (stagedBytes[offset + a] != stagedBytes[offset + b])
             {
                 return false;
             }
         }
 
-        for (int i = 0, offset = 0; i < this.StaticPropertyCount; i++, offset += this.capacity)
+        for (int i = 0, offset = 0; i < this.StaticPropertyCount; i++, offset += BatchSize)
         {
-            if (shortRows[offset + a] != shortRows[offset + b])
+            if (stagedShorts[offset + a] != stagedShorts[offset + b])
             {
                 return false;
             }
@@ -1153,28 +1797,336 @@ internal sealed class JxlModularTreeSamples : IDisposable
     }
 
     /// <summary>
-    /// Makes each value absolute. The absolute value of <see cref="int.MinValue"/> stays <see cref="int.MinValue"/>.
+    /// Sorts the samples of a node by the values of one property row.
     /// </summary>
     /// <remarks>
-    /// Each lane holds one value. The vector absolute value wraps <see cref="int.MinValue"/> to itself, as the scalar two's complement
-    /// negation in <see cref="Numerics.Abs(int)"/> does, so each lane gives the scalar result.
+    /// Two cursors find the pairs of samples on the wrong side of the position, as libjxl does, and each pair swaps in all rows. A
+    /// cursor reads only the samples after it, and a swap moves only the samples before both cursors. So the pairs collect in batches,
+    /// and each batch swaps one row at a time with the same result.
     /// </remarks>
-    private readonly struct AbsoluteOperator : JxlSampleConverter.IConversionOperator<int, int>
+    /// <typeparam name="T">The quantized property type.</typeparam>
+    /// <param name="rows">The prepared sample storage.</param>
+    /// <param name="values">The complete row of the split property. The swaps update it.</param>
+    /// <param name="begin">The first sample of the node.</param>
+    /// <param name="position">The first sample above the split after the sort.</param>
+    /// <param name="end">The sample after the node.</param>
+    /// <param name="value">The quantized split value.</param>
+    /// <param name="lowers">The work entries for the first sample of each pair, <see cref="BatchSize"/> entries.</param>
+    /// <param name="uppers">The work entries for the second sample of each pair, <see cref="BatchSize"/> entries.</param>
+    private void SplitSamples<T>(
+        SampleRows rows,
+        SampleRow<T> values,
+        int begin,
+        int position,
+        int end,
+        int value,
+        Span<int> lowers,
+        Span<int> uppers)
+        where T : unmanaged, IBinaryInteger<T>
+    {
+        // One cursor finds the next sample above the split before the position, the other the next sample at or below the split after
+        // the position.
+        int lower = begin;
+        int upper = position;
+        SampleRow<T> upperValues = values;
+        do
+        {
+            int pairCount = 0;
+            do
+            {
+                while (lower < position && int.CreateTruncating(values[lower]) <= value)
+                {
+                    lower++;
+                }
+
+                while (upper < end && int.CreateTruncating(upperValues[upper]) > value)
+                {
+                    upper++;
+                }
+
+                if (lower < position && upper < end)
+                {
+                    lowers[pairCount] = lower;
+                    uppers[pairCount++] = upper;
+                }
+
+                lower++;
+                upper++;
+            }
+            while (pairCount < BatchSize && lower < position && upper < end);
+
+            this.SwapSamples(rows, lowers[..pairCount], uppers[..pairCount]);
+        }
+        while (lower < position && upper < end);
+    }
+
+    /// <summary>
+    /// Swaps pairs of samples in all rows, one row at a time.
+    /// </summary>
+    /// <param name="rows">The prepared sample storage.</param>
+    /// <param name="lowers">The first sample of each pair.</param>
+    /// <param name="uppers">The second sample of each pair.</param>
+    private void SwapSamples(SampleRows rows, ReadOnlySpan<int> lowers, ReadOnlySpan<int> uppers)
+    {
+        if (lowers.IsEmpty)
+        {
+            return;
+        }
+
+        // The count row is the last 16-bit row, so the 16-bit loop swaps the counts too.
+        for (int row = 0; row < this.ByteRowCount; row++)
+        {
+            Swap(rows.GetByteRow(row), lowers, uppers);
+        }
+
+        for (int row = 0; row <= this.StaticPropertyCount; row++)
+        {
+            Swap(rows.GetShortRow(row), lowers, uppers);
+        }
+    }
+
+    /// <summary>
+    /// Counts the signed and absolute values of one sampled property. Both histograms clamp to the same range before quantization.
+    /// </summary>
+    public readonly ref struct PropertyHistogram
+    {
+        /// <summary>The bins of the signed samples.</summary>
+        private readonly Span<uint> signed;
+
+        /// <summary>The bins of the absolute samples.</summary>
+        private readonly Span<uint> absolute;
+
+        /// <summary>
+        /// Initializes a new instance of the <see cref="PropertyHistogram"/> struct over cleared storage.
+        /// </summary>
+        /// <param name="storage">Storage for exactly two histograms.</param>
+        public PropertyHistogram(Span<uint> storage)
+        {
+            this.signed = storage[..SampleHistogramLength];
+            this.absolute = storage[SampleHistogramLength..];
+        }
+
+        /// <summary>Gets the counts of the signed samples.</summary>
+        public ReadOnlySpan<uint> Signed => this.signed;
+
+        /// <summary>Gets the counts of the absolute samples.</summary>
+        public ReadOnlySpan<uint> Absolute => this.absolute;
+
+        /// <summary>Adds the sample and its absolute value to their histograms.</summary>
+        /// <param name="sample">The sample before clamping.</param>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public void Add(int sample)
+        {
+            // The absolute value uses the same wrapping math as the old sample conversion. int.MinValue remains negative.
+            this.signed[Math.Clamp(sample, -SampleRange, SampleRange) + SampleRange]++;
+            this.absolute[Math.Clamp(Numerics.Abs(sample), -SampleRange, SampleRange) + SampleRange]++;
+        }
+    }
+
+    /// <summary>
+    /// Views the samples of one property or predictor across the backing memory segments.
+    /// </summary>
+    /// <remarks>
+    /// The cache holds the current contiguous run. Sequential operations take one span per run, and indexed
+    /// operations reuse the run until they cross a segment boundary.
+    /// </remarks>
+    /// <typeparam name="T">The sample element type.</typeparam>
+    public ref struct SampleRow<T>
+        where T : unmanaged
+    {
+        /// <summary>The backing storage shared by all property rows of this element type.</summary>
+        private readonly MemoryGroup<T> group;
+
+        /// <summary>The offset of this property in the group.</summary>
+        private readonly long rowStart;
+
+        /// <summary>The contiguous run containing the last visited sample.</summary>
+        private Span<T> segment;
+
+        /// <summary>The first sample index of the cached run relative to the property.</summary>
+        private int segmentStart;
+
+        /// <summary>
+        /// Initializes a new instance of the <see cref="SampleRow{T}"/> struct.
+        /// </summary>
+        /// <param name="rows">The 2D sample storage allocated by <see cref="PrepareForSamples"/>.</param>
+        /// <param name="row">The logical property row.</param>
+        /// <param name="rowStride">The number of sample slots between property rows.</param>
+        public SampleRow(Buffer2D<T> rows, int row, int rowStride)
+        {
+            this.group = rows.FastMemoryGroup;
+            this.rowStart = (long)row * rowStride;
+            this.segment = this.group.GetRemainingSliceOfBuffer(this.rowStart);
+            this.segmentStart = 0;
+        }
+
+        /// <summary>
+        /// Gets a reference to the value of one sample.
+        /// </summary>
+        /// <param name="sample">The sample index within the property.</param>
+        /// <returns>The value in the backing storage.</returns>
+        public ref T this[int sample]
+        {
+            [MethodImpl(MethodImplOptions.AggressiveInlining)]
+            get
+            {
+                if ((uint)(sample - this.segmentStart) >= (uint)this.segment.Length)
+                {
+                    this.MoveToSegment(sample);
+                }
+
+                return ref this.segment[sample - this.segmentStart];
+            }
+        }
+
+        /// <summary>
+        /// Gets the next contiguous part of a sample range.
+        /// </summary>
+        /// <param name="start">The first sample to read.</param>
+        /// <param name="length">The number of samples still needed.</param>
+        /// <returns>The portion of the range in the current segment.</returns>
+        public Span<T> GetSpan(int start, int length)
+        {
+            if ((uint)(start - this.segmentStart) >= (uint)this.segment.Length)
+            {
+                this.MoveToSegment(start);
+            }
+
+            Span<T> remaining = this.segment[(start - this.segmentStart)..];
+            return remaining[..Math.Min(remaining.Length, length)];
+        }
+
+        /// <summary>
+        /// Copies a consecutive range of samples into a staging row.
+        /// </summary>
+        /// <param name="start">The first sample to copy.</param>
+        /// <param name="destination">The destination span. Its length is the number of samples to copy.</param>
+        public void CopyTo(int start, Span<T> destination)
+        {
+            while (!destination.IsEmpty)
+            {
+                ReadOnlySpan<T> source = this.GetSpan(start, destination.Length);
+                source.CopyTo(destination);
+                start += source.Length;
+                destination = destination[source.Length..];
+            }
+        }
+
+        /// <summary>
+        /// Resolves the contiguous run containing the requested sample.
+        /// </summary>
+        /// <param name="sample">The sample that falls outside the cached run.</param>
+        private void MoveToSegment(int sample)
+        {
+            // A row wider than one batch uses full batch-sized physical rows. Since a physical row cannot
+            // cross a segment, its start is in the same segment as any sample in that batch.
+            this.segmentStart = sample - (sample % BatchSize);
+            this.segment = this.group.GetRemainingSliceOfBuffer(this.rowStart + this.segmentStart);
+        }
+    }
+
+    /// <summary>
+    /// The step of the first sample hash: the hash times <see cref="FirstHashConstant"/>, plus the value.
+    /// </summary>
+    /// <remarks>Each lane does the scalar step with 64-bit wraparound, so each lane gives the scalar result.</remarks>
+    private readonly struct FirstHashOperator : IHashOperator
     {
         /// <inheritdoc />
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        public int Invoke(int value) => Numerics.Abs(value);
+        public static ulong Invoke(ulong hash, ulong value) => (hash * FirstHashConstant) + value;
 
         /// <inheritdoc />
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        public Vector128<int> Invoke(Vector128<int> value) => Vector128.Abs(value);
+        public static Vector128<ulong> Invoke(Vector128<ulong> hash, Vector128<ulong> value) => (hash * FirstHashConstant) + value;
 
         /// <inheritdoc />
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        public Vector256<int> Invoke(Vector256<int> value) => Vector256.Abs(value);
+        public static Vector256<ulong> Invoke(Vector256<ulong> hash, Vector256<ulong> value) => (hash * FirstHashConstant) + value;
 
         /// <inheritdoc />
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        public Vector512<int> Invoke(Vector512<int> value) => Vector512.Abs(value);
+        public static Vector512<ulong> Invoke(Vector512<ulong> hash, Vector512<ulong> value) => (hash * FirstHashConstant) + value;
+    }
+
+    /// <summary>
+    /// The step of the second sample hash: the hash times <see cref="SecondHashConstant"/>, then exclusive-or the value.
+    /// </summary>
+    /// <remarks>Each lane does the scalar step with 64-bit wraparound, so each lane gives the scalar result.</remarks>
+    private readonly struct SecondHashOperator : IHashOperator
+    {
+        /// <inheritdoc />
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public static ulong Invoke(ulong hash, ulong value) => (hash * SecondHashConstant) ^ value;
+
+        /// <inheritdoc />
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public static Vector128<ulong> Invoke(Vector128<ulong> hash, Vector128<ulong> value) => (hash * SecondHashConstant) ^ value;
+
+        /// <inheritdoc />
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public static Vector256<ulong> Invoke(Vector256<ulong> hash, Vector256<ulong> value) => (hash * SecondHashConstant) ^ value;
+
+        /// <inheritdoc />
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public static Vector512<ulong> Invoke(Vector512<ulong> hash, Vector512<ulong> value) => (hash * SecondHashConstant) ^ value;
+    }
+
+    /// <summary>
+    /// Owns the two buffers for a prepared sample set.
+    /// </summary>
+    /// <remarks>Preparing the first channel creates both buffers. Later channels reuse this object and may replace the buffers.</remarks>
+    public sealed class SampleRows : IDisposable
+    {
+        /// <summary>
+        /// Initializes a new instance of the <see cref="SampleRows"/> class.
+        /// </summary>
+        /// <param name="bytes">The allocated byte storage.</param>
+        /// <param name="byteStride">The stride of the byte rows.</param>
+        /// <param name="shorts">The allocated 16-bit storage.</param>
+        /// <param name="shortStride">The stride of the 16-bit rows.</param>
+        public SampleRows(Buffer2D<byte> bytes, int byteStride, Buffer2D<ushort> shorts, int shortStride)
+        {
+            this.Bytes = bytes;
+            this.ByteStride = byteStride;
+            this.Shorts = shorts;
+            this.ShortStride = shortStride;
+        }
+
+        /// <summary>
+        /// Gets or sets the bytes of the tokens, extra bit counts and non-static properties.
+        /// </summary>
+        public Buffer2D<byte> Bytes { get; set; }
+
+        /// <summary>
+        /// Gets or sets the values of the static properties and the counts.
+        /// </summary>
+        public Buffer2D<ushort> Shorts { get; set; }
+
+        /// <summary>Gets or sets the number of sample slots between consecutive byte rows.</summary>
+        public int ByteStride { get; set; }
+
+        /// <summary>Gets or sets the number of sample slots between consecutive 16-bit rows.</summary>
+        public int ShortStride { get; set; }
+
+        /// <summary>
+        /// Gets a view of one byte row across the backing segments.
+        /// </summary>
+        /// <param name="row">The logical byte row.</param>
+        /// <returns>The row in sample order.</returns>
+        public SampleRow<byte> GetByteRow(int row) => new(this.Bytes, row, this.ByteStride);
+
+        /// <summary>
+        /// Gets a view of one 16-bit row across the backing segments.
+        /// </summary>
+        /// <param name="row">The logical 16-bit row.</param>
+        /// <returns>The row in sample order.</returns>
+        public SampleRow<ushort> GetShortRow(int row) => new(this.Shorts, row, this.ShortStride);
+
+        /// <inheritdoc/>
+        public void Dispose()
+        {
+            this.Shorts.Dispose();
+            this.Bytes.Dispose();
+        }
     }
 }

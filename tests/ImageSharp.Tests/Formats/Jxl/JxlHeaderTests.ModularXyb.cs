@@ -74,19 +74,15 @@ public partial class JxlHeaderTests
             new(-0.0105505288F, 0.52955687F, 0.648738146F)
         ];
 
-        JxlColorConverterBase.XybEncodingOperator encoding = default;
-
         for (int i = 0; i < coding.Length; i++)
         {
             float x = coding[i].X;
             float y = coding[i].Y;
             float blue = coding[i].Z;
             float unusedEncoding = 0F;
-            encoding.Invoke(ref x, ref y, ref blue, ref unusedEncoding);
+            JxlColorConverterBase.XybEncodingOperator.Invoke(ref x, ref y, ref blue, ref unusedEncoding, default);
             Assert.Equal(device[i], new Vector3(x, y, blue), ApproximateFloatComparer.FromPrecision(4));
         }
-
-        JxlColorConverterBase.XybDeviceOperator<JxlColorConverterBase.RgbOperator> operation = new(default);
 
         for (int i = 0; i < device.Length; i++)
         {
@@ -94,7 +90,7 @@ public partial class JxlHeaderTests
             float g = device[i].Y;
             float b = device[i].Z;
             float unused = 0F;
-            operation.Invoke(ref r, ref g, ref b, ref unused);
+            JxlColorConverterBase.XybDeviceOperator<JxlColorConverterBase.RgbOperator>.Invoke(ref r, ref g, ref b, ref unused, default);
             Assert.Equal(expected[i], new Vector3(r, g, b), ApproximateFloatComparer.FromPrecision(4));
 
             // Each register holds one component from independent pixels. Check every lane, including
@@ -103,7 +99,7 @@ public partial class JxlHeaderTests
             Vector128<float> g128 = Vector128.Create(device[i].Y);
             Vector128<float> b128 = Vector128.Create(device[i].Z);
             Vector128<float> unused128 = Vector128<float>.Zero;
-            operation.Invoke(ref r128, ref g128, ref b128, ref unused128);
+            JxlColorConverterBase.XybDeviceOperator<JxlColorConverterBase.RgbOperator>.Invoke(ref r128, ref g128, ref b128, ref unused128, default);
             for (int lane = 0; lane < Vector128<float>.Count; lane++)
             {
                 Assert.Equal(
@@ -116,7 +112,7 @@ public partial class JxlHeaderTests
             Vector256<float> g256 = Vector256.Create(device[i].Y);
             Vector256<float> b256 = Vector256.Create(device[i].Z);
             Vector256<float> unused256 = Vector256<float>.Zero;
-            operation.Invoke(ref r256, ref g256, ref b256, ref unused256);
+            JxlColorConverterBase.XybDeviceOperator<JxlColorConverterBase.RgbOperator>.Invoke(ref r256, ref g256, ref b256, ref unused256, default);
             for (int lane = 0; lane < Vector256<float>.Count; lane++)
             {
                 Assert.Equal(
@@ -129,7 +125,7 @@ public partial class JxlHeaderTests
             Vector512<float> g512 = Vector512.Create(device[i].Y);
             Vector512<float> b512 = Vector512.Create(device[i].Z);
             Vector512<float> unused512 = Vector512<float>.Zero;
-            operation.Invoke(ref r512, ref g512, ref b512, ref unused512);
+            JxlColorConverterBase.XybDeviceOperator<JxlColorConverterBase.RgbOperator>.Invoke(ref r512, ref g512, ref b512, ref unused512, default);
             for (int lane = 0; lane < Vector512<float>.Count; lane++)
             {
                 Assert.Equal(
@@ -153,7 +149,7 @@ public partial class JxlHeaderTests
             third[i] = sample.Z;
         }
 
-        JxlColorConverterBase.ConvertInPlace(first, second, third, encoding);
+        JxlColorConverterBase.ConvertInPlace<JxlColorConverterBase.XybEncodingOperator, EmptyState>(first, second, third, default);
         for (int i = 0; i < length; i++)
         {
             Assert.Equal(device[i % coding.Length], new Vector3(first[i], second[i], third[i]), ApproximateFloatComparer.FromPrecision(4));

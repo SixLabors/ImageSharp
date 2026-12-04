@@ -45,13 +45,14 @@ internal sealed partial class JxlButteraugliComparator
     /// The window is the 9 by 9 pixel square around the output pixel. Row r of the window is r - 4 pixels from the output row,
     /// and column c is c - 4 pixels from the output column. The output is the sum of the squared line sums. For the SIMD overloads,
     /// lane i belongs to the window one column to the right of lane i - 1, so one unaligned load per tap gives the tap of each lane.
+    /// The members are static, so callers pass the type and not an instance.
     /// </remarks>
     private interface IMaltaOperator
     {
         /// <summary>
         /// Gets the multiplier of the filter weights.
         /// </summary>
-        public double LineMultiplier { get; }
+        public static abstract double LineMultiplier { get; }
 
         /// <summary>
         /// Adds the filter output of one pixel to an accumulated difference.
@@ -60,7 +61,7 @@ internal sealed partial class JxlButteraugliComparator
         /// <param name="window">The top-left value of the window.</param>
         /// <param name="stride">The distance between window rows.</param>
         /// <returns>The accumulated difference plus the filter output.</returns>
-        public float Invoke(float accumulator, ref float window, nuint stride);
+        public static abstract float Invoke(float accumulator, ref float window, nuint stride);
 
         /// <summary>
         /// Adds the filter outputs of consecutive pixels to their accumulated differences.
@@ -69,13 +70,13 @@ internal sealed partial class JxlButteraugliComparator
         /// <param name="window">The top-left value of the window of the first lane.</param>
         /// <param name="stride">The distance between window rows.</param>
         /// <returns>The accumulated differences plus the filter outputs.</returns>
-        public Vector128<float> Invoke(Vector128<float> accumulator, ref float window, nuint stride);
+        public static abstract Vector128<float> Invoke(Vector128<float> accumulator, ref float window, nuint stride);
 
         /// <inheritdoc cref="Invoke(Vector128{float}, ref float, nuint)"/>
-        public Vector256<float> Invoke(Vector256<float> accumulator, ref float window, nuint stride);
+        public static abstract Vector256<float> Invoke(Vector256<float> accumulator, ref float window, nuint stride);
 
         /// <inheritdoc cref="Invoke(Vector128{float}, ref float, nuint)"/>
-        public Vector512<float> Invoke(Vector512<float> accumulator, ref float window, nuint stride);
+        public static abstract Vector512<float> Invoke(Vector512<float> accumulator, ref float window, nuint stride);
     }
 
     /// <summary>
@@ -87,7 +88,6 @@ internal sealed partial class JxlButteraugliComparator
     /// <param name="weightGreater">The weight of the symmetric objective.</param>
     /// <param name="weightLess">The weight of the half-open objectives.</param>
     /// <param name="norm">The normalization constant of the band.</param>
-    /// <param name="operation">The Malta variant.</param>
     /// <param name="differences">The scratch plane for the weighted pixel differences.</param>
     /// <param name="blockDifference">The accumulated difference plane.</param>
     private static void AddMaltaDifference<TOperator>(
@@ -96,7 +96,6 @@ internal sealed partial class JxlButteraugliComparator
         double weightGreater,
         double weightLess,
         double norm,
-        TOperator operation,
         Buffer2D<float> differences,
         Span<float> blockDifference)
         where TOperator : struct, IMaltaOperator
@@ -106,11 +105,15 @@ internal sealed partial class JxlButteraugliComparator
 
         // The weights are in double precision, and only the products with the norm round to float.
         double lineScale = (MaltaLineLength * 2D) + 1D;
-        double greater = operation.LineMultiplier * Math.Sqrt(MaltaWeightGreater * weightGreater) / lineScale;
-        double less = operation.LineMultiplier * Math.Sqrt(MaltaWeightLess * weightLess) / lineScale;
+        double greater = TOperator.LineMultiplier * Math.Sqrt(MaltaWeightGreater * weightGreater) / lineScale;
+        double less = TOperator.LineMultiplier * Math.Sqrt(MaltaWeightLess * weightLess) / lineScale;
         Span<float> difference = differences.DangerousGetSingleSpan();
         MaltaDifferenceOperator differenceOperator = new((float)norm, (float)(greater * norm), (float)(less * norm));
-        ApplyPlaneOperator(reference.DangerousGetSingleSpan(), test.DangerousGetSingleSpan(), difference, differenceOperator);
+        ApplyPlaneOperator<MaltaDifferenceOperator, MaltaDifferenceOperator>(
+            reference.DangerousGetSingleSpan(),
+            test.DangerousGetSingleSpan(),
+            difference,
+            differenceOperator);
 
         ref float differenceValue = ref MemoryMarshal.GetReference(difference);
         ref float blockValue = ref MemoryMarshal.GetReference(blockDifference);
@@ -123,7 +126,7 @@ internal sealed partial class JxlButteraugliComparator
             {
                 for (int x = 0; x < width; x++)
                 {
-                    AddPaddedMaltaUnit(difference, width, height, x, y, operation, ref blockValue);
+                    AddPaddedMaltaUnit<TOperator>(difference, width, height, x, y, ref blockValue);
                 }
 
                 continue;
@@ -141,7 +144,7 @@ internal sealed partial class JxlButteraugliComparator
                 for (; x0 + Vector512<float>.Count <= end; x0 += Vector512<float>.Count)
                 {
                     ref float window = ref Unsafe.Add(ref windowRow, (nuint)(x0 - MaltaRadius));
-                    operation.Invoke(Vector512.LoadUnsafe(ref blockRow, (nuint)x0), ref window, stride).StoreUnsafe(ref blockRow, (nuint)x0);
+                    TOperator.Invoke(Vector512.LoadUnsafe(ref blockRow, (nuint)x0), ref window, stride).StoreUnsafe(ref blockRow, (nuint)x0);
                 }
             }
 
@@ -150,7 +153,7 @@ internal sealed partial class JxlButteraugliComparator
                 for (; x0 + Vector256<float>.Count <= end; x0 += Vector256<float>.Count)
                 {
                     ref float window = ref Unsafe.Add(ref windowRow, (nuint)(x0 - MaltaRadius));
-                    operation.Invoke(Vector256.LoadUnsafe(ref blockRow, (nuint)x0), ref window, stride).StoreUnsafe(ref blockRow, (nuint)x0);
+                    TOperator.Invoke(Vector256.LoadUnsafe(ref blockRow, (nuint)x0), ref window, stride).StoreUnsafe(ref blockRow, (nuint)x0);
                 }
             }
 
@@ -159,21 +162,21 @@ internal sealed partial class JxlButteraugliComparator
                 for (; x0 + Vector128<float>.Count <= end; x0 += Vector128<float>.Count)
                 {
                     ref float window = ref Unsafe.Add(ref windowRow, (nuint)(x0 - MaltaRadius));
-                    operation.Invoke(Vector128.LoadUnsafe(ref blockRow, (nuint)x0), ref window, stride).StoreUnsafe(ref blockRow, (nuint)x0);
+                    TOperator.Invoke(Vector128.LoadUnsafe(ref blockRow, (nuint)x0), ref window, stride).StoreUnsafe(ref blockRow, (nuint)x0);
                 }
             }
 
             for (; x0 < end; x0++)
             {
                 ref float block = ref Unsafe.Add(ref blockRow, (nuint)x0);
-                block = operation.Invoke(block, ref Unsafe.Add(ref windowRow, (nuint)(x0 - MaltaRadius)), stride);
+                block = TOperator.Invoke(block, ref Unsafe.Add(ref windowRow, (nuint)(x0 - MaltaRadius)), stride);
             }
 
             // The first and last four columns have taps outside the image.
             for (int x = 0; x < MaltaRadius; x++)
             {
-                AddPaddedMaltaUnit(difference, width, height, x, y, operation, ref blockValue);
-                AddPaddedMaltaUnit(difference, width, height, end + x, y, operation, ref blockValue);
+                AddPaddedMaltaUnit<TOperator>(difference, width, height, x, y, ref blockValue);
+                AddPaddedMaltaUnit<TOperator>(difference, width, height, end + x, y, ref blockValue);
             }
         }
     }
@@ -187,9 +190,8 @@ internal sealed partial class JxlButteraugliComparator
     /// <param name="height">The image height.</param>
     /// <param name="x">The column of the pixel.</param>
     /// <param name="y">The row of the pixel.</param>
-    /// <param name="operation">The Malta variant.</param>
     /// <param name="block">The first value of the accumulated difference plane.</param>
-    private static void AddPaddedMaltaUnit<TOperator>(ReadOnlySpan<float> difference, int width, int height, int x, int y, TOperator operation, ref float block)
+    private static void AddPaddedMaltaUnit<TOperator>(ReadOnlySpan<float> difference, int width, int height, int x, int y, ref float block)
         where TOperator : struct, IMaltaOperator
     {
         // The 9 by 9 window copy has zeros for the taps outside the image. The filter then reads it with a stride of nine.
@@ -210,7 +212,7 @@ internal sealed partial class JxlButteraugliComparator
         }
 
         ref float value = ref Unsafe.Add(ref block, (nuint)((y * width) + x));
-        value = operation.Invoke(value, ref MemoryMarshal.GetReference(window), MaltaWindowSize);
+        value = TOperator.Invoke(value, ref MemoryMarshal.GetReference(window), MaltaWindowSize);
     }
 
     /// <summary>
@@ -417,7 +419,7 @@ internal sealed partial class JxlButteraugliComparator
     /// then add a term where the distorted value leaves a range around the reference value. The first input is the reference band,
     /// the second input is the distorted band, and the target receives the weighted difference.
     /// </remarks>
-    private readonly struct MaltaDifferenceOperator : IPlaneOperator
+    private readonly struct MaltaDifferenceOperator : IPlaneOperator<MaltaDifferenceOperator>
     {
         /// <summary>
         /// The normalization constant of the band.
@@ -448,11 +450,11 @@ internal sealed partial class JxlButteraugliComparator
         }
 
         /// <inheritdoc/>
-        public void Invoke(float first, float second, ref float target)
+        public static void Invoke(float first, float second, ref float target, in MaltaDifferenceOperator state)
         {
-            float denominator = this.norm + (0.5F * (MathF.Abs(first) + MathF.Abs(second)));
-            float difference = this.greater / denominator * (first - second);
-            double scale = this.less / denominator;
+            float denominator = state.norm + (0.5F * (MathF.Abs(first) + MathF.Abs(second)));
+            float difference = state.greater / denominator * (first - second);
+            double scale = state.less / denominator;
             double reference = first;
             double test = second;
             double tooSmall = 0.55D * Math.Abs(reference);
@@ -483,11 +485,11 @@ internal sealed partial class JxlButteraugliComparator
 
         /// <inheritdoc/>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        public void Invoke(Vector128<float> first, Vector128<float> second, ref Vector128<float> target)
+        public static void Invoke(Vector128<float> first, Vector128<float> second, ref Vector128<float> target, in MaltaDifferenceOperator state)
         {
-            Vector128<float> denominator = Vector128.Create(this.norm) + (Vector128.Create(0.5F) * (Vector128.Abs(first) + Vector128.Abs(second)));
-            Vector128<float> difference = Vector128.Create(this.greater) / denominator * (first - second);
-            Vector128<float> scale = Vector128.Create(this.less) / denominator;
+            Vector128<float> denominator = Vector128.Create(state.norm) + (Vector128.Create(0.5F) * (Vector128.Abs(first) + Vector128.Abs(second)));
+            Vector128<float> difference = Vector128.Create(state.greater) / denominator * (first - second);
+            Vector128<float> scale = Vector128.Create(state.less) / denominator;
 
             // The half-open objectives run in double precision. Widen splits the lanes into the lower and the upper half,
             // and Narrow joins them again in the same order.
@@ -502,11 +504,11 @@ internal sealed partial class JxlButteraugliComparator
 
         /// <inheritdoc/>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        public void Invoke(Vector256<float> first, Vector256<float> second, ref Vector256<float> target)
+        public static void Invoke(Vector256<float> first, Vector256<float> second, ref Vector256<float> target, in MaltaDifferenceOperator state)
         {
-            Vector256<float> denominator = Vector256.Create(this.norm) + (Vector256.Create(0.5F) * (Vector256.Abs(first) + Vector256.Abs(second)));
-            Vector256<float> difference = Vector256.Create(this.greater) / denominator * (first - second);
-            Vector256<float> scale = Vector256.Create(this.less) / denominator;
+            Vector256<float> denominator = Vector256.Create(state.norm) + (Vector256.Create(0.5F) * (Vector256.Abs(first) + Vector256.Abs(second)));
+            Vector256<float> difference = Vector256.Create(state.greater) / denominator * (first - second);
+            Vector256<float> scale = Vector256.Create(state.less) / denominator;
             (Vector256<double> referenceLower, Vector256<double> referenceUpper) = Vector256.Widen(first);
             (Vector256<double> testLower, Vector256<double> testUpper) = Vector256.Widen(second);
             (Vector256<double> differenceLower, Vector256<double> differenceUpper) = Vector256.Widen(difference);
@@ -518,11 +520,11 @@ internal sealed partial class JxlButteraugliComparator
 
         /// <inheritdoc/>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        public void Invoke(Vector512<float> first, Vector512<float> second, ref Vector512<float> target)
+        public static void Invoke(Vector512<float> first, Vector512<float> second, ref Vector512<float> target, in MaltaDifferenceOperator state)
         {
-            Vector512<float> denominator = Vector512.Create(this.norm) + (Vector512.Create(0.5F) * (Vector512.Abs(first) + Vector512.Abs(second)));
-            Vector512<float> difference = Vector512.Create(this.greater) / denominator * (first - second);
-            Vector512<float> scale = Vector512.Create(this.less) / denominator;
+            Vector512<float> denominator = Vector512.Create(state.norm) + (Vector512.Create(0.5F) * (Vector512.Abs(first) + Vector512.Abs(second)));
+            Vector512<float> difference = Vector512.Create(state.greater) / denominator * (first - second);
+            Vector512<float> scale = Vector512.Create(state.less) / denominator;
             (Vector512<double> referenceLower, Vector512<double> referenceUpper) = Vector512.Widen(first);
             (Vector512<double> testLower, Vector512<double> testUpper) = Vector512.Widen(second);
             (Vector512<double> differenceLower, Vector512<double> differenceUpper) = Vector512.Widen(difference);
@@ -542,11 +544,11 @@ internal sealed partial class JxlButteraugliComparator
     private readonly struct LowFrequencyMaltaOperator : IMaltaOperator
     {
         /// <inheritdoc/>
-        public double LineMultiplier => 0.611612573796D;
+        public static double LineMultiplier => 0.611612573796D;
 
         /// <inheritdoc/>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        public float Invoke(float accumulator, ref float window, nuint stride)
+        public static float Invoke(float accumulator, ref float window, nuint stride)
         {
             ref float row0 = ref window;
             ref float row1 = ref Unsafe.Add(ref window, stride);
@@ -665,7 +667,7 @@ internal sealed partial class JxlButteraugliComparator
 
         /// <inheritdoc/>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        public Vector128<float> Invoke(Vector128<float> accumulator, ref float window, nuint stride)
+        public static Vector128<float> Invoke(Vector128<float> accumulator, ref float window, nuint stride)
         {
             ref float row0 = ref window;
             ref float row1 = ref Unsafe.Add(ref window, stride);
@@ -811,7 +813,7 @@ internal sealed partial class JxlButteraugliComparator
 
         /// <inheritdoc/>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        public Vector256<float> Invoke(Vector256<float> accumulator, ref float window, nuint stride)
+        public static Vector256<float> Invoke(Vector256<float> accumulator, ref float window, nuint stride)
         {
             ref float row0 = ref window;
             ref float row1 = ref Unsafe.Add(ref window, stride);
@@ -957,7 +959,7 @@ internal sealed partial class JxlButteraugliComparator
 
         /// <inheritdoc/>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        public Vector512<float> Invoke(Vector512<float> accumulator, ref float window, nuint stride)
+        public static Vector512<float> Invoke(Vector512<float> accumulator, ref float window, nuint stride)
         {
             ref float row0 = ref window;
             ref float row1 = ref Unsafe.Add(ref window, stride);
@@ -1112,11 +1114,11 @@ internal sealed partial class JxlButteraugliComparator
     private readonly struct HighFrequencyMaltaOperator : IMaltaOperator
     {
         /// <inheritdoc/>
-        public double LineMultiplier => 0.39905817637D;
+        public static double LineMultiplier => 0.39905817637D;
 
         /// <inheritdoc/>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        public float Invoke(float accumulator, ref float window, nuint stride)
+        public static float Invoke(float accumulator, ref float window, nuint stride)
         {
             ref float row0 = ref window;
             ref float row1 = ref Unsafe.Add(ref window, stride);
@@ -1270,7 +1272,7 @@ internal sealed partial class JxlButteraugliComparator
 
         /// <inheritdoc/>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        public Vector128<float> Invoke(Vector128<float> accumulator, ref float window, nuint stride)
+        public static Vector128<float> Invoke(Vector128<float> accumulator, ref float window, nuint stride)
         {
             ref float row0 = ref window;
             ref float row1 = ref Unsafe.Add(ref window, stride);
@@ -1424,7 +1426,7 @@ internal sealed partial class JxlButteraugliComparator
 
         /// <inheritdoc/>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        public Vector256<float> Invoke(Vector256<float> accumulator, ref float window, nuint stride)
+        public static Vector256<float> Invoke(Vector256<float> accumulator, ref float window, nuint stride)
         {
             ref float row0 = ref window;
             ref float row1 = ref Unsafe.Add(ref window, stride);
@@ -1578,7 +1580,7 @@ internal sealed partial class JxlButteraugliComparator
 
         /// <inheritdoc/>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        public Vector512<float> Invoke(Vector512<float> accumulator, ref float window, nuint stride)
+        public static Vector512<float> Invoke(Vector512<float> accumulator, ref float window, nuint stride)
         {
             ref float row0 = ref window;
             ref float row1 = ref Unsafe.Add(ref window, stride);

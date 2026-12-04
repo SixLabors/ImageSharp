@@ -6,7 +6,6 @@ using System.Numerics;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using System.Runtime.Intrinsics;
-using SixLabors.ImageSharp.Common.Helpers;
 using SixLabors.ImageSharp.Memory;
 
 namespace SixLabors.ImageSharp.Formats.Jxl.Components.VarDct;
@@ -60,12 +59,13 @@ internal sealed class JxlAcStrategySearch : IDisposable
     private const int MatrixFamilyCount = 13;
 
     /// <summary>
-    /// The offset of the three tile sample planes in X, Y, B order.
+    /// The offset of the three tile sample planes in X, Y, B order. The search copies a tile here only when an allocator segment
+    /// divides the tile rows of a plane.
     /// </summary>
     private const int PixelsOffset = 0;
 
     /// <summary>
-    /// The offset of the tile copy of the per-sample masking field.
+    /// The offset of the tile copy of the per-sample masking field, used together with the tile sample planes.
     /// </summary>
     private const int MaskOffset = PixelsOffset + (3 * TileArea);
 
@@ -405,7 +405,7 @@ internal sealed class JxlAcStrategySearch : IDisposable
     /// <param name="opsinY">The Y plane, with the same layout.</param>
     /// <param name="opsinB">The B plane, with the same layout.</param>
     /// <param name="quantField">The initial quantization field, with one positive value for each block.</param>
-    /// <param name="masking">The per-sample masking field. It covers the padded frame.</param>
+    /// <param name="masking">The per-sample masking field. It has the size of the X, Y and B planes.</param>
     /// <param name="correlationX">The Y-to-X correlation map, with one value for each 64x64 tile.</param>
     /// <param name="correlationB">The Y-to-B correlation map, with one value for each 64x64 tile.</param>
     /// <param name="baseCorrelationX">The base Y-to-X correlation of the frame.</param>
@@ -439,9 +439,10 @@ internal sealed class JxlAcStrategySearch : IDisposable
     {
         int blockColumns = strategies.Width;
         int blockRows = strategies.Height;
+        int planeWidth = opsinX.Width;
         Span<float> buffer = this.buffer.Memory.Span;
-        Span<float> pixels = buffer.Slice(PixelsOffset, 3 * TileArea);
-        Span<float> mask = buffer.Slice(MaskOffset, TileArea);
+        Span<float> pixelCopies = buffer.Slice(PixelsOffset, 3 * TileArea);
+        Span<float> maskCopy = buffer.Slice(MaskOffset, TileArea);
         Span<float> quant = this.tileQuantField;
         Span<byte> tileStrategies = this.tileStrategies;
         for (int tileY = 0; tileY * TileBlocks < blockRows; tileY++)
@@ -454,18 +455,46 @@ internal sealed class JxlAcStrategySearch : IDisposable
                 this.tileColumns = Math.Min(TileBlocks, blockColumns - blockX);
                 this.tileRows = Math.Min(TileBlocks, blockRows - blockY);
 
-                // Copy the tile into contiguous planes with a stride of 64. All transforms of the tile then read one
-                // span with a fixed stride, also when the allocator splits the frame planes into segments.
+                // All transforms of the tile read the samples from one span for each plane, with one stride. When the tile rows of
+                // each plane share one allocator segment, the spans are the plane rows, with the plane width as stride. Otherwise the
+                // tile is copied into contiguous planes with a stride of 64. Both give each transform the same samples.
                 int width = this.tileColumns * BlockDimension;
+                int height = this.tileRows * BlockDimension;
                 int pixelX = blockX * BlockDimension;
                 int pixelY = blockY * BlockDimension;
-                for (int y = 0; y < this.tileRows * BlockDimension; y++)
+                int padding = (height - 1) * planeWidth;
+                ReadOnlySpan<float> pixelsX;
+                ReadOnlySpan<float> pixelsY;
+                ReadOnlySpan<float> pixelsB;
+                ReadOnlySpan<float> mask;
+                int stride;
+                if (opsinX.DangerousTryGetPaddedRowSpan(pixelY, padding, out Span<float> rowsX)
+                    && opsinY.DangerousTryGetPaddedRowSpan(pixelY, padding, out Span<float> rowsY)
+                    && opsinB.DangerousTryGetPaddedRowSpan(pixelY, padding, out Span<float> rowsB)
+                    && masking.DangerousTryGetPaddedRowSpan(pixelY, padding, out Span<float> rowsMask))
                 {
-                    int offset = y * TileDimension;
-                    opsinX.DangerousGetRowSpan(pixelY + y).Slice(pixelX, width).CopyTo(pixels.Slice(offset, width));
-                    opsinY.DangerousGetRowSpan(pixelY + y).Slice(pixelX, width).CopyTo(pixels.Slice(TileArea + offset, width));
-                    opsinB.DangerousGetRowSpan(pixelY + y).Slice(pixelX, width).CopyTo(pixels.Slice((2 * TileArea) + offset, width));
-                    masking.DangerousGetRowSpan(pixelY + y).Slice(pixelX, width).CopyTo(mask.Slice(offset, width));
+                    pixelsX = rowsX[pixelX..];
+                    pixelsY = rowsY[pixelX..];
+                    pixelsB = rowsB[pixelX..];
+                    mask = rowsMask[pixelX..];
+                    stride = planeWidth;
+                }
+                else
+                {
+                    for (int y = 0; y < height; y++)
+                    {
+                        int offset = y * TileDimension;
+                        opsinX.DangerousGetRowSpan(pixelY + y).Slice(pixelX, width).CopyTo(pixelCopies.Slice(offset, width));
+                        opsinY.DangerousGetRowSpan(pixelY + y).Slice(pixelX, width).CopyTo(pixelCopies.Slice(TileArea + offset, width));
+                        opsinB.DangerousGetRowSpan(pixelY + y).Slice(pixelX, width).CopyTo(pixelCopies.Slice((2 * TileArea) + offset, width));
+                        masking.DangerousGetRowSpan(pixelY + y).Slice(pixelX, width).CopyTo(maskCopy.Slice(offset, width));
+                    }
+
+                    pixelsX = pixelCopies[..TileArea];
+                    pixelsY = pixelCopies.Slice(TileArea, TileArea);
+                    pixelsB = pixelCopies.Slice(2 * TileArea, TileArea);
+                    mask = maskCopy;
+                    stride = TileDimension;
                 }
 
                 for (int y = 0; y < this.tileRows; y++)
@@ -478,7 +507,7 @@ internal sealed class JxlAcStrategySearch : IDisposable
                 this.correlations[1] = 0F;
                 this.correlations[2] = baseCorrelationB + (correlationB.DangerousGetRowSpan(tileY)[tileX] * colorScale);
 
-                this.ProcessTile(buffer, matrices);
+                this.ProcessTile(buffer, pixelsX, pixelsY, pixelsB, mask, stride, matrices);
                 for (int y = 0; y < this.tileRows; y++)
                 {
                     tileStrategies.Slice(y * TileBlocks, this.tileColumns).CopyTo(strategies.DangerousGetRowSpan(blockY + y).Slice(blockX, this.tileColumns));
@@ -494,13 +523,25 @@ internal sealed class JxlAcStrategySearch : IDisposable
     /// Chooses the strategies of the current tile.
     /// </summary>
     /// <param name="buffer">The tile workspace.</param>
+    /// <param name="pixelsX">The X samples of the tile, from the tile origin, with the row stride <paramref name="stride"/>.</param>
+    /// <param name="pixelsY">The Y samples of the tile, with the layout of <paramref name="pixelsX"/>.</param>
+    /// <param name="pixelsB">The B samples of the tile, with the layout of <paramref name="pixelsX"/>.</param>
+    /// <param name="mask">The masking field of the tile, with the layout of <paramref name="pixelsX"/>.</param>
+    /// <param name="stride">The row stride of the samples and of the masking field.</param>
     /// <param name="matrices">The weight planes, then the dequantization planes, at <see cref="matrixOffsets"/>.</param>
     /// <remarks>
     /// First the search chooses the best eight-by-eight transform of each block. Then it merges blocks into larger transforms,
     /// from the smallest merges up, when a larger transform costs less than the current transforms that it covers.
     /// DCT16X8 and DCT8X16 compete fairly in one step, as do DCT32X16 and DCT16X32, and DCT64X32 and DCT32X64.
     /// </remarks>
-    private void ProcessTile(Span<float> buffer, ReadOnlySpan<float> matrices)
+    private void ProcessTile(
+        Span<float> buffer,
+        ReadOnlySpan<float> pixelsX,
+        ReadOnlySpan<float> pixelsY,
+        ReadOnlySpan<float> pixelsB,
+        ReadOnlySpan<float> mask,
+        int stride,
+        ReadOnlySpan<float> matrices)
     {
         int rows = this.tileRows;
         int columns = this.tileColumns;
@@ -512,7 +553,7 @@ internal sealed class JxlAcStrategySearch : IDisposable
         {
             for (int x = 0; x < columns; x++)
             {
-                byte best = this.FindBest8X8Transform(buffer, matrices, x, y, out float entropy);
+                byte best = this.FindBest8X8Transform(buffer, pixelsX, pixelsY, pixelsB, mask, stride, matrices, x, y, out float entropy);
                 this.SetStrategy(x, y, best);
                 entropies[(y * TileBlocks) + x] = entropy * this.multiplier8X8;
             }
@@ -539,7 +580,19 @@ internal sealed class JxlAcStrategySearch : IDisposable
                         {
                             if (((y | x) % 8) == 0)
                             {
-                                this.FindBestFirstLevelDivision(buffer, matrices, 8, x, y, multiplier, EntropyMultiplier64X64);
+                                this.FindBestFirstLevelDivision(
+                                    buffer,
+                                    pixelsX,
+                                    pixelsY,
+                                    pixelsB,
+                                    mask,
+                                    stride,
+                                    matrices,
+                                    8,
+                                    x,
+                                    y,
+                                    multiplier,
+                                    EntropyMultiplier64X64);
                             }
 
                             continue;
@@ -563,7 +616,19 @@ internal sealed class JxlAcStrategySearch : IDisposable
                         {
                             if (((y | x) % 4) == 0)
                             {
-                                this.FindBestFirstLevelDivision(buffer, matrices, 4, x, y, multiplier, EntropyMultiplier32X32);
+                                this.FindBestFirstLevelDivision(
+                                    buffer,
+                                    pixelsX,
+                                    pixelsY,
+                                    pixelsB,
+                                    mask,
+                                    stride,
+                                    matrices,
+                                    4,
+                                    x,
+                                    y,
+                                    multiplier,
+                                    EntropyMultiplier32X32);
                             }
 
                             continue;
@@ -582,7 +647,19 @@ internal sealed class JxlAcStrategySearch : IDisposable
                         {
                             if (((y | x) % 2) == 0)
                             {
-                                this.FindBestFirstLevelDivision(buffer, matrices, 2, x, y, multiplier, EntropyMultiplier16X16);
+                                this.FindBestFirstLevelDivision(
+                                    buffer,
+                                    pixelsX,
+                                    pixelsY,
+                                    pixelsB,
+                                    mask,
+                                    stride,
+                                    matrices,
+                                    2,
+                                    x,
+                                    y,
+                                    multiplier,
+                                    EntropyMultiplier16X16);
                             }
 
                             continue;
@@ -600,7 +677,7 @@ internal sealed class JxlAcStrategySearch : IDisposable
                     }
 
                     // A partial tile has an odd last row or column. Its rectangles come from the plain merge.
-                    this.TryMerge(buffer, matrices, strategy, x, y, multiplier, mergePriorities[i]);
+                    this.TryMerge(buffer, pixelsX, pixelsY, pixelsB, mask, stride, matrices, strategy, x, y, multiplier, mergePriorities[i]);
                 }
             }
         }
@@ -617,7 +694,19 @@ internal sealed class JxlAcStrategySearch : IDisposable
             {
                 if (((y | x) % 2) != 0)
                 {
-                    this.FindBestFirstLevelDivision(buffer, matrices, 2, x, y, EntropyMultiplier16X8, EntropyMultiplier16X16);
+                    this.FindBestFirstLevelDivision(
+                        buffer,
+                        pixelsX,
+                        pixelsY,
+                        pixelsB,
+                        mask,
+                        stride,
+                        matrices,
+                        2,
+                        x,
+                        y,
+                        EntropyMultiplier16X8,
+                        EntropyMultiplier16X16);
                 }
             }
         }
@@ -630,7 +719,19 @@ internal sealed class JxlAcStrategySearch : IDisposable
             {
                 if (((y | x) % 4) != 0)
                 {
-                    this.FindBestFirstLevelDivision(buffer, matrices, 4, x, y, EntropyMultiplier16X32, EntropyMultiplier32X32);
+                    this.FindBestFirstLevelDivision(
+                        buffer,
+                        pixelsX,
+                        pixelsY,
+                        pixelsB,
+                        mask,
+                        stride,
+                        matrices,
+                        4,
+                        x,
+                        y,
+                        EntropyMultiplier16X32,
+                        EntropyMultiplier32X32);
                 }
             }
         }
@@ -640,12 +741,27 @@ internal sealed class JxlAcStrategySearch : IDisposable
     /// Finds the eight-by-eight transform with the lowest cost for one block.
     /// </summary>
     /// <param name="buffer">The tile workspace.</param>
+    /// <param name="pixelsX">The X samples of the tile, from the tile origin, with the row stride <paramref name="stride"/>.</param>
+    /// <param name="pixelsY">The Y samples of the tile, with the layout of <paramref name="pixelsX"/>.</param>
+    /// <param name="pixelsB">The B samples of the tile, with the layout of <paramref name="pixelsX"/>.</param>
+    /// <param name="mask">The masking field of the tile, with the layout of <paramref name="pixelsX"/>.</param>
+    /// <param name="stride">The row stride of the samples and of the masking field.</param>
     /// <param name="matrices">The weight planes, then the dequantization planes, at <see cref="matrixOffsets"/>.</param>
     /// <param name="blockX">The block column in the tile.</param>
     /// <param name="blockY">The block row in the tile.</param>
     /// <param name="entropy">The cost of the chosen transform.</param>
     /// <returns>The chosen raw strategy.</returns>
-    private byte FindBest8X8Transform(Span<float> buffer, ReadOnlySpan<float> matrices, int blockX, int blockY, out float entropy)
+    private byte FindBest8X8Transform(
+        Span<float> buffer,
+        ReadOnlySpan<float> pixelsX,
+        ReadOnlySpan<float> pixelsY,
+        ReadOnlySpan<float> pixelsB,
+        ReadOnlySpan<float> mask,
+        int stride,
+        ReadOnlySpan<float> matrices,
+        int blockX,
+        int blockY,
+        out float entropy)
     {
         ReadOnlySpan<byte> strategies = Strategies8X8;
         ReadOnlySpan<byte> limits = SpeedTierLimits8X8;
@@ -659,7 +775,7 @@ internal sealed class JxlAcStrategySearch : IDisposable
                 continue;
             }
 
-            float candidate = this.EstimateEntropy(buffer, matrices, strategies[i], multipliers[i], blockX, blockY);
+            float candidate = this.EstimateEntropy(buffer, pixelsX, pixelsY, pixelsB, mask, stride, matrices, strategies[i], multipliers[i], blockX, blockY);
             if (candidate < best)
             {
                 bestStrategy = strategies[i];
@@ -675,13 +791,30 @@ internal sealed class JxlAcStrategySearch : IDisposable
     /// Replaces the transforms of one area with one larger transform when its cost is lower.
     /// </summary>
     /// <param name="buffer">The tile workspace.</param>
+    /// <param name="pixelsX">The X samples of the tile, from the tile origin, with the row stride <paramref name="stride"/>.</param>
+    /// <param name="pixelsY">The Y samples of the tile, with the layout of <paramref name="pixelsX"/>.</param>
+    /// <param name="pixelsB">The B samples of the tile, with the layout of <paramref name="pixelsX"/>.</param>
+    /// <param name="mask">The masking field of the tile, with the layout of <paramref name="pixelsX"/>.</param>
+    /// <param name="stride">The row stride of the samples and of the masking field.</param>
     /// <param name="matrices">The weight planes, then the dequantization planes, at <see cref="matrixOffsets"/>.</param>
     /// <param name="strategy">The candidate raw strategy.</param>
     /// <param name="blockX">The first block column of the candidate in the tile.</param>
     /// <param name="blockY">The first block row of the candidate in the tile.</param>
     /// <param name="entropyMultiplier">The cost multiplier of the candidate.</param>
     /// <param name="priority">The priority of the candidate.</param>
-    private void TryMerge(Span<float> buffer, ReadOnlySpan<float> matrices, byte strategy, int blockX, int blockY, float entropyMultiplier, byte priority)
+    private void TryMerge(
+        Span<float> buffer,
+        ReadOnlySpan<float> pixelsX,
+        ReadOnlySpan<float> pixelsY,
+        ReadOnlySpan<float> pixelsB,
+        ReadOnlySpan<float> mask,
+        int stride,
+        ReadOnlySpan<float> matrices,
+        byte strategy,
+        int blockX,
+        int blockY,
+        float entropyMultiplier,
+        byte priority)
     {
         Span<float> entropies = this.entropyEstimates;
         Span<byte> priorities = this.priorities;
@@ -704,7 +837,7 @@ internal sealed class JxlAcStrategySearch : IDisposable
             }
         }
 
-        float candidate = this.EstimateEntropy(buffer, matrices, strategy, entropyMultiplier, blockX, blockY);
+        float candidate = this.EstimateEntropy(buffer, pixelsX, pixelsY, pixelsB, mask, stride, matrices, strategy, entropyMultiplier, blockX, blockY);
         if (candidate >= current)
         {
             return;
@@ -723,6 +856,11 @@ internal sealed class JxlAcStrategySearch : IDisposable
     /// Chooses between the current transforms of a square, the square DCT, and two halves split vertically or horizontally.
     /// </summary>
     /// <param name="buffer">The tile workspace.</param>
+    /// <param name="pixelsX">The X samples of the tile, from the tile origin, with the row stride <paramref name="stride"/>.</param>
+    /// <param name="pixelsY">The Y samples of the tile, with the layout of <paramref name="pixelsX"/>.</param>
+    /// <param name="pixelsB">The B samples of the tile, with the layout of <paramref name="pixelsX"/>.</param>
+    /// <param name="mask">The masking field of the tile, with the layout of <paramref name="pixelsX"/>.</param>
+    /// <param name="stride">The row stride of the samples and of the masking field.</param>
     /// <param name="matrices">The weight planes, then the dequantization planes, at <see cref="matrixOffsets"/>.</param>
     /// <param name="blocks">The square size in blocks: two, four or eight.</param>
     /// <param name="blockX">The first block column of the square in the tile.</param>
@@ -735,6 +873,11 @@ internal sealed class JxlAcStrategySearch : IDisposable
     /// </remarks>
     private void FindBestFirstLevelDivision(
         Span<float> buffer,
+        ReadOnlySpan<float> pixelsX,
+        ReadOnlySpan<float> pixelsY,
+        ReadOnlySpan<float> pixelsB,
+        ReadOnlySpan<float> mask,
+        int stride,
         ReadOnlySpan<float> matrices,
         int blocks,
         int blockX,
@@ -782,12 +925,12 @@ internal sealed class JxlAcStrategySearch : IDisposable
         {
             if ((strategies[(blockY * TileBlocks) + blockX] >> 1) != vertical)
             {
-                left = this.EstimateEntropy(buffer, matrices, vertical, splitMultiplier, blockX, blockY);
+                left = this.EstimateEntropy(buffer, pixelsX, pixelsY, pixelsB, mask, stride, matrices, vertical, splitMultiplier, blockX, blockY);
             }
 
             if ((strategies[(blockY * TileBlocks) + blockX + half] >> 1) != vertical)
             {
-                right = this.EstimateEntropy(buffer, matrices, vertical, splitMultiplier, blockX + half, blockY);
+                right = this.EstimateEntropy(buffer, pixelsX, pixelsY, pixelsB, mask, stride, matrices, vertical, splitMultiplier, blockX + half, blockY);
             }
         }
 
@@ -795,16 +938,16 @@ internal sealed class JxlAcStrategySearch : IDisposable
         {
             if ((strategies[(blockY * TileBlocks) + blockX] >> 1) != horizontal)
             {
-                top = this.EstimateEntropy(buffer, matrices, horizontal, splitMultiplier, blockX, blockY);
+                top = this.EstimateEntropy(buffer, pixelsX, pixelsY, pixelsB, mask, stride, matrices, horizontal, splitMultiplier, blockX, blockY);
             }
 
             if ((strategies[((blockY + half) * TileBlocks) + blockX] >> 1) != horizontal)
             {
-                bottom = this.EstimateEntropy(buffer, matrices, horizontal, splitMultiplier, blockX, blockY + half);
+                bottom = this.EstimateEntropy(buffer, pixelsX, pixelsY, pixelsB, mask, stride, matrices, horizontal, splitMultiplier, blockX, blockY + half);
             }
         }
 
-        float squareEntropy = this.EstimateEntropy(buffer, matrices, square, squareMultiplier, blockX, blockY);
+        float squareEntropy = this.EstimateEntropy(buffer, pixelsX, pixelsY, pixelsB, mask, stride, matrices, square, squareMultiplier, blockX, blockY);
         float verticalCost = MathF.Min(left, quadrants[0] + quadrants[2]) + MathF.Min(right, quadrants[1] + quadrants[3]);
         float horizontalCost = MathF.Min(top, quadrants[0] + quadrants[1]) + MathF.Min(bottom, quadrants[2] + quadrants[3]);
         if (squareEntropy < verticalCost && squareEntropy < horizontalCost)
@@ -963,6 +1106,11 @@ internal sealed class JxlAcStrategySearch : IDisposable
     /// Estimates the cost of one transform at one position of the tile.
     /// </summary>
     /// <param name="buffer">The tile workspace.</param>
+    /// <param name="pixelsX">The X samples of the tile, from the tile origin, with the row stride <paramref name="stride"/>.</param>
+    /// <param name="pixelsY">The Y samples of the tile, with the layout of <paramref name="pixelsX"/>.</param>
+    /// <param name="pixelsB">The B samples of the tile, with the layout of <paramref name="pixelsX"/>.</param>
+    /// <param name="mask">The masking field of the tile, with the layout of <paramref name="pixelsX"/>.</param>
+    /// <param name="stride">The row stride of the samples and of the masking field.</param>
     /// <param name="matrices">The weight planes, then the dequantization planes, at <see cref="matrixOffsets"/>.</param>
     /// <param name="strategy">The raw strategy.</param>
     /// <param name="entropyMultiplier">The cost multiplier of the strategy.</param>
@@ -974,24 +1122,34 @@ internal sealed class JxlAcStrategySearch : IDisposable
     /// The information loss is the eighth-power mean of the masked spatial quantization error, divided by the quantization norm.
     /// The low frequencies have zero weights, so they add no cost. They go to the DC image.
     /// </remarks>
-    private float EstimateEntropy(Span<float> buffer, ReadOnlySpan<float> matrices, byte strategy, float entropyMultiplier, int blockX, int blockY)
+    private float EstimateEntropy(
+        Span<float> buffer,
+        ReadOnlySpan<float> pixelsX,
+        ReadOnlySpan<float> pixelsY,
+        ReadOnlySpan<float> pixelsB,
+        ReadOnlySpan<float> mask,
+        int stride,
+        ReadOnlySpan<float> matrices,
+        byte strategy,
+        float entropyMultiplier,
+        int blockX,
+        int blockY)
     {
         int columns = JxlCoefficientOrder.StrategyWidths[strategy];
         int rows = JxlCoefficientOrder.StrategyHeights[strategy];
         int blockCount = columns * rows;
         int size = blockCount * BlockDimension * BlockDimension;
         int width = columns * BlockDimension;
-        int pixelOffset = (blockY * BlockDimension * TileDimension) + (blockX * BlockDimension);
-        ReadOnlySpan<float> pixels = buffer.Slice(PixelsOffset, 3 * TileArea);
-        ReadOnlySpan<float> mask = buffer.Slice(MaskOffset + pixelOffset, TileArea - pixelOffset);
+        int pixelOffset = (blockY * BlockDimension * stride) + (blockX * BlockDimension);
+        ReadOnlySpan<float> transformMask = mask[pixelOffset..];
         Span<float> coefficients = buffer.Slice(CoefficientsOffset, 3 * size);
         Span<float> error = buffer.Slice(ErrorOffset, size);
         Span<float> spatial = buffer.Slice(SpatialOffset, size);
         Span<float> scratch = buffer.Slice(ScratchOffset, this.scratchLength);
         for (int c = 0; c < 3; c++)
         {
-            ReadOnlySpan<float> plane = pixels.Slice((c * TileArea) + pixelOffset, TileArea - pixelOffset);
-            JxlDct.TransformFromPixels(strategy, plane, TileDimension, coefficients.Slice(c * size, size), scratch);
+            ReadOnlySpan<float> plane = c == 0 ? pixelsX : c == 1 ? pixelsY : pixelsB;
+            JxlDct.TransformFromPixels(strategy, plane[pixelOffset..], stride, coefficients.Slice(c * size, size), scratch);
         }
 
         // The quantization norm of the covered blocks. One block uses its value, and two blocks use the larger value.
@@ -1023,7 +1181,9 @@ internal sealed class JxlAcStrategySearch : IDisposable
             }
 
             quantNorm /= blockCount;
-            quantNorm = default(TensorPrimitives_.Exp2Operator).Invoke(default(TensorPrimitives_.Log2Operator).Invoke(quantNorm) * (1F / 16F));
+
+            // The 16th root: x^(1/16) = 2^(log2(x) / 16).
+            quantNorm = Numerics.Exp2(Numerics.Log2(quantNorm) * (1F / 16F));
         }
 
         int matrixOffset = this.matrixOffsets[JxlQuantization.QuantizationFamilies[strategy]];
@@ -1047,7 +1207,7 @@ internal sealed class JxlAcStrategySearch : IDisposable
                 out float nonZeroSum);
 
             JxlDct.TransformToPixels(strategy, error, spatial, width, scratch);
-            loss += MaskedLoss(spatial, width, rows * BlockDimension, mask, maskOffsets[c]) * channelMultipliers[c];
+            loss += MaskedLoss(spatial, width, rows * BlockDimension, transformMask, stride, maskOffsets[c]) * channelMultipliers[c];
             entropy += this.costDelta * rootSum;
 
             // The bits of the nonzero count, plus the bits of that bit count with a bias, estimate the ANS cost of the count.
@@ -1193,77 +1353,146 @@ internal sealed class JxlAcStrategySearch : IDisposable
     /// Sums the eighth powers of the masked spatial error of one channel.
     /// </summary>
     /// <param name="spatial">The spatial error, with a row stride of <paramref name="width"/>.</param>
-    /// <param name="width">The transform width in samples, a multiple of eight.</param>
+    /// <param name="width">The transform width in samples, a power of two of at least eight.</param>
     /// <param name="height">The transform height in samples.</param>
-    /// <param name="mask">The masking field from the transform origin, with the tile row stride.</param>
+    /// <param name="mask">The masking field from the transform origin, with the row stride <paramref name="maskStride"/>.</param>
+    /// <param name="maskStride">The row stride of the masking field.</param>
     /// <param name="maskOffset">The channel offset that the method adds to the masking value.</param>
     /// <returns>The sum of ((mask + offset) * error)^8 over the transform.</returns>
     /// <remarks>
-    /// Each lane holds one sample of a row. Every row uses the widest register that fits, then the narrower ones. The scalar
-    /// tail runs only without SIMD acceleration, because the width is a multiple of eight. The eighth power is three squarings.
+    /// The strategy widths are powers of two, so the widest register that fits covers every row without a remainder.
+    /// Each lane accumulates the same samples in row order before horizontal reduction.
     /// </remarks>
-    private static float MaskedLoss(ReadOnlySpan<float> spatial, int width, int height, ReadOnlySpan<float> mask, float maskOffset)
+    private static float MaskedLoss(ReadOnlySpan<float> spatial, int width, int height, ReadOnlySpan<float> mask, int maskStride, float maskOffset)
     {
         ref float spatialBase = ref MemoryMarshal.GetReference(spatial);
         ref float maskBase = ref MemoryMarshal.GetReference(mask);
-        Vector512<float> offsets512 = Vector512.Create(maskOffset);
-        Vector256<float> offsets256 = Vector256.Create(maskOffset);
-        Vector128<float> offsets128 = Vector128.Create(maskOffset);
-        Vector512<float> sum512 = Vector512<float>.Zero;
-        Vector256<float> sum256 = Vector256<float>.Zero;
-        Vector128<float> sum128 = Vector128<float>.Zero;
+        nuint count = width.Vector512Count<float>();
+        if (Vector512.IsHardwareAccelerated && count != 0)
+        {
+            Vector512<float> offset = Vector512.Create(maskOffset);
+            Vector512<float> total = Vector512<float>.Zero;
+            for (int y = 0; y < height; y++)
+            {
+                ref float masks = ref Unsafe.Add(ref maskBase, y * maskStride);
+                ref float samples = ref Unsafe.Add(ref spatialBase, y * width);
+                int x = 0;
+                for (nuint block = 0; block < count; block++, x += Vector512<float>.Count)
+                {
+                    total += MaskedLossTermOperator.Invoke(
+                        Vector512.LoadUnsafe(ref masks, (nuint)x), Vector512.LoadUnsafe(ref samples, (nuint)x), offset);
+                }
+            }
+
+            return Vector512.Sum(total);
+        }
+
+        if (Vector256.IsHardwareAccelerated)
+        {
+            count = width.Vector256Count<float>();
+            Vector256<float> offset = Vector256.Create(maskOffset);
+            Vector256<float> total = Vector256<float>.Zero;
+            for (int y = 0; y < height; y++)
+            {
+                ref float masks = ref Unsafe.Add(ref maskBase, y * maskStride);
+                ref float samples = ref Unsafe.Add(ref spatialBase, y * width);
+                int x = 0;
+                for (nuint block = 0; block < count; block++, x += Vector256<float>.Count)
+                {
+                    total += MaskedLossTermOperator.Invoke(
+                        Vector256.LoadUnsafe(ref masks, (nuint)x), Vector256.LoadUnsafe(ref samples, (nuint)x), offset);
+                }
+            }
+
+            return Vector256.Sum(total);
+        }
+
+        if (Vector128.IsHardwareAccelerated)
+        {
+            count = width.Vector128Count<float>();
+            Vector128<float> offset = Vector128.Create(maskOffset);
+            Vector128<float> total = Vector128<float>.Zero;
+            for (int y = 0; y < height; y++)
+            {
+                ref float masks = ref Unsafe.Add(ref maskBase, y * maskStride);
+                ref float samples = ref Unsafe.Add(ref spatialBase, y * width);
+                int x = 0;
+                for (nuint block = 0; block < count; block++, x += Vector128<float>.Count)
+                {
+                    total += MaskedLossTermOperator.Invoke(
+                        Vector128.LoadUnsafe(ref masks, (nuint)x), Vector128.LoadUnsafe(ref samples, (nuint)x), offset);
+                }
+            }
+
+            return Vector128.Sum(total);
+        }
+
         float sum = 0F;
         for (int y = 0; y < height; y++)
         {
-            ref float samples = ref Unsafe.Add(ref spatialBase, (nuint)(y * width));
-            ref float masks = ref Unsafe.Add(ref maskBase, (nuint)(y * TileDimension));
-            nuint x = 0;
-            if (Vector512.IsHardwareAccelerated)
+            ref float masks = ref Unsafe.Add(ref maskBase, y * maskStride);
+            ref float samples = ref Unsafe.Add(ref spatialBase, y * width);
+            for (int x = 0; x < width; x++)
             {
-                for (; x + (nuint)Vector512<float>.Count <= (nuint)width; x += (nuint)Vector512<float>.Count)
-                {
-                    Vector512<float> value = (Vector512.LoadUnsafe(ref masks, x) + offsets512) * Vector512.LoadUnsafe(ref samples, x);
-                    value *= value;
-                    value *= value;
-                    value *= value;
-                    sum512 += value;
-                }
-            }
-
-            if (Vector256.IsHardwareAccelerated)
-            {
-                for (; x + (nuint)Vector256<float>.Count <= (nuint)width; x += (nuint)Vector256<float>.Count)
-                {
-                    Vector256<float> value = (Vector256.LoadUnsafe(ref masks, x) + offsets256) * Vector256.LoadUnsafe(ref samples, x);
-                    value *= value;
-                    value *= value;
-                    value *= value;
-                    sum256 += value;
-                }
-            }
-
-            if (Vector128.IsHardwareAccelerated)
-            {
-                for (; x + (nuint)Vector128<float>.Count <= (nuint)width; x += (nuint)Vector128<float>.Count)
-                {
-                    Vector128<float> value = (Vector128.LoadUnsafe(ref masks, x) + offsets128) * Vector128.LoadUnsafe(ref samples, x);
-                    value *= value;
-                    value *= value;
-                    value *= value;
-                    sum128 += value;
-                }
-            }
-
-            for (; x < (nuint)width; x++)
-            {
-                float value = (Unsafe.Add(ref masks, x) + maskOffset) * Unsafe.Add(ref samples, x);
-                value *= value;
-                value *= value;
-                value *= value;
-                sum += value;
+                sum += MaskedLossTermOperator.Invoke(Unsafe.Add(ref masks, x), Unsafe.Add(ref samples, x), maskOffset);
             }
         }
 
-        return Vector512.Sum(sum512) + Vector256.Sum(sum256) + Vector128.Sum(sum128) + sum;
+        return sum;
+    }
+
+    /// <summary>
+    /// Computes the eighth power of the masked error for each spatial sample.
+    /// </summary>
+    /// <remarks>
+    /// Each lane applies the scalar formula with three successive squarings. The caller accumulates the terms in row order.
+    /// </remarks>
+    private readonly struct MaskedLossTermOperator
+    {
+        /// <summary>
+        /// Computes the masked error term for one sample.
+        /// </summary>
+        /// <param name="mask">The mask at the sample.</param>
+        /// <param name="error">The spatial quantization error.</param>
+        /// <param name="offset">The offset added to the mask.</param>
+        /// <returns>The eighth power of the masked error.</returns>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public static float Invoke(float mask, float error, float offset)
+        {
+            float value = (mask + offset) * error;
+            value *= value;
+            value *= value;
+            return value * value;
+        }
+
+        /// <inheritdoc cref="Invoke(float, float, float)"/>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public static Vector128<float> Invoke(Vector128<float> mask, Vector128<float> error, Vector128<float> offset)
+        {
+            Vector128<float> value = (mask + offset) * error;
+            value *= value;
+            value *= value;
+            return value * value;
+        }
+
+        /// <inheritdoc cref="Invoke(float, float, float)"/>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public static Vector256<float> Invoke(Vector256<float> mask, Vector256<float> error, Vector256<float> offset)
+        {
+            Vector256<float> value = (mask + offset) * error;
+            value *= value;
+            value *= value;
+            return value * value;
+        }
+
+        /// <inheritdoc cref="Invoke(float, float, float)"/>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public static Vector512<float> Invoke(Vector512<float> mask, Vector512<float> error, Vector512<float> offset)
+        {
+            Vector512<float> value = (mask + offset) * error;
+            value *= value;
+            value *= value;
+            return value * value;
+        }
     }
 }

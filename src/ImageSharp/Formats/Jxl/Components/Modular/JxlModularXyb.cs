@@ -78,16 +78,24 @@ internal static class JxlModularXyb
             Span<int> rowB = channels[2].GetRow<int>(row);
             if (accurate)
             {
-                JxlSampleConverter.Encode(x.DangerousGetRowSpan(row), rowX, accurateX);
-                JxlSampleConverter.Encode(y.DangerousGetRowSpan(row), rowY, accurateY);
+                JxlSampleConverter.Encode<float, int, JxlSampleConverter.AccurateScaledIntegerEncodingOperator,
+                    JxlSampleConverter.AccurateScaledIntegerEncodingOperator>(x.DangerousGetRowSpan(row), rowX, in accurateX);
+
+                JxlSampleConverter.Encode<float, int, JxlSampleConverter.AccurateScaledIntegerEncodingOperator,
+                    JxlSampleConverter.AccurateScaledIntegerEncodingOperator>(y.DangerousGetRowSpan(row), rowY, in accurateY);
             }
             else
             {
-                JxlSampleConverter.Encode(x.DangerousGetRowSpan(row), rowX, encodeX);
-                JxlSampleConverter.Encode(y.DangerousGetRowSpan(row), rowY, encodeY);
+                JxlSampleConverter.Encode<float, int, JxlSampleConverter.ScaledIntegerEncodingOperator,
+                    JxlSampleConverter.ScaledIntegerEncodingOperator>(x.DangerousGetRowSpan(row), rowX, in encodeX);
+
+                JxlSampleConverter.Encode<float, int, JxlSampleConverter.ScaledIntegerEncodingOperator,
+                    JxlSampleConverter.ScaledIntegerEncodingOperator>(y.DangerousGetRowSpan(row), rowY, in encodeY);
             }
 
-            JxlSampleConverter.Encode(b.DangerousGetRowSpan(row), rowB, encodeB);
+            JxlSampleConverter.Encode<float, int, JxlSampleConverter.AccurateScaledIntegerEncodingOperator,
+                JxlSampleConverter.AccurateScaledIntegerEncodingOperator>(b.DangerousGetRowSpan(row), rowB, in encodeB);
+
             TensorPrimitives.Subtract<int>(rowB, rowY, rowB);
         }
     }

@@ -260,7 +260,7 @@ internal sealed partial class JxlButteraugliComparator
     /// <remarks>
     /// The driver input is the blurred plane. The targets are the XYB plane, which becomes the residual, and the blurred plane.
     /// </remarks>
-    private readonly struct SeparateLowFrequencyOperator : IPlanePairOperator
+    private readonly struct SeparateLowFrequencyOperator : IPlanePairOperator<SeparateLowFrequencyOperator>
     {
         /// <summary>
         /// The multiplier of the blurred value.
@@ -275,34 +275,34 @@ internal sealed partial class JxlButteraugliComparator
 
         /// <inheritdoc/>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        public void Invoke(float source, ref float first, ref float second)
+        public static void Invoke(float source, ref float first, ref float second, in SeparateLowFrequencyOperator state)
         {
             first -= source;
-            second = source * this.multiplier;
+            second = source * state.multiplier;
         }
 
         /// <inheritdoc/>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        public void Invoke(Vector128<float> source, ref Vector128<float> first, ref Vector128<float> second)
+        public static void Invoke(Vector128<float> source, ref Vector128<float> first, ref Vector128<float> second, in SeparateLowFrequencyOperator state)
         {
             first -= source;
-            second = source * Vector128.Create(this.multiplier);
+            second = source * Vector128.Create(state.multiplier);
         }
 
         /// <inheritdoc/>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        public void Invoke(Vector256<float> source, ref Vector256<float> first, ref Vector256<float> second)
+        public static void Invoke(Vector256<float> source, ref Vector256<float> first, ref Vector256<float> second, in SeparateLowFrequencyOperator state)
         {
             first -= source;
-            second = source * Vector256.Create(this.multiplier);
+            second = source * Vector256.Create(state.multiplier);
         }
 
         /// <inheritdoc/>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        public void Invoke(Vector512<float> source, ref Vector512<float> first, ref Vector512<float> second)
+        public static void Invoke(Vector512<float> source, ref Vector512<float> first, ref Vector512<float> second, in SeparateLowFrequencyOperator state)
         {
             first -= source;
-            second = source * Vector512.Create(this.multiplier);
+            second = source * Vector512.Create(state.multiplier);
         }
     }
 
@@ -314,11 +314,11 @@ internal sealed partial class JxlButteraugliComparator
     /// The driver input is the blurred Y plane before its own scale. The targets are the B plane, which becomes the residual,
     /// and the blurred B plane.
     /// </remarks>
-    private readonly struct SeparateLowFrequencyBOperator : IPlanePairOperator
+    private readonly struct SeparateLowFrequencyBOperator : IPlanePairOperator<EmptyState>
     {
         /// <inheritdoc/>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        public void Invoke(float source, ref float first, ref float second)
+        public static void Invoke(float source, ref float first, ref float second, in EmptyState state)
         {
             first -= second;
             second = float.MultiplyAddEstimate(LowFrequencyYToB, source, second) * LowFrequencyMultiplierB;
@@ -326,7 +326,7 @@ internal sealed partial class JxlButteraugliComparator
 
         /// <inheritdoc/>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        public void Invoke(Vector128<float> source, ref Vector128<float> first, ref Vector128<float> second)
+        public static void Invoke(Vector128<float> source, ref Vector128<float> first, ref Vector128<float> second, in EmptyState state)
         {
             first -= second;
             second = Vector128.MultiplyAddEstimate(Vector128.Create(LowFrequencyYToB), source, second) * Vector128.Create(LowFrequencyMultiplierB);
@@ -334,7 +334,7 @@ internal sealed partial class JxlButteraugliComparator
 
         /// <inheritdoc/>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        public void Invoke(Vector256<float> source, ref Vector256<float> first, ref Vector256<float> second)
+        public static void Invoke(Vector256<float> source, ref Vector256<float> first, ref Vector256<float> second, in EmptyState state)
         {
             first -= second;
             second = Vector256.MultiplyAddEstimate(Vector256.Create(LowFrequencyYToB), source, second) * Vector256.Create(LowFrequencyMultiplierB);
@@ -342,7 +342,7 @@ internal sealed partial class JxlButteraugliComparator
 
         /// <inheritdoc/>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        public void Invoke(Vector512<float> source, ref Vector512<float> first, ref Vector512<float> second)
+        public static void Invoke(Vector512<float> source, ref Vector512<float> first, ref Vector512<float> second, in EmptyState state)
         {
             first -= second;
             second = Vector512.MultiplyAddEstimate(Vector512.Create(LowFrequencyYToB), source, second) * Vector512.Create(LowFrequencyMultiplierB);
@@ -357,11 +357,11 @@ internal sealed partial class JxlButteraugliComparator
     /// The driver input is the blurred residual. The targets are the high band (the residual on input) and the medium band
     /// (the blurred residual on input).
     /// </remarks>
-    private readonly struct SeparateMediumFrequencyXOperator : IPlanePairOperator
+    private readonly struct SeparateMediumFrequencyXOperator : IPlanePairOperator<EmptyState>
     {
         /// <inheritdoc/>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        public void Invoke(float source, ref float first, ref float second)
+        public static void Invoke(float source, ref float first, ref float second, in EmptyState state)
         {
             first -= source;
             second = RemoveRangeAroundZero(source, MediumFrequencyRemoveRange);
@@ -369,7 +369,7 @@ internal sealed partial class JxlButteraugliComparator
 
         /// <inheritdoc/>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        public void Invoke(Vector128<float> source, ref Vector128<float> first, ref Vector128<float> second)
+        public static void Invoke(Vector128<float> source, ref Vector128<float> first, ref Vector128<float> second, in EmptyState state)
         {
             first -= source;
             second = RemoveRangeAroundZero(source, MediumFrequencyRemoveRange);
@@ -377,7 +377,7 @@ internal sealed partial class JxlButteraugliComparator
 
         /// <inheritdoc/>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        public void Invoke(Vector256<float> source, ref Vector256<float> first, ref Vector256<float> second)
+        public static void Invoke(Vector256<float> source, ref Vector256<float> first, ref Vector256<float> second, in EmptyState state)
         {
             first -= source;
             second = RemoveRangeAroundZero(source, MediumFrequencyRemoveRange);
@@ -385,7 +385,7 @@ internal sealed partial class JxlButteraugliComparator
 
         /// <inheritdoc/>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        public void Invoke(Vector512<float> source, ref Vector512<float> first, ref Vector512<float> second)
+        public static void Invoke(Vector512<float> source, ref Vector512<float> first, ref Vector512<float> second, in EmptyState state)
         {
             first -= source;
             second = RemoveRangeAroundZero(source, MediumFrequencyRemoveRange);
@@ -401,11 +401,11 @@ internal sealed partial class JxlButteraugliComparator
     /// scale = (SuppressWeight / (Y * Y + SuppressWeight)) * SuppressRange + SuppressScale.
     /// <see cref="AmplifyMediumFrequencyOperator"/> then changes the medium Y band, which still holds the blurred residual.
     /// </remarks>
-    private readonly struct SeparateMediumFrequencyYOperator : IPlanePairOperator
+    private readonly struct SeparateMediumFrequencyYOperator : IPlanePairOperator<EmptyState>
     {
         /// <inheritdoc/>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        public void Invoke(float source, ref float first, ref float second)
+        public static void Invoke(float source, ref float first, ref float second, in EmptyState state)
         {
             float y = first - source;
             first = y;
@@ -414,7 +414,7 @@ internal sealed partial class JxlButteraugliComparator
 
         /// <inheritdoc/>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        public void Invoke(Vector128<float> source, ref Vector128<float> first, ref Vector128<float> second)
+        public static void Invoke(Vector128<float> source, ref Vector128<float> first, ref Vector128<float> second, in EmptyState state)
         {
             Vector128<float> y = first - source;
             Vector128<float> weight = Vector128.Create(SuppressWeight);
@@ -425,7 +425,7 @@ internal sealed partial class JxlButteraugliComparator
 
         /// <inheritdoc/>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        public void Invoke(Vector256<float> source, ref Vector256<float> first, ref Vector256<float> second)
+        public static void Invoke(Vector256<float> source, ref Vector256<float> first, ref Vector256<float> second, in EmptyState state)
         {
             Vector256<float> y = first - source;
             Vector256<float> weight = Vector256.Create(SuppressWeight);
@@ -436,7 +436,7 @@ internal sealed partial class JxlButteraugliComparator
 
         /// <inheritdoc/>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        public void Invoke(Vector512<float> source, ref Vector512<float> first, ref Vector512<float> second)
+        public static void Invoke(Vector512<float> source, ref Vector512<float> first, ref Vector512<float> second, in EmptyState state)
         {
             Vector512<float> y = first - source;
             Vector512<float> weight = Vector512.Create(SuppressWeight);
@@ -449,23 +449,23 @@ internal sealed partial class JxlButteraugliComparator
     /// <summary>
     /// Doubles the range around zero of the medium-frequency Y band.
     /// </summary>
-    private readonly struct AmplifyMediumFrequencyOperator : TensorPrimitives_.IUnaryOperator
+    private readonly struct AmplifyMediumFrequencyOperator : TensorPrimitives_.IUnaryOperator<EmptyState>
     {
         /// <inheritdoc/>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        public float Invoke(float value) => AmplifyRangeAroundZero(value, MediumFrequencyAddRange);
+        public static float Invoke(float value, in EmptyState state) => AmplifyRangeAroundZero(value, MediumFrequencyAddRange);
 
         /// <inheritdoc/>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        public Vector128<float> Invoke(Vector128<float> value) => AmplifyRangeAroundZero(value, MediumFrequencyAddRange);
+        public static Vector128<float> Invoke(Vector128<float> value, in EmptyState state) => AmplifyRangeAroundZero(value, MediumFrequencyAddRange);
 
         /// <inheritdoc/>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        public Vector256<float> Invoke(Vector256<float> value) => AmplifyRangeAroundZero(value, MediumFrequencyAddRange);
+        public static Vector256<float> Invoke(Vector256<float> value, in EmptyState state) => AmplifyRangeAroundZero(value, MediumFrequencyAddRange);
 
         /// <inheritdoc/>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        public Vector512<float> Invoke(Vector512<float> value) => AmplifyRangeAroundZero(value, MediumFrequencyAddRange);
+        public static Vector512<float> Invoke(Vector512<float> value, in EmptyState state) => AmplifyRangeAroundZero(value, MediumFrequencyAddRange);
     }
 
     /// <summary>
@@ -474,11 +474,11 @@ internal sealed partial class JxlButteraugliComparator
     /// <remarks>
     /// The driver input is the blurred residual, which is also the first target. The second target is the residual.
     /// </remarks>
-    private readonly struct SeparateHighFrequencyXOperator : IPlanePairOperator
+    private readonly struct SeparateHighFrequencyXOperator : IPlanePairOperator<EmptyState>
     {
         /// <inheritdoc/>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        public void Invoke(float source, ref float first, ref float second)
+        public static void Invoke(float source, ref float first, ref float second, in EmptyState state)
         {
             second = RemoveRangeAroundZero(second - source, UltraHighFrequencyRemoveRange);
             first = RemoveRangeAroundZero(source, HighFrequencyRemoveRange);
@@ -486,7 +486,7 @@ internal sealed partial class JxlButteraugliComparator
 
         /// <inheritdoc/>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        public void Invoke(Vector128<float> source, ref Vector128<float> first, ref Vector128<float> second)
+        public static void Invoke(Vector128<float> source, ref Vector128<float> first, ref Vector128<float> second, in EmptyState state)
         {
             second = RemoveRangeAroundZero(second - source, UltraHighFrequencyRemoveRange);
             first = RemoveRangeAroundZero(source, HighFrequencyRemoveRange);
@@ -494,7 +494,7 @@ internal sealed partial class JxlButteraugliComparator
 
         /// <inheritdoc/>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        public void Invoke(Vector256<float> source, ref Vector256<float> first, ref Vector256<float> second)
+        public static void Invoke(Vector256<float> source, ref Vector256<float> first, ref Vector256<float> second, in EmptyState state)
         {
             second = RemoveRangeAroundZero(second - source, UltraHighFrequencyRemoveRange);
             first = RemoveRangeAroundZero(source, HighFrequencyRemoveRange);
@@ -502,7 +502,7 @@ internal sealed partial class JxlButteraugliComparator
 
         /// <inheritdoc/>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        public void Invoke(Vector512<float> source, ref Vector512<float> first, ref Vector512<float> second)
+        public static void Invoke(Vector512<float> source, ref Vector512<float> first, ref Vector512<float> second, in EmptyState state)
         {
             second = RemoveRangeAroundZero(second - source, UltraHighFrequencyRemoveRange);
             first = RemoveRangeAroundZero(source, HighFrequencyRemoveRange);
@@ -516,11 +516,11 @@ internal sealed partial class JxlButteraugliComparator
     /// <remarks>
     /// The driver input is the blurred residual, which is also the first target. The second target is the residual.
     /// </remarks>
-    private readonly struct SeparateHighFrequencyYOperator : IPlanePairOperator
+    private readonly struct SeparateHighFrequencyYOperator : IPlanePairOperator<EmptyState>
     {
         /// <inheritdoc/>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        public void Invoke(float source, ref float first, ref float second)
+        public static void Invoke(float source, ref float first, ref float second, in EmptyState state)
         {
             float blurred = MaximumClamp(source, HighFrequencyClamp);
             second = MaximumClamp(second - blurred, UltraHighFrequencyClamp) * UltraHighFrequencyMultiplierY;
@@ -529,7 +529,7 @@ internal sealed partial class JxlButteraugliComparator
 
         /// <inheritdoc/>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        public void Invoke(Vector128<float> source, ref Vector128<float> first, ref Vector128<float> second)
+        public static void Invoke(Vector128<float> source, ref Vector128<float> first, ref Vector128<float> second, in EmptyState state)
         {
             Vector128<float> blurred = MaximumClamp(source, HighFrequencyClamp);
             second = MaximumClamp(second - blurred, UltraHighFrequencyClamp) * Vector128.Create(UltraHighFrequencyMultiplierY);
@@ -538,7 +538,7 @@ internal sealed partial class JxlButteraugliComparator
 
         /// <inheritdoc/>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        public void Invoke(Vector256<float> source, ref Vector256<float> first, ref Vector256<float> second)
+        public static void Invoke(Vector256<float> source, ref Vector256<float> first, ref Vector256<float> second, in EmptyState state)
         {
             Vector256<float> blurred = MaximumClamp(source, HighFrequencyClamp);
             second = MaximumClamp(second - blurred, UltraHighFrequencyClamp) * Vector256.Create(UltraHighFrequencyMultiplierY);
@@ -547,7 +547,7 @@ internal sealed partial class JxlButteraugliComparator
 
         /// <inheritdoc/>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        public void Invoke(Vector512<float> source, ref Vector512<float> first, ref Vector512<float> second)
+        public static void Invoke(Vector512<float> source, ref Vector512<float> first, ref Vector512<float> second, in EmptyState state)
         {
             Vector512<float> blurred = MaximumClamp(source, HighFrequencyClamp);
             second = MaximumClamp(second - blurred, UltraHighFrequencyClamp) * Vector512.Create(UltraHighFrequencyMultiplierY);

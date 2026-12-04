@@ -3,7 +3,6 @@
 
 using System.Diagnostics.CodeAnalysis;
 using System.Runtime.CompilerServices;
-using System.Runtime.InteropServices;
 using System.Runtime.Intrinsics;
 using System.Runtime.Intrinsics.X86;
 
@@ -51,13 +50,22 @@ internal static class Vector256_
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public static Vector256<float> Exp2(Vector256<float> value)
     {
-        const float SignificandScale = 1 << 23;
-        const float Offset = 121.274057500F;
-        const float Linear = 1.490129070F;
-        const float Numerator = 27.728023300F;
-        const float Denominator = 4.84252568F;
-        const float InfinityBits = 0x7F800000;
-        const float SubnormalScale = 1F / (1 << 24);
+        // The binary32 exponent bias. The bits (k + exponentBias) << 23 give 2^k for an integer k from -126 to 127.
+        const int exponentBias = 127;
+
+        // The coefficients of N(f) / D(f), a (3,3) rational approximation of 2^f for f in [0, 1).
+        // The coefficient with index i multiplies f^i. The coefficient of f^3 in N is one.
+        // N(0) / D(0) is almost 1 and N(1) / D(1) is almost 2. Thus the result is almost continuous where the integer part changes.
+        const float numerator0 = 9.85506591e+01F;
+        const float numerator1 = 4.88687798e+01F;
+        const float numerator2 = 1.01749063e+01F;
+        const float denominator0 = 9.85506633e+01F;
+        const float denominator1 = -1.94414990e+01F;
+        const float denominator2 = -2.22328856e-02F;
+        const float denominator3 = 2.10242958e-01F;
+
+        // The method builds outputs less than 2^-126 at 2^24 times their magnitude. A multiplication by subnormalScale (2^-24) scales them back.
+        const float subnormalScale = 1F / (1 << 24);
 
         Vector256<float> normal = Vector256.GreaterThanOrEqual(value, Vector256.Create(-126F))
             & Vector256.LessThanOrEqual(value, Vector256.Create(127F));
@@ -68,28 +76,38 @@ internal static class Vector256_
         if (hasSpecial)
         {
             // Build small outputs at 2^24 times their magnitude and large outputs at half their magnitude.
-            // Scaling afterwards retains the float range without constructing invalid exponent bits.
+            // Then the floor of each kept exponent is a normal binary32 exponent, from -126 to 127.
             low = Vector256.LessThan(value, Vector256.Create(-126F));
             high = Vector256.GreaterThan(value, Vector256.Create(127F));
             exponent += Vector256.ConditionalSelect(low, Vector256.Create(24F), Vector256<float>.Zero);
             exponent -= Vector256.ConditionalSelect(high, Vector256<float>.One, Vector256<float>.Zero);
         }
 
-        // Approximate exponent and mantissa bits together. Reinterpretation replaces a separate exponentiation step.
-        Vector256<float> fraction = exponent - Vector256.Floor(exponent);
-        Vector256<float> bits = exponent + Vector256.Create(Offset) - (Vector256.Create(Linear) * fraction);
-        bits += Vector256.Create(Numerator) / (Vector256.Create(Denominator) - fraction);
-        bits *= Vector256.Create(SignificandScale);
-        if (hasSpecial)
-        {
-            bits = Vector256.Clamp(bits, Vector256<float>.Zero, Vector256.Create(InfinityBits));
-        }
+        // Split each lane into an integer power and a fraction in [0, 1), as the scalar form does. The exponent bits give the
+        // power directly. After the low and high adjustments, lanes from -150 to 128 have floors from -126 to 127.
+        // Thus ConvertToInt32Native needs no saturation correction. NaN and out-of-range lanes give undefined powers here.
+        // The selections below replace their results.
+        Vector256<float> floor = Vector256.Floor(exponent);
+        Vector256<float> power = Vector256.ShiftLeft(Vector256.ConvertToInt32Native(floor) + Vector256.Create(exponentBias), 23).AsSingle();
+        Vector256<float> fraction = exponent - floor;
 
-        // The encoded bit range is within Int32, so native truncation needs no saturation fixups.
-        Vector256<float> result = Vector256.ConvertToInt32Native(bits).AsSingle();
+        // A (3,3) rational approximation gives 2^fraction. Horner's scheme starts from the highest coefficient.
+        // The highest numerator coefficient is one.
+        Vector256<float> numerator = fraction + Vector256.Create(numerator2);
+        numerator = Vector256.MultiplyAddEstimate(numerator, fraction, Vector256.Create(numerator1));
+        numerator = Vector256.MultiplyAddEstimate(numerator, fraction, Vector256.Create(numerator0));
+
+        Vector256<float> denominator = Vector256.MultiplyAddEstimate(fraction, Vector256.Create(denominator3), Vector256.Create(denominator2));
+        denominator = Vector256.MultiplyAddEstimate(denominator, fraction, Vector256.Create(denominator1));
+        denominator = Vector256.MultiplyAddEstimate(denominator, fraction, Vector256.Create(denominator0));
+
+        // The numerator is about 100 times the result, so a multiplication by the power first can overflow near the top of
+        // the range. The power is a power of two. Thus the division first gives the same rounded result while it is normal.
+        Vector256<float> result = numerator / denominator * power;
         if (hasSpecial)
         {
-            result *= Vector256.ConditionalSelect(low, Vector256.Create(SubnormalScale), Vector256<float>.One);
+            // Scale the built outputs back. Then set lanes less than -150 to zero, lanes more than 128 to infinity, and NaN lanes to NaN.
+            result *= Vector256.ConditionalSelect(low, Vector256.Create(subnormalScale), Vector256<float>.One);
             result *= Vector256.ConditionalSelect(high, Vector256.Create(2F), Vector256<float>.One);
             result = Vector256.ConditionalSelect(Vector256.LessThan(value, Vector256.Create(-150F)), Vector256<float>.Zero, result);
             result = Vector256.ConditionalSelect(Vector256.GreaterThan(value, Vector256.Create(128F)), Vector256.Create(float.PositiveInfinity), result);
@@ -119,19 +137,34 @@ internal static class Vector256_
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public static Vector256<float> Log2(Vector256<float> value)
     {
-        const float ExponentScale = 1F / (1 << 23);
-        const float Offset = 124.225514990F;
-        const float Linear = 1.498030302F;
-        const float Numerator = 1.725879990F;
-        const float Denominator = 0.3520887068F;
+        // The binary32 bits of 2/3, rounded up. The range reduction below removes the exponent of value / (2/3).
+        const int twoThirdsBits = 0x3F2AAAAB;
 
-        // Keep the 23 mantissa bits and set exponent 126 to put the mantissa in [0.5,1).
-        // Combine the encoded exponent and the rational mantissa correction to approximate log2.
+        // The coefficients of P(x) / Q(x), a (2,2) rational approximation of log2(1 + x) for x in [-1/3, 1/3].
+        // The coefficient with index i multiplies x^i. numerator0 is almost zero because log2(1) is zero.
+        // numerator1 / denominator0 is almost 1 / ln(2), the slope of log2(1 + x) at x = 0.
+        const float numerator0 = -1.8503833400518310E-06F;
+        const float numerator1 = 1.4287160470083755E+00F;
+        const float numerator2 = 7.4245873327820566E-01F;
+        const float denominator0 = 9.9032814277590719E-01F;
+        const float denominator1 = 1.0096718572241148E+00F;
+        const float denominator2 = 1.7409343003366853E-01F;
+
+        // Reduce the range, as the scalar form does. The arithmetic shift gives the exponent of value / (2/3).
+        // The subtraction of the exponent leaves a mantissa in [2/3, 4/3), so x = mantissa - 1 is in [-1/3, 1/3].
         Vector256<int> bits = value.AsInt32();
-        Vector256<float> mantissa = ((bits & Vector256.Create(0x007FFFFF)) | Vector256.Create(0x3F000000)).AsSingle();
-        Vector256<float> logarithm = (Vector256.ConvertToSingle(bits) * Vector256.Create(ExponentScale)) - Vector256.Create(Offset);
-        logarithm -= Vector256.Create(Linear) * mantissa;
-        return logarithm - (Vector256.Create(Numerator) / (Vector256.Create(Denominator) + mantissa));
+        Vector256<int> exponent = Vector256.ShiftRightArithmetic(bits - Vector256.Create(twoThirdsBits), 23);
+        Vector256<float> x = (bits - Vector256.ShiftLeft(exponent, 23)).AsSingle() - Vector256<float>.One;
+
+        // A (2,2) rational approximation gives log2(1 + x). Horner's scheme starts from the highest coefficient.
+        Vector256<float> numerator = Vector256.MultiplyAddEstimate(Vector256.Create(numerator2), x, Vector256.Create(numerator1));
+        numerator = Vector256.MultiplyAddEstimate(numerator, x, Vector256.Create(numerator0));
+
+        Vector256<float> denominator = Vector256.MultiplyAddEstimate(Vector256.Create(denominator2), x, Vector256.Create(denominator1));
+        denominator = Vector256.MultiplyAddEstimate(denominator, x, Vector256.Create(denominator0));
+
+        // log2(value) = exponent + log2(mantissa).
+        return (numerator / denominator) + Vector256.ConvertToSingle(exponent);
     }
 
     /// <summary>

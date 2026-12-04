@@ -4,7 +4,6 @@
 using System.Numerics;
 using System.Runtime.InteropServices;
 using System.Runtime.Intrinsics;
-using SixLabors.ImageSharp.Common.Helpers;
 using SixLabors.ImageSharp.Metadata.Profiles.Cicp;
 using SixLabors.ImageSharp.PixelFormats;
 
@@ -124,34 +123,36 @@ internal static partial class CicpCompanding
             case CicpTransferCharacteristics.ItuRBt601_7:
             case CicpTransferCharacteristics.ItuRBt2020_2_10bit:
             case CicpTransferCharacteristics.ItuRBt2020_2_12bit:
-                return CompandingUtilities.Compand(value, default(ExpandOperator<Bt709Curve>), PixelColorRange.Extended);
+                return CompandingUtilities.Expand<Bt709Curve>(value, PixelColorRange.Extended);
             case CicpTransferCharacteristics.Gamma2_2:
-                return CompandingUtilities.Compand(value, default(ExpandOperator<Gamma22Curve>), PixelColorRange.Extended);
+                return CompandingUtilities.Expand<Gamma22Curve>(value, PixelColorRange.Extended);
             case CicpTransferCharacteristics.Gamma2_8:
-                return CompandingUtilities.Compand(value, default(ExpandOperator<Gamma28Curve>), PixelColorRange.Extended);
+                return CompandingUtilities.Expand<Gamma28Curve>(value, PixelColorRange.Extended);
             case CicpTransferCharacteristics.SmpteSt240:
-                return CompandingUtilities.Compand(value, default(ExpandOperator<Smpte240Curve>), PixelColorRange.Extended);
+                return CompandingUtilities.Expand<Smpte240Curve>(value, PixelColorRange.Extended);
             case CicpTransferCharacteristics.Linear:
-                return CompandingUtilities.Compand(value, default(ExpandOperator<LinearCurve>), PixelColorRange.Extended);
+                return CompandingUtilities.Expand<LinearCurve>(value, PixelColorRange.Extended);
             case CicpTransferCharacteristics.Log100:
-                return CompandingUtilities.Compand(value, default(ExpandOperator<Log100Curve>), PixelColorRange.Extended);
+                return CompandingUtilities.Expand<Log100Curve>(value, PixelColorRange.Extended);
             case CicpTransferCharacteristics.Log100Sqrt:
-                return CompandingUtilities.Compand(value, default(ExpandOperator<Log100SqrtCurve>), PixelColorRange.Extended);
+                return CompandingUtilities.Expand<Log100SqrtCurve>(value, PixelColorRange.Extended);
             case CicpTransferCharacteristics.Iec61966_2_4:
-                return CompandingUtilities.Compand(value, default(ExpandOperator<Iec61966Curve>), PixelColorRange.Extended);
+                return CompandingUtilities.Expand<Iec61966Curve>(value, PixelColorRange.Extended);
             case CicpTransferCharacteristics.ItuRBt1361_0:
-                return CompandingUtilities.Compand(value, default(ExpandOperator<Bt1361Curve>), PixelColorRange.Extended);
+                return CompandingUtilities.Expand<Bt1361Curve>(value, PixelColorRange.Extended);
             case CicpTransferCharacteristics.Iec61966_2_1:
-                return CompandingUtilities.Compand(value, default(ExpandOperator<SrgbCurve>), PixelColorRange.Extended);
+                return CompandingUtilities.Expand<CompandingUtilities.SymmetricCurve<SRgbCompanding.PowerCurve<SrgbCoefficients>>>(
+                    value,
+                    PixelColorRange.Extended);
             case CicpTransferCharacteristics.SmpteSt2084:
-                return CompandingUtilities.Compand(value, default(ExpandOperator<PqCurve>), PixelColorRange.Extended);
+                return CompandingUtilities.Expand<PqCurve>(value, PixelColorRange.Extended);
             case CicpTransferCharacteristics.SmpteSt428_1:
-                return CompandingUtilities.Compand(value, default(ExpandOperator<Smpte428Curve>), PixelColorRange.Extended);
+                return CompandingUtilities.Expand<Smpte428Curve>(value, PixelColorRange.Extended);
             case CicpTransferCharacteristics.AribStdB67:
-                return CompandingUtilities.Compand(value, default(ExpandOperator<HlgCurve>), PixelColorRange.Extended);
+                return CompandingUtilities.Expand<HlgCurve>(value, PixelColorRange.Extended);
             default:
                 // H.273 leaves unspecified and reserved values to the application. Retain the BT.709 default.
-                return CompandingUtilities.Compand(value, default(ExpandOperator<Bt709Curve>), PixelColorRange.Extended);
+                return CompandingUtilities.Expand<Bt709Curve>(value, PixelColorRange.Extended);
         }
     }
 
@@ -206,46 +207,46 @@ internal static partial class CicpCompanding
             case CicpTransferCharacteristics.ItuRBt601_7:
             case CicpTransferCharacteristics.ItuRBt2020_2_10bit:
             case CicpTransferCharacteristics.ItuRBt2020_2_12bit:
-                CompandingUtilities.Compand(values, default(ExpandOperator<Bt709Curve>), colorRange);
+                CompandingUtilities.Expand<Bt709Curve>(values, colorRange);
                 break;
             case CicpTransferCharacteristics.Gamma2_2:
-                CompandingUtilities.Compand(values, default(ExpandOperator<Gamma22Curve>), colorRange);
+                CompandingUtilities.Expand<Gamma22Curve>(values, colorRange);
                 break;
             case CicpTransferCharacteristics.Gamma2_8:
-                CompandingUtilities.Compand(values, default(ExpandOperator<Gamma28Curve>), colorRange);
+                CompandingUtilities.Expand<Gamma28Curve>(values, colorRange);
                 break;
             case CicpTransferCharacteristics.SmpteSt240:
-                CompandingUtilities.Compand(values, default(ExpandOperator<Smpte240Curve>), colorRange);
+                CompandingUtilities.Expand<Smpte240Curve>(values, colorRange);
                 break;
             case CicpTransferCharacteristics.Linear:
-                CompandingUtilities.Compand(values, default(ExpandOperator<LinearCurve>), colorRange);
+                CompandingUtilities.Expand<LinearCurve>(values, colorRange);
                 break;
             case CicpTransferCharacteristics.Log100:
-                CompandingUtilities.Compand(values, default(ExpandOperator<Log100Curve>), colorRange);
+                CompandingUtilities.Expand<Log100Curve>(values, colorRange);
                 break;
             case CicpTransferCharacteristics.Log100Sqrt:
-                CompandingUtilities.Compand(values, default(ExpandOperator<Log100SqrtCurve>), colorRange);
+                CompandingUtilities.Expand<Log100SqrtCurve>(values, colorRange);
                 break;
             case CicpTransferCharacteristics.Iec61966_2_4:
-                CompandingUtilities.Compand(values, default(ExpandOperator<Iec61966Curve>), colorRange);
+                CompandingUtilities.Expand<Iec61966Curve>(values, colorRange);
                 break;
             case CicpTransferCharacteristics.ItuRBt1361_0:
-                CompandingUtilities.Compand(values, default(ExpandOperator<Bt1361Curve>), colorRange);
+                CompandingUtilities.Expand<Bt1361Curve>(values, colorRange);
                 break;
             case CicpTransferCharacteristics.Iec61966_2_1:
-                CompandingUtilities.Compand(values, default(ExpandOperator<SrgbCurve>), colorRange);
+                CompandingUtilities.Expand<CompandingUtilities.SymmetricCurve<SRgbCompanding.PowerCurve<SrgbCoefficients>>>(values, colorRange);
                 break;
             case CicpTransferCharacteristics.SmpteSt2084:
-                CompandingUtilities.Compand(values, default(ExpandOperator<PqCurve>), colorRange);
+                CompandingUtilities.Expand<PqCurve>(values, colorRange);
                 break;
             case CicpTransferCharacteristics.SmpteSt428_1:
-                CompandingUtilities.Compand(values, default(ExpandOperator<Smpte428Curve>), colorRange);
+                CompandingUtilities.Expand<Smpte428Curve>(values, colorRange);
                 break;
             case CicpTransferCharacteristics.AribStdB67:
-                CompandingUtilities.Compand(values, default(ExpandOperator<HlgCurve>), colorRange);
+                CompandingUtilities.Expand<HlgCurve>(values, colorRange);
                 break;
             default:
-                CompandingUtilities.Compand(values, default(ExpandOperator<Bt709Curve>), colorRange);
+                CompandingUtilities.Expand<Bt709Curve>(values, colorRange);
                 break;
         }
     }
@@ -264,34 +265,36 @@ internal static partial class CicpCompanding
             case CicpTransferCharacteristics.ItuRBt601_7:
             case CicpTransferCharacteristics.ItuRBt2020_2_10bit:
             case CicpTransferCharacteristics.ItuRBt2020_2_12bit:
-                return CompandingUtilities.Compand(value, default(CompressOperator<Bt709Curve>), PixelColorRange.Extended);
+                return CompandingUtilities.Compress<Bt709Curve>(value, PixelColorRange.Extended);
             case CicpTransferCharacteristics.Gamma2_2:
-                return CompandingUtilities.Compand(value, default(CompressOperator<Gamma22Curve>), PixelColorRange.Extended);
+                return CompandingUtilities.Compress<Gamma22Curve>(value, PixelColorRange.Extended);
             case CicpTransferCharacteristics.Gamma2_8:
-                return CompandingUtilities.Compand(value, default(CompressOperator<Gamma28Curve>), PixelColorRange.Extended);
+                return CompandingUtilities.Compress<Gamma28Curve>(value, PixelColorRange.Extended);
             case CicpTransferCharacteristics.SmpteSt240:
-                return CompandingUtilities.Compand(value, default(CompressOperator<Smpte240Curve>), PixelColorRange.Extended);
+                return CompandingUtilities.Compress<Smpte240Curve>(value, PixelColorRange.Extended);
             case CicpTransferCharacteristics.Linear:
-                return CompandingUtilities.Compand(value, default(CompressOperator<LinearCurve>), PixelColorRange.Extended);
+                return CompandingUtilities.Compress<LinearCurve>(value, PixelColorRange.Extended);
             case CicpTransferCharacteristics.Log100:
-                return CompandingUtilities.Compand(value, default(CompressOperator<Log100Curve>), PixelColorRange.Extended);
+                return CompandingUtilities.Compress<Log100Curve>(value, PixelColorRange.Extended);
             case CicpTransferCharacteristics.Log100Sqrt:
-                return CompandingUtilities.Compand(value, default(CompressOperator<Log100SqrtCurve>), PixelColorRange.Extended);
+                return CompandingUtilities.Compress<Log100SqrtCurve>(value, PixelColorRange.Extended);
             case CicpTransferCharacteristics.Iec61966_2_4:
-                return CompandingUtilities.Compand(value, default(CompressOperator<Iec61966Curve>), PixelColorRange.Extended);
+                return CompandingUtilities.Compress<Iec61966Curve>(value, PixelColorRange.Extended);
             case CicpTransferCharacteristics.ItuRBt1361_0:
-                return CompandingUtilities.Compand(value, default(CompressOperator<Bt1361Curve>), PixelColorRange.Extended);
+                return CompandingUtilities.Compress<Bt1361Curve>(value, PixelColorRange.Extended);
             case CicpTransferCharacteristics.Iec61966_2_1:
-                return CompandingUtilities.Compand(value, default(CompressOperator<SrgbCurve>), PixelColorRange.Extended);
+                return CompandingUtilities.Compress<CompandingUtilities.SymmetricCurve<SRgbCompanding.PowerCurve<SrgbCoefficients>>>(
+                    value,
+                    PixelColorRange.Extended);
             case CicpTransferCharacteristics.SmpteSt2084:
-                return CompandingUtilities.Compand(value, default(CompressOperator<PqCurve>), PixelColorRange.Extended);
+                return CompandingUtilities.Compress<PqCurve>(value, PixelColorRange.Extended);
             case CicpTransferCharacteristics.SmpteSt428_1:
-                return CompandingUtilities.Compand(value, default(CompressOperator<Smpte428Curve>), PixelColorRange.Extended);
+                return CompandingUtilities.Compress<Smpte428Curve>(value, PixelColorRange.Extended);
             case CicpTransferCharacteristics.AribStdB67:
-                return CompandingUtilities.Compand(value, default(CompressOperator<HlgCurve>), PixelColorRange.Extended);
+                return CompandingUtilities.Compress<HlgCurve>(value, PixelColorRange.Extended);
             default:
                 // H.273 leaves unspecified and reserved values to the application. Retain the BT.709 default.
-                return CompandingUtilities.Compand(value, default(CompressOperator<Bt709Curve>), PixelColorRange.Extended);
+                return CompandingUtilities.Compress<Bt709Curve>(value, PixelColorRange.Extended);
         }
     }
 
@@ -346,46 +349,46 @@ internal static partial class CicpCompanding
             case CicpTransferCharacteristics.ItuRBt601_7:
             case CicpTransferCharacteristics.ItuRBt2020_2_10bit:
             case CicpTransferCharacteristics.ItuRBt2020_2_12bit:
-                CompandingUtilities.Compand(values, default(CompressOperator<Bt709Curve>), colorRange);
+                CompandingUtilities.Compress<Bt709Curve>(values, colorRange);
                 break;
             case CicpTransferCharacteristics.Gamma2_2:
-                CompandingUtilities.Compand(values, default(CompressOperator<Gamma22Curve>), colorRange);
+                CompandingUtilities.Compress<Gamma22Curve>(values, colorRange);
                 break;
             case CicpTransferCharacteristics.Gamma2_8:
-                CompandingUtilities.Compand(values, default(CompressOperator<Gamma28Curve>), colorRange);
+                CompandingUtilities.Compress<Gamma28Curve>(values, colorRange);
                 break;
             case CicpTransferCharacteristics.SmpteSt240:
-                CompandingUtilities.Compand(values, default(CompressOperator<Smpte240Curve>), colorRange);
+                CompandingUtilities.Compress<Smpte240Curve>(values, colorRange);
                 break;
             case CicpTransferCharacteristics.Linear:
-                CompandingUtilities.Compand(values, default(CompressOperator<LinearCurve>), colorRange);
+                CompandingUtilities.Compress<LinearCurve>(values, colorRange);
                 break;
             case CicpTransferCharacteristics.Log100:
-                CompandingUtilities.Compand(values, default(CompressOperator<Log100Curve>), colorRange);
+                CompandingUtilities.Compress<Log100Curve>(values, colorRange);
                 break;
             case CicpTransferCharacteristics.Log100Sqrt:
-                CompandingUtilities.Compand(values, default(CompressOperator<Log100SqrtCurve>), colorRange);
+                CompandingUtilities.Compress<Log100SqrtCurve>(values, colorRange);
                 break;
             case CicpTransferCharacteristics.Iec61966_2_4:
-                CompandingUtilities.Compand(values, default(CompressOperator<Iec61966Curve>), colorRange);
+                CompandingUtilities.Compress<Iec61966Curve>(values, colorRange);
                 break;
             case CicpTransferCharacteristics.ItuRBt1361_0:
-                CompandingUtilities.Compand(values, default(CompressOperator<Bt1361Curve>), colorRange);
+                CompandingUtilities.Compress<Bt1361Curve>(values, colorRange);
                 break;
             case CicpTransferCharacteristics.Iec61966_2_1:
-                CompandingUtilities.Compand(values, default(CompressOperator<SrgbCurve>), colorRange);
+                CompandingUtilities.Compress<CompandingUtilities.SymmetricCurve<SRgbCompanding.PowerCurve<SrgbCoefficients>>>(values, colorRange);
                 break;
             case CicpTransferCharacteristics.SmpteSt2084:
-                CompandingUtilities.Compand(values, default(CompressOperator<PqCurve>), colorRange);
+                CompandingUtilities.Compress<PqCurve>(values, colorRange);
                 break;
             case CicpTransferCharacteristics.SmpteSt428_1:
-                CompandingUtilities.Compand(values, default(CompressOperator<Smpte428Curve>), colorRange);
+                CompandingUtilities.Compress<Smpte428Curve>(values, colorRange);
                 break;
             case CicpTransferCharacteristics.AribStdB67:
-                CompandingUtilities.Compand(values, default(CompressOperator<HlgCurve>), colorRange);
+                CompandingUtilities.Compress<HlgCurve>(values, colorRange);
                 break;
             default:
-                CompandingUtilities.Compand(values, default(CompressOperator<Bt709Curve>), colorRange);
+                CompandingUtilities.Compress<Bt709Curve>(values, colorRange);
                 break;
         }
     }

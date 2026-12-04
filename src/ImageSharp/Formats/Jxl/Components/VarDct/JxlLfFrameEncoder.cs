@@ -157,7 +157,7 @@ internal sealed class JxlLfFrameEncoder : IDisposable
                 for (int row = 0; row < channel.Height; row++)
                 {
                     Span<int> samples = channel.GetRow<int>(row);
-                    JxlSampleConverter.Encode<int, int, ChannelQuantizationOperator>(samples, samples, operation);
+                    JxlSampleConverter.Encode<int, int, ChannelQuantizationOperator, ChannelQuantizationOperator>(samples, samples, in operation);
                 }
             }
         }
@@ -275,7 +275,7 @@ internal sealed class JxlLfFrameEncoder : IDisposable
     /// for a step of 2 or more, so the truncated quotient is the exact quotient or one away from it. One correction in each direction,
     /// from the integer remainder, makes it exact. LF samples have at most 14 bits, so every numerator is below 2^24.
     /// </remarks>
-    private readonly struct ChannelQuantizationOperator : JxlSampleConverter.IConversionOperator<int, int>
+    private readonly struct ChannelQuantizationOperator : JxlSampleConverter.IConversionOperator<int, int, ChannelQuantizationOperator>
     {
         /// <summary>
         /// The quantization step, 2 or more.
@@ -305,24 +305,24 @@ internal sealed class JxlLfFrameEncoder : IDisposable
 
         /// <inheritdoc/>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        public int Invoke(int value)
+        public static int Invoke(int value, in ChannelQuantizationOperator state)
         {
             // The sign mask is -1 for a negative value and 0 otherwise. (v ^ m) - m is |v|, and the same form restores the sign.
             int sign = value >> 31;
             int magnitude = (value ^ sign) - sign;
-            int rounded = (magnitude + this.half) / this.step * this.step;
+            int rounded = (magnitude + state.half) / state.step * state.step;
             return (rounded ^ sign) - sign;
         }
 
         /// <inheritdoc/>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        public Vector128<int> Invoke(Vector128<int> value)
+        public static Vector128<int> Invoke(Vector128<int> value, in ChannelQuantizationOperator state)
         {
             // Each lane is one sample. The lanes are independent, so the scalar rule applies to each lane.
             Vector128<int> sign = Vector128.ShiftRightArithmetic(value, 31);
-            Vector128<int> numerator = ((value ^ sign) - sign) + Vector128.Create(this.half);
-            Vector128<int> step = Vector128.Create(this.step);
-            Vector128<int> quotient = Vector128.ConvertToInt32(Vector128.ConvertToSingle(numerator) * Vector128.Create(this.reciprocal));
+            Vector128<int> numerator = ((value ^ sign) - sign) + Vector128.Create(state.half);
+            Vector128<int> step = Vector128.Create(state.step);
+            Vector128<int> quotient = Vector128.ConvertToInt32(Vector128.ConvertToSingle(numerator) * Vector128.Create(state.reciprocal));
 
             // A true compare lane is -1. A negative remainder subtracts one; a remainder of a step or more adds one.
             Vector128<int> remainder = numerator - (quotient * step);
@@ -334,13 +334,13 @@ internal sealed class JxlLfFrameEncoder : IDisposable
 
         /// <inheritdoc/>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        public Vector256<int> Invoke(Vector256<int> value)
+        public static Vector256<int> Invoke(Vector256<int> value, in ChannelQuantizationOperator state)
         {
             // Each lane is one sample. The lanes are independent, so the scalar rule applies to each lane.
             Vector256<int> sign = Vector256.ShiftRightArithmetic(value, 31);
-            Vector256<int> numerator = ((value ^ sign) - sign) + Vector256.Create(this.half);
-            Vector256<int> step = Vector256.Create(this.step);
-            Vector256<int> quotient = Vector256.ConvertToInt32(Vector256.ConvertToSingle(numerator) * Vector256.Create(this.reciprocal));
+            Vector256<int> numerator = ((value ^ sign) - sign) + Vector256.Create(state.half);
+            Vector256<int> step = Vector256.Create(state.step);
+            Vector256<int> quotient = Vector256.ConvertToInt32(Vector256.ConvertToSingle(numerator) * Vector256.Create(state.reciprocal));
 
             // A true compare lane is -1. A negative remainder subtracts one; a remainder of a step or more adds one.
             Vector256<int> remainder = numerator - (quotient * step);
@@ -352,13 +352,13 @@ internal sealed class JxlLfFrameEncoder : IDisposable
 
         /// <inheritdoc/>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        public Vector512<int> Invoke(Vector512<int> value)
+        public static Vector512<int> Invoke(Vector512<int> value, in ChannelQuantizationOperator state)
         {
             // Each lane is one sample. The lanes are independent, so the scalar rule applies to each lane.
             Vector512<int> sign = Vector512.ShiftRightArithmetic(value, 31);
-            Vector512<int> numerator = ((value ^ sign) - sign) + Vector512.Create(this.half);
-            Vector512<int> step = Vector512.Create(this.step);
-            Vector512<int> quotient = Vector512.ConvertToInt32(Vector512.ConvertToSingle(numerator) * Vector512.Create(this.reciprocal));
+            Vector512<int> numerator = ((value ^ sign) - sign) + Vector512.Create(state.half);
+            Vector512<int> step = Vector512.Create(state.step);
+            Vector512<int> quotient = Vector512.ConvertToInt32(Vector512.ConvertToSingle(numerator) * Vector512.Create(state.reciprocal));
 
             // A true compare lane is -1. A negative remainder subtracts one; a remainder of a step or more adds one.
             Vector512<int> remainder = numerator - (quotient * step);

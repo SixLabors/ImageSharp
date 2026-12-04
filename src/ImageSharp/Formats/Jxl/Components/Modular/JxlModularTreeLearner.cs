@@ -12,7 +12,11 @@ namespace SixLabors.ImageSharp.Formats.Jxl.Components.Modular;
 /// Builds the modular trees of the encoder: learned trees, the predefined trees, the merge of the trees of stream runs, and the tree
 /// tokens.
 /// </summary>
-internal static partial class JxlModularTreeLearner
+/// <remarks>
+/// One instance learns and tokenizes the trees of one image, one tree after the other. Its work buffers grow only for a larger tree,
+/// so the trees of all streams share one set of buffers.
+/// </remarks>
+internal sealed partial class JxlModularTreeLearner : IDisposable
 {
     /// <summary>
     /// The tree token context of a split value.
@@ -50,9 +54,142 @@ internal static partial class JxlModularTreeLearner
     private const int MaxTreeNodeCount = 1 << 22;
 
     /// <summary>
-    /// The first sample capacity of the property quantization samples.
+    /// The allocator of the work buffers.
     /// </summary>
-    private const int InitialPixelSampleCapacity = 1024;
+    private readonly MemoryAllocator allocator;
+
+    /// <summary>
+    /// The sample set of the tree that is learned. Each tree resets it.
+    /// </summary>
+    private readonly JxlModularTreeSamples samples;
+
+    /// <summary>
+    /// The sample counts of the property quantization: the count of each stream ID, then the count of each channel index.
+    /// </summary>
+    private IMemoryOwner<uint>? sampleCountOwner;
+
+    /// <summary>
+    /// The number of entries of <see cref="sampleCountOwner"/>.
+    /// </summary>
+    private int sampleCountCapacity;
+
+    /// <summary>
+    /// The rows of the sample gathering: the selected channel list, then the property rows, then the weighted predictor errors.
+    /// </summary>
+    private IMemoryOwner<int>? rowOwner;
+
+    /// <summary>
+    /// The number of entries of <see cref="rowOwner"/>.
+    /// </summary>
+    private int rowCapacity;
+
+    /// <summary>
+    /// The weighted predictions of one sample row.
+    /// </summary>
+    private IMemoryOwner<long>? predictionOwner;
+
+    /// <summary>
+    /// The number of entries of <see cref="predictionOwner"/>.
+    /// </summary>
+    private int predictionCapacity;
+
+    /// <summary>
+    /// The histograms of the split search: the token counts of each predictor, the count increase rows, the value use counts, and
+    /// the histograms above and below the split.
+    /// </summary>
+    private IMemoryOwner<int>? histogramOwner;
+
+    /// <summary>
+    /// The number of entries of <see cref="histogramOwner"/>.
+    /// </summary>
+    private int histogramCapacity;
+
+    /// <summary>
+    /// The extra bit increase of each property value of the split search.
+    /// </summary>
+    private IMemoryOwner<long>? extraBitsOwner;
+
+    /// <summary>
+    /// The number of entries of <see cref="extraBitsOwner"/>.
+    /// </summary>
+    private int extraBitsCapacity;
+
+    /// <summary>
+    /// The costs of the split search: the left costs, then the right costs of each property value.
+    /// </summary>
+    private IMemoryOwner<CostInfo>? costOwner;
+
+    /// <summary>
+    /// The number of entries of <see cref="costOwner"/>.
+    /// </summary>
+    private int costCapacity;
+
+    /// <summary>
+    /// The node stack of the split search.
+    /// </summary>
+    private IMemoryOwner<NodeInfo>? stackOwner;
+
+    /// <summary>
+    /// The number of entries of <see cref="stackOwner"/>.
+    /// </summary>
+    private int stackCapacity;
+
+    /// <summary>
+    /// The node queue of the tree tokenization.
+    /// </summary>
+    private IMemoryOwner<int>? queueOwner;
+
+    /// <summary>
+    /// The number of entries of <see cref="queueOwner"/>.
+    /// </summary>
+    private int queueCapacity;
+
+    /// <summary>
+    /// The decoded form of the last tokenized tree.
+    /// </summary>
+    private IMemoryOwner<JxlModularTree.Node>? decodedOwner;
+
+    /// <summary>
+    /// The number of entries of <see cref="decodedOwner"/>.
+    /// </summary>
+    private int decodedCapacity;
+
+    /// <summary>
+    /// Initializes a new instance of the <see cref="JxlModularTreeLearner"/> class. The work buffers are allocated on first use.
+    /// </summary>
+    /// <param name="allocator">The allocator of the work buffers.</param>
+    public JxlModularTreeLearner(MemoryAllocator allocator)
+    {
+        this.allocator = allocator;
+        this.samples = new JxlModularTreeSamples(allocator);
+    }
+
+    /// <summary>
+    /// The property rows and the weighted pass that the tree samples read.
+    /// </summary>
+    [Flags]
+    private enum PropertyRows
+    {
+        /// <summary>
+        /// The samples read no row from 2 to 15.
+        /// </summary>
+        None = 0,
+
+        /// <summary>
+        /// The samples read property 9, the gradient.
+        /// </summary>
+        Gradient = 1,
+
+        /// <summary>
+        /// The samples read a property from 2 to 14 other than 9.
+        /// </summary>
+        All = 2,
+
+        /// <summary>
+        /// The samples read property 15 or the weighted prediction.
+        /// </summary>
+        Weighted = 4
+    }
 
     /// <summary>
     /// Gets the 33 sorted split values of the fixed DC trees.
@@ -66,7 +203,6 @@ internal static partial class JxlModularTreeLearner
     /// <summary>
     /// Learns one tree for a run of streams. The samples of all streams of the run go into one sample set.
     /// </summary>
-    /// <param name="allocator">The allocator of the sample and search storage.</param>
     /// <param name="channels">The channels of all streams with signed 32-bit storage, stream after stream.</param>
     /// <param name="streamStarts">
     /// The first channel of each stream, then the channel count. Stream s has the channels from <c>streamStarts[s]</c> to
@@ -78,8 +214,7 @@ internal static partial class JxlModularTreeLearner
     /// <param name="stop">The stream after the last stream of the run.</param>
     /// <param name="multiplierInfo">The multiplier boxes. The tree splits along their edges.</param>
     /// <param name="tree">The empty tree that receives the nodes.</param>
-    public static void LearnTree(
-        MemoryAllocator allocator,
+    public void LearnTree(
         ReadOnlySpan<JxlModularChannel> channels,
         ReadOnlySpan<int> streamStarts,
         ReadOnlySpan<int> streamIds,
@@ -90,7 +225,8 @@ internal static partial class JxlModularTreeLearner
         JxlModularEncoderTree tree)
     {
         ref readonly JxlModularTreeOptions first = ref streamOptions[start];
-        using JxlModularTreeSamples samples = new(allocator);
+        JxlModularTreeSamples samples = this.samples;
+        samples.Reset();
         samples.SetPredictor(first.Predictor, first.TreeMode);
         samples.SetProperties(first.SplitProperties.Span, first.TreeMode);
 
@@ -112,145 +248,153 @@ internal static partial class JxlModularTreeLearner
             }
         }
 
-        // The sample counts are indexed by stream ID and by channel index. The channel ID list of each stream reuses one buffer.
-        using IMemoryOwner<uint> groupCountOwner = allocator.Allocate<uint>(streamIds[stop - 1] + 1, AllocationOptions.Clean);
-        using IMemoryOwner<uint> channelCountOwner = allocator.Allocate<uint>(maxChannelCount, AllocationOptions.Clean);
-        using IMemoryOwner<int> channelIdOwner = allocator.Allocate<int>(maxChannelCount);
-        Span<uint> groupSampleCounts = groupCountOwner.Memory.Span;
-        Span<uint> channelSampleCounts = channelCountOwner.Memory.Span;
-        Span<int> channelIds = channelIdOwner.Memory.Span;
+        // The sample counts are indexed by stream ID and by channel index. They are sums, so they start at zero.
+        int groupCount = streamIds[stop - 1] + 1;
+        Span<uint> sampleCounts = JxlScratchBuffer.Rent(this.allocator, ref this.sampleCountOwner, ref this.sampleCountCapacity, groupCount + maxChannelCount);
+        sampleCounts.Clear();
+        Span<uint> groupSampleCounts = sampleCounts[..groupCount];
+        Span<uint> channelSampleCounts = sampleCounts[groupCount..];
 
-        // The quantization samples grow during the collection, so the owners change. The finally block disposes both owners. If the
-        // second allocation fails, the catch block disposes the first owner.
-        IMemoryOwner<int> pixelOwner = allocator.Allocate<int>(InitialPixelSampleCapacity);
-        IMemoryOwner<int> differenceOwner;
-        try
-        {
-            differenceOwner = allocator.Allocate<int>(InitialPixelSampleCapacity);
-        }
-        catch
-        {
-            pixelOwner.Dispose();
-            throw;
-        }
+        // The row buffer holds the channel ID list of the collection, then the property rows and the weighted predictor errors of the
+        // widest channel, so every channel reuses one set of rows.
+        int propertyLength = maxPropertyRowCount * maxWidth;
+        Span<int> rowBuffer = JxlScratchBuffer.Rent(
+            this.allocator, ref this.rowOwner, ref this.rowCapacity, maxChannelCount + propertyLength + JxlWeightedPredictor.GetStorageLength(maxWidth));
 
-        try
-        {
-            int pixelSampleCount = 0;
-            for (int i = start; i < stop; i++)
-            {
-                CollectPixelSamples(
-                    allocator,
-                    channels[streamStarts[i]..streamStarts[i + 1]],
-                    in streamOptions[i],
-                    streamIds[i],
-                    groupSampleCounts,
-                    channelSampleCounts,
-                    channelIds,
-                    ref pixelOwner,
-                    ref differenceOwner,
-                    ref pixelSampleCount);
-            }
+        Span<int> channelIds = rowBuffer[..maxChannelCount];
 
-            JxlModularPropertyRange range = new(0, (uint)maxChannelCount, (uint)streamIds[start], (uint)streamIds[stop - 1] + 1);
-            samples.PreQuantizeProperties(
-                range,
-                multiplierInfo,
+        // Property quantization only uses the distribution of the selected values and differences. Count them as they are read.
+        samples.PreparePropertyHistograms(out JxlModularTreeSamples.PropertyHistogram pixels, out JxlModularTreeSamples.PropertyHistogram differences);
+        for (int i = start; i < stop; i++)
+        {
+            CollectPixelSamples(
+                channels[streamStarts[i]..streamStarts[i + 1]],
+                in streamOptions[i],
+                streamIds[i],
                 groupSampleCounts,
                 channelSampleCounts,
-                pixelOwner.Memory.Span[..pixelSampleCount],
-                differenceOwner.Memory.Span[..pixelSampleCount],
-                first.MaxPropertyValues);
+                channelIds,
+                pixels,
+                differences);
+        }
 
-            // The pixel count starts with the channels of the first stream, then each gathered sample adds one. Learning uses it only to
-            // scale the split threshold by the sampled fraction.
-            long totalPixels = 0;
-            foreach (JxlModularChannel channel in channels[streamStarts[start]..streamStarts[start + 1]])
+        JxlModularPropertyRange range = new(0, (uint)maxChannelCount, (uint)streamIds[start], (uint)streamIds[stop - 1] + 1);
+        samples.PreQuantizeProperties(
+            range,
+            multiplierInfo,
+            groupSampleCounts,
+            channelSampleCounts,
+            pixels,
+            differences,
+            first.MaxPropertyValues);
+
+        // The pixel count starts with the channels of the first stream, then each gathered sample adds one. Learning uses it only to
+        // scale the split threshold by the sampled fraction.
+        long totalPixels = 0;
+        foreach (JxlModularChannel channel in channels[streamStarts[start]..streamStarts[start + 1]])
+        {
+            if (!channel.IsMetadata && (channel.Width > first.MaxChannelSize || channel.Height > first.MaxChannelSize))
             {
-                if (!channel.IsMetadata && (channel.Width > first.MaxChannelSize || channel.Height > first.MaxChannelSize))
+                break;
+            }
+
+            totalPixels += (long)channel.Width * channel.Height;
+        }
+
+        totalPixels = Math.Max(totalPixels, 1);
+
+        Span<int> properties = rowBuffer.Slice(maxChannelCount, propertyLength);
+        Span<int> errors = rowBuffer[(maxChannelCount + propertyLength)..];
+        Span<long> weightedPredictions = JxlScratchBuffer.Rent(this.allocator, ref this.predictionOwner, ref this.predictionCapacity, maxWidth);
+
+        // The samples read only their own properties and predictors. Rows 2 to 14 come from one vector pass, or property 9 alone
+        // from the gradient pass, or none. The weighted pass runs only when property 15 or the weighted predictor is a sample input.
+        // The rows that a sample reads have the same values in each case.
+        PropertyRows rows = PropertyRows.None;
+        for (int i = 0; i < samples.PropertyCount; i++)
+        {
+            int property = samples.GetProperty(i);
+            if (property == JxlModularTreeOptions.WeightedProperty)
+            {
+                rows |= PropertyRows.Weighted;
+            }
+            else if (property == JxlModularTreeOptions.GradientProperty)
+            {
+                rows |= PropertyRows.Gradient;
+            }
+            else if (property >= JxlModularProperties.RowProperty && property < JxlModularTreeOptions.WeightedProperty)
+            {
+                rows |= PropertyRows.All;
+            }
+        }
+
+        for (int i = 0; i < samples.PredictorCount; i++)
+        {
+            rows |= samples.GetPredictor(i) == JxlModularTreePredictor.Weighted ? PropertyRows.Weighted : PropertyRows.None;
+        }
+
+        for (int i = start; i < stop; i++)
+        {
+            ReadOnlySpan<JxlModularChannel> streamChannels = channels[streamStarts[i]..streamStarts[i + 1]];
+            if (streamChannels.IsEmpty)
+            {
+                continue;
+            }
+
+            // A stream without weighted prediction leaves keeps the default weighted header. The error property still uses it.
+            ref readonly JxlModularTreeOptions options = ref streamOptions[i];
+            JxlWeightedPredictor weightedPredictor = JxlWeightedPredictor.Create(
+                options.Predictor is JxlModularTreePredictor.Weighted or JxlModularTreePredictor.Best or JxlModularTreePredictor.Variable
+                    ? options.WeightedPredictorMode
+                    : 0);
+
+            for (int c = 0; c < streamChannels.Length; c++)
+            {
+                JxlModularChannel channel = streamChannels[c];
+                if (!channel.IsMetadata && (channel.Width > options.MaxChannelSize || channel.Height > options.MaxChannelSize))
                 {
                     break;
                 }
 
-                totalPixels += (long)channel.Width * channel.Height;
-            }
-
-            totalPixels = Math.Max(totalPixels, 1);
-
-            using IMemoryOwner<int> propertyOwner = allocator.Allocate<int>(maxPropertyRowCount * maxWidth);
-            using IMemoryOwner<int> errorOwner = allocator.Allocate<int>(JxlWeightedPredictor.GetStorageLength(maxWidth));
-            using IMemoryOwner<long> weightedPredictionOwner = allocator.Allocate<long>(maxWidth);
-            Span<int> properties = propertyOwner.Memory.Span;
-            Span<int> errors = errorOwner.Memory.Span;
-            Span<long> weightedPredictions = weightedPredictionOwner.Memory.Span;
-
-            for (int i = start; i < stop; i++)
-            {
-                ReadOnlySpan<JxlModularChannel> streamChannels = channels[streamStarts[i]..streamStarts[i + 1]];
-                if (streamChannels.IsEmpty)
+                if (channel.Width == 0 || channel.Height == 0)
                 {
                     continue;
                 }
 
-                // A stream without weighted prediction leaves keeps the default weighted header. The error property still uses it.
-                ref readonly JxlModularTreeOptions options = ref streamOptions[i];
-                JxlWeightedPredictor weightedPredictor = JxlWeightedPredictor.Create(
-                    options.Predictor is JxlModularTreePredictor.Weighted or JxlModularTreePredictor.Best or JxlModularTreePredictor.Variable
-                        ? options.WeightedPredictorMode
-                        : 0);
-
-                for (int c = 0; c < streamChannels.Length; c++)
-                {
-                    JxlModularChannel channel = streamChannels[c];
-                    if (!channel.IsMetadata && (channel.Width > options.MaxChannelSize || channel.Height > options.MaxChannelSize))
-                    {
-                        break;
-                    }
-
-                    if (channel.Width == 0 || channel.Height == 0)
-                    {
-                        continue;
-                    }
-
-                    GatherTreeData(
-                        streamChannels,
-                        c,
-                        streamIds[i],
-                        ref weightedPredictor,
-                        in options,
-                        samples,
-                        properties,
-                        errors,
-                        weightedPredictions,
-                        ref totalPixels);
-                }
+                GatherTreeData(
+                    streamChannels,
+                    c,
+                    streamIds[i],
+                    ref weightedPredictor,
+                    in options,
+                    samples,
+                    rows,
+                    properties,
+                    errors,
+                    weightedPredictions,
+                    ref totalPixels);
             }
-
-            // The root is a leaf with the first predictor. Without samples it stays the only node.
-            tree.Add(JxlModularEncoderTree.Node.Leaf(samples.GetPredictor(0)));
-            if (!samples.HasSamples)
-            {
-                return;
-            }
-
-            // An empty channel range has no upper limit for learning. The stream range ends after the last stream ID, so it is never
-            // empty.
-            if (range.ChannelEnd == 0)
-            {
-                range.ChannelEnd = uint.MaxValue;
-            }
-
-            // A split must save more bits when more of the pixels are in the sample set. The float and double steps match libjxl.
-            float pixelFraction = (float)samples.SampleCount / totalPixels;
-            float requiredCost = (float)((pixelFraction * 0.9) + 0.1);
-            samples.AllSamplesDone();
-            FindBestSplit(allocator, samples, first.SplitThreshold * requiredCost, multiplierInfo, range, first.FastDecodeMultiplier, tree);
         }
-        finally
+
+        // The root is a leaf with the first predictor. Without samples it stays the only node.
+        tree.Add(JxlModularEncoderTree.Node.Leaf(samples.GetPredictor(0)));
+        JxlModularTreeSamples.SampleRows? sampleRows = samples.FinishSampling();
+        if (sampleRows is null)
         {
-            pixelOwner.Dispose();
-            differenceOwner.Dispose();
+            return;
         }
+
+        // An empty channel range has no upper limit for learning. The stream range ends after the last stream ID, so it is never
+        // empty.
+        if (range.ChannelEnd == 0)
+        {
+            range.ChannelEnd = uint.MaxValue;
+        }
+
+        // A split must save more bits when more of the pixels are in the sample set. The float and double steps match libjxl.
+        float pixelFraction = (float)samples.SampleCount / totalPixels;
+        float requiredCost = (float)((pixelFraction * 0.9) + 0.1);
+        this.FindBestSplit(samples, sampleRows, first.SplitThreshold * requiredCost, multiplierInfo, range, first.FastDecodeMultiplier, tree);
     }
 
     /// <summary>
@@ -354,57 +498,33 @@ internal static partial class JxlModularTreeLearner
     /// <param name="tree">The tree that receives the nodes.</param>
     public static void MergeTrees(ReadOnlySpan<JxlModularEncoderTree> trees, ReadOnlySpan<int> treeSplits, int begin, int end, JxlModularEncoderTree tree)
     {
-        if (end == begin + 1)
+        // The merged tree has every run node and one stream split for each run after the first, so the storage grows once and the
+        // recursion fills one span.
+        int nodeCount = end - begin - 1;
+        foreach (JxlModularEncoderTree runTree in trees[begin..end])
         {
-            // Append the tree of the run. Its child indices move by the node count before it.
-            // Leaf children are not used, so only the splits change.
-            int offset = tree.Count;
-            foreach (JxlModularEncoderTree.Node source in trees[begin].Nodes)
-            {
-                JxlModularEncoderTree.Node node = source;
-                if (node.Property >= 0)
-                {
-                    node.LeftChild += offset;
-                    node.RightChild += offset;
-                }
-
-                tree.Add(in node);
-            }
-
-            return;
+            nodeCount += runTree.Count;
         }
 
-        // The stream IDs from treeSplits[mid] go to the left child, which has the later runs.
-        int middle = (begin + end) / 2;
-        int current = tree.Count;
-        tree.Add(JxlModularEncoderTree.Node.Split(1, treeSplits[middle] - 1, 0, 0));
-
-        tree[current].LeftChild = tree.Count;
-        MergeTrees(trees, treeSplits, middle, end, tree);
-
-        tree[current].RightChild = tree.Count;
-        MergeTrees(trees, treeSplits, begin, middle, tree);
+        int first = tree.Count;
+        int written = 0;
+        MergeTrees(trees, treeSplits, begin, end, tree.Append(nodeCount), first, ref written);
     }
 
     /// <summary>
     /// Writes the tree tokens and the decoded form of a tree. The nodes go in breadth-first order, so the children of each split
     /// are adjacent.
     /// </summary>
-    /// <param name="allocator">The allocator of the node queue.</param>
     /// <param name="tree">The tree.</param>
     /// <param name="values">The token values, at least <see cref="JxlModularEncoderTree.TokenCount"/> of them.</param>
     /// <param name="contexts">The token contexts, from 0 to 5, one for each token value.</param>
     /// <param name="decodedTree">
     /// The decoded tree, one node for each tree node. The first child of a leaf is its context, the leaf number in breadth-first order.
+    /// The nodes are in the storage of this instance, so they stay valid until the next call of this method.
     /// </param>
     /// <returns>The number of tokens.</returns>
     /// <exception cref="ImageFormatException">The tree has more nodes than the format allows.</exception>
-    public static int TokenizeTree(
-        MemoryAllocator allocator,
-        JxlModularEncoderTree tree,
-        Span<uint> values,
-        Span<uint> contexts,
-        Span<JxlModularTree.Node> decodedTree)
+    public int TokenizeTree(JxlModularEncoderTree tree, Span<uint> values, Span<uint> contexts, out Span<JxlModularTree.Node> decodedTree)
     {
         if (tree.Count > MaxTreeNodeCount)
         {
@@ -412,8 +532,9 @@ internal static partial class JxlModularTreeLearner
         }
 
         // Each node goes into the queue once, so the queue needs no wrap. The head and the tail only increase.
-        using IMemoryOwner<int> queueOwner = allocator.Allocate<int>(tree.Count);
-        Span<int> queue = queueOwner.Memory.Span;
+        Span<int> queue = JxlScratchBuffer.Rent(this.allocator, ref this.queueOwner, ref this.queueCapacity, tree.Count);
+        decodedTree = JxlScratchBuffer.Rent(this.allocator, ref this.decodedOwner, ref this.decodedCapacity, tree.Count);
+        ReadOnlySpan<JxlModularEncoderTree.Node> treeNodes = tree.Nodes;
         int head = 0;
         int tail = 0;
         queue[tail++] = 0;
@@ -423,7 +544,7 @@ internal static partial class JxlModularTreeLearner
         int leafCount = 0;
         while (head < tail)
         {
-            ref readonly JxlModularEncoderTree.Node node = ref tree[queue[head++]];
+            ref readonly JxlModularEncoderTree.Node node = ref treeNodes[queue[head++]];
             values[tokenCount] = (uint)(node.Property + 1);
             contexts[tokenCount++] = PropertyContext;
 
@@ -460,6 +581,70 @@ internal static partial class JxlModularTreeLearner
         return tokenCount;
     }
 
+    /// <inheritdoc/>
+    public void Dispose()
+    {
+        this.samples.Dispose();
+        this.sampleCountOwner?.Dispose();
+        this.rowOwner?.Dispose();
+        this.predictionOwner?.Dispose();
+        this.histogramOwner?.Dispose();
+        this.extraBitsOwner?.Dispose();
+        this.costOwner?.Dispose();
+        this.stackOwner?.Dispose();
+        this.queueOwner?.Dispose();
+        this.decodedOwner?.Dispose();
+    }
+
+    /// <summary>
+    /// Writes the merge of the trees of a range of runs into reserved nodes.
+    /// </summary>
+    /// <param name="trees">The tree of each run.</param>
+    /// <param name="treeSplits">The first stream ID of each run, then the stream ID after the last run.</param>
+    /// <param name="begin">The first run to merge.</param>
+    /// <param name="end">The run after the last run to merge.</param>
+    /// <param name="nodes">The reserved nodes of the merged tree.</param>
+    /// <param name="first">The tree index of <paramref name="nodes"/>[0]. Child indices are tree indices.</param>
+    /// <param name="count">The number of written nodes. Each written node adds one.</param>
+    private static void MergeTrees(
+        ReadOnlySpan<JxlModularEncoderTree> trees,
+        ReadOnlySpan<int> treeSplits,
+        int begin,
+        int end,
+        Span<JxlModularEncoderTree.Node> nodes,
+        int first,
+        ref int count)
+    {
+        if (end == begin + 1)
+        {
+            // Append the tree of the run. Its child indices move by the node count before it.
+            // Leaf children are not used, so only the splits change.
+            int offset = first + count;
+            foreach (JxlModularEncoderTree.Node source in trees[begin].Nodes)
+            {
+                JxlModularEncoderTree.Node node = source;
+                if (node.Property >= 0)
+                {
+                    node.LeftChild += offset;
+                    node.RightChild += offset;
+                }
+
+                nodes[count++] = node;
+            }
+
+            return;
+        }
+
+        // The stream IDs from treeSplits[mid] go to the left child, which has the later runs. The left child follows the split.
+        int middle = (begin + end) / 2;
+        int current = count++;
+        nodes[current] = JxlModularEncoderTree.Node.Split(1, treeSplits[middle] - 1, first + count, 0);
+        MergeTrees(trees, treeSplits, middle, end, nodes, first, ref count);
+
+        nodes[current].RightChild = first + count;
+        MergeTrees(trees, treeSplits, begin, middle, nodes, first, ref count);
+    }
+
     /// <summary>
     /// Adds a split whose right child follows its left child.
     /// </summary>
@@ -493,37 +678,55 @@ internal static partial class JxlModularTreeLearner
         int minGap = logPixels < 14 ? 8 * (14 - logPixels) : 0;
         int shift = bitDepth > 11 ? Math.Min(4, bitDepth - 11) : 0;
 
-        // The breadth-first queue adds a leaf for each entry it adds, so entry k is node k. The queue is then the node range of each
+        // The breadth-first queue adds two entries for each split, so entry k is node k. The queue is then the node range of each
         // node: the cutoffs from begin to end that the node can still split on. A tree of n cutoffs has at most 2n+1 nodes.
+        // The first pass finds the split cutoff of each node and the node count. The second pass writes the nodes into storage that
+        // grows once.
+        const byte noSplit = byte.MaxValue;
         InlineArray128<byte> beginStorage = default;
         InlineArray128<byte> endStorage = default;
+        InlineArray128<byte> splitStorage = default;
         Span<byte> begins = beginStorage;
         Span<byte> ends = endStorage;
+        Span<byte> splits = splitStorage;
         begins[0] = 0;
         ends[0] = (byte)cutoffs.Length;
-        tree.Add(JxlModularEncoderTree.Node.Leaf(predictor));
+        int count = 1;
 
-        for (int node = 0; node < tree.Count; node++)
+        for (int node = 0; node < count; node++)
         {
             int begin = begins[node];
             int end = ends[node];
             if (begin + minGap >= end)
             {
+                splits[node] = noSplit;
                 continue;
             }
 
             // The upper half goes to the left child, because the left child takes the property values above the split value.
             int split = (begin + end) / 2;
-            int left = tree.Count;
-            tree[node] = JxlModularEncoderTree.Node.Split(property, cutoffs[split] << shift, left, left + 1);
+            splits[node] = (byte)split;
+            begins[count] = (byte)(split + 1);
+            ends[count] = (byte)end;
+            begins[count + 1] = (byte)begin;
+            ends[count + 1] = (byte)split;
+            count += 2;
+        }
 
-            begins[left] = (byte)(split + 1);
-            ends[left] = (byte)end;
-            tree.Add(JxlModularEncoderTree.Node.Leaf(predictor));
+        // The children of the splits follow in split order from node 1, as the queue added them. The tree is empty, so the node
+        // indices are tree indices.
+        Span<JxlModularEncoderTree.Node> nodes = tree.Append(count);
+        int left = 1;
+        for (int node = 0; node < count; node++)
+        {
+            if (splits[node] == noSplit)
+            {
+                nodes[node] = JxlModularEncoderTree.Node.Leaf(predictor);
+                continue;
+            }
 
-            begins[left + 1] = (byte)begin;
-            ends[left + 1] = (byte)split;
-            tree.Add(JxlModularEncoderTree.Node.Leaf(predictor));
+            nodes[node] = JxlModularEncoderTree.Node.Split(property, cutoffs[splits[node]] << shift, left, left + 1);
+            left += 2;
         }
     }
 
@@ -531,40 +734,34 @@ internal static partial class JxlModularTreeLearner
     /// Collects a random tenth of the samples that tree learning uses, and counts the samples of each stream and channel.
     /// The values and the differences to the left value give the quantization thresholds of the sample properties.
     /// </summary>
-    /// <param name="allocator">The allocator of the sample storage.</param>
     /// <param name="channels">The channels of the stream.</param>
     /// <param name="options">The tree options of the stream.</param>
     /// <param name="streamId">The stream ID. It also seeds the random selection.</param>
     /// <param name="groupSampleCounts">The sample count of each stream ID. The stream adds its count.</param>
     /// <param name="channelSampleCounts">The sample count of each channel index. Each channel adds its count.</param>
     /// <param name="channelIds">The scratch list of the selected channels, at least the channel count long.</param>
-    /// <param name="pixelOwner">The collected values. The storage grows when it is full.</param>
-    /// <param name="differenceOwner">The collected differences. The storage grows when it is full.</param>
-    /// <param name="sampleCount">The number of collected values and differences.</param>
+    /// <param name="pixels">The histograms of the selected pixel values.</param>
+    /// <param name="differences">The histograms of the differences to the neighboring pixel.</param>
     private static void CollectPixelSamples(
-        MemoryAllocator allocator,
         ReadOnlySpan<JxlModularChannel> channels,
         in JxlModularTreeOptions options,
         int streamId,
         Span<uint> groupSampleCounts,
         Span<uint> channelSampleCounts,
         Span<int> channelIds,
-        ref IMemoryOwner<int> pixelOwner,
-        ref IMemoryOwner<int> differenceOwner,
-        ref int sampleCount)
+        JxlModularTreeSamples.PropertyHistogram pixels,
+        JxlModularTreeSamples.PropertyHistogram differences)
     {
         if (options.SampleFraction == 0)
         {
             return;
         }
 
-        // The selection takes a tenth of the learning fraction. The float and double steps match libjxl.
-        float fraction = (float)Math.Min(options.SampleFraction * 0.1, 0.99);
+        float fraction = GetCollectionFraction(in options);
         float inverseLog = (float)(1.0 / MathF.Log(1F - fraction));
 
         // Channels of width 1 have no left neighbor and are skipped. The counts use wrapping 32-bit sums.
         int channelIdCount = 0;
-        long totalPixels = 0;
         for (int i = 0; i < channels.Length; i++)
         {
             JxlModularChannel channel = channels[i];
@@ -582,7 +779,6 @@ internal static partial class JxlModularTreeLearner
             channelIds[channelIdCount++] = i;
             groupSampleCounts[streamId] += (uint)channelPixels;
             channelSampleCounts[i] += (uint)channelPixels;
-            totalPixels += channelPixels;
         }
 
         if (channelIdCount == 0)
@@ -591,10 +787,6 @@ internal static partial class JxlModularTreeLearner
         }
 
         ReadOnlySpan<int> selectedIds = channelIds[..channelIdCount];
-        Reserve(allocator, ref pixelOwner, sampleCount, sampleCount + (int)(fraction * totalPixels));
-        Reserve(allocator, ref differenceOwner, sampleCount, sampleCount + (int)(fraction * totalPixels));
-        Span<int> pixels = pixelOwner.Memory.Span;
-        Span<int> differences = differenceOwner.Memory.Span;
 
         // The gaps between selected samples follow a geometric distribution, so each sample is selected with the given fraction.
         // The quantization sample generator adds the stream ID to the second seed word.
@@ -603,25 +795,22 @@ internal static partial class JxlModularTreeLearner
         int y = 0;
         ulong x = 0;
         AdvanceSample(channels, selectedIds, NextGeometric(ref random, inverseLog), ref index, ref y, ref x);
-        for (; index < selectedIds.Length; AdvanceSample(channels, selectedIds, NextGeometric(ref random, inverseLog) + 1, ref index, ref y, ref x))
+        while (index < selectedIds.Length)
         {
-            // The random gaps can select more samples than the expected count. The storage then grows, and the spans follow it.
-            if (sampleCount == pixels.Length)
+            // Several gaps can land in this row. Resolve its span once and keep the same sequence of selected positions.
+            int channelIndex = index;
+            int rowIndex = y;
+            ReadOnlySpan<int> row = channels[selectedIds[channelIndex]].GetRow<int>(rowIndex);
+            do
             {
-                Reserve(allocator, ref pixelOwner, sampleCount, sampleCount + 1);
-                Reserve(allocator, ref differenceOwner, sampleCount, sampleCount + 1);
-                pixels = pixelOwner.Memory.Span;
-                differences = differenceOwner.Memory.Span;
+                // The width is at least 2, so column 0 uses column 1 as its neighbor. The difference wraps to 32 bits.
+                int column = (int)x;
+                int value = row[column];
+                pixels.Add(value);
+                differences.Add(value - row[column == 0 ? 1 : column - 1]);
+                AdvanceSample(channels, selectedIds, NextGeometric(ref random, inverseLog) + 1, ref index, ref y, ref x);
             }
-
-            // The width is at least 2, so column 0 uses column 1 as its neighbor. The 32-bit difference is the low half of the wide
-            // difference.
-            ReadOnlySpan<int> row = channels[selectedIds[index]].GetRow<int>(y);
-            int column = (int)x;
-            int value = row[column];
-            pixels[sampleCount] = value;
-            differences[sampleCount] = value - row[column == 0 ? 1 : column - 1];
-            sampleCount++;
+            while (index == channelIndex && y == rowIndex);
         }
     }
 
@@ -660,35 +849,18 @@ internal static partial class JxlModularTreeLearner
     }
 
     /// <summary>
-    /// Grows a sample storage to at least the required length. The storage at least doubles, and the first values stay.
-    /// </summary>
-    /// <param name="allocator">The allocator of the storage.</param>
-    /// <param name="owner">The storage. It changes when it grows.</param>
-    /// <param name="count">The number of values to keep.</param>
-    /// <param name="required">The required length.</param>
-    private static void Reserve(MemoryAllocator allocator, ref IMemoryOwner<int> owner, int count, int required)
-    {
-        if (required <= owner.Memory.Length)
-        {
-            return;
-        }
-
-        IMemoryOwner<int> replacement = allocator.Allocate<int>(Math.Max(required, 2 * owner.Memory.Length));
-        owner.Memory.Span[..count].CopyTo(replacement.Memory.Span);
-        owner.Dispose();
-        owner = replacement;
-    }
-
-    /// <summary>
     /// Adds the selected samples of one channel to the sample set. Each sample has its quantized properties and the residual token of
     /// each predictor.
     /// </summary>
     /// <param name="channels">The channels of the stream. The earlier channels are the references.</param>
     /// <param name="channelIndex">The channel.</param>
     /// <param name="streamId">The stream ID, property 1.</param>
-    /// <param name="weightedPredictor">The weighted predictor with the header of the stream. This method resets it for the channel.</param>
+    /// <param name="weightedPredictor">
+    /// The weighted predictor with the header of the stream. This method resets it for the channel when the samples read the weighted pass.
+    /// </param>
     /// <param name="options">The tree options of the stream.</param>
     /// <param name="samples">The sample set.</param>
+    /// <param name="rows">The property rows and the weighted pass that the samples read.</param>
     /// <param name="properties">The scratch property rows, at least the property row count times the channel width.</param>
     /// <param name="errors">The scratch weighted predictor errors, at least the storage length for the channel width.</param>
     /// <param name="weightedPredictions">The scratch weighted predictions, at least the channel width.</param>
@@ -700,6 +872,7 @@ internal static partial class JxlModularTreeLearner
         ref JxlWeightedPredictor weightedPredictor,
         in JxlModularTreeOptions options,
         JxlModularTreeSamples samples,
+        PropertyRows rows,
         Span<int> properties,
         Span<int> errors,
         Span<long> weightedPredictions,
@@ -716,7 +889,14 @@ internal static partial class JxlModularTreeLearner
         properties[..width].Fill(channelIndex);
         properties.Slice(stride, width).Fill(streamId);
         Span<int> errorProperties = properties.Slice(JxlModularTreeOptions.WeightedProperty * stride, width);
-        weightedPredictor.Reset(errors, width);
+        Span<int> gradientProperties = properties.Slice(JxlModularTreeOptions.GradientProperty * stride, width);
+        bool computeAll = (rows & PropertyRows.All) != 0;
+        bool computeGradient = !computeAll && (rows & PropertyRows.Gradient) != 0;
+        bool computeWeighted = (rows & PropertyRows.Weighted) != 0;
+        if (computeWeighted)
+        {
+            weightedPredictor.Reset(errors, width);
+        }
 
         // A fraction of 0 disables learning. A small channel gives at least 1024 samples. The float and double steps match libjxl.
         double pixelFraction = Math.Min(1F, options.SampleFraction);
@@ -728,7 +908,18 @@ internal static partial class JxlModularTreeLearner
         // A sample is selected when the high half of the next random value is at most this threshold.
         ulong threshold = (ulong)((ulong.MaxValue >> 32) * pixelFraction);
         JxlXorShift128Plus random = new(0);
-        samples.PrepareForSamples((long)((pixelFraction * height * width) + 64));
+        JxlModularTreeSamples.SampleRows sampleRows = samples.PrepareForSamples(
+            (long)((pixelFraction * height * width) + 64),
+            out Span<int> batchWork,
+            out Span<ulong> hashes);
+
+        // The staging rows, the table and the maps stay in place until the next PrepareForSamples call, so the spans are resolved once
+        // here. The samples go into the staging rows, and each full batch moves to the sample rows one row at a time.
+        Span<byte> stagedBytes = samples.StagedBytes;
+        Span<ushort> stagedShorts = samples.StagedShorts;
+        Span<uint> table = samples.Table;
+        ReadOnlySpan<ushort> staticMappings = samples.StaticMappings;
+        ReadOnlySpan<byte> mappings = samples.Mappings;
 
         // One predictor needs only its own prediction. A predictor set needs all of them, indexed by predictor code.
         bool multiplePredictors = samples.PredictorCount != 1;
@@ -736,44 +927,98 @@ internal static partial class JxlModularTreeLearner
         InlineArray16<long> predictionStorage = default;
         Span<long> predictions = predictionStorage;
 
-        for (int y = 0; y < height; y++)
+        // Keep the row state across batch commits. A batch can end mid-row, and the weighted predictor must see each row once.
+        ReadOnlySpan<int> row = default;
+        ReadOnlySpan<int> topRow = default;
+        ReadOnlySpan<int> topTopRow = default;
+        int x = 0;
+        int y = 0;
+
+        do
         {
-            ReadOnlySpan<int> row = channel.GetRow<int>(y);
-            ReadOnlySpan<int> topRow = y > 0 ? channel.GetRow<int>(y - 1) : default;
-            ReadOnlySpan<int> topTopRow = y > 1 ? channel.GetRow<int>(y - 2) : default;
-
-            // The row work is vectorized in the property operator. The weighted state is serial in x, and it runs for every sample,
-            // because the error property and the next samples need it.
-            JxlModularProperties.ComputeRow(row, topRow, topTopRow, y, properties, stride);
-            if (referenceCount > 0)
+            bool batchFull = false;
+            while (y < height && !batchFull)
             {
-                JxlModularProperties.ComputeReferenceRows(channels, channelIndex, y, referenceCount, properties, stride);
+                if (x == 0)
+                {
+                    row = channel.GetRow<int>(y);
+
+                    // The row work is vectorized in the property operators. The weighted state is serial in x, and it runs for every sample
+                    // when the samples read it, because the error property and the next samples need it.
+                    if (computeAll)
+                    {
+                        JxlModularProperties.ComputeRow(row, topRow, topTopRow, y, properties, stride);
+                    }
+                    else if (computeGradient)
+                    {
+                        JxlModularProperties.ComputeGradientRow(row, topRow, gradientProperties);
+                    }
+
+                    if (referenceCount > 0)
+                    {
+                        JxlModularProperties.ComputeReferenceRows(channels, channelIndex, y, referenceCount, properties, stride);
+                    }
+
+                    if (computeWeighted)
+                    {
+                        JxlModularProperties.ComputeWeightedRow(ref weightedPredictor, errors, row, topRow, topTopRow, y, errorProperties, weightedPredictions);
+                    }
+                }
+
+                // The generator advances once per pixel, including rejected candidates. The next batch resumes at the next column.
+                while (x < width)
+                {
+                    int column = x++;
+                    if ((random.Next() >> 32) > threshold)
+                    {
+                        continue;
+                    }
+
+                    if (multiplePredictors)
+                    {
+                        JxlModularProperties.PredictAll(row, topRow, topTopRow, column, weightedPredictions[column], predictions);
+                    }
+                    else
+                    {
+                        predictions[singlePredictor] =
+                            JxlModularProperties.Predict(singlePredictor, row, topRow, topTopRow, column, weightedPredictions[column]);
+                    }
+
+                    batchFull = samples.AddSample(
+                        row[column], properties, stride, column, predictions, stagedBytes, stagedShorts, staticMappings, mappings);
+
+                    if (batchFull)
+                    {
+                        break;
+                    }
+                }
+
+                if (x == width)
+                {
+                    topTopRow = topRow;
+                    topRow = row;
+                    x = 0;
+                    y++;
+                }
             }
 
-            JxlModularProperties.ComputeWeightedRow(ref weightedPredictor, errors, row, topRow, topTopRow, y, errorProperties, weightedPredictions);
-
-            // The random sequence is serial, so the selection is a scalar loop. Only the selected columns compute predictions.
-            for (int x = 0; x < width; x++)
-            {
-                if ((random.Next() >> 32) > threshold)
-                {
-                    continue;
-                }
-
-                if (multiplePredictors)
-                {
-                    JxlModularProperties.PredictAll(row, topRow, topTopRow, x, weightedPredictions[x], predictions);
-                }
-                else
-                {
-                    predictions[singlePredictor] = JxlModularProperties.Predict(singlePredictor, row, topRow, topTopRow, x, weightedPredictions[x]);
-                }
-
-                samples.AddSample(row[x], properties, stride, x, predictions);
-            }
+            // Flush the full batch, or the final partial batch. Only now can the number of distinct samples require more storage.
+            samples.FlushSamples(sampleRows, stagedBytes, stagedShorts, table, batchWork, hashes);
         }
+        while (y < height);
 
         totalPixels += (long)width * height;
+    }
+
+    /// <summary>
+    /// Gets the fraction of the samples of one stream that the property quantization collects.
+    /// </summary>
+    /// <param name="options">The tree options of the stream.</param>
+    /// <returns>The fraction, from 0 to 0.99.</returns>
+    private static float GetCollectionFraction(in JxlModularTreeOptions options)
+    {
+        // The selection takes a tenth of the learning fraction. The float and double steps match libjxl.
+        return (float)Math.Min(options.SampleFraction * 0.1, 0.99);
     }
 
     /// <summary>

@@ -725,7 +725,7 @@ internal sealed partial class JxlButteraugliComparator
     /// of the distorted value to the range [0.4, 1] times the reference magnitude, on the side of the reference sign, times the
     /// second weight.
     /// </remarks>
-    private readonly struct AsymmetricDifferenceOperator : IPlaneOperator
+    private readonly struct AsymmetricDifferenceOperator : IPlaneOperator<AsymmetricDifferenceOperator>
     {
         /// <summary>
         /// The weight of the symmetric objective.
@@ -750,10 +750,10 @@ internal sealed partial class JxlButteraugliComparator
 
         /// <inheritdoc/>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        public void Invoke(float first, float second, ref float target)
+        public static void Invoke(float first, float second, ref float target, in AsymmetricDifferenceOperator state)
         {
             float difference = first - second;
-            float total = float.MultiplyAddEstimate(difference * difference, this.greater, target);
+            float total = float.MultiplyAddEstimate(difference * difference, state.greater, target);
             float tooSmall = AsymmetricTooSmall * MathF.Abs(first);
             float tooBig = MathF.Abs(first);
             float distance;
@@ -766,15 +766,15 @@ internal sealed partial class JxlButteraugliComparator
                 distance = second < tooSmall ? tooSmall - second : (second > tooBig ? second - tooBig : 0F);
             }
 
-            target = float.MultiplyAddEstimate(this.less, distance * distance, total);
+            target = float.MultiplyAddEstimate(state.less, distance * distance, total);
         }
 
         /// <inheritdoc/>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        public void Invoke(Vector128<float> first, Vector128<float> second, ref Vector128<float> target)
+        public static void Invoke(Vector128<float> first, Vector128<float> second, ref Vector128<float> target, in AsymmetricDifferenceOperator state)
         {
             Vector128<float> difference = first - second;
-            Vector128<float> total = Vector128.MultiplyAddEstimate(difference * difference, Vector128.Create(this.greater), target);
+            Vector128<float> total = Vector128.MultiplyAddEstimate(difference * difference, Vector128.Create(state.greater), target);
             Vector128<float> tooBig = Vector128.Abs(first);
             Vector128<float> tooSmall = Vector128.Create(AsymmetricTooSmall) * tooBig;
             Vector128<float> belowRange = Vector128.ConditionalSelect(Vector128.LessThan(second, -tooBig), -second - tooBig, Vector128<float>.Zero);
@@ -782,15 +782,15 @@ internal sealed partial class JxlButteraugliComparator
             Vector128<float> aboveRange = Vector128.ConditionalSelect(Vector128.GreaterThan(second, tooBig), second - tooBig, Vector128<float>.Zero);
             Vector128<float> ifPositive = Vector128.ConditionalSelect(Vector128.LessThan(second, tooSmall), tooSmall - second, aboveRange);
             Vector128<float> distance = Vector128.ConditionalSelect(Vector128.LessThan(first, Vector128<float>.Zero), ifNegative, ifPositive);
-            target = Vector128.MultiplyAddEstimate(Vector128.Create(this.less), distance * distance, total);
+            target = Vector128.MultiplyAddEstimate(Vector128.Create(state.less), distance * distance, total);
         }
 
         /// <inheritdoc/>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        public void Invoke(Vector256<float> first, Vector256<float> second, ref Vector256<float> target)
+        public static void Invoke(Vector256<float> first, Vector256<float> second, ref Vector256<float> target, in AsymmetricDifferenceOperator state)
         {
             Vector256<float> difference = first - second;
-            Vector256<float> total = Vector256.MultiplyAddEstimate(difference * difference, Vector256.Create(this.greater), target);
+            Vector256<float> total = Vector256.MultiplyAddEstimate(difference * difference, Vector256.Create(state.greater), target);
             Vector256<float> tooBig = Vector256.Abs(first);
             Vector256<float> tooSmall = Vector256.Create(AsymmetricTooSmall) * tooBig;
             Vector256<float> belowRange = Vector256.ConditionalSelect(Vector256.LessThan(second, -tooBig), -second - tooBig, Vector256<float>.Zero);
@@ -798,15 +798,15 @@ internal sealed partial class JxlButteraugliComparator
             Vector256<float> aboveRange = Vector256.ConditionalSelect(Vector256.GreaterThan(second, tooBig), second - tooBig, Vector256<float>.Zero);
             Vector256<float> ifPositive = Vector256.ConditionalSelect(Vector256.LessThan(second, tooSmall), tooSmall - second, aboveRange);
             Vector256<float> distance = Vector256.ConditionalSelect(Vector256.LessThan(first, Vector256<float>.Zero), ifNegative, ifPositive);
-            target = Vector256.MultiplyAddEstimate(Vector256.Create(this.less), distance * distance, total);
+            target = Vector256.MultiplyAddEstimate(Vector256.Create(state.less), distance * distance, total);
         }
 
         /// <inheritdoc/>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        public void Invoke(Vector512<float> first, Vector512<float> second, ref Vector512<float> target)
+        public static void Invoke(Vector512<float> first, Vector512<float> second, ref Vector512<float> target, in AsymmetricDifferenceOperator state)
         {
             Vector512<float> difference = first - second;
-            Vector512<float> total = Vector512.MultiplyAddEstimate(difference * difference, Vector512.Create(this.greater), target);
+            Vector512<float> total = Vector512.MultiplyAddEstimate(difference * difference, Vector512.Create(state.greater), target);
             Vector512<float> tooBig = Vector512.Abs(first);
             Vector512<float> tooSmall = Vector512.Create(AsymmetricTooSmall) * tooBig;
             Vector512<float> belowRange = Vector512.ConditionalSelect(Vector512.LessThan(second, -tooBig), -second - tooBig, Vector512<float>.Zero);
@@ -814,14 +814,14 @@ internal sealed partial class JxlButteraugliComparator
             Vector512<float> aboveRange = Vector512.ConditionalSelect(Vector512.GreaterThan(second, tooBig), second - tooBig, Vector512<float>.Zero);
             Vector512<float> ifPositive = Vector512.ConditionalSelect(Vector512.LessThan(second, tooSmall), tooSmall - second, aboveRange);
             Vector512<float> distance = Vector512.ConditionalSelect(Vector512.LessThan(first, Vector512<float>.Zero), ifNegative, ifPositive);
-            target = Vector512.MultiplyAddEstimate(Vector512.Create(this.less), distance * distance, total);
+            target = Vector512.MultiplyAddEstimate(Vector512.Create(state.less), distance * distance, total);
         }
     }
 
     /// <summary>
     /// Adds the weighted squared difference of two bands to the target: target = (first - second)^2 * weight + target.
     /// </summary>
-    private readonly struct AddSquaredDifferenceOperator : IPlaneOperator
+    private readonly struct AddSquaredDifferenceOperator : IPlaneOperator<AddSquaredDifferenceOperator>
     {
         /// <summary>
         /// The weight of the squared difference.
@@ -836,34 +836,34 @@ internal sealed partial class JxlButteraugliComparator
 
         /// <inheritdoc/>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        public void Invoke(float first, float second, ref float target)
+        public static void Invoke(float first, float second, ref float target, in AddSquaredDifferenceOperator state)
         {
             float difference = first - second;
-            target = float.MultiplyAddEstimate(difference * difference, this.weight, target);
+            target = float.MultiplyAddEstimate(difference * difference, state.weight, target);
         }
 
         /// <inheritdoc/>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        public void Invoke(Vector128<float> first, Vector128<float> second, ref Vector128<float> target)
+        public static void Invoke(Vector128<float> first, Vector128<float> second, ref Vector128<float> target, in AddSquaredDifferenceOperator state)
         {
             Vector128<float> difference = first - second;
-            target = Vector128.MultiplyAddEstimate(difference * difference, Vector128.Create(this.weight), target);
+            target = Vector128.MultiplyAddEstimate(difference * difference, Vector128.Create(state.weight), target);
         }
 
         /// <inheritdoc/>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        public void Invoke(Vector256<float> first, Vector256<float> second, ref Vector256<float> target)
+        public static void Invoke(Vector256<float> first, Vector256<float> second, ref Vector256<float> target, in AddSquaredDifferenceOperator state)
         {
             Vector256<float> difference = first - second;
-            target = Vector256.MultiplyAddEstimate(difference * difference, Vector256.Create(this.weight), target);
+            target = Vector256.MultiplyAddEstimate(difference * difference, Vector256.Create(state.weight), target);
         }
 
         /// <inheritdoc/>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        public void Invoke(Vector512<float> first, Vector512<float> second, ref Vector512<float> target)
+        public static void Invoke(Vector512<float> first, Vector512<float> second, ref Vector512<float> target, in AddSquaredDifferenceOperator state)
         {
             Vector512<float> difference = first - second;
-            target = Vector512.MultiplyAddEstimate(difference * difference, Vector512.Create(this.weight), target);
+            target = Vector512.MultiplyAddEstimate(difference * difference, Vector512.Create(state.weight), target);
         }
     }
 
@@ -873,7 +873,7 @@ internal sealed partial class JxlButteraugliComparator
     /// <remarks>
     /// The target can be the second input plane. The old target value is not used.
     /// </remarks>
-    private readonly struct SetSquaredDifferenceOperator : IPlaneOperator
+    private readonly struct SetSquaredDifferenceOperator : IPlaneOperator<SetSquaredDifferenceOperator>
     {
         /// <summary>
         /// The weight of the squared difference.
@@ -888,34 +888,34 @@ internal sealed partial class JxlButteraugliComparator
 
         /// <inheritdoc/>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        public void Invoke(float first, float second, ref float target)
+        public static void Invoke(float first, float second, ref float target, in SetSquaredDifferenceOperator state)
         {
             float difference = first - second;
-            target = difference * difference * this.weight;
+            target = difference * difference * state.weight;
         }
 
         /// <inheritdoc/>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        public void Invoke(Vector128<float> first, Vector128<float> second, ref Vector128<float> target)
+        public static void Invoke(Vector128<float> first, Vector128<float> second, ref Vector128<float> target, in SetSquaredDifferenceOperator state)
         {
             Vector128<float> difference = first - second;
-            target = difference * difference * Vector128.Create(this.weight);
+            target = difference * difference * Vector128.Create(state.weight);
         }
 
         /// <inheritdoc/>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        public void Invoke(Vector256<float> first, Vector256<float> second, ref Vector256<float> target)
+        public static void Invoke(Vector256<float> first, Vector256<float> second, ref Vector256<float> target, in SetSquaredDifferenceOperator state)
         {
             Vector256<float> difference = first - second;
-            target = difference * difference * Vector256.Create(this.weight);
+            target = difference * difference * Vector256.Create(state.weight);
         }
 
         /// <inheritdoc/>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        public void Invoke(Vector512<float> first, Vector512<float> second, ref Vector512<float> target)
+        public static void Invoke(Vector512<float> first, Vector512<float> second, ref Vector512<float> target, in SetSquaredDifferenceOperator state)
         {
             Vector512<float> difference = first - second;
-            target = difference * difference * Vector512.Create(this.weight);
+            target = difference * difference * Vector512.Create(state.weight);
         }
     }
 
@@ -926,11 +926,11 @@ internal sealed partial class JxlButteraugliComparator
     /// <remarks>
     /// The X term is ((ultra-high + high) * 2.5)^2. <see cref="MaskingInputYOperator"/> then adds the Y term.
     /// </remarks>
-    private readonly struct MaskingInputXOperator : IPlaneOperator
+    private readonly struct MaskingInputXOperator : IPlaneOperator<EmptyState>
     {
         /// <inheritdoc/>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        public void Invoke(float first, float second, ref float target)
+        public static void Invoke(float first, float second, ref float target, in EmptyState state)
         {
             float x = (second + first) * MaskingWeightX;
             target = x * x;
@@ -938,7 +938,7 @@ internal sealed partial class JxlButteraugliComparator
 
         /// <inheritdoc/>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        public void Invoke(Vector128<float> first, Vector128<float> second, ref Vector128<float> target)
+        public static void Invoke(Vector128<float> first, Vector128<float> second, ref Vector128<float> target, in EmptyState state)
         {
             Vector128<float> x = (second + first) * Vector128.Create(MaskingWeightX);
             target = x * x;
@@ -946,7 +946,7 @@ internal sealed partial class JxlButteraugliComparator
 
         /// <inheritdoc/>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        public void Invoke(Vector256<float> first, Vector256<float> second, ref Vector256<float> target)
+        public static void Invoke(Vector256<float> first, Vector256<float> second, ref Vector256<float> target, in EmptyState state)
         {
             Vector256<float> x = (second + first) * Vector256.Create(MaskingWeightX);
             target = x * x;
@@ -954,7 +954,7 @@ internal sealed partial class JxlButteraugliComparator
 
         /// <inheritdoc/>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        public void Invoke(Vector512<float> first, Vector512<float> second, ref Vector512<float> target)
+        public static void Invoke(Vector512<float> first, Vector512<float> second, ref Vector512<float> target, in EmptyState state)
         {
             Vector512<float> x = (second + first) * Vector512.Create(MaskingWeightX);
             target = x * x;
@@ -970,11 +970,11 @@ internal sealed partial class JxlButteraugliComparator
     /// sqrt(MaskMultiplier * v + MaskMultiplier * MaskBias) - sqrt(MaskMultiplier * MaskBias). The activity is not negative,
     /// so the absolute value of the reference has no effect and is left out.
     /// </remarks>
-    private readonly struct MaskingInputYOperator : IPlaneOperator
+    private readonly struct MaskingInputYOperator : IPlaneOperator<EmptyState>
     {
         /// <inheritdoc/>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        public void Invoke(float first, float second, ref float target)
+        public static void Invoke(float first, float second, ref float target, in EmptyState state)
         {
             float y = (second * MaskingWeightY) + (first * MaskingWeightY);
             float activity = MathF.Sqrt(target + (y * y));
@@ -983,7 +983,7 @@ internal sealed partial class JxlButteraugliComparator
 
         /// <inheritdoc/>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        public void Invoke(Vector128<float> first, Vector128<float> second, ref Vector128<float> target)
+        public static void Invoke(Vector128<float> first, Vector128<float> second, ref Vector128<float> target, in EmptyState state)
         {
             Vector128<float> weight = Vector128.Create(MaskingWeightY);
             Vector128<float> y = (second * weight) + (first * weight);
@@ -994,7 +994,7 @@ internal sealed partial class JxlButteraugliComparator
 
         /// <inheritdoc/>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        public void Invoke(Vector256<float> first, Vector256<float> second, ref Vector256<float> target)
+        public static void Invoke(Vector256<float> first, Vector256<float> second, ref Vector256<float> target, in EmptyState state)
         {
             Vector256<float> weight = Vector256.Create(MaskingWeightY);
             Vector256<float> y = (second * weight) + (first * weight);
@@ -1005,7 +1005,7 @@ internal sealed partial class JxlButteraugliComparator
 
         /// <inheritdoc/>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        public void Invoke(Vector512<float> first, Vector512<float> second, ref Vector512<float> target)
+        public static void Invoke(Vector512<float> first, Vector512<float> second, ref Vector512<float> target, in EmptyState state)
         {
             Vector512<float> weight = Vector512.Create(MaskingWeightY);
             Vector512<float> y = (second * weight) + (first * weight);
@@ -1018,11 +1018,11 @@ internal sealed partial class JxlButteraugliComparator
     /// <summary>
     /// Adds the squared difference of the blurred masks to the AC difference of Y: target = (10 * (first - second)) * (first - second) + target.
     /// </summary>
-    private readonly struct MaskDifferenceOperator : IPlaneOperator
+    private readonly struct MaskDifferenceOperator : IPlaneOperator<EmptyState>
     {
         /// <inheritdoc/>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        public void Invoke(float first, float second, ref float target)
+        public static void Invoke(float first, float second, ref float target, in EmptyState state)
         {
             float difference = first - second;
             target += MaskToErrorMultiplier * difference * difference;
@@ -1030,7 +1030,7 @@ internal sealed partial class JxlButteraugliComparator
 
         /// <inheritdoc/>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        public void Invoke(Vector128<float> first, Vector128<float> second, ref Vector128<float> target)
+        public static void Invoke(Vector128<float> first, Vector128<float> second, ref Vector128<float> target, in EmptyState state)
         {
             Vector128<float> difference = first - second;
             target += Vector128.Create(MaskToErrorMultiplier) * difference * difference;
@@ -1038,7 +1038,7 @@ internal sealed partial class JxlButteraugliComparator
 
         /// <inheritdoc/>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        public void Invoke(Vector256<float> first, Vector256<float> second, ref Vector256<float> target)
+        public static void Invoke(Vector256<float> first, Vector256<float> second, ref Vector256<float> target, in EmptyState state)
         {
             Vector256<float> difference = first - second;
             target += Vector256.Create(MaskToErrorMultiplier) * difference * difference;
@@ -1046,7 +1046,7 @@ internal sealed partial class JxlButteraugliComparator
 
         /// <inheritdoc/>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        public void Invoke(Vector512<float> first, Vector512<float> second, ref Vector512<float> target)
+        public static void Invoke(Vector512<float> first, Vector512<float> second, ref Vector512<float> target, in EmptyState state)
         {
             Vector512<float> difference = first - second;
             target += Vector512.Create(MaskToErrorMultiplier) * difference * difference;

@@ -116,10 +116,10 @@ internal static class Lz77Parser
         where TCost : struct, ILz77CostOperator, allows ref struct
         where TWriter : struct, ILz77TokenWriter, allows ref struct
     {
-        // The plane has one token length for each position, with the shape of the match plane. It comes from the pool in buffers of
-        // whole rows, so a large stream causes no unpooled memory. No clear: the search writes the length of each position before the
-        // trace reads it.
-        using Buffer2D<ushort> lengths = memoryAllocator.Allocate2D<ushort>(offsetLength.Width, offsetLength.Height);
+        // The plane has one token length for each position, with the row width of the match plane. A shared match plane can have more
+        // rows than the values need, so the plane has only the rows of the values. It comes from the pool in buffers of whole rows, so a
+        // large stream causes no unpooled memory. No clear: the search writes the length of each position before the trace reads it.
+        using Buffer2D<ushort> lengths = memoryAllocator.Allocate2D<ushort>(offsetLength.Width, ((count - 1) / offsetLength.Width) + 1);
 
         FindCheapestLengths(memoryAllocator, offsetLength, count, multiplier, minCopyLength, ref cost, lengths);
         int chosenPathSize = TraceBackwards(lengths, count);

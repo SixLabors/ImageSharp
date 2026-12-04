@@ -1,7 +1,6 @@
 // Copyright (c) Six Labors.
 // Licensed under the Six Labors Split License.
 
-using System.Buffers;
 using System.Numerics;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
@@ -72,14 +71,57 @@ internal static class JxlHybridUintSearch
     public static JxlHybridUint ContextMapConfiguration { get; } = new(2, 0, 1);
 
     /// <summary>
+    /// Gets the scratch lengths of <see cref="ChooseConfigurations"/>. Only <see cref="JxlHybridUintMethod.Fast"/> and
+    /// <see cref="JxlHybridUintMethod.Best"/> outside the streaming mode search, and only a search reads the scratch.
+    /// </summary>
+    /// <param name="method">The search method.</param>
+    /// <param name="streaming">Whether the stream uses the histogram parameters of the libjxl streaming mode.</param>
+    /// <param name="clusterCount">The number of clusters.</param>
+    /// <param name="valueCount">The number of token values of the stream.</param>
+    /// <param name="integerLength">Receives the number of integer scratch entries, or 0 when the method does not search.</param>
+    /// <param name="valueLength">Receives the number of unsigned scratch entries, or 0 when the method does not search.</param>
+    /// <returns><see langword="true"/> when the method searches; otherwise <see langword="false"/>.</returns>
+    public static bool GetScratchLengths(
+        JxlHybridUintMethod method,
+        bool streaming,
+        int clusterCount,
+        int valueCount,
+        out int integerLength,
+        out int valueLength)
+    {
+        // libjxl does not search in the streaming mode, and the fixed methods give every cluster one configuration.
+        if (streaming || (method != JxlHybridUintMethod.Fast && method != JxlHybridUintMethod.Best))
+        {
+            integerLength = 0;
+            valueLength = 0;
+            return false;
+        }
+
+        // Group g holds the values of cluster g, and group clusterCount + g the copy lengths of cluster g. The integer scratch holds the
+        // group offsets with the end offset, the write position of each group and the scratch of the ANS cost. The unsigned scratch holds
+        // the largest value of each group, the grouped values, the partial histograms and the histogram of one configuration.
+        int groupCount = 2 * clusterCount;
+        integerLength = (2 * groupCount) + 1 + JxlAnsHistogram.ScratchLength;
+        valueLength = groupCount + valueCount + (PartialHistogramCount * HistogramStride) + HistogramStride;
+        return true;
+    }
+
+    /// <summary>
     /// Chooses the hybrid integer configuration of each cluster and gives the token histograms of the chosen configurations.
     /// </summary>
     /// <param name="method">The search method.</param>
-    /// <param name="values">The value of each token of the stream, in any order.</param>
-    /// <param name="contexts">
-    /// The context of each token, or empty when all tokens use context 0. <see cref="CopyLengthFlag"/> marks a token whose value is a copy
-    /// length less the shortest copy length.
+    /// <param name="values">
+    /// The value of each token of the streams. Stream s has the tokens of its row from its start. The order of the streams and of their
+    /// tokens does not change the result.
     /// </param>
+    /// <param name="contexts">
+    /// The context of each token, in the layout of <paramref name="values"/>, or <see langword="null"/> when all tokens use context 0.
+    /// <see cref="CopyLengthFlag"/> marks a token whose value is a copy length less the shortest copy length.
+    /// </param>
+    /// <param name="streamRows">The row of each stream.</param>
+    /// <param name="streamStarts">The first column of each stream in its row.</param>
+    /// <param name="streamLengths">The number of tokens of each stream.</param>
+    /// <param name="tokenCount">The number of tokens of all streams.</param>
     /// <param name="contextMap">The cluster of each context.</param>
     /// <param name="usePrefixCodes">Whether the stream uses prefix codes. Otherwise it uses ANS.</param>
     /// <param name="streaming">
@@ -87,7 +129,6 @@ internal static class JxlHybridUintSearch
     /// </param>
     /// <param name="copyLengthConfiguration">The configuration of the copy lengths. The search does not change it.</param>
     /// <param name="minimumCopySymbol">The first copy length symbol, or <see cref="uint.MaxValue"/> for a stream without copies.</param>
-    /// <param name="allocator">The allocator of the scratch memory.</param>
     /// <param name="stride">
     /// The number of counts of each cluster histogram. It holds the copy length symbols: at least the first copy length symbol plus the
     /// copy length tokens for a stream with copies, else 256.
@@ -99,23 +140,41 @@ internal static class JxlHybridUintSearch
     /// do not change the counts.
     /// </param>
     /// <param name="configurations">Receives the configuration of each cluster. The length is the number of clusters.</param>
+    /// <param name="integerScratch">
+    /// The integer scratch, with at least the integer length of <see cref="GetScratchLengths"/>. It is empty when the method does not
+    /// search. The values on input are not used.
+    /// </param>
+    /// <param name="valueScratch">
+    /// The unsigned scratch, with at least the unsigned length of <see cref="GetScratchLengths"/>. It is empty when the method does not
+    /// search. The values on input are not used.
+    /// </param>
+    /// <param name="fields">
+    /// The field scratch of <see cref="JxlAnsHistogram.GetPopulationCost"/>, with <see cref="JxlAnsHistogram.MaximumFieldCount"/> entries.
+    /// It is empty when the method does not search.
+    /// </param>
     /// <returns>
     /// The base-2 logarithm of the alphabet size: 15 for prefix codes. For ANS, the smallest value from 5 that holds the largest symbol of
     /// the searched histograms, else 8 in the streaming mode or for a stream with copies, and 7 for a stream without copies.
     /// </returns>
     public static int ChooseConfigurations(
         JxlHybridUintMethod method,
-        ReadOnlySpan<uint> values,
-        ReadOnlySpan<uint> contexts,
+        Buffer2D<uint> values,
+        Buffer2D<uint>? contexts,
+        ReadOnlySpan<int> streamRows,
+        ReadOnlySpan<int> streamStarts,
+        ReadOnlySpan<int> streamLengths,
+        int tokenCount,
         ReadOnlySpan<byte> contextMap,
         bool usePrefixCodes,
         bool streaming,
         JxlHybridUint copyLengthConfiguration,
         uint minimumCopySymbol,
-        MemoryAllocator allocator,
         int stride,
         Span<uint> histograms,
-        Span<JxlHybridUint> configurations)
+        Span<JxlHybridUint> configurations,
+        Span<int> integerScratch,
+        Span<uint> valueScratch,
+        Span<ulong> fields)
     {
         const int prefixAlphabetBits = 15;
 
@@ -123,40 +182,45 @@ internal static class JxlHybridUintSearch
         // libjxl also uses 4/2/0 for each cluster of the searched methods when no configuration of the list fits the alphabet. In
         // the streaming mode, libjxl does not search and keeps the default configuration.
         configurations.Fill(method == JxlHybridUintMethod.ContextMap ? ContextMapConfiguration : JxlHybridUint.Split420);
-        if (streaming || (method != JxlHybridUintMethod.Fast && method != JxlHybridUintMethod.Best))
+        int clusterCount = configurations.Length;
+        if (!GetScratchLengths(method, streaming, clusterCount, tokenCount, out int integerLength, out int valueLength))
         {
             return usePrefixCodes ? prefixAlphabetBits : streaming || minimumCopySymbol != uint.MaxValue ? 8 : 7;
         }
 
-        // The values of each cluster go together, and after them the copy lengths of each cluster. Group g holds the values of cluster
-        // g, and group clusterCount + g the copy lengths of cluster g. The integer scratch holds the group offsets, the write position
-        // of each group and the scratch of the ANS cost. The unsigned scratch holds the largest value of each group, the grouped values,
-        // the partial histograms and the histogram of one configuration.
-        int clusterCount = configurations.Length;
+        // The values of each cluster go together, and after them the copy lengths of each cluster. GetScratchLengths gives the layout of
+        // the scratch. The caller reuses the scratch between streams, so the counts and the cost scratch start from zero here, as they
+        // did from a clean allocation.
         int groupCount = 2 * clusterCount;
         int partialLength = PartialHistogramCount * HistogramStride;
-        using IMemoryOwner<int> integerOwner = allocator.Allocate<int>((2 * groupCount) + 1 + JxlAnsHistogram.ScratchLength, AllocationOptions.Clean);
-        using IMemoryOwner<uint> valueOwner = allocator.Allocate<uint>(groupCount + values.Length + partialLength + HistogramStride);
-        using IMemoryOwner<ulong> fieldOwner = allocator.Allocate<ulong>(JxlAnsHistogram.MaximumFieldCount);
-        Span<int> integers = integerOwner.GetSpan();
+        Span<int> integers = integerScratch[..integerLength];
+        integers.Clear();
         Span<int> offsets = integers[..(groupCount + 1)];
         Span<int> positions = integers.Slice(groupCount + 1, groupCount);
         Span<int> costScratch = integers.Slice((2 * groupCount) + 1, JxlAnsHistogram.ScratchLength);
-        Span<uint> unsignedScratch = valueOwner.GetSpan();
+        Span<uint> unsignedScratch = valueScratch[..valueLength];
         Span<uint> maxima = unsignedScratch[..groupCount];
-        Span<uint> grouped = unsignedScratch.Slice(groupCount, values.Length);
-        Span<uint> partials = unsignedScratch.Slice(groupCount + values.Length, partialLength);
-        Span<uint> candidate = unsignedScratch.Slice(groupCount + values.Length + partialLength, HistogramStride);
-        Span<ulong> fields = fieldOwner.GetSpan()[..JxlAnsHistogram.MaximumFieldCount];
+        Span<uint> grouped = unsignedScratch.Slice(groupCount, tokenCount);
+        Span<uint> partials = unsignedScratch.Slice(groupCount + tokenCount, partialLength);
+        Span<uint> candidate = unsignedScratch.Slice(groupCount + tokenCount + partialLength, HistogramStride);
 
-        // The first pass counts the values of each group and finds the largest value of each group. The positions hold the counts.
+        // The first pass counts the values of each group and finds the largest value of each group. The positions hold the counts. Each
+        // pass gets the span of each stream once. An empty context span means that all tokens of the stream use context 0.
         maxima.Clear();
-        for (int i = 0; i < values.Length; i++)
+        for (int stream = 0; stream < streamLengths.Length; stream++)
         {
-            uint context = contexts.IsEmpty ? 0U : contexts[i];
-            int group = contextMap[(int)(context & ~CopyLengthFlag)] + ((int)(context >> 31) * clusterCount);
-            positions[group]++;
-            maxima[group] = Math.Max(maxima[group], values[i]);
+            int row = streamRows[stream];
+            int start = streamStarts[stream];
+            int length = streamLengths[stream];
+            ReadOnlySpan<uint> streamValues = values.DangerousGetRowSpan(row).Slice(start, length);
+            ReadOnlySpan<uint> streamContexts = contexts is null ? [] : contexts.DangerousGetRowSpan(row).Slice(start, length);
+            for (int i = 0; i < streamValues.Length; i++)
+            {
+                uint context = streamContexts.IsEmpty ? 0U : streamContexts[i];
+                int group = contextMap[(int)(context & ~CopyLengthFlag)] + ((int)(context >> 31) * clusterCount);
+                positions[group]++;
+                maxima[group] = Math.Max(maxima[group], streamValues[i]);
+            }
         }
 
         for (int g = 0; g < groupCount; g++)
@@ -164,13 +228,21 @@ internal static class JxlHybridUintSearch
             offsets[g + 1] = offsets[g] + positions[g];
         }
 
-        // The second pass puts each value at the write position of its group.
+        // The second pass puts each value at the write position of its group, in the same stream order.
         offsets[..groupCount].CopyTo(positions);
-        for (int i = 0; i < values.Length; i++)
+        for (int stream = 0; stream < streamLengths.Length; stream++)
         {
-            uint context = contexts.IsEmpty ? 0U : contexts[i];
-            int group = contextMap[(int)(context & ~CopyLengthFlag)] + ((int)(context >> 31) * clusterCount);
-            grouped[positions[group]++] = values[i];
+            int row = streamRows[stream];
+            int start = streamStarts[stream];
+            int length = streamLengths[stream];
+            ReadOnlySpan<uint> streamValues = values.DangerousGetRowSpan(row).Slice(start, length);
+            ReadOnlySpan<uint> streamContexts = contexts is null ? [] : contexts.DangerousGetRowSpan(row).Slice(start, length);
+            for (int i = 0; i < streamValues.Length; i++)
+            {
+                uint context = streamContexts.IsEmpty ? 0U : streamContexts[i];
+                int group = contextMap[(int)(context & ~CopyLengthFlag)] + ((int)(context >> 31) * clusterCount);
+                grouped[positions[group]++] = streamValues[i];
+            }
         }
 
         ReadOnlySpan<byte> list = method == JxlHybridUintMethod.Best ? BestConfigurations : FastConfigurations;
@@ -274,10 +346,10 @@ internal static class JxlHybridUintSearch
     /// Adds the tokens of values with a configuration to a histogram.
     /// </summary>
     /// <remarks>
-    /// <see cref="JxlSampleConverter.Encode{TSource, TDestination, TOperator}"/> converts each chunk of values to tokens with the vector
-    /// forms of <see cref="JxlHybridUint.Encode(Vector128{uint}, out Vector128{uint}, out Vector128{uint}, out Vector128{uint})"/>. The
-    /// token counts then go to four partial histograms by position, so that equal tokens of adjacent values do not wait for the same
-    /// counter.
+    /// <see cref="JxlSampleConverter.Encode{TSource, TDestination, TOperator, TState}(ReadOnlySpan{TSource}, Span{TDestination}, in TState)"/>
+    /// converts each chunk of values to tokens with the vector forms of
+    /// <see cref="JxlHybridUint.Encode(Vector128{uint}, out Vector128{uint}, out Vector128{uint}, out Vector128{uint})"/>. The token
+    /// counts then go to four partial histograms by position, so that equal tokens of adjacent values do not wait for the same counter.
     /// </remarks>
     /// <param name="values">The values.</param>
     /// <param name="configuration">The configuration of the values.</param>
@@ -306,7 +378,7 @@ internal static class JxlHybridUintSearch
         {
             ReadOnlySpan<uint> chunk = values.Slice(start, Math.Min(TokenChunkLength, values.Length - start));
             Span<uint> chunkTokens = tokens[..chunk.Length];
-            JxlSampleConverter.Encode(chunk, chunkTokens, operation);
+            JxlSampleConverter.Encode<uint, uint, TokenOperator, TokenOperator>(chunk, chunkTokens, in operation);
             AddPartialCounts(chunkTokens, partials, HistogramStride);
         }
 
@@ -325,7 +397,7 @@ internal static class JxlHybridUintSearch
     /// <remarks>
     /// Each uint lane holds one value. The vector forms of the configuration give the scalar token in each lane.
     /// </remarks>
-    private readonly struct TokenOperator : JxlSampleConverter.IConversionOperator<uint, uint>
+    private readonly struct TokenOperator : JxlSampleConverter.IConversionOperator<uint, uint, TokenOperator>
     {
         /// <summary>
         /// The configuration of the values.
@@ -340,33 +412,33 @@ internal static class JxlHybridUintSearch
 
         /// <inheritdoc />
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        public uint Invoke(uint value)
+        public static uint Invoke(uint value, in TokenOperator state)
         {
-            this.configuration.Encode(value, out uint token, out _, out _);
+            state.configuration.Encode(value, out uint token, out _, out _);
             return token;
         }
 
         /// <inheritdoc />
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        public Vector128<uint> Invoke(Vector128<uint> value)
+        public static Vector128<uint> Invoke(Vector128<uint> value, in TokenOperator state)
         {
-            this.configuration.Encode(value, out Vector128<uint> token, out _, out _);
+            state.configuration.Encode(value, out Vector128<uint> token, out _, out _);
             return token;
         }
 
         /// <inheritdoc />
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        public Vector256<uint> Invoke(Vector256<uint> value)
+        public static Vector256<uint> Invoke(Vector256<uint> value, in TokenOperator state)
         {
-            this.configuration.Encode(value, out Vector256<uint> token, out _, out _);
+            state.configuration.Encode(value, out Vector256<uint> token, out _, out _);
             return token;
         }
 
         /// <inheritdoc />
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        public Vector512<uint> Invoke(Vector512<uint> value)
+        public static Vector512<uint> Invoke(Vector512<uint> value, in TokenOperator state)
         {
-            this.configuration.Encode(value, out Vector512<uint> token, out _, out _);
+            state.configuration.Encode(value, out Vector512<uint> token, out _, out _);
             return token;
         }
     }

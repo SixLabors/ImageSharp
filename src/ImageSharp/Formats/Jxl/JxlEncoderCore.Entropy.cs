@@ -1,9 +1,9 @@
 // Copyright (c) Six Labors.
 // Licensed under the Six Labors Split License.
 
-using System.Buffers;
 using System.Buffers.Binary;
 using System.Numerics;
+using System.Numerics.Tensors;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using System.Runtime.Intrinsics;
@@ -104,11 +104,7 @@ internal sealed partial class JxlEncoderCore
         {
             ReadOnlySpan<uint> context = counts.Slice(offset, stride);
             Span<float> bits = tokenBits.Slice(offset, stride);
-            uint total = 0;
-            foreach (uint count in context)
-            {
-                total += count;
-            }
+            uint total = TensorPrimitives.Sum(context);
 
             // -log2(c / t) is log2(t) less log2(c), from the shared estimate of log2.
             float totalBits = EntropyEstimates.FastLog2(total);
@@ -295,6 +291,70 @@ internal sealed partial class JxlEncoderCore
         }
 
         return runCount;
+    }
+
+    /// <summary>
+    /// Adds the 4/2/0 token counts of the values, without the run search. A stream uses it when its copy search does not read runs.
+    /// </summary>
+    /// <remarks>
+    /// The vector blocks encode the tokens of their lanes. Without contexts, the counts go to four partial histograms by lane, so that
+    /// equal tokens of adjacent values do not wait for the same counter. With contexts, each count goes to the row of the context of its
+    /// value. The counts are the same as the counts of <see cref="CountTokens"/>.
+    /// </remarks>
+    /// <param name="values">The values, in stream order.</param>
+    /// <param name="contexts">The context of each value, or empty when all values use context 0.</param>
+    /// <param name="histograms">
+    /// The count rows of <see cref="TokenAlphabetSize"/> counts each. The method adds to them. Without contexts, four partial histograms
+    /// whose sums are the token counts. With contexts, one row for each context.
+    /// </param>
+    private static void CountLiteralTokens(ReadOnlySpan<uint> values, ReadOnlySpan<uint> contexts, Span<uint> histograms)
+    {
+        ref uint source = ref MemoryMarshal.GetReference(values);
+        ref uint contextBase = ref MemoryMarshal.GetReference(contexts);
+        ref uint histogram = ref MemoryMarshal.GetReference(histograms);
+        bool hasContexts = !contexts.IsEmpty;
+        InlineArray16<uint> tokenStorage = default;
+        ref uint tokens = ref Unsafe.As<InlineArray16<uint>, uint>(ref tokenStorage);
+        int position = 0;
+
+        if (Vector512.IsHardwareAccelerated)
+        {
+            nuint blockCount = values.Length.Vector512Count<uint>();
+            for (nuint block = 0; block < blockCount; block++, position += Vector512<uint>.Count)
+            {
+                JxlHybridUint.Encode420(Vector512.LoadUnsafe(ref source, (nuint)position), out Vector512<uint> token, out _, out _);
+                token.StoreUnsafe(ref tokens);
+                AddTokens(ref histogram, ref tokens, hasContexts, ref Unsafe.Add(ref contextBase, (nuint)position), Vector512<uint>.Count);
+            }
+        }
+
+        if (Vector256.IsHardwareAccelerated)
+        {
+            nuint blockCount = (values.Length - position).Vector256Count<uint>();
+            for (nuint block = 0; block < blockCount; block++, position += Vector256<uint>.Count)
+            {
+                JxlHybridUint.Encode420(Vector256.LoadUnsafe(ref source, (nuint)position), out Vector256<uint> token, out _, out _);
+                token.StoreUnsafe(ref tokens);
+                AddTokens(ref histogram, ref tokens, hasContexts, ref Unsafe.Add(ref contextBase, (nuint)position), Vector256<uint>.Count);
+            }
+        }
+
+        if (Vector128.IsHardwareAccelerated)
+        {
+            nuint blockCount = (values.Length - position).Vector128Count<uint>();
+            for (nuint block = 0; block < blockCount; block++, position += Vector128<uint>.Count)
+            {
+                JxlHybridUint.Encode420(Vector128.LoadUnsafe(ref source, (nuint)position), out Vector128<uint> token, out _, out _);
+                token.StoreUnsafe(ref tokens);
+                AddTokens(ref histogram, ref tokens, hasContexts, ref Unsafe.Add(ref contextBase, (nuint)position), Vector128<uint>.Count);
+            }
+        }
+
+        for (; position < values.Length; position++)
+        {
+            JxlHybridUint.Encode420(Unsafe.Add(ref source, (nuint)position), out uint token, out _, out _);
+            Unsafe.Add(ref histogram, (hasContexts ? (nuint)Unsafe.Add(ref contextBase, (nuint)position) * TokenAlphabetSize : 0) + token)++;
+        }
     }
 
     /// <summary>
@@ -630,8 +690,18 @@ internal sealed partial class JxlEncoderCore
     /// Receives the code of each used symbol, least-significant bit first. The only used symbol of a code gets code 0, so the symbol
     /// writes no bits.
     /// </param>
+    /// <param name="trees">Scratch for 3 tree nodes for each symbol of the alphabet and of the code-length code.</param>
+    /// <param name="work">Scratch for 2 table builder entries for each symbol of the alphabet and of the code-length code.</param>
+    /// <param name="tokens">Scratch for the code-length tokens and their extra bits: twice the alphabet size.</param>
     /// <param name="output">The retained output buffer.</param>
-    private void WritePrefixCode(ReadOnlySpan<uint> counts, Span<byte> lengths, Span<uint> codes, Span<byte> output)
+    private void WritePrefixCode(
+        ReadOnlySpan<uint> counts,
+        Span<byte> lengths,
+        Span<uint> codes,
+        Span<HuffmanTree> trees,
+        Span<int> work,
+        Span<byte> tokens,
+        Span<byte> output)
     {
         // The writers add each code to the bit reservoir without a mask, so a code without bits must be 0. The callers reuse the code
         // buffers between streams.
@@ -670,8 +740,8 @@ internal sealed partial class JxlEncoderCore
             return;
         }
 
-        this.BuildCodeLengths(counts, MaximumPrefixCodeLength, lengths);
-        this.BuildCodes(lengths, codes);
+        BuildCodeLengths(counts, MaximumPrefixCodeLength, lengths, trees);
+        BuildCodes(lengths, codes, work);
 
         if (usedCount <= 4)
         {
@@ -705,7 +775,7 @@ internal sealed partial class JxlEncoderCore
             return;
         }
 
-        this.WriteCodeLengths(lengths, output);
+        this.WriteCodeLengths(lengths, trees, work, tokens, output);
     }
 
     /// <summary>
@@ -713,13 +783,15 @@ internal sealed partial class JxlEncoderCore
     /// symbol 16 and a run of zeros uses symbol 17, as libjxl does.
     /// </summary>
     /// <param name="lengths">The code lengths. The code is complete.</param>
+    /// <param name="trees">Scratch for the tree nodes of the code-length code: 3 for each of its 18 symbols.</param>
+    /// <param name="work">Scratch for the table builder entries of the code-length code: 2 for each of its 18 symbols.</param>
+    /// <param name="tokenScratch">Scratch for the tokens and their extra bits: twice the length of <paramref name="lengths"/>.</param>
     /// <param name="output">The retained output buffer.</param>
-    private void WriteCodeLengths(ReadOnlySpan<byte> lengths, Span<byte> output)
+    private void WriteCodeLengths(ReadOnlySpan<byte> lengths, Span<HuffmanTree> trees, Span<int> work, Span<byte> tokenScratch, Span<byte> output)
     {
         // A code with many symbols has at most one token for each length, so the token buffer has the alphabet size.
-        using IMemoryOwner<byte> tokenOwner = this.memoryAllocator.Allocate<byte>(2 * lengths.Length);
-        Span<byte> tokens = tokenOwner.GetSpan()[..lengths.Length];
-        Span<byte> extraBits = tokenOwner.GetSpan().Slice(lengths.Length, lengths.Length);
+        Span<byte> tokens = tokenScratch[..lengths.Length];
+        Span<byte> extraBits = tokenScratch.Slice(lengths.Length, lengths.Length);
         int tokenCount = GetCodeLengthTokens(lengths, tokens, extraBits);
         tokens = tokens[..tokenCount];
         extraBits = extraBits[..tokenCount];
@@ -747,8 +819,8 @@ internal sealed partial class JxlEncoderCore
         InlineArray18<uint> tokenCodeStorage = default;
         Span<byte> tokenLengths = tokenLengthStorage;
         Span<uint> tokenCodes = tokenCodeStorage;
-        this.BuildCodeLengths(histogram, 5, tokenLengths);
-        this.BuildCodes(tokenLengths, tokenCodes);
+        BuildCodeLengths(histogram, 5, tokenLengths, trees);
+        BuildCodes(tokenLengths, tokenCodes, work);
 
         // Skip the trailing unused entries in the storage order, and 2 or 3 leading unused entries.
         ReadOnlySpan<byte> order = CodeLengthCodeOrder;
@@ -981,12 +1053,11 @@ internal sealed partial class JxlEncoderCore
     /// <param name="counts">The symbol counts.</param>
     /// <param name="limit">The largest code length.</param>
     /// <param name="lengths">Receives the code length of each symbol, 0 for an unused symbol.</param>
-    private void BuildCodeLengths(ReadOnlySpan<uint> counts, int limit, Span<byte> lengths)
+    /// <param name="trees">Scratch for the tree: 3 nodes for each symbol of <paramref name="counts"/>.</param>
+    private static void BuildCodeLengths(ReadOnlySpan<uint> counts, int limit, Span<byte> lengths, Span<HuffmanTree> trees)
     {
-        // The tree needs 3 nodes for each used symbol.
-        using IMemoryOwner<HuffmanTree> treeOwner = this.memoryAllocator.Allocate<HuffmanTree>(3 * counts.Length);
         lengths.Clear();
-        HuffmanCodeLengths.GenerateOptimalTree(treeOwner.GetSpan(), counts, counts.Length, limit, lengths);
+        HuffmanCodeLengths.GenerateOptimalTree(trees, counts, counts.Length, limit, lengths);
     }
 
     /// <summary>
@@ -994,13 +1065,12 @@ internal sealed partial class JxlEncoderCore
     /// </summary>
     /// <param name="lengths">The code lengths. The code is complete.</param>
     /// <param name="codes">Receives the code of each used symbol.</param>
-    private void BuildCodes(ReadOnlySpan<byte> lengths, Span<uint> codes)
+    /// <param name="work">Scratch for the table builder: twice the length of <paramref name="lengths"/>.</param>
+    private static void BuildCodes(ReadOnlySpan<byte> lengths, Span<uint> codes, Span<int> work)
     {
-        // The table builder takes integer lengths and a sort buffer of the alphabet size. A prefix alphabet has up to 2^15 symbols, so
-        // the two work arrays come from the pool.
-        using IMemoryOwner<int> workOwner = this.memoryAllocator.Allocate<int>(2 * lengths.Length);
-        Span<int> intLengths = workOwner.GetSpan()[..lengths.Length];
-        Span<int> sorted = workOwner.GetSpan().Slice(lengths.Length, lengths.Length);
+        // The table builder takes integer lengths and a sort buffer of the alphabet size.
+        Span<int> intLengths = work[..lengths.Length];
+        Span<int> sorted = work.Slice(lengths.Length, lengths.Length);
         for (int i = 0; i < lengths.Length; i++)
         {
             intLengths[i] = lengths[i];
@@ -1019,8 +1089,12 @@ internal sealed partial class JxlEncoderCore
     /// streaming mode. The distance from a histogram to an earlier cluster is the extra cost of the stored code. The histogram farthest
     /// from the earlier clusters then starts the first new cluster, and only the new clusters take counts.
     /// </remarks>
-    /// <param name="histograms">The histograms, with <paramref name="stride"/> counts each.</param>
-    /// <param name="stride">The number of counts of each histogram and cluster.</param>
+    /// <param name="histograms">The histograms, with <paramref name="histogramStride"/> counts each.</param>
+    /// <param name="histogramStride">
+    /// The number of counts of each histogram, at most <paramref name="stride"/>. A cluster row has zero counts after the counts of its
+    /// histograms.
+    /// </param>
+    /// <param name="stride">The number of counts of each cluster and of each stored code.</param>
     /// <param name="previousCount">The number of earlier clusters. The new clusters follow them.</param>
     /// <param name="previousBits">
     /// The code length of each symbol in the stored code of each earlier cluster, with <paramref name="stride"/> lengths each. A symbol that
@@ -1046,6 +1120,7 @@ internal sealed partial class JxlEncoderCore
     /// <returns>The number of clusters, with the earlier clusters.</returns>
     private static int ClusterHistograms(
         ReadOnlySpan<uint> histograms,
+        int histogramStride,
         int stride,
         int previousCount,
         ReadOnlySpan<float> previousBits,
@@ -1076,14 +1151,10 @@ internal sealed partial class JxlEncoderCore
         int largest = 0;
         for (int i = 0; i < count; i++)
         {
-            ReadOnlySpan<uint> histogram = histograms.Slice(i * stride, stride);
+            ReadOnlySpan<uint> histogram = histograms.Slice(i * histogramStride, histogramStride);
             lengths[i] = histogram.LastIndexOfAnyExcept(0U) + 1;
             histogram = histogram[..lengths[i]];
-            uint total = 0;
-            foreach (uint value in histogram)
-            {
-                total += value;
-            }
+            uint total = TensorPrimitives.Sum(histogram);
 
             totals[i] = total;
             entropies[i] = GetEntropy(histogram, total);
@@ -1110,7 +1181,7 @@ internal sealed partial class JxlEncoderCore
                     continue;
                 }
 
-                ReadOnlySpan<uint> histogram = histograms.Slice(i * stride, lengths[i]);
+                ReadOnlySpan<uint> histogram = histograms.Slice(i * histogramStride, lengths[i]);
                 int nearest = 0;
                 for (int j = 0; j < previousCount; j++)
                 {
@@ -1140,7 +1211,8 @@ internal sealed partial class JxlEncoderCore
         while (clusterCount < maximum)
         {
             Span<uint> cluster = clusters.Slice(clusterCount * stride, stride);
-            histograms.Slice(largest * stride, stride).CopyTo(cluster);
+            histograms.Slice(largest * histogramStride, histogramStride).CopyTo(cluster);
+            cluster[histogramStride..].Clear();
             clusterLengths[clusterCount] = lengths[largest];
             clusterTotals[clusterCount] = totals[largest];
             clusterEntropies[clusterCount] = entropies[largest];
@@ -1158,7 +1230,7 @@ internal sealed partial class JxlEncoderCore
 
                 int length = Math.Max(lengths[i], clusterLengths[clusterCount]);
                 float distance = GetClusterDistance(
-                    histograms.Slice(i * stride, length),
+                    histograms.Slice(i * histogramStride, length),
                     totals[i],
                     entropies[i],
                     cluster[..length],
@@ -1188,7 +1260,7 @@ internal sealed partial class JxlEncoderCore
             }
 
             // The nearest earlier cluster comes first, so a new cluster must be strictly nearer to replace it.
-            ReadOnlySpan<uint> histogram = histograms.Slice(i * stride, stride);
+            ReadOnlySpan<uint> histogram = histograms.Slice(i * histogramStride, histogramStride);
             int best = previousCount > 0 ? earlierClusters[i] : 0;
             float bestDistance = previousCount > 0 ? earlierDistances[i] : float.MaxValue;
             for (int j = previousCount; j < clusterCount; j++)
@@ -1316,10 +1388,48 @@ internal sealed partial class JxlEncoderCore
     {
         // The sum of -c * log2(c / t) is t * log2(t) less the sum of c * log2(c). The shared estimate of v * log2(v) gives both terms, as
         // the WebP lossless encoder computes its entropy. A zero count adds nothing, and one used symbol gives zero.
+        // Lane k of a block compares count i + k with zero. Only the nonzero counts subtract their term, in lane order. A zero term
+        // leaves the float sum unchanged, so the result is the same as the scalar sum over all counts. The estimate reads a table, which
+        // has no lane form, so the terms stay scalar.
         float entropy = EntropyEstimates.FastSLog2(total);
-        foreach (uint count in histogram)
+        ref uint countBase = ref MemoryMarshal.GetReference(histogram);
+        int i = 0;
+        if (Vector512.IsHardwareAccelerated)
         {
-            entropy -= EntropyEstimates.FastSLog2(count);
+            nuint blockCount = histogram.Length.Vector512Count<uint>();
+            for (nuint block = 0; block < blockCount; block++, i += Vector512<uint>.Count)
+            {
+                ref uint counts = ref Unsafe.Add(ref countBase, (nuint)i);
+                ulong nonzero = (~Vector512.Equals(Vector512.LoadUnsafe(ref counts), Vector512<uint>.Zero)).ExtractMostSignificantBits();
+                entropy = SubtractCountTerms(entropy, ref counts, nonzero);
+            }
+        }
+
+        if (Vector256.IsHardwareAccelerated)
+        {
+            nuint blockCount = (histogram.Length - i).Vector256Count<uint>();
+            for (nuint block = 0; block < blockCount; block++, i += Vector256<uint>.Count)
+            {
+                ref uint counts = ref Unsafe.Add(ref countBase, (nuint)i);
+                uint nonzero = (~Vector256.Equals(Vector256.LoadUnsafe(ref counts), Vector256<uint>.Zero)).ExtractMostSignificantBits();
+                entropy = SubtractCountTerms(entropy, ref counts, nonzero);
+            }
+        }
+
+        if (Vector128.IsHardwareAccelerated)
+        {
+            nuint blockCount = (histogram.Length - i).Vector128Count<uint>();
+            for (nuint block = 0; block < blockCount; block++, i += Vector128<uint>.Count)
+            {
+                ref uint counts = ref Unsafe.Add(ref countBase, (nuint)i);
+                uint nonzero = (~Vector128.Equals(Vector128.LoadUnsafe(ref counts), Vector128<uint>.Zero)).ExtractMostSignificantBits();
+                entropy = SubtractCountTerms(entropy, ref counts, nonzero);
+            }
+        }
+
+        for (; i < histogram.Length; i++)
+        {
+            entropy -= EntropyEstimates.FastSLog2(Unsafe.Add(ref countBase, (nuint)i));
         }
 
         return entropy;
@@ -1333,10 +1443,10 @@ internal sealed partial class JxlEncoderCore
     /// <param name="a">The counts of the first histogram.</param>
     /// <param name="totalA">The total of the first histogram.</param>
     /// <param name="entropyA">The entropy of the first histogram.</param>
-    /// <param name="b">The counts of the second histogram.</param>
+    /// <param name="b">The counts of the second histogram, with the length of <paramref name="a"/>.</param>
     /// <param name="totalB">The total of the second histogram.</param>
     /// <param name="entropyB">The entropy of the second histogram.</param>
-    /// <param name="prefixCodes">Whether the stream always uses prefix codes.</param>
+    /// <param name="prefixCodes">Whether the stream always uses prefix codes. Only then the method counts the used symbols.</param>
     /// <returns>The merge cost.</returns>
     private static float GetClusterDistance(
         ReadOnlySpan<uint> a,
@@ -1352,22 +1462,99 @@ internal sealed partial class JxlEncoderCore
             return 0F;
         }
 
+        // Lane k of a block holds the merged count of symbol k + k0. The nonzero mask of the sums selects the terms of the merged
+        // entropy, which subtract in lane order, as GetEntropy describes. The masks of the two histograms count their used symbols, and
+        // the mask of the sums counts the used symbols of the merge. The sums go to a stack block, so the scalar terms read them back.
         uint total = totalA + totalB;
         float entropy = EntropyEstimates.FastSLog2(total);
         int symbolsA = 0;
         int symbolsB = 0;
         int symbols = 0;
-        for (int k = 0; k < a.Length; k++)
+        ref uint aBase = ref MemoryMarshal.GetReference(a);
+        ref uint bBase = ref MemoryMarshal.GetReference(b);
+        InlineArray16<uint> sumStorage = default;
+        ref uint sums = ref Unsafe.As<InlineArray16<uint>, uint>(ref sumStorage);
+        int k = 0;
+        if (Vector512.IsHardwareAccelerated)
         {
-            uint count = a[k] + b[k];
+            nuint blockCount = a.Length.Vector512Count<uint>();
+            for (nuint block = 0; block < blockCount; block++, k += Vector512<uint>.Count)
+            {
+                Vector512<uint> countA = Vector512.LoadUnsafe(ref aBase, (nuint)k);
+                Vector512<uint> countB = Vector512.LoadUnsafe(ref bBase, (nuint)k);
+                Vector512<uint> sum = countA + countB;
+                ulong nonzero = (~Vector512.Equals(sum, Vector512<uint>.Zero)).ExtractMostSignificantBits();
+                if (prefixCodes)
+                {
+                    symbols += BitOperations.PopCount(nonzero);
+                    symbolsA += BitOperations.PopCount((~Vector512.Equals(countA, Vector512<uint>.Zero)).ExtractMostSignificantBits());
+                    symbolsB += BitOperations.PopCount((~Vector512.Equals(countB, Vector512<uint>.Zero)).ExtractMostSignificantBits());
+                }
+
+                sum.StoreUnsafe(ref sums);
+                entropy = SubtractCountTerms(entropy, ref sums, nonzero);
+            }
+        }
+
+        if (Vector256.IsHardwareAccelerated)
+        {
+            nuint blockCount = (a.Length - k).Vector256Count<uint>();
+            for (nuint block = 0; block < blockCount; block++, k += Vector256<uint>.Count)
+            {
+                Vector256<uint> countA = Vector256.LoadUnsafe(ref aBase, (nuint)k);
+                Vector256<uint> countB = Vector256.LoadUnsafe(ref bBase, (nuint)k);
+                Vector256<uint> sum = countA + countB;
+                uint nonzero = (~Vector256.Equals(sum, Vector256<uint>.Zero)).ExtractMostSignificantBits();
+                if (prefixCodes)
+                {
+                    symbols += BitOperations.PopCount(nonzero);
+                    symbolsA += BitOperations.PopCount((~Vector256.Equals(countA, Vector256<uint>.Zero)).ExtractMostSignificantBits());
+                    symbolsB += BitOperations.PopCount((~Vector256.Equals(countB, Vector256<uint>.Zero)).ExtractMostSignificantBits());
+                }
+
+                sum.StoreUnsafe(ref sums);
+                entropy = SubtractCountTerms(entropy, ref sums, nonzero);
+            }
+        }
+
+        if (Vector128.IsHardwareAccelerated)
+        {
+            nuint blockCount = (a.Length - k).Vector128Count<uint>();
+            for (nuint block = 0; block < blockCount; block++, k += Vector128<uint>.Count)
+            {
+                Vector128<uint> countA = Vector128.LoadUnsafe(ref aBase, (nuint)k);
+                Vector128<uint> countB = Vector128.LoadUnsafe(ref bBase, (nuint)k);
+                Vector128<uint> sum = countA + countB;
+                uint nonzero = (~Vector128.Equals(sum, Vector128<uint>.Zero)).ExtractMostSignificantBits();
+                if (prefixCodes)
+                {
+                    symbols += BitOperations.PopCount(nonzero);
+                    symbolsA += BitOperations.PopCount((~Vector128.Equals(countA, Vector128<uint>.Zero)).ExtractMostSignificantBits());
+                    symbolsB += BitOperations.PopCount((~Vector128.Equals(countB, Vector128<uint>.Zero)).ExtractMostSignificantBits());
+                }
+
+                sum.StoreUnsafe(ref sums);
+                entropy = SubtractCountTerms(entropy, ref sums, nonzero);
+            }
+        }
+
+        for (; k < a.Length; k++)
+        {
+            uint countA = Unsafe.Add(ref aBase, (nuint)k);
+            uint countB = Unsafe.Add(ref bBase, (nuint)k);
+            uint count = countA + countB;
             if (count == 0)
             {
                 continue;
             }
 
-            symbols++;
-            symbolsA += a[k] != 0 ? 1 : 0;
-            symbolsB += b[k] != 0 ? 1 : 0;
+            if (prefixCodes)
+            {
+                symbols++;
+                symbolsA += countA != 0 ? 1 : 0;
+                symbolsB += countB != 0 ? 1 : 0;
+            }
+
             entropy -= EntropyEstimates.FastSLog2(count);
         }
 
@@ -1382,14 +1569,32 @@ internal sealed partial class JxlEncoderCore
     }
 
     /// <summary>
+    /// Subtracts the estimate of count * log2(count) of the counts of one block that a lane mask selects, in lane order.
+    /// </summary>
+    /// <param name="entropy">The entropy sum.</param>
+    /// <param name="counts">The first count of the block.</param>
+    /// <param name="mask">Bit k is set when count k of the block is a term.</param>
+    /// <returns>The entropy sum less the selected terms.</returns>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static float SubtractCountTerms(float entropy, ref uint counts, ulong mask)
+    {
+        for (; mask != 0; mask &= mask - 1)
+        {
+            entropy -= EntropyEstimates.FastSLog2(Unsafe.Add(ref counts, (nuint)BitOperations.TrailingZeroCount(mask)));
+        }
+
+        return entropy;
+    }
+
+    /// <summary>
     /// Writes a context map in the smallest of its forms, as libjxl selects it: the simple form with fixed-width entries when the entries
     /// need fewer than 4 bits, or an entropy-coded stream of the entries, with or without the move-to-front transform.
     /// </summary>
     /// <param name="contextMap">The cluster of each context, dense from zero.</param>
     /// <param name="clusterCount">The number of clusters.</param>
-    /// <param name="values">Scratch for the two entropy-coded forms. The length is twice the context count.</param>
+    /// <param name="scratch">The entropy scratch of the caller. It gives the scratch of the streams of the entropy-coded forms.</param>
     /// <param name="output">The retained output buffer.</param>
-    private void WriteContextMap(ReadOnlySpan<byte> contextMap, int clusterCount, Span<uint> values, Span<byte> output)
+    private void WriteContextMap(ReadOnlySpan<byte> contextMap, int clusterCount, EntropyScratch scratch, Span<byte> output)
     {
         if (clusterCount == 1)
         {
@@ -1398,9 +1603,14 @@ internal sealed partial class JxlEncoderCore
             return;
         }
 
-        // The plain entries, then their move-to-front ranks: the rank of each cluster in the list of the clusters by last use.
-        Span<uint> plain = values[..contextMap.Length];
-        Span<uint> moved = values.Slice(contextMap.Length, contextMap.Length);
+        // The plain entries, then their move-to-front ranks: the rank of each cluster in the list of the clusters by last use. Each form
+        // is the one stream of its own token row: the plain entries use the value row and the ranks use the context row of the token rows
+        // of the context map scratch. The streams of the entries use that scratch, so they do not change the buffers of the caller. A
+        // context map with more than one cluster has at least two entries.
+        EntropyScratch streamScratch = scratch.GetContextMapScratch();
+        streamScratch.GetTokenRows(contextMap.Length, out Buffer2D<uint> plainBuffer, out Buffer2D<uint> movedBuffer);
+        Span<uint> plain = plainBuffer.DangerousGetRowSpan(0)[..contextMap.Length];
+        Span<uint> moved = movedBuffer.DangerousGetRowSpan(0)[..contextMap.Length];
         InlineArray256<byte> orderStorage = default;
         Span<byte> order = orderStorage;
         for (int i = 0; i < order.Length; i++)
@@ -1426,11 +1636,11 @@ internal sealed partial class JxlEncoderCore
         ulong bits = this.bits;
         int pendingBits = this.pendingBits;
 
-        this.WriteContextMapStream(plain, false, output);
+        this.WriteContextMapStream(plainBuffer, contextMap.Length, false, streamScratch, output);
         long plainBits = this.GetWrittenBits(position, pendingBits);
         this.RestoreBits(position, bits, pendingBits);
 
-        this.WriteContextMapStream(moved, true, output);
+        this.WriteContextMapStream(movedBuffer, contextMap.Length, true, streamScratch, output);
         long movedBits = this.GetWrittenBits(position, pendingBits);
         this.RestoreBits(position, bits, pendingBits);
 
@@ -1449,23 +1659,25 @@ internal sealed partial class JxlEncoderCore
         }
 
         bool useMoveToFront = movedBits < plainBits;
-        this.WriteContextMapStream(useMoveToFront ? moved : plain, useMoveToFront, output);
+        this.WriteContextMapStream(useMoveToFront ? movedBuffer : plainBuffer, contextMap.Length, useMoveToFront, streamScratch, output);
     }
 
     /// <summary>
     /// Writes the entropy-coded form of a context map: the form bit, the move-to-front bit, and the entries as a stream with one context.
     /// </summary>
-    /// <param name="entries">The entries, plain or as move-to-front ranks.</param>
+    /// <param name="entries">The entries at the start of row 0, plain or as move-to-front ranks.</param>
+    /// <param name="length">The number of entries.</param>
     /// <param name="moveToFront">Whether the entries are move-to-front ranks.</param>
+    /// <param name="scratch">The entropy scratch of the context map streams.</param>
     /// <param name="output">The retained output buffer.</param>
-    private void WriteContextMapStream(ReadOnlySpan<uint> entries, bool moveToFront, Span<byte> output)
+    private void WriteContextMapStream(Buffer2D<uint> entries, int length, bool moveToFront, EntropyScratch scratch, Span<byte> output)
     {
         this.WriteBits(1, 0, output); // Entropy-coded context map.
         this.WriteBits(1, moveToFront ? 1U : 0U, output);
 
         // The entries have one context and no row width. A context map of 2 or fewer entries cannot have copies.
-        JxlEntropyOptions options = JxlEntropyOptions.ForContextMap(entries.Length);
-        this.WriteSampleStream(options, entries, [], 1, 0, output);
+        JxlEntropyOptions options = JxlEntropyOptions.ForContextMap(length);
+        this.WriteSampleStream(options, entries, null, length, 1, 0, output, scratch);
     }
 
     /// <summary>

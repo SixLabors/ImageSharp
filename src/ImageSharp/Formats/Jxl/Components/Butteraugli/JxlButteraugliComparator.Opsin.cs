@@ -510,7 +510,7 @@ internal sealed partial class JxlButteraugliComparator
     /// Computes the gamma function of the opsin dynamics: a scaled natural logarithm of the biased value.
     /// </summary>
     /// <remarks>
-    /// The base-two logarithm comes from the shared <see cref="TensorPrimitives_.Log2Operator"/> approximation. The multiplier
+    /// The base-two logarithm comes from the shared <see cref="Numerics.Log2(float)"/> approximation. The multiplier
     /// includes the natural logarithm of two.
     /// </remarks>
     /// <param name="value">The absorbance. A negative value counts as zero.</param>
@@ -519,7 +519,7 @@ internal sealed partial class JxlButteraugliComparator
     private static float Gamma(float value)
     {
         float biased = MathF.Max(value, 0F) + GammaBias;
-        return float.MultiplyAddEstimate(GammaMultiplier, default(TensorPrimitives_.Log2Operator).Invoke(biased), GammaOffset);
+        return float.MultiplyAddEstimate(GammaMultiplier, Numerics.Log2(biased), GammaOffset);
     }
 
     /// <summary>
@@ -531,7 +531,7 @@ internal sealed partial class JxlButteraugliComparator
     private static Vector512<float> Gamma(Vector512<float> value)
     {
         Vector512<float> biased = Vector512.Max(value, Vector512<float>.Zero) + Vector512.Create(GammaBias);
-        Vector512<float> logarithm = default(TensorPrimitives_.Log2Operator).Invoke(biased);
+        Vector512<float> logarithm = Vector512_.Log2(biased);
         return Vector512.MultiplyAddEstimate(Vector512.Create(GammaMultiplier), logarithm, Vector512.Create(GammaOffset));
     }
 
@@ -544,7 +544,7 @@ internal sealed partial class JxlButteraugliComparator
     private static Vector256<float> Gamma(Vector256<float> value)
     {
         Vector256<float> biased = Vector256.Max(value, Vector256<float>.Zero) + Vector256.Create(GammaBias);
-        Vector256<float> logarithm = default(TensorPrimitives_.Log2Operator).Invoke(biased);
+        Vector256<float> logarithm = Vector256_.Log2(biased);
         return Vector256.MultiplyAddEstimate(Vector256.Create(GammaMultiplier), logarithm, Vector256.Create(GammaOffset));
     }
 
@@ -557,7 +557,7 @@ internal sealed partial class JxlButteraugliComparator
     private static Vector128<float> Gamma(Vector128<float> value)
     {
         Vector128<float> biased = Vector128.Max(value, Vector128<float>.Zero) + Vector128.Create(GammaBias);
-        Vector128<float> logarithm = default(TensorPrimitives_.Log2Operator).Invoke(biased);
+        Vector128<float> logarithm = Vector128_.Log2(biased);
         return Vector128.MultiplyAddEstimate(Vector128.Create(GammaMultiplier), logarithm, Vector128.Create(GammaOffset));
     }
 }

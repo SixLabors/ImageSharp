@@ -1,22 +1,19 @@
 // Copyright (c) Six Labors.
 // Licensed under the Six Labors Split License.
 
-using System.Buffers;
 using System.Numerics;
 using System.Numerics.Tensors;
-using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using System.Runtime.Intrinsics;
 using SixLabors.ImageSharp.Common.Helpers;
 using SixLabors.ImageSharp.Formats.Jxl.Components.Entropy;
-using SixLabors.ImageSharp.Memory;
 
 namespace SixLabors.ImageSharp.Formats.Jxl.Components.Modular;
 
 /// <content>
 /// The split search of tree learning: the greedy search for the split of each node with the largest estimated saving.
 /// </content>
-internal static partial class JxlModularTreeLearner
+internal sealed partial class JxlModularTreeLearner
 {
     /// <summary>
     /// The histogram length unit. Each histogram has a multiple of 16 symbols, so each vector width covers it with no tail.
@@ -63,16 +60,16 @@ internal static partial class JxlModularTreeLearner
     /// The split with the smallest cost wins, with a preference for splits on the static properties and for splits without the
     /// weighted predictor, which are faster to decode. A multiplier box edge inside a node forces a split along that edge.
     /// </remarks>
-    /// <param name="allocator">The allocator of the search storage.</param>
     /// <param name="samples">The samples. The search reorders them, so the samples of each node are adjacent.</param>
+    /// <param name="rows">The allocated sample rows returned from collection.</param>
     /// <param name="threshold">The smallest estimated saving in bits of a split.</param>
     /// <param name="multiplierInfo">The multiplier boxes.</param>
     /// <param name="initialRange">The static property box of all samples.</param>
     /// <param name="fastDecodeMultiplier">The largest cost ratio for a split that is faster to decode than the best split.</param>
     /// <param name="tree">The tree with only its root leaf, which has the first predictor.</param>
-    private static void FindBestSplit(
-        MemoryAllocator allocator,
+    private void FindBestSplit(
         JxlModularTreeSamples samples,
+        JxlModularTreeSamples.SampleRows rows,
         float threshold,
         ReadOnlySpan<JxlModularMultiplierInfo> multiplierInfo,
         JxlModularPropertyRange initialRange,
@@ -89,242 +86,234 @@ internal static partial class JxlModularTreeLearner
         }
 
         // All search storage, sized for the largest node. The count increase rows and the extra bit increases are zero between
-        // properties: each use clears the entries that it reads.
+        // properties: each use clears the entries that it reads. The storage of an earlier tree has other values, so it starts clear.
         int countsLength = predictorCount * MaxSymbolCount;
         int increaseLength = maxValueCount * MaxSymbolCount;
         int intLength = countsLength + increaseLength + maxValueCount + (2 * MaxSymbolCount);
-        using IMemoryOwner<int> intOwner = allocator.Allocate<int>(intLength, AllocationOptions.Clean);
-        using IMemoryOwner<long> extraBitsOwner = allocator.Allocate<long>(maxValueCount, AllocationOptions.Clean);
-        using IMemoryOwner<CostInfo> costOwner = allocator.Allocate<CostInfo>(2 * maxValueCount);
-        Span<int> allCounts = intOwner.Memory.Span[..countsLength];
-        Span<int> countIncrease = intOwner.Memory.Span.Slice(countsLength, increaseLength);
-        Span<int> valueUseCounts = intOwner.Memory.Span.Slice(countsLength + increaseLength, maxValueCount);
-        Span<int> countsAbove = intOwner.Memory.Span.Slice(countsLength + increaseLength + maxValueCount, MaxSymbolCount);
-        Span<int> countsBelow = intOwner.Memory.Span.Slice(countsLength + increaseLength + maxValueCount + MaxSymbolCount, MaxSymbolCount);
-        Span<long> extraBitsIncrease = extraBitsOwner.Memory.Span;
-        Span<CostInfo> leftCosts = costOwner.Memory.Span[..maxValueCount];
-        Span<CostInfo> rightCosts = costOwner.Memory.Span.Slice(maxValueCount, maxValueCount);
+        Span<int> histograms = JxlScratchBuffer.Rent(this.allocator, ref this.histogramOwner, ref this.histogramCapacity, intLength);
+        Span<long> extraBitsIncrease = JxlScratchBuffer.Rent(this.allocator, ref this.extraBitsOwner, ref this.extraBitsCapacity, maxValueCount);
+        Span<CostInfo> costs = JxlScratchBuffer.Rent(this.allocator, ref this.costOwner, ref this.costCapacity, 2 * maxValueCount);
+        histograms.Clear();
+        extraBitsIncrease.Clear();
+        Span<int> allCounts = histograms[..countsLength];
+        Span<int> countIncrease = histograms.Slice(countsLength, increaseLength);
+        Span<int> valueUseCounts = histograms.Slice(countsLength + increaseLength, maxValueCount);
+        Span<int> countsAbove = histograms.Slice(countsLength + increaseLength + maxValueCount, MaxSymbolCount);
+        Span<int> countsBelow = histograms.Slice(countsLength + increaseLength + maxValueCount + MaxSymbolCount, MaxSymbolCount);
+        Span<CostInfo> leftCosts = costs[..maxValueCount];
+        Span<CostInfo> rightCosts = costs.Slice(maxValueCount, maxValueCount);
         InlineArray16<uint> totalExtraBits = default;
 
-        // The nodes to visit, as a stack. Each split pushes its right child, then its left child.
-        IMemoryOwner<NodeInfo> nodeOwner = allocator.Allocate<NodeInfo>(64);
-        try
+        // Storage stays in place during the search. Nodes scan contiguous parts of each property and predictor row.
+        ReadOnlySpan<int> thresholds = samples.Thresholds;
+        ReadOnlySpan<ushort> staticMappings = samples.StaticMappings;
+        JxlModularTreeSamples.SampleRow<ushort> sampleCounts = samples.GetCounts(rows);
+
+        // The nodes to visit, as a stack. Each split pushes its right child, then its left child. The stack span changes only when
+        // the stack grows. The depth depends on the data, so the stack doubles when it is full, which allocates O(log depth) times.
+        // The stack of an earlier tree stays, so a later tree grows it only when it is deeper.
+        Span<NodeInfo> stack = JxlScratchBuffer.Grow(this.allocator, ref this.stackOwner, ref this.stackCapacity, 0, 64);
+        int nodeCount = 0;
+        stack[nodeCount++] = new NodeInfo(0, 0, samples.DistinctSampleCount, initialRange);
+
+        // A lower threshold gives a noisier estimate, so it discourages a change of predictor more.
+        float changePredictorPenalty = 800F / (100F + threshold);
+
+        while (nodeCount > 0)
         {
-            int nodeCount = 0;
-            nodeOwner.Memory.Span[nodeCount++] = new NodeInfo(0, 0, samples.DistinctSampleCount, initialRange);
-
-            // A lower threshold gives a noisier estimate, so it discourages a change of predictor more.
-            float changePredictorPenalty = 800F / (100F + threshold);
-
-            while (nodeCount > 0)
+            NodeInfo info = stack[--nodeCount];
+            int position = info.Position;
+            int begin = info.Begin;
+            int end = info.End;
+            JxlModularPropertyRange range = info.Range;
+            if (begin == end)
             {
-                NodeInfo info = nodeOwner.Memory.Span[--nodeCount];
-                int position = info.Position;
-                int begin = info.Begin;
-                int end = info.End;
-                JxlModularPropertyRange range = info.Range;
-                if (begin == end)
+                continue;
+            }
+
+            SplitInfo bestStaticConstant = SplitInfo.Create();
+            SplitInfo bestStatic = SplitInfo.Create();
+            SplitInfo bestNonStatic = SplitInfo.Create();
+            SplitInfo bestNoWeighted = SplitInfo.Create();
+            SplitInfo forcedSplit = SplitInfo.Create();
+
+            // The largest token of the node over all predictors, padded so each histogram is a whole number of vectors.
+            int symbolCount = 0;
+            for (int predictor = 0; predictor < predictorCount; predictor++)
+            {
+                JxlModularTreeSamples.SampleRow<byte> tokens = rows.GetByteRow(predictor);
+                for (int start = begin; start < end;)
+                {
+                    ReadOnlySpan<byte> values = tokens.GetSpan(start, end - start);
+                    symbolCount = Math.Max(symbolCount, TensorPrimitives.Max<byte>(values) + 1);
+                    start += values.Length;
+                }
+            }
+
+            symbolCount = (symbolCount + SymbolPadding - 1) & ~(SymbolPadding - 1);
+
+            // The token histogram and the extra bits of the node for each predictor.
+            Span<int> counts = allCounts[..(predictorCount * symbolCount)];
+            counts.Clear();
+            for (int predictor = 0; predictor < predictorCount; predictor++)
+            {
+                JxlModularTreeSamples.SampleRow<byte> tokens = rows.GetByteRow(predictor);
+                JxlModularTreeSamples.SampleRow<byte> bitCounts = samples.GetBitCounts(rows, predictor);
+                Span<int> histogram = counts.Slice(predictor * symbolCount, symbolCount);
+                long extraBits = 0;
+                for (int start = begin; start < end;)
+                {
+                    // Process the common contiguous prefix. The three rows can cross segments at different samples.
+                    ReadOnlySpan<byte> tokenSpan = tokens.GetSpan(start, end - start);
+                    ReadOnlySpan<byte> bitSpan = bitCounts.GetSpan(start, tokenSpan.Length);
+                    ReadOnlySpan<ushort> countSpan = sampleCounts.GetSpan(start, bitSpan.Length);
+                    for (int i = 0; i < countSpan.Length; i++)
+                    {
+                        int count = countSpan[i];
+                        histogram[tokenSpan[i]] += count;
+                        extraBits += bitSpan[i] * count;
+                    }
+
+                    start += countSpan.Length;
+                }
+
+                // The extra bit total keeps its low 32 bits, as in libjxl.
+                totalExtraBits[predictor] = (uint)extraBits;
+            }
+
+            // All histograms of the node have the same total, the sample count of the node.
+            int total = TensorPrimitives.Sum<int>(counts[..symbolCount]);
+
+            // The cost of the node as a leaf with its current predictor. The node reference stays valid until the split adds the
+            // children, because only an addition can move the tree storage.
+            ref JxlModularEncoderTree.Node node = ref tree[position];
+            JxlModularTreePredictor nodePredictor = node.Predictor;
+            int nodePredictorIndex = samples.GetPredictorIndex(nodePredictor);
+            float baseBits = EstimateBits(counts.Slice(nodePredictorIndex * symbolCount, symbolCount), total) + totalExtraBits[nodePredictorIndex];
+
+            // The multiplier boxes cut halfway through the static property ranges of a node. A node inside a box takes its
+            // multiplier. A node that a box edge crosses splits along that edge, even when it is not a leaf, so the tree needs
+            // fewer nodes.
+            bool forced = false;
+            foreach (ref readonly JxlModularMultiplierInfo multiplier in multiplierInfo)
+            {
+                IntersectionType intersection = BoxIntersects(range, multiplier.Range, out int axis, out uint value);
+                if (intersection == IntersectionType.None)
                 {
                     continue;
                 }
 
-                SplitInfo bestStaticConstant = SplitInfo.Create();
-                SplitInfo bestStatic = SplitInfo.Create();
-                SplitInfo bestNonStatic = SplitInfo.Create();
-                SplitInfo bestNoWeighted = SplitInfo.Create();
-                SplitInfo forcedSplit = SplitInfo.Create();
-                ReadOnlySpan<ushort> sampleCounts = samples.Counts[begin..end];
-
-                // The largest token of the node over all predictors, padded so each histogram is a whole number of vectors.
-                int symbolCount = 0;
-                for (int predictor = 0; predictor < predictorCount; predictor++)
+                if (intersection == IntersectionType.Inside)
                 {
-                    symbolCount = Math.Max(symbolCount, TensorPrimitives.Max<byte>(samples.GetTokens(predictor)[begin..end]) + 1);
-                }
-
-                symbolCount = (symbolCount + SymbolPadding - 1) & ~(SymbolPadding - 1);
-
-                // The token histogram and the extra bits of the node for each predictor.
-                Span<int> counts = allCounts[..(predictorCount * symbolCount)];
-                counts.Clear();
-                for (int predictor = 0; predictor < predictorCount; predictor++)
-                {
-                    ReadOnlySpan<byte> tokens = samples.GetTokens(predictor)[begin..end];
-                    ReadOnlySpan<byte> bitCounts = samples.GetBitCounts(predictor)[begin..end];
-                    Span<int> histogram = counts.Slice(predictor * symbolCount, symbolCount);
-                    long extraBits = 0;
-                    for (int i = 0; i < tokens.Length; i++)
-                    {
-                        int count = sampleCounts[i];
-                        histogram[tokens[i]] += count;
-                        extraBits += bitCounts[i] * count;
-                    }
-
-                    // The extra bit total keeps its low 32 bits, as in libjxl.
-                    totalExtraBits[predictor] = (uint)extraBits;
-                }
-
-                // All histograms of the node have the same total, the sample count of the node.
-                int total = TensorPrimitives.Sum<int>(counts[..symbolCount]);
-
-                // The cost of the node as a leaf with its current predictor.
-                JxlModularTreePredictor nodePredictor = tree[position].Predictor;
-                int nodePredictorIndex = samples.GetPredictorIndex(nodePredictor);
-                float baseBits = EstimateBits(counts.Slice(nodePredictorIndex * symbolCount, symbolCount), total) + totalExtraBits[nodePredictorIndex];
-
-                // The multiplier boxes cut halfway through the static property ranges of a node. A node inside a box takes its
-                // multiplier. A node that a box edge crosses splits along that edge, even when it is not a leaf, so the tree needs
-                // fewer nodes.
-                bool forced = false;
-                foreach (ref readonly JxlModularMultiplierInfo multiplier in multiplierInfo)
-                {
-                    IntersectionType intersection = BoxIntersects(range, multiplier.Range, out int axis, out uint value);
-                    if (intersection == IntersectionType.None)
-                    {
-                        continue;
-                    }
-
-                    if (intersection == IntersectionType.Inside)
-                    {
-                        tree[position].Multiplier = multiplier.Multiplier;
-                        break;
-                    }
-
-                    forcedSplit.Value = samples.QuantizeStaticProperty(axis, (int)value);
-                    forcedSplit.Property = axis;
-                    forcedSplit.LeftCost = (baseBits / 2) - threshold;
-                    forcedSplit.RightCost = forcedSplit.LeftCost;
-                    forcedSplit.LeftPredictor = nodePredictor;
-                    forcedSplit.RightPredictor = nodePredictor;
-                    forcedSplit.Position = begin + (forcedSplit.Property < staticCount
-                        ? CountNotGreater<ushort>(samples.GetStaticProperties(forcedSplit.Property)[begin..end], forcedSplit.Value)
-                        : CountNotGreater<byte>(samples.GetProperties(forcedSplit.Property - staticCount)[begin..end], forcedSplit.Value));
-
-                    forced = true;
+                    node.Multiplier = multiplier.Multiplier;
                     break;
                 }
 
-                ref SplitInfo best = ref forcedSplit;
-                if (!forced)
-                {
-                    best = ref bestNonStatic;
-                    for (int property = 0; property < propertyCount && baseBits > threshold; property++)
-                    {
-                        int valueCount = samples.GetPropertyValueCount(property);
-                        Span<int> useCounts = valueUseCounts[..valueCount];
-                        useCounts.Clear();
+                forcedSplit.Value = JxlModularTreeSamples.QuantizeStaticProperty(staticMappings, axis, (int)value);
+                forcedSplit.Property = axis;
+                forcedSplit.LeftCost = (baseBits / 2) - threshold;
+                forcedSplit.RightCost = forcedSplit.LeftCost;
+                forcedSplit.LeftPredictor = nodePredictor;
+                forcedSplit.RightPredictor = nodePredictor;
+                forcedSplit.Position = begin + (forcedSplit.Property < staticCount
+                    ? CountNotGreater(rows.GetShortRow(forcedSplit.Property), begin, end, forcedSplit.Value)
+                    : CountNotGreater(samples.GetProperties(rows, forcedSplit.Property - staticCount), begin, end, forcedSplit.Value));
 
-                        // Count the samples of each used property value. The split candidates lie between the first and the last
-                        // used value.
-                        int firstUsed;
-                        int lastUsed;
+                forced = true;
+                break;
+            }
+
+            ref SplitInfo best = ref forcedSplit;
+            if (!forced)
+            {
+                best = ref bestNonStatic;
+                for (int property = 0; property < propertyCount && baseBits > threshold; property++)
+                {
+                    int valueCount = samples.GetPropertyValueCount(property);
+                    Span<int> useCounts = valueUseCounts[..valueCount];
+                    useCounts.Clear();
+
+                    // Count the samples of each used property value. The split candidates lie between the first and the last
+                    // used value.
+                    // The same property row is used for every predictor. Resolve only the type this property uses.
+                    JxlModularTreeSamples.SampleRow<ushort> staticValues = property < staticCount ? rows.GetShortRow(property) : default;
+                    JxlModularTreeSamples.SampleRow<byte> values = property < staticCount ? default : samples.GetProperties(rows, property - staticCount);
+                    int firstUsed;
+                    int lastUsed;
+                    if (property < staticCount)
+                    {
+                        CountValues(staticValues, begin, end, useCounts, out firstUsed, out lastUsed);
+                    }
+                    else
+                    {
+                        CountValues(values, begin, end, useCounts, out firstUsed, out lastUsed);
+                    }
+
+                    int candidateCount = lastUsed - firstUsed;
+                    Span<CostInfo> left = leftCosts[..candidateCount];
+                    Span<CostInfo> right = rightCosts[..candidateCount];
+                    left.Fill(CostInfo.Create());
+                    right.Fill(CostInfo.Create());
+
+                    for (int predictor = 0; predictor < predictorCount; predictor++)
+                    {
+                        JxlModularTreeSamples.SampleRow<byte> tokens = rows.GetByteRow(predictor);
+                        JxlModularTreeSamples.SampleRow<byte> bitCounts = samples.GetBitCounts(rows, predictor);
                         if (property < staticCount)
                         {
-                            CountValues<ushort>(samples.GetStaticProperties(property)[begin..end], useCounts, out firstUsed, out lastUsed);
+                            CollectExtraBitsIncrease(
+                                staticValues,
+                                tokens,
+                                bitCounts,
+                                sampleCounts,
+                                begin,
+                                end,
+                                countIncrease,
+                                extraBitsIncrease,
+                                symbolCount);
                         }
                         else
                         {
-                            CountValues<byte>(samples.GetProperties(property - staticCount)[begin..end], useCounts, out firstUsed, out lastUsed);
+                            CollectExtraBitsIncrease(
+                                values,
+                                tokens,
+                                bitCounts,
+                                sampleCounts,
+                                begin,
+                                end,
+                                countIncrease,
+                                extraBitsIncrease,
+                                symbolCount);
                         }
 
-                        int candidateCount = lastUsed - firstUsed;
-                        Span<CostInfo> left = leftCosts[..candidateCount];
-                        Span<CostInfo> right = rightCosts[..candidateCount];
-                        left.Fill(CostInfo.Create());
-                        right.Fill(CostInfo.Create());
+                        Span<int> above = countsAbove[..symbolCount];
+                        Span<int> below = countsBelow[..symbolCount];
+                        counts.Slice(predictor * symbolCount, symbolCount).CopyTo(above);
+                        below.Clear();
+                        long extraBitsBelow = 0;
+                        int totalBelow = 0;
+                        JxlModularTreePredictor candidate = samples.GetPredictor(predictor);
 
-                        for (int predictor = 0; predictor < predictorCount; predictor++)
+                        // Never discourage a move away from the weighted predictor. When all else is equal, disfavor the
+                        // weighted predictor (slower) and favor the zero predictor (faster when it is the only predictor of a
+                        // channel).
+                        float penalty = 0;
+                        if (candidate != nodePredictor && nodePredictor != JxlModularTreePredictor.Weighted)
                         {
-                            ReadOnlySpan<byte> tokens = samples.GetTokens(predictor)[begin..end];
-                            ReadOnlySpan<byte> bitCounts = samples.GetBitCounts(predictor)[begin..end];
-                            if (property < staticCount)
-                            {
-                                CollectExtraBitsIncrease<ushort>(
-                                    samples.GetStaticProperties(property)[begin..end],
-                                    tokens,
-                                    bitCounts,
-                                    sampleCounts,
-                                    countIncrease,
-                                    extraBitsIncrease,
-                                    symbolCount);
-                            }
-                            else
-                            {
-                                CollectExtraBitsIncrease<byte>(
-                                    samples.GetProperties(property - staticCount)[begin..end],
-                                    tokens,
-                                    bitCounts,
-                                    sampleCounts,
-                                    countIncrease,
-                                    extraBitsIncrease,
-                                    symbolCount);
-                            }
-
-                            Span<int> above = countsAbove[..symbolCount];
-                            Span<int> below = countsBelow[..symbolCount];
-                            counts.Slice(predictor * symbolCount, symbolCount).CopyTo(above);
-                            below.Clear();
-                            long extraBitsBelow = 0;
-                            int totalBelow = 0;
-                            JxlModularTreePredictor candidate = samples.GetPredictor(predictor);
-
-                            // Never discourage a move away from the weighted predictor. When all else is equal, disfavor the
-                            // weighted predictor (slower) and favor the zero predictor (faster when it is the only predictor of a
-                            // channel).
-                            float penalty = 0;
-                            if (candidate != nodePredictor && nodePredictor != JxlModularTreePredictor.Weighted)
-                            {
-                                penalty = changePredictorPenalty;
-                            }
-
-                            if (candidate == JxlModularTreePredictor.Weighted)
-                            {
-                                penalty = (float)(penalty + 1e-8);
-                            }
-
-                            if (candidate == JxlModularTreePredictor.Zero)
-                            {
-                                penalty = (float)(penalty - 1e-8);
-                            }
-
-                            // Exclude the last used value, so neither side of a split is empty.
-                            for (int i = firstUsed; i < lastUsed; i++)
-                            {
-                                if (useCounts[i] == 0)
-                                {
-                                    continue;
-                                }
-
-                                // Each increase is used once, so the move clears it for the next predictor.
-                                extraBitsBelow += extraBitsIncrease[i];
-                                extraBitsIncrease[i] = 0;
-                                totalBelow += MoveCounts(countIncrease.Slice(i * symbolCount, symbolCount), above, below);
-
-                                float rightCost = EstimateBits(above, total - totalBelow) + totalExtraBits[predictor] - extraBitsBelow;
-                                float leftCost = EstimateBits(below, totalBelow) + extraBitsBelow;
-
-                                ref CostInfo rightInfo = ref right[i - firstUsed];
-                                if (rightCost + penalty < rightInfo.Total)
-                                {
-                                    rightInfo.Cost = rightCost;
-                                    rightInfo.ExtraCost = penalty;
-                                    rightInfo.Predictor = candidate;
-                                }
-
-                                ref CostInfo leftInfo = ref left[i - firstUsed];
-                                if (leftCost + penalty < leftInfo.Total)
-                                {
-                                    leftInfo.Cost = leftCost;
-                                    leftInfo.ExtraCost = penalty;
-                                    leftInfo.Predictor = candidate;
-                                }
-                            }
+                            penalty = changePredictorPenalty;
                         }
 
-                        // Find the split with the smallest sum of the costs of both sides. Each split candidate updates the best
-                        // split of its class: static with a zero-cost side, static, with the weighted predictor, or without it.
-                        int splitProperty = samples.GetProperty(property);
-                        int split = begin;
+                        if (candidate == JxlModularTreePredictor.Weighted)
+                        {
+                            penalty = (float)(penalty + 1e-8);
+                        }
+
+                        if (candidate == JxlModularTreePredictor.Zero)
+                        {
+                            penalty = (float)(penalty - 1e-8);
+                        }
+
+                        // Exclude the last used value, so neither side of a split is empty.
                         for (int i = firstUsed; i < lastUsed; i++)
                         {
                             if (useCounts[i] == 0)
@@ -332,113 +321,133 @@ internal static partial class JxlModularTreeLearner
                                 continue;
                             }
 
-                            split += useCounts[i];
-                            float rightCost = right[i - firstUsed].Cost;
-                            float leftCost = left[i - firstUsed].Cost;
-                            bool usesWeighted = splitProperty == JxlModularTreeOptions.WeightedProperty
-                                || left[i - firstUsed].Predictor == JxlModularTreePredictor.Weighted
-                                || right[i - firstUsed].Predictor == JxlModularTreePredictor.Weighted;
+                            // Each increase is used once, so the move clears it for the next predictor.
+                            extraBitsBelow += extraBitsIncrease[i];
+                            extraBitsIncrease[i] = 0;
+                            totalBelow += MoveCounts(countIncrease.Slice(i * symbolCount, symbolCount), above, below);
 
-                            bool zeroEntropySide = rightCost == 0 || leftCost == 0;
-                            ref SplitInfo bestOfClass = ref bestNoWeighted;
-                            if (splitProperty < JxlModularTreeOptions.StaticPropertyCount)
+                            float rightCost = EstimateBits(above, total - totalBelow) + totalExtraBits[predictor] - extraBitsBelow;
+                            float leftCost = EstimateBits(below, totalBelow) + extraBitsBelow;
+
+                            ref CostInfo rightInfo = ref right[i - firstUsed];
+                            if (rightCost + penalty < rightInfo.Total)
                             {
-                                bestOfClass = ref zeroEntropySide ? ref bestStaticConstant : ref bestStatic;
-                            }
-                            else if (usesWeighted)
-                            {
-                                bestOfClass = ref bestNonStatic;
+                                rightInfo.Cost = rightCost;
+                                rightInfo.ExtraCost = penalty;
+                                rightInfo.Predictor = candidate;
                             }
 
-                            if (leftCost + rightCost < bestOfClass.Cost)
+                            ref CostInfo leftInfo = ref left[i - firstUsed];
+                            if (leftCost + penalty < leftInfo.Total)
                             {
-                                bestOfClass.Property = property;
-                                bestOfClass.Value = i;
-                                bestOfClass.Position = split;
-                                bestOfClass.LeftCost = leftCost;
-                                bestOfClass.LeftPredictor = left[i - firstUsed].Predictor;
-                                bestOfClass.RightCost = rightCost;
-                                bestOfClass.RightPredictor = right[i - firstUsed].Predictor;
+                                leftInfo.Cost = leftCost;
+                                leftInfo.ExtraCost = penalty;
+                                leftInfo.Predictor = candidate;
                             }
                         }
-
-                        // The last used value collected increases that the loop did not read. Clear them for the next property.
-                        extraBitsIncrease[lastUsed] = 0;
-                        countIncrease.Slice(lastUsed * symbolCount, symbolCount).Clear();
                     }
 
-                    // Avoid the weighted predictor when it is not much better.
-                    if (bestNoWeighted.Cost + threshold < baseBits && bestNoWeighted.Cost <= fastDecodeMultiplier * best.Cost)
+                    // Find the split with the smallest sum of the costs of both sides. Each split candidate updates the best
+                    // split of its class: static with a zero-cost side, static, with the weighted predictor, or without it.
+                    int splitProperty = samples.GetProperty(property);
+                    int split = begin;
+                    for (int i = firstUsed; i < lastUsed; i++)
                     {
-                        best = ref bestNoWeighted;
+                        if (useCounts[i] == 0)
+                        {
+                            continue;
+                        }
+
+                        split += useCounts[i];
+                        float rightCost = right[i - firstUsed].Cost;
+                        float leftCost = left[i - firstUsed].Cost;
+                        bool usesWeighted = splitProperty == JxlModularTreeOptions.WeightedProperty
+                            || left[i - firstUsed].Predictor == JxlModularTreePredictor.Weighted
+                            || right[i - firstUsed].Predictor == JxlModularTreePredictor.Weighted;
+
+                        bool zeroEntropySide = rightCost == 0 || leftCost == 0;
+                        ref SplitInfo bestOfClass = ref bestNoWeighted;
+                        if (splitProperty < JxlModularTreeOptions.StaticPropertyCount)
+                        {
+                            bestOfClass = ref zeroEntropySide ? ref bestStaticConstant : ref bestStatic;
+                        }
+                        else if (usesWeighted)
+                        {
+                            bestOfClass = ref bestNonStatic;
+                        }
+
+                        if (leftCost + rightCost < bestOfClass.Cost)
+                        {
+                            bestOfClass.Property = property;
+                            bestOfClass.Value = i;
+                            bestOfClass.Position = split;
+                            bestOfClass.LeftCost = leftCost;
+                            bestOfClass.LeftPredictor = left[i - firstUsed].Predictor;
+                            bestOfClass.RightCost = rightCost;
+                            bestOfClass.RightPredictor = right[i - firstUsed].Predictor;
+                        }
                     }
 
-                    // Split on a static property when it is not much more expensive.
-                    if (bestStatic.Cost + threshold < baseBits && bestStatic.Cost <= fastDecodeMultiplier * best.Cost)
-                    {
-                        best = ref bestStatic;
-                    }
-
-                    // Split on a static property to make a constant node when possible.
-                    if (bestStaticConstant.Cost + threshold < baseBits)
-                    {
-                        best = ref bestStaticConstant;
-                    }
+                    // The last used value collected increases that the loop did not read. Clear them for the next property.
+                    extraBitsIncrease[lastUsed] = 0;
+                    countIncrease.Slice(lastUsed * symbolCount, symbolCount).Clear();
                 }
 
-                // The compare is the negation of "saves more than the threshold", so a NaN cost never splits.
-                if (!(best.Cost + threshold < baseBits))
+                // Avoid the weighted predictor when it is not much better.
+                if (bestNoWeighted.Cost + threshold < baseBits && bestNoWeighted.Cost <= fastDecodeMultiplier * best.Cost)
                 {
-                    continue;
+                    best = ref bestNoWeighted;
                 }
 
-                // Split the node. The left child takes the samples above the split value, with the predictor of the upper side.
-                int splitPropertyNumber = samples.GetProperty(best.Property);
-                int splitValue = samples.UnquantizeProperty(best.Property, best.Value);
-                int leftChild = tree.Count;
-                ref JxlModularEncoderTree.Node node = ref tree[position];
-                node.LeftChild = leftChild;
-                node.RightChild = leftChild + 1;
-                node.SplitValue = splitValue;
-                node.Property = splitPropertyNumber;
-                tree.Add(JxlModularEncoderTree.Node.Leaf(best.RightPredictor));
-                tree.Add(JxlModularEncoderTree.Node.Leaf(best.LeftPredictor));
-
-                // Sort the samples of the node: the samples at or below the split value first.
-                if (best.Property < staticCount)
+                // Split on a static property when it is not much more expensive.
+                if (bestStatic.Cost + threshold < baseBits && bestStatic.Cost <= fastDecodeMultiplier * best.Cost)
                 {
-                    SplitTreeSamples<ushort>(samples, samples.GetStaticProperties(best.Property), begin, best.Position, end, best.Value);
-                }
-                else
-                {
-                    SplitTreeSamples<byte>(samples, samples.GetProperties(best.Property - staticCount), begin, best.Position, end, best.Value);
+                    best = ref bestStatic;
                 }
 
-                // The children narrow the static property range of the split property.
-                JxlModularPropertyRange rightRange = range;
-                JxlModularPropertyRange leftRange = range;
-                if (splitPropertyNumber < JxlModularTreeOptions.StaticPropertyCount)
+                // Split on a static property to make a constant node when possible.
+                if (bestStaticConstant.Cost + threshold < baseBits)
                 {
-                    rightRange.SetEnd(splitPropertyNumber, (uint)(splitValue + 1));
-                    leftRange.SetBegin(splitPropertyNumber, (uint)(splitValue + 1));
+                    best = ref bestStaticConstant;
                 }
-
-                if (nodeCount + 2 > nodeOwner.Memory.Length)
-                {
-                    IMemoryOwner<NodeInfo> replacement = allocator.Allocate<NodeInfo>(nodeOwner.Memory.Length * 2);
-                    nodeOwner.Memory.Span[..nodeCount].CopyTo(replacement.Memory.Span);
-                    nodeOwner.Dispose();
-                    nodeOwner = replacement;
-                }
-
-                Span<NodeInfo> stack = nodeOwner.Memory.Span;
-                stack[nodeCount++] = new NodeInfo(leftChild + 1, begin, best.Position, rightRange);
-                stack[nodeCount++] = new NodeInfo(leftChild, best.Position, end, leftRange);
             }
-        }
-        finally
-        {
-            nodeOwner.Dispose();
+
+            // The compare is the negation of "saves more than the threshold", so a NaN cost never splits.
+            if (!(best.Cost + threshold < baseBits))
+            {
+                continue;
+            }
+
+            // Split the node. The left child takes the samples above the split value, with the predictor of the upper side.
+            int splitPropertyNumber = samples.GetProperty(best.Property);
+            int splitValue = samples.UnquantizeProperty(thresholds, best.Property, best.Value);
+            int leftChild = tree.Count;
+            node.LeftChild = leftChild;
+            node.RightChild = leftChild + 1;
+            node.SplitValue = splitValue;
+            node.Property = splitPropertyNumber;
+            tree.Add(JxlModularEncoderTree.Node.Leaf(best.RightPredictor));
+            tree.Add(JxlModularEncoderTree.Node.Leaf(best.LeftPredictor));
+
+            // Sort the samples of the node: the samples at or below the split value first.
+            samples.SplitSamples(rows, best.Property, begin, best.Position, end, best.Value);
+
+            // The children narrow the static property range of the split property.
+            JxlModularPropertyRange rightRange = range;
+            JxlModularPropertyRange leftRange = range;
+            if (splitPropertyNumber < JxlModularTreeOptions.StaticPropertyCount)
+            {
+                rightRange.SetEnd(splitPropertyNumber, (uint)(splitValue + 1));
+                leftRange.SetBegin(splitPropertyNumber, (uint)(splitValue + 1));
+            }
+
+            if (nodeCount + 2 > stack.Length)
+            {
+                stack = JxlScratchBuffer.Grow(this.allocator, ref this.stackOwner, ref this.stackCapacity, nodeCount, nodeCount + 2);
+            }
+
+            stack[nodeCount++] = new NodeInfo(leftChild + 1, begin, best.Position, rightRange);
+            stack[nodeCount++] = new NodeInfo(leftChild, best.Position, end, leftRange);
         }
     }
 
@@ -448,7 +457,7 @@ internal static partial class JxlModularTreeLearner
     /// </summary>
     /// <remarks>
     /// The estimate follows the libjxl steps: p = count * (1 / total) in float, max(p, 1 / 4096), log2 from
-    /// <see cref="TensorPrimitives_.Log2Operator"/>, zero when the count is the total, then bits -= count * log2. Each lane keeps its
+    /// <see cref="Numerics.Log2(float)"/>, zero when the count is the total, then bits -= count * log2. Each lane keeps its
     /// own sum, and the lane sums add at the end. A zero count adds 0 * log2(1 / 4096), which is zero.
     /// </remarks>
     /// <param name="counts">The histogram, a multiple of 16 symbols long.</param>
@@ -517,7 +526,7 @@ internal static partial class JxlModularTreeLearner
         foreach (int count in counts)
         {
             float countFloat = count;
-            float log = count == total ? 0 : default(TensorPrimitives_.Log2Operator).Invoke(MathF.Max(countFloat * inverseTotal, MinProbability));
+            float log = count == total ? 0 : Numerics.Log2(MathF.Max(countFloat * inverseTotal, MinProbability));
             scalarBits -= countFloat * log;
         }
 
@@ -606,27 +615,40 @@ internal static partial class JxlModularTreeLearner
     /// <param name="values">The quantized property of each sample of the node.</param>
     /// <param name="tokens">The token of each sample of the node.</param>
     /// <param name="bitCounts">The extra bit count of each sample of the node.</param>
-    /// <param name="sampleCounts">The count of each sample of the node.</param>
+    /// <param name="sampleCounts">The count of each sample.</param>
+    /// <param name="begin">The first sample in the node.</param>
+    /// <param name="end">The sample after the node.</param>
     /// <param name="countIncrease">The histogram of each property value, <paramref name="symbolCount"/> symbols each.</param>
     /// <param name="extraBitsIncrease">The extra bits of each property value.</param>
     /// <param name="symbolCount">The histogram length.</param>
     private static void CollectExtraBitsIncrease<T>(
-        ReadOnlySpan<T> values,
-        ReadOnlySpan<byte> tokens,
-        ReadOnlySpan<byte> bitCounts,
-        ReadOnlySpan<ushort> sampleCounts,
+        JxlModularTreeSamples.SampleRow<T> values,
+        JxlModularTreeSamples.SampleRow<byte> tokens,
+        JxlModularTreeSamples.SampleRow<byte> bitCounts,
+        JxlModularTreeSamples.SampleRow<ushort> sampleCounts,
+        int begin,
+        int end,
         Span<int> countIncrease,
         Span<long> extraBitsIncrease,
         int symbolCount)
         where T : unmanaged, IBinaryInteger<T>
     {
-        // Each sample adds to the histogram row of its property value: a scatter, so the loop is scalar.
-        for (int i = 0; i < values.Length; i++)
+        // Resolve the common span once. The scalar scatter then adds each sample to the histogram of its property value.
+        for (int start = begin; start < end;)
         {
-            int count = sampleCounts[i];
-            int value = int.CreateTruncating(values[i]);
-            countIncrease[(value * symbolCount) + tokens[i]] += count;
-            extraBitsIncrease[value] += bitCounts[i] * count;
+            ReadOnlySpan<T> valueSpan = values.GetSpan(start, end - start);
+            ReadOnlySpan<byte> tokenSpan = tokens.GetSpan(start, valueSpan.Length);
+            ReadOnlySpan<byte> bitSpan = bitCounts.GetSpan(start, tokenSpan.Length);
+            ReadOnlySpan<ushort> countSpan = sampleCounts.GetSpan(start, bitSpan.Length);
+            for (int i = 0; i < countSpan.Length; i++)
+            {
+                int count = countSpan[i];
+                int value = int.CreateTruncating(valueSpan[i]);
+                countIncrease[(value * symbolCount) + tokenSpan[i]] += count;
+                extraBitsIncrease[value] += bitSpan[i] * count;
+            }
+
+            start += countSpan.Length;
         }
     }
 
@@ -634,16 +656,30 @@ internal static partial class JxlModularTreeLearner
     /// Counts the samples of each property value of a node and finds the first and the last used value.
     /// </summary>
     /// <typeparam name="T">The quantized property type.</typeparam>
-    /// <param name="values">The quantized property of each sample of the node, at least one.</param>
+    /// <param name="values">The quantized property of each sample.</param>
+    /// <param name="begin">The first sample in the node.</param>
+    /// <param name="end">The sample after the node.</param>
     /// <param name="useCounts">The cleared count of each property value.</param>
     /// <param name="firstUsed">The smallest used value.</param>
     /// <param name="lastUsed">The largest used value.</param>
-    private static void CountValues<T>(ReadOnlySpan<T> values, Span<int> useCounts, out int firstUsed, out int lastUsed)
+    private static void CountValues<T>(
+        JxlModularTreeSamples.SampleRow<T> values,
+        int begin,
+        int end,
+        Span<int> useCounts,
+        out int firstUsed,
+        out int lastUsed)
         where T : unmanaged, IBinaryInteger<T>
     {
-        foreach (T value in values)
+        for (int start = begin; start < end;)
         {
-            useCounts[int.CreateTruncating(value)]++;
+            ReadOnlySpan<T> span = values.GetSpan(start, end - start);
+            foreach (T value in span)
+            {
+                useCounts[int.CreateTruncating(value)]++;
+            }
+
+            start += span.Length;
         }
 
         firstUsed = 0;
@@ -664,58 +700,26 @@ internal static partial class JxlModularTreeLearner
     /// </summary>
     /// <typeparam name="T">The quantized property type.</typeparam>
     /// <param name="values">The quantized property of each sample.</param>
+    /// <param name="begin">The first sample in the node.</param>
+    /// <param name="end">The sample after the node.</param>
     /// <param name="value">The quantized split value.</param>
     /// <returns>The number of samples at or below the value.</returns>
-    private static int CountNotGreater<T>(ReadOnlySpan<T> values, int value)
+    private static int CountNotGreater<T>(JxlModularTreeSamples.SampleRow<T> values, int begin, int end, int value)
         where T : unmanaged, IBinaryInteger<T>
     {
         int count = 0;
-        foreach (T v in values)
+        for (int start = begin; start < end;)
         {
-            count += int.CreateTruncating(v) <= value ? 1 : 0;
+            ReadOnlySpan<T> span = values.GetSpan(start, end - start);
+            foreach (T valueInSpan in span)
+            {
+                count += int.CreateTruncating(valueInSpan) <= value ? 1 : 0;
+            }
+
+            start += span.Length;
         }
 
         return count;
-    }
-
-    /// <summary>
-    /// Moves the samples at or below the split value before <paramref name="position"/> and the others after it, with swaps.
-    /// </summary>
-    /// <typeparam name="T">The quantized property type.</typeparam>
-    /// <param name="samples">The samples.</param>
-    /// <param name="values">The complete row of the split property. Swaps update it.</param>
-    /// <param name="begin">The first sample of the node.</param>
-    /// <param name="position">The first sample above the split after the sort.</param>
-    /// <param name="end">The sample after the node.</param>
-    /// <param name="value">The quantized split value.</param>
-    private static void SplitTreeSamples<T>(JxlModularTreeSamples samples, ReadOnlySpan<T> values, int begin, int position, int end, int value)
-        where T : unmanaged, IBinaryInteger<T>
-    {
-        // Two cursors: one finds the next sample above the split before the position, the other the next sample at or below the
-        // split after the position. Each pair swaps.
-        int lower = begin;
-        int upper = position;
-        do
-        {
-            while (lower < position && int.CreateTruncating(values[lower]) <= value)
-            {
-                lower++;
-            }
-
-            while (upper < end && int.CreateTruncating(values[upper]) > value)
-            {
-                upper++;
-            }
-
-            if (lower < position && upper < end)
-            {
-                samples.Swap(lower, upper);
-            }
-
-            lower++;
-            upper++;
-        }
-        while (lower < position && upper < end);
     }
 
     /// <summary>

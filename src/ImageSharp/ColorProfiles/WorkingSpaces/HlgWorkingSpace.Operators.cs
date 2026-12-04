@@ -69,10 +69,9 @@ public sealed partial class HlgWorkingSpace
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public void Invoke(ref float red, ref float green, ref float blue)
         {
-            HlgCompanding.ExpandOperator curve = default;
-            red = curve.Invoke(red);
-            green = curve.Invoke(green);
-            blue = curve.Invoke(blue);
+            red = CompandingUtilities.SymmetricCurve<HlgCompanding.Curve>.Expand(red);
+            green = CompandingUtilities.SymmetricCurve<HlgCompanding.Curve>.Expand(green);
+            blue = CompandingUtilities.SymmetricCurve<HlgCompanding.Curve>.Expand(blue);
 
             this.ootf.Invoke(ref red, ref green, ref blue);
         }
@@ -81,10 +80,9 @@ public sealed partial class HlgWorkingSpace
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public void Invoke(ref Vector128<float> red, ref Vector128<float> green, ref Vector128<float> blue)
         {
-            HlgCompanding.ExpandOperator curve = default;
-            red = curve.Invoke(red);
-            green = curve.Invoke(green);
-            blue = curve.Invoke(blue);
+            red = CompandingUtilities.SymmetricCurve<HlgCompanding.Curve>.Expand(red);
+            green = CompandingUtilities.SymmetricCurve<HlgCompanding.Curve>.Expand(green);
+            blue = CompandingUtilities.SymmetricCurve<HlgCompanding.Curve>.Expand(blue);
 
             this.ootf.Invoke(ref red, ref green, ref blue);
         }
@@ -93,10 +91,9 @@ public sealed partial class HlgWorkingSpace
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public void Invoke(ref Vector256<float> red, ref Vector256<float> green, ref Vector256<float> blue)
         {
-            HlgCompanding.ExpandOperator curve = default;
-            red = curve.Invoke(red);
-            green = curve.Invoke(green);
-            blue = curve.Invoke(blue);
+            red = CompandingUtilities.SymmetricCurve<HlgCompanding.Curve>.Expand(red);
+            green = CompandingUtilities.SymmetricCurve<HlgCompanding.Curve>.Expand(green);
+            blue = CompandingUtilities.SymmetricCurve<HlgCompanding.Curve>.Expand(blue);
 
             this.ootf.Invoke(ref red, ref green, ref blue);
         }
@@ -105,10 +102,9 @@ public sealed partial class HlgWorkingSpace
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public void Invoke(ref Vector512<float> red, ref Vector512<float> green, ref Vector512<float> blue)
         {
-            HlgCompanding.ExpandOperator curve = default;
-            red = curve.Invoke(red);
-            green = curve.Invoke(green);
-            blue = curve.Invoke(blue);
+            red = CompandingUtilities.SymmetricCurve<HlgCompanding.Curve>.Expand(red);
+            green = CompandingUtilities.SymmetricCurve<HlgCompanding.Curve>.Expand(green);
+            blue = CompandingUtilities.SymmetricCurve<HlgCompanding.Curve>.Expand(blue);
 
             this.ootf.Invoke(ref red, ref green, ref blue);
         }
@@ -133,10 +129,9 @@ public sealed partial class HlgWorkingSpace
         {
             this.ootf.Invoke(ref red, ref green, ref blue);
 
-            HlgCompanding.CompressOperator curve = default;
-            red = curve.Invoke(red);
-            green = curve.Invoke(green);
-            blue = curve.Invoke(blue);
+            red = CompandingUtilities.SymmetricCurve<HlgCompanding.Curve>.Compress(red);
+            green = CompandingUtilities.SymmetricCurve<HlgCompanding.Curve>.Compress(green);
+            blue = CompandingUtilities.SymmetricCurve<HlgCompanding.Curve>.Compress(blue);
         }
 
         /// <inheritdoc/>
@@ -145,10 +140,9 @@ public sealed partial class HlgWorkingSpace
         {
             this.ootf.Invoke(ref red, ref green, ref blue);
 
-            HlgCompanding.CompressOperator curve = default;
-            red = curve.Invoke(red);
-            green = curve.Invoke(green);
-            blue = curve.Invoke(blue);
+            red = CompandingUtilities.SymmetricCurve<HlgCompanding.Curve>.Compress(red);
+            green = CompandingUtilities.SymmetricCurve<HlgCompanding.Curve>.Compress(green);
+            blue = CompandingUtilities.SymmetricCurve<HlgCompanding.Curve>.Compress(blue);
         }
 
         /// <inheritdoc/>
@@ -157,10 +151,9 @@ public sealed partial class HlgWorkingSpace
         {
             this.ootf.Invoke(ref red, ref green, ref blue);
 
-            HlgCompanding.CompressOperator curve = default;
-            red = curve.Invoke(red);
-            green = curve.Invoke(green);
-            blue = curve.Invoke(blue);
+            red = CompandingUtilities.SymmetricCurve<HlgCompanding.Curve>.Compress(red);
+            green = CompandingUtilities.SymmetricCurve<HlgCompanding.Curve>.Compress(green);
+            blue = CompandingUtilities.SymmetricCurve<HlgCompanding.Curve>.Compress(blue);
         }
 
         /// <inheritdoc/>
@@ -169,10 +162,9 @@ public sealed partial class HlgWorkingSpace
         {
             this.ootf.Invoke(ref red, ref green, ref blue);
 
-            HlgCompanding.CompressOperator curve = default;
-            red = curve.Invoke(red);
-            green = curve.Invoke(green);
-            blue = curve.Invoke(blue);
+            red = CompandingUtilities.SymmetricCurve<HlgCompanding.Curve>.Compress(red);
+            green = CompandingUtilities.SymmetricCurve<HlgCompanding.Curve>.Compress(green);
+            blue = CompandingUtilities.SymmetricCurve<HlgCompanding.Curve>.Compress(blue);
         }
     }
 
@@ -226,7 +218,7 @@ public sealed partial class HlgWorkingSpace
             light = float.MultiplyAddEstimate(this.luminance.X, red, light);
 
             // The power operator requires bases that are zero or more. Thus, the power uses the magnitude.
-            float power = this.power.Invoke(MathF.Abs(light));
+            float power = TensorPrimitives_.PowOperator.Invoke(MathF.Abs(light), in this.power);
 
             // A negative finite physical luminance has no real fractional power. Native original-color CMS
             // keeps RGB unchanged when that scale is not finite. Preserve those finite colors instead
@@ -253,7 +245,7 @@ public sealed partial class HlgWorkingSpace
 
             // The power operator requires bases that are zero or more. Thus, the power uses the magnitude.
             Vector128<float> magnitude = Vector128.Abs(light);
-            Vector128<float> power = this.power.Invoke(magnitude);
+            Vector128<float> power = TensorPrimitives_.PowOperator.Invoke(magnitude, in this.power);
 
             // Each lane represents one RGB color. Select identity for a negative finite luminance, which has no
             // real fractional power, and for a nonfinite scale. Do this before the three multiplies,
@@ -285,7 +277,7 @@ public sealed partial class HlgWorkingSpace
 
             // The power operator requires bases that are zero or more. Thus, the power uses the magnitude.
             Vector256<float> magnitude = Vector256.Abs(light);
-            Vector256<float> power = this.power.Invoke(magnitude);
+            Vector256<float> power = TensorPrimitives_.PowOperator.Invoke(magnitude, in this.power);
 
             // Each lane represents one RGB color. Select identity for a negative finite luminance, which has no
             // real fractional power, and for a nonfinite scale. Do this before the three multiplies,
@@ -317,7 +309,7 @@ public sealed partial class HlgWorkingSpace
 
             // The power operator requires bases that are zero or more. Thus, the power uses the magnitude.
             Vector512<float> magnitude = Vector512.Abs(light);
-            Vector512<float> power = this.power.Invoke(magnitude);
+            Vector512<float> power = TensorPrimitives_.PowOperator.Invoke(magnitude, in this.power);
 
             // Each lane represents one RGB color. Select identity for a negative finite luminance, which has no
             // real fractional power, and for a nonfinite scale. Do this before the three multiplies,

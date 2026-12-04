@@ -8,7 +8,7 @@ using SixLabors.ImageSharp.Common.Helpers;
 namespace SixLabors.ImageSharp.ColorProfiles.Companding;
 
 /// <content>
-/// Provides scalar and SIMD operators for extended-range companding.
+/// Provides scalar and SIMD curves for extended-range companding.
 /// </content>
 public static partial class LCompanding
 {
@@ -22,21 +22,17 @@ public static partial class LCompanding
     private const float CubeRootExponent = 0.3333333F;
 
     /// <summary>
-    /// Decodes components with the L transfer curve.
+    /// Applies the L* transfer curve. The pixel stores the lightness divided by 100.
     /// </summary>
-    internal readonly struct ExpandOperator : TensorPrimitives_.IUnaryOperator
+    internal readonly struct Curve : CompandingUtilities.ICompandingCurve
     {
         /// <inheritdoc/>
-        public float Invoke(float value)
+        public static float Expand(float value)
             => value <= LinearThreshold ? (MaximumLightness * value) / CieConstants.Kappa : Numerics.Pow3((value + LightnessOffset) / LightnessScale);
 
-        /// <summary>
-        /// Applies the curve to independent component lanes without clipping the final values.
-        /// </summary>
-        /// <param name="value">The input components.</param>
-        /// <returns>The converted components.</returns>
+        /// <inheritdoc/>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        public Vector128<float> Invoke(Vector128<float> value)
+        public static Vector128<float> Expand(Vector128<float> value)
         {
             // L* stores lightness divided by 100. Its inverse is linear through 0.08, then cubic.
             Vector128<float> linear = Vector128.Divide(Vector128.Multiply(value, Vector128.Create(MaximumLightness)), Vector128.Create(CieConstants.Kappa));
@@ -45,13 +41,9 @@ public static partial class LCompanding
             return Vector128.ConditionalSelect(Vector128.LessThanOrEqual(value, Vector128.Create(LinearThreshold)), linear, nonlinear);
         }
 
-        /// <summary>
-        /// Applies the curve to independent component lanes without clipping the final values.
-        /// </summary>
-        /// <param name="value">The input components.</param>
-        /// <returns>The converted components.</returns>
+        /// <inheritdoc/>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        public Vector256<float> Invoke(Vector256<float> value)
+        public static Vector256<float> Expand(Vector256<float> value)
         {
             // L* stores lightness divided by 100. Its inverse is linear through 0.08, then cubic.
             Vector256<float> linear = Vector256.Divide(Vector256.Multiply(value, Vector256.Create(MaximumLightness)), Vector256.Create(CieConstants.Kappa));
@@ -60,13 +52,9 @@ public static partial class LCompanding
             return Vector256.ConditionalSelect(Vector256.LessThanOrEqual(value, Vector256.Create(LinearThreshold)), linear, nonlinear);
         }
 
-        /// <summary>
-        /// Applies the curve to independent component lanes without clipping the final values.
-        /// </summary>
-        /// <param name="value">The input components.</param>
-        /// <returns>The converted components.</returns>
+        /// <inheritdoc/>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        public Vector512<float> Invoke(Vector512<float> value)
+        public static Vector512<float> Expand(Vector512<float> value)
         {
             // L* stores lightness divided by 100. Its inverse is linear through 0.08, then cubic.
             Vector512<float> linear = Vector512.Divide(Vector512.Multiply(value, Vector512.Create(MaximumLightness)), Vector512.Create(CieConstants.Kappa));
@@ -74,26 +62,16 @@ public static partial class LCompanding
             Vector512<float> nonlinear = Vector512.Multiply(Vector512.Multiply(basis, basis), basis);
             return Vector512.ConditionalSelect(Vector512.LessThanOrEqual(value, Vector512.Create(LinearThreshold)), linear, nonlinear);
         }
-    }
 
-    /// <summary>
-    /// Encodes components with the L transfer curve.
-    /// </summary>
-    internal readonly struct CompressOperator : TensorPrimitives_.IUnaryOperator
-    {
         /// <inheritdoc/>
-        public float Invoke(float value)
+        public static float Compress(float value)
             => value <= CieConstants.Epsilon
                 ? (value * CieConstants.Kappa) / MaximumLightness
-                : (LightnessScale * new TensorPrimitives_.PowOperator(CubeRootExponent).Invoke(value)) - LightnessOffset;
+                : (LightnessScale * Numerics.Pow(value, CubeRootExponent)) - LightnessOffset;
 
-        /// <summary>
-        /// Applies the curve to independent component lanes without clipping the final values.
-        /// </summary>
-        /// <param name="value">The input components.</param>
-        /// <returns>The converted components.</returns>
+        /// <inheritdoc/>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        public Vector128<float> Invoke(Vector128<float> value)
+        public static Vector128<float> Compress(Vector128<float> value)
         {
             // L* uses the linear segment for negative and near-black XYZ values.
             // Keep the existing cube-root exponent rather than substituting a different approximation.
@@ -103,13 +81,9 @@ public static partial class LCompanding
             return Vector128.ConditionalSelect(Vector128.LessThanOrEqual(value, Vector128.Create(CieConstants.Epsilon)), linear, nonlinear);
         }
 
-        /// <summary>
-        /// Applies the curve to independent component lanes without clipping the final values.
-        /// </summary>
-        /// <param name="value">The input components.</param>
-        /// <returns>The converted components.</returns>
+        /// <inheritdoc/>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        public Vector256<float> Invoke(Vector256<float> value)
+        public static Vector256<float> Compress(Vector256<float> value)
         {
             // L* uses the linear segment for negative and near-black XYZ values.
             // Keep the existing cube-root exponent rather than substituting a different approximation.
@@ -119,13 +93,9 @@ public static partial class LCompanding
             return Vector256.ConditionalSelect(Vector256.LessThanOrEqual(value, Vector256.Create(CieConstants.Epsilon)), linear, nonlinear);
         }
 
-        /// <summary>
-        /// Applies the curve to independent component lanes without clipping the final values.
-        /// </summary>
-        /// <param name="value">The input components.</param>
-        /// <returns>The converted components.</returns>
+        /// <inheritdoc/>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        public Vector512<float> Invoke(Vector512<float> value)
+        public static Vector512<float> Compress(Vector512<float> value)
         {
             // L* uses the linear segment for negative and near-black XYZ values.
             // Keep the existing cube-root exponent rather than substituting a different approximation.

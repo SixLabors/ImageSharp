@@ -571,14 +571,37 @@ internal struct JxlWeightedPredictor : JxlModularPredictor.IWeightedPredictor
         long nw = (long)topLeft << ExtraBits;
         long nn = (long)topTop << ExtraBits;
         long adjacentErrors = errorNorth + errorWest;
-        this.predictions[0] = w + ne - n;
-        this.predictions[1] = n - (((adjacentErrors + errorNorthEast) * this.northPredictionCoefficient) >> CorrectionShift);
-        this.predictions[2] = w - (((adjacentErrors + errorNorthWest) * this.westPredictionCoefficient) >> CorrectionShift);
-        this.predictions[3] = n - (((errorNorthWest * this.northWestErrorCoefficient) + (errorNorth * this.northErrorCoefficient)
+        long prediction0 = w + ne - n;
+        long prediction1 = n - (((adjacentErrors + errorNorthEast) * this.northPredictionCoefficient) >> CorrectionShift);
+        long prediction2 = w - (((adjacentErrors + errorNorthWest) * this.westPredictionCoefficient) >> CorrectionShift);
+        long prediction3 = n - (((errorNorthWest * this.northWestErrorCoefficient) + (errorNorth * this.northErrorCoefficient)
             + (errorNorthEast * this.northEastErrorCoefficient) + ((nn - n) * this.northDifferenceCoefficient)
             + ((nw - w) * this.westDifferenceCoefficient)) >> CorrectionShift);
 
-        long prediction = this.CombinePredictions(summedErrors);
+        // Update reads the four predictions after the sample is known. Store them with the same widths that Update loads:
+        // one 256-bit store for its 256-bit load, two 128-bit stores for its two 128-bit loads, or four scalar stores.
+        // A load that matches one earlier store forwards from the store buffer. Four scalar stores followed by one wide
+        // load cannot forward and stall until the stores retire.
+        ref long firstPrediction = ref this.predictions[0];
+        if (Vector256.IsHardwareAccelerated)
+        {
+            Vector256.Create(prediction0, prediction1, prediction2, prediction3).StoreUnsafe(ref firstPrediction);
+        }
+        else if (Vector128.IsHardwareAccelerated)
+        {
+            Vector128.Create(prediction0, prediction1).StoreUnsafe(ref firstPrediction);
+            Vector128.Create(prediction2, prediction3).StoreUnsafe(ref firstPrediction, (nuint)Vector128<long>.Count);
+        }
+        else
+        {
+            this.predictions[0] = prediction0;
+            this.predictions[1] = prediction1;
+            this.predictions[2] = prediction2;
+            this.predictions[3] = prediction3;
+        }
+
+        // The combination reads the predictions from registers, not from the stores above.
+        long prediction = this.CombinePredictions(summedErrors, prediction0, prediction1, prediction2, prediction3);
         if (((errorNorth ^ errorWest) | (errorNorth ^ errorNorthWest)) <= 0)
         {
             // The format bounds a prediction by W, NE and N only for this error-sign condition.
@@ -596,9 +619,17 @@ internal struct JxlWeightedPredictor : JxlModularPredictor.IWeightedPredictor
     /// Combines the four retained predictions with exact integer weights from their wrapped local error sums.
     /// </summary>
     /// <param name="errors">Four unsigned lanes in predictor order, each containing the wrapped N, NE and NW error sum.</param>
+    /// <param name="prediction0">The first prediction, W + NE - N, with three fractional bits.</param>
+    /// <param name="prediction1">The second prediction, the north correction prediction.</param>
+    /// <param name="prediction2">The third prediction, the west correction prediction.</param>
+    /// <param name="prediction3">The fourth prediction, the combined correction prediction.</param>
     /// <returns>The weighted prediction with its three fractional bits, before the error-sign clamp.</returns>
+    /// <remarks>
+    /// The caller passes the four predictions in registers. Reading them back from <see cref="predictions"/> right after the
+    /// scalar stores would stall on store forwarding.
+    /// </remarks>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    private long CombinePredictions(Vector128<uint> errors)
+    private long CombinePredictions(Vector128<uint> errors, long prediction0, long prediction1, long prediction2, long prediction3)
     {
         if (Avx512CD.VL.IsSupported || AdvSimd.IsSupported)
         {
@@ -620,18 +651,18 @@ internal struct JxlWeightedPredictor : JxlModularPredictor.IWeightedPredictor
                 // multiplication. Integer products and sums preserve the scalar result without floating-point rounding.
                 // Scaled int samples have magnitude at most 2^34. The five-bit correction coefficients keep each prediction
                 // below 2^37 in magnitude; normalized weights total at most 31, so every dot-product partial fits long.
+                // Lane i of the prediction vector holds prediction i, so each product pairs a prediction with its own weight.
                 Vector256<long> wideWeights = Vector256.WidenLower(weights.ToVector256()).AsInt64();
-                ref long firstPrediction = ref Unsafe.As<InlineArray4<long>, long>(ref this.predictions);
-                sum += Vector256.Sum(Vector256.LoadUnsafe(ref firstPrediction) * wideWeights);
+                sum += Vector256.Sum(Vector256.Create(prediction0, prediction1, prediction2, prediction3) * wideWeights);
             }
             else
             {
                 // Targets without DQ retain four scalar products instead of emulating long-lane multiplication.
                 // This also keeps ARM's native four-lane weight arithmetic without requiring a nonexistent general long multiply.
-                sum += this.predictions[0] * weights.GetElement(0);
-                sum += this.predictions[1] * weights.GetElement(1);
-                sum += this.predictions[2] * weights.GetElement(2);
-                sum += this.predictions[3] * weights.GetElement(3);
+                sum += prediction0 * weights.GetElement(0);
+                sum += prediction1 * weights.GetElement(1);
+                sum += prediction2 * weights.GetElement(2);
+                sum += prediction3 * weights.GetElement(3);
             }
 
             // Normalization proves 1 <= weightSum <= 31. Borrow the same table as CalculateWeights
@@ -654,10 +685,10 @@ internal struct JxlWeightedPredictor : JxlModularPredictor.IWeightedPredictor
         weight3 >>= scalarWeightShift;
         scalarWeightSum = weight0 + weight1 + weight2 + weight3;
         long scalarSum = (scalarWeightSum >> 1) - 1;
-        scalarSum += this.predictions[0] * weight0;
-        scalarSum += this.predictions[1] * weight1;
-        scalarSum += this.predictions[2] * weight2;
-        scalarSum += this.predictions[3] * weight3;
+        scalarSum += prediction0 * weight0;
+        scalarSum += prediction1 * weight1;
+        scalarSum += prediction2 * weight2;
+        scalarSum += prediction3 * weight3;
 
         // The scalar normalization has the same positive sum and table bounds as the SIMD path.
         ref uint scalarTable = ref MemoryMarshal.GetReference(Reciprocals);

@@ -102,7 +102,7 @@ public class DecodeJxl
         }
     }
 
-    /* Results 01.12.2026
+    /* Results 04.12.2026
     BenchmarkDotNet v0.15.8, Windows 11 (10.0.26300.10075)
     AMD RYZEN AI MAX+ 395 w/ Radeon 8060S 3.00GHz, 1 CPU, 32 logical and 16 physical cores
     .NET SDK 11.0.100
@@ -111,15 +111,15 @@ public class DecodeJxl
     Arguments=/p:DebugType=portable  IterationCount=3  LaunchCount=1
     WarmupCount=3
 
-    | Method     | TestImage                 | Mean      | Error     | StdDev   | Ratio | RatioSD | Allocated | Alloc Ratio |
-    |----------- |-------------------------- |----------:|----------:|---------:|------:|--------:|----------:|------------:|
-    | ImageSharp | Jxl/dice.jxl              |  17.14 ms |  5.430 ms | 0.298 ms |  0.58 |    0.01 |   35400 B |      553.12 |
-    | Libjxl     | Jxl/dice.jxl              |  29.38 ms |  2.647 ms | 0.145 ms |  1.00 |    0.01 |      64 B |        1.00 |
-    | ImageSharp | Jxl/has_permutation.jxl   |  19.24 ms | 23.420 ms | 1.284 ms |  0.38 |    0.02 |   28528 B |      445.75 |
-    | Libjxl     | Jxl/has_permutation.jxl   |  50.89 ms | 11.218 ms | 0.615 ms |  1.00 |    0.01 |      64 B |        1.00 |
-    | ImageSharp | Jxl/issue648_palette0.jxl | 112.62 ms | 33.661 ms | 1.845 ms |  0.85 |    0.01 |   27096 B |      423.38 |
-    | Libjxl     | Jxl/issue648_palette0.jxl | 131.95 ms | 25.259 ms | 1.385 ms |  1.00 |    0.01 |      64 B |        1.00 |
-    | ImageSharp | Jxl/progressive_ac.jxl    |  50.86 ms |  8.390 ms | 0.460 ms |  0.50 |    0.01 |   28352 B |      443.00 |
-    | Libjxl     | Jxl/progressive_ac.jxl    | 100.79 ms | 45.614 ms | 2.500 ms |  1.00 |    0.03 |      64 B |        1.00 |
+    | Method     | TestImage                 |      Mean |      Error |    StdDev | Ratio | Allocated | Alloc Ratio |
+    |------------|---------------------------|----------:|-----------:|----------:|------:|----------:|------------:|
+    | ImageSharp | Jxl/dice.jxl              |  19.71 ms |   6.379 ms |  0.350 ms |  0.61 |  103098 B |    1,610.91 |
+    | Libjxl     | Jxl/dice.jxl              |  32.36 ms |   8.065 ms |  0.442 ms |  1.00 |      64 B |        1.00 |
+    | ImageSharp | Jxl/has_permutation.jxl   |  18.06 ms |  13.621 ms |  0.747 ms |  0.33 |  111262 B |    1,612.49 |
+    | Libjxl     | Jxl/has_permutation.jxl   |  55.03 ms |  22.998 ms |  1.261 ms |  1.00 |      69 B |        1.00 |
+    | ImageSharp | Jxl/issue648_palette0.jxl | 120.74 ms | 307.069 ms | 16.831 ms |  0.87 |  820916 B |   12,826.81 |
+    | Libjxl     | Jxl/issue648_palette0.jxl | 139.67 ms |  82.759 ms |  4.536 ms |  1.00 |      64 B |        1.00 |
+    | ImageSharp | Jxl/progressive_ac.jxl    |  52.14 ms |  12.301 ms |  0.674 ms |  0.50 |  148591 B |    2,321.73 |
+    | Libjxl     | Jxl/progressive_ac.jxl    | 105.10 ms |  24.778 ms |  1.358 ms |  1.00 |      64 B |        1.00 |
     */
 }

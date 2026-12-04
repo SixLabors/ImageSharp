@@ -62,16 +62,16 @@ internal static partial class LosslessUtils
     }
 
     /// <summary>
-    /// Add green to blue and red channels (i.e. perform the inverse transform of 'subtract green').
+    /// Adds green to the blue and red channels. This is the inverse of the subtract green transform.
     /// </summary>
-    /// <param name="pixelData">The pixel data to apply the transformation.</param>
-    public static void AddGreenToBlueAndRed(Span<uint> pixelData) => TransformPixels(pixelData, default(AddGreenOperator));
+    /// <param name="pixelData">The pixels to transform in place.</param>
+    public static void AddGreenToBlueAndRed(Span<uint> pixelData) => TransformPixels<AddGreenOperator, EmptyState>(pixelData, default);
 
     /// <summary>
     /// Subtracts green from blue and red channels, the subtract green transform of the encoder.
     /// </summary>
-    /// <param name="pixelData">The pixel data to apply the transformation.</param>
-    public static void SubtractGreenFromBlueAndRed(Span<uint> pixelData) => TransformPixels(pixelData, default(SubtractGreenOperator));
+    /// <param name="pixelData">The pixels to transform in place.</param>
+    public static void SubtractGreenFromBlueAndRed(Span<uint> pixelData) => TransformPixels<SubtractGreenOperator, EmptyState>(pixelData, default);
 
     /// <summary>
     /// If there are not many unique pixel values, it is more efficient to create a color index array and replace the pixel values by the array's indices.
@@ -163,20 +163,22 @@ internal static partial class LosslessUtils
     }
 
     /// <summary>
-    /// Color transform keeps the green (G) value as it is, transforms red (R) based on green and transforms blue (B) based on green and then based on red.
+    /// Applies the color transform in place. Green does not change. Red changes with green.
+    /// Blue changes with green and with red.
     /// </summary>
-    /// <param name="m">The Vp8LMultipliers.</param>
-    /// <param name="pixelData">The pixel data to transform.</param>
-    /// <param name="numPixels">The number of pixels to process.</param>
+    /// <param name="m">The multipliers of the color transform.</param>
+    /// <param name="pixelData">The pixels to transform.</param>
+    /// <param name="numPixels">The number of pixels to transform, from the start of the row.</param>
     public static void TransformColor(Vp8LMultipliers m, Span<uint> pixelData, int numPixels)
-        => TransformPixels(pixelData[..numPixels], new TransformColorOperator(m));
+        => TransformPixels<TransformColorOperator, TransformColorOperator>(pixelData[..numPixels], new TransformColorOperator(m));
 
     /// <summary>
-    /// Reverses the color space transform.
+    /// Reverses the color transform in place.
     /// </summary>
-    /// <param name="m">The color transform element.</param>
-    /// <param name="pixelData">The pixel data to apply the inverse transform on.</param>
-    public static void TransformColorInverse(Vp8LMultipliers m, Span<uint> pixelData) => TransformPixels(pixelData, new TransformColorInverseOperator(m));
+    /// <param name="m">The multipliers of the color transform.</param>
+    /// <param name="pixelData">The pixels to transform.</param>
+    public static void TransformColorInverse(Vp8LMultipliers m, Span<uint> pixelData)
+        => TransformPixels<TransformColorInverseOperator, TransformColorInverseOperator>(pixelData, new TransformColorInverseOperator(m));
 
     /// <summary>
     /// Reverses the predictor transform: each pixel is its residual plus the prediction from the pixels before it in scan-line order.

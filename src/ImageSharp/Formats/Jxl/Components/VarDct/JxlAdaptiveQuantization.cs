@@ -362,7 +362,7 @@ internal static class JxlAdaptiveQuantization
         // the order of the four-neighbor sum of a masking difference: the reference uses one order in its vector loop and another in
         // its scalar loop, and the split between the loops depends on the tile and the vector width. Here the vector loops use the
         // vector order, and the first and last columns use the scalar order. The row store holds five unblurred mask rows and one
-        // difference row in the first pass, then three modulation rows and two erosion rows in the second pass.
+        // difference row in the first pass, then three modulation rows, two erosion rows and three block sum rows in the second pass.
         using Buffer2D<float> preErosion = allocator.Allocate2D<float>(quarterWidth, height / 4);
         using IMemoryOwner<float> rowOwner = allocator.Allocate<float>(6 * width);
         Span<float> rows = rowOwner.Memory.Span;
@@ -382,12 +382,7 @@ internal static class JxlAdaptiveQuantization
             if ((row & 3) == 3)
             {
                 // Average the four accumulated rows of each 4-by-4 cell. This runs once per sixteen pixels.
-                Span<float> quarter = preErosion.DangerousGetRowSpan(row >> 2);
-                for (int cell = 0; cell < quarterWidth; cell++)
-                {
-                    int start = cell * 4;
-                    quarter[cell] = (((differences[start] + differences[start + 1]) + differences[start + 2]) + differences[start + 3]) * .25F;
-                }
+                AverageCells(differences, preErosion.DangerousGetRowSpan(row >> 2)[..quarterWidth]);
             }
 
             if (row >= 2)
@@ -424,6 +419,11 @@ internal static class JxlAdaptiveQuantization
         Span<float> blue = rows.Slice(2 * width, width);
         Span<float> erosionTop = rows.Slice(3 * width, quarterWidth);
         Span<float> erosionBottom = rows.Slice((3 * width) + quarterWidth, quarterWidth);
+
+        // The block sums of the three modulations use the free row store after the two erosion rows.
+        Span<float> gammaSums = rows.Slice(4 * width, blockColumns);
+        Span<float> highFrequencySums = rows.Slice((4 * width) + blockColumns, blockColumns);
+        Span<float> blueSums = rows.Slice((4 * width) + (2 * blockColumns), blockColumns);
         int quarterHeight = preErosion.Height;
 
         // Pass two: one block row at a time, erode the two quarter rows, sum each 2x2 quarter cell group,
@@ -451,20 +451,19 @@ internal static class JxlAdaptiveQuantization
                 AccumulateModulationRow(x.DangerousGetRowSpan(row), rowY, nextY, b.DangerousGetRowSpan(row), gamma, highFrequency, blue);
             }
 
-            Span<float> quantRow = quantField.DangerousGetRowSpan(blockRow);
+            // The quantization row first receives the eroded value of each block. ModulateRow then replaces it with the field value.
+            Span<float> quantRow = quantField.DangerousGetRowSpan(blockRow)[..blockColumns];
             for (int blockColumn = 0; blockColumn < blockColumns; blockColumn++)
             {
                 // The erosion output is downsampled by two. Each block sums its 2x2 quarter cells in row-major order.
                 int cell = 2 * blockColumn;
-                float aq = ((erosionTop[cell] + erosionTop[cell + 1]) + erosionBottom[cell]) + erosionBottom[cell + 1];
-                quantRow[blockColumn] = ModulateBlock(
-                    aq,
-                    TensorPrimitives.Sum(gamma.Slice(blockColumn * 8, 8)),
-                    TensorPrimitives.Sum(highFrequency.Slice(blockColumn * 8, 8)),
-                    TensorPrimitives.Sum(blue.Slice(blockColumn * 8, 8)),
-                    modulationMultiplier,
-                    modulationOffset);
+                quantRow[blockColumn] = ((erosionTop[cell] + erosionTop[cell + 1]) + erosionBottom[cell]) + erosionBottom[cell + 1];
+                gammaSums[blockColumn] = TensorPrimitives.Sum(gamma.Slice(blockColumn * 8, 8));
+                highFrequencySums[blockColumn] = TensorPrimitives.Sum(highFrequency.Slice(blockColumn * 8, 8));
+                blueSums[blockColumn] = TensorPrimitives.Sum(blue.Slice(blockColumn * 8, 8));
             }
+
+            ModulateRow(quantRow, gammaSums, highFrequencySums, blueSums, modulationMultiplier, modulationOffset);
         }
 
         return (float)(.39D / distance);
@@ -494,6 +493,7 @@ internal static class JxlAdaptiveQuantization
         for (int blockRow = blocks.Top; blockRow < blocks.Bottom; blockRow++)
         {
             Span<byte> strategyRow = strategies.DangerousGetRowSpan(blockRow);
+            Span<float> quantRow = quantField.DangerousGetRowSpan(blockRow);
             for (int blockColumn = blocks.Left; blockColumn < blocks.Right; blockColumn++)
             {
                 byte packed = strategyRow[blockColumn];
@@ -502,10 +502,17 @@ internal static class JxlAdaptiveQuantization
                     continue;
                 }
 
+                // A one-block transform gets the maximum of its one value, so it keeps its value. Below effort 5, every
+                // transform is DCT8, so the whole adjustment changes nothing.
                 int strategy = packed >> 1;
                 int coveredX = JxlCoefficientOrder.StrategyWidths[strategy];
                 int coveredY = JxlCoefficientOrder.StrategyHeights[strategy];
-                float maximum = quantField.DangerousGetRowSpan(blockRow)[blockColumn];
+                if (coveredX == 1 && coveredY == 1)
+                {
+                    continue;
+                }
+
+                float maximum = quantRow[blockColumn];
                 float mean = 0F;
                 for (int dy = 0; dy < coveredY; dy++)
                 {
@@ -574,7 +581,7 @@ internal static class JxlAdaptiveQuantization
             Span<int> destination = rawQuantField.DangerousGetRowSpan(blockRow).Slice(blocks.X, blocks.Width);
 
             // The shared float-to-int row driver applies the operator to each block of the row.
-            JxlSampleConverter.Encode(source, destination, operation);
+            JxlSampleConverter.Encode<float, int, RawQuantizerOperator, RawQuantizerOperator>(source, destination, in operation);
         }
     }
 
@@ -604,7 +611,7 @@ internal static class JxlAdaptiveQuantization
 
         // The selection only reorders the values, so the deviations can replace them in place.
         float median = SelectNth(values, count / 2);
-        TensorPrimitives_.Invoke(values, new AbsoluteDeviationOperator(median));
+        TensorPrimitives_.Invoke<AbsoluteDeviationOperator, AbsoluteDeviationOperator>(values, values, new AbsoluteDeviationOperator(median));
         float deviation = SelectNth(values, count / 2);
         ComputeGlobalScale(quantDc, median, deviation, out globalScale, out dcQuantizer);
         ConvertQuantField(quantField, quantField.Bounds, globalScale, rawQuantField);
@@ -768,7 +775,9 @@ internal static class JxlAdaptiveQuantization
     /// <param name="matrixMultipliers">The X and B matrix scale multipliers, 1.25 to the power of the encoded scale minus two.</param>
     /// <param name="correlation">The Y-to-X and Y-to-B correlations of the color tile.</param>
     /// <param name="quantizer">The raw AC quantizer of the transform. Effort 5 and up can change it; store the result in the raw field.</param>
-    /// <param name="quantized">The three quantized planes in X, Y, B order. The lowest-frequency positions are not AC values.</param>
+    /// <param name="quantizedX">The quantized X plane, in the transform layout. The lowest-frequency positions are not AC values.</param>
+    /// <param name="quantizedY">The quantized Y plane, in the layout of <paramref name="quantizedX"/>.</param>
+    /// <param name="quantizedB">The quantized B plane, in the layout of <paramref name="quantizedX"/>.</param>
     public static void QuantizeVarblock(
         int effort,
         byte strategy,
@@ -779,7 +788,9 @@ internal static class JxlAdaptiveQuantization
         Vector2 matrixMultipliers,
         Vector2 correlation,
         ref int quantizer,
-        Span<int> quantized)
+        Span<int> quantizedX,
+        Span<int> quantizedY,
+        Span<int> quantizedB)
     {
         int coveredX = JxlCoefficientOrder.StrategyWidths[strategy];
         int coveredY = JxlCoefficientOrder.StrategyHeights[strategy];
@@ -837,13 +848,13 @@ internal static class JxlAdaptiveQuantization
         Span<float> y = coefficients.Slice(size, size);
         Span<float> b = coefficients.Slice(2 * size, size);
         float quantScale = scale * quantizer;
-        QuantizeBlockAc(y, weights.Slice(size, size), quantScale, columns, rows, thresholdsY, quantized.Slice(size, size));
+        JxlQuantization.QuantizeAc(y, weights.Slice(size, size), quantScale, 8 * columns, thresholdsY, quantizedY);
 
         // Reconstruct Y as the decoder does with the shared JxlQuantization.DequantizeAc.
         // Then remove the correlated Y part from X and B. Each lane holds one coefficient position.
         Vector4 bias = JxlQuantization.DefaultBias;
         float inverseStep = (float)(GlobalScaleDenominator / globalScale) / quantizer;
-        ref int quantizedY = ref MemoryMarshal.GetReference(quantized.Slice(size, size));
+        ref int quantizedLuma = ref MemoryMarshal.GetReference(quantizedY[..size]);
         ref float dequantization = ref MemoryMarshal.GetReference(dequantizationY);
         ref float inputX = ref MemoryMarshal.GetReference(x);
         ref float inputY = ref MemoryMarshal.GetReference(y);
@@ -855,7 +866,7 @@ internal static class JxlAdaptiveQuantization
             for (nuint vector = 0; vector < vectors; vector++, i += Vector512<float>.Count)
             {
                 Vector512<float> reconstructed = JxlQuantization.DequantizeAc(
-                    Vector512.LoadUnsafe(ref quantizedY, (nuint)i), Vector512.LoadUnsafe(ref dequantization, (nuint)i), inverseStep, bias.Y, bias.W);
+                    Vector512.LoadUnsafe(ref quantizedLuma, (nuint)i), Vector512.LoadUnsafe(ref dequantization, (nuint)i), inverseStep, bias.Y, bias.W);
 
                 reconstructed.StoreUnsafe(ref inputY, (nuint)i);
                 Vector512<float> valueX = Vector512.LoadUnsafe(ref inputX, (nuint)i);
@@ -871,7 +882,7 @@ internal static class JxlAdaptiveQuantization
             for (nuint vector = 0; vector < vectors; vector++, i += Vector256<float>.Count)
             {
                 Vector256<float> reconstructed = JxlQuantization.DequantizeAc(
-                    Vector256.LoadUnsafe(ref quantizedY, (nuint)i), Vector256.LoadUnsafe(ref dequantization, (nuint)i), inverseStep, bias.Y, bias.W);
+                    Vector256.LoadUnsafe(ref quantizedLuma, (nuint)i), Vector256.LoadUnsafe(ref dequantization, (nuint)i), inverseStep, bias.Y, bias.W);
 
                 reconstructed.StoreUnsafe(ref inputY, (nuint)i);
                 Vector256<float> valueX = Vector256.LoadUnsafe(ref inputX, (nuint)i);
@@ -887,7 +898,7 @@ internal static class JxlAdaptiveQuantization
             for (nuint vector = 0; vector < vectors; vector++, i += Vector128<float>.Count)
             {
                 Vector128<float> reconstructed = JxlQuantization.DequantizeAc(
-                    Vector128.LoadUnsafe(ref quantizedY, (nuint)i), Vector128.LoadUnsafe(ref dequantization, (nuint)i), inverseStep, bias.Y, bias.W);
+                    Vector128.LoadUnsafe(ref quantizedLuma, (nuint)i), Vector128.LoadUnsafe(ref dequantization, (nuint)i), inverseStep, bias.Y, bias.W);
 
                 reconstructed.StoreUnsafe(ref inputY, (nuint)i);
                 Vector128<float> valueX = Vector128.LoadUnsafe(ref inputX, (nuint)i);
@@ -900,7 +911,7 @@ internal static class JxlAdaptiveQuantization
         for (; i < size; i++)
         {
             float reconstructed = JxlQuantization.DequantizeAc(
-                Unsafe.Add(ref quantizedY, (nuint)i), Unsafe.Add(ref dequantization, (nuint)i), inverseStep, bias.Y, bias.W);
+                Unsafe.Add(ref quantizedLuma, (nuint)i), Unsafe.Add(ref dequantization, (nuint)i), inverseStep, bias.Y, bias.W);
 
             Unsafe.Add(ref inputY, (nuint)i) = reconstructed;
             Unsafe.Add(ref inputX, (nuint)i) = float.MultiplyAddEstimate(-correlation.X, reconstructed, Unsafe.Add(ref inputX, (nuint)i));
@@ -922,46 +933,13 @@ internal static class JxlAdaptiveQuantization
             }
 
             float multiplier = component == 0 ? matrixMultipliers.X : matrixMultipliers.Y;
-            QuantizeBlockAc(
+            JxlQuantization.QuantizeAc(
                 coefficients.Slice(component * size, size),
                 weights.Slice(component * size, size),
                 quantScale * multiplier,
-                columns,
-                rows,
+                8 * columns,
                 thresholds,
-                quantized.Slice(component * size, size));
-        }
-    }
-
-    /// <summary>
-    /// Quantizes one component of a transform with a dead zone per frequency quadrant.
-    /// </summary>
-    /// <param name="input">The coefficients in the transform layout.</param>
-    /// <param name="weights">The forward weights.</param>
-    /// <param name="multiplier">The quantizer scale times the matrix multiplier.</param>
-    /// <param name="columns">The longer transform dimension in blocks.</param>
-    /// <param name="rows">The shorter transform dimension in blocks.</param>
-    /// <param name="thresholds">The dead zones of the top-left, top-right, bottom-left and bottom-right frequency quadrants.</param>
-    /// <param name="output">The quantized values.</param>
-    private static void QuantizeBlockAc(
-        ReadOnlySpan<float> input,
-        ReadOnlySpan<float> weights,
-        float multiplier,
-        int columns,
-        int rows,
-        ReadOnlySpan<float> thresholds,
-        Span<int> output)
-    {
-        int width = 8 * columns;
-        int half = 4 * columns;
-        for (int row = 0; row < 8 * rows; row++)
-        {
-            // Each half row is in one frequency quadrant, so one threshold serves the whole run.
-            int quadrant = row >= 4 * rows ? 2 : 0;
-            int offset = row * width;
-            JxlQuantization.QuantizeAc(input.Slice(offset, half), weights.Slice(offset, half), multiplier, thresholds[quadrant], output.Slice(offset, half));
-            int right = offset + half;
-            JxlQuantization.QuantizeAc(input.Slice(right, half), weights.Slice(right, half), multiplier, thresholds[quadrant + 1], output.Slice(right, half));
+                component == 0 ? quantizedX : quantizedB);
         }
     }
 
@@ -1008,50 +986,24 @@ internal static class JxlAdaptiveQuantization
             }
         }
 
-        // Collect the statistics in runs. A run is part of a half row, so it is in one frequency quadrant, and it is
-        // either fully inside or fully outside the highest-frequency border. The lowest-frequency positions are skipped.
+        // Collect the quantization statistics of the whole transform in one pass.
         InlineArray4<float> nonZeroStorage = default;
         InlineArray4<float> maxErrorStorage = default;
         Span<float> nonZeros = nonZeroStorage;
         Span<float> maxErrors = maxErrorStorage;
-        float errorSum = 0F;
-        float highestSum = 0F;
-        int width = 8 * columns;
-        int half = 4 * columns;
-        int lastRow = (8 * rows) - 1;
-        for (int row = 0; row <= lastRow; row++)
-        {
-            int offset = row * width;
-            ReadOnlySpan<float> rowInput = input.Slice(offset, width);
-            ReadOnlySpan<float> rowWeights = weights.Slice(offset, width);
-            bool bottom = row >= 4 * rows;
-            int quadrant = bottom ? 2 : 0;
-            int start = row < rows ? columns : 0;
-            RunStatistics statistics = default;
-
-            AccumulateRun(rowInput[start..half], rowWeights[start..half], quantScale, matrixMultiplier, thresholds[quadrant], ref statistics);
-            MergeRun(ref statistics, quadrant, nonZeros, maxErrors, ref errorSum);
-
-            if (!bottom)
-            {
-                statistics = default;
-                AccumulateRun(rowInput[half..], rowWeights[half..], quantScale, matrixMultiplier, thresholds[1], ref statistics);
-                MergeRun(ref statistics, 1, nonZeros, maxErrors, ref errorSum);
-                continue;
-            }
-
-            // In the bottom-right quadrant, the highest frequencies are the last row, the last column, and the
-            // corner at or after 7/8 of both axes.
-            int split = row == lastRow ? half : row >= 7 * rows ? 7 * columns : width - 1;
-            statistics = default;
-            AccumulateRun(rowInput[half..split], rowWeights[half..split], quantScale, matrixMultiplier, thresholds[3], ref statistics);
-            MergeRun(ref statistics, 3, nonZeros, maxErrors, ref errorSum);
-
-            statistics = default;
-            AccumulateRun(rowInput[split..], rowWeights[split..], quantScale, matrixMultiplier, thresholds[3], ref statistics);
-            MergeRun(ref statistics, 3, nonZeros, maxErrors, ref errorSum);
-            highestSum += statistics.Highest;
-        }
+        CollectQuantStatistics(
+            input,
+            weights,
+            quantScale,
+            matrixMultiplier,
+            columns,
+            rows,
+            thresholds,
+            nonZeros,
+            maxErrors,
+            strategy >= 4,
+            out float errorSum,
+            out float highestSum);
 
         float valueSum = ((nonZeros[0] + nonZeros[1]) + nonZeros[2]) + nonZeros[3];
 
@@ -1137,147 +1089,332 @@ internal static class JxlAdaptiveQuantization
     }
 
     /// <summary>
-    /// Adds the statistics of one run to its quadrant and to the error sum.
+    /// Collects the quantization statistics of one component of a transform in one pass.
     /// </summary>
-    /// <param name="statistics">The run statistics.</param>
-    /// <param name="quadrant">The frequency quadrant of the run.</param>
-    /// <param name="nonZeros">The sum of nonzero magnitudes of each quadrant.</param>
-    /// <param name="maxErrors">The largest error of a zero value in each quadrant.</param>
-    /// <param name="errorSum">The total rounding error.</param>
-    [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    private static void MergeRun(ref RunStatistics statistics, int quadrant, Span<float> nonZeros, Span<float> maxErrors, ref float errorSum)
-    {
-        errorSum += statistics.Error;
-        nonZeros[quadrant] += statistics.Values;
-        maxErrors[quadrant] = MathF.Max(maxErrors[quadrant], statistics.MaxZeroError);
-    }
-
-    /// <summary>
-    /// Collects the quantization statistics of one run with one dead zone.
-    /// </summary>
-    /// <param name="input">The coefficients.</param>
-    /// <param name="weights">The forward weights.</param>
+    /// <param name="input">The component coefficients in the transform layout. The length is a multiple of 64.</param>
+    /// <param name="weights">The component forward weights.</param>
     /// <param name="quantScale">The global scale times the quantizer.</param>
-    /// <param name="matrixMultiplier">The matrix scale multiplier.</param>
-    /// <param name="threshold">The dead zone.</param>
-    /// <param name="statistics">The statistics to add to.</param>
-    private static void AccumulateRun(
+    /// <param name="matrixMultiplier">The matrix scale multiplier of the component.</param>
+    /// <param name="columns">The longer transform dimension in blocks. It is a power of two.</param>
+    /// <param name="rows">The shorter transform dimension in blocks. It is a power of two.</param>
+    /// <param name="thresholds">The dead zones of the top-left, top-right, bottom-left and bottom-right frequency quadrants.</param>
+    /// <param name="nonZeros">Receives the sum of the nonzero magnitudes of each quadrant.</param>
+    /// <param name="maxErrors">Receives the largest rounding error of a zero value in each quadrant.</param>
+    /// <param name="sumErrors">
+    /// A value indicating whether the caller reads <paramref name="errorSum"/>. Only the large transforms read it, so the other
+    /// transforms do not add the errors in the vector paths.
+    /// </param>
+    /// <param name="errorSum">
+    /// Receives the total rounding error of the positions that are not the lowest frequencies. The value is defined only when
+    /// <paramref name="sumErrors"/> is true.
+    /// </param>
+    /// <param name="highestSum">Receives the sum of the magnitudes of the nonzero values in the highest-frequency border.</param>
+    private static void CollectQuantStatistics(
         ReadOnlySpan<float> input,
         ReadOnlySpan<float> weights,
         float quantScale,
         float matrixMultiplier,
-        float threshold,
-        ref RunStatistics statistics)
+        int columns,
+        int rows,
+        ReadOnlySpan<float> thresholds,
+        Span<float> nonZeros,
+        Span<float> maxErrors,
+        bool sumErrors,
+        out float errorSum,
+        out float highestSum)
     {
         int count = input.Length;
+        int partLength = count / 2;
+        int width = 8 * columns;
+        int columnMask = width - 1;
+        int half = 4 * columns;
+
+        // Index i holds column i & (width - 1) of row i / width. The masks below use only these two values:
+        // - The lowest frequencies are the positions with a row less than rows and a column less than columns. The DC image
+        //   codes them, so they are not counted. These are the lanes with i < rows * width and a column less than columns.
+        // - The highest-frequency border is in the bottom-right quadrant. It is the last row, the last column, and the corner
+        //   at or after 7/8 of both axes: i >= count - width with a right column, or i >= 7 * rows * width with a column of
+        //   at least 7 * columns, or the column width - 1. The top half has no border lanes, so its last-column test uses
+        //   width, which no column reaches.
+        int skipEnd = rows * width;
+        int lastRowStart = count - width;
+        int cornerStart = 7 * rows * width;
+        int cornerColumn = 7 * columns;
         ref float coefficient = ref MemoryMarshal.GetReference(input);
-        ref float weight = ref MemoryMarshal.GetReference(weights);
-        int i = 0;
+        ref float weight = ref MemoryMarshal.GetReference(weights[..count]);
+        float errorTotal = 0F;
+        float highestTotal = 0F;
 
-        // Each lane quantizes one position: value = coefficient * ((weight * quantScale) * matrixMultiplier), and q is zero
-        // below the dead zone, else the nearest even integer. Lanes collect |value - q|, |q|, the largest error where q is
-        // zero, and |value| where q is nonzero. Each width reduces its lanes once; the scalar remainder adds the same terms.
-        if (Vector512.IsHardwareAccelerated)
+        // The top half of the rows holds quadrants 0 and 1, and the bottom half holds quadrants 2 and 3. A half has 32 times a
+        // power of two values, so no vector holds values of both halves. In a half, lane j of the vector at index i is in the
+        // right quadrant when its column is at least width / 2. Each lane quantizes one position:
+        // value = coefficient * ((weight * quantScale) * matrixMultiplier), and q is zero below the dead zone, else the nearest
+        // even integer. The left and right accumulators of a half collect |q| and the largest |value - q| where q is zero. These
+        // sums are of integers, and a maximum does not depend on order, so each half reduces its lanes once.
+        // The error and border totals are float sums, so their order changes the result. libjxl adds them in index order, so each
+        // vector adds its lanes to the totals in lane order, and the result is the same for each vector width.
+        for (int part = 0; part < 2; part++)
         {
-            Vector512<float> errors = Vector512<float>.Zero;
-            Vector512<float> values = Vector512<float>.Zero;
-            Vector512<float> zeroErrors = Vector512<float>.Zero;
-            Vector512<float> highest = Vector512<float>.Zero;
-            nuint vectors = (count - i).Vector512Count<float>();
-            for (nuint vector = 0; vector < vectors; vector++, i += Vector512<float>.Count)
+            int i = part * partLength;
+            int end = i + partLength;
+            int borderColumn = part == 0 ? width : width - 1;
+            float leftThreshold = thresholds[2 * part];
+            float rightThreshold = thresholds[(2 * part) + 1];
+            if (Vector512.IsHardwareAccelerated)
             {
-                Vector512<float> scaled = (Vector512.LoadUnsafe(ref weight, (nuint)i) * Vector512.Create(quantScale)) * Vector512.Create(matrixMultiplier);
-                Vector512<float> value = Vector512.LoadUnsafe(ref coefficient, (nuint)i) * scaled;
-                Vector512<float> magnitude = Vector512.Abs(value);
-                Vector512<float> zero = Vector512.LessThan(magnitude, Vector512.Create(threshold));
-                Vector512<float> quantized = Vector512.ConditionalSelect(zero, Vector512<float>.Zero, Vector512.Round(value));
-                Vector512<float> error = Vector512.Abs(value - quantized);
-                Vector512<float> isZero = Vector512.Equals(quantized, Vector512<float>.Zero);
-                errors += error;
-                values += Vector512.Abs(quantized);
-                zeroErrors = Vector512.Max(zeroErrors, Vector512.ConditionalSelect(isZero, error, Vector512<float>.Zero));
-                highest += Vector512.ConditionalSelect(isZero, Vector512<float>.Zero, magnitude);
+                Vector512<float> leftValues = Vector512<float>.Zero;
+                Vector512<float> rightValues = Vector512<float>.Zero;
+                Vector512<float> leftMaximum = Vector512<float>.Zero;
+                Vector512<float> rightMaximum = Vector512<float>.Zero;
+                Vector512<int> columnMaskVector = Vector512.Create(columnMask);
+                Vector512<int> halfColumn = Vector512.Create(half);
+                Vector512<int> lowestEnd = Vector512.Create(skipEnd);
+                Vector512<int> lowestColumns = Vector512.Create(columns);
+                Vector512<int> lastRow = Vector512.Create(lastRowStart);
+                Vector512<int> corner = Vector512.Create(cornerStart);
+                Vector512<int> cornerColumns = Vector512.Create(cornerColumn);
+                Vector512<int> lastColumn = Vector512.Create(borderColumn);
+                Vector512<float> scale = Vector512.Create(quantScale);
+                Vector512<float> multiplier = Vector512.Create(matrixMultiplier);
+                Vector512<float> leftLimit = Vector512.Create(leftThreshold);
+                Vector512<float> rightLimit = Vector512.Create(rightThreshold);
+                for (; i < end; i += Vector512<float>.Count)
+                {
+                    Vector512<int> index = Vector512.Create(i) + Vector512<int>.Indices;
+                    Vector512<int> column = index & columnMaskVector;
+                    Vector512<int> rightLanes = Vector512.GreaterThanOrEqual(column, halfColumn);
+                    Vector512<float> right = rightLanes.AsSingle();
+                    Vector512<float> lowest = (Vector512.LessThan(index, lowestEnd) & Vector512.LessThan(column, lowestColumns)).AsSingle();
+                    Vector512<float> border = ((Vector512.GreaterThanOrEqual(index, lastRow) & rightLanes)
+                        | (Vector512.GreaterThanOrEqual(index, corner) & Vector512.GreaterThanOrEqual(column, cornerColumns))
+                        | Vector512.GreaterThanOrEqual(column, lastColumn)).AsSingle();
+
+                    Vector512<float> scaled = (Vector512.LoadUnsafe(ref weight, (nuint)i) * scale) * multiplier;
+                    Vector512<float> value = Vector512.LoadUnsafe(ref coefficient, (nuint)i) * scaled;
+                    Vector512<float> magnitude = Vector512.Abs(value);
+                    Vector512<float> limit = Vector512.ConditionalSelect(right, rightLimit, leftLimit);
+                    Vector512<float> quantized =
+                        Vector512.ConditionalSelect(Vector512.LessThan(magnitude, limit), Vector512<float>.Zero, Vector512.Round(value));
+
+                    Vector512<float> zero = Vector512.Equals(quantized, Vector512<float>.Zero);
+                    Vector512<float> error = Vector512.AndNot(Vector512.Abs(value - quantized), lowest);
+                    Vector512<float> absolute = Vector512.AndNot(Vector512.Abs(quantized), lowest);
+                    Vector512<float> zeroError = error & zero;
+                    leftValues += Vector512.AndNot(absolute, right);
+                    rightValues += absolute & right;
+                    leftMaximum = Vector512.Max(leftMaximum, Vector512.AndNot(zeroError, right));
+                    rightMaximum = Vector512.Max(rightMaximum, zeroError & right);
+                    highestTotal = AddInOrder(highestTotal, Vector512.AndNot(magnitude & border, zero));
+                    if (sumErrors)
+                    {
+                        errorTotal = AddInOrder(errorTotal, error);
+                    }
+                }
+
+                nonZeros[2 * part] = Vector512.Sum(leftValues);
+                nonZeros[(2 * part) + 1] = Vector512.Sum(rightValues);
+                maxErrors[2 * part] = HorizontalMax(Vector256.Max(leftMaximum.GetLower(), leftMaximum.GetUpper()));
+                maxErrors[(2 * part) + 1] = HorizontalMax(Vector256.Max(rightMaximum.GetLower(), rightMaximum.GetUpper()));
             }
-
-            statistics.Error += Vector512.Sum(errors);
-            statistics.Values += Vector512.Sum(values);
-            statistics.MaxZeroError = MathF.Max(statistics.MaxZeroError, HorizontalMax(Vector256.Max(zeroErrors.GetLower(), zeroErrors.GetUpper())));
-            statistics.Highest += Vector512.Sum(highest);
-        }
-
-        if (Vector256.IsHardwareAccelerated)
-        {
-            Vector256<float> errors = Vector256<float>.Zero;
-            Vector256<float> values = Vector256<float>.Zero;
-            Vector256<float> zeroErrors = Vector256<float>.Zero;
-            Vector256<float> highest = Vector256<float>.Zero;
-            nuint vectors = (count - i).Vector256Count<float>();
-            for (nuint vector = 0; vector < vectors; vector++, i += Vector256<float>.Count)
+            else if (Vector256.IsHardwareAccelerated)
             {
-                Vector256<float> scaled = (Vector256.LoadUnsafe(ref weight, (nuint)i) * Vector256.Create(quantScale)) * Vector256.Create(matrixMultiplier);
-                Vector256<float> value = Vector256.LoadUnsafe(ref coefficient, (nuint)i) * scaled;
-                Vector256<float> magnitude = Vector256.Abs(value);
-                Vector256<float> zero = Vector256.LessThan(magnitude, Vector256.Create(threshold));
-                Vector256<float> quantized = Vector256.ConditionalSelect(zero, Vector256<float>.Zero, Vector256.Round(value));
-                Vector256<float> error = Vector256.Abs(value - quantized);
-                Vector256<float> isZero = Vector256.Equals(quantized, Vector256<float>.Zero);
-                errors += error;
-                values += Vector256.Abs(quantized);
-                zeroErrors = Vector256.Max(zeroErrors, Vector256.ConditionalSelect(isZero, error, Vector256<float>.Zero));
-                highest += Vector256.ConditionalSelect(isZero, Vector256<float>.Zero, magnitude);
+                Vector256<float> leftValues = Vector256<float>.Zero;
+                Vector256<float> rightValues = Vector256<float>.Zero;
+                Vector256<float> leftMaximum = Vector256<float>.Zero;
+                Vector256<float> rightMaximum = Vector256<float>.Zero;
+                Vector256<int> columnMaskVector = Vector256.Create(columnMask);
+                Vector256<int> halfColumn = Vector256.Create(half);
+                Vector256<int> lowestEnd = Vector256.Create(skipEnd);
+                Vector256<int> lowestColumns = Vector256.Create(columns);
+                Vector256<int> lastRow = Vector256.Create(lastRowStart);
+                Vector256<int> corner = Vector256.Create(cornerStart);
+                Vector256<int> cornerColumns = Vector256.Create(cornerColumn);
+                Vector256<int> lastColumn = Vector256.Create(borderColumn);
+                Vector256<float> scale = Vector256.Create(quantScale);
+                Vector256<float> multiplier = Vector256.Create(matrixMultiplier);
+                Vector256<float> leftLimit = Vector256.Create(leftThreshold);
+                Vector256<float> rightLimit = Vector256.Create(rightThreshold);
+                for (; i < end; i += Vector256<float>.Count)
+                {
+                    Vector256<int> index = Vector256.Create(i) + Vector256<int>.Indices;
+                    Vector256<int> column = index & columnMaskVector;
+                    Vector256<int> rightLanes = Vector256.GreaterThanOrEqual(column, halfColumn);
+                    Vector256<float> right = rightLanes.AsSingle();
+                    Vector256<float> lowest = (Vector256.LessThan(index, lowestEnd) & Vector256.LessThan(column, lowestColumns)).AsSingle();
+                    Vector256<float> border = ((Vector256.GreaterThanOrEqual(index, lastRow) & rightLanes)
+                        | (Vector256.GreaterThanOrEqual(index, corner) & Vector256.GreaterThanOrEqual(column, cornerColumns))
+                        | Vector256.GreaterThanOrEqual(column, lastColumn)).AsSingle();
+
+                    Vector256<float> scaled = (Vector256.LoadUnsafe(ref weight, (nuint)i) * scale) * multiplier;
+                    Vector256<float> value = Vector256.LoadUnsafe(ref coefficient, (nuint)i) * scaled;
+                    Vector256<float> magnitude = Vector256.Abs(value);
+                    Vector256<float> limit = Vector256.ConditionalSelect(right, rightLimit, leftLimit);
+                    Vector256<float> quantized =
+                        Vector256.ConditionalSelect(Vector256.LessThan(magnitude, limit), Vector256<float>.Zero, Vector256.Round(value));
+
+                    Vector256<float> zero = Vector256.Equals(quantized, Vector256<float>.Zero);
+                    Vector256<float> error = Vector256.AndNot(Vector256.Abs(value - quantized), lowest);
+                    Vector256<float> absolute = Vector256.AndNot(Vector256.Abs(quantized), lowest);
+                    Vector256<float> zeroError = error & zero;
+                    leftValues += Vector256.AndNot(absolute, right);
+                    rightValues += absolute & right;
+                    leftMaximum = Vector256.Max(leftMaximum, Vector256.AndNot(zeroError, right));
+                    rightMaximum = Vector256.Max(rightMaximum, zeroError & right);
+                    highestTotal = AddInOrder(highestTotal, Vector256.AndNot(magnitude & border, zero));
+                    if (sumErrors)
+                    {
+                        errorTotal = AddInOrder(errorTotal, error);
+                    }
+                }
+
+                nonZeros[2 * part] = Vector256.Sum(leftValues);
+                nonZeros[(2 * part) + 1] = Vector256.Sum(rightValues);
+                maxErrors[2 * part] = HorizontalMax(leftMaximum);
+                maxErrors[(2 * part) + 1] = HorizontalMax(rightMaximum);
             }
-
-            statistics.Error += Vector256.Sum(errors);
-            statistics.Values += Vector256.Sum(values);
-            statistics.MaxZeroError = MathF.Max(statistics.MaxZeroError, HorizontalMax(zeroErrors));
-            statistics.Highest += Vector256.Sum(highest);
-        }
-
-        if (Vector128.IsHardwareAccelerated)
-        {
-            Vector128<float> errors = Vector128<float>.Zero;
-            Vector128<float> values = Vector128<float>.Zero;
-            Vector128<float> zeroErrors = Vector128<float>.Zero;
-            Vector128<float> highest = Vector128<float>.Zero;
-            nuint vectors = (count - i).Vector128Count<float>();
-            for (nuint vector = 0; vector < vectors; vector++, i += Vector128<float>.Count)
+            else if (Vector128.IsHardwareAccelerated)
             {
-                Vector128<float> scaled = (Vector128.LoadUnsafe(ref weight, (nuint)i) * Vector128.Create(quantScale)) * Vector128.Create(matrixMultiplier);
-                Vector128<float> value = Vector128.LoadUnsafe(ref coefficient, (nuint)i) * scaled;
-                Vector128<float> magnitude = Vector128.Abs(value);
-                Vector128<float> zero = Vector128.LessThan(magnitude, Vector128.Create(threshold));
-                Vector128<float> quantized = Vector128.ConditionalSelect(zero, Vector128<float>.Zero, Vector128.Round(value));
-                Vector128<float> error = Vector128.Abs(value - quantized);
-                Vector128<float> isZero = Vector128.Equals(quantized, Vector128<float>.Zero);
-                errors += error;
-                values += Vector128.Abs(quantized);
-                zeroErrors = Vector128.Max(zeroErrors, Vector128.ConditionalSelect(isZero, error, Vector128<float>.Zero));
-                highest += Vector128.ConditionalSelect(isZero, Vector128<float>.Zero, magnitude);
-            }
+                Vector128<float> leftValues = Vector128<float>.Zero;
+                Vector128<float> rightValues = Vector128<float>.Zero;
+                Vector128<float> leftMaximum = Vector128<float>.Zero;
+                Vector128<float> rightMaximum = Vector128<float>.Zero;
+                Vector128<int> columnMaskVector = Vector128.Create(columnMask);
+                Vector128<int> halfColumn = Vector128.Create(half);
+                Vector128<int> lowestEnd = Vector128.Create(skipEnd);
+                Vector128<int> lowestColumns = Vector128.Create(columns);
+                Vector128<int> lastRow = Vector128.Create(lastRowStart);
+                Vector128<int> corner = Vector128.Create(cornerStart);
+                Vector128<int> cornerColumns = Vector128.Create(cornerColumn);
+                Vector128<int> lastColumn = Vector128.Create(borderColumn);
+                Vector128<float> scale = Vector128.Create(quantScale);
+                Vector128<float> multiplier = Vector128.Create(matrixMultiplier);
+                Vector128<float> leftLimit = Vector128.Create(leftThreshold);
+                Vector128<float> rightLimit = Vector128.Create(rightThreshold);
+                for (; i < end; i += Vector128<float>.Count)
+                {
+                    Vector128<int> index = Vector128.Create(i) + Vector128<int>.Indices;
+                    Vector128<int> column = index & columnMaskVector;
+                    Vector128<int> rightLanes = Vector128.GreaterThanOrEqual(column, halfColumn);
+                    Vector128<float> right = rightLanes.AsSingle();
+                    Vector128<float> lowest = (Vector128.LessThan(index, lowestEnd) & Vector128.LessThan(column, lowestColumns)).AsSingle();
+                    Vector128<float> border = ((Vector128.GreaterThanOrEqual(index, lastRow) & rightLanes)
+                        | (Vector128.GreaterThanOrEqual(index, corner) & Vector128.GreaterThanOrEqual(column, cornerColumns))
+                        | Vector128.GreaterThanOrEqual(column, lastColumn)).AsSingle();
 
-            statistics.Error += Vector128.Sum(errors);
-            statistics.Values += Vector128.Sum(values);
-            statistics.MaxZeroError = MathF.Max(statistics.MaxZeroError, HorizontalMax(zeroErrors));
-            statistics.Highest += Vector128.Sum(highest);
-        }
+                    Vector128<float> scaled = (Vector128.LoadUnsafe(ref weight, (nuint)i) * scale) * multiplier;
+                    Vector128<float> value = Vector128.LoadUnsafe(ref coefficient, (nuint)i) * scaled;
+                    Vector128<float> magnitude = Vector128.Abs(value);
+                    Vector128<float> limit = Vector128.ConditionalSelect(right, rightLimit, leftLimit);
+                    Vector128<float> quantized =
+                        Vector128.ConditionalSelect(Vector128.LessThan(magnitude, limit), Vector128<float>.Zero, Vector128.Round(value));
 
-        for (; i < count; i++)
-        {
-            float value = Unsafe.Add(ref coefficient, (nuint)i) * ((Unsafe.Add(ref weight, (nuint)i) * quantScale) * matrixMultiplier);
-            float magnitude = MathF.Abs(value);
-            float quantized = magnitude < threshold ? 0F : MathF.Round(value);
-            float error = MathF.Abs(value - quantized);
-            statistics.Error += error;
-            statistics.Values += MathF.Abs(quantized);
-            if (quantized == 0F)
-            {
-                statistics.MaxZeroError = MathF.Max(statistics.MaxZeroError, error);
+                    Vector128<float> zero = Vector128.Equals(quantized, Vector128<float>.Zero);
+                    Vector128<float> error = Vector128.AndNot(Vector128.Abs(value - quantized), lowest);
+                    Vector128<float> absolute = Vector128.AndNot(Vector128.Abs(quantized), lowest);
+                    Vector128<float> zeroError = error & zero;
+                    leftValues += Vector128.AndNot(absolute, right);
+                    rightValues += absolute & right;
+                    leftMaximum = Vector128.Max(leftMaximum, Vector128.AndNot(zeroError, right));
+                    rightMaximum = Vector128.Max(rightMaximum, zeroError & right);
+                    highestTotal = AddInOrder(highestTotal, Vector128.AndNot(magnitude & border, zero));
+                    if (sumErrors)
+                    {
+                        errorTotal = AddInOrder(errorTotal, error);
+                    }
+                }
+
+                nonZeros[2 * part] = Vector128.Sum(leftValues);
+                nonZeros[(2 * part) + 1] = Vector128.Sum(rightValues);
+                maxErrors[2 * part] = HorizontalMax(leftMaximum);
+                maxErrors[(2 * part) + 1] = HorizontalMax(rightMaximum);
             }
             else
             {
-                statistics.Highest += magnitude;
+                nonZeros[2 * part] = nonZeros[(2 * part) + 1] = 0F;
+                maxErrors[2 * part] = maxErrors[(2 * part) + 1] = 0F;
+                for (; i < end; i++)
+                {
+                    int column = i & columnMask;
+                    if (i < skipEnd && column < columns)
+                    {
+                        continue;
+                    }
+
+                    int quadrant = (2 * part) + (column >= half ? 1 : 0);
+                    float value = Unsafe.Add(ref coefficient, (nuint)i) * ((Unsafe.Add(ref weight, (nuint)i) * quantScale) * matrixMultiplier);
+                    float magnitude = MathF.Abs(value);
+                    float quantized = magnitude < thresholds[quadrant] ? 0F : MathF.Round(value);
+                    float error = MathF.Abs(value - quantized);
+                    errorTotal += error;
+                    if (quantized == 0F)
+                    {
+                        maxErrors[quadrant] = MathF.Max(maxErrors[quadrant], error);
+                        continue;
+                    }
+
+                    nonZeros[quadrant] += MathF.Abs(quantized);
+                    bool border = (i >= lastRowStart && column >= half) || (i >= cornerStart && column >= cornerColumn) || column >= borderColumn;
+                    if (border)
+                    {
+                        highestTotal += magnitude;
+                    }
+                }
             }
         }
+
+        errorSum = errorTotal;
+        highestSum = highestTotal;
+    }
+
+    /// <summary>
+    /// Adds the lanes of a vector to a sum in lane order, as a scalar loop over the same positions adds them.
+    /// </summary>
+    /// <remarks>
+    /// The lanes are zero or positive. Adding zero to a sum that is zero or positive keeps the sum, so only the positive lanes add.
+    /// The mask has one bit for each positive lane, and the loop takes the lowest bit first, so the lanes add in lane order.
+    /// </remarks>
+    /// <param name="sum">The sum before the vector.</param>
+    /// <param name="values">The values, zero or positive.</param>
+    /// <returns>The sum after the vector.</returns>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static float AddInOrder(float sum, Vector512<float> values)
+    {
+        ulong mask = Vector512.GreaterThan(values, Vector512<float>.Zero).ExtractMostSignificantBits();
+        while (mask != 0)
+        {
+            sum += values.GetElement(BitOperations.TrailingZeroCount(mask));
+            mask &= mask - 1;
+        }
+
+        return sum;
+    }
+
+    /// <inheritdoc cref="AddInOrder(float, Vector512{float})" />
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static float AddInOrder(float sum, Vector256<float> values)
+    {
+        uint mask = Vector256.GreaterThan(values, Vector256<float>.Zero).ExtractMostSignificantBits();
+        while (mask != 0)
+        {
+            sum += values.GetElement(BitOperations.TrailingZeroCount(mask));
+            mask &= mask - 1;
+        }
+
+        return sum;
+    }
+
+    /// <inheritdoc cref="AddInOrder(float, Vector512{float})" />
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static float AddInOrder(float sum, Vector128<float> values)
+    {
+        uint mask = Vector128.GreaterThan(values, Vector128<float>.Zero).ExtractMostSignificantBits();
+        while (mask != 0)
+        {
+            sum += values.GetElement(BitOperations.TrailingZeroCount(mask));
+            mask &= mask - 1;
+        }
+
+        return sum;
     }
 
     /// <summary>
@@ -2089,7 +2226,7 @@ internal static class JxlAdaptiveQuantization
         float exponent = -.7647F + float.MultiplyAddEstimate(9.4708735624378946F, term4, masking);
 
         // Gamma: the mean ratio of the two cone sums, as a base-two logarithm.
-        exponent = float.MultiplyAddEstimate(GammaModulationMultiplier, default(TensorPrimitives_.Log2Operator).Invoke(gammaSum * (.5F / 64F)), exponent);
+        exponent = float.MultiplyAddEstimate(GammaModulationMultiplier, Numerics.Log2(gammaSum * (.5F / 64F)), exponent);
 
         // High frequency: more Y detail gives a lower exponent.
         float highFrequency = ((highFrequencySum * HighFrequencyMultiplier) + HighFrequencyOffset) + exponent;
@@ -2106,13 +2243,299 @@ internal static class JxlAdaptiveQuantization
         }
 
         float blueValue = (blueSum * BlueMultiplier) + exponent;
-        return (default(TensorPrimitives_.Exp2Operator).Invoke(MathF.Min(highFrequency, blueValue) * 1.442695041F) * multiplier) + offset;
+
+        // The exponent is natural: e^v = 2^(v * log2(e)).
+        return (Numerics.Exp2(MathF.Min(highFrequency, blueValue) * 1.442695041F) * multiplier) + offset;
+    }
+
+    /// <inheritdoc cref="ModulateBlock(float, float, float, float, float, float)"/>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static Vector128<float> ModulateBlock(
+        Vector128<float> erosion,
+        Vector128<float> gammaSum,
+        Vector128<float> highFrequencySum,
+        Vector128<float> blueSum,
+        float multiplier,
+        float offset)
+    {
+        Vector128<float> value = Vector128.Max(erosion * Vector128.Create(.80061762862741759F), Vector128.Create(1E-3F));
+        Vector128<float> term2 = Vector128<float>.One / (value + Vector128.Create(302.59587815579727F));
+        Vector128<float> term3 = Vector128<float>.One / Vector128.MultiplyAddEstimate(value, value, Vector128.Create(3.7179635626140772F));
+        Vector128<float> term4 = Vector128<float>.One / Vector128.MultiplyAddEstimate(value, value, Vector128.Create(.25F * 3.7179635626140772F));
+        Vector128<float> masking = Vector128.MultiplyAddEstimate(Vector128.Create(17.35036561631863F), term2, Vector128.Create(6.7943250517376494F) * term3);
+        Vector128<float> exponent = Vector128.Create(-.7647F) + Vector128.MultiplyAddEstimate(Vector128.Create(9.4708735624378946F), term4, masking);
+        Vector128<float> gamma = Vector128_.Log2(gammaSum * Vector128.Create(.5F / 64F));
+        exponent = Vector128.MultiplyAddEstimate(Vector128.Create(GammaModulationMultiplier), gamma, exponent);
+        Vector128<float> highFrequency = ((highFrequencySum * Vector128.Create(HighFrequencyMultiplier)) + Vector128.Create(HighFrequencyOffset)) + exponent;
+
+        // The two scalar branches become lane selections with the same compares.
+        blueSum = Vector128.ConditionalSelect(
+            Vector128.GreaterThanOrEqual(blueSum, Vector128.Create(32 * BlueLimit)),
+            Vector128.Create(64 * BlueLimit) - blueSum,
+            blueSum);
+
+        blueSum = Vector128.ConditionalSelect(
+            Vector128.GreaterThanOrEqual(blueSum, Vector128.Create(BlueMaximum * BlueLimit)),
+            Vector128.Create(BlueMaximum * BlueLimit),
+            blueSum);
+
+        Vector128<float> blueValue = (blueSum * Vector128.Create(BlueMultiplier)) + exponent;
+        Vector128<float> power = Vector128_.Exp2(Vector128.Min(highFrequency, blueValue) * Vector128.Create(1.442695041F));
+        return (power * Vector128.Create(multiplier)) + Vector128.Create(offset);
+    }
+
+    /// <inheritdoc cref="ModulateBlock(float, float, float, float, float, float)"/>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static Vector256<float> ModulateBlock(
+        Vector256<float> erosion,
+        Vector256<float> gammaSum,
+        Vector256<float> highFrequencySum,
+        Vector256<float> blueSum,
+        float multiplier,
+        float offset)
+    {
+        Vector256<float> value = Vector256.Max(erosion * Vector256.Create(.80061762862741759F), Vector256.Create(1E-3F));
+        Vector256<float> term2 = Vector256<float>.One / (value + Vector256.Create(302.59587815579727F));
+        Vector256<float> term3 = Vector256<float>.One / Vector256.MultiplyAddEstimate(value, value, Vector256.Create(3.7179635626140772F));
+        Vector256<float> term4 = Vector256<float>.One / Vector256.MultiplyAddEstimate(value, value, Vector256.Create(.25F * 3.7179635626140772F));
+        Vector256<float> masking = Vector256.MultiplyAddEstimate(Vector256.Create(17.35036561631863F), term2, Vector256.Create(6.7943250517376494F) * term3);
+        Vector256<float> exponent = Vector256.Create(-.7647F) + Vector256.MultiplyAddEstimate(Vector256.Create(9.4708735624378946F), term4, masking);
+        Vector256<float> gamma = Vector256_.Log2(gammaSum * Vector256.Create(.5F / 64F));
+        exponent = Vector256.MultiplyAddEstimate(Vector256.Create(GammaModulationMultiplier), gamma, exponent);
+        Vector256<float> highFrequency = ((highFrequencySum * Vector256.Create(HighFrequencyMultiplier)) + Vector256.Create(HighFrequencyOffset)) + exponent;
+
+        // The two scalar branches become lane selections with the same compares.
+        blueSum = Vector256.ConditionalSelect(
+            Vector256.GreaterThanOrEqual(blueSum, Vector256.Create(32 * BlueLimit)),
+            Vector256.Create(64 * BlueLimit) - blueSum,
+            blueSum);
+
+        blueSum = Vector256.ConditionalSelect(
+            Vector256.GreaterThanOrEqual(blueSum, Vector256.Create(BlueMaximum * BlueLimit)),
+            Vector256.Create(BlueMaximum * BlueLimit),
+            blueSum);
+
+        Vector256<float> blueValue = (blueSum * Vector256.Create(BlueMultiplier)) + exponent;
+        Vector256<float> power = Vector256_.Exp2(Vector256.Min(highFrequency, blueValue) * Vector256.Create(1.442695041F));
+        return (power * Vector256.Create(multiplier)) + Vector256.Create(offset);
+    }
+
+    /// <inheritdoc cref="ModulateBlock(float, float, float, float, float, float)"/>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static Vector512<float> ModulateBlock(
+        Vector512<float> erosion,
+        Vector512<float> gammaSum,
+        Vector512<float> highFrequencySum,
+        Vector512<float> blueSum,
+        float multiplier,
+        float offset)
+    {
+        Vector512<float> value = Vector512.Max(erosion * Vector512.Create(.80061762862741759F), Vector512.Create(1E-3F));
+        Vector512<float> term2 = Vector512<float>.One / (value + Vector512.Create(302.59587815579727F));
+        Vector512<float> term3 = Vector512<float>.One / Vector512.MultiplyAddEstimate(value, value, Vector512.Create(3.7179635626140772F));
+        Vector512<float> term4 = Vector512<float>.One / Vector512.MultiplyAddEstimate(value, value, Vector512.Create(.25F * 3.7179635626140772F));
+        Vector512<float> masking = Vector512.MultiplyAddEstimate(Vector512.Create(17.35036561631863F), term2, Vector512.Create(6.7943250517376494F) * term3);
+        Vector512<float> exponent = Vector512.Create(-.7647F) + Vector512.MultiplyAddEstimate(Vector512.Create(9.4708735624378946F), term4, masking);
+        Vector512<float> gamma = Vector512_.Log2(gammaSum * Vector512.Create(.5F / 64F));
+        exponent = Vector512.MultiplyAddEstimate(Vector512.Create(GammaModulationMultiplier), gamma, exponent);
+        Vector512<float> highFrequency = ((highFrequencySum * Vector512.Create(HighFrequencyMultiplier)) + Vector512.Create(HighFrequencyOffset)) + exponent;
+
+        // The two scalar branches become lane selections with the same compares.
+        blueSum = Vector512.ConditionalSelect(
+            Vector512.GreaterThanOrEqual(blueSum, Vector512.Create(32 * BlueLimit)),
+            Vector512.Create(64 * BlueLimit) - blueSum,
+            blueSum);
+
+        blueSum = Vector512.ConditionalSelect(
+            Vector512.GreaterThanOrEqual(blueSum, Vector512.Create(BlueMaximum * BlueLimit)),
+            Vector512.Create(BlueMaximum * BlueLimit),
+            blueSum);
+
+        Vector512<float> blueValue = (blueSum * Vector512.Create(BlueMultiplier)) + exponent;
+        Vector512<float> power = Vector512_.Exp2(Vector512.Min(highFrequency, blueValue) * Vector512.Create(1.442695041F));
+        return (power * Vector512.Create(multiplier)) + Vector512.Create(offset);
+    }
+
+    /// <summary>
+    /// Converts the eroded values and the modulation sums of one block row to quantization values.
+    /// </summary>
+    /// <param name="values">The eroded value of each block. On return, each value is the quantization value of its block.</param>
+    /// <param name="gammaSums">The sum of the gamma ratios of each block.</param>
+    /// <param name="highFrequencySums">The sum of the limited Y differences of each block.</param>
+    /// <param name="blueSums">The sum of the limited blue excesses of each block.</param>
+    /// <param name="multiplier">The quantization scale times the dampening.</param>
+    /// <param name="offset">The constant part of the dampened field.</param>
+    /// <remarks>
+    /// Each lane holds one block. Every vector form applies the operations of the scalar form in the same order. The vector
+    /// <c>Log2</c> and <c>Exp2</c> give the scalar <see cref="Numerics.Log2(float)"/> and <see cref="Numerics.Exp2(float)"/> result in each lane,
+    /// and the vector fused multiply-adds fuse on the same hardware as the scalar ones. Thus each width gives the scalar result bit for
+    /// bit. The scalar loop handles the blocks after the last whole vector.
+    /// </remarks>
+    private static void ModulateRow(
+        Span<float> values,
+        ReadOnlySpan<float> gammaSums,
+        ReadOnlySpan<float> highFrequencySums,
+        ReadOnlySpan<float> blueSums,
+        float multiplier,
+        float offset)
+    {
+        int count = values.Length;
+        ref float value = ref MemoryMarshal.GetReference(values);
+        ref float gamma = ref MemoryMarshal.GetReference(gammaSums);
+        ref float high = ref MemoryMarshal.GetReference(highFrequencySums);
+        ref float blue = ref MemoryMarshal.GetReference(blueSums);
+        int i = 0;
+        if (Vector512.IsHardwareAccelerated)
+        {
+            nuint vectors = count.Vector512Count<float>();
+            for (nuint vector = 0; vector < vectors; vector++, i += Vector512<float>.Count)
+            {
+                nuint x = (nuint)i;
+                Vector512<float> erosion = Vector512.LoadUnsafe(ref value, x);
+                Vector512<float> highFrequency = Vector512.LoadUnsafe(ref high, x);
+                ModulateBlock(erosion, Vector512.LoadUnsafe(ref gamma, x), highFrequency, Vector512.LoadUnsafe(ref blue, x), multiplier, offset)
+                    .StoreUnsafe(ref value, x);
+            }
+        }
+
+        if (Vector256.IsHardwareAccelerated)
+        {
+            nuint vectors = (count - i).Vector256Count<float>();
+            for (nuint vector = 0; vector < vectors; vector++, i += Vector256<float>.Count)
+            {
+                nuint x = (nuint)i;
+                Vector256<float> erosion = Vector256.LoadUnsafe(ref value, x);
+                Vector256<float> highFrequency = Vector256.LoadUnsafe(ref high, x);
+                ModulateBlock(erosion, Vector256.LoadUnsafe(ref gamma, x), highFrequency, Vector256.LoadUnsafe(ref blue, x), multiplier, offset)
+                    .StoreUnsafe(ref value, x);
+            }
+        }
+
+        if (Vector128.IsHardwareAccelerated)
+        {
+            nuint vectors = (count - i).Vector128Count<float>();
+            for (nuint vector = 0; vector < vectors; vector++, i += Vector128<float>.Count)
+            {
+                nuint x = (nuint)i;
+                Vector128<float> erosion = Vector128.LoadUnsafe(ref value, x);
+                Vector128<float> highFrequency = Vector128.LoadUnsafe(ref high, x);
+                ModulateBlock(erosion, Vector128.LoadUnsafe(ref gamma, x), highFrequency, Vector128.LoadUnsafe(ref blue, x), multiplier, offset)
+                    .StoreUnsafe(ref value, x);
+            }
+        }
+
+        for (; i < count; i++)
+        {
+            nuint x = (nuint)i;
+            Unsafe.Add(ref value, x) = ModulateBlock(
+                Unsafe.Add(ref value, x),
+                Unsafe.Add(ref gamma, x),
+                Unsafe.Add(ref high, x),
+                Unsafe.Add(ref blue, x),
+                multiplier,
+                offset);
+        }
+    }
+
+    /// <summary>
+    /// Averages each group of four adjacent values: destination[c] = (((sums[4c] + sums[4c + 1]) + sums[4c + 2]) + sums[4c + 3]) * 0.25.
+    /// </summary>
+    /// <param name="sums">The column sums of the four rows of one cell row. It has at least four values for each cell.</param>
+    /// <param name="destination">The average of each cell.</param>
+    /// <remarks>
+    /// <para>
+    /// Each vector step loads four registers of consecutive sums and transposes each 128-bit group as a 4x4 matrix. Each 128-bit
+    /// group holds the four sums of one cell, so register k then holds sum k of every cell. The adds run in the scalar order in each
+    /// lane, so every width gives the scalar result bit for bit.
+    /// </para>
+    /// <para>
+    /// Group g of register r holds cell (r * G) + g, where G is the group count of the register. After the transpose, lane (4 * g) + r
+    /// holds that cell. One shuffle puts the cells in order: lane c reads lane (4 * (c % G)) + (c / G). With one group, the lanes are
+    /// already in order. The scalar loop handles the cells after the last whole vector.
+    /// </para>
+    /// </remarks>
+    private static void AverageCells(ReadOnlySpan<float> sums, Span<float> destination)
+    {
+        int count = destination.Length;
+        ref float source = ref MemoryMarshal.GetReference(sums);
+        ref float output = ref MemoryMarshal.GetReference(destination);
+        int cell = 0;
+        if (Vector512.IsHardwareAccelerated)
+        {
+            nuint vectors = count.Vector512Count<float>();
+            for (nuint vector = 0; vector < vectors; vector++, cell += Vector512<float>.Count)
+            {
+                nuint start = (nuint)cell * 4;
+                SimdUtils.Transpose4(
+                    Vector512.LoadUnsafe(ref source, start),
+                    Vector512.LoadUnsafe(ref source, start + 16),
+                    Vector512.LoadUnsafe(ref source, start + 32),
+                    Vector512.LoadUnsafe(ref source, start + 48),
+                    out Vector512<float> sum0,
+                    out Vector512<float> sum1,
+                    out Vector512<float> sum2,
+                    out Vector512<float> sum3);
+
+                Vector512<float> average = (((sum0 + sum1) + sum2) + sum3) * Vector512.Create(.25F);
+                Vector512.Shuffle(average, Vector512.Create(0, 4, 8, 12, 1, 5, 9, 13, 2, 6, 10, 14, 3, 7, 11, 15)).StoreUnsafe(ref output, (nuint)cell);
+            }
+        }
+
+        if (Vector256.IsHardwareAccelerated)
+        {
+            nuint vectors = (count - cell).Vector256Count<float>();
+            for (nuint vector = 0; vector < vectors; vector++, cell += Vector256<float>.Count)
+            {
+                nuint start = (nuint)cell * 4;
+                SimdUtils.Transpose4(
+                    Vector256.LoadUnsafe(ref source, start),
+                    Vector256.LoadUnsafe(ref source, start + 8),
+                    Vector256.LoadUnsafe(ref source, start + 16),
+                    Vector256.LoadUnsafe(ref source, start + 24),
+                    out Vector256<float> sum0,
+                    out Vector256<float> sum1,
+                    out Vector256<float> sum2,
+                    out Vector256<float> sum3);
+
+                Vector256<float> average = (((sum0 + sum1) + sum2) + sum3) * Vector256.Create(.25F);
+                Vector256.Shuffle(average, Vector256.Create(0, 4, 1, 5, 2, 6, 3, 7)).StoreUnsafe(ref output, (nuint)cell);
+            }
+        }
+
+        if (Vector128.IsHardwareAccelerated)
+        {
+            nuint vectors = (count - cell).Vector128Count<float>();
+            for (nuint vector = 0; vector < vectors; vector++, cell += Vector128<float>.Count)
+            {
+                nuint start = (nuint)cell * 4;
+                SimdUtils.Transpose4(
+                    Vector128.LoadUnsafe(ref source, start),
+                    Vector128.LoadUnsafe(ref source, start + 4),
+                    Vector128.LoadUnsafe(ref source, start + 8),
+                    Vector128.LoadUnsafe(ref source, start + 12),
+                    out Vector128<float> sum0,
+                    out Vector128<float> sum1,
+                    out Vector128<float> sum2,
+                    out Vector128<float> sum3);
+
+                ((((sum0 + sum1) + sum2) + sum3) * Vector128.Create(.25F)).StoreUnsafe(ref output, (nuint)cell);
+            }
+        }
+
+        for (; cell < count; cell++)
+        {
+            ref float start = ref Unsafe.Add(ref source, (nuint)cell * 4);
+            Unsafe.Add(ref output, (nuint)cell) = (((start + Unsafe.Add(ref start, 1)) + Unsafe.Add(ref start, 2)) + Unsafe.Add(ref start, 3)) * .25F;
+        }
     }
 
     /// <summary>
     /// Replaces each value with its absolute deviation from the median.
     /// </summary>
-    private readonly struct AbsoluteDeviationOperator : TensorPrimitives_.IUnaryOperator
+    /// <remarks>
+    /// The operator is its own state. The static members read the median from the state.
+    /// </remarks>
+    private readonly struct AbsoluteDeviationOperator : TensorPrimitives_.IUnaryOperator<AbsoluteDeviationOperator>
     {
         /// <summary>
         /// The median of the values.
@@ -2126,16 +2549,19 @@ internal static class JxlAdaptiveQuantization
         public AbsoluteDeviationOperator(float median) => this.median = median;
 
         /// <inheritdoc />
-        public float Invoke(float value) => MathF.Abs(value - this.median);
+        public static float Invoke(float value, in AbsoluteDeviationOperator state) => MathF.Abs(value - state.median);
 
         /// <inheritdoc />
-        public Vector128<float> Invoke(Vector128<float> value) => Vector128.Abs(value - Vector128.Create(this.median));
+        public static Vector128<float> Invoke(Vector128<float> value, in AbsoluteDeviationOperator state)
+            => Vector128.Abs(value - Vector128.Create(state.median));
 
         /// <inheritdoc />
-        public Vector256<float> Invoke(Vector256<float> value) => Vector256.Abs(value - Vector256.Create(this.median));
+        public static Vector256<float> Invoke(Vector256<float> value, in AbsoluteDeviationOperator state)
+            => Vector256.Abs(value - Vector256.Create(state.median));
 
         /// <inheritdoc />
-        public Vector512<float> Invoke(Vector512<float> value) => Vector512.Abs(value - Vector512.Create(this.median));
+        public static Vector512<float> Invoke(Vector512<float> value, in AbsoluteDeviationOperator state)
+            => Vector512.Abs(value - Vector512.Create(state.median));
     }
 
     /// <summary>
@@ -2146,7 +2572,7 @@ internal static class JxlAdaptiveQuantization
     /// The clamped value is positive, so truncation rounds the unclamped value to nearest.
     /// Every width uses the same operations in the same order as the scalar form, so all widths give the same results.
     /// </remarks>
-    private readonly struct RawQuantizerOperator : JxlSampleConverter.IConversionOperator<float, int>
+    private readonly struct RawQuantizerOperator : JxlSampleConverter.IConversionOperator<float, int, RawQuantizerOperator>
     {
         /// <summary>
         /// The inverse global scale, 65536 / globalScale.
@@ -2161,60 +2587,34 @@ internal static class JxlAdaptiveQuantization
 
         /// <inheritdoc />
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        public int Invoke(float value)
+        public static int Invoke(float value, in RawQuantizerOperator state)
         {
-            float scaled = (value * this.inverseScale) + .5F;
+            float scaled = (value * state.inverseScale) + .5F;
             return (int)MathF.Max(1F, MathF.Min(scaled, MaximumQuantizer));
         }
 
         /// <inheritdoc />
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        public Vector128<int> Invoke(Vector128<float> value)
+        public static Vector128<int> Invoke(Vector128<float> value, in RawQuantizerOperator state)
         {
-            Vector128<float> scaled = (value * Vector128.Create(this.inverseScale)) + Vector128.Create(.5F);
+            Vector128<float> scaled = (value * Vector128.Create(state.inverseScale)) + Vector128.Create(.5F);
             return Vector128.ConvertToInt32(Vector128.Max(Vector128<float>.One, Vector128.Min(scaled, Vector128.Create((float)MaximumQuantizer))));
         }
 
         /// <inheritdoc />
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        public Vector256<int> Invoke(Vector256<float> value)
+        public static Vector256<int> Invoke(Vector256<float> value, in RawQuantizerOperator state)
         {
-            Vector256<float> scaled = (value * Vector256.Create(this.inverseScale)) + Vector256.Create(.5F);
+            Vector256<float> scaled = (value * Vector256.Create(state.inverseScale)) + Vector256.Create(.5F);
             return Vector256.ConvertToInt32(Vector256.Max(Vector256<float>.One, Vector256.Min(scaled, Vector256.Create((float)MaximumQuantizer))));
         }
 
         /// <inheritdoc />
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        public Vector512<int> Invoke(Vector512<float> value)
+        public static Vector512<int> Invoke(Vector512<float> value, in RawQuantizerOperator state)
         {
-            Vector512<float> scaled = (value * Vector512.Create(this.inverseScale)) + Vector512.Create(.5F);
+            Vector512<float> scaled = (value * Vector512.Create(state.inverseScale)) + Vector512.Create(.5F);
             return Vector512.ConvertToInt32(Vector512.Max(Vector512<float>.One, Vector512.Min(scaled, Vector512.Create((float)MaximumQuantizer))));
         }
-    }
-
-    /// <summary>
-    /// Holds the quantization statistics of one coefficient run.
-    /// </summary>
-    private struct RunStatistics
-    {
-        /// <summary>
-        /// The sum of |value - q|.
-        /// </summary>
-        public float Error;
-
-        /// <summary>
-        /// The sum of |q|.
-        /// </summary>
-        public float Values;
-
-        /// <summary>
-        /// The largest |value| where q is zero.
-        /// </summary>
-        public float MaxZeroError;
-
-        /// <summary>
-        /// The sum of |value| where q is nonzero.
-        /// </summary>
-        public float Highest;
     }
 }

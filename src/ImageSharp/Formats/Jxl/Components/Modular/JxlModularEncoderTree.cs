@@ -78,20 +78,37 @@ internal sealed class JxlModularEncoderTree : IDisposable
     /// Appends one node.
     /// </summary>
     /// <param name="node">The node.</param>
-    public void Add(in Node node)
+    public void Add(in Node node) => this.Append(1)[0] = node;
+
+    /// <summary>
+    /// Appends nodes that the caller writes.
+    /// </summary>
+    /// <param name="count">The number of nodes to append.</param>
+    /// <returns>
+    /// The appended nodes, in order. Their values are undefined until the caller writes them. The span is valid until the next append.
+    /// </returns>
+    /// <remarks>
+    /// A caller that knows its node count appends all nodes at once, so the storage grows at most once and the nodes are written
+    /// through one span instead of one storage lookup for each node.
+    /// </remarks>
+    public Span<Node> Append(int count)
     {
         Span<Node> nodes = this.owner.Memory.Span;
-        if (this.Count == nodes.Length)
+        int required = this.Count + count;
+        if (required > nodes.Length)
         {
-            // Double the storage. The old nodes move to the new storage before the old storage returns to the pool.
-            IMemoryOwner<Node> replacement = this.allocator.Allocate<Node>(nodes.Length * 2);
-            nodes[..this.Count].CopyTo(replacement.Memory.Span);
+            // At least double the storage. The old nodes move to the new storage before the old storage returns to the pool.
+            IMemoryOwner<Node> replacement = this.allocator.Allocate<Node>(Math.Max(required, nodes.Length * 2));
+            Span<Node> replacementNodes = replacement.Memory.Span;
+            nodes[..this.Count].CopyTo(replacementNodes);
             this.owner.Dispose();
             this.owner = replacement;
-            nodes = replacement.Memory.Span;
+            nodes = replacementNodes;
         }
 
-        nodes[this.Count++] = node;
+        Span<Node> appended = nodes.Slice(this.Count, count);
+        this.Count = required;
+        return appended;
     }
 
     /// <summary>

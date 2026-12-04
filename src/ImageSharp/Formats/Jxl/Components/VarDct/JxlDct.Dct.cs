@@ -720,6 +720,22 @@ internal static partial class JxlDct
         }
 
         Span<TLanes> storage = MemoryMarshal.Cast<float, TLanes>(scratch);
+        if (!inverse && length > 8)
+        {
+            for (int column = start; column < start + count; column += lanes)
+            {
+                ForwardLarge<TLanes, TOperator>(
+                    ref Unsafe.Add(ref input, column),
+                    sourceStride,
+                    ref Unsafe.Add(ref output, column),
+                    destinationStride,
+                    length,
+                    storage);
+            }
+
+            return;
+        }
+
         Span<TLanes> values = storage[..length];
         Span<TLanes> temporary = storage[length..];
         for (int column = start; column < start + count; column += lanes)
@@ -1089,6 +1105,53 @@ internal static partial class JxlDct
     }
 
     /// <summary>
+    /// Transforms large spatial axes directly from the source rows into normalized coefficient rows.
+    /// </summary>
+    /// <typeparam name="TLanes">Independent column values, with one column in each lane.</typeparam>
+    /// <typeparam name="TOperator">The arithmetic for those lanes.</typeparam>
+    /// <param name="source">The first input column. All input rows contain a complete lane batch.</param>
+    /// <param name="sourceStride">The distance between input rows, in floats.</param>
+    /// <param name="destination">The first output column.</param>
+    /// <param name="destinationStride">The distance between output rows, in floats.</param>
+    /// <param name="length">The number of rows. It is a power of two greater than eight.</param>
+    /// <param name="storage">The even and odd half-axes, followed by the recursive workspace.</param>
+    private static void ForwardLarge<TLanes, TOperator>(
+        ref float source, int sourceStride, ref float destination, int destinationStride, int length, Span<TLanes> storage)
+        where TLanes : unmanaged
+        where TOperator : struct, ILaneOperator<TLanes>
+    {
+        int half = length / 2;
+        Span<TLanes> even = storage[..half];
+        Span<TLanes> odd = storage.Slice(half, half);
+        ReadOnlySpan<float> multipliers = GetMultipliers(length);
+
+        // Pair the outermost spatial positions before moving inwards. Load each pair directly into the first butterfly stage
+        // so there is no copy of the unsplit axis. All input rows are consumed before the first output store.
+        for (int i = 0; i < half; i++)
+        {
+            TLanes first = TOperator.Load(ref Unsafe.Add(ref source, i * sourceStride));
+            TLanes last = TOperator.Load(ref Unsafe.Add(ref source, (length - i - 1) * sourceStride));
+            even[i] = TOperator.Add(first, last);
+            odd[i] = TOperator.Multiply(TOperator.Subtract(first, last), multipliers[i]);
+        }
+
+        Span<TLanes> temporary = storage[length..];
+        Forward<TLanes, TOperator>(even, temporary);
+        Forward<TLanes, TOperator>(odd, temporary);
+        CombineOdd<TLanes, TOperator>(odd);
+
+        // Each forward axis is normalized after completing the butterfly. Interleave into the destination stride as we store,
+        // so we also avoid a separate interleave and normalization pass over the axis.
+        float scale = 1F / length;
+        for (int i = 0; i < half; i++)
+        {
+            int row = 2 * i * destinationStride;
+            TOperator.Store(TOperator.Multiply(even[i], scale), ref Unsafe.Add(ref destination, row));
+            TOperator.Store(TOperator.Multiply(odd[i], scale), ref Unsafe.Add(ref destination, row + destinationStride));
+        }
+    }
+
+    /// <summary>
     /// Applies the forward radix-two network without its final normalization.
     /// </summary>
     /// <typeparam name="TLanes">The independent column lanes.</typeparam>
@@ -1113,6 +1176,20 @@ internal static partial class JxlDct
             return;
         }
 
+        // As in the inverse transform, the small axes fit in registers. The fixed butterflies preserve the same evaluation
+        // order and avoid splitting and copying the same lane rows through the remaining recursion levels.
+        if (length == 4)
+        {
+            Forward4<TLanes, TOperator>(ref values[0], ref values[1], ref values[2], ref values[3]);
+            return;
+        }
+
+        if (length == 8)
+        {
+            Forward8<TLanes, TOperator>(ref values[0], ref values[1], ref values[2], ref values[3], ref values[4], ref values[5], ref values[6], ref values[7]);
+            return;
+        }
+
         int half = length / 2;
         Span<TLanes> even = temporary[..half];
         Span<TLanes> odd = temporary.Slice(half, half);
@@ -1125,18 +1202,31 @@ internal static partial class JxlDct
 
         Forward<TLanes, TOperator>(even, temporary[length..]);
         Forward<TLanes, TOperator>(odd, temporary[length..]);
-
-        // Increasing traversal preserves the next coefficient until it has been used. The final odd coefficient is unchanged.
-        odd[0] = TOperator.MultiplyAdd(odd[0], RootTwo, odd[1]);
-        for (int i = 1; i < half - 1; i++)
-        {
-            odd[i] = TOperator.Add(odd[i], odd[i + 1]);
-        }
+        CombineOdd<TLanes, TOperator>(odd);
 
         for (int i = 0; i < half; i++)
         {
             values[2 * i] = even[i];
             values[(2 * i) + 1] = odd[i];
+        }
+    }
+
+    /// <summary>
+    /// Finishes the odd frequencies of a forward radix-two butterfly in place.
+    /// </summary>
+    /// <typeparam name="TLanes">Independent column lanes.</typeparam>
+    /// <typeparam name="TOperator">The arithmetic for those lanes.</typeparam>
+    /// <param name="odd">The transformed odd half-axis.</param>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static void CombineOdd<TLanes, TOperator>(Span<TLanes> odd)
+        where TLanes : unmanaged
+        where TOperator : struct, ILaneOperator<TLanes>
+    {
+        // Increasing traversal preserves the next coefficient until it has been used. The final odd coefficient is unchanged.
+        odd[0] = TOperator.MultiplyAdd(odd[0], RootTwo, odd[1]);
+        for (int i = 1; i < odd.Length - 1; i++)
+        {
+            odd[i] = TOperator.Add(odd[i], odd[i + 1]);
         }
     }
 

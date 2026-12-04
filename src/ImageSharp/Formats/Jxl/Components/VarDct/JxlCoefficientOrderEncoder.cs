@@ -17,15 +17,16 @@ namespace SixLabors.ImageSharp.Formats.Jxl.Components.VarDct;
 /// </summary>
 /// <remarks>
 /// <para>
-/// One instance counts the zero coefficients of one pass. Call <see cref="AddBlock"/> for the first block of each transform,
-/// then <see cref="ComputeOrders"/>. The orders move coefficient positions with more zeros to the end of the scan.
+/// One instance serves every area and pass of a frame. The caller owns the zero counts: one count set of <see cref="CountSetLength"/>
+/// counts, cleared before each area. Call <see cref="AddBlock"/> for the first block of each counted transform, then
+/// <see cref="ComputeOrders"/> for each pass. The orders move coefficient positions with more zeros to the end of the scan.
 /// </para>
 /// <para>
 /// A strategy map has one byte for each 8x8 block: the raw strategy shifted left by one, with bit zero set on the first block
 /// of each transform. Every block that a transform covers holds the strategy of that transform. This is the libjxl layout.
 /// </para>
 /// </remarks>
-internal sealed class JxlCoefficientOrderEncoder : IDisposable
+internal sealed class JxlCoefficientOrderEncoder
 {
     /// <summary>
     /// The length of a pass order table: all 13 families with their 3 components, in 64-coefficient units times 64.
@@ -94,37 +95,21 @@ internal sealed class JxlCoefficientOrderEncoder : IDisposable
     private const ulong SampleThreshold = (ulong)(uint.MaxValue * .5D);
 
     /// <summary>
-    /// The zero count of each coefficient position, for the order families that can change. Null when no order can change.
-    /// </summary>
-    private readonly IMemoryOwner<long>? zeroCounts;
-
-    /// <summary>
-    /// The order families that the transforms of the frame use.
-    /// </summary>
-    private readonly uint usedOrders;
-
-    /// <summary>
-    /// The order families that the encoder can change.
-    /// </summary>
-    private readonly uint customizableOrders;
-
-    /// <summary>
-    /// The start of each family in <see cref="zeroCounts"/>: its 3 components follow each other. Unused for families that cannot change.
+    /// The start of each family in one count set: the zero counts of its 3 components, then the number of counted transforms. Unused
+    /// for families that cannot change.
     /// </summary>
     private readonly InlineArray13<int> countOffsets;
 
     /// <summary>
-    /// Initializes a new instance of the <see cref="JxlCoefficientOrderEncoder"/> class for one pass.
+    /// Initializes a new instance of the <see cref="JxlCoefficientOrderEncoder"/> class for one frame.
     /// </summary>
-    /// <param name="allocator">The allocator for the zero counts.</param>
-    /// <param name="usedOrders">The used order families from <see cref="ComputeUsedOrders"/>.</param>
-    /// <param name="customizableOrders">The order families that can change, from <see cref="ComputeUsedOrders"/>.</param>
-    public JxlCoefficientOrderEncoder(MemoryAllocator allocator, uint usedOrders, uint customizableOrders)
+    /// <param name="customizableOrders">
+    /// The order families that can change in any area of the frame: the union of the masks from <see cref="ComputeUsedOrders"/>.
+    /// </param>
+    public JxlCoefficientOrderEncoder(uint customizableOrders)
     {
-        this.usedOrders = usedOrders;
-        this.customizableOrders = customizableOrders;
-
-        // Counts are needed only for the families that can change. Each one holds 3 components of its order size.
+        // Counts are needed only for the families that can change. Each one holds 3 components of its order size, then the number of
+        // counted transforms.
         int length = 0;
         ReadOnlySpan<byte> representatives = JxlCoefficientOrder.OrderFamilyStrategies;
         for (int family = 0; family < JxlCoefficientOrder.OrderCount; family++)
@@ -132,14 +117,11 @@ internal sealed class JxlCoefficientOrderEncoder : IDisposable
             if ((customizableOrders & (1U << family)) != 0)
             {
                 this.countOffsets[family] = length;
-                length += 3 * JxlCoefficientOrder.GetCoefficientOrderSize(representatives[family]);
+                length += (3 * JxlCoefficientOrder.GetCoefficientOrderSize(representatives[family])) + 1;
             }
         }
 
-        if (length != 0)
-        {
-            this.zeroCounts = allocator.Allocate<long>(length, AllocationOptions.Clean);
-        }
+        this.CountSetLength = length;
     }
 
     /// <summary>
@@ -152,6 +134,12 @@ internal sealed class JxlCoefficientOrderEncoder : IDisposable
         100, 108, 172, 236, 300, 332, 364, 396, 652, 908,
         1164, 1292, 1420, 1548, 2572, 3596, 4620, 5132, 5644, OrderTableBlocks
     ];
+
+    /// <summary>
+    /// Gets the number of counts of one count set: the zero counts and the transform count of each family that can change. It is 0
+    /// when no family can change.
+    /// </summary>
+    public int CountSetLength { get; }
 
     /// <summary>
     /// Gets the offset of one component order in a pass order table of <see cref="OrderTableLength"/> entries.
@@ -233,59 +221,77 @@ internal sealed class JxlCoefficientOrderEncoder : IDisposable
     /// Counts the zero values that one counted transform reads. The counts go to the order family of the transform.
     /// </summary>
     /// <remarks>
-    /// Call this method only for a counted transform whose order family can change. The caller makes these calls only when some order
-    /// family can change. In that case, the constructor allocates the zero counts.
+    /// Call this method only for a counted transform whose order family can change. The last count of the family is the number of
+    /// counted transforms. <see cref="ComputeOrders"/> uses it for the positions outside a pass.
     /// </remarks>
+    /// <param name="zeroCounts">One count set of <see cref="CountSetLength"/> counts.</param>
     /// <param name="strategy">The raw strategy of the transform, from 0 to 26.</param>
     /// <param name="x">The X values that the transform counts, in the coefficient layout of its order family.</param>
     /// <param name="y">The Y values that the transform counts, in the coefficient layout of its order family.</param>
     /// <param name="b">The B values that the transform counts, in the coefficient layout of its order family.</param>
-    public void AddBlock(byte strategy, ReadOnlySpan<int> x, ReadOnlySpan<int> y, ReadOnlySpan<int> b)
+    public void AddBlock(Span<long> zeroCounts, byte strategy, ReadOnlySpan<int> x, ReadOnlySpan<int> y, ReadOnlySpan<int> b)
     {
         int family = JxlCoefficientOrder.StrategyOrderFamilies[strategy];
         int size = JxlCoefficientOrder.GetCoefficientOrderSize(strategy);
-        Span<long> counts = this.zeroCounts!.Memory.Span.Slice(this.countOffsets[family], 3 * size);
+        Span<long> counts = zeroCounts.Slice(this.countOffsets[family], (3 * size) + 1);
         CountZeros(x, counts[..size]);
         CountZeros(y, counts.Slice(size, size));
         CountZeros(b, counts.Slice(2 * size, size));
+        counts[3 * size]++;
     }
 
     /// <summary>
-    /// Computes the orders of the pass from the zero counts.
+    /// Computes the orders of one pass from the zero counts of one area.
     /// </summary>
     /// <remarks>
+    /// <para>
     /// Each order is the natural order, stably sorted by the zero count of each position divided by the square root of the
     /// order size. The lowest-frequency positions stay first. A family whose sorted orders equal the natural orders for all
     /// 3 components is not sent. A used family that cannot change gets the natural order. Families of earlier frames or
     /// passes keep their orders.
+    /// </para>
+    /// <para>
+    /// libjxl counts the zeros of the split coefficients of a pass. A split value outside the pass is zero, so each counted transform
+    /// counts a zero there. Thus the count of a position outside the pass region is the number of counted transforms, and the count of
+    /// a position inside it is the zero count of the whole coefficients. The region is the rectangle of the upper limit without the
+    /// rectangle of the lower limit. Limit n is n * columns by n * rows coefficients at the start of the coefficient layout of a
+    /// transform that covers columns by rows blocks, with columns at least rows. The limits 0 and 8 cover the whole layout, so the
+    /// counts are used as they are.
+    /// </para>
     /// </remarks>
-    /// <param name="previousUsedOrders">The used order families of the earlier frames. Their orders do not change.</param>
+    /// <param name="zeroCounts">One count set of <see cref="CountSetLength"/> counts.</param>
+    /// <param name="usedOrders">The order families that the transforms of the area use.</param>
+    /// <param name="customizableOrders">The order families that can change in the area.</param>
+    /// <param name="lowerLimit">The frequency limit of the earlier passes: 0, or the lower limit of the pass of a progressive frame.</param>
+    /// <param name="upperLimit">The frequency limit of the pass: 8, or the upper limit of the pass of a progressive frame.</param>
+    /// <param name="previousUsedOrders">The used order families of the earlier areas. Their orders do not change.</param>
     /// <param name="allUsedOrders">The sent order families of this pass. The families sent by this call are added.</param>
     /// <param name="orders">The pass order table of <see cref="OrderTableLength"/> scan positions.</param>
-    /// <param name="allocator">The allocator for the sort keys and the natural order.</param>
+    /// <param name="keys">Scratch for the sort keys of the largest used order.</param>
+    /// <param name="natural">Scratch for the natural order of the largest used order.</param>
     /// <param name="cancellationToken">The token checked for each family.</param>
     public void ComputeOrders(
+        ReadOnlySpan<long> zeroCounts,
+        uint usedOrders,
+        uint customizableOrders,
+        int lowerLimit,
+        int upperLimit,
         uint previousUsedOrders,
         ref uint allUsedOrders,
         Span<uint> orders,
-        MemoryAllocator allocator,
+        Span<ulong> keys,
+        Span<uint> natural,
         CancellationToken cancellationToken)
     {
-        uint currentUsedOrders = this.customizableOrders;
-        uint pending = this.usedOrders & ~previousUsedOrders & ~allUsedOrders;
+        uint currentUsedOrders = customizableOrders;
+        uint pending = usedOrders & ~previousUsedOrders & ~allUsedOrders;
         if (pending == 0)
         {
             allUsedOrders |= currentUsedOrders;
             return;
         }
 
-        // Size the scratch for the largest order that this call computes.
         ReadOnlySpan<byte> representatives = JxlCoefficientOrder.OrderFamilyStrategies;
-        int maximumSize = GetMaximumOrderSize(pending);
-        using IMemoryOwner<ulong> keyOwner = allocator.Allocate<ulong>(maximumSize);
-        using IMemoryOwner<uint> naturalOwner = allocator.Allocate<uint>(maximumSize);
-        Span<ulong> keys = keyOwner.Memory.Span;
-        ReadOnlySpan<long> allCounts = this.zeroCounts is null ? [] : this.zeroCounts.Memory.Span;
         for (int family = 0; family < JxlCoefficientOrder.OrderCount; family++)
         {
             uint bit = 1U << family;
@@ -297,15 +303,15 @@ internal sealed class JxlCoefficientOrderEncoder : IDisposable
             cancellationToken.ThrowIfCancellationRequested();
             byte strategy = representatives[family];
             int size = JxlCoefficientOrder.GetCoefficientOrderSize(strategy);
-            Span<uint> natural = naturalOwner.Memory.Span[..size];
-            JxlCoefficientOrder.WriteNaturalCoefficientOrder(strategy, natural, cancellationToken);
+            Span<uint> familyNatural = natural[..size];
+            JxlCoefficientOrder.WriteNaturalCoefficientOrder(strategy, familyNatural, cancellationToken);
 
             // A used order that is not sent must be the natural order, because the decoder uses the natural order for it.
             if ((bit & currentUsedOrders) == 0)
             {
                 for (int component = 0; component < 3; component++)
                 {
-                    natural.CopyTo(orders.Slice(GetOrderOffset(family, component), size));
+                    familyNatural.CopyTo(orders.Slice(GetOrderOffset(family, component), size));
                 }
 
                 continue;
@@ -316,9 +322,22 @@ internal sealed class JxlCoefficientOrderEncoder : IDisposable
             float inverseSquareRoot = (float)(1D / Math.Sqrt(size));
             int lowestFrequencyCount = size / CoefficientBlockArea;
             bool isNondefault = false;
+
+            // The pass region in the layout of the family. All strategies of a family have the same longer and shorter side. A layout
+            // row has 8 * columns values, a power of two, so a shift and a mask give the row and the column of a position.
+            int columns = Math.Max(JxlCoefficientOrder.StrategyWidths[strategy], JxlCoefficientOrder.StrategyHeights[strategy]);
+            int rows = Math.Min(JxlCoefficientOrder.StrategyWidths[strategy], JxlCoefficientOrder.StrategyHeights[strategy]);
+            int rowShift = BitOperations.Log2((uint)(8 * columns));
+            int columnMask = (8 * columns) - 1;
+            int lowerRows = rows * lowerLimit;
+            int lowerColumns = columns * lowerLimit;
+            int upperRows = rows * upperLimit;
+            int upperColumns = columns * upperLimit;
+            ReadOnlySpan<long> familyCounts = zeroCounts.Slice(this.countOffsets[family], (3 * size) + 1);
+            long transformCount = familyCounts[3 * size];
             for (int component = 0; component < 3; component++)
             {
-                ReadOnlySpan<long> counts = allCounts.Slice(this.countOffsets[family] + (component * size), size);
+                ReadOnlySpan<long> counts = familyCounts.Slice(component * size, size);
                 Span<ulong> componentKeys = keys[..size];
 
                 // libjxl sets the count of each lowest-frequency position to -1. Then -1 / sqrt(size) + 0.1 truncates to zero,
@@ -330,7 +349,12 @@ internal sealed class JxlCoefficientOrderEncoder : IDisposable
 
                 for (int i = lowestFrequencyCount; i < size; i++)
                 {
-                    ulong count = (ulong)((counts[(int)natural[i]] * inverseSquareRoot) + .1F);
+                    int position = (int)familyNatural[i];
+                    int row = position >> rowShift;
+                    int column = position & columnMask;
+                    bool inPass = row < upperRows && column < upperColumns && (row >= lowerRows || column >= lowerColumns);
+                    long zeroCount = inPass ? counts[position] : transformCount;
+                    ulong count = (ulong)((zeroCount * inverseSquareRoot) + .1F);
                     componentKeys[i] = (count << 16) | (uint)i;
                 }
 
@@ -340,9 +364,9 @@ internal sealed class JxlCoefficientOrderEncoder : IDisposable
                 Span<uint> order = orders.Slice(GetOrderOffset(family, component), size);
                 for (int i = 0; i < size; i++)
                 {
-                    uint position = natural[(int)(componentKeys[i] & 0xFFFF)];
+                    uint position = familyNatural[(int)(componentKeys[i] & 0xFFFF)];
                     order[i] = position;
-                    isNondefault |= position != natural[i];
+                    isNondefault |= position != familyNatural[i];
                 }
             }
 
@@ -388,7 +412,10 @@ internal sealed class JxlCoefficientOrderEncoder : IDisposable
     /// </remarks>
     /// <param name="sentOrders">The sent order families of the pass.</param>
     /// <param name="orders">The pass order table.</param>
-    /// <param name="allocator">The allocator for the permutation scratch.</param>
+    /// <param name="scratch">
+    /// Scratch for the natural order, its inverse, the Lehmer code and the Fenwick tree of the largest sent order: 4 times the
+    /// <see cref="GetMaximumOrderSize"/> of the sent orders, plus one.
+    /// </param>
     /// <param name="values">The token values, at least <see cref="GetMaximumTokenCount"/> long.</param>
     /// <param name="contexts">The token contexts, from 0 to 7, with the same length.</param>
     /// <param name="cancellationToken">The token checked for each family.</param>
@@ -396,7 +423,7 @@ internal sealed class JxlCoefficientOrderEncoder : IDisposable
     public static int TokenizeOrders(
         uint sentOrders,
         ReadOnlySpan<uint> orders,
-        MemoryAllocator allocator,
+        Span<uint> scratch,
         Span<uint> values,
         Span<uint> contexts,
         CancellationToken cancellationToken)
@@ -408,8 +435,6 @@ internal sealed class JxlCoefficientOrderEncoder : IDisposable
 
         // The scratch holds the natural order, its inverse, the Lehmer code and the Fenwick tree of the largest sent order.
         int maximumSize = GetMaximumOrderSize(sentOrders);
-        using IMemoryOwner<uint> scratchOwner = allocator.Allocate<uint>((4 * maximumSize) + 1);
-        Span<uint> scratch = scratchOwner.Memory.Span;
         ReadOnlySpan<byte> representatives = JxlCoefficientOrder.OrderFamilyStrategies;
         int tokenCount = 0;
         for (int family = 0; family < JxlCoefficientOrder.OrderCount; family++)
@@ -763,9 +788,6 @@ internal sealed class JxlCoefficientOrderEncoder : IDisposable
         return thresholdCount;
     }
 
-    /// <inheritdoc/>
-    public void Dispose() => this.zeroCounts?.Dispose();
-
     /// <summary>
     /// Adds one to the count of each position that holds a zero coefficient.
     /// </summary>
@@ -866,7 +888,7 @@ internal sealed class JxlCoefficientOrderEncoder : IDisposable
     /// </summary>
     /// <param name="families">The nonzero mask of order families.</param>
     /// <returns>The largest number of coefficients of one family order.</returns>
-    private static int GetMaximumOrderSize(uint families)
+    public static int GetMaximumOrderSize(uint families)
     {
         int maximum = 0;
         ReadOnlySpan<byte> representatives = JxlCoefficientOrder.OrderFamilyStrategies;

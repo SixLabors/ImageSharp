@@ -88,6 +88,26 @@ internal sealed class JxlModularTokenizer : IDisposable
     private IMemoryOwner<int>? lookupStack;
 
     /// <summary>
+    /// The reduced tree that built the current <see cref="lookupTable"/>.
+    /// </summary>
+    private IMemoryOwner<JxlModularTree.Node>? lookupNodes;
+
+    /// <summary>
+    /// The node count of the tree in <see cref="lookupNodes"/>, or 0 when no table is built from it.
+    /// </summary>
+    private int lookupNodeCount;
+
+    /// <summary>
+    /// The result of the build of the current <see cref="lookupTable"/>: whether the table is complete.
+    /// </summary>
+    private bool lookupTableComplete;
+
+    /// <summary>
+    /// The context histograms of the weighted predictor cost estimate. Each estimate clears the histograms of each channel.
+    /// </summary>
+    private IMemoryOwner<uint>? weightedCostHistograms;
+
+    /// <summary>
     /// Indicates whether the scratch buffers have been released.
     /// </summary>
     private bool isDisposed;
@@ -286,6 +306,40 @@ internal sealed class JxlModularTokenizer : IDisposable
         Span<uint> values,
         Span<uint> contexts)
     {
+        // The scratch serves the widest coded channel and the widest property range of the tree, so it is resolved once for the stream
+        // instead of once for each channel. A reduced channel tree reads no property past the range of the complete tree.
+        int maxWidth = 0;
+        foreach (JxlModularChannel channel in channels)
+        {
+            if (EndsStream(channel, maximumChannelSize))
+            {
+                break;
+            }
+
+            maxWidth = Math.Max(maxWidth, channel.IsEmpty ? 0 : channel.Width);
+        }
+
+        if (maxWidth == 0)
+        {
+            return 0;
+        }
+
+        int maxPropertyCount = JxlModularProperties.FirstReferenceProperty;
+        foreach (ref readonly JxlModularTree.Node node in tree)
+        {
+            maxPropertyCount = Math.Max(maxPropertyCount, node.Property + 1);
+        }
+
+        // ComputeReferenceRows writes all rows of each reference channel, so the rows end at a whole reference group.
+        maxPropertyCount = GetPropertyRowCount(maxPropertyCount);
+
+        // The lookup table has a fixed length, so it is allocated once and keeps its contents between streams.
+        Span<JxlModularTree.Node> reduced = this.workspace.PrepareChannelTree(tree.Length);
+        Span<int> table = Prepare(ref this.lookupTable, LookupLength, this.allocator);
+        Span<int> properties = Prepare(ref this.properties, maxPropertyCount * maxWidth, this.allocator);
+        Span<int> errors = this.workspace.PrepareErrors(maxWidth);
+        Span<long> predictions = Prepare(ref this.weightedPredictions, maxWidth, this.allocator);
+
         int imageWidth = 0;
         int position = 0;
         for (int i = 0; i < channels.Length; i++)
@@ -306,7 +360,20 @@ internal sealed class JxlModularTokenizer : IDisposable
             imageWidth = Math.Max(imageWidth, channel.Width);
 
             int count = channel.Width * channel.Height;
-            this.TokenizeChannel(channels, i, streamId, tree, weightedPredictor, values.Slice(position, count), contexts.Slice(position, count));
+            this.TokenizeChannel(
+                channels,
+                i,
+                streamId,
+                tree,
+                weightedPredictor,
+                reduced,
+                table,
+                properties,
+                errors,
+                predictions,
+                values.Slice(position, count),
+                contexts.Slice(position, count));
+
             position += count;
         }
 
@@ -336,8 +403,7 @@ internal sealed class JxlModularTokenizer : IDisposable
         Span<int> errors = this.workspace.PrepareErrors(width);
         Span<int> errorProperties = Prepare(ref this.properties, width, this.allocator);
         Span<long> predictions = Prepare(ref this.weightedPredictions, width, this.allocator);
-        using IMemoryOwner<uint> histogramOwner = this.allocator.Allocate<uint>(WeightedCostContextCount * WeightedCostTokenCount);
-        Span<uint> histograms = histogramOwner.Memory.Span;
+        Span<uint> histograms = Prepare(ref this.weightedCostHistograms, WeightedCostContextCount * WeightedCostTokenCount, this.allocator);
         ReadOnlySpan<int> cutoffs = WeightedCostCutoffs;
         double entropyBits = 0;
         ulong extraBits = 0;
@@ -406,6 +472,8 @@ internal sealed class JxlModularTokenizer : IDisposable
             return;
         }
 
+        this.weightedCostHistograms?.Dispose();
+        this.lookupNodes?.Dispose();
         this.lookupStack?.Dispose();
         this.lookupTable?.Dispose();
         this.weightedPredictions?.Dispose();
@@ -422,6 +490,24 @@ internal sealed class JxlModularTokenizer : IDisposable
     /// <returns>True for a non-metadata channel wider or taller than the limit. Group streams code that channel.</returns>
     private static bool EndsStream(JxlModularChannel channel, int maximumChannelSize)
         => !channel.IsMetadata && (channel.Width > maximumChannelSize || channel.Height > maximumChannelSize);
+
+    /// <summary>
+    /// Gets the number of property rows for a tree that reads the properties below a count.
+    /// </summary>
+    /// <remarks>
+    /// A reference channel has <see cref="JxlModularProperties.PropertiesPerReference"/> rows, and
+    /// <see cref="JxlModularProperties.ComputeReferenceRows"/> writes all of them. So the row count goes up to the end of the last
+    /// reference channel that the tree reads.
+    /// </remarks>
+    /// <param name="propertyCount">The largest property that the tree reads plus one, at least the first reference property.</param>
+    /// <returns>The number of property rows.</returns>
+    private static int GetPropertyRowCount(int propertyCount)
+    {
+        int referenceCount = (propertyCount - JxlModularProperties.FirstReferenceProperty + JxlModularProperties.PropertiesPerReference - 1)
+            / JxlModularProperties.PropertiesPerReference;
+
+        return JxlModularProperties.FirstReferenceProperty + (referenceCount * JxlModularProperties.PropertiesPerReference);
+    }
 
     /// <summary>
     /// Replaces the weighted error properties of one row with the histogram bins of the weighted predictor cost estimate.
@@ -674,6 +760,11 @@ internal sealed class JxlModularTokenizer : IDisposable
     /// <param name="streamId">The value of property 1.</param>
     /// <param name="tree">The global tree.</param>
     /// <param name="weightedPredictor">The weighted predictor parameters.</param>
+    /// <param name="reduced">Scratch for the reduced tree, at least as long as <paramref name="tree"/>.</param>
+    /// <param name="table">The lookup table, <see cref="LookupLength"/> entries. It keeps its contents between channels.</param>
+    /// <param name="properties">Scratch for the property rows: the property range of the tree times the channel width.</param>
+    /// <param name="errors">Scratch for the weighted error rows of the channel width.</param>
+    /// <param name="predictions">Scratch for the weighted predictions of one row.</param>
     /// <param name="values">One value for each sample of the channel.</param>
     /// <param name="contexts">One context for each sample of the channel.</param>
     private void TokenizeChannel(
@@ -682,11 +773,15 @@ internal sealed class JxlModularTokenizer : IDisposable
         int streamId,
         ReadOnlySpan<JxlModularTree.Node> tree,
         JxlWeightedPredictor weightedPredictor,
+        Span<JxlModularTree.Node> reduced,
+        Span<int> table,
+        Span<int> properties,
+        Span<int> errors,
+        Span<long> predictions,
         Span<uint> values,
         Span<uint> contexts)
     {
         JxlModularChannel channel = channels[channelIndex];
-        Span<JxlModularTree.Node> reduced = this.workspace.PrepareChannelTree(tree.Length);
         int nodeCount = FilterTree(
             tree, reduced, channelIndex, streamId, out int propertyCount, out bool usesWeighted, out bool weightedOnly, out bool gradientOnly);
 
@@ -694,12 +789,34 @@ internal sealed class JxlModularTokenizer : IDisposable
 
         // A tree with one property and contexts only maps property values directly to contexts.
         // Weighted-only and gradient-only trees cannot both apply, because their leaves use different predictors.
-        Span<int> table = [];
         if (weightedOnly || gradientOnly)
         {
-            table = Prepare(ref this.lookupTable, LookupLength, this.allocator);
-            Span<int> stack = Prepare(ref this.lookupStack, LookupFrameLength * nodeCount, this.allocator);
-            if (!TryBuildLookupTable(nodes, table, stack))
+            // The table depends only on the reduced tree. The channels of a stream, and the same channels of other streams, often
+            // reduce to the same tree, so an equal tree keeps the table and its build result instead of filling 16384 entries again.
+            bool sameTree = nodeCount == this.lookupNodeCount;
+            if (sameTree)
+            {
+                ReadOnlySpan<JxlModularTree.Node> built = this.lookupNodes!.Memory.Span[..nodeCount];
+                for (int i = 0; i < nodeCount && sameTree; i++)
+                {
+                    ref readonly JxlModularTree.Node a = ref nodes[i];
+                    ref readonly JxlModularTree.Node b = ref built[i];
+                    sameTree = a.Property == b.Property && a.Value == b.Value && a.FirstChild == b.FirstChild
+                        && a.Predictor == b.Predictor && a.Multiplier == b.Multiplier;
+                }
+            }
+
+            if (!sameTree)
+            {
+                // Clear the cache first, so a failed allocation cannot leave a cache entry for a changed table.
+                this.lookupNodeCount = 0;
+                Span<int> stack = Prepare(ref this.lookupStack, LookupFrameLength * nodeCount, this.allocator);
+                this.lookupTableComplete = TryBuildLookupTable(nodes, table, stack);
+                nodes.CopyTo(Prepare(ref this.lookupNodes, nodeCount, this.allocator));
+                this.lookupNodeCount = nodeCount;
+            }
+
+            if (!this.lookupTableComplete)
             {
                 weightedOnly = false;
                 gradientOnly = false;
@@ -712,7 +829,7 @@ internal sealed class JxlModularTokenizer : IDisposable
 
         if (weightedOnly)
         {
-            this.TokenizeWeightedLookup(channel, weightedPredictor, table, values, contexts);
+            TokenizeWeightedLookup(channel, weightedPredictor, table, properties, errors, predictions, values, contexts);
             return;
         }
 
@@ -730,7 +847,7 @@ internal sealed class JxlModularTokenizer : IDisposable
 
         if (gradientOnly)
         {
-            this.TokenizeGradientLookup(channel, table, values, contexts);
+            TokenizeGradientLookup(channel, table, properties, values, contexts);
             return;
         }
 
@@ -739,7 +856,10 @@ internal sealed class JxlModularTokenizer : IDisposable
             // The zero predictor codes the raw signed carriers, also float bit patterns, in zigzag order without a subtraction.
             for (int y = 0; y < channel.Height; y++)
             {
-                JxlSampleConverter.Encode(channel.GetRow<int>(y), values.Slice(y * width, width), default(JxlSignedPacking.PackOperator));
+                JxlSampleConverter.Encode<int, uint, JxlSignedPacking.PackOperator, EmptyState>(
+                    channel.GetRow<int>(y),
+                    values.Slice(y * width, width),
+                    default);
             }
 
             contexts.Fill((uint)leaf.FirstChild);
@@ -766,10 +886,13 @@ internal sealed class JxlModularTokenizer : IDisposable
         }
 
         // The general paths select one leaf representation per channel, as the decoder does.
+        // The property rows use the channel width as stride. A tree that reads one row of a reference channel gets all rows of that
+        // reference channel, because ComputeReferenceRows writes all of them.
+        properties = properties[..(GetPropertyRowCount(propertyCount) * width)];
         if (singleLeaf)
         {
-            this.TokenizeTree<JxlModularTree.SingleLeafTreeOperator>(
-                channels, channelIndex, nodes, [], default, propertyCount, usesWeighted, weightedPredictor, values, contexts);
+            TokenizeTree<JxlModularTree.SingleLeafTreeOperator>(
+                channels, channelIndex, nodes, [], default, propertyCount, usesWeighted, weightedPredictor, properties, errors, predictions, values, contexts);
 
             return;
         }
@@ -777,15 +900,27 @@ internal sealed class JxlModularTokenizer : IDisposable
         JxlModularTree.Lookup lookup = JxlModularTree.PrepareLookup(nodes, (long)width * channel.Height, this.workspace);
         if (!lookup.IsEmpty)
         {
-            this.TokenizeTree<JxlModularTree.IntervalTreeOperator>(
-                channels, channelIndex, nodes, [], lookup, propertyCount, usesWeighted, weightedPredictor, values, contexts);
+            TokenizeTree<JxlModularTree.IntervalTreeOperator>(
+                channels, channelIndex, nodes, [], lookup, propertyCount, usesWeighted, weightedPredictor, properties, errors, predictions, values, contexts);
 
             return;
         }
 
         ReadOnlySpan<JxlModularTree.FlatNode> flatNodes = JxlModularTree.PrepareFlatTree(nodes, this.workspace);
-        this.TokenizeTree<JxlModularTree.FlatTreeOperator>(
-            channels, channelIndex, nodes, flatNodes, default, propertyCount, usesWeighted, weightedPredictor, values, contexts);
+        TokenizeTree<JxlModularTree.FlatTreeOperator>(
+            channels,
+            channelIndex,
+            nodes,
+            flatNodes,
+            default,
+            propertyCount,
+            usesWeighted,
+            weightedPredictor,
+            properties,
+            errors,
+            predictions,
+            values,
+            contexts);
     }
 
     /// <summary>
@@ -794,19 +929,23 @@ internal sealed class JxlModularTokenizer : IDisposable
     /// <param name="channel">The channel.</param>
     /// <param name="weightedPredictor">The weighted predictor parameters.</param>
     /// <param name="table">The context of each property 15 value.</param>
+    /// <param name="properties">Scratch for one property row of the channel width.</param>
+    /// <param name="errors">Scratch for the weighted error rows of the channel width.</param>
+    /// <param name="predictions">Scratch for the weighted predictions of one row.</param>
     /// <param name="values">One value for each sample.</param>
     /// <param name="contexts">One context for each sample.</param>
-    private void TokenizeWeightedLookup(
+    private static void TokenizeWeightedLookup(
         JxlModularChannel channel,
         JxlWeightedPredictor weightedPredictor,
         ReadOnlySpan<int> table,
+        Span<int> properties,
+        Span<int> errors,
+        Span<long> predictions,
         Span<uint> values,
         Span<uint> contexts)
     {
         int width = channel.Width;
-        Span<int> errors = this.workspace.PrepareErrors(width);
-        Span<int> propertyRow = Prepare(ref this.properties, width, this.allocator);
-        Span<long> predictions = Prepare(ref this.weightedPredictions, width, this.allocator);
+        Span<int> propertyRow = properties[..width];
         weightedPredictor.Reset(errors, width);
         PropertyLookupOperator lookup = new(table);
 
@@ -824,7 +963,7 @@ internal sealed class JxlModularTokenizer : IDisposable
                 propertyRow,
                 predictions);
 
-            JxlSampleConverter.Encode(propertyRow, contexts.Slice(y * width, width), lookup);
+            JxlSampleConverter.Encode<int, uint, PropertyLookupOperator, PropertyLookupOperator>(propertyRow, contexts.Slice(y * width, width), in lookup);
             PackWeightedResiduals(row, predictions, values.Slice(y * width, width));
         }
     }
@@ -834,12 +973,18 @@ internal sealed class JxlModularTokenizer : IDisposable
     /// </summary>
     /// <param name="channel">The channel.</param>
     /// <param name="table">The context of each property 9 value.</param>
+    /// <param name="properties">Scratch for one property row of the channel width.</param>
     /// <param name="values">One value for each sample.</param>
     /// <param name="contexts">One context for each sample.</param>
-    private void TokenizeGradientLookup(JxlModularChannel channel, ReadOnlySpan<int> table, Span<uint> values, Span<uint> contexts)
+    private static void TokenizeGradientLookup(
+        JxlModularChannel channel,
+        ReadOnlySpan<int> table,
+        Span<int> properties,
+        Span<uint> values,
+        Span<uint> contexts)
     {
         int width = channel.Width;
-        Span<int> propertyRow = Prepare(ref this.properties, width, this.allocator);
+        Span<int> propertyRow = properties[..width];
         PropertyLookupOperator lookup = new(table);
 
         // Every leaf predicts the clamped gradient without an offset or multiplier. Only the context changes with property 9.
@@ -850,7 +995,7 @@ internal sealed class JxlModularTokenizer : IDisposable
             ReadOnlySpan<int> topRow = y == 0 ? [] : channel.GetRow<int>(y - 1);
             JxlModularPredictor.PackGradientResiduals(0, row, topRow, values.Slice(y * width, width));
             JxlModularProperties.ComputeGradientRow(row, topRow, propertyRow);
-            JxlSampleConverter.Encode(propertyRow, contexts.Slice(y * width, width), lookup);
+            JxlSampleConverter.Encode<int, uint, PropertyLookupOperator, PropertyLookupOperator>(propertyRow, contexts.Slice(y * width, width), in lookup);
         }
     }
 
@@ -866,9 +1011,12 @@ internal sealed class JxlModularTokenizer : IDisposable
     /// <param name="propertyCount">The property range of the reduced tree.</param>
     /// <param name="usesWeighted">Whether the reduced tree reads property 15 or predictor 6.</param>
     /// <param name="weightedPredictor">The weighted predictor parameters.</param>
+    /// <param name="properties">The property rows, <paramref name="propertyCount"/> rows of the channel width.</param>
+    /// <param name="errors">Scratch for the weighted error rows of the channel width.</param>
+    /// <param name="predictions">Scratch for the weighted predictions of one row.</param>
     /// <param name="values">One value for each sample.</param>
     /// <param name="contexts">One context for each sample.</param>
-    private void TokenizeTree<TTreeOperator>(
+    private static void TokenizeTree<TTreeOperator>(
         ReadOnlySpan<JxlModularChannel> channels,
         int channelIndex,
         ReadOnlySpan<JxlModularTree.Node> nodes,
@@ -877,46 +1025,58 @@ internal sealed class JxlModularTokenizer : IDisposable
         int propertyCount,
         bool usesWeighted,
         JxlWeightedPredictor weightedPredictor,
+        Span<int> properties,
+        Span<int> errors,
+        Span<long> predictions,
         Span<uint> values,
         Span<uint> contexts)
         where TTreeOperator : struct, JxlModularTree.ITreeOperator
     {
         JxlModularChannel channel = channels[channelIndex];
         int width = channel.Width;
-        int referenceCount = (propertyCount - JxlModularProperties.FirstReferenceProperty + JxlModularProperties.PropertiesPerReference - 1)
-            / JxlModularProperties.PropertiesPerReference;
+        int referenceCount = (GetPropertyRowCount(propertyCount) - JxlModularProperties.FirstReferenceProperty) / JxlModularProperties.PropertiesPerReference;
 
-        // The property rows use the row width as stride. Row 15 also holds the weighted error property of a single weighted leaf.
-        Span<int> properties = TTreeOperator.UsesProperties || usesWeighted ? Prepare(ref this.properties, propertyCount * width, this.allocator) : [];
-        Span<int> errors = usesWeighted ? this.workspace.PrepareErrors(width) : [];
-        Span<long> predictions = usesWeighted ? Prepare(ref this.weightedPredictions, width, this.allocator) : [];
+        // Row 15 of the property rows also holds the weighted error property of a single weighted leaf.
         if (usesWeighted)
         {
             weightedPredictor.Reset(errors, width);
         }
 
+        // Find the properties that the splits read, and test whether every leaf has the same predictor, offset zero and
+        // multiplier one. Then the residual does not depend on the leaf, and only the context needs the tree walk.
+        InlineArray4<ulong> seenStorage = default;
+        Span<ulong> seen = seenStorage;
+        int sharedPredictor = -1;
+        bool sharedLeaf = true;
+        foreach (ref readonly JxlModularTree.Node node in nodes)
+        {
+            if (node.Property >= 0)
+            {
+                seen[node.Property >> 6] |= 1UL << (node.Property & 63);
+            }
+            else
+            {
+                sharedLeaf &= node.Value == 0 && node.Multiplier == 1 && (sharedPredictor < 0 || node.Predictor == sharedPredictor);
+                sharedPredictor = node.Predictor;
+            }
+        }
+
         // Copy only the properties that the splits read. The leaf selectors read them at their format indices.
+        // The reduced tree has no split on properties 0 and 1. Properties 2 through 14 come from one row pass. When property 9
+        // is the only one of them, the gradient row pass alone fills it with the same values.
         InlineArray256<byte> usedStorage = default;
         Span<byte> used = usedStorage;
         int usedCount = 0;
-        if (TTreeOperator.UsesProperties)
+        bool computeAll = false;
+        bool computeGradient = false;
+        for (int word = 0; word < seen.Length; word++)
         {
-            InlineArray4<ulong> seenStorage = default;
-            Span<ulong> seen = seenStorage;
-            foreach (ref readonly JxlModularTree.Node node in nodes)
+            for (ulong bits = seen[word]; bits != 0; bits &= bits - 1)
             {
-                if (node.Property >= 0)
-                {
-                    seen[node.Property >> 6] |= 1UL << (node.Property & 63);
-                }
-            }
-
-            for (int word = 0; word < seen.Length; word++)
-            {
-                for (ulong bits = seen[word]; bits != 0; bits &= bits - 1)
-                {
-                    used[usedCount++] = (byte)((word << 6) + BitOperations.TrailingZeroCount(bits));
-                }
+                int property = (word << 6) + BitOperations.TrailingZeroCount(bits);
+                used[usedCount++] = (byte)property;
+                computeGradient |= property == JxlModularProperties.GradientProperty;
+                computeAll |= property < JxlModularProperties.WeightedProperty && property != JxlModularProperties.GradientProperty;
             }
         }
 
@@ -930,7 +1090,15 @@ internal sealed class JxlModularTokenizer : IDisposable
             // All properties except 15 are vector row operations. Property 15 and the weighted prediction are serial.
             if (TTreeOperator.UsesProperties)
             {
-                JxlModularProperties.ComputeRow(row, topRow, topTopRow, y, properties, width);
+                if (computeAll)
+                {
+                    JxlModularProperties.ComputeRow(row, topRow, topTopRow, y, properties, width);
+                }
+                else if (computeGradient)
+                {
+                    JxlModularProperties.ComputeGradientRow(row, topRow, properties.Slice(JxlModularProperties.GradientProperty * width, width));
+                }
+
                 if (referenceCount != 0)
                 {
                     JxlModularProperties.ComputeReferenceRows(channels, channelIndex, y, referenceCount, properties, width);
@@ -952,6 +1120,39 @@ internal sealed class JxlModularTokenizer : IDisposable
 
             Span<uint> valueRow = values.Slice(y * width, width);
             Span<uint> contextRow = contexts.Slice(y * width, width);
+            if (sharedLeaf)
+            {
+                // The shared row packers give the low 32 bits of value - prediction, as the per-sample cast below does.
+                if (sharedPredictor == JxlModularProperties.WeightedPredictor)
+                {
+                    PackWeightedResiduals(row, predictions, valueRow);
+                }
+                else
+                {
+                    JxlModularProperties.PackResiduals((byte)sharedPredictor, 0, row, topRow, topTopRow, valueRow);
+                }
+
+                // A single leaf gives the same context to every sample, so the row needs no tree walk.
+                if (nodes.Length == 1)
+                {
+                    contextRow.Fill((uint)nodes[0].FirstChild);
+                    continue;
+                }
+
+                for (int x = 0; x < width; x++)
+                {
+                    for (int i = 0; i < usedCount; i++)
+                    {
+                        int property = used[i];
+                        sampleProperties[property] = properties[(property * width) + x];
+                    }
+
+                    contextRow[x] = (uint)TTreeOperator.SelectLeaf(nodes, flatNodes, in lookup, ref sampleProperties).FirstChild;
+                }
+
+                continue;
+            }
+
             for (int x = 0; x < width; x++)
             {
                 for (int i = 0; i < usedCount; i++)
@@ -962,10 +1163,11 @@ internal sealed class JxlModularTokenizer : IDisposable
 
                 ref readonly JxlModularTree.Node leaf = ref TTreeOperator.SelectLeaf(nodes, flatNodes, in lookup, ref sampleProperties);
                 long weighted = usesWeighted ? predictions[x] : 0;
-                long guess = JxlModularProperties.Predict(leaf.Predictor, row, topRow, topTopRow, x, weighted) + leaf.Value;
+                long difference = row[x] - (JxlModularProperties.Predict(leaf.Predictor, row, topRow, topTopRow, x, weighted) + leaf.Value);
 
                 // The multiplier divides the residual of a valid leaf. Long division truncates toward zero, like the format.
-                int residual = (int)((row[x] - guess) / leaf.Multiplier);
+                // Most leaves have multiplier one, and a division by one returns the dividend, so the division is skipped for them.
+                int residual = leaf.Multiplier == 1 ? (int)difference : (int)(difference / leaf.Multiplier);
                 valueRow[x] = JxlSignedPacking.PackSigned(residual);
                 contextRow[x] = (uint)leaf.FirstChild;
             }
@@ -979,7 +1181,7 @@ internal sealed class JxlModularTokenizer : IDisposable
     /// Each lane clamps one property to -8192..8191 and adds 8192, so every gather index is inside the table. All thresholds lie
     /// inside the table range, so a clamped value selects the same leaf as the original value. Each lane gives the scalar result.
     /// </remarks>
-    private readonly ref struct PropertyLookupOperator : JxlSampleConverter.IConversionOperator<int, uint>
+    private readonly ref struct PropertyLookupOperator : JxlSampleConverter.IConversionOperator<int, uint, PropertyLookupOperator>
     {
         /// <summary>
         /// The <see cref="LookupLength"/>-entry table from <see cref="TryBuildLookupTable"/>.
@@ -994,30 +1196,31 @@ internal sealed class JxlModularTokenizer : IDisposable
 
         /// <inheritdoc />
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        public uint Invoke(int value) => (uint)this.table[Math.Clamp(value, -LookupRange, LookupRange - 1) + LookupRange];
+        public static uint Invoke(int value, in PropertyLookupOperator state)
+            => (uint)state.table[Math.Clamp(value, -LookupRange, LookupRange - 1) + LookupRange];
 
         /// <inheritdoc />
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        public Vector128<uint> Invoke(Vector128<int> value)
+        public static Vector128<uint> Invoke(Vector128<int> value, in PropertyLookupOperator state)
         {
             Vector128<int> index = Vector128.Clamp(value, Vector128.Create(-LookupRange), Vector128.Create(LookupRange - 1)) + Vector128.Create(LookupRange);
-            return Vector128_.Gather(ref MemoryMarshal.GetReference(this.table), index).AsUInt32();
+            return Vector128_.Gather(ref MemoryMarshal.GetReference(state.table), index).AsUInt32();
         }
 
         /// <inheritdoc />
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        public Vector256<uint> Invoke(Vector256<int> value)
+        public static Vector256<uint> Invoke(Vector256<int> value, in PropertyLookupOperator state)
         {
             Vector256<int> index = Vector256.Clamp(value, Vector256.Create(-LookupRange), Vector256.Create(LookupRange - 1)) + Vector256.Create(LookupRange);
-            return Vector256_.Gather(ref MemoryMarshal.GetReference(this.table), index).AsUInt32();
+            return Vector256_.Gather(ref MemoryMarshal.GetReference(state.table), index).AsUInt32();
         }
 
         /// <inheritdoc />
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        public Vector512<uint> Invoke(Vector512<int> value)
+        public static Vector512<uint> Invoke(Vector512<int> value, in PropertyLookupOperator state)
         {
             Vector512<int> index = Vector512.Clamp(value, Vector512.Create(-LookupRange), Vector512.Create(LookupRange - 1)) + Vector512.Create(LookupRange);
-            return Vector512_.Gather(ref MemoryMarshal.GetReference(this.table), index).AsUInt32();
+            return Vector512_.Gather(ref MemoryMarshal.GetReference(state.table), index).AsUInt32();
         }
     }
 }

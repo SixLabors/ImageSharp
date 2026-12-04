@@ -317,59 +317,94 @@ internal static partial class JxlQuantization
     }
 
     /// <summary>
-    /// Quantizes one run of AC coefficients with one dead zone.
+    /// Quantizes one component of a transform. Each frequency quadrant of the transform uses its own dead zone.
     /// </summary>
-    /// <param name="input">The signed coefficients.</param>
+    /// <param name="input">The signed coefficients in the transform layout. The length is a multiple of 64.</param>
     /// <param name="weights">The positive forward matrix weights, one for each coefficient.</param>
     /// <param name="multiplier">The quantizer scale times the matrix multiplier.</param>
-    /// <param name="threshold">The minimum retained magnitude in quantized coefficient units.</param>
+    /// <param name="width">The row length of the transform layout. It is 8 times a power of two.</param>
+    /// <param name="thresholds">
+    /// The minimum retained magnitudes of the top-left, top-right, bottom-left and bottom-right quadrants, in quantized coefficient units.
+    /// </param>
     /// <param name="output">The quantized signed coefficients, one for each coefficient.</param>
-    public static void QuantizeAc(ReadOnlySpan<float> input, ReadOnlySpan<float> weights, float multiplier, float threshold, Span<int> output)
+    public static void QuantizeAc(
+        ReadOnlySpan<float> input,
+        ReadOnlySpan<float> weights,
+        float multiplier,
+        int width,
+        ReadOnlySpan<float> thresholds,
+        Span<int> output)
     {
         int count = input.Length;
+        int partLength = count / 2;
+        int half = width / 2;
+        int columnMask = width - 1;
         ref float coefficient = ref MemoryMarshal.GetReference(input);
         ref float weight = ref MemoryMarshal.GetReference(weights[..count]);
         ref int destination = ref MemoryMarshal.GetReference(output[..count]);
-        int i = 0;
 
-        // Each lane quantizes one coefficient with the same helpers as the DCT8 block path. The scalar remainder
-        // applies the same equation, so every width gives the same result.
-        if (Vector512.IsHardwareAccelerated)
+        // One pass covers the whole transform. The top half of the rows holds quadrants 0 and 1, and the bottom half holds
+        // quadrants 2 and 3. A half has 32 times a power of two values, so no vector holds values of both halves. Lane j of the
+        // vector at index i is in the right quadrant when its column (i + j) & (width - 1) is at least width / 2. Thus a DCT8 row
+        // of 8 values fills one Vector256, and one Vector512 holds two rows. The dead zone only selects the value that the
+        // compare reads, so each lane gives the result of the scalar loop, which applies the same equation.
+        for (int part = 0; part < 2; part++)
         {
-            Vector512<float> limit = Vector512.Create(threshold);
-            nuint vectors = count.Vector512Count<float>();
-            for (nuint vector = 0; vector < vectors; vector++, i += Vector512<float>.Count)
+            int i = part * partLength;
+            int end = i + partLength;
+            float leftThreshold = thresholds[2 * part];
+            float rightThreshold = thresholds[(2 * part) + 1];
+            if (Vector512.IsHardwareAccelerated)
             {
-                QuantizeAc(Vector512.LoadUnsafe(ref coefficient, (nuint)i), Vector512.LoadUnsafe(ref weight, (nuint)i), multiplier, limit)
-                    .StoreUnsafe(ref destination, (nuint)i);
+                Vector512<float> left = Vector512.Create(leftThreshold);
+                Vector512<float> right = Vector512.Create(rightThreshold);
+                Vector512<int> columnMaskVector = Vector512.Create(columnMask);
+                Vector512<int> halfColumn = Vector512.Create(half);
+                for (; i < end; i += Vector512<float>.Count)
+                {
+                    Vector512<int> columns = (Vector512.Create(i) + Vector512<int>.Indices) & columnMaskVector;
+                    Vector512<float> limit = Vector512.ConditionalSelect(Vector512.LessThan(columns, halfColumn).AsSingle(), left, right);
+                    QuantizeAc(Vector512.LoadUnsafe(ref coefficient, (nuint)i), Vector512.LoadUnsafe(ref weight, (nuint)i), multiplier, limit)
+                        .StoreUnsafe(ref destination, (nuint)i);
+                }
             }
-        }
-
-        if (Vector256.IsHardwareAccelerated)
-        {
-            Vector256<float> limit = Vector256.Create(threshold);
-            nuint vectors = (count - i).Vector256Count<float>();
-            for (nuint vector = 0; vector < vectors; vector++, i += Vector256<float>.Count)
+            else if (Vector256.IsHardwareAccelerated)
             {
-                QuantizeAc(Vector256.LoadUnsafe(ref coefficient, (nuint)i), Vector256.LoadUnsafe(ref weight, (nuint)i), multiplier, limit)
-                    .StoreUnsafe(ref destination, (nuint)i);
+                Vector256<float> left = Vector256.Create(leftThreshold);
+                Vector256<float> right = Vector256.Create(rightThreshold);
+                Vector256<int> columnMaskVector = Vector256.Create(columnMask);
+                Vector256<int> halfColumn = Vector256.Create(half);
+                for (; i < end; i += Vector256<float>.Count)
+                {
+                    Vector256<int> columns = (Vector256.Create(i) + Vector256<int>.Indices) & columnMaskVector;
+                    Vector256<float> limit = Vector256.ConditionalSelect(Vector256.LessThan(columns, halfColumn).AsSingle(), left, right);
+                    QuantizeAc(Vector256.LoadUnsafe(ref coefficient, (nuint)i), Vector256.LoadUnsafe(ref weight, (nuint)i), multiplier, limit)
+                        .StoreUnsafe(ref destination, (nuint)i);
+                }
             }
-        }
-
-        if (Vector128.IsHardwareAccelerated)
-        {
-            Vector128<float> limit = Vector128.Create(threshold);
-            nuint vectors = (count - i).Vector128Count<float>();
-            for (nuint vector = 0; vector < vectors; vector++, i += Vector128<float>.Count)
+            else if (Vector128.IsHardwareAccelerated)
             {
-                QuantizeAc(Vector128.LoadUnsafe(ref coefficient, (nuint)i), Vector128.LoadUnsafe(ref weight, (nuint)i), multiplier, limit)
-                    .StoreUnsafe(ref destination, (nuint)i);
+                Vector128<float> left = Vector128.Create(leftThreshold);
+                Vector128<float> right = Vector128.Create(rightThreshold);
+                Vector128<int> columnMaskVector = Vector128.Create(columnMask);
+                Vector128<int> halfColumn = Vector128.Create(half);
+                for (; i < end; i += Vector128<float>.Count)
+                {
+                    Vector128<int> columns = (Vector128.Create(i) + Vector128<int>.Indices) & columnMaskVector;
+                    Vector128<float> limit = Vector128.ConditionalSelect(Vector128.LessThan(columns, halfColumn).AsSingle(), left, right);
+                    QuantizeAc(Vector128.LoadUnsafe(ref coefficient, (nuint)i), Vector128.LoadUnsafe(ref weight, (nuint)i), multiplier, limit)
+                        .StoreUnsafe(ref destination, (nuint)i);
+                }
             }
-        }
-
-        for (; i < count; i++)
-        {
-            Unsafe.Add(ref destination, (nuint)i) = QuantizeAc(Unsafe.Add(ref coefficient, (nuint)i), Unsafe.Add(ref weight, (nuint)i), multiplier, threshold);
+            else
+            {
+                for (; i < end; i++)
+                {
+                    float threshold = (i & columnMask) < half ? leftThreshold : rightThreshold;
+                    Unsafe.Add(ref destination, (nuint)i) =
+                        QuantizeAc(Unsafe.Add(ref coefficient, (nuint)i), Unsafe.Add(ref weight, (nuint)i), multiplier, threshold);
+                }
+            }
         }
     }
 

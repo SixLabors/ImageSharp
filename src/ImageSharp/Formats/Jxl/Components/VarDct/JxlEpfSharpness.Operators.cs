@@ -2,10 +2,8 @@
 // Licensed under the Six Labors Split License.
 
 using System.Runtime.CompilerServices;
-using System.Runtime.InteropServices;
 using System.Runtime.Intrinsics;
 using SixLabors.ImageSharp.Formats.Jpeg.Components;
-using SixLabors.ImageSharp.Memory;
 
 namespace SixLabors.ImageSharp.Formats.Jxl.Components.VarDct;
 
@@ -14,24 +12,17 @@ internal static partial class JxlEpfSharpness
     /// <summary>
     /// Adds the terms of one sample row of 16 adjacent blocks to the block sums. Each register holds the same row of two blocks.
     /// </summary>
-    /// <param name="original">The original plane of one component.</param>
-    /// <param name="decoded">The reconstructed plane of the same component.</param>
-    /// <param name="mask">The mask sample at the left edge of the first block, in row <paramref name="y"/>.</param>
-    /// <param name="y">The sample row.</param>
-    /// <param name="columnStart">The first sample column of the first block.</param>
+    /// <param name="mask">The mask sample at the left edge of the first block.</param>
+    /// <param name="source">The original sample of one component at the left edge of the first block, in the same row.</param>
+    /// <param name="reconstructed">The reconstructed sample of the same component at the same position.</param>
     /// <param name="sums">The block sums. Lane j of the low half holds block 2j. Lane j of the high half holds block 2j + 1.</param>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     private static void AddBlockTerms(
-        Buffer2D<float> original,
-        Buffer2D<float> decoded,
         ref float mask,
-        int y,
-        int columnStart,
+        ref float source,
+        ref float reconstructed,
         ref Vector512<float> sums)
     {
-        ref float source = ref Unsafe.Add(ref MemoryMarshal.GetReference(original.DangerousGetRowSpan(y)), (nuint)columnStart);
-        ref float reconstructed = ref Unsafe.Add(ref MemoryMarshal.GetReference(decoded.DangerousGetRowSpan(y)), (nuint)columnStart);
-
         // Register k holds the terms of blocks 2k and 2k + 1, as the JPEG block operators hold the same row of two blocks. Thus the
         // low halves make one 8x8 matrix with block 2k in row k. The high halves make one with block 2k + 1 in row k.
         LoadTerms(ref mask, ref source, ref reconstructed, 0, out Vector512<float> v0);
@@ -59,24 +50,17 @@ internal static partial class JxlEpfSharpness
     /// <summary>
     /// Adds the terms of one sample row of 8 adjacent blocks to the block sums. Each register holds the row of one block.
     /// </summary>
-    /// <param name="original">The original plane of one component.</param>
-    /// <param name="decoded">The reconstructed plane of the same component.</param>
-    /// <param name="mask">The mask sample at the left edge of the first block, in row <paramref name="y"/>.</param>
-    /// <param name="y">The sample row.</param>
-    /// <param name="columnStart">The first sample column of the first block.</param>
+    /// <param name="mask">The mask sample at the left edge of the first block.</param>
+    /// <param name="source">The original sample of one component at the left edge of the first block, in the same row.</param>
+    /// <param name="reconstructed">The reconstructed sample of the same component at the same position.</param>
     /// <param name="sums">The block sums. Lane j holds block j.</param>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     private static void AddBlockTerms(
-        Buffer2D<float> original,
-        Buffer2D<float> decoded,
         ref float mask,
-        int y,
-        int columnStart,
+        ref float source,
+        ref float reconstructed,
         ref Vector256<float> sums)
     {
-        ref float source = ref Unsafe.Add(ref MemoryMarshal.GetReference(original.DangerousGetRowSpan(y)), (nuint)columnStart);
-        ref float reconstructed = ref Unsafe.Add(ref MemoryMarshal.GetReference(decoded.DangerousGetRowSpan(y)), (nuint)columnStart);
-
         // Register k holds the 8 terms of block k. The registers make one 8x8 matrix with block k in row k.
         LoadTerms(ref mask, ref source, ref reconstructed, 0, out Vector256<float> v0);
         LoadTerms(ref mask, ref source, ref reconstructed, 8, out Vector256<float> v1);
@@ -102,26 +86,19 @@ internal static partial class JxlEpfSharpness
     /// <summary>
     /// Adds the terms of one sample row of 8 adjacent blocks to the block sums. Each block row uses two registers.
     /// </summary>
-    /// <param name="original">The original plane of one component.</param>
-    /// <param name="decoded">The reconstructed plane of the same component.</param>
-    /// <param name="mask">The mask sample at the left edge of the first block, in row <paramref name="y"/>.</param>
-    /// <param name="y">The sample row.</param>
-    /// <param name="columnStart">The first sample column of the first block.</param>
+    /// <param name="mask">The mask sample at the left edge of the first block.</param>
+    /// <param name="source">The original sample of one component at the left edge of the first block, in the same row.</param>
+    /// <param name="reconstructed">The reconstructed sample of the same component at the same position.</param>
     /// <param name="left">The sums of blocks 0 to 3. Lane j holds block j.</param>
     /// <param name="right">The sums of blocks 4 to 7. Lane j holds block j + 4.</param>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     private static void AddBlockTerms(
-        Buffer2D<float> original,
-        Buffer2D<float> decoded,
         ref float mask,
-        int y,
-        int columnStart,
+        ref float source,
+        ref float reconstructed,
         ref Vector128<float> left,
         ref Vector128<float> right)
     {
-        ref float source = ref Unsafe.Add(ref MemoryMarshal.GetReference(original.DangerousGetRowSpan(y)), (nuint)columnStart);
-        ref float reconstructed = ref Unsafe.Add(ref MemoryMarshal.GetReference(decoded.DangerousGetRowSpan(y)), (nuint)columnStart);
-
         // As in the JPEG block operators, left k holds columns 0 to 3 and right k holds columns 4 to 7 of block k. The registers make
         // one 8x8 matrix with block k in row k.
         LoadTerms(ref mask, ref source, ref reconstructed, 0, out Vector128<float> left0);

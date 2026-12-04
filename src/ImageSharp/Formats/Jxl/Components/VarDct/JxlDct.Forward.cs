@@ -1,6 +1,7 @@
 // Copyright (c) Six Labors.
 // Licensed under the Six Labors Split License.
 
+using System.Numerics;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using System.Runtime.Intrinsics;
@@ -213,40 +214,176 @@ internal static partial class JxlDct
     /// <param name="coefficients">The complete coefficient block.</param>
     private static void ForwardIdentity(ReadOnlySpan<float> pixels, int stride, Span<float> coefficients)
     {
-        // Each 4x4 quadrant stores its samples minus the sample at (1, 1), at every second row and column of the block.
-        // The (1, 1) position carries the (0, 0) difference instead, and the (0, 0) position carries the quadrant mean.
-        for (int y = 0; y < 2; y++)
+        // Each 4x4 quadrant predicts from its own sample at (1, 1).
+        float tlCenter = pixels[stride + 1];
+        float trCenter = pixels[stride + 5];
+        float blCenter = pixels[(5 * stride) + 1];
+        float brCenter = pixels[(5 * stride) + 5];
+
+        // For local row y, spatial rows y and y + 4 become coefficient rows 2*y and 2*y + 1.
+        // Each coefficient row alternates L0, R0, L1, R1, L2, R2, L3, R3 from the adjacent quadrants.
+        // The SIMD paths cover both complete rows without alignment requirements or a scalar tail.
+        ref float input = ref MemoryMarshal.GetReference(pixels);
+        ref float output = ref MemoryMarshal.GetReference(coefficients);
+
+        if (Vector512.IsHardwareAccelerated)
         {
-            for (int x = 0; x < 2; x++)
+            // The low and high halves hold the top and bottom spatial rows.
+            Vector512<float> centers = Vector512.Create(
+                Vector256.Create(Vector128.Create(tlCenter), Vector128.Create(trCenter)),
+                Vector256.Create(Vector128.Create(blCenter), Vector128.Create(brCenter)));
+
+            Vector128<float> sums = Vector128<float>.Zero;
+            for (int y = 0; y < 4; y++)
             {
-                int origin = (y * 4 * stride) + (x * 4);
-                float center = pixels[origin + stride + 1];
-                float sum = 0F;
-                for (int iy = 0; iy < 4; iy++)
+                ref float top = ref Unsafe.Add(ref input, y * stride);
+                ref float bottom = ref Unsafe.Add(ref top, 4 * stride);
+                Vector512<float> samples = Vector512.Create(Vector256.LoadUnsafe(ref top), Vector256.LoadUnsafe(ref bottom));
+
+                sums = IdentityOperator.Invoke(ref samples, centers, sums, false);
+
+                // The arithmetic leaves the residuals in spatial order. Apply the coefficient layout before storing.
+                CoefficientLayoutOperator.Invoke(ref samples, true);
+                samples.StoreUnsafe(ref Unsafe.Add(ref output, y * 16));
+            }
+
+            StoreIdentityMeans(coefficients, sums);
+        }
+        else if (Vector256.IsHardwareAccelerated)
+        {
+            // A shuffled register alternates the left and right quadrants at each column, in coefficient order.
+            Vector128<float> topPair = Vector128.Create(tlCenter, trCenter, tlCenter, trCenter);
+            Vector128<float> bottomPair = Vector128.Create(blCenter, brCenter, blCenter, brCenter);
+            Vector256<float> topCenters = Vector256.Create(topPair, topPair);
+            Vector256<float> bottomCenters = Vector256.Create(bottomPair, bottomPair);
+            Vector128<float> sums = Vector128<float>.Zero;
+            for (int y = 0; y < 4; y++)
+            {
+                ref float top = ref Unsafe.Add(ref input, y * stride);
+                ref float bottom = ref Unsafe.Add(ref top, 4 * stride);
+                Vector256<float> upper = Vector256.LoadUnsafe(ref top);
+                Vector256<float> lower = Vector256.LoadUnsafe(ref bottom);
+                CoefficientLayoutOperator.Invoke(ref upper, true);
+                CoefficientLayoutOperator.Invoke(ref lower, true);
+
+                sums = IdentityOperator.Invoke(ref upper, ref lower, topCenters, bottomCenters, sums, false);
+
+                // This path already holds the residuals in coefficient order, so each row can be stored directly.
+                upper.StoreUnsafe(ref Unsafe.Add(ref output, y * 16));
+                lower.StoreUnsafe(ref Unsafe.Add(ref output, (y * 16) + 8));
+            }
+
+            StoreIdentityMeans(coefficients, sums);
+        }
+        else if (Vector128.IsHardwareAccelerated)
+        {
+            // Each register carries one quadrant row. Its predictor is constant across all four rows.
+            Vector128<float> tlBroadcast = Vector128.Create(tlCenter);
+            Vector128<float> trBroadcast = Vector128.Create(trCenter);
+            Vector128<float> blBroadcast = Vector128.Create(blCenter);
+            Vector128<float> brBroadcast = Vector128.Create(brCenter);
+            Vector128<float> sums = Vector128<float>.Zero;
+            for (int y = 0; y < 4; y++)
+            {
+                ref float top = ref Unsafe.Add(ref input, y * stride);
+                ref float bottom = ref Unsafe.Add(ref top, 4 * stride);
+                Vector128<float> tl = Vector128.LoadUnsafe(ref top);
+                Vector128<float> tr = Vector128.LoadUnsafe(ref Unsafe.Add(ref top, 4));
+                Vector128<float> bl = Vector128.LoadUnsafe(ref bottom);
+                Vector128<float> br = Vector128.LoadUnsafe(ref Unsafe.Add(ref bottom, 4));
+
+                sums = IdentityOperator.Invoke(ref tl, ref tr, ref bl, ref br, tlBroadcast, trBroadcast, blBroadcast, brBroadcast, sums, false);
+
+                // Reorder both alternating coefficient rows before placing their two halves in the block.
+                CoefficientLayoutOperator.Invoke(ref tl, ref tr, true);
+                CoefficientLayoutOperator.Invoke(ref bl, ref br, true);
+
+                ref float row = ref Unsafe.Add(ref output, y * 16);
+                tl.StoreUnsafe(ref row);
+                tr.StoreUnsafe(ref Unsafe.Add(ref row, 4));
+                bl.StoreUnsafe(ref Unsafe.Add(ref row, 8));
+                br.StoreUnsafe(ref Unsafe.Add(ref row, 12));
+            }
+
+            StoreIdentityMeans(coefficients, sums);
+        }
+        else
+        {
+            // Keep the two quadrant sums independent. Visits within each quadrant stay in row-major order.
+            for (int by = 0; by < 2; by++)
+            {
+                float leftCenter = by == 0 ? tlCenter : blCenter;
+                float rightCenter = by == 0 ? trCenter : brCenter;
+                int origin = by * 4 * stride;
+                int first = by * 8;
+                float leftSum = 0F;
+                float rightSum = 0F;
+                for (int y = 0; y < 4; y++)
                 {
-                    for (int ix = 0; ix < 4; ix++)
-                    {
-                        sum += pixels[origin + (iy * stride) + ix];
-                    }
+                    // Load a full spatial row: the left four samples followed by the right four.
+                    int row = origin + (y * stride);
+                    float v0 = pixels[row];
+                    float v1 = pixels[row + 1];
+                    float v2 = pixels[row + 2];
+                    float v3 = pixels[row + 3];
+                    float v4 = pixels[row + 4];
+                    float v5 = pixels[row + 5];
+                    float v6 = pixels[row + 6];
+                    float v7 = pixels[row + 7];
+
+                    leftSum = IdentityOperator.Invoke(ref v0, ref v1, ref v2, ref v3, leftCenter, leftSum, false);
+                    rightSum = IdentityOperator.Invoke(ref v4, ref v5, ref v6, ref v7, rightCenter, rightSum, false);
+
+                    // Reorder the residuals before storage so the loop writes eight consecutive coefficients.
+                    CoefficientLayoutOperator.Invoke(ref v0, ref v1, ref v2, ref v3, ref v4, ref v5, ref v6, ref v7, true);
+                    int offset = first + (y * 16);
+                    coefficients[offset] = v0;
+                    coefficients[offset + 1] = v1;
+                    coefficients[offset + 2] = v2;
+                    coefficients[offset + 3] = v3;
+                    coefficients[offset + 4] = v4;
+                    coefficients[offset + 5] = v5;
+                    coefficients[offset + 6] = v6;
+                    coefficients[offset + 7] = v7;
                 }
 
-                for (int iy = 0; iy < 4; iy++)
-                {
-                    for (int ix = 0; ix < 4; ix++)
-                    {
-                        if (ix != 1 || iy != 1)
-                        {
-                            coefficients[((y + (iy * 2)) * 8) + x + (ix * 2)] = pixels[origin + (iy * stride) + ix] - center;
-                        }
-                    }
-                }
-
-                coefficients[((y + 2) * 8) + x + 2] = coefficients[(y * 8) + x];
-                coefficients[(y * 8) + x] = sum * (1F / 16F);
+                StoreIdentityMean(coefficients, first, leftSum * (1F / 16F));
+                StoreIdentityMean(coefficients, first + 1, rightSum * (1F / 16F));
             }
         }
 
+        // The bitstream stores the DC transform of the four quadrant means.
         MixSubBlockDcs(coefficients);
+    }
+
+    /// <summary>
+    /// Normalizes the four sums and writes the means in coefficient order.
+    /// </summary>
+    /// <param name="coefficients">The full coefficient block.</param>
+    /// <param name="sums">The sums in top-left, top-right, bottom-left and bottom-right order.</param>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static void StoreIdentityMeans(Span<float> coefficients, Vector128<float> sums)
+    {
+        // There are 16 samples per quadrant. The mean replaces its first residual in the interleaved block.
+        Vector128<float> means = sums * (1F / 16F);
+        StoreIdentityMean(coefficients, 0, means.GetElement(0));
+        StoreIdentityMean(coefficients, 1, means.GetElement(1));
+        StoreIdentityMean(coefficients, 8, means.GetElement(2));
+        StoreIdentityMean(coefficients, 9, means.GetElement(3));
+    }
+
+    /// <summary>
+    /// Writes a quadrant mean and moves the residual displaced by it to the center slot.
+    /// </summary>
+    /// <param name="coefficients">The full coefficient block.</param>
+    /// <param name="first">The first coefficient of the quadrant.</param>
+    /// <param name="mean">The mean of the quadrant samples.</param>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static void StoreIdentityMean(Span<float> coefficients, int first, float mean)
+    {
+        // The residual of the center is zero. Its slot at (1, 1) is 16 + 2 coefficients after the first slot.
+        coefficients[first + 18] = coefficients[first];
+        coefficients[first] = mean;
     }
 
     /// <summary>
@@ -258,77 +395,169 @@ internal static partial class JxlDct
     /// <param name="scratch">One 64-float staging plane.</param>
     private static void ForwardDct2(ReadOnlySpan<float> pixels, int stride, Span<float> coefficients, Span<float> scratch)
     {
-        // Each level halves the size of its input square. The next level reads the top-left quarter of the previous output in place.
+        // The first level reads pixels and can write directly to the coefficients. The smaller levels read the top-left quarter of
+        // the previous output, so stage only the coefficients that they replace.
         Span<float> temporary = scratch[..64];
-        ForwardDct2Level(pixels, stride, 8, coefficients, temporary);
-        ForwardDct2Level(coefficients, 8, 4, coefficients, temporary);
-        ForwardDct2Level(coefficients, 8, 2, coefficients, temporary);
+        ForwardDct2Level(pixels, stride, 8, coefficients);
+        for (int size = 4; size >= 2; size /= 2)
+        {
+            ForwardDct2Level(coefficients, 8, size, temporary);
+            for (int y = 0; y < size; y++)
+            {
+                temporary.Slice(y * 8, size).CopyTo(coefficients.Slice(y * 8, size));
+            }
+        }
     }
 
     /// <summary>
     /// Applies one level of the two-by-two transform to a square and writes the four frequency quadrants.
     /// </summary>
-    /// <param name="source">The input square. It can be the top-left corner of <paramref name="coefficients"/>.</param>
+    /// <param name="source">The input square. It must be disjoint from <paramref name="coefficients"/>.</param>
     /// <param name="stride">The source row stride.</param>
     /// <param name="size">The square size: eight, four or two.</param>
     /// <param name="coefficients">The coefficient block. The method writes its top-left square of this size.</param>
-    /// <param name="temporary">One 64-float staging plane. The method reads all source values before the first output write.</param>
-    private static void ForwardDct2Level(ReadOnlySpan<float> source, int stride, int size, Span<float> coefficients, Span<float> temporary)
+    private static void ForwardDct2Level(ReadOnlySpan<float> source, int stride, int size, Span<float> coefficients)
     {
+        const bool Inverse = false;
         int half = size / 2;
-        if (half == Vector128<float>.Count && Vector128.IsHardwareAccelerated)
+        if (size == 8)
         {
             ref float input = ref MemoryMarshal.GetReference(source);
-            ref float output = ref MemoryMarshal.GetReference(temporary);
-            Vector128<float> quarter = Vector128.Create(.25F);
-            for (int y = 0; y < half; y++)
+            ref float output = ref MemoryMarshal.GetReference(coefficients);
+
+            // A full level has sixteen independent 2x2 groups. Each spatial row pair contributes four groups.
+            if (Vector512.IsHardwareAccelerated)
             {
-                ref float top = ref Unsafe.Add(ref input, (nuint)(2 * y * stride));
-                ref float bottom = ref Unsafe.Add(ref input, (nuint)(((2 * y) + 1) * stride));
-                Vector128<int> topLower = Vector128.LoadUnsafe(ref top).AsInt32();
-                Vector128<int> topUpper = Vector128.LoadUnsafe(ref top, 4).AsInt32();
-                Vector128<int> bottomLower = Vector128.LoadUnsafe(ref bottom).AsInt32();
-                Vector128<int> bottomUpper = Vector128.LoadUnsafe(ref bottom, 4).AsInt32();
+                // Pack even source rows for the top two corners and odd source rows for the bottom two.
+                // Deinterleaving preserves row order and puts the same corner of each 2x2 group in a corresponding lane.
+                int step = 2 * stride;
+                Vector512<float> a = LoadDct2SpatialRows(ref input, step);
+                Vector512<float> b = LoadDct2SpatialRows(ref Unsafe.Add(ref input, 4 * stride), step);
+                Vector512<float> c = LoadDct2SpatialRows(ref Unsafe.Add(ref input, stride), step);
+                Vector512<float> d = LoadDct2SpatialRows(ref Unsafe.Add(ref input, 5 * stride), step);
+                CoefficientLayoutOperator.Invoke(ref a, ref b, false);
+                CoefficientLayoutOperator.Invoke(ref c, ref d, false);
 
-                // Each eight-sample row holds four horizontal pairs. Deinterleave puts the left and the right sample of the
-                // four pairs in separate registers. Thus lane x holds the 2x2 group x: c00 and c01 above, c10 and c11 below.
-                // The integer views only move the float bits.
-                SimdUtils.Deinterleave2(topLower, topUpper, out Vector128<int> topLeft, out Vector128<int> topRight);
-                SimdUtils.Deinterleave2(bottomLower, bottomUpper, out Vector128<int> bottomLeft, out Vector128<int> bottomRight);
-                Vector128<float> c00 = topLeft.AsSingle();
-                Vector128<float> c01 = topRight.AsSingle();
-                Vector128<float> c10 = bottomLeft.AsSingle();
-                Vector128<float> c11 = bottomRight.AsSingle();
+                Dct2Operator.Invoke(ref a, ref b, ref c, ref d, Inverse);
 
-                // The four quadrants of the output row pair. The addition order is that of the scalar path below.
-                ((((c00 + c01) + c10) + c11) * quarter).StoreUnsafe(ref output, (nuint)(y * 8));
-                ((((c00 + c01) - c10) - c11) * quarter).StoreUnsafe(ref output, (nuint)((y * 8) + half));
-                ((((c00 - c01) + c10) - c11) * quarter).StoreUnsafe(ref output, (nuint)((y + half) * 8));
-                ((((c00 - c01) - c10) + c11) * quarter).StoreUnsafe(ref output, (nuint)(((y + half) * 8) + half));
+                // Each result holds one 4x4 frequency quadrant. The origins (0, 0), (4, 0), (0, 4) and (4, 4)
+                // are at offsets 0, 4, 32 and 36 in the enclosing eight-wide block.
+                StoreDct2Quadrant(ref output, a);
+                StoreDct2Quadrant(ref Unsafe.Add(ref output, 4), b);
+                StoreDct2Quadrant(ref Unsafe.Add(ref output, 32), c);
+                StoreDct2Quadrant(ref Unsafe.Add(ref output, 36), d);
+                return;
             }
-        }
-        else
-        {
-            for (int y = 0; y < half; y++)
+
+            if (Vector256.IsHardwareAccelerated)
             {
-                for (int x = 0; x < half; x++)
+                // The two halves are successive spatial row pairs. Deinterleave puts the matching corner of each group in a lane.
+                for (int y = 0; y < 4; y += 2)
                 {
-                    float c00 = source[(2 * y * stride) + (2 * x)];
-                    float c01 = source[(2 * y * stride) + (2 * x) + 1];
-                    float c10 = source[(((2 * y) + 1) * stride) + (2 * x)];
-                    float c11 = source[(((2 * y) + 1) * stride) + (2 * x) + 1];
-                    temporary[(y * 8) + x] = (((c00 + c01) + c10) + c11) * .25F;
-                    temporary[(y * 8) + half + x] = (((c00 + c01) - c10) - c11) * .25F;
-                    temporary[((y + half) * 8) + x] = (((c00 - c01) + c10) - c11) * .25F;
-                    temporary[((y + half) * 8) + half + x] = (((c00 - c01) - c10) + c11) * .25F;
+                    ref float top = ref Unsafe.Add(ref input, 2 * y * stride);
+                    ref float bottom = ref Unsafe.Add(ref top, stride);
+                    Vector256<float> a = Vector256.LoadUnsafe(ref top);
+                    Vector256<float> b = Vector256.LoadUnsafe(ref Unsafe.Add(ref top, 2 * stride));
+                    Vector256<float> c = Vector256.LoadUnsafe(ref bottom);
+                    Vector256<float> d = Vector256.LoadUnsafe(ref Unsafe.Add(ref bottom, 2 * stride));
+                    CoefficientLayoutOperator.Invoke(ref a, ref b, false);
+                    CoefficientLayoutOperator.Invoke(ref c, ref d, false);
+
+                    Dct2Operator.Invoke(ref a, ref b, ref c, ref d, Inverse);
+
+                    // Each half holds four coefficients of one quadrant row. The two rows remain eight elements apart.
+                    ref float row = ref Unsafe.Add(ref output, y * 8);
+                    StoreDct2Quadrant(ref row, a);
+                    StoreDct2Quadrant(ref Unsafe.Add(ref row, 4), b);
+                    StoreDct2Quadrant(ref Unsafe.Add(ref row, 32), c);
+                    StoreDct2Quadrant(ref Unsafe.Add(ref row, 36), d);
                 }
+
+                return;
+            }
+
+            if (Vector128.IsHardwareAccelerated)
+            {
+                for (int y = 0; y < 4; y++)
+                {
+                    ref float top = ref Unsafe.Add(ref input, 2 * y * stride);
+                    ref float bottom = ref Unsafe.Add(ref top, stride);
+
+                    // The layout operator separates the loaded rows into four corner registers, one group per lane.
+                    Vector128<float> a = Vector128.LoadUnsafe(ref top);
+                    Vector128<float> b = Vector128.LoadUnsafe(ref Unsafe.Add(ref top, 4));
+                    Vector128<float> c = Vector128.LoadUnsafe(ref bottom);
+                    Vector128<float> d = Vector128.LoadUnsafe(ref Unsafe.Add(ref bottom, 4));
+                    CoefficientLayoutOperator.Invoke(ref a, ref b, false);
+                    CoefficientLayoutOperator.Invoke(ref c, ref d, false);
+
+                    Dct2Operator.Invoke(ref a, ref b, ref c, ref d, Inverse);
+
+                    ref float row = ref Unsafe.Add(ref output, y * 8);
+                    a.StoreUnsafe(ref row);
+                    b.StoreUnsafe(ref Unsafe.Add(ref row, 4));
+                    c.StoreUnsafe(ref Unsafe.Add(ref row, 32));
+                    d.StoreUnsafe(ref Unsafe.Add(ref row, 36));
+                }
+
+                return;
             }
         }
 
-        for (int y = 0; y < size; y++)
+        // Smaller levels visit only the top-left square of the preceding level. Its quadrant positions are relative
+        // to that smaller square, but coefficient rows still use the stride of the enclosing 8x8 block.
+        for (int y = 0; y < half; y++)
         {
-            temporary.Slice(y * 8, size).CopyTo(coefficients.Slice(y * 8, size));
+            for (int x = 0; x < half; x++)
+            {
+                int top = (2 * y * stride) + (2 * x);
+                int bottom = top + stride;
+                float a = source[top];
+                float b = source[top + 1];
+                float c = source[bottom];
+                float d = source[bottom + 1];
+                Dct2Operator.Invoke(ref a, ref b, ref c, ref d, Inverse);
+
+                coefficients[(y * 8) + x] = a;
+                coefficients[(y * 8) + half + x] = b;
+                coefficients[((y + half) * 8) + x] = c;
+                coefficients[((y + half) * 8) + half + x] = d;
+            }
         }
+    }
+
+    /// <summary>
+    /// Loads the same side of two consecutive DCT2 row pairs.
+    /// </summary>
+    /// <param name="source">The first of eight samples in the first row.</param>
+    /// <param name="step">The distance to the corresponding row of the next pair.</param>
+    /// <returns>The earlier row in the low half and the later row in the high half.</returns>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static Vector512<float> LoadDct2SpatialRows(ref float source, int step)
+        => Vector512.Create(Vector256.LoadUnsafe(ref source), Vector256.LoadUnsafe(ref Unsafe.Add(ref source, step)));
+
+    /// <summary>
+    /// Stores two consecutive four-coefficient rows of one DCT2 quadrant.
+    /// </summary>
+    /// <param name="destination">The first coefficient of the first row.</param>
+    /// <param name="values">The quadrant rows in low-to-high order.</param>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static void StoreDct2Quadrant(ref float destination, Vector256<float> values)
+    {
+        values.GetLower().StoreUnsafe(ref destination);
+        values.GetUpper().StoreUnsafe(ref Unsafe.Add(ref destination, 8));
+    }
+
+    /// <summary>
+    /// Stores all four four-coefficient rows of one DCT2 quadrant.
+    /// </summary>
+    /// <param name="destination">The first coefficient of the quadrant.</param>
+    /// <param name="values">The quadrant rows in low-to-high order.</param>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static void StoreDct2Quadrant(ref float destination, Vector512<float> values)
+    {
+        StoreDct2Quadrant(ref destination, values.GetLower());
+        StoreDct2Quadrant(ref Unsafe.Add(ref destination, 16), values.GetUpper());
     }
 
     /// <summary>
@@ -340,6 +569,42 @@ internal static partial class JxlDct
     /// <param name="scratch">The subblock, the transpose plane and the axis storage of the shared DCT.</param>
     private static void ForwardDct4(ReadOnlySpan<float> pixels, int stride, Span<float> coefficients, Span<float> scratch)
     {
+        if (Vector256.IsHardwareAccelerated)
+        {
+            ref float source = ref MemoryMarshal.GetReference(pixels);
+            ref float destination = ref MemoryMarshal.GetReference(coefficients);
+            Vector256<float> quarter = Vector256.Create(.25F);
+            nuint rowStride = (uint)stride;
+            for (nuint by = 0; by < 2; by++)
+            {
+                // The low and high halves hold the left and right 4x4 blocks. Each butterfly and transpose keeps the halves
+                // independent. Normalize each axis separately, as in ForwardDct, to keep the same rounding.
+                ref float row = ref Unsafe.Add(ref source, by * 4 * rowStride);
+                Vector256<float> v0 = Vector256.LoadUnsafe(ref row);
+                Vector256<float> v1 = Vector256.LoadUnsafe(ref row, rowStride);
+                Vector256<float> v2 = Vector256.LoadUnsafe(ref row, 2 * rowStride);
+                Vector256<float> v3 = Vector256.LoadUnsafe(ref row, 3 * rowStride);
+                Forward4<Vector256<float>, Vector256Operator>(ref v0, ref v1, ref v2, ref v3);
+                SimdUtils.Transpose4(v0 * quarter, v1 * quarter, v2 * quarter, v3 * quarter, out v0, out v1, out v2, out v3);
+                Forward4<Vector256<float>, Vector256Operator>(ref v0, ref v1, ref v2, ref v3);
+                v0 *= quarter;
+                v1 *= quarter;
+                v2 *= quarter;
+                v3 *= quarter;
+
+                // The left block owns even coefficient columns and the right block owns odd columns. The two block rows
+                // alternate in the same way, so successive rows within this pair start 16 coefficients apart.
+                ref float output = ref Unsafe.Add(ref destination, by * 8);
+                SimdUtils.Interleave2(v0.GetLower(), v0.GetUpper(), ref output);
+                SimdUtils.Interleave2(v1.GetLower(), v1.GetUpper(), ref Unsafe.Add(ref output, 16));
+                SimdUtils.Interleave2(v2.GetLower(), v2.GetUpper(), ref Unsafe.Add(ref output, 32));
+                SimdUtils.Interleave2(v3.GetLower(), v3.GetUpper(), ref Unsafe.Add(ref output, 48));
+            }
+
+            MixSubBlockDcs(coefficients);
+            return;
+        }
+
         Span<float> block = scratch[..16];
         Span<float> temporary = scratch.Slice(16, 16);
         Span<float> axes = scratch[32..];

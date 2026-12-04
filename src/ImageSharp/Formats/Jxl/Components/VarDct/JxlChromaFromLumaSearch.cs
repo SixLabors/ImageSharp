@@ -1,7 +1,6 @@
 // Copyright (c) Six Labors.
 // Licensed under the Six Labors Split License.
 
-using System.Buffers;
 using System.Numerics.Tensors;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
@@ -28,7 +27,7 @@ namespace SixLabors.ImageSharp.Formats.Jxl.Components.VarDct;
 /// The DC factors are always zero: the format allows DC factors, but the reference encoder never searches for them.
 /// </para>
 /// </remarks>
-internal sealed class JxlChromaFromLumaSearch : IDisposable
+internal sealed class JxlChromaFromLumaSearch
 {
     /// <summary>
     /// The default color factor. One factor step changes the correlation by 1/84.
@@ -67,7 +66,7 @@ internal sealed class JxlChromaFromLumaSearch : IDisposable
 
     /// <summary>
     /// The start of the pre-pass storage in the store, after the four tile planes. The pre-pass storage holds the X, Y and B
-    /// DCT8 coefficients of two blocks, two staged source blocks, and the transform scratch.
+    /// DCT8 coefficients of two blocks, two staged source blocks, and the transform scratch. See <see cref="GetStoreLength"/>.
     /// </summary>
     private const int PrePassOffset = 4 * TileCoefficientCount;
 
@@ -123,12 +122,6 @@ internal sealed class JxlChromaFromLumaSearch : IDisposable
     private const float TowardsZero = 2.6F;
 
     /// <summary>
-    /// Four tile planes: the X line slopes, the X line offsets, the B line slopes and the B line offsets.
-    /// The pre-pass storage follows at <see cref="PrePassOffset"/>.
-    /// </summary>
-    private readonly IMemoryOwner<float> store;
-
-    /// <summary>
     /// The number of coefficients in each tile plane.
     /// </summary>
     private int count;
@@ -144,11 +137,13 @@ internal sealed class JxlChromaFromLumaSearch : IDisposable
     private int tileRows;
 
     /// <summary>
-    /// Initializes a new instance of the <see cref="JxlChromaFromLumaSearch"/> class.
+    /// Gets the length of the store that the caller allocates once and passes to each method of this search.
     /// </summary>
-    /// <param name="allocator">The allocator of the tile planes and the pre-pass storage.</param>
-    public JxlChromaFromLumaSearch(MemoryAllocator allocator)
-        => this.store = allocator.Allocate<float>(PrePassOffset + (8 * BlockSize) + JxlDct.GetScratchLength(Dct8Strategy));
+    /// <returns>
+    /// The length of four tile planes (the X line slopes, the X line offsets, the B line slopes and the B line offsets), then the
+    /// pre-pass storage at <see cref="PrePassOffset"/>.
+    /// </returns>
+    public static int GetStoreLength() => PrePassOffset + (8 * BlockSize) + JxlDct.GetScratchLength(Dct8Strategy);
 
     /// <summary>
     /// Gets a value indicating whether an effort runs the DCT8 pre-pass before the AC strategy search.
@@ -174,6 +169,7 @@ internal sealed class JxlChromaFromLumaSearch : IDisposable
     /// <summary>
     /// Computes the pre-pass factors of one tile from DCT8 transforms of all its blocks.
     /// </summary>
+    /// <param name="store">The store of the search, with the length of <see cref="GetStoreLength"/>.</param>
     /// <param name="x">The X plane, padded to whole blocks.</param>
     /// <param name="y">The Y plane, padded to whole blocks.</param>
     /// <param name="b">The B plane, padded to whole blocks.</param>
@@ -182,6 +178,7 @@ internal sealed class JxlChromaFromLumaSearch : IDisposable
     /// <param name="xFactor">The Y-to-X factor.</param>
     /// <param name="bFactor">The Y-to-B factor.</param>
     public void ComputeDct8Tile(
+        Span<float> store,
         Buffer2D<float> x,
         Buffer2D<float> y,
         Buffer2D<float> b,
@@ -191,7 +188,7 @@ internal sealed class JxlChromaFromLumaSearch : IDisposable
         out sbyte bFactor)
     {
         this.BeginTile(tile);
-        Span<float> prePass = this.store.Memory.Span[PrePassOffset..];
+        Span<float> prePass = store[PrePassOffset..];
         Span<float> transformed = prePass[..(6 * BlockSize)];
         Span<float> sourceBlocks = prePass.Slice(6 * BlockSize, 2 * BlockSize);
         Span<float> scratch = prePass[(8 * BlockSize)..];
@@ -228,6 +225,7 @@ internal sealed class JxlChromaFromLumaSearch : IDisposable
                 {
                     Span<float> block = transformed.Slice(i * 3 * BlockSize, 3 * BlockSize);
                     this.Append(
+                        store,
                         block[..BlockSize],
                         block.Slice(BlockSize, BlockSize),
                         block.Slice(2 * BlockSize, BlockSize),
@@ -241,7 +239,7 @@ internal sealed class JxlChromaFromLumaSearch : IDisposable
         }
 
         // The pre-pass always uses the Newton solver.
-        this.EndTile(false, out xFactor, out bFactor);
+        this.EndTile(store, false, out xFactor, out bFactor);
     }
 
     /// <summary>
@@ -258,6 +256,7 @@ internal sealed class JxlChromaFromLumaSearch : IDisposable
     /// <summary>
     /// Adds the scaled AC coefficients of one transform to the current tile.
     /// </summary>
+    /// <param name="store">The store of the search, with the length of <see cref="GetStoreLength"/>.</param>
     /// <param name="strategy">The raw transform strategy, from zero through 26.</param>
     /// <param name="coefficients">
     /// Three contiguous X, Y and B planes in the transform layout (longer axis contiguous). Each plane has 64 values per covered block.
@@ -269,7 +268,7 @@ internal sealed class JxlChromaFromLumaSearch : IDisposable
     /// <remarks>
     /// A transform that is wider or taller than the tile does not add coefficients. This happens only in partial tiles at the image edge.
     /// </remarks>
-    public void AddVarblock(byte strategy, ReadOnlySpan<float> coefficients, ReadOnlySpan<float> weights, int globalScale, int quantizer)
+    public void AddVarblock(Span<float> store, byte strategy, ReadOnlySpan<float> coefficients, ReadOnlySpan<float> weights, int globalScale, int quantizer)
     {
         int coveredX = JxlCoefficientOrder.StrategyWidths[strategy];
         int coveredY = JxlCoefficientOrder.StrategyHeights[strategy];
@@ -283,6 +282,7 @@ internal sealed class JxlChromaFromLumaSearch : IDisposable
         float quantization = scale * QuantizationMultiplier * quantizer;
         int size = BlockSize * coveredX * coveredY;
         this.Append(
+            store,
             coefficients[..size],
             coefficients.Slice(size, size),
             coefficients.Slice(2 * size, size),
@@ -296,18 +296,15 @@ internal sealed class JxlChromaFromLumaSearch : IDisposable
     /// <summary>
     /// Finds the factors of the current tile.
     /// </summary>
+    /// <param name="store">The store of the search, with the length of <see cref="GetStoreLength"/>.</param>
     /// <param name="fast">Whether to use the closed-form least-squares solver. Otherwise the Newton solver runs.</param>
     /// <param name="xFactor">The Y-to-X factor, from -128 through 127.</param>
     /// <param name="bFactor">The Y-to-B factor, from -128 through 127.</param>
-    public void EndTile(bool fast, out sbyte xFactor, out sbyte bFactor)
+    public void EndTile(Span<float> store, bool fast, out sbyte xFactor, out sbyte bFactor)
     {
-        Span<float> store = this.store.Memory.Span;
         xFactor = FindBestFactor(store[..this.count], store.Slice(TileCoefficientCount, this.count), fast);
         bFactor = FindBestFactor(store.Slice(2 * TileCoefficientCount, this.count), store.Slice(3 * TileCoefficientCount, this.count), fast);
     }
-
-    /// <inheritdoc />
-    public void Dispose() => this.store.Dispose();
 
     /// <summary>
     /// Applies the forward DCT8 to one block, or to two adjacent blocks, of one plane.
@@ -364,6 +361,7 @@ internal sealed class JxlChromaFromLumaSearch : IDisposable
     /// <summary>
     /// Converts one transform to residual lines and appends them to the tile planes.
     /// </summary>
+    /// <param name="store">The store of the search, with the tile planes at its start.</param>
     /// <param name="x">The X coefficients.</param>
     /// <param name="y">The Y coefficients.</param>
     /// <param name="b">The B coefficients.</param>
@@ -373,6 +371,7 @@ internal sealed class JxlChromaFromLumaSearch : IDisposable
     /// <param name="columns">The longer coefficient dimension in blocks.</param>
     /// <param name="rows">The shorter coefficient dimension in blocks.</param>
     private void Append(
+        Span<float> store,
         ReadOnlySpan<float> x,
         ReadOnlySpan<float> y,
         ReadOnlySpan<float> b,
@@ -383,7 +382,6 @@ internal sealed class JxlChromaFromLumaSearch : IDisposable
         int rows)
     {
         int size = x.Length;
-        Span<float> store = this.store.Memory.Span;
         Span<float> slopesX = store.Slice(this.count, size);
         Span<float> offsetsX = store.Slice(TileCoefficientCount + this.count, size);
         Span<float> slopesB = store.Slice((2 * TileCoefficientCount) + this.count, size);

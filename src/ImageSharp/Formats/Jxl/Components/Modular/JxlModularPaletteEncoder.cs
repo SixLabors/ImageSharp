@@ -649,7 +649,7 @@ internal static class JxlModularPaletteEncoder
                 LookupOperator operation = new(lookup, minimum);
                 for (int y = 0; y < source.Height; y++)
                 {
-                    JxlSampleConverter.Encode(source.GetRow<int>(y), indices.GetRow<int>(y), operation);
+                    JxlSampleConverter.Encode<int, int, LookupOperator, LookupOperator>(source.GetRow<int>(y), indices.GetRow<int>(y), in operation);
                 }
             }
 
@@ -2431,7 +2431,7 @@ internal static class JxlModularPaletteEncoder
     /// Lane i holds column i of the block. Each lane subtracts the minimum and gathers its table entry, which is the scalar
     /// <c>lookup[value - minimum]</c>. Every value is in the channel range, so each gather index is inside the table.
     /// </remarks>
-    private readonly ref struct LookupOperator : JxlSampleConverter.IConversionOperator<int, int>
+    private readonly ref struct LookupOperator : JxlSampleConverter.IConversionOperator<int, int, LookupOperator>
     {
         /// <summary>
         /// The table, indexed by the value minus <see cref="minimum"/>.
@@ -2456,21 +2456,21 @@ internal static class JxlModularPaletteEncoder
 
         /// <inheritdoc />
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        public int Invoke(int value) => this.lookup[value - this.minimum];
+        public static int Invoke(int value, in LookupOperator state) => state.lookup[value - state.minimum];
 
         /// <inheritdoc />
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        public Vector128<int> Invoke(Vector128<int> value)
-            => Vector128_.Gather(ref MemoryMarshal.GetReference(this.lookup), value - Vector128.Create(this.minimum));
+        public static Vector128<int> Invoke(Vector128<int> value, in LookupOperator state)
+            => Vector128_.Gather(ref MemoryMarshal.GetReference(state.lookup), value - Vector128.Create(state.minimum));
 
         /// <inheritdoc />
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        public Vector256<int> Invoke(Vector256<int> value)
-            => Vector256_.Gather(ref MemoryMarshal.GetReference(this.lookup), value - Vector256.Create(this.minimum));
+        public static Vector256<int> Invoke(Vector256<int> value, in LookupOperator state)
+            => Vector256_.Gather(ref MemoryMarshal.GetReference(state.lookup), value - Vector256.Create(state.minimum));
 
         /// <inheritdoc />
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        public Vector512<int> Invoke(Vector512<int> value)
-            => Vector512_.Gather(ref MemoryMarshal.GetReference(this.lookup), value - Vector512.Create(this.minimum));
+        public static Vector512<int> Invoke(Vector512<int> value, in LookupOperator state)
+            => Vector512_.Gather(ref MemoryMarshal.GetReference(state.lookup), value - Vector512.Create(state.minimum));
     }
 }

@@ -324,7 +324,7 @@ public class JxlEncoderTests
 
         JxlEncoder encoder = new() { BitDepth = new JxlBitDepth(32, 8), TransparentColorMode = TransparentColorMode.Preserve, SkipMetadata = skipMetadata };
         string path = provider.Utility.SaveTestOutputFile(
-            source, "jxl", encoder, testOutputDetails: FormattableString.Invariant($"{skipMetadata}_{associated}"));
+            source, "jxl", encoder, testOutputDetails: FormattableString.Invariant($"{skipMetadata}_{associated}_{requiresIcc}"));
 
         using Image<TPixel> actual = Image.Load<TPixel>(options, path);
         using FileStream stream = File.OpenRead(path);
@@ -1155,6 +1155,7 @@ public class JxlEncoderTests
         JxlBitDepth sourceBitDepth = metadata.BitDepth;
         JxlEncoder encoder = new() { Distance = distance, Effort = effort, Progressive = progressive, BitDepth = new JxlBitDepth(32, 8), SkipMetadata = true };
         MemoryAllocator allocator = source.Configuration.MemoryAllocator;
+        string details = FormattableString.Invariant($"{distance}_{progressive}_{bufferCapacity}_{effort}");
         string path;
 
         // Prepare the source with its normal allocator. Restrict only encoding so the whole-frame planes must cross allocator
@@ -1163,7 +1164,7 @@ public class JxlEncoderTests
 
         try
         {
-            path = provider.Utility.SaveTestOutputFile(source, "jxl", encoder, testOutputDetails: FormattableString.Invariant($"{distance}_{progressive}"));
+            path = provider.Utility.SaveTestOutputFile(source, "jxl", encoder, testOutputDetails: details);
         }
         finally
         {
@@ -1188,9 +1189,27 @@ public class JxlEncoderTests
         source.Save(referenceStream, referenceEncoder);
         referenceStream.Position = 0;
 
-        using Image<RgbaVector> expected = LibJxlReferenceDecoder.Instance.Decode<RgbaVector>(options, referenceStream);
+        if (provider.SourceFileOrDescription == TestImages.Jxl.LosslessFloat)
+        {
+            // libjxl expands sRGB to linear light with a polynomial that is fitted only on [0, 1]. This HDR source has samples
+            // above 1, where that polynomial gives wrong linear values and the encoder uses the exact power curve. Thus libjxl
+            // cannot give the expected pixels here. The expected pixels come from the approved encoder output, decoded by libjxl.
+            native.CompareToReferenceOutput(
+                ImageComparer.Tolerant(0.00052F),
+                provider,
+                details,
+                "jxl",
+                false,
+                true,
+                true,
+                LibJxlReferenceDecoder.Instance);
+        }
+        else
+        {
+            using Image<RgbaVector> expected = LibJxlReferenceDecoder.Instance.Decode<RgbaVector>(options, referenceStream);
+            ImageComparer.Tolerant(0.00052F).VerifySimilarity(expected, native);
+        }
 
-        ImageComparer.Tolerant(0.00052F).VerifySimilarity(expected, native);
         ImageComparer.Tolerant(0.00052F).VerifySimilarity(native, actual);
         ImageComparer.Exact.VerifySimilarity(original, source);
         referenceStream.Position = 0;
@@ -1400,7 +1419,7 @@ public class JxlEncoderTests
                 SkipMetadata = true
             };
 
-            string details = FormattableString.Invariant($"{(int)type}_{shift}_{bits}_{exponentBits}_{progressive}_{associated}_{multiple}_{distance}");
+            string details = FormattableString.Invariant($"{type}_{shift}_{bits}_{exponentBits}_{progressive}_{associated}_{multiple}_{distance}");
             string path = provider.Utility.SaveTestOutputFile(source, "jxl", encoder, testOutputDetails: details);
 
             // Association changes the stored color components, but not their displayed color. Native
@@ -1650,7 +1669,7 @@ public class JxlEncoderTests
                 SkipMetadata = true
             };
 
-            string details = FormattableString.Invariant($"{colorType}_{distance}_{bits}");
+            string details = FormattableString.Invariant($"{colorType}_{distance}_{bits}_{expectedColorType}");
             string path = provider.Utility.SaveTestOutputFile(source, "jxl", encoder, testOutputDetails: details);
 
             using FileStream stream = File.OpenRead(path);
@@ -1743,7 +1762,7 @@ public class JxlEncoderTests
             };
 
             // Keep the emitted file in the normal test output location for independent jxl-rs verification.
-            string path = provider.Utility.SaveTestOutputFile(source, "jxl", encoder, FormattableString.Invariant($"{bits}_{progressive}"));
+            string path = provider.Utility.SaveTestOutputFile(source, "jxl", encoder, FormattableString.Invariant($"{bits}_{progressive}_{effort}"));
 
             VerifyPassCount(path, provider.Configuration, progressive, 0F);
             using FileStream nativeStream = File.OpenRead(path);

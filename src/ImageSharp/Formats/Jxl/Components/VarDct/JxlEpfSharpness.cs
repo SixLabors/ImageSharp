@@ -139,6 +139,12 @@ internal static partial class JxlEpfSharpness
     {
         int width = size.Width;
         int blockColumns = (width + BlockDimension - 1) / BlockDimension;
+        Buffer2D<float> originalX = original[0];
+        Buffer2D<float> originalY = original[1];
+        Buffer2D<float> originalB = original[2];
+        Buffer2D<float> decodedX = decoded[0];
+        Buffer2D<float> decodedY = decoded[1];
+        Buffer2D<float> decodedB = decoded[2];
 
         // A vector run loads whole block rows, so it covers only the blocks that end inside the frame width.
         int fullBlockColumns = width / BlockDimension;
@@ -148,6 +154,16 @@ internal static partial class JxlEpfSharpness
             int rowEnd = Math.Min(rowStart + BlockDimension, size.Height);
             Span<float> errorRow = errors.DangerousGetRowSpan(blockY);
             int blockX = 0;
+
+            // Resolve the sample rows of the block row once for each plane. Each span is empty when an allocator segment divides the
+            // rows of its plane. Then GetSample reads each row of that plane on its own.
+            Span<float> maskRows = GetBlockRows(mask, rowStart, rowEnd);
+            Span<float> originalRowsX = GetBlockRows(originalX, rowStart, rowEnd);
+            Span<float> originalRowsY = GetBlockRows(originalY, rowStart, rowEnd);
+            Span<float> originalRowsB = GetBlockRows(originalB, rowStart, rowEnd);
+            Span<float> decodedRowsX = GetBlockRows(decodedX, rowStart, rowEnd);
+            Span<float> decodedRowsY = GetBlockRows(decodedY, rowStart, rowEnd);
+            Span<float> decodedRowsB = GetBlockRows(decodedB, rowStart, rowEnd);
 
             // Each lane holds the sums of one block. Lane-wise adds round as the scalar adds do. The block transposes keep the
             // row-major order of the terms in each block. Thus the vector sums are the scalar sums bit for bit.
@@ -161,10 +177,14 @@ internal static partial class JxlEpfSharpness
                     Vector512<float> sumB = Vector512<float>.Zero;
                     for (int y = rowStart; y < rowEnd; y++)
                     {
-                        ref float maskRow = ref Unsafe.Add(ref MemoryMarshal.GetReference(mask.DangerousGetRowSpan(y)), (nuint)columnStart);
-                        AddBlockTerms(original[0], decoded[0], ref maskRow, y, columnStart, ref sumX);
-                        AddBlockTerms(original[1], decoded[1], ref maskRow, y, columnStart, ref sumY);
-                        AddBlockTerms(original[2], decoded[2], ref maskRow, y, columnStart, ref sumB);
+                        int row = y - rowStart;
+                        ref float maskRow = ref GetSample(mask, maskRows, row, y, columnStart);
+                        ref float sourceX = ref GetSample(originalX, originalRowsX, row, y, columnStart);
+                        ref float sourceY = ref GetSample(originalY, originalRowsY, row, y, columnStart);
+                        ref float sourceB = ref GetSample(originalB, originalRowsB, row, y, columnStart);
+                        AddBlockTerms(ref maskRow, ref sourceX, ref GetSample(decodedX, decodedRowsX, row, y, columnStart), ref sumX);
+                        AddBlockTerms(ref maskRow, ref sourceY, ref GetSample(decodedY, decodedRowsY, row, y, columnStart), ref sumY);
+                        AddBlockTerms(ref maskRow, ref sourceB, ref GetSample(decodedB, decodedRowsB, row, y, columnStart), ref sumB);
                     }
 
                     // Lane j of the low half holds block 2j of the run. Lane j of the high half holds block 2j + 1.
@@ -186,10 +206,14 @@ internal static partial class JxlEpfSharpness
                     Vector256<float> sumB = Vector256<float>.Zero;
                     for (int y = rowStart; y < rowEnd; y++)
                     {
-                        ref float maskRow = ref Unsafe.Add(ref MemoryMarshal.GetReference(mask.DangerousGetRowSpan(y)), (nuint)columnStart);
-                        AddBlockTerms(original[0], decoded[0], ref maskRow, y, columnStart, ref sumX);
-                        AddBlockTerms(original[1], decoded[1], ref maskRow, y, columnStart, ref sumY);
-                        AddBlockTerms(original[2], decoded[2], ref maskRow, y, columnStart, ref sumB);
+                        int row = y - rowStart;
+                        ref float maskRow = ref GetSample(mask, maskRows, row, y, columnStart);
+                        ref float sourceX = ref GetSample(originalX, originalRowsX, row, y, columnStart);
+                        ref float sourceY = ref GetSample(originalY, originalRowsY, row, y, columnStart);
+                        ref float sourceB = ref GetSample(originalB, originalRowsB, row, y, columnStart);
+                        AddBlockTerms(ref maskRow, ref sourceX, ref GetSample(decodedX, decodedRowsX, row, y, columnStart), ref sumX);
+                        AddBlockTerms(ref maskRow, ref sourceY, ref GetSample(decodedY, decodedRowsY, row, y, columnStart), ref sumY);
+                        AddBlockTerms(ref maskRow, ref sourceB, ref GetSample(decodedB, decodedRowsB, row, y, columnStart), ref sumB);
                     }
 
                     // Lane j holds block j of the run.
@@ -213,10 +237,14 @@ internal static partial class JxlEpfSharpness
                     Vector128<float> rightB = Vector128<float>.Zero;
                     for (int y = rowStart; y < rowEnd; y++)
                     {
-                        ref float maskRow = ref Unsafe.Add(ref MemoryMarshal.GetReference(mask.DangerousGetRowSpan(y)), (nuint)columnStart);
-                        AddBlockTerms(original[0], decoded[0], ref maskRow, y, columnStart, ref leftX, ref rightX);
-                        AddBlockTerms(original[1], decoded[1], ref maskRow, y, columnStart, ref leftY, ref rightY);
-                        AddBlockTerms(original[2], decoded[2], ref maskRow, y, columnStart, ref leftB, ref rightB);
+                        int row = y - rowStart;
+                        ref float maskRow = ref GetSample(mask, maskRows, row, y, columnStart);
+                        ref float sourceX = ref GetSample(originalX, originalRowsX, row, y, columnStart);
+                        ref float sourceY = ref GetSample(originalY, originalRowsY, row, y, columnStart);
+                        ref float sourceB = ref GetSample(originalB, originalRowsB, row, y, columnStart);
+                        AddBlockTerms(ref maskRow, ref sourceX, ref GetSample(decodedX, decodedRowsX, row, y, columnStart), ref leftX, ref rightX);
+                        AddBlockTerms(ref maskRow, ref sourceY, ref GetSample(decodedY, decodedRowsY, row, y, columnStart), ref leftY, ref rightY);
+                        AddBlockTerms(ref maskRow, ref sourceB, ref GetSample(decodedB, decodedRowsB, row, y, columnStart), ref leftB, ref rightB);
                     }
 
                     // Lane j of the left sums holds block j of the run. Lane j of the right sums holds block j + 4.
@@ -232,30 +260,58 @@ internal static partial class JxlEpfSharpness
             for (; blockX < blockColumns; blockX++)
             {
                 int columnStart = blockX * BlockDimension;
-                int columnEnd = Math.Min(columnStart + BlockDimension, width);
+                int columnCount = Math.Min(columnStart + BlockDimension, width) - columnStart;
                 float sumX = 0;
                 float sumY = 0;
                 float sumB = 0;
                 for (int y = rowStart; y < rowEnd; y++)
                 {
-                    ReadOnlySpan<float> maskRow = mask.DangerousGetRowSpan(y);
-                    ReadOnlySpan<float> originalX = original[0].DangerousGetRowSpan(y);
-                    ReadOnlySpan<float> originalY = original[1].DangerousGetRowSpan(y);
-                    ReadOnlySpan<float> originalB = original[2].DangerousGetRowSpan(y);
-                    ReadOnlySpan<float> decodedX = decoded[0].DangerousGetRowSpan(y);
-                    ReadOnlySpan<float> decodedY = decoded[1].DangerousGetRowSpan(y);
-                    ReadOnlySpan<float> decodedB = decoded[2].DangerousGetRowSpan(y);
-                    for (int column = columnStart; column < columnEnd; column++)
+                    int row = y - rowStart;
+                    ref float maskRow = ref GetSample(mask, maskRows, row, y, columnStart);
+                    ref float sourceX = ref GetSample(originalX, originalRowsX, row, y, columnStart);
+                    ref float sourceY = ref GetSample(originalY, originalRowsY, row, y, columnStart);
+                    ref float sourceB = ref GetSample(originalB, originalRowsB, row, y, columnStart);
+                    ref float reconstructedX = ref GetSample(decodedX, decodedRowsX, row, y, columnStart);
+                    ref float reconstructedY = ref GetSample(decodedY, decodedRowsY, row, y, columnStart);
+                    ref float reconstructedB = ref GetSample(decodedB, decodedRowsB, row, y, columnStart);
+                    for (nuint column = 0; column < (nuint)columnCount; column++)
                     {
-                        sumX += BlockErrorTermOperator.Invoke(maskRow[column], originalX[column], decodedX[column]);
-                        sumY += BlockErrorTermOperator.Invoke(maskRow[column], originalY[column], decodedY[column]);
-                        sumB += BlockErrorTermOperator.Invoke(maskRow[column], originalB[column], decodedB[column]);
+                        float maskValue = Unsafe.Add(ref maskRow, column);
+                        sumX += BlockErrorTermOperator.Invoke(maskValue, Unsafe.Add(ref sourceX, column), Unsafe.Add(ref reconstructedX, column));
+                        sumY += BlockErrorTermOperator.Invoke(maskValue, Unsafe.Add(ref sourceY, column), Unsafe.Add(ref reconstructedY, column));
+                        sumB += BlockErrorTermOperator.Invoke(maskValue, Unsafe.Add(ref sourceB, column), Unsafe.Add(ref reconstructedB, column));
                     }
                 }
 
                 errorRow[blockX] = GetWeightedError(sumX, sumY, sumB);
             }
         }
+    }
+
+    /// <summary>
+    /// Gets the sample rows of one block row of a plane, when they share one allocator segment.
+    /// </summary>
+    /// <param name="plane">The plane.</param>
+    /// <param name="rowStart">The first sample row of the block row.</param>
+    /// <param name="rowEnd">The sample row after the last sample row of the block row.</param>
+    /// <returns>The rows, with the plane width as stride, or an empty span when an allocator segment divides them.</returns>
+    private static Span<float> GetBlockRows(Buffer2D<float> plane, int rowStart, int rowEnd)
+        => plane.DangerousTryGetPaddedRowSpan(rowStart, (rowEnd - rowStart - 1) * plane.Width, out Span<float> rows) ? rows : default;
+
+    /// <summary>
+    /// Gets a reference to one sample of a plane.
+    /// </summary>
+    /// <param name="plane">The plane.</param>
+    /// <param name="rows">The rows of the block row from <see cref="GetBlockRows"/>, or an empty span.</param>
+    /// <param name="row">The sample row in the block row.</param>
+    /// <param name="y">The sample row in the plane. The method reads this row of the plane when <paramref name="rows"/> is empty.</param>
+    /// <param name="column">The sample column.</param>
+    /// <returns>The reference to the sample. The next samples of the row follow it.</returns>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static ref float GetSample(Buffer2D<float> plane, Span<float> rows, int row, int y, int column)
+    {
+        Span<float> samples = rows.IsEmpty ? plane.DangerousGetRowSpan(y) : rows.Slice(row * plane.Width, plane.Width);
+        return ref Unsafe.Add(ref MemoryMarshal.GetReference(samples), (nuint)column);
     }
 
     /// <summary>

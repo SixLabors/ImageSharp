@@ -13,78 +13,96 @@ namespace SixLabors.ImageSharp.Formats.Jxl.Components.Butteraugli;
 internal sealed partial class JxlButteraugliComparator
 {
     /// <summary>
-    /// Defines one per-pixel operation with two read-only inputs and one target that is read and written.
+    /// Defines one per-pixel operation. The operation reads two inputs, and it reads and writes one target.
     /// </summary>
     /// <remarks>
     /// Each lane holds one pixel. Every overload applies the scalar formula to each lane, so all widths give the same results.
+    /// The members are static, so the traversal calls them through the type argument. The traversal passes the prepared state
+    /// of the operation to every call. An operation with prepared values is its own state. An operation without prepared values
+    /// uses <see cref="EmptyState"/>.
     /// </remarks>
-    private interface IPlaneOperator
+    /// <typeparam name="TState">The type of the prepared state of the operation.</typeparam>
+    private interface IPlaneOperator<TState>
+        where TState : struct
     {
         /// <summary>
         /// Applies the operation to one pixel.
         /// </summary>
         /// <param name="first">The value of the first input.</param>
         /// <param name="second">The value of the second input.</param>
-        /// <param name="target">The value of the target. It is read and written.</param>
-        public void Invoke(float first, float second, ref float target);
+        /// <param name="target">The value of the target. The operation reads and writes it.</param>
+        /// <param name="state">The prepared state of the operation.</param>
+        public static abstract void Invoke(float first, float second, ref float target, in TState state);
 
         /// <summary>
         /// Applies the operation to the pixels of one vector.
         /// </summary>
         /// <param name="first">The values of the first input.</param>
         /// <param name="second">The values of the second input.</param>
-        /// <param name="target">The values of the target. They are read and written.</param>
-        public void Invoke(Vector128<float> first, Vector128<float> second, ref Vector128<float> target);
+        /// <param name="target">The values of the target. The operation reads and writes them.</param>
+        /// <param name="state">The prepared state of the operation.</param>
+        public static abstract void Invoke(Vector128<float> first, Vector128<float> second, ref Vector128<float> target, in TState state);
 
-        /// <inheritdoc cref="Invoke(Vector128{float}, Vector128{float}, ref Vector128{float})"/>
-        public void Invoke(Vector256<float> first, Vector256<float> second, ref Vector256<float> target);
+        /// <inheritdoc cref="Invoke(Vector128{float}, Vector128{float}, ref Vector128{float}, in TState)"/>
+        public static abstract void Invoke(Vector256<float> first, Vector256<float> second, ref Vector256<float> target, in TState state);
 
-        /// <inheritdoc cref="Invoke(Vector128{float}, Vector128{float}, ref Vector128{float})"/>
-        public void Invoke(Vector512<float> first, Vector512<float> second, ref Vector512<float> target);
+        /// <inheritdoc cref="Invoke(Vector128{float}, Vector128{float}, ref Vector128{float}, in TState)"/>
+        public static abstract void Invoke(Vector512<float> first, Vector512<float> second, ref Vector512<float> target, in TState state);
     }
 
     /// <summary>
-    /// Defines one per-pixel operation with one read-only input and two targets that are read and written.
+    /// Defines one per-pixel operation. The operation reads one input, and it reads and writes two targets.
     /// </summary>
     /// <remarks>
     /// Each lane holds one pixel. Every overload applies the scalar formula to each lane, so all widths give the same results.
+    /// The members are static, so the traversal calls them through the type argument. The traversal passes the prepared state
+    /// of the operation to every call. An operation with prepared values is its own state. An operation without prepared values
+    /// uses <see cref="EmptyState"/>.
     /// </remarks>
-    private interface IPlanePairOperator
+    /// <typeparam name="TState">The type of the prepared state of the operation.</typeparam>
+    private interface IPlanePairOperator<TState>
+        where TState : struct
     {
         /// <summary>
         /// Applies the operation to one pixel.
         /// </summary>
         /// <param name="source">The value of the input.</param>
-        /// <param name="first">The value of the first target. It is read and written.</param>
-        /// <param name="second">The value of the second target. It is read and written.</param>
-        public void Invoke(float source, ref float first, ref float second);
+        /// <param name="first">The value of the first target. The operation reads and writes it.</param>
+        /// <param name="second">The value of the second target. The operation reads and writes it.</param>
+        /// <param name="state">The prepared state of the operation.</param>
+        public static abstract void Invoke(float source, ref float first, ref float second, in TState state);
 
         /// <summary>
         /// Applies the operation to the pixels of one vector.
         /// </summary>
         /// <param name="source">The values of the input.</param>
-        /// <param name="first">The values of the first target. They are read and written.</param>
-        /// <param name="second">The values of the second target. They are read and written.</param>
-        public void Invoke(Vector128<float> source, ref Vector128<float> first, ref Vector128<float> second);
+        /// <param name="first">The values of the first target. The operation reads and writes them.</param>
+        /// <param name="second">The values of the second target. The operation reads and writes them.</param>
+        /// <param name="state">The prepared state of the operation.</param>
+        public static abstract void Invoke(Vector128<float> source, ref Vector128<float> first, ref Vector128<float> second, in TState state);
 
-        /// <inheritdoc cref="Invoke(Vector128{float}, ref Vector128{float}, ref Vector128{float})"/>
-        public void Invoke(Vector256<float> source, ref Vector256<float> first, ref Vector256<float> second);
+        /// <inheritdoc cref="Invoke(Vector128{float}, ref Vector128{float}, ref Vector128{float}, in TState)"/>
+        public static abstract void Invoke(Vector256<float> source, ref Vector256<float> first, ref Vector256<float> second, in TState state);
 
-        /// <inheritdoc cref="Invoke(Vector128{float}, ref Vector128{float}, ref Vector128{float})"/>
-        public void Invoke(Vector512<float> source, ref Vector512<float> first, ref Vector512<float> second);
+        /// <inheritdoc cref="Invoke(Vector128{float}, ref Vector128{float}, ref Vector128{float}, in TState)"/>
+        public static abstract void Invoke(Vector512<float> source, ref Vector512<float> first, ref Vector512<float> second, in TState state);
     }
 
     /// <summary>
     /// Applies a per-pixel operator to every pixel of two inputs and one target with the widest supported SIMD width.
     /// </summary>
     /// <typeparam name="TOperator">The operation.</typeparam>
+    /// <typeparam name="TState">The type of the prepared state of <typeparamref name="TOperator"/>.</typeparam>
     /// <param name="first">The first input.</param>
     /// <param name="second">The second input. It can be the target plane.</param>
     /// <param name="target">The target. It has the length of the inputs.</param>
-    /// <param name="operation">The operation, with the constants set before the traversal.</param>
-    private static void ApplyPlaneOperator<TOperator>(ReadOnlySpan<float> first, ReadOnlySpan<float> second, Span<float> target, TOperator operation)
-        where TOperator : struct, IPlaneOperator
+    /// <param name="state">The prepared state of the operation, or the empty state.</param>
+    private static void ApplyPlaneOperator<TOperator, TState>(ReadOnlySpan<float> first, ReadOnlySpan<float> second, Span<float> target, in TState state)
+        where TOperator : struct, IPlaneOperator<TState>
+        where TState : struct
     {
+        // Copy the prepared state once. Stores to the target then cannot force the JIT to reload the state in each block.
+        TState prepared = state;
         ref float firstValue = ref MemoryMarshal.GetReference(first);
         ref float secondValue = ref MemoryMarshal.GetReference(second);
         ref float targetValue = ref MemoryMarshal.GetReference(target);
@@ -99,7 +117,7 @@ internal sealed partial class JxlButteraugliComparator
             for (nuint block = 0; block < count; block++, i += Vector512<float>.Count)
             {
                 Vector512<float> value = Vector512.LoadUnsafe(ref targetValue, (nuint)i);
-                operation.Invoke(Vector512.LoadUnsafe(ref firstValue, (nuint)i), Vector512.LoadUnsafe(ref secondValue, (nuint)i), ref value);
+                TOperator.Invoke(Vector512.LoadUnsafe(ref firstValue, (nuint)i), Vector512.LoadUnsafe(ref secondValue, (nuint)i), ref value, in prepared);
                 value.StoreUnsafe(ref targetValue, (nuint)i);
             }
         }
@@ -110,7 +128,7 @@ internal sealed partial class JxlButteraugliComparator
             for (nuint block = 0; block < count; block++, i += Vector256<float>.Count)
             {
                 Vector256<float> value = Vector256.LoadUnsafe(ref targetValue, (nuint)i);
-                operation.Invoke(Vector256.LoadUnsafe(ref firstValue, (nuint)i), Vector256.LoadUnsafe(ref secondValue, (nuint)i), ref value);
+                TOperator.Invoke(Vector256.LoadUnsafe(ref firstValue, (nuint)i), Vector256.LoadUnsafe(ref secondValue, (nuint)i), ref value, in prepared);
                 value.StoreUnsafe(ref targetValue, (nuint)i);
             }
         }
@@ -121,7 +139,7 @@ internal sealed partial class JxlButteraugliComparator
             for (nuint block = 0; block < count; block++, i += Vector128<float>.Count)
             {
                 Vector128<float> value = Vector128.LoadUnsafe(ref targetValue, (nuint)i);
-                operation.Invoke(Vector128.LoadUnsafe(ref firstValue, (nuint)i), Vector128.LoadUnsafe(ref secondValue, (nuint)i), ref value);
+                TOperator.Invoke(Vector128.LoadUnsafe(ref firstValue, (nuint)i), Vector128.LoadUnsafe(ref secondValue, (nuint)i), ref value, in prepared);
                 value.StoreUnsafe(ref targetValue, (nuint)i);
             }
         }
@@ -129,7 +147,11 @@ internal sealed partial class JxlButteraugliComparator
         // The scalar remainder applies the same formula. It also handles all pixels when no SIMD width is accelerated.
         for (; i < length; i++)
         {
-            operation.Invoke(Unsafe.Add(ref firstValue, (nuint)i), Unsafe.Add(ref secondValue, (nuint)i), ref Unsafe.Add(ref targetValue, (nuint)i));
+            TOperator.Invoke(
+                Unsafe.Add(ref firstValue, (nuint)i),
+                Unsafe.Add(ref secondValue, (nuint)i),
+                ref Unsafe.Add(ref targetValue, (nuint)i),
+                in prepared);
         }
     }
 
@@ -137,13 +159,17 @@ internal sealed partial class JxlButteraugliComparator
     /// Applies a per-pixel operator to every pixel of one input and two targets with the widest supported SIMD width.
     /// </summary>
     /// <typeparam name="TOperator">The operation.</typeparam>
+    /// <typeparam name="TState">The type of the prepared state of <typeparamref name="TOperator"/>.</typeparam>
     /// <param name="source">The input. It can be one of the target planes.</param>
     /// <param name="first">The first target. It has the length of the input.</param>
     /// <param name="second">The second target. It has the length of the input.</param>
-    /// <param name="operation">The operation, with the constants set before the traversal.</param>
-    private static void ApplyPlanePairOperator<TOperator>(ReadOnlySpan<float> source, Span<float> first, Span<float> second, TOperator operation)
-        where TOperator : struct, IPlanePairOperator
+    /// <param name="state">The prepared state of the operation, or the empty state.</param>
+    private static void ApplyPlanePairOperator<TOperator, TState>(ReadOnlySpan<float> source, Span<float> first, Span<float> second, in TState state)
+        where TOperator : struct, IPlanePairOperator<TState>
+        where TState : struct
     {
+        // Copy the prepared state once. Stores to the targets then cannot force the JIT to reload the state in each block.
+        TState prepared = state;
         ref float sourceValue = ref MemoryMarshal.GetReference(source);
         ref float firstValue = ref MemoryMarshal.GetReference(first);
         ref float secondValue = ref MemoryMarshal.GetReference(second);
@@ -160,7 +186,7 @@ internal sealed partial class JxlButteraugliComparator
                 Vector512<float> input = Vector512.LoadUnsafe(ref sourceValue, (nuint)i);
                 Vector512<float> a = Vector512.LoadUnsafe(ref firstValue, (nuint)i);
                 Vector512<float> b = Vector512.LoadUnsafe(ref secondValue, (nuint)i);
-                operation.Invoke(input, ref a, ref b);
+                TOperator.Invoke(input, ref a, ref b, in prepared);
                 a.StoreUnsafe(ref firstValue, (nuint)i);
                 b.StoreUnsafe(ref secondValue, (nuint)i);
             }
@@ -174,7 +200,7 @@ internal sealed partial class JxlButteraugliComparator
                 Vector256<float> input = Vector256.LoadUnsafe(ref sourceValue, (nuint)i);
                 Vector256<float> a = Vector256.LoadUnsafe(ref firstValue, (nuint)i);
                 Vector256<float> b = Vector256.LoadUnsafe(ref secondValue, (nuint)i);
-                operation.Invoke(input, ref a, ref b);
+                TOperator.Invoke(input, ref a, ref b, in prepared);
                 a.StoreUnsafe(ref firstValue, (nuint)i);
                 b.StoreUnsafe(ref secondValue, (nuint)i);
             }
@@ -188,17 +214,17 @@ internal sealed partial class JxlButteraugliComparator
                 Vector128<float> input = Vector128.LoadUnsafe(ref sourceValue, (nuint)i);
                 Vector128<float> a = Vector128.LoadUnsafe(ref firstValue, (nuint)i);
                 Vector128<float> b = Vector128.LoadUnsafe(ref secondValue, (nuint)i);
-                operation.Invoke(input, ref a, ref b);
+                TOperator.Invoke(input, ref a, ref b, in prepared);
                 a.StoreUnsafe(ref firstValue, (nuint)i);
                 b.StoreUnsafe(ref secondValue, (nuint)i);
             }
         }
 
-        // The scalar remainder applies the same formula. The input is read first, because it can alias a target.
+        // The scalar remainder applies the same formula. The loop reads the input first, because the input can alias a target.
         for (; i < length; i++)
         {
             float input = Unsafe.Add(ref sourceValue, (nuint)i);
-            operation.Invoke(input, ref Unsafe.Add(ref firstValue, (nuint)i), ref Unsafe.Add(ref secondValue, (nuint)i));
+            TOperator.Invoke(input, ref Unsafe.Add(ref firstValue, (nuint)i), ref Unsafe.Add(ref secondValue, (nuint)i), in prepared);
         }
     }
 }

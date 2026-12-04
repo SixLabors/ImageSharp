@@ -226,14 +226,14 @@ public static partial class SRgbCompanding
                 return value / LinearSlope;
             }
 
-            // NaN fails the comparison and goes to the range reduction. The SIMD methods use the same branches per lane.
+            // NaN skips the range reduction. The polynomials then give NaN, the same result as the NaN lanes of the SIMD methods.
             float x = value;
             int exponent = 0;
-            bool extended = !(value <= 1F);
+            bool extended = value > 1F;
             if (extended)
             {
-                // Infinity gives infinity and NaN gives NaN.
-                if (!(value < float.PositiveInfinity))
+                // Infinity gives infinity.
+                if (float.IsPositiveInfinity(value))
                 {
                     return value;
                 }
@@ -278,7 +278,7 @@ public static partial class SRgbCompanding
         public static Vector128<float> Expand(Vector128<float> value)
         {
             // Only a register with a lane more than one, or a NaN lane, uses the range reduction. SDR registers do not.
-            // NaN fails the comparison and goes to the range reduction, as in the scalar method.
+            // NaN fails the comparison and goes to the range reduction. The result is NaN, as in the scalar method.
             Vector128<float> fitted = Vector128.LessThanOrEqual(value, Vector128<float>.One);
             bool extended = fitted.AsUInt32() != Vector128<uint>.AllBitsSet;
             Vector128<float> x = value;
@@ -344,7 +344,7 @@ public static partial class SRgbCompanding
         public static Vector256<float> Expand(Vector256<float> value)
         {
             // Only a register with a lane more than one, or a NaN lane, uses the range reduction. SDR registers do not.
-            // NaN fails the comparison and goes to the range reduction, as in the scalar method.
+            // NaN fails the comparison and goes to the range reduction. The result is NaN, as in the scalar method.
             Vector256<float> fitted = Vector256.LessThanOrEqual(value, Vector256<float>.One);
             bool extended = fitted.AsUInt32() != Vector256<uint>.AllBitsSet;
             Vector256<float> x = value;
@@ -410,7 +410,7 @@ public static partial class SRgbCompanding
         public static Vector512<float> Expand(Vector512<float> value)
         {
             // Only a register with a lane more than one, or a NaN lane, uses the range reduction. SDR registers do not.
-            // NaN fails the comparison and goes to the range reduction, as in the scalar method.
+            // NaN fails the comparison and goes to the range reduction. The result is NaN, as in the scalar method.
             Vector512<float> fitted = Vector512.LessThanOrEqual(value, Vector512<float>.One);
             bool extended = fitted.AsUInt32() != Vector512<uint>.AllBitsSet;
             Vector512<float> x = value;
@@ -479,15 +479,15 @@ public static partial class SRgbCompanding
                 return value * LinearSlope;
             }
 
-            // NaN fails the comparison and goes to the range reduction. The SIMD methods use the same branches per lane.
+            // NaN skips the range reduction. The polynomials then give NaN, the same result as the NaN lanes of the SIMD methods.
             // The variable of the polynomials is the square root of the magnitude.
             float root = MathF.Sqrt(value);
             int exponent = 0;
-            bool extended = !(value <= 1F);
+            bool extended = value > 1F;
             if (extended)
             {
-                // Infinity gives infinity and NaN gives NaN.
-                if (!(value < float.PositiveInfinity))
+                // Infinity gives infinity.
+                if (float.IsPositiveInfinity(value))
                 {
                     return value;
                 }
@@ -534,7 +534,7 @@ public static partial class SRgbCompanding
         public static Vector128<float> Compress(Vector128<float> value)
         {
             // Only a register with a lane more than one, or a NaN lane, uses the range reduction. SDR registers do not.
-            // NaN fails the comparison and goes to the range reduction, as in the scalar method.
+            // NaN fails the comparison and goes to the range reduction. The result is NaN, as in the scalar method.
             // The variable of the polynomials is the square root of the magnitude.
             Vector128<float> root = Vector128.Sqrt(value);
             Vector128<float> fitted = Vector128.LessThanOrEqual(value, Vector128<float>.One);
@@ -606,7 +606,7 @@ public static partial class SRgbCompanding
         public static Vector256<float> Compress(Vector256<float> value)
         {
             // Only a register with a lane more than one, or a NaN lane, uses the range reduction. SDR registers do not.
-            // NaN fails the comparison and goes to the range reduction, as in the scalar method.
+            // NaN fails the comparison and goes to the range reduction. The result is NaN, as in the scalar method.
             // The variable of the polynomials is the square root of the magnitude.
             Vector256<float> root = Vector256.Sqrt(value);
             Vector256<float> fitted = Vector256.LessThanOrEqual(value, Vector256<float>.One);
@@ -678,7 +678,7 @@ public static partial class SRgbCompanding
         public static Vector512<float> Compress(Vector512<float> value)
         {
             // Only a register with a lane more than one, or a NaN lane, uses the range reduction. SDR registers do not.
-            // NaN fails the comparison and goes to the range reduction, as in the scalar method.
+            // NaN fails the comparison and goes to the range reduction. The result is NaN, as in the scalar method.
             // The variable of the polynomials is the square root of the magnitude.
             Vector512<float> root = Vector512.Sqrt(value);
             Vector512<float> fitted = Vector512.LessThanOrEqual(value, Vector512<float>.One);

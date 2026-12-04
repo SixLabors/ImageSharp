@@ -6,6 +6,8 @@ using System.Buffers.Binary;
 using System.Numerics;
 using SixLabors.ImageSharp.ColorProfiles;
 using SixLabors.ImageSharp.Formats;
+using SixLabors.ImageSharp.Formats.Exr;
+using SixLabors.ImageSharp.Formats.Exr.Constants;
 using SixLabors.ImageSharp.Formats.Jxl;
 using SixLabors.ImageSharp.Formats.Jxl.Components.Decoder;
 using SixLabors.ImageSharp.IO;
@@ -1193,16 +1195,10 @@ public class JxlEncoderTests
         {
             // libjxl expands sRGB to linear light with a polynomial that is fitted only on [0, 1]. This HDR source has samples
             // above 1, where that polynomial gives wrong linear values and the encoder uses the exact power curve. Thus libjxl
-            // cannot give the expected pixels here. The expected pixels come from the approved encoder output, decoded by libjxl.
-            native.CompareToReferenceOutput(
-                ImageComparer.Tolerant(0.00052F),
-                provider,
-                details,
-                "jxl",
-                false,
-                true,
-                true,
-                LibJxlReferenceDecoder.Instance);
+            // cannot give the expected pixels here. The expected pixels are the approved libjxl decode of the encoder output.
+            // Float EXR keeps the samples above 1 at full precision.
+            native.DebugSave(provider, details, "exr", true, true, new ExrEncoder { PixelType = ExrPixelType.Float });
+            native.CompareToReferenceOutput(ImageComparer.Tolerant(0.00052F), provider, details, "exr");
         }
         else
         {

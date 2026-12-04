@@ -816,12 +816,9 @@ internal static class AnimationUtilities
             if (TBlend.ReplacesMatches)
             {
                 // Lane zero of the 128-bit form holds this pixel. The other lanes are zero, and the method ignores their result.
-                if (TBlend.Unblends && value < OpaqueMinimum && referenceValue > TransparentMaximum)
+                if (TBlend.Unblends && value < OpaqueMinimum && referenceValue > TransparentMaximum && (value >> 24) > (referenceValue >> 24))
                 {
-                    if ((value >> 24) > (referenceValue >> 24))
-                    {
-                        value = Unblend<TAssociate, TUnassociate>(Vector128.CreateScalar(referenceValue), Vector128.CreateScalar(value)).ToScalar();
-                    }
+                    value = Unblend<TAssociate, TUnassociate>(Vector128.CreateScalar(referenceValue), Vector128.CreateScalar(value)).ToScalar();
                 }
 
                 Unsafe.Add(ref currentRef, offset) = equal ? replacement : value;

@@ -22,7 +22,15 @@ namespace SixLabors.ImageSharp.PixelFormats.PixelBlenders;
 /// </remarks>
 internal static partial class PorterDuffFunctions
 {
+    /// <summary>
+    /// The <see cref="Avx.Blend(Vector256{float}, Vector256{float}, byte)"/> control that takes lanes 3 and 7 (the W lanes) from the second operand.
+    /// All other lanes come from the first operand.
+    /// </summary>
     private const int BlendAlphaControl = 0b_10_00_10_00;
+
+    /// <summary>
+    /// The shuffle control that copies element 3 (W) of each four-lane group into all four lanes of that group.
+    /// </summary>
     private const int ShuffleAlphaControl = 0b_11_11_11_11;
 
     /// <summary>
@@ -808,8 +816,12 @@ internal static partial class PorterDuffFunctions
         // calculate final alpha
         Vector4 alpha = dstW + sW;
 
-        // calculate final color
-        Vector4 color = (destination * dstW) + (source * srcW) + (blend * blendW);
+        // calculate final color. Use the same fused operations as the wider paths, so a result at an exact midpoint
+        // rounds the same way at every vector width.
+        Vector128<float> color128 = (destination * dstW).AsVector128();
+        color128 = Vector128.MultiplyAddEstimate(source.AsVector128(), srcW.AsVector128(), color128);
+        color128 = Vector128.MultiplyAddEstimate(blend.AsVector128(), blendW.AsVector128(), color128);
+        Vector4 color = color128.AsVector4();
 
         // unpremultiply
         color = Numerics.UnPremultiply(color.AsVector128(), alpha.AsVector128()).AsVector4();
@@ -896,8 +908,9 @@ internal static partial class PorterDuffFunctions
         // calculate final alpha
         Vector4 alpha = dW;
 
-        // calculate final color
-        Vector4 color = (destination * dstW) + (blend * blendW);
+        // calculate final color. Use the same fused operation as the wider paths, so a result at an exact midpoint
+        // rounds the same way at every vector width.
+        Vector4 color = Vector128.MultiplyAddEstimate(destination.AsVector128(), dstW.AsVector128(), (blend * blendW).AsVector128()).AsVector4();
 
         // unpremultiply
         color = Numerics.UnPremultiply(color.AsVector128(), alpha.AsVector128()).AsVector4();
@@ -1081,8 +1094,9 @@ internal static partial class PorterDuffFunctions
         Vector4 srcW = Vector4.One - dW;
         Vector4 dstW = Vector4.One - sW;
 
-        Vector4 alpha = (sW * srcW) + (dW * dstW);
-        Vector4 color = (sW * source * srcW) + (dW * destination * dstW);
+        // Use the same fused operations as the wider paths, so a result at an exact midpoint rounds the same way at every vector width.
+        Vector4 alpha = Vector128.MultiplyAddEstimate(sW.AsVector128(), srcW.AsVector128(), (dW * dstW).AsVector128()).AsVector4();
+        Vector4 color = Vector128.MultiplyAddEstimate((sW * source).AsVector128(), srcW.AsVector128(), (dW * destination * dstW).AsVector128()).AsVector4();
 
         // unpremultiply
         color = Numerics.UnPremultiply(color.AsVector128(), alpha.AsVector128()).AsVector4();
@@ -1190,15 +1204,37 @@ internal static partial class PorterDuffFunctions
         return Numerics.UnPremultiply(Vector512.Min(one, color), alpha);
     }
 
+    /// <summary>
+    /// Returns the result of the "Clear" compositing equation. The result is transparent black.
+    /// </summary>
+    /// <param name="backdrop">The backdrop vector. The result does not use it.</param>
+    /// <param name="source">The source vector. The result does not use it.</param>
+    /// <returns>The <see cref="Vector4"/>.</returns>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     private static Vector4 Clear(Vector4 backdrop, Vector4 source) => Vector4.Zero;
 
+    /// <summary>
+    /// Returns the result of the "Clear" compositing equation for two packed vectors. The result is transparent black.
+    /// </summary>
+    /// <param name="backdrop">The backdrop vectors. The result does not use them.</param>
+    /// <param name="source">The source vectors. The result does not use them.</param>
+    /// <returns>The <see cref="Vector256{Single}"/>.</returns>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     private static Vector256<float> Clear(Vector256<float> backdrop, Vector256<float> source) => Vector256<float>.Zero;
 
+    /// <summary>
+    /// Returns the result of the "Clear" compositing equation for four packed vectors. The result is transparent black.
+    /// </summary>
+    /// <param name="backdrop">The backdrop vectors. The result does not use them.</param>
+    /// <param name="source">The source vectors. The result does not use them.</param>
+    /// <returns>The <see cref="Vector512{Single}"/>.</returns>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     private static Vector512<float> Clear(Vector512<float> backdrop, Vector512<float> source) => Vector512<float>.Zero;
 
+    /// <summary>
+    /// Creates a SIMD lane mask selecting the alpha component of each packed vector.
+    /// </summary>
+    /// <returns>The alpha-component mask.</returns>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     private static Vector512<float> AlphaMask512()
         => Vector512.Create(0, 0, 0, -1, 0, 0, 0, -1, 0, 0, 0, -1, 0, 0, 0, -1).AsSingle();

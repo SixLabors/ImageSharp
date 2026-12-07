@@ -176,7 +176,6 @@ internal sealed partial class JxlSplines
     {
         ref float source = ref MemoryMarshal.GetReference(coefficients);
         float shifted = position + .5F;
-        CosineOperator cosineOperator = default;
 
         // The four fields share their cosine basis. Evaluate it once per frequency block, then
         // accumulate all fields. The reference float cosine avoids the runtime vector cosine
@@ -192,7 +191,7 @@ internal sealed partial class JxlSplines
             {
                 nuint offset = block * (uint)Vector512<float>.Count;
                 Vector512<float> frequency = Vector512.ConvertToSingle(Vector512.CreateSequence((int)offset, 1)) * Vector512.Create(CosineStep);
-                Vector512<float> cosine = cosineOperator.Invoke(frequency * Vector512.Create(shifted));
+                Vector512<float> cosine = CosineOperator.Invoke(frequency * Vector512.Create(shifted), default);
                 x = Vector512.MultiplyAddEstimate(Vector512.Create(RootTwo), Vector512.LoadUnsafe(ref source, offset) * cosine, x);
                 y = Vector512.MultiplyAddEstimate(Vector512.Create(RootTwo), Vector512.LoadUnsafe(ref source, offset + YCoefficientsOffset) * cosine, y);
                 b = Vector512.MultiplyAddEstimate(Vector512.Create(RootTwo), Vector512.LoadUnsafe(ref source, offset + BCoefficientsOffset) * cosine, b);
@@ -216,7 +215,7 @@ internal sealed partial class JxlSplines
             {
                 nuint offset = block * (uint)Vector256<float>.Count;
                 Vector256<float> frequency = Vector256.ConvertToSingle(Vector256.CreateSequence((int)offset, 1)) * Vector256.Create(CosineStep);
-                Vector256<float> cosine = cosineOperator.Invoke(frequency * Vector256.Create(shifted));
+                Vector256<float> cosine = CosineOperator.Invoke(frequency * Vector256.Create(shifted), default);
                 x = Vector256.MultiplyAddEstimate(Vector256.Create(RootTwo), Vector256.LoadUnsafe(ref source, offset) * cosine, x);
                 y = Vector256.MultiplyAddEstimate(Vector256.Create(RootTwo), Vector256.LoadUnsafe(ref source, offset + YCoefficientsOffset) * cosine, y);
                 b = Vector256.MultiplyAddEstimate(Vector256.Create(RootTwo), Vector256.LoadUnsafe(ref source, offset + BCoefficientsOffset) * cosine, b);
@@ -240,7 +239,7 @@ internal sealed partial class JxlSplines
             {
                 nuint offset = block * (uint)Vector128<float>.Count;
                 Vector128<float> frequency = Vector128.ConvertToSingle(Vector128.CreateSequence((int)offset, 1)) * Vector128.Create(CosineStep);
-                Vector128<float> cosine = cosineOperator.Invoke(frequency * Vector128.Create(shifted));
+                Vector128<float> cosine = CosineOperator.Invoke(frequency * Vector128.Create(shifted), default);
                 x = Vector128.MultiplyAddEstimate(Vector128.Create(RootTwo), Vector128.LoadUnsafe(ref source, offset) * cosine, x);
                 y = Vector128.MultiplyAddEstimate(Vector128.Create(RootTwo), Vector128.LoadUnsafe(ref source, offset + YCoefficientsOffset) * cosine, y);
                 b = Vector128.MultiplyAddEstimate(Vector128.Create(RootTwo), Vector128.LoadUnsafe(ref source, offset + BCoefficientsOffset) * cosine, b);
@@ -256,7 +255,7 @@ internal sealed partial class JxlSplines
         Vector4 result = Vector4.Zero;
         for (int i = 0; i < CoefficientsPerChannel; i++)
         {
-            float cosine = cosineOperator.Invoke((CosineStep * i) * shifted);
+            float cosine = CosineOperator.Invoke((CosineStep * i) * shifted, default);
             result.X = float.MultiplyAddEstimate(RootTwo, coefficients[i] * cosine, result.X);
             result.Y = float.MultiplyAddEstimate(RootTwo, coefficients[YCoefficientsOffset + i] * cosine, result.Y);
             result.Z = float.MultiplyAddEstimate(RootTwo, coefficients[BCoefficientsOffset + i] * cosine, result.Z);
@@ -431,7 +430,7 @@ internal sealed partial class JxlSplines
                 for (nuint block = 0; block < blocks; block++, i += Vector512<float>.Count)
                 {
                     Vector512<float> columns = Vector512.ConvertToSingle(Vector512.CreateSequence(firstX + i, 1));
-                    Vector512<float> value = operation.Invoke(columns);
+                    Vector512<float> value = GaussianOperator.Invoke(columns, in operation);
 
                     Vector512<float> x = Vector512.MultiplyAddEstimate(Vector512.Create(color.X), value, Vector512.LoadUnsafe(ref xStart, (nuint)i));
                     Vector512<float> yValue = Vector512.MultiplyAddEstimate(Vector512.Create(color.Y), value, Vector512.LoadUnsafe(ref yStart, (nuint)i));
@@ -448,7 +447,7 @@ internal sealed partial class JxlSplines
                 for (nuint block = 0; block < blocks; block++, i += Vector256<float>.Count)
                 {
                     Vector256<float> columns = Vector256.ConvertToSingle(Vector256.CreateSequence(firstX + i, 1));
-                    Vector256<float> value = operation.Invoke(columns);
+                    Vector256<float> value = GaussianOperator.Invoke(columns, in operation);
 
                     Vector256<float> x = Vector256.MultiplyAddEstimate(Vector256.Create(color.X), value, Vector256.LoadUnsafe(ref xStart, (nuint)i));
                     Vector256<float> yValue = Vector256.MultiplyAddEstimate(Vector256.Create(color.Y), value, Vector256.LoadUnsafe(ref yStart, (nuint)i));
@@ -465,7 +464,7 @@ internal sealed partial class JxlSplines
                 for (nuint block = 0; block < blocks; block++, i += Vector128<float>.Count)
                 {
                     Vector128<float> columns = Vector128.ConvertToSingle(Vector128.CreateSequence(firstX + i, 1));
-                    Vector128<float> value = operation.Invoke(columns);
+                    Vector128<float> value = GaussianOperator.Invoke(columns, in operation);
 
                     Vector128<float> x = Vector128.MultiplyAddEstimate(Vector128.Create(color.X), value, Vector128.LoadUnsafe(ref xStart, (nuint)i));
                     Vector128<float> yValue = Vector128.MultiplyAddEstimate(Vector128.Create(color.Y), value, Vector128.LoadUnsafe(ref yStart, (nuint)i));
@@ -478,7 +477,7 @@ internal sealed partial class JxlSplines
 
             for (; i < count; i++)
             {
-                float value = operation.Invoke(firstX + i);
+                float value = GaussianOperator.Invoke(firstX + i, in operation);
                 rowX[i] = float.MultiplyAddEstimate(color.X, value, rowX[i]);
                 rowY[i] = float.MultiplyAddEstimate(color.Y, value, rowY[i]);
                 rowB[i] = float.MultiplyAddEstimate(color.Z, value, rowB[i]);

@@ -9,8 +9,14 @@ using SixLabors.ImageSharp.Common.Helpers;
 
 namespace SixLabors.ImageSharp;
 
+/// <content>
+/// Contains the hardware-intrinsic byte and floating-point conversion kernels.
+/// </content>
 internal static partial class SimdUtils
 {
+    /// <content>
+    /// Converts bytes to normalized floats and scaled floats to saturated bytes with explicit vector widths.
+    /// </content>
     public static partial class HwIntrinsics
     {
         /// <summary>
@@ -30,6 +36,7 @@ internal static partial class SimdUtils
         /// Similar in behavior to the x86 instruction LZCNT.
         /// </summary>
         /// <param name="value">The value.</param>
+        /// <returns>The number of leading zero bits, in the range 0 to 16. The result is 16 when the value is zero.</returns>
         public static ushort LeadingZeroCount(ushort value)
             => (ushort)(BitOperations.LeadingZeroCount(value) - 16);
 
@@ -38,6 +45,7 @@ internal static partial class SimdUtils
         /// Similar in behavior to the x86 instruction TZCNT.
         /// </summary>
         /// <param name="value">The value.</param>
+        /// <returns>The number of trailing zero bits, in the range 0 to 16. The result is 16 when the value is zero.</returns>
         public static ushort TrailingZeroCount(ushort value)
             => (ushort)(BitOperations.TrailingZeroCount(value << 16) - 16);
 
@@ -228,9 +236,9 @@ internal static partial class SimdUtils
 
                     // The alpha step runs in registers, so an associated conversion needs no second pass.
                     d = TAlpha.Apply(f0);
-                    Unsafe.Add(ref d, 1) = TAlpha.Apply(f1);
-                    Unsafe.Add(ref d, 2) = TAlpha.Apply(f2);
-                    Unsafe.Add(ref d, 3) = TAlpha.Apply(f3);
+                    Unsafe.Add(ref d, 1U) = TAlpha.Apply(f1);
+                    Unsafe.Add(ref d, 2U) = TAlpha.Apply(f2);
+                    Unsafe.Add(ref d, 3U) = TAlpha.Apply(f3);
                 }
             }
             else if (Vector256.IsHardwareAccelerated)
@@ -268,9 +276,9 @@ internal static partial class SimdUtils
 
                     // The alpha step runs in registers, so an associated conversion needs no second pass.
                     d = TAlpha.Apply(f0);
-                    Unsafe.Add(ref d, 1) = TAlpha.Apply(f1);
-                    Unsafe.Add(ref d, 2) = TAlpha.Apply(f2);
-                    Unsafe.Add(ref d, 3) = TAlpha.Apply(f3);
+                    Unsafe.Add(ref d, 1U) = TAlpha.Apply(f1);
+                    Unsafe.Add(ref d, 2U) = TAlpha.Apply(f2);
+                    Unsafe.Add(ref d, 3U) = TAlpha.Apply(f3);
                 }
             }
             else if (Vector128.IsHardwareAccelerated)
@@ -311,9 +319,9 @@ internal static partial class SimdUtils
 
                     // The alpha step runs in registers, so an associated conversion needs no second pass.
                     d = TAlpha.Apply(f0);
-                    Unsafe.Add(ref d, 1) = TAlpha.Apply(f1);
-                    Unsafe.Add(ref d, 2) = TAlpha.Apply(f2);
-                    Unsafe.Add(ref d, 3) = TAlpha.Apply(f3);
+                    Unsafe.Add(ref d, 1U) = TAlpha.Apply(f1);
+                    Unsafe.Add(ref d, 2U) = TAlpha.Apply(f2);
+                    Unsafe.Add(ref d, 3U) = TAlpha.Apply(f3);
                 }
             }
         }
@@ -492,7 +500,7 @@ internal static partial class SimdUtils
 
         /// <summary>
         /// Converts scaled floating-point values to bytes.
-        /// Each byte is the scaled value plus one half, truncated toward zero and saturated to [0, 255].
+        /// Each byte is the scaled value rounded to the nearest integer, with ties to even, and saturated to [0, 255].
         /// </summary>
         /// <param name="source">
         /// The source buffer. Its length is a multiple of the byte vector length of the widest accelerated width.
@@ -507,7 +515,7 @@ internal static partial class SimdUtils
 
         /// <summary>
         /// Converts scaled floating-point values to bytes, and applies <typeparamref name="TAlpha"/> to the floats before the
-        /// scale. Each byte is the scaled value plus one half, truncated toward zero and saturated to [0, 255].
+        /// scale. Each byte is the scaled value rounded to the nearest integer, with ties to even, and saturated to [0, 255].
         /// </summary>
         /// <remarks>
         /// Each float vector holds whole RGBA groups, because the vector widths are multiples of 4 floats and each step starts at
@@ -545,9 +553,9 @@ internal static partial class SimdUtils
                     ref Vector512<float> s = ref Unsafe.Add(ref sourceBase, i * 4);
                     Unsafe.Add(ref destinationBase, i) = FloatToByteSaturate(
                         ColorNumerics.ClampToFinite(TAlpha.Apply(s), Vector512<float>.Zero, upperBound),
-                        ColorNumerics.ClampToFinite(TAlpha.Apply(Unsafe.Add(ref s, 1)), Vector512<float>.Zero, upperBound),
-                        ColorNumerics.ClampToFinite(TAlpha.Apply(Unsafe.Add(ref s, 2)), Vector512<float>.Zero, upperBound),
-                        ColorNumerics.ClampToFinite(TAlpha.Apply(Unsafe.Add(ref s, 3)), Vector512<float>.Zero, upperBound),
+                        ColorNumerics.ClampToFinite(TAlpha.Apply(Unsafe.Add(ref s, 1U)), Vector512<float>.Zero, upperBound),
+                        ColorNumerics.ClampToFinite(TAlpha.Apply(Unsafe.Add(ref s, 2U)), Vector512<float>.Zero, upperBound),
+                        ColorNumerics.ClampToFinite(TAlpha.Apply(Unsafe.Add(ref s, 3U)), Vector512<float>.Zero, upperBound),
                         scale);
                 }
             }
@@ -569,9 +577,9 @@ internal static partial class SimdUtils
                     ref Vector256<float> s = ref Unsafe.Add(ref sourceBase, i * 4);
                     Unsafe.Add(ref destinationBase, i) = FloatToByteSaturate(
                         ColorNumerics.ClampToFinite(TAlpha.Apply(s), Vector256<float>.Zero, upperBound),
-                        ColorNumerics.ClampToFinite(TAlpha.Apply(Unsafe.Add(ref s, 1)), Vector256<float>.Zero, upperBound),
-                        ColorNumerics.ClampToFinite(TAlpha.Apply(Unsafe.Add(ref s, 2)), Vector256<float>.Zero, upperBound),
-                        ColorNumerics.ClampToFinite(TAlpha.Apply(Unsafe.Add(ref s, 3)), Vector256<float>.Zero, upperBound),
+                        ColorNumerics.ClampToFinite(TAlpha.Apply(Unsafe.Add(ref s, 1U)), Vector256<float>.Zero, upperBound),
+                        ColorNumerics.ClampToFinite(TAlpha.Apply(Unsafe.Add(ref s, 2U)), Vector256<float>.Zero, upperBound),
+                        ColorNumerics.ClampToFinite(TAlpha.Apply(Unsafe.Add(ref s, 3U)), Vector256<float>.Zero, upperBound),
                         scale);
                 }
             }
@@ -593,9 +601,9 @@ internal static partial class SimdUtils
                     ref Vector128<float> s = ref Unsafe.Add(ref sourceBase, i * 4);
                     Unsafe.Add(ref destinationBase, i) = FloatToByteSaturate(
                         ColorNumerics.ClampToFinite(TAlpha.Apply(s), Vector128<float>.Zero, upperBound),
-                        ColorNumerics.ClampToFinite(TAlpha.Apply(Unsafe.Add(ref s, 1)), Vector128<float>.Zero, upperBound),
-                        ColorNumerics.ClampToFinite(TAlpha.Apply(Unsafe.Add(ref s, 2)), Vector128<float>.Zero, upperBound),
-                        ColorNumerics.ClampToFinite(TAlpha.Apply(Unsafe.Add(ref s, 3)), Vector128<float>.Zero, upperBound),
+                        ColorNumerics.ClampToFinite(TAlpha.Apply(Unsafe.Add(ref s, 1U)), Vector128<float>.Zero, upperBound),
+                        ColorNumerics.ClampToFinite(TAlpha.Apply(Unsafe.Add(ref s, 2U)), Vector128<float>.Zero, upperBound),
+                        ColorNumerics.ClampToFinite(TAlpha.Apply(Unsafe.Add(ref s, 3U)), Vector128<float>.Zero, upperBound),
                         scale);
                 }
             }
@@ -603,10 +611,10 @@ internal static partial class SimdUtils
 
         /// <summary>
         /// Converts four vectors of finite scaled floating-point values to one vector of bytes.
-        /// Each byte is the scaled value plus one half, truncated toward zero and saturated to [0, 255].
+        /// Each byte is the scaled value rounded to the nearest integer, with ties to even, and saturated to [0, 255].
         /// </summary>
         /// <remarks>
-        /// Each value must be finite, and each scaled value plus one half must be in the <see cref="int"/> range.
+        /// Each value must be finite, and each scaled value must be in the <see cref="int"/> range.
         /// The span overload and the JPEG color converters meet this condition. A scaled value outside [0, 255] saturates to 0 or 255.
         /// </remarks>
         /// <param name="f0">The values for bytes 0 to 15.</param>
@@ -623,23 +631,22 @@ internal static partial class SimdUtils
             Vector512<float> f3,
             Vector512<float> scale)
         {
-            // Each lane is truncate(x * scale + 0.5), the rule of the scalar remainder in SimdUtils. The native
-            // conversion truncates toward zero on every platform, so all widths and platforms give the same bytes.
+            // Each lane is x * scale rounded to the nearest integer, with ties to even. This is the rule of the scalar
+            // remainder in SimdUtils and of the scalar pixel packers, so all widths and platforms give the same bytes.
             // The narrowing saturates negative results to 0 and results above 255 to 255.
-            Vector512<float> half = Vector512.Create(.5F);
             return Vector512_.NarrowToByteWithSaturation(
-                Vector512.ConvertToInt32Native((f0 * scale) + half),
-                Vector512.ConvertToInt32Native((f1 * scale) + half),
-                Vector512.ConvertToInt32Native((f2 * scale) + half),
-                Vector512.ConvertToInt32Native((f3 * scale) + half));
+                Vector512_.ConvertToInt32RoundToEven(f0 * scale),
+                Vector512_.ConvertToInt32RoundToEven(f1 * scale),
+                Vector512_.ConvertToInt32RoundToEven(f2 * scale),
+                Vector512_.ConvertToInt32RoundToEven(f3 * scale));
         }
 
         /// <summary>
         /// Converts four vectors of finite scaled floating-point values to one vector of bytes.
-        /// Each byte is the scaled value plus one half, truncated toward zero and saturated to [0, 255].
+        /// Each byte is the scaled value rounded to the nearest integer, with ties to even, and saturated to [0, 255].
         /// </summary>
         /// <remarks>
-        /// Each value must be finite, and each scaled value plus one half must be in the <see cref="int"/> range.
+        /// Each value must be finite, and each scaled value must be in the <see cref="int"/> range.
         /// The span overload and the JPEG color converters meet this condition. A scaled value outside [0, 255] saturates to 0 or 255.
         /// </remarks>
         /// <param name="f0">The values for bytes 0 to 7.</param>
@@ -657,20 +664,19 @@ internal static partial class SimdUtils
             Vector256<float> scale)
         {
             // See the Vector512 overload.
-            Vector256<float> half = Vector256.Create(.5F);
             return Vector256_.NarrowToByteWithSaturation(
-                Vector256.ConvertToInt32Native((f0 * scale) + half),
-                Vector256.ConvertToInt32Native((f1 * scale) + half),
-                Vector256.ConvertToInt32Native((f2 * scale) + half),
-                Vector256.ConvertToInt32Native((f3 * scale) + half));
+                Vector256_.ConvertToInt32RoundToEven(f0 * scale),
+                Vector256_.ConvertToInt32RoundToEven(f1 * scale),
+                Vector256_.ConvertToInt32RoundToEven(f2 * scale),
+                Vector256_.ConvertToInt32RoundToEven(f3 * scale));
         }
 
         /// <summary>
         /// Converts four vectors of finite scaled floating-point values to one vector of bytes.
-        /// Each byte is the scaled value plus one half, truncated toward zero and saturated to [0, 255].
+        /// Each byte is the scaled value rounded to the nearest integer, with ties to even, and saturated to [0, 255].
         /// </summary>
         /// <remarks>
-        /// Each value must be finite, and each scaled value plus one half must be in the <see cref="int"/> range.
+        /// Each value must be finite, and each scaled value must be in the <see cref="int"/> range.
         /// The span overload and the JPEG color converters meet this condition. A scaled value outside [0, 255] saturates to 0 or 255.
         /// </remarks>
         /// <param name="f0">The values for bytes 0 to 3.</param>
@@ -688,12 +694,11 @@ internal static partial class SimdUtils
             Vector128<float> scale)
         {
             // See the Vector512 overload.
-            Vector128<float> half = Vector128.Create(.5F);
             return Vector128_.NarrowToByteWithSaturation(
-                Vector128.ConvertToInt32Native((f0 * scale) + half),
-                Vector128.ConvertToInt32Native((f1 * scale) + half),
-                Vector128.ConvertToInt32Native((f2 * scale) + half),
-                Vector128.ConvertToInt32Native((f3 * scale) + half));
+                Vector128_.ConvertToInt32RoundToEven(f0 * scale),
+                Vector128_.ConvertToInt32RoundToEven(f1 * scale),
+                Vector128_.ConvertToInt32RoundToEven(f2 * scale),
+                Vector128_.ConvertToInt32RoundToEven(f3 * scale));
         }
     }
 }

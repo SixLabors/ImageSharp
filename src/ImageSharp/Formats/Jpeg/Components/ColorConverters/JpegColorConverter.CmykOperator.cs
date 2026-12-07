@@ -7,6 +7,9 @@ using SixLabors.ImageSharp.Metadata.Profiles.Icc;
 
 namespace SixLabors.ImageSharp.Formats.Jpeg.Components;
 
+/// <content>
+/// Contains the operator for inverted JPEG CMYK data.
+/// </content>
 internal abstract partial class JpegColorConverterBase
 {
     /// <summary>
@@ -29,14 +32,13 @@ internal abstract partial class JpegColorConverterBase
             ref float c3,
             float maximumValue,
             float halfValue,
-            float scale,
             IccColorSpaceType profileSpace)
         {
             // Adobe stores inverted CMYK. Subtract before normalization to retain the existing operation order.
-            c0 = (maximumValue - c0) * scale;
-            c1 = (maximumValue - c1) * scale;
-            c2 = (maximumValue - c2) * scale;
-            c3 = (maximumValue - c3) * scale;
+            c0 = (maximumValue - c0) / maximumValue;
+            c1 = (maximumValue - c1) / maximumValue;
+            c2 = (maximumValue - c2) / maximumValue;
+            c3 = (maximumValue - c3) / maximumValue;
         }
 
         /// <inheritdoc/>
@@ -48,14 +50,13 @@ internal abstract partial class JpegColorConverterBase
             ref Vector128<float> c3,
             Vector128<float> maximumValue,
             Vector128<float> halfValue,
-            Vector128<float> scale,
             IccColorSpaceType profileSpace)
         {
             // Adobe stores inverted CMYK. Subtract before normalization to retain the existing operation order.
-            c0 = (maximumValue - c0) * scale;
-            c1 = (maximumValue - c1) * scale;
-            c2 = (maximumValue - c2) * scale;
-            c3 = (maximumValue - c3) * scale;
+            c0 = (maximumValue - c0) / maximumValue;
+            c1 = (maximumValue - c1) / maximumValue;
+            c2 = (maximumValue - c2) / maximumValue;
+            c3 = (maximumValue - c3) / maximumValue;
         }
 
         /// <inheritdoc/>
@@ -67,14 +68,13 @@ internal abstract partial class JpegColorConverterBase
             ref Vector256<float> c3,
             Vector256<float> maximumValue,
             Vector256<float> halfValue,
-            Vector256<float> scale,
             IccColorSpaceType profileSpace)
         {
             // Adobe stores inverted CMYK. Subtract before normalization to retain the existing operation order.
-            c0 = (maximumValue - c0) * scale;
-            c1 = (maximumValue - c1) * scale;
-            c2 = (maximumValue - c2) * scale;
-            c3 = (maximumValue - c3) * scale;
+            c0 = (maximumValue - c0) / maximumValue;
+            c1 = (maximumValue - c1) / maximumValue;
+            c2 = (maximumValue - c2) / maximumValue;
+            c3 = (maximumValue - c3) / maximumValue;
         }
 
         /// <inheritdoc/>
@@ -86,14 +86,13 @@ internal abstract partial class JpegColorConverterBase
             ref Vector512<float> c3,
             Vector512<float> maximumValue,
             Vector512<float> halfValue,
-            Vector512<float> scale,
             IccColorSpaceType profileSpace)
         {
             // Adobe stores inverted CMYK. Subtract before normalization to retain the existing operation order.
-            c0 = (maximumValue - c0) * scale;
-            c1 = (maximumValue - c1) * scale;
-            c2 = (maximumValue - c2) * scale;
-            c3 = (maximumValue - c3) * scale;
+            c0 = (maximumValue - c0) / maximumValue;
+            c1 = (maximumValue - c1) / maximumValue;
+            c2 = (maximumValue - c2) / maximumValue;
+            c3 = (maximumValue - c3) / maximumValue;
         }
 
         /// <inheritdoc/>

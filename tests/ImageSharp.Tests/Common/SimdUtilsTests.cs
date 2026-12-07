@@ -224,7 +224,7 @@ public partial class SimdUtilsTests
     }
 
     [Fact]
-    public void BulkConvertNormalizedFloatToByteRoundsMidpointsAwayFromZero()
+    public void BulkConvertNormalizedFloatToByteRoundsMidpointsToEven()
     {
         float[] midpointValues = [.. Enumerable.Range(0, byte.MaxValue).Select(x => (x + 0.5F) / byte.MaxValue)];
         float[] source = new float[1024];
@@ -235,7 +235,9 @@ public partial class SimdUtilsTests
         {
             int value = i % midpointValues.Length;
             source[i] = midpointValues[value];
-            expected[i] = (byte)(value + 1);
+
+            // Each source is the midpoint value + 0.5 after the scale by 255. A midpoint rounds to the even byte.
+            expected[i] = (byte)Math.Round(value + 0.5D, MidpointRounding.ToEven);
         }
 
         SimdUtils.NormalizedFloatToByteSaturate(source, actual);
@@ -244,7 +246,7 @@ public partial class SimdUtilsTests
     }
 
     [Fact]
-    public void BulkConvertFloatToByteRoundsMidpointsAwayFromZeroAndClampsOverflows()
+    public void BulkConvertFloatToByteRoundsMidpointsToEvenAndClampsOverflows()
     {
         float[] source = new float[1027];
         byte[] expected = new byte[source.Length];
@@ -254,7 +256,8 @@ public partial class SimdUtilsTests
         {
             float value = (i % 258) - .5F;
             source[i] = value;
-            expected[i] = (byte)Math.Min(byte.MaxValue, Math.Max(0, value + .5F));
+            // Each value is an exact midpoint. It rounds to the even integer, then clamps to the byte range.
+            expected[i] = (byte)Math.Clamp(Math.Round(value, MidpointRounding.ToEven), 0, byte.MaxValue);
         }
 
         SimdUtils.FloatToByteSaturate(source, actual);

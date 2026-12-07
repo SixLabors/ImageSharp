@@ -8,7 +8,6 @@ using System.Numerics;
 using System.Numerics.Tensors;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
-using System.Runtime.Intrinsics;
 using SixLabors.ImageSharp.ColorProfiles;
 using SixLabors.ImageSharp.ColorProfiles.Icc;
 using SixLabors.ImageSharp.Common.Helpers;
@@ -1226,70 +1225,13 @@ internal sealed class BmpDecoderCore : ImageDecoderCore
     /// Gets a value indicating whether a row of B, G, R, A pixels has an alpha byte that is not 0.
     /// </summary>
     /// <remarks>
-    /// Each pixel is one little-endian uint, with alpha in bits 24..31. The SIMD loops OR the pixels of the row into
-    /// one register, then test the alpha bits of all lanes one time. The narrower widths and the scalar loop take the
-    /// rest of the row. All forms give the same result as a test of each alpha byte.
+    /// Each pixel is one little-endian uint, with alpha in bits 24..31. The OR of all pixels has an alpha bit set
+    /// only when that bit is set in an alpha byte of the row.
     /// </remarks>
     /// <param name="row">The pixel bytes of the row, 4 for each pixel.</param>
     /// <returns><see langword="true"/> if an alpha byte is not 0. Else <see langword="false"/>.</returns>
     private static bool HasNonZeroAlpha(ReadOnlySpan<byte> row)
-    {
-        const uint alphaMask = BmpConstants.Bgra32Masks.Alpha;
-        ReadOnlySpan<uint> pixels = MemoryMarshal.Cast<byte, uint>(row);
-        ref uint pixelBase = ref MemoryMarshal.GetReference(pixels);
-        nuint length = (uint)pixels.Length;
-        nuint x = 0;
-
-        if (Vector512.IsHardwareAccelerated && length >= (uint)Vector512<uint>.Count)
-        {
-            Vector512<uint> any = Vector512<uint>.Zero;
-            for (; x + (uint)Vector512<uint>.Count <= length; x += (uint)Vector512<uint>.Count)
-            {
-                any |= Vector512.LoadUnsafe(ref pixelBase, x);
-            }
-
-            if ((any & Vector512.Create(alphaMask)) != Vector512<uint>.Zero)
-            {
-                return true;
-            }
-        }
-
-        if (Vector256.IsHardwareAccelerated && length - x >= (uint)Vector256<uint>.Count)
-        {
-            Vector256<uint> any = Vector256<uint>.Zero;
-            for (; x + (uint)Vector256<uint>.Count <= length; x += (uint)Vector256<uint>.Count)
-            {
-                any |= Vector256.LoadUnsafe(ref pixelBase, x);
-            }
-
-            if ((any & Vector256.Create(alphaMask)) != Vector256<uint>.Zero)
-            {
-                return true;
-            }
-        }
-
-        if (Vector128.IsHardwareAccelerated && length - x >= (uint)Vector128<uint>.Count)
-        {
-            Vector128<uint> any = Vector128<uint>.Zero;
-            for (; x + (uint)Vector128<uint>.Count <= length; x += (uint)Vector128<uint>.Count)
-            {
-                any |= Vector128.LoadUnsafe(ref pixelBase, x);
-            }
-
-            if ((any & Vector128.Create(alphaMask)) != Vector128<uint>.Zero)
-            {
-                return true;
-            }
-        }
-
-        uint rest = 0;
-        for (; x < length; x++)
-        {
-            rest |= Unsafe.Add(ref pixelBase, x);
-        }
-
-        return (rest & alphaMask) != 0;
-    }
+        => (SimdUtils.Reduce<BitwiseOrReduction>(MemoryMarshal.Cast<byte, uint>(row)) & BmpConstants.Bgra32Masks.Alpha) != 0;
 
     /// <summary>
     /// Reads one stored row of pixel data.
@@ -1505,6 +1447,7 @@ internal sealed class BmpDecoderCore : ImageDecoderCore
         bool rgb555 = this.infoHeader.RedMask is BmpConstants.Bgr555Masks.Red
             && this.infoHeader.GreenMask is BmpConstants.Bgr555Masks.Green
             && this.infoHeader.BlueMask is BmpConstants.Bgr555Masks.Blue;
+
         bool rgba5551 = rgb555 && this.infoHeader.AlphaMask is BmpConstants.Bgr555Masks.Alpha;
 
         (this.bmpMetadata.ColorType, BmpBitsPerPixel colorDepth) = bitsPerPixel switch
@@ -1791,10 +1734,29 @@ internal sealed class BmpDecoderCore : ImageDecoderCore
     private readonly ref struct PaletteMaskOperator<TPixel> : IMaskOperator
         where TPixel : unmanaged, IPixel<TPixel>
     {
+        /// <summary>
+        /// The image row that receives the transparent pixels.
+        /// </summary>
         private readonly Span<TPixel> row;
+
+        /// <summary>
+        /// The packed palette indices of the row. The first pixel is in the most significant bits.
+        /// </summary>
         private readonly ReadOnlySpan<byte> indices;
+
+        /// <summary>
+        /// The transparent form of each palette entry, one for each index value.
+        /// </summary>
         private readonly ReadOnlySpan<TPixel> transparent;
+
+        /// <summary>
+        /// The bit count of one index: 1, 2, 4 or 8.
+        /// </summary>
         private readonly int bitsPerPixel;
+
+        /// <summary>
+        /// The mask of the low <see cref="bitsPerPixel"/> bits.
+        /// </summary>
         private readonly int indexMask;
 
         /// <summary>
@@ -1834,6 +1796,9 @@ internal sealed class BmpDecoderCore : ImageDecoderCore
     private readonly ref struct AlphaMaskOperator<TPixel> : IMaskOperator
         where TPixel : unmanaged, IPixel<TPixel>
     {
+        /// <summary>
+        /// The image row that receives the transparent pixels.
+        /// </summary>
         private readonly Span<TPixel> row;
 
         /// <summary>

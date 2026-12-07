@@ -227,13 +227,17 @@ internal sealed class PngEncoderCore : IDisposable
 
             bool clearTransparency = EncodingUtilities.ShouldReplaceTransparentPixels<TPixel>(this.encoder.TransparentColorMode);
 
+            // The transparent color of the metadata replaces each transparent pixel. PNG Third Edition section 11.3.1.1 gives gray
+            // and RGB samples no alpha, and only a sample equal to the tRNS color decodes as transparent.
+            Color replacement = pngMetadata.TransparentColor ?? Color.Transparent;
+
             // No need to clone when quantizing. The quantizer will do it for us.
             // TODO: We should really try to avoid the clone entirely.
             if (clearTransparency && this.colorType is not PngColorType.Palette)
             {
                 currentFrame = clonedFrame = currentFrame.Clone();
                 currentFrameRegion = currentFrame.PixelBuffer.GetRegion();
-                EncodingUtilities.ReplaceTransparentPixels(this.configuration, in currentFrameRegion);
+                EncodingUtilities.ReplaceTransparentPixels(this.configuration, in currentFrameRegion, replacement);
             }
 
             // Do not move this. We require an accurate bit depth for the header chunk.
@@ -309,7 +313,6 @@ internal sealed class PngEncoderCore : IDisposable
                 }
 
                 PngFrameMetadata frameMetadata = currentFrame.Metadata.GetPngMetadata();
-                FrameDisposalMode previousDisposal = frameMetadata.DisposalMode;
                 FrameControl frameControl = this.WriteFrameControlChunk(stream, frameMetadata, currentFrame.Bounds, 0);
                 uint sequenceNumber = 1;
                 if (animateRootFrame)
@@ -323,17 +326,16 @@ internal sealed class PngEncoderCore : IDisposable
 
                 currentFrameIndex++;
 
-                // Compare later frames with the first animated frame, which may differ from the separate cover image.
-                ImageFrame<TPixel> previousFrame = currentFrame;
+                // Each later frame is compared with the frame that the decoder builds it on. The disposal mode of each frame selects that
+                // frame. The first animated frame can differ from the separate cover image.
+                ImageFrame<TPixel>? referenceFrame = AnimationUtilities.SelectReferenceFrame(frameMetadata.DisposalMode, currentFrame, null);
 
                 // This frame is reused to store de-duplicated pixel buffers.
-                using ImageFrame<TPixel> encodingFrame = new(image.Configuration, previousFrame.Size);
+                using ImageFrame<TPixel> encodingFrame = new(image.Configuration, currentFrame.Size);
 
                 for (; currentFrameIndex < image.Frames.Count; currentFrameIndex++)
                 {
                     cancellationToken.ThrowIfCancellationRequested();
-
-                    ImageFrame<TPixel>? prev = previousDisposal == FrameDisposalMode.RestoreToBackground ? null : previousFrame;
 
                     currentFrame = image.Frames[currentFrameIndex];
                     currentFrameRegion = currentFrame.PixelBuffer.GetRegion();
@@ -342,33 +344,33 @@ internal sealed class PngEncoderCore : IDisposable
 
                     frameMetadata = currentFrame.Metadata.GetPngMetadata();
 
-                    // Determine whether to blend the current frame over the existing canvas.
-                    // Blending is applied only when the blend method is 'Over' (source-over blending)
-                    // and when the frame's disposal method is not 'RestoreToPrevious', which indicates that
-                    // the frame should not permanently alter the canvas.
-                    bool blend = frameMetadata.BlendMode == FrameBlendMode.Over
-                                 && frameMetadata.DisposalMode != FrameDisposalMode.RestoreToPrevious;
+                    // PNG Third Edition section 11.3.6.2 starts and clears the output buffer with fully transparent black, so the
+                    // canvas is transparent.
+                    AnimationBlendMode blendMode = frameMetadata.BlendMode == FrameBlendMode.Over
+                        ? AnimationBlendMode.Over
+                        : AnimationBlendMode.Source;
 
-                    // Establish the background color for the current frame.
-                    // If the disposal method is 'RestoreToBackground', use the predefined background color;
-                    // otherwise, use transparent, as no explicit background restoration is needed.
-                    Color background = frameMetadata.DisposalMode == FrameDisposalMode.RestoreToBackground
-                        ? this.backgroundColor.Value
-                        : Color.Transparent;
-
-                    (bool difference, Rectangle bounds) =
+                    (_, Rectangle bounds) =
                         AnimationUtilities.DeDuplicatePixels(
                             image.Configuration,
-                            prev,
+                            referenceFrame,
                             currentFrame,
                             nextFrame,
                             encodingFrame,
-                            background,
-                            blend);
+                            Color.Transparent,
+                            replacement,
+                            blendMode);
+
+                    // PNG Third Edition section 11.3.6.2 clears only the area of a RestoreToBackground frame to transparent black. The
+                    // next frame uses a transparent canvas as its reference, so this frame must cover the full image.
+                    if (frameMetadata.DisposalMode == FrameDisposalMode.RestoreToBackground)
+                    {
+                        bounds = currentFrame.Bounds;
+                    }
 
                     if (clearTransparency && this.colorType is not PngColorType.Palette)
                     {
-                        EncodingUtilities.ReplaceTransparentPixels(encodingFrame);
+                        EncodingUtilities.ReplaceTransparentPixels(encodingFrame, replacement);
                     }
 
                     // Each frame control sequence number must be incremented by the number of frame data chunks that follow.
@@ -391,8 +393,7 @@ internal sealed class PngEncoderCore : IDisposable
                     Buffer2DRegion<TPixel> encodingFrameRegion = encodingFrame.PixelBuffer.GetRegion(bounds);
                     sequenceNumber += this.WriteDataChunks(in frameControl, in encodingFrameRegion, quantized, stream, true, colorProfileConverter) + 1;
 
-                    previousFrame = currentFrame;
-                    previousDisposal = frameMetadata.DisposalMode;
+                    referenceFrame = AnimationUtilities.SelectReferenceFrame(frameMetadata.DisposalMode, currentFrame, referenceFrame);
                 }
             }
 
@@ -1009,6 +1010,11 @@ internal sealed class PngEncoderCore : IDisposable
         return sb.ToString();
     }
 
+    /// <summary>
+    /// Appends the bytes as upper-case hexadecimal digits, two for each byte.
+    /// </summary>
+    /// <param name="sb">The string builder.</param>
+    /// <param name="data">The bytes.</param>
     private static void AppendHex(StringBuilder sb, ReadOnlySpan<byte> data)
     {
         const string hex = "0123456789ABCDEF";
@@ -1248,12 +1254,46 @@ internal sealed class PngEncoderCore : IDisposable
             }
             else
             {
+                // The key is a color. Its sample uses the scale and the rounding of the pixel samples in CollectGrayscaleBytes, so
+                // a transparent pixel and the key give the same sample. PNG Third Edition section 11.3.1.1 stores the sample in
+                // the low bits.
                 L8 l8 = pngMetadata.TransparentColor.Value.ToPixel<L8>();
+                int scale = 255 / (ColorNumerics.GetColorCountForBitDepth(this.bitDepth) - 1);
                 alpha.Clear();
-                alpha[1] = l8.PackedValue;
+                alpha[1] = (byte)MathF.Round(l8.PackedValue / (float)scale);
                 this.WriteChunk(stream, PngChunkType.Transparency, this.chunkDataBuffer, 0, 2);
             }
         }
+    }
+
+    /// <summary>
+    /// Gets the fcTL delay fraction of a frame delay. Both parts of the fraction have 16 bits. A delay that the fraction cannot hold
+    /// exactly is written as the nearest delay that it holds. The other encoders also saturate a frame delay that their format cannot hold.
+    /// </summary>
+    /// <remarks>
+    /// A delay whose parts fit is written as it is, so a zero denominator keeps its meaning of 1/100 second. See the APNG specification,
+    /// the fcTL chunk: https://wiki.mozilla.org/APNG_Specification. Another delay keeps its value in seconds: the denominator is the
+    /// largest one for which the rounded numerator fits. A delay of 65535 seconds or more is 65535/1.
+    /// </remarks>
+    /// <param name="delay">The frame delay in seconds.</param>
+    /// <returns>The numerator and the denominator of the fcTL delay.</returns>
+    private static (ushort Numerator, ushort Denominator) GetFrameDelayFraction(Rational delay)
+    {
+        if (delay.Numerator <= ushort.MaxValue && delay.Denominator <= ushort.MaxValue)
+        {
+            return ((ushort)delay.Numerator, (ushort)delay.Denominator);
+        }
+
+        // A zero denominator means 1/100 second, as in the fcTL chunk. The parts are 32-bit, so the value is exact in double.
+        double seconds = (double)delay.Numerator / (delay.Denominator == 0 ? 100U : delay.Denominator);
+        if (seconds >= ushort.MaxValue)
+        {
+            return (ushort.MaxValue, 1);
+        }
+
+        // seconds * denominator stays at or below 65535, so the rounded numerator fits.
+        uint denominator = seconds == 0 ? 1U : (uint)Math.Min(ushort.MaxValue, Math.Floor(ushort.MaxValue / seconds));
+        return ((ushort)Math.Round(seconds * denominator), (ushort)denominator);
     }
 
     /// <summary>
@@ -1263,16 +1303,18 @@ internal sealed class PngEncoderCore : IDisposable
     /// <param name="frameMetadata">The frame metadata.</param>
     /// <param name="bounds">The frame area of interest.</param>
     /// <param name="sequenceNumber">The frame sequence number.</param>
+    /// <returns>The written frame control.</returns>
     private FrameControl WriteFrameControlChunk(Stream stream, PngFrameMetadata frameMetadata, Rectangle bounds, uint sequenceNumber)
     {
+        (ushort delayNumerator, ushort delayDenominator) = GetFrameDelayFraction(frameMetadata.FrameDelay);
         FrameControl fcTL = new(
             sequenceNumber: sequenceNumber,
             width: (uint)bounds.Width,
             height: (uint)bounds.Height,
             xOffset: (uint)bounds.Left,
             yOffset: (uint)bounds.Top,
-            delayNumerator: (ushort)frameMetadata.FrameDelay.Numerator,
-            delayDenominator: (ushort)frameMetadata.FrameDelay.Denominator,
+            delayNumerator: delayNumerator,
+            delayDenominator: delayDenominator,
             disposalMode: frameMetadata.DisposalMode,
             blendMode: frameMetadata.BlendMode);
 
@@ -1641,6 +1683,9 @@ internal sealed class PngEncoderCore : IDisposable
         stream.Write(buffer, 0, 4); // write the crc
     }
 
+    /// <summary>
+    /// Exchanges the previous and the current scanline buffers.
+    /// </summary>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     private void SwapScanlineBuffers()
     {

@@ -142,10 +142,7 @@ internal sealed class AniDecoderCore : ImageDecoderCore, IDisposable
 
                     // ANI flattens differently sized ICO/CUR variants into one ImageSharp frame collection.
                     // The common canvas preserves that invariant, while encoding dimensions retain the source size.
-                    for (int y = 0; y < source.Height; y++)
-                    {
-                        source.PixelBuffer.DangerousGetRowSpan(y).CopyTo(target.PixelBuffer.DangerousGetRowSpan(y));
-                    }
+                    source.PixelBuffer.CopyTo(target.PixelBuffer);
 
                     BmpMetadata? bitmapMetadata = this.HasRawFrames ? resourceImage.Metadata.GetBmpMetadata() : null;
 

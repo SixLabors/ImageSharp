@@ -29,13 +29,15 @@ public class Vp8EncodingTests
             129, 129, 129, 129, 129, 129, 129, 129, 129, 128, 128, 128, 128, 128, 128, 128, 128, 128, 128, 128, 128, 128, 128, 128, 128, 129, 129, 129, 129,
             129, 129, 129, 129, 129, 129, 129, 129, 129, 129, 129, 129
         ];
+
         short[] actualOutput1 = new short[16];
         short[] actualOutput2 = new short[16];
         short[] expectedOutput1 = [182, 4, 1, 1, 6, 7, -1, -4, 5, 0, -2, 1, 2, 1, 1, 1];
         short[] expectedOutput2 = [192, -34, 10, 1, -11, 8, 10, -7, 6, 3, -8, 4, 5, -3, -2, 6];
+        int[] scratch = new int[16];
 
         // act
-        Vp8Encoding.FTransform2(src, reference, actualOutput1, actualOutput2, new int[16]);
+        Vp8Encoding.FTransform2<Vp8Encoding.AdjacentSourceOperator>(ref src[0], ref reference[0], ref actualOutput1[0], ref actualOutput2[0], ref scratch[0]);
 
         // assert
         Assert.True(expectedOutput1.SequenceEqual(actualOutput1));
@@ -55,6 +57,7 @@ public class Vp8EncodingTests
             148, 151, 160, 159, 157, 157, 148, 133, 96, 90, 103, 107, 104, 104, 101, 100, 102, 102, 121, 117,
             170, 170, 169, 171, 171, 179, 173, 175
         ];
+
         byte[] reference =
         [
             128, 128, 128, 128, 128, 128, 128, 128, 128, 128, 128, 128, 128, 128, 128, 128, 129, 129, 129, 129,
@@ -65,11 +68,13 @@ public class Vp8EncodingTests
             128, 128, 128, 128, 128, 128, 128, 128, 128, 128, 128, 128, 129, 129, 129, 129, 129, 129, 129, 129,
             129, 129, 129, 129, 129, 129, 129, 129
         ];
+
         short[] actualOutput = new short[16];
         short[] expectedOutput = [182, 4, 1, 1, 6, 7, -1, -4, 5, 0, -2, 1, 2, 1, 1, 1];
+        int[] scratch = new int[16];
 
         // act
-        Vp8Encoding.FTransform(src, reference, actualOutput, new int[16]);
+        Vp8Encoding.FTransform(ref src[0], ref reference[0], ref actualOutput[0], ref scratch[0]);
 
         // assert
         Assert.True(expectedOutput.SequenceEqual(actualOutput));
@@ -88,8 +93,10 @@ public class Vp8EncodingTests
             128, 128, 128, 128, 128, 128, 128, 128, 128, 128, 128, 128, 129, 129, 129, 129, 129, 129, 129, 129,
             129, 129, 129, 129, 129, 129, 129, 129
         ];
+
         short[] input = [1, 216, -48, 0, 96, -24, -48, 24, 0, -24, 24, 0, 0, 0, 0, 0, 38, -240, -72, -24, 0, -24, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0
         ];
+
         byte[] dst = new byte[128];
         byte[] expected =
         [
@@ -99,10 +106,11 @@ public class Vp8EncodingTests
             0, 0, 0, 152, 128, 87, 83, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
             0, 0, 0, 0
         ];
+
         int[] scratch = new int[16];
 
         // act
-        Vp8Encoding.ITransformOne(reference, input, dst, scratch);
+        Vp8Encoding.ITransformOne(ref reference[0], ref input[0], ref dst[0], ref scratch[0]);
 
         // assert
         Assert.True(dst.SequenceEqual(expected));
@@ -121,8 +129,10 @@ public class Vp8EncodingTests
             128, 128, 128, 128, 128, 128, 128, 128, 128, 128, 128, 128, 129, 129, 129, 129, 129, 129, 129, 129,
             129, 129, 129, 129, 129, 129, 129, 129
         ];
+
         short[] input = [1, 216, -48, 0, 96, -24, -48, 24, 0, -24, 24, 0, 0, 0, 0, 0, 38, -240, -72, -24, 0, -24, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0
         ];
+
         byte[] dst = new byte[128];
         byte[] expected =
         [
@@ -132,10 +142,11 @@ public class Vp8EncodingTests
             0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 152, 128, 87, 83, 88, 132, 152, 159, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
             0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0
         ];
+
         int[] scratch = new int[16];
 
         // act
-        Vp8Encoding.ITransformTwo(reference, input, dst, scratch);
+        Vp8Encoding.ITransformTwo(ref reference[0], ref input[0], ref dst[0], ref scratch[0]);
 
         // assert
         Assert.True(dst.SequenceEqual(expected));

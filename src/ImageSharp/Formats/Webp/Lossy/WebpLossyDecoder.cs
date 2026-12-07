@@ -6,6 +6,7 @@ using System.Buffers;
 using System.Numerics;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
+using System.Runtime.Intrinsics;
 using SixLabors.ImageSharp.ColorProfiles;
 using SixLabors.ImageSharp.Formats.Webp.BitReader;
 using SixLabors.ImageSharp.Formats.Webp.ColorConverters;
@@ -72,7 +73,8 @@ internal sealed class WebpLossyDecoder
     {
         decoder = null;
 
-        // libwebp rejects a first partition that cannot start the bit reader.
+        // RFC 6386, section 7.2, keeps the bool decoder value less than the range at all times. The range starts at 255, so a first partition
+        // that starts with 0xFF is not valid.
         if (!this.bitReader.IsStartValid)
         {
             segmentIntegrityHandling.ThrowOrIgnoreImageDataError(imageExists, "The VP8 first partition starts with a value that is not valid.");
@@ -86,14 +88,12 @@ internal sealed class WebpLossyDecoder
         {
             Width = info.Width,
             Height = info.Height,
-            XScale = info.XScale,
-            YScale = info.YScale,
             ColorSpace = colorSpace,
             ClampType = clampType
         };
 
         // Paragraph 9.3: Parse the segment header.
-        Vp8Proba proba = new();
+        Vp8Probabilities proba = new();
         Vp8SegmentHeader vp8SegmentHeader = this.ParseSegmentHeader(proba);
 
         Vp8Decoder vp8Decoder = new(
@@ -124,7 +124,8 @@ internal sealed class WebpLossyDecoder
             // Paragraph 13.4: The method parses the probabilities.
             this.ParseProbabilities(vp8Decoder);
 
-            // libwebp rejects frame headers that end before their last field. The bit reader keeps the end-of-data state, so one check covers all headers.
+            // RFC 6386, section 19.2, defines the fields of the frame header. Data that ends before the last field is not a valid frame header.
+            // The bit reader keeps the end-of-data state, so one check covers all headers.
             if (this.bitReader.Eof)
             {
                 segmentIntegrityHandling.ThrowOrIgnoreImageDataError(imageExists, "The VP8 frame header ends before its last field.");
@@ -152,9 +153,10 @@ internal sealed class WebpLossyDecoder
     /// <param name="alphaData">The ALPH chunk data, or <see langword="null"/> when the image has no ALPH chunk.</param>
     /// <param name="colorProfileConverter">The selected source ICC converter, if available.</param>
     /// <param name="segmentIntegrityHandling">The image data integrity mode. It controls damaged or truncated image data.</param>
-    public void Decode<TPixel>(
+    /// <returns>The number of rows from the top that the method wrote. Damaged data in the ignore mode can stop the decode before the last row.</returns>
+    public int Decode<TPixel>(
         Vp8Decoder decoder,
-        Buffer2D<TPixel> pixels,
+        Buffer2DRegion<TPixel> pixels,
         WebpImageInfo info,
         IMemoryOwner<byte> alphaData,
         ColorProfileConverter colorProfileConverter,
@@ -163,16 +165,14 @@ internal sealed class WebpLossyDecoder
     {
         int width = (int)info.Width;
         decoder.AllocateBuffers(this.memoryAllocator);
-        Vp8Io io = InitializeVp8Io(decoder);
-
-        // Select the native YCbCr converter once from the embedded source profile.
-        WebpColorConverterBase colorConverter = WebpColorConverterBase.GetYCbCrConverter(colorProfileConverter);
-        int decodedRows = this.ParseFrame(decoder, io, colorConverter, segmentIntegrityHandling);
+        InitializeMacroBlockRange(decoder);
 
         // As in libwebp, only ALPH data adds alpha. A VP8X alpha flag without an ALPH chunk gives opaque pixels.
-        if (alphaData is not null)
-        {
-            using AlphaDecoder alphaDecoder = new(
+        // Decode() checks the alpha data first. Each macroblock row then makes its alpha rows final before it writes the color rows.
+        // Thus each color row can join its alpha row when it is written.
+        using AlphaDecoder alphaDecoder = alphaData is null
+            ? null
+            : new AlphaDecoder(
                 width,
                 (int)info.Height,
                 alphaData,
@@ -180,56 +180,15 @@ internal sealed class WebpLossyDecoder
                 this.memoryAllocator,
                 this.configuration,
                 segmentIntegrityHandling);
-            alphaDecoder.Decode();
-            this.DecodePixelValues(
-                width,
-                decodedRows,
-                decoder.Pixels.Memory.Span,
-                pixels,
-                alphaDecoder.Alpha.Memory.Span,
-                colorConverter,
-                colorProfileConverter);
-        }
-        else
-        {
-            this.DecodePixelValues(width, decodedRows, decoder.Pixels.Memory.Span, pixels, ReadOnlySpan<byte>.Empty, colorConverter, colorProfileConverter);
-        }
-    }
 
-    /// <summary>
-    /// Converts the decoded rows to the pixel buffer.
-    /// </summary>
-    /// <typeparam name="TPixel">The pixel format.</typeparam>
-    /// <param name="width">The width of the image.</param>
-    /// <param name="height">The number of rows to convert. The rows after them keep their fill value.</param>
-    /// <param name="pixelData">The decoded rows.</param>
-    /// <param name="decodedPixels">The pixel buffer to write to.</param>
-    /// <param name="alpha">The decoded alpha rows, or empty when the image has no alpha.</param>
-    /// <param name="colorConverter">The YCbCr converter.</param>
-    /// <param name="colorProfileConverter">The selected source ICC converter, if available.</param>
-    private void DecodePixelValues<TPixel>(
-        int width,
-        int height,
-        Span<byte> pixelData,
-        Buffer2D<TPixel> decodedPixels,
-        ReadOnlySpan<byte> alpha,
-        WebpColorConverterBase colorConverter,
-        ColorProfileConverter colorProfileConverter)
-        where TPixel : unmanaged, IPixel<TPixel>
-    {
-        using IMemoryOwner<Vector4> vectorOwner = colorProfileConverter is null ? null : this.memoryAllocator.Allocate<Vector4>(width);
-        using IMemoryOwner<Rgb> rgbOwner = colorProfileConverter is null ? null : this.memoryAllocator.Allocate<Rgb>(width);
-        Span<Vector4> vectors = vectorOwner is null ? Span<Vector4>.Empty : vectorOwner.Memory.Span;
-        Span<Rgb> rgb = rgbOwner is null ? Span<Rgb>.Empty : rgbOwner.Memory.Span;
+        alphaDecoder?.Decode();
 
-        int widthMul3 = width * 3;
-        for (int y = 0; y < height; y++)
-        {
-            Span<byte> row = pixelData.Slice(y * widthMul3, widthMul3);
-            Span<TPixel> decodedPixelRow = decodedPixels.DangerousGetRowSpan(y);
-            ReadOnlySpan<byte> alphaRow = alpha.IsEmpty ? ReadOnlySpan<byte>.Empty : alpha.Slice(y * width, width);
-            colorConverter.ConvertYuvRow(this.configuration, row, alphaRow, colorProfileConverter, vectors, rgb, decodedPixelRow);
-        }
+        WebpColorConverterBase colorConverter = WebpColorConverterBase.GetConverter(WebpColorType.Yuv);
+        using YuvToRgbConverter<TPixel> writer =
+            new(this.configuration, this.memoryAllocator, pixels, width, alphaDecoder?.Alpha, colorConverter, colorProfileConverter);
+
+        this.ParseFrame(decoder, writer, alphaDecoder, segmentIntegrityHandling);
+        return writer.RowsWritten;
     }
 
     /// <summary>
@@ -239,13 +198,21 @@ internal sealed class WebpLossyDecoder
     /// As in libwebp, the decode stops at the first macroblock row whose data ends early. The method keeps the rows before it.
     /// </remarks>
     /// <param name="dec">The decoder.</param>
-    /// <param name="io">The output description.</param>
-    /// <param name="colorConverter">The YCbCr converter.</param>
+    /// <param name="writer">The writer of the destination rows.</param>
+    /// <param name="alphaDecoder">The alpha decoder, or null when the image has no ALPH chunk.</param>
     /// <param name="segmentIntegrityHandling">The image data integrity mode. It controls data that ends early.</param>
-    /// <returns>The number of complete pixel rows.</returns>
-    private int ParseFrame(Vp8Decoder dec, Vp8Io io, WebpColorConverterBase colorConverter, SegmentIntegrityHandling segmentIntegrityHandling)
+    private void ParseFrame<TPixel>(
+        Vp8Decoder dec,
+        YuvToRgbConverter<TPixel> writer,
+        AlphaDecoder alphaDecoder,
+        SegmentIntegrityHandling segmentIntegrityHandling)
+        where TPixel : unmanaged, IPixel<TPixel>
     {
-        int decodedRows = 0;
+        // The per-column state is in pooled buffers that live for the whole frame, so the spans are taken once.
+        Span<Vp8MacroBlockData> macroBlockData = dec.MacroBlockData.GetSpan();
+        Span<Vp8MacroBlock> macroBlockInfo = dec.MacroBlockInfo.GetSpan();
+        Span<Vp8FilterInfo> filterInfo = dec.FilterInfo.GetSpan();
+        Span<byte> intraT = dec.IntraT.GetSpan();
         for (dec.MbY = 0; dec.MbY < dec.BottomRightMbY; ++dec.MbY)
         {
             // Parse bitstream for this row.
@@ -255,25 +222,28 @@ internal sealed class WebpLossyDecoder
             // Parse intra mode mode row.
             for (int mbX = 0; mbX < dec.MbWidth; ++mbX)
             {
-                this.ParseIntraMode(dec, mbX);
+                ParseIntraMode(dec, ref macroBlockData[mbX], intraT.Slice(4 * mbX, 4), this.bitReader);
             }
 
-            // libwebp stops when the first partition ends before the intra modes of the row are complete.
+            // RFC 6386, section 9.11, puts the prediction data of all macroblocks in the first partition. When the partition ends before the
+            // intra modes of the row are complete, the data is truncated. As in libwebp, the decode stops here.
             if (this.bitReader.Eof)
             {
                 segmentIntegrityHandling.ThrowOrIgnoreImageDataError("The VP8 first partition ends before the last macroblock row.");
-                return decodedRows;
+                return;
             }
 
             while (dec.MbX < dec.MbWidth)
             {
-                this.DecodeMacroBlock(dec, bitreader);
+                int mbX = dec.MbX;
+                DecodeMacroBlock(dec, bitreader, ref macroBlockInfo[mbX], ref macroBlockData[mbX], ref filterInfo[mbX]);
 
-                // libwebp stops when a token partition ends before the macroblock is complete.
+                // RFC 6386, section 9.5, puts the DCT tokens of each macroblock row in one token partition. When that partition ends before the
+                // macroblock is complete, the data is truncated. As in libwebp, the decode stops here.
                 if (bitreader.Eof)
                 {
                     segmentIntegrityHandling.ThrowOrIgnoreImageDataError("The VP8 token partition ends before the last macroblock.");
-                    return decodedRows;
+                    return;
                 }
 
                 ++dec.MbX;
@@ -283,25 +253,33 @@ internal sealed class WebpLossyDecoder
             InitScanline(dec);
 
             // Reconstruct, filter and emit the row.
-            // A row that emits no output returns a smaller count, so keep the larger value.
-            decodedRows = Math.Max(decodedRows, this.ProcessRow(dec, io, colorConverter));
+            ReconstructRow(dec);
+            FinishRow(dec, writer, alphaDecoder);
         }
-
-        return decodedRows;
     }
 
-    private void ParseIntraMode(Vp8Decoder dec, int mbX)
+    /// <summary>
+    /// Reads the segment, the skip flag and the luma and chroma prediction modes of one macroblock from the first partition.
+    /// The modes go to the macroblock data. The 4x4 modes also update the top and left mode contexts.
+    /// </summary>
+    /// <param name="dec">The decoder.</param>
+    /// <param name="block">The macroblock data of the column.</param>
+    /// <param name="top">The 4 top intra modes of the column.</param>
+    /// <param name="br">The reader of the first partition.</param>
+    private static void ParseIntraMode(Vp8Decoder dec, ref Vp8MacroBlockData block, Span<byte> top, Vp8BitReader br)
     {
-        Vp8MacroBlockData block = dec.MacroBlockData[mbX];
-        Span<byte> top = dec.IntraT.AsSpan(4 * mbX, 4);
-        byte[] left = dec.IntraL;
+        // The arithmetic state stays in locals for the macroblock, so the JIT can keep it in registers. A field of the reader stays in memory, and
+        // each bit then waits for a store and a load.
+        br.LoadState(out ulong value, out int bits, out uint range);
+        Span<byte> left = dec.IntraL;
 
         if (dec.SegmentHeader.UpdateMap)
         {
             // Hardcoded tree parsing.
-            block.Segment = this.bitReader.GetBit((int)dec.Probabilities.Segments[0]) == 0
-                ? (byte)this.bitReader.GetBit((int)dec.Probabilities.Segments[1])
-                : (byte)(this.bitReader.GetBit((int)dec.Probabilities.Segments[2]) + 2);
+            uint[] segments = dec.Probabilities.Segments;
+            block.Segment = Vp8BitReader.GetBit(br, ref value, ref bits, ref range, (int)segments[0]) == 0
+                ? (byte)Vp8BitReader.GetBit(br, ref value, ref bits, ref range, (int)segments[1])
+                : (byte)(Vp8BitReader.GetBit(br, ref value, ref bits, ref range, (int)segments[2]) + 2);
         }
         else
         {
@@ -311,26 +289,21 @@ internal sealed class WebpLossyDecoder
 
         if (dec.UseSkipProbability)
         {
-            block.Skip = this.bitReader.GetBit(dec.SkipProbability) == 1;
+            block.Skip = Vp8BitReader.GetBit(br, ref value, ref bits, ref range, dec.SkipProbability) == 1;
         }
 
-        block.IsI4x4 = this.bitReader.GetBit(145) == 0;
+        block.IsI4x4 = Vp8BitReader.GetBit(br, ref value, ref bits, ref range, 145) == 0;
         if (!block.IsI4x4)
         {
             // Hardcoded 16x16 intra-mode decision tree.
             int yMode;
-            if (this.bitReader.GetBit(156) != 0)
+            if (Vp8BitReader.GetBit(br, ref value, ref bits, ref range, 156) != 0)
             {
-                if (this.bitReader.GetBit(128) != 0)
-                {
-                    yMode = (int)IntraPredictionMode.TrueMotion;
-                }
-                else
-                {
-                    yMode = (int)IntraPredictionMode.HPrediction;
-                }
+                yMode = Vp8BitReader.GetBit(br, ref value, ref bits, ref range, 128) != 0
+                    ? (int)IntraPredictionMode.TrueMotion
+                    : (int)IntraPredictionMode.HPrediction;
             }
-            else if (this.bitReader.GetBit(163) != 0)
+            else if (Vp8BitReader.GetBit(br, ref value, ref bits, ref range, 163) != 0)
             {
                 yMode = (int)IntraPredictionMode.VPrediction;
             }
@@ -340,87 +313,76 @@ internal sealed class WebpLossyDecoder
             }
 
             block.Modes[0] = (byte)yMode;
-            for (int i = 0; i < left.Length; i++)
-            {
-                left[i] = (byte)yMode;
-                top[i] = (byte)yMode;
-            }
+
+            // The 4 left and the 4 top contexts get the mode. One 4-byte store writes each of them.
+            uint modes4 = (uint)yMode * 0x01010101u;
+            Unsafe.WriteUnaligned(ref MemoryMarshal.GetReference(left), modes4);
+            Unsafe.WriteUnaligned(ref MemoryMarshal.GetReference(top), modes4);
         }
         else
         {
-            Span<byte> modes = block.Modes.AsSpan();
+            // The probabilities of the top and left modes are 9 bytes at ((top * 10) + left) * 9. The modes are less than 10, so each read is in range.
+            ref byte probabilities = ref MemoryMarshal.GetReference(WebpLookupTables.ModesProba);
+            ref sbyte tree = ref MemoryMarshal.GetReference(WebpConstants.YModesIntra4);
+            ref byte modes = ref block.Modes[0];
             for (int y = 0; y < 4; y++)
             {
                 int yMode = left[y];
                 for (int x = 0; x < 4; x++)
                 {
-                    byte[] prob = WebpLookupTables.ModesProba[top[x], yMode];
-                    int i = WebpConstants.YModesIntra4[this.bitReader.GetBit(prob[0])];
+                    ref byte prob = ref Unsafe.Add(ref probabilities, (uint)(((top[x] * WebpConstants.NumBModes) + yMode) * 9));
+                    int i = Unsafe.Add(ref tree, (uint)Vp8BitReader.GetBit(br, ref value, ref bits, ref range, prob));
                     while (i > 0)
                     {
-                        i = WebpConstants.YModesIntra4[(2 * i) + this.bitReader.GetBit(prob[i])];
+                        i = Unsafe.Add(ref tree, (uint)((2 * i) + Vp8BitReader.GetBit(br, ref value, ref bits, ref range, Unsafe.Add(ref prob, (uint)i))));
                     }
 
                     yMode = -i;
                     top[x] = (byte)yMode;
                 }
 
-                top.CopyTo(modes);
-                modes = modes[4..];
+                // The 4 top modes are the modes of this block row. One 4-byte copy stores them.
+                Unsafe.WriteUnaligned(ref Unsafe.Add(ref modes, (uint)(4 * y)), Unsafe.ReadUnaligned<uint>(ref MemoryMarshal.GetReference(top)));
                 left[y] = (byte)yMode;
             }
         }
 
         // Hardcoded UVMode decision tree.
-        if (this.bitReader.GetBit(142) == 0)
+        if (Vp8BitReader.GetBit(br, ref value, ref bits, ref range, 142) == 0)
         {
-            // Hardcoded UVMode decision tree.
             block.UvMode = 0;
         }
-        else if (this.bitReader.GetBit(114) == 0)
+        else if (Vp8BitReader.GetBit(br, ref value, ref bits, ref range, 114) == 0)
         {
-            // Hardcoded UVMode decision tree.
             block.UvMode = 2;
-        }
-        else if (this.bitReader.GetBit(183) != 0)
-        {
-            // Hardcoded UVMode decision tree.
-            block.UvMode = 1;
         }
         else
         {
-            // Hardcoded UVMode decision tree.
-            block.UvMode = 3;
+            block.UvMode = Vp8BitReader.GetBit(br, ref value, ref bits, ref range, 183) != 0 ? (byte)1 : (byte)3;
         }
+
+        br.StoreState(value, bits, range);
     }
 
+    /// <summary>
+    /// Prepares the decoder for the next macroblock row. It clears the left non-zero context and the left intra modes, and sets the column to 0.
+    /// </summary>
+    /// <param name="dec">The decoder.</param>
     private static void InitScanline(Vp8Decoder dec)
     {
-        Vp8MacroBlock left = dec.LeftMacroBlock;
-        left.NoneZeroAcDcCoeffs = 0;
-        left.NoneZeroDcCoeffs = 0;
-        for (int i = 0; i < dec.IntraL.Length; i++)
-        {
-            dec.IntraL[i] = 0;
-        }
+        dec.LeftMacroBlock = default;
 
+        // The 4 left intra modes are one 4-byte store.
+        Unsafe.WriteUnaligned(ref MemoryMarshal.GetReference(dec.IntraL), 0U);
         dec.MbX = 0;
     }
 
     /// <summary>
-    /// Reconstructs, filters and emits the current macroblock row.
+    /// Reconstructs the current macroblock row. For each macroblock, it predicts the samples, adds the inverse transform of the residuals,
+    /// and copies the result to the Y, U and V caches. Samples outside the image use the fixed border values 127 above and 129 to the left.
     /// </summary>
     /// <param name="dec">The decoder.</param>
-    /// <param name="io">The output description.</param>
-    /// <param name="colorConverter">The YCbCr converter.</param>
-    /// <returns>The number of complete pixel rows after this macroblock row.</returns>
-    private int ProcessRow(Vp8Decoder dec, Vp8Io io, WebpColorConverterBase colorConverter)
-    {
-        this.ReconstructRow(dec);
-        return FinishRow(dec, io, colorConverter);
-    }
-
-    private void ReconstructRow(Vp8Decoder dec)
+    private static void ReconstructRow(Vp8Decoder dec)
     {
         int mby = dec.MbY;
         const int yOff = (WebpConstants.Bps * 1) + 8;
@@ -431,19 +393,24 @@ internal sealed class WebpLossyDecoder
         Span<byte> yDst = yuv[yOff..];
         Span<byte> uDst = yuv[uOff..];
         Span<byte> vDst = yuv[vOff..];
+        ref byte yRef = ref MemoryMarshal.GetReference(yDst);
+        ref byte uRef = ref MemoryMarshal.GetReference(uDst);
+        ref byte vRef = ref MemoryMarshal.GetReference(vDst);
 
-        // Initialize left-most block.
-        int end = 16 * WebpConstants.Bps;
-        for (int i = 0; i < end; i += WebpConstants.Bps)
+        // Initialize left-most block. The left samples are the column before each block, so the refs start one sample before the blocks and
+        // step down one row at a time.
+        ref byte yLeft = ref Unsafe.Subtract(ref yRef, (nuint)1);
+        for (nuint i = 0; i < 16; i++)
         {
-            yuv[i - 1 + yOff] = 129;
+            Unsafe.Add(ref yLeft, i * WebpConstants.Bps) = 129;
         }
 
-        end = 8 * WebpConstants.Bps;
-        for (int i = 0; i < end; i += WebpConstants.Bps)
+        ref byte uLeft = ref Unsafe.Subtract(ref uRef, (nuint)1);
+        ref byte vLeft = ref Unsafe.Subtract(ref vRef, (nuint)1);
+        for (nuint i = 0; i < 8; i++)
         {
-            yuv[i - 1 + uOff] = 129;
-            yuv[i - 1 + vOff] = 129;
+            Unsafe.Add(ref uLeft, i * WebpConstants.Bps) = 129;
+            Unsafe.Add(ref vLeft, i * WebpConstants.Bps) = 129;
         }
 
         // Init top-left sample on left column too.
@@ -455,64 +422,66 @@ internal sealed class WebpLossyDecoder
         {
             // We only need to do this init once at block (0,0).
             // Afterward, it remains valid for the whole topmost row.
-            Span<byte> tmp = yuv.Slice(yOff - WebpConstants.Bps - 1, 16 + 4 + 1);
-            for (int i = 0; i < tmp.Length; i++)
-            {
-                tmp[i] = 127;
-            }
-
-            tmp = yuv.Slice(uOff - WebpConstants.Bps - 1, 8 + 1);
-            for (int i = 0; i < tmp.Length; i++)
-            {
-                tmp[i] = 127;
-            }
-
-            tmp = yuv.Slice(vOff - WebpConstants.Bps - 1, 8 + 1);
-            for (int i = 0; i < tmp.Length; i++)
-            {
-                tmp[i] = 127;
-            }
+            // The top rows are the top-left sample, the 16 top samples and, for luma, the 4 top-right samples.
+            yuv.Slice(yOff - WebpConstants.Bps - 1, 16 + 4 + 1).Fill(127);
+            yuv.Slice(uOff - WebpConstants.Bps - 1, 8 + 1).Fill(127);
+            yuv.Slice(vOff - WebpConstants.Bps - 1, 8 + 1).Fill(127);
         }
 
-        Span<int> scratch = stackalloc int[16];
-        Span<byte> scratchBytes = stackalloc byte[4];
+        InlineArray16<int> scratchBuffer = default;
+        Span<int> scratch = scratchBuffer;
+
+        // The coefficients, the per-column state and the caches are the same for each macroblock of the row.
+        Span<short> rowCoefficients = dec.Coefficients.GetSpan();
+        Span<Vp8MacroBlockData> macroBlockData = dec.MacroBlockData.GetSpan();
+        ref byte topSamples = ref MemoryMarshal.GetReference(dec.YuvTopSamples.GetSpan());
+        ref byte cacheYRef = ref MemoryMarshal.GetReference(dec.CacheY.Memory.Span);
+        ref byte cacheURef = ref MemoryMarshal.GetReference(dec.CacheU.Memory.Span);
+        ref byte cacheVRef = ref MemoryMarshal.GetReference(dec.CacheV.Memory.Span);
+        nuint cacheYStride = (uint)dec.CacheYStride;
+        nuint cacheUvStride = (uint)dec.CacheUvStride;
 
         // Reconstruct one row.
         for (int mbx = 0; mbx < dec.MbWidth; mbx++)
         {
-            Vp8MacroBlockData block = dec.MacroBlockData[mbx];
+            ref Vp8MacroBlockData block = ref macroBlockData[mbx];
 
             // Rotate in the left samples from previously decoded block. We move four
             // pixels at a time for alignment reason, and because of in-loop filter.
             if (mbx > 0)
             {
-                for (int i = -1; i < 16; i++)
+                // Each row moves its last 4 samples to the 4 samples before the row, with one 4-byte read and write. The row before the block is the
+                // top row, so it moves too. The row refs start at that top row and step down, so all offsets are unsigned.
+                ref byte yRow = ref Unsafe.Subtract(ref yRef, (nuint)WebpConstants.Bps);
+                for (int i = 0; i < 17; i++)
                 {
-                    int srcIdx = (i * WebpConstants.Bps) + 12 + yOff;
-                    int dstIdx = (i * WebpConstants.Bps) - 4 + yOff;
-                    yuv.Slice(srcIdx, 4).CopyTo(yuv[dstIdx..]);
+                    Unsafe.WriteUnaligned(ref Unsafe.Subtract(ref yRow, (nuint)4), Unsafe.ReadUnaligned<uint>(ref Unsafe.Add(ref yRow, (nuint)12)));
+                    yRow = ref Unsafe.Add(ref yRow, (nuint)WebpConstants.Bps);
                 }
 
-                for (int i = -1; i < 8; i++)
+                ref byte uRow = ref Unsafe.Subtract(ref uRef, (nuint)WebpConstants.Bps);
+                ref byte vRow = ref Unsafe.Subtract(ref vRef, (nuint)WebpConstants.Bps);
+                for (int i = 0; i < 9; i++)
                 {
-                    int srcIdx = (i * WebpConstants.Bps) + 4 + uOff;
-                    int dstIdx = (i * WebpConstants.Bps) - 4 + uOff;
-                    yuv.Slice(srcIdx, 4).CopyTo(yuv[dstIdx..]);
-                    srcIdx = (i * WebpConstants.Bps) + 4 + vOff;
-                    dstIdx = (i * WebpConstants.Bps) - 4 + vOff;
-                    yuv.Slice(srcIdx, 4).CopyTo(yuv[dstIdx..]);
+                    Unsafe.WriteUnaligned(ref Unsafe.Subtract(ref uRow, (nuint)4), Unsafe.ReadUnaligned<uint>(ref Unsafe.Add(ref uRow, (nuint)4)));
+                    Unsafe.WriteUnaligned(ref Unsafe.Subtract(ref vRow, (nuint)4), Unsafe.ReadUnaligned<uint>(ref Unsafe.Add(ref vRow, (nuint)4)));
+                    uRow = ref Unsafe.Add(ref uRow, (nuint)WebpConstants.Bps);
+                    vRow = ref Unsafe.Add(ref vRow, (nuint)WebpConstants.Bps);
                 }
             }
 
-            // Bring top samples into the cache.
-            Vp8TopSamples topYuv = dec.YuvTopSamples[mbx];
-            short[] coeffs = block.Coeffs;
+            // Bring top samples into the cache. The top samples of a column are 16 Y, 8 U and 8 V samples at fixed offsets.
+            ref byte topY = ref Unsafe.Add(ref topSamples, (uint)(mbx * Vp8Decoder.TopSamplesPerMacroBlock));
+            ref byte topU = ref Unsafe.Add(ref topY, (nuint)Vp8Decoder.TopSamplesUOffset);
+            ref byte topV = ref Unsafe.Add(ref topY, (nuint)Vp8Decoder.TopSamplesVOffset);
+            Span<short> coeffs = rowCoefficients.Slice(mbx * Vp8Decoder.CoefficientsPerMacroBlock, Vp8Decoder.CoefficientsPerMacroBlock);
             uint bits = block.NonZeroY;
             if (mby > 0)
             {
-                topYuv.Y.CopyTo(yuv[(yOff - WebpConstants.Bps)..]);
-                topYuv.U.CopyTo(yuv[(uOff - WebpConstants.Bps)..]);
-                topYuv.V.CopyTo(yuv[(vOff - WebpConstants.Bps)..]);
+                // The top samples are 16 luma and 2 x 8 chroma bytes. Fixed-size loads and stores copy them without a call to Memmove.
+                Unsafe.WriteUnaligned(ref Unsafe.Subtract(ref yRef, (nuint)WebpConstants.Bps), Unsafe.ReadUnaligned<Vector128<byte>>(ref topY));
+                Unsafe.WriteUnaligned(ref Unsafe.Subtract(ref uRef, (nuint)WebpConstants.Bps), Unsafe.ReadUnaligned<ulong>(ref topU));
+                Unsafe.WriteUnaligned(ref Unsafe.Subtract(ref vRef, (nuint)WebpConstants.Bps), Unsafe.ReadUnaligned<ulong>(ref topV));
             }
 
             // Predict and add residuals.
@@ -523,16 +492,15 @@ internal sealed class WebpLossyDecoder
                 {
                     if (mbx >= dec.MbWidth - 1)
                     {
-                        // On rightmost border.
-                        byte topYuv15 = topYuv.Y[15];
-                        topRight[0] = topYuv15;
-                        topRight[1] = topYuv15;
-                        topRight[2] = topYuv15;
-                        topRight[3] = topYuv15;
+                        // On rightmost border. The 4 top-right samples repeat the last top sample, with one 4-byte store.
+                        Unsafe.WriteUnaligned(ref MemoryMarshal.GetReference(topRight), 0x01010101U * Unsafe.Add(ref topY, (nuint)15));
                     }
                     else
                     {
-                        dec.YuvTopSamples[mbx + 1].Y.AsSpan(0, 4).CopyTo(topRight);
+                        // The 4 top-right samples are the first 4 top Y samples of the next column, with one 4-byte copy.
+                        Unsafe.WriteUnaligned(
+                            ref MemoryMarshal.GetReference(topRight),
+                            Unsafe.ReadUnaligned<uint>(ref Unsafe.Add(ref topY, (nuint)Vp8Decoder.TopSamplesPerMacroBlock)));
                     }
                 }
 
@@ -545,41 +513,42 @@ internal sealed class WebpLossyDecoder
                 {
                     int offset = yOff + WebpConstants.Scan[n];
                     Span<byte> dst = yuv[offset..];
+                    ref byte blockRef = ref MemoryMarshal.GetReference(dst);
                     switch (block.Modes[n])
                     {
                         case 0:
-                            LossyUtils.DC4(dst, yuv, offset);
+                            LossyUtils.DC4(ref blockRef);
                             break;
                         case 1:
-                            LossyUtils.TM4(dst, yuv, offset);
+                            LossyUtils.TM4(ref blockRef);
                             break;
                         case 2:
-                            LossyUtils.VE4(dst, yuv, offset, scratchBytes);
+                            LossyUtils.VE4(ref blockRef);
                             break;
                         case 3:
-                            LossyUtils.HE4(dst, yuv, offset);
+                            LossyUtils.HE4(ref blockRef);
                             break;
                         case 4:
-                            LossyUtils.RD4(dst, yuv, offset);
+                            LossyUtils.RD4(ref blockRef);
                             break;
                         case 5:
-                            LossyUtils.VR4(dst, yuv, offset);
+                            LossyUtils.VR4(ref blockRef);
                             break;
                         case 6:
-                            LossyUtils.LD4(dst, yuv, offset);
+                            LossyUtils.LD4(ref blockRef);
                             break;
                         case 7:
-                            LossyUtils.VL4(dst, yuv, offset);
+                            LossyUtils.VL4(ref blockRef);
                             break;
                         case 8:
-                            LossyUtils.HD4(dst, yuv, offset);
+                            LossyUtils.HD4(ref blockRef);
                             break;
                         case 9:
-                            LossyUtils.HU4(dst, yuv, offset);
+                            LossyUtils.HU4(ref blockRef);
                             break;
                     }
 
-                    DoTransform(bits, coeffs.AsSpan(n * 16), dst, scratch);
+                    DoTransform(bits, coeffs[(n * 16)..], dst, scratch);
                 }
             }
             else
@@ -588,25 +557,25 @@ internal sealed class WebpLossyDecoder
                 switch (CheckMode(mbx, mby, block.Modes[0]))
                 {
                     case 0:
-                        LossyUtils.DC16(yDst, yuv, yOff);
+                        LossyUtils.DC16(ref yRef);
                         break;
                     case 1:
-                        LossyUtils.TM16(yDst, yuv, yOff);
+                        LossyUtils.TM16(ref yRef);
                         break;
                     case 2:
-                        LossyUtils.VE16(yDst, yuv, yOff);
+                        LossyUtils.VE16(ref yRef);
                         break;
                     case 3:
-                        LossyUtils.HE16(yDst, yuv, yOff);
+                        LossyUtils.HE16(ref yRef);
                         break;
                     case 4:
-                        LossyUtils.DC16NoTop(yDst, yuv, yOff);
+                        LossyUtils.DC16NoTop(ref yRef);
                         break;
                     case 5:
-                        LossyUtils.DC16NoLeft(yDst, yuv, yOff);
+                        LossyUtils.DC16NoLeft(ref yRef);
                         break;
                     case 6:
-                        LossyUtils.DC16NoTopLeft(yDst);
+                        LossyUtils.DC16NoTopLeft(ref yRef);
                         break;
                 }
 
@@ -614,7 +583,7 @@ internal sealed class WebpLossyDecoder
                 {
                     for (int n = 0; n < 16; ++n, bits <<= 2)
                     {
-                        DoTransform(bits, coeffs.AsSpan(n * 16), yDst[WebpConstants.Scan[n]..], scratch);
+                        DoTransform(bits, coeffs[(n * 16)..], yDst[WebpConstants.Scan[n]..], scratch);
                     }
                 }
             }
@@ -624,108 +593,139 @@ internal sealed class WebpLossyDecoder
             switch (CheckMode(mbx, mby, block.UvMode))
             {
                 case 0:
-                    LossyUtils.DC8uv(uDst, yuv, uOff);
-                    LossyUtils.DC8uv(vDst, yuv, vOff);
+                    LossyUtils.DC8uv(ref uRef);
+                    LossyUtils.DC8uv(ref vRef);
                     break;
                 case 1:
-                    LossyUtils.TM8uv(uDst, yuv, uOff);
-                    LossyUtils.TM8uv(vDst, yuv, vOff);
+                    LossyUtils.TM8uv(ref uRef);
+                    LossyUtils.TM8uv(ref vRef);
                     break;
                 case 2:
-                    LossyUtils.VE8uv(uDst, yuv, uOff);
-                    LossyUtils.VE8uv(vDst, yuv, vOff);
+                    LossyUtils.VE8uv(ref uRef);
+                    LossyUtils.VE8uv(ref vRef);
                     break;
                 case 3:
-                    LossyUtils.HE8uv(uDst, yuv, uOff);
-                    LossyUtils.HE8uv(vDst, yuv, vOff);
+                    LossyUtils.HE8uv(ref uRef);
+                    LossyUtils.HE8uv(ref vRef);
                     break;
                 case 4:
-                    LossyUtils.DC8uvNoTop(uDst, yuv, uOff);
-                    LossyUtils.DC8uvNoTop(vDst, yuv, vOff);
+                    LossyUtils.DC8uvNoTop(ref uRef);
+                    LossyUtils.DC8uvNoTop(ref vRef);
                     break;
                 case 5:
-                    LossyUtils.DC8uvNoLeft(uDst, yuv, uOff);
-                    LossyUtils.DC8uvNoLeft(vDst, yuv, vOff);
+                    LossyUtils.DC8uvNoLeft(ref uRef);
+                    LossyUtils.DC8uvNoLeft(ref vRef);
                     break;
                 case 6:
-                    LossyUtils.DC8uvNoTopLeft(uDst);
-                    LossyUtils.DC8uvNoTopLeft(vDst);
+                    LossyUtils.DC8uvNoTopLeft(ref uRef);
+                    LossyUtils.DC8uvNoTopLeft(ref vRef);
                     break;
             }
 
-            DoUVTransform(bitsUv, coeffs.AsSpan(16 * 16), uDst, scratch);
-            DoUVTransform(bitsUv >> 8, coeffs.AsSpan(20 * 16), vDst, scratch);
+            DoUVTransform(bitsUv, coeffs[(16 * 16)..], uDst, scratch);
+            DoUVTransform(bitsUv >> 8, coeffs[(20 * 16)..], vDst, scratch);
 
             // Stash away top samples for next block.
             if (mby < dec.MbHeight - 1)
             {
-                yDst.Slice(15 * WebpConstants.Bps, 16).CopyTo(topYuv.Y);
-                uDst.Slice(7 * WebpConstants.Bps, 8).CopyTo(topYuv.U);
-                vDst.Slice(7 * WebpConstants.Bps, 8).CopyTo(topYuv.V);
+                Unsafe.WriteUnaligned(ref topY, Unsafe.ReadUnaligned<Vector128<byte>>(ref Unsafe.Add(ref yRef, (nuint)(15 * WebpConstants.Bps))));
+                Unsafe.WriteUnaligned(ref topU, Unsafe.ReadUnaligned<ulong>(ref Unsafe.Add(ref uRef, (nuint)(7 * WebpConstants.Bps))));
+                Unsafe.WriteUnaligned(ref topV, Unsafe.ReadUnaligned<ulong>(ref Unsafe.Add(ref vRef, (nuint)(7 * WebpConstants.Bps))));
             }
 
-            // Transfer reconstructed samples from yuv_buffer cache to final destination.
-            Span<byte> yOut = dec.CacheY.Memory.Span[(dec.CacheYOffset + (mbx * 16))..];
-            Span<byte> uOut = dec.CacheU.Memory.Span[(dec.CacheUvOffset + (mbx * 8))..];
-            Span<byte> vOut = dec.CacheV.Memory.Span[(dec.CacheUvOffset + (mbx * 8))..];
+            // Copy the reconstructed samples to the caches. The macroblock is 16 rows of 16 luma bytes and 8 rows of 8 bytes for each chroma
+            // plane, so each row is one fixed-size load and store. The cache rows are CacheYStride = 16 * MbWidth and CacheUvStride = 8 * MbWidth
+            // bytes wide, so each row of the macroblock fits in its cache row.
+            ref byte ySrc = ref yRef;
+            ref byte yOut = ref Unsafe.Add(ref cacheYRef, (uint)(dec.CacheYOffset + (mbx * 16)));
             for (int j = 0; j < 16; j++)
             {
-                yDst.Slice(j * WebpConstants.Bps, Math.Min(16, yOut.Length)).CopyTo(yOut[(j * dec.CacheYStride)..]);
+                Unsafe.WriteUnaligned(ref yOut, Unsafe.ReadUnaligned<Vector128<byte>>(ref ySrc));
+                ySrc = ref Unsafe.Add(ref ySrc, (nuint)WebpConstants.Bps);
+                yOut = ref Unsafe.Add(ref yOut, cacheYStride);
             }
 
+            ref byte uSrc = ref uRef;
+            ref byte vSrc = ref vRef;
+            nuint uvOffset = (uint)(dec.CacheUvOffset + (mbx * 8));
+            ref byte uOut = ref Unsafe.Add(ref cacheURef, uvOffset);
+            ref byte vOut = ref Unsafe.Add(ref cacheVRef, uvOffset);
             for (int j = 0; j < 8; j++)
             {
-                int jUvStride = j * dec.CacheUvStride;
-                uDst.Slice(j * WebpConstants.Bps, Math.Min(8, uOut.Length)).CopyTo(uOut[jUvStride..]);
-                vDst.Slice(j * WebpConstants.Bps, Math.Min(8, vOut.Length)).CopyTo(vOut[jUvStride..]);
+                Unsafe.WriteUnaligned(ref uOut, Unsafe.ReadUnaligned<ulong>(ref uSrc));
+                Unsafe.WriteUnaligned(ref vOut, Unsafe.ReadUnaligned<ulong>(ref vSrc));
+                uSrc = ref Unsafe.Add(ref uSrc, (nuint)WebpConstants.Bps);
+                vSrc = ref Unsafe.Add(ref vSrc, (nuint)WebpConstants.Bps);
+                uOut = ref Unsafe.Add(ref uOut, cacheUvStride);
+                vOut = ref Unsafe.Add(ref vOut, cacheUvStride);
             }
         }
     }
 
+    /// <summary>
+    /// Applies the loop filter to the macroblocks of the current row that are in the filter range.
+    /// </summary>
+    /// <param name="dec">The decoder.</param>
     private static void FilterRow(Vp8Decoder dec)
     {
+        // The filter strengths and the caches are the same for each macroblock of the row, so the method takes them once.
         int mby = dec.MbY;
+        Span<Vp8FilterInfo> filterInfo = dec.FilterInfo.GetSpan();
+        ref byte cacheY = ref MemoryMarshal.GetReference(dec.CacheY.Memory.Span);
+        ref byte cacheU = ref MemoryMarshal.GetReference(dec.CacheU.Memory.Span);
+        ref byte cacheV = ref MemoryMarshal.GetReference(dec.CacheV.Memory.Span);
         for (int mbx = dec.TopLeftMbX; mbx < dec.BottomRightMbX; ++mbx)
         {
-            DoFilter(dec, mbx, mby);
+            DoFilter(dec, filterInfo[mbx], mbx, mby, ref cacheY, ref cacheU, ref cacheV);
         }
     }
 
-    private static void DoFilter(Vp8Decoder dec, int mbx, int mby)
+    /// <summary>
+    /// Applies the loop filter to one macroblock in the caches. It filters the left and top macroblock edges, except at the image border,
+    /// and the inner 4x4 block edges when the macroblock uses inner filtering. The simple filter changes only the luma samples.
+    /// </summary>
+    /// <param name="dec">The decoder.</param>
+    /// <param name="filterInfo">The filter strength of the macroblock.</param>
+    /// <param name="mbx">The macroblock column.</param>
+    /// <param name="mby">The macroblock row.</param>
+    /// <param name="cacheY">The first sample of the luma cache.</param>
+    /// <param name="cacheU">The first sample of the U cache.</param>
+    /// <param name="cacheV">The first sample of the V cache.</param>
+    private static void DoFilter(Vp8Decoder dec, Vp8FilterInfo filterInfo, int mbx, int mby, ref byte cacheY, ref byte cacheU, ref byte cacheV)
     {
-        int yBps = dec.CacheYStride;
-        Vp8FilterInfo filterInfo = dec.FilterInfo[mbx];
-        int iLevel = filterInfo.InnerLevel;
         int limit = filterInfo.Limit;
-
         if (limit == 0)
         {
             return;
         }
 
+        // The filters get the first sample of the macroblock in each cache. The cache offsets keep the rows above the macroblock row, and the
+        // macroblock columns before it, in the caches, so each filter steps from that sample with unsigned offsets.
+        int iLevel = filterInfo.InnerLevel;
+        nuint yBps = (uint)dec.CacheYStride;
+        ref byte y = ref Unsafe.Add(ref cacheY, (uint)(dec.CacheYOffset + (mbx * 16)));
         switch (dec.Filter)
         {
             case LoopFilter.Simple:
             {
-                int offset = dec.CacheYOffset + (mbx * 16);
                 if (mbx > 0)
                 {
-                    LossyUtils.SimpleHFilter16(dec.CacheY.Memory.Span, offset, yBps, limit + 4);
+                    LossyUtils.SimpleHFilter16(ref y, yBps, limit + 4);
                 }
 
                 if (filterInfo.UseInnerFiltering)
                 {
-                    LossyUtils.SimpleHFilter16i(dec.CacheY.Memory.Span, offset, yBps, limit);
+                    LossyUtils.SimpleHFilter16i(ref y, yBps, limit);
                 }
 
                 if (mby > 0)
                 {
-                    LossyUtils.SimpleVFilter16(dec.CacheY.Memory.Span, offset, yBps, limit + 4);
+                    LossyUtils.SimpleVFilter16(ref y, yBps, limit + 4);
                 }
 
                 if (filterInfo.UseInnerFiltering)
                 {
-                    LossyUtils.SimpleVFilter16i(dec.CacheY.Memory.Span, offset, yBps, limit);
+                    LossyUtils.SimpleVFilter16i(ref y, yBps, limit);
                 }
 
                 break;
@@ -733,32 +733,33 @@ internal sealed class WebpLossyDecoder
 
             case LoopFilter.Complex:
             {
-                int uvBps = dec.CacheUvStride;
-                int yOffset = dec.CacheYOffset + (mbx * 16);
-                int uvOffset = dec.CacheUvOffset + (mbx * 8);
+                nuint uvBps = (uint)dec.CacheUvStride;
+                nuint uvOffset = (uint)(dec.CacheUvOffset + (mbx * 8));
+                ref byte u = ref Unsafe.Add(ref cacheU, uvOffset);
+                ref byte v = ref Unsafe.Add(ref cacheV, uvOffset);
                 int hevThresh = filterInfo.HighEdgeVarianceThreshold;
                 if (mbx > 0)
                 {
-                    LossyUtils.HFilter16(dec.CacheY.Memory.Span, yOffset, yBps, limit + 4, iLevel, hevThresh);
-                    LossyUtils.HFilter8(dec.CacheU.Memory.Span, dec.CacheV.Memory.Span, uvOffset, uvBps, limit + 4, iLevel, hevThresh);
+                    LossyUtils.HFilter16(ref y, yBps, limit + 4, iLevel, hevThresh);
+                    LossyUtils.HFilter8(ref u, ref v, uvBps, limit + 4, iLevel, hevThresh);
                 }
 
                 if (filterInfo.UseInnerFiltering)
                 {
-                    LossyUtils.HFilter16i(dec.CacheY.Memory.Span, yOffset, yBps, limit, iLevel, hevThresh);
-                    LossyUtils.HFilter8i(dec.CacheU.Memory.Span, dec.CacheV.Memory.Span, uvOffset, uvBps, limit, iLevel, hevThresh);
+                    LossyUtils.HFilter16i(ref y, yBps, limit, iLevel, hevThresh);
+                    LossyUtils.HFilter8i(ref u, ref v, uvBps, limit, iLevel, hevThresh);
                 }
 
                 if (mby > 0)
                 {
-                    LossyUtils.VFilter16(dec.CacheY.Memory.Span, yOffset, yBps, limit + 4, iLevel, hevThresh);
-                    LossyUtils.VFilter8(dec.CacheU.Memory.Span, dec.CacheV.Memory.Span, uvOffset, uvBps, limit + 4, iLevel, hevThresh);
+                    LossyUtils.VFilter16(ref y, yBps, limit + 4, iLevel, hevThresh);
+                    LossyUtils.VFilter8(ref u, ref v, uvBps, limit + 4, iLevel, hevThresh);
                 }
 
                 if (filterInfo.UseInnerFiltering)
                 {
-                    LossyUtils.VFilter16i(dec.CacheY.Memory.Span, yOffset, yBps, limit, iLevel, hevThresh);
-                    LossyUtils.VFilter8i(dec.CacheU.Memory.Span, dec.CacheV.Memory.Span, uvOffset, uvBps, limit, iLevel, hevThresh);
+                    LossyUtils.VFilter16i(ref y, yBps, limit, iLevel, hevThresh);
+                    LossyUtils.VFilter8i(ref u, ref v, uvBps, limit, iLevel, hevThresh);
                 }
 
                 break;
@@ -770,10 +771,10 @@ internal sealed class WebpLossyDecoder
     /// Filters the current macroblock row and emits the rows that are complete.
     /// </summary>
     /// <param name="dec">The decoder.</param>
-    /// <param name="io">The output description.</param>
-    /// <param name="colorConverter">The YCbCr converter.</param>
-    /// <returns>The number of complete pixel rows after this macroblock row.</returns>
-    private static int FinishRow(Vp8Decoder dec, Vp8Io io, WebpColorConverterBase colorConverter)
+    /// <param name="writer">The writer of the destination rows.</param>
+    /// <param name="alphaDecoder">The alpha decoder, or null when the image has no ALPH chunk.</param>
+    private static void FinishRow<TPixel>(Vp8Decoder dec, YuvToRgbConverter<TPixel> writer, AlphaDecoder alphaDecoder)
+        where TPixel : unmanaged, IPixel<TPixel>
     {
         int extraYRows = WebpConstants.FilterExtraRows[(int)dec.Filter];
         int ySize = extraYRows * dec.CacheYStride;
@@ -791,20 +792,22 @@ internal sealed class WebpLossyDecoder
             FilterRow(dec);
         }
 
+        // A row after the first starts with the extra rows above it, which the filter of this row can change. The first row starts at the
+        // offset of the cache, after the space of the extra rows.
         int yStart = mby * 16;
         int yEnd = (mby + 1) * 16;
+        Span<byte> y = yDst;
+        Span<byte> u = uDst;
+        Span<byte> v = vDst;
         if (!isFirstRow)
         {
             yStart -= extraYRows;
-            io.Y = yDst;
-            io.U = uDst;
-            io.V = vDst;
         }
         else
         {
-            io.Y = dec.CacheY.Memory.Span[dec.CacheYOffset..];
-            io.U = dec.CacheU.Memory.Span[dec.CacheUvOffset..];
-            io.V = dec.CacheV.Memory.Span[dec.CacheUvOffset..];
+            y = yDst[dec.CacheYOffset..];
+            u = uDst[dec.CacheUvOffset..];
+            v = vDst[dec.CacheUvOffset..];
         }
 
         if (!isLastRow)
@@ -812,17 +815,18 @@ internal sealed class WebpLossyDecoder
             yEnd -= extraYRows;
         }
 
-        if (yEnd > io.Height)
+        // The last macroblock row can reach below the picture.
+        int height = (int)dec.PictureHeader.Height;
+        if (yEnd > height)
         {
-            yEnd = io.Height; // make sure we don't overflow on last row.
+            yEnd = height;
         }
 
         if (yStart < yEnd)
         {
-            io.MbY = yStart;
-            io.MbW = io.Width;
-            io.MbH = yEnd - yStart;
-            EmitRgb(dec, io, colorConverter);
+            // As in libwebp, the alpha rows of the color rows are made final first. The writer reads rows below yEnd only.
+            alphaDecoder?.DecodeRows(yEnd);
+            EmitRgb(dec, y, u, v, yStart, yEnd, writer);
         }
 
         // Rotate top samples if needed.
@@ -832,84 +836,91 @@ internal sealed class WebpLossyDecoder
             uDst.Slice(8 * dec.CacheUvStride, uvSize).CopyTo(dec.CacheU.Memory.Span);
             vDst.Slice(8 * dec.CacheUvStride, uvSize).CopyTo(dec.CacheV.Memory.Span);
         }
-
-        // EmitRgb leaves the last row unfinished until the next call, because the upsampler needs the chroma
-        // of the next row. Only the call for the last macroblock row finishes all rows.
-        return yEnd < io.Height ? yEnd - 1 : yEnd;
     }
 
-    private static int EmitRgb(Vp8Decoder dec, Vp8Io io, WebpColorConverterBase colorConverter)
+    /// <summary>
+    /// Upsamples the luma rows of the current macroblock row and writes each finished row to the destination.
+    /// </summary>
+    /// <remarks>
+    /// The upsampler needs the chroma of the next row. Thus each call finishes the last row of the previous call, and leaves
+    /// its own last row for the next call. Only the call for the last macroblock row finishes all rows.
+    /// </remarks>
+    /// <typeparam name="TPixel">The pixel format.</typeparam>
+    /// <param name="dec">The decoder.</param>
+    /// <param name="curY">The luma samples, from row <paramref name="yStart"/>. The rows have a stride of <see cref="Vp8Decoder.CacheYStride"/>.</param>
+    /// <param name="curU">The U samples of the same rows. The rows have a stride of <see cref="Vp8Decoder.CacheUvStride"/>.</param>
+    /// <param name="curV">The V samples of the same rows, with the stride of <paramref name="curU"/>.</param>
+    /// <param name="yStart">The first picture row of the samples.</param>
+    /// <param name="yEnd">The picture row after the last row of the samples.</param>
+    /// <param name="writer">The writer of the destination rows.</param>
+    private static void EmitRgb<TPixel>(
+        Vp8Decoder dec,
+        Span<byte> curY,
+        Span<byte> curU,
+        Span<byte> curV,
+        int yStart,
+        int yEnd,
+        YuvToRgbConverter<TPixel> writer)
+        where TPixel : unmanaged, IPixel<TPixel>
     {
-        Span<byte> buf = dec.Pixels.Memory.Span;
-        int numLinesOut = io.MbH; // a priori guess.
-        Span<byte> curY = io.Y;
-        Span<byte> curU = io.U;
-        Span<byte> curV = io.V;
         Span<byte> tmpYBuffer = dec.TmpYBuffer.Memory.Span;
         Span<byte> tmpUBuffer = dec.TmpUBuffer.Memory.Span;
         Span<byte> tmpVBuffer = dec.TmpVBuffer.Memory.Span;
         Span<byte> topU = tmpUBuffer;
         Span<byte> topV = tmpVBuffer;
-        const int bpp = 3;
-        int bufferStride = bpp * io.Width;
-        int dstStartIdx = io.MbY * bufferStride;
-        Span<byte> dst = buf[dstStartIdx..];
-        int yEnd = io.MbY + io.MbH;
-        int mbw = io.MbW;
-        int uvw = (mbw + 1) >> 1;   // >> 1 is bit-hack for / 2
-        int y = io.MbY;
-        Span<byte> uvBuffer = dec.UpsamplingBuffer;
+        int width = (int)dec.PictureHeader.Width;
+        int uvw = (width + 1) >> 1;
+        int yStride = dec.CacheYStride;
+        int uvStride = dec.CacheUvStride;
+        int y = yStart;
 
         if (y == 0)
         {
             // First line is special cased. We mirror the u/v samples at boundary.
-            colorConverter.UpSample(curY, default, curU, curV, curU, curV, dst, default, mbw, uvBuffer);
+            writer.WriteRows(0, curY, default, curU, curV, curU, curV);
         }
         else
         {
             // We can finish the left-over line from previous call.
-            colorConverter.UpSample(tmpYBuffer, curY, topU, topV, curU, curV, buf[(dstStartIdx - bufferStride)..], dst, mbw, uvBuffer);
-            numLinesOut++;
+            writer.WriteRows(y - 1, tmpYBuffer, curY, topU, topV, curU, curV);
         }
 
         // Loop over each output pairs of row.
-        int bufferStride2 = 2 * bufferStride;
-        int ioStride2 = 2 * io.YStride;
+        int yStride2 = 2 * yStride;
         for (; y + 2 < yEnd; y += 2)
         {
             topU = curU;
             topV = curV;
-            curU = curU[io.UvStride..];
-            curV = curV[io.UvStride..];
-            colorConverter.UpSample(curY[io.YStride..], curY[ioStride2..], topU, topV, curU, curV, dst[bufferStride..], dst[bufferStride2..], mbw, uvBuffer);
-            curY = curY[ioStride2..];
-            dst = dst[bufferStride2..];
+            curU = curU[uvStride..];
+            curV = curV[uvStride..];
+            writer.WriteRows(y + 1, curY[yStride..], curY[yStride2..], topU, topV, curU, curV);
+            curY = curY[yStride2..];
         }
 
         // Move to last row.
-        curY = curY[io.YStride..];
-        if (yEnd < io.Height)
+        curY = curY[yStride..];
+        if (yEnd < (int)dec.PictureHeader.Height)
         {
             // Save the unfinished samples for next call (as we're not done yet).
-            curY[..mbw].CopyTo(tmpYBuffer);
+            curY[..width].CopyTo(tmpYBuffer);
             curU[..uvw].CopyTo(tmpUBuffer);
             curV[..uvw].CopyTo(tmpVBuffer);
-
-            // The upsampler leaves a row unfinished behind (except for the very last row).
-            numLinesOut--;
         }
-        else
+        else if ((yEnd & 1) == 0)
         {
             // Process the very last row of even-sized picture.
-            if ((yEnd & 1) == 0)
-            {
-                colorConverter.UpSample(curY, default, curU, curV, curU, curV, dst[bufferStride..], default, mbw, uvBuffer);
-            }
+            writer.WriteRows(y + 1, curY, default, curU, curV, curU, curV);
         }
-
-        return numLinesOut;
     }
 
+    /// <summary>
+    /// Adds the inverse transform of one 4x4 luma block to the predicted samples. The top 2 bits of <paramref name="bits"/> select the transform:
+    /// 3 is the full transform, 2 is the transform of the first 3 coefficients in zigzag order, 1 is the DC-only transform, and 0 adds nothing.
+    /// </summary>
+    /// <param name="bits">The non-zero code of the block in the top 2 bits.</param>
+    /// <param name="src">The 16 dequantized coefficients.</param>
+    /// <param name="dst">The predicted samples. The row stride is <see cref="WebpConstants.Bps"/>.</param>
+    /// <param name="scratch">A scratch buffer of 16 values for the full transform.</param>
     private static void DoTransform(uint bits, Span<short> src, Span<byte> dst, Span<int> scratch)
     {
         switch (bits >> 30)
@@ -926,6 +937,14 @@ internal sealed class WebpLossyDecoder
         }
     }
 
+    /// <summary>
+    /// Adds the inverse transform of the four 4x4 blocks of one 8x8 chroma block to the predicted samples. When only DC coefficients are not zero,
+    /// it uses the DC-only transform. When all coefficients are zero, it adds nothing.
+    /// </summary>
+    /// <param name="bits">The non-zero codes of the four blocks in the low 8 bits, 2 bits for each block.</param>
+    /// <param name="src">The 64 dequantized coefficients of the four blocks.</param>
+    /// <param name="dst">The predicted samples. The row stride is <see cref="WebpConstants.Bps"/>.</param>
+    /// <param name="scratch">A scratch buffer of 16 values for the full transform.</param>
     private static void DoUVTransform(uint bits, Span<short> src, Span<byte> dst, Span<int> scratch)
     {
         // any non-zero coeff at all?
@@ -943,16 +962,28 @@ internal sealed class WebpLossyDecoder
         }
     }
 
-    private void DecodeMacroBlock(Vp8Decoder dec, Vp8BitReader bitreader)
+    /// <summary>
+    /// Reads the residuals of the current macroblock and stores its loop filter strength. A skipped macroblock has no residuals,
+    /// so the method clears its non-zero flags.
+    /// </summary>
+    /// <param name="dec">The decoder.</param>
+    /// <param name="bitreader">The bit reader of the token partition of the current row.</param>
+    /// <param name="macroBlock">The non-zero context of the current macroblock column.</param>
+    /// <param name="blockData">The macroblock data of the current macroblock.</param>
+    /// <param name="filterInfo">The filter strength of the current macroblock column. The method sets it when the loop filter is on.</param>
+    private static void DecodeMacroBlock(
+        Vp8Decoder dec,
+        Vp8BitReader bitreader,
+        ref Vp8MacroBlock macroBlock,
+        ref Vp8MacroBlockData blockData,
+        ref Vp8FilterInfo filterInfo)
     {
-        Vp8MacroBlock left = dec.LeftMacroBlock;
-        Vp8MacroBlock macroBlock = dec.CurrentMacroBlock;
-        Vp8MacroBlockData blockData = dec.CurrentBlockData;
+        ref Vp8MacroBlock left = ref dec.LeftMacroBlock;
         bool skip = dec.UseSkipProbability && blockData.Skip;
 
         if (!skip)
         {
-            skip = this.ParseResiduals(dec, bitreader, macroBlock);
+            skip = ParseResiduals(dec, bitreader, ref macroBlock, ref blockData);
         }
         else
         {
@@ -969,45 +1000,54 @@ internal sealed class WebpLossyDecoder
         // Store filter info.
         if (dec.Filter != LoopFilter.None)
         {
-            Vp8FilterInfo precomputedFilterInfo = dec.FilterStrength[blockData.Segment, blockData.IsI4x4 ? 1 : 0];
-            dec.FilterInfo[dec.MbX] = (Vp8FilterInfo)precomputedFilterInfo.DeepClone();
-            dec.FilterInfo[dec.MbX].UseInnerFiltering |= !skip;
+            Vp8FilterInfo strength = dec.FilterStrength[blockData.Segment, blockData.IsI4x4 ? 1 : 0];
+            strength.UseInnerFiltering |= !skip;
+            filterInfo = strength;
         }
     }
 
-    private bool ParseResiduals(Vp8Decoder dec, Vp8BitReader br, Vp8MacroBlock mb)
+    /// <summary>
+    /// Reads and dequantizes the coefficients of the current macroblock. For a 16x16 prediction, it first reads the Y2 block and applies the inverse
+    /// Walsh-Hadamard transform to get the luma DC coefficients. The method updates the top and left non-zero contexts and the non-zero codes
+    /// of the macroblock data.
+    /// </summary>
+    /// <param name="dec">The decoder.</param>
+    /// <param name="br">The bit reader of the token partition.</param>
+    /// <param name="mb">The non-zero context of the current macroblock column.</param>
+    /// <param name="block">The macroblock data of the current macroblock.</param>
+    /// <returns><see langword="true"/> if all coefficients are zero; otherwise <see langword="false"/>.</returns>
+    private static bool ParseResiduals(Vp8Decoder dec, Vp8BitReader br, ref Vp8MacroBlock mb, ref Vp8MacroBlockData block)
     {
         uint nonZeroY = 0;
         uint nonZeroUv = 0;
         int first;
         int dstOffset = 0;
-        Vp8MacroBlockData block = dec.CurrentBlockData;
-        Vp8QuantMatrix q = dec.DeQuantMatrices[block.Segment];
-        Vp8BandProbas[][] bands = dec.Probabilities.BandsPtr;
-        Vp8BandProbas[] acProba;
-        Vp8MacroBlock leftMb = dec.LeftMacroBlock;
-        short[] dst = block.Coeffs;
-        for (int i = 0; i < dst.Length; i++)
-        {
-            dst[i] = 0;
-        }
+        Vp8QuantizationMatrix q = dec.DeQuantMatrices[block.Segment];
+        ref byte bands = ref MemoryMarshal.GetArrayDataReference(dec.Probabilities.Coefficients);
+        int acType;
+        ref Vp8MacroBlock leftMb = ref dec.LeftMacroBlock;
+        Span<short> dst = dec.Coefficients.GetSpan().Slice(dec.MbX * Vp8Decoder.CoefficientsPerMacroBlock, Vp8Decoder.CoefficientsPerMacroBlock);
+        dst.Clear();
 
         if (block.IsI4x4)
         {
             first = 0;
-            acProba = bands[3];
+            acType = 3;
         }
         else
         {
             // Parse DC
-            Span<short> dc = stackalloc short[16];
+            // GetCoeffs writes only the nonzero coefficients, so the DC block starts at zero.
+            InlineArray16<short> dcBuffer = default;
+            Span<short> dc = dcBuffer;
             int ctx = (int)(mb.NoneZeroDcCoeffs + leftMb.NoneZeroDcCoeffs);
-            int nz = GetCoeffs(br, bands[1], ctx, q.Y2Mat, 0, dc);
+            int nz = GetCoeffs(br, ref Unsafe.Add(ref bands, (nuint)(1 * Vp8Probabilities.TypeStride)), ctx, q.Y2Mat, 0, dc);
             mb.NoneZeroDcCoeffs = leftMb.NoneZeroDcCoeffs = (uint)(nz > 0 ? 1 : 0);
             if (nz > 1)
             {
                 // More than just the DC -> perform the full transform.
-                LossyUtils.TransformWht(dc, dst, stackalloc int[16]);
+                InlineArray16<int> scratch = default;
+                LossyUtils.TransformWht(dc, dst, scratch);
             }
             else
             {
@@ -1020,7 +1060,7 @@ internal sealed class WebpLossyDecoder
             }
 
             first = 1;
-            acProba = bands[0];
+            acType = 0;
         }
 
         byte tnz = (byte)(mb.NoneZeroAcDcCoeffs & 0x0f);
@@ -1033,7 +1073,7 @@ internal sealed class WebpLossyDecoder
             for (int x = 0; x < 4; x++)
             {
                 int ctx = l + (tnz & 1);
-                int nz = GetCoeffs(br, acProba, ctx, q.Y1Mat, first, dst.AsSpan(dstOffset));
+                int nz = GetCoeffs(br, ref Unsafe.Add(ref bands, (uint)(acType * Vp8Probabilities.TypeStride)), ctx, q.Y1Mat, first, dst[dstOffset..]);
                 l = nz > first ? 1 : 0;
                 tnz = (byte)((tnz >> 1) | (l << 7));
                 nzCoeffs = NzCodeBits(nzCoeffs, nz, dst[dstOffset] != 0 ? 1 : 0);
@@ -1060,7 +1100,7 @@ internal sealed class WebpLossyDecoder
                 for (int x = 0; x < 2; x++)
                 {
                     int ctx = l + (tnz & 1);
-                    int nz = GetCoeffs(br, bands[2], ctx, q.UvMat, 0, dst.AsSpan(dstOffset));
+                    int nz = GetCoeffs(br, ref Unsafe.Add(ref bands, (nuint)(2 * Vp8Probabilities.TypeStride)), ctx, q.UvMat, 0, dst[dstOffset..]);
                     l = nz > 0 ? 1 : 0;
                     tnz = (byte)((tnz >> 1) | (l << 3));
                     nzCoeffs = NzCodeBits(nzCoeffs, nz, dst[dstOffset] != 0 ? 1 : 0);
@@ -1086,103 +1126,120 @@ internal sealed class WebpLossyDecoder
         return (nonZeroY | nonZeroUv) == 0;
     }
 
-    private static int GetCoeffs(Vp8BitReader br, Vp8BandProbas[] prob, int ctx, int[] dq, int n, Span<short> coeffs)
+    /// <summary>
+    /// Reads the tokens of one 4x4 block and stores the dequantized coefficients. See RFC 6386, section 13.
+    /// </summary>
+    /// <remarks>
+    /// The arithmetic state of the bit reader stays in locals for the block. The probabilities of token position n and context c are at
+    /// <c>n * PositionStride + c * ContextStride</c> from <paramref name="probabilities"/>.
+    /// </remarks>
+    /// <param name="br">The bit reader of the token partition.</param>
+    /// <param name="probabilities">The first probability of the block type.</param>
+    /// <param name="ctx">The context of the first token.</param>
+    /// <param name="dq">The dequantization factors of the DC and the AC coefficients.</param>
+    /// <param name="n">The first token position.</param>
+    /// <param name="coeffs">The 16 coefficients of the block, in raster order. The caller clears them.</param>
+    /// <returns>The position of the last non-zero coefficient plus one.</returns>
+    private static int GetCoeffs(Vp8BitReader br, ref byte probabilities, int ctx, int[] dq, int n, Span<short> coeffs)
     {
-        // Returns the position of the last non-zero coeff plus one.
-        Vp8ProbaArray p = prob[n].Probabilities[ctx];
+        br.LoadState(out ulong value, out int bits, out uint range);
+        ref byte p = ref Unsafe.Add(ref probabilities, (uint)((n * Vp8Probabilities.PositionStride) + (ctx * Vp8Probabilities.ContextStride)));
         for (; n < 16; ++n)
         {
-            if (br.GetBit(p.Probabilities[0]) == 0)
+            if (Vp8BitReader.GetBit(br, ref value, ref bits, ref range, p) == 0)
             {
-                // Previous coeff was last non-zero coeff.
-                return n;
+                // The previous coefficient was the last non-zero coefficient.
+                break;
             }
 
-            // Sequence of zero coeffs.
-            while (br.GetBit(p.Probabilities[1]) == 0)
+            // A run of zero coefficients. A zero token gives context 0 to the next token.
+            while (Vp8BitReader.GetBit(br, ref value, ref bits, ref range, Unsafe.Add(ref p, (nuint)1)) == 0)
             {
-                p = prob[++n].Probabilities[0];
+                p = ref Unsafe.Add(ref probabilities, (uint)(++n * Vp8Probabilities.PositionStride));
                 if (n == 16)
                 {
+                    br.StoreState(value, bits, range);
                     return 16;
                 }
             }
 
-            // Non zero coeffs.
+            // A non-zero coefficient. A value of 1 gives context 1 to the next token, and a larger value context 2.
             int v;
-            if (br.GetBit(p.Probabilities[2]) == 0)
+            ref byte next = ref Unsafe.Add(ref probabilities, (uint)((n + 1) * Vp8Probabilities.PositionStride));
+            if (Vp8BitReader.GetBit(br, ref value, ref bits, ref range, Unsafe.Add(ref p, (nuint)2)) == 0)
             {
                 v = 1;
-                p = prob[n + 1].Probabilities[1];
+                p = ref Unsafe.Add(ref next, (nuint)(1 * Vp8Probabilities.ContextStride));
             }
             else
             {
-                v = GetLargeValue(br, p.Probabilities);
-                p = prob[n + 1].Probabilities[2];
+                v = GetLargeValue(br, ref value, ref bits, ref range, ref p);
+                p = ref Unsafe.Add(ref next, (nuint)(2 * Vp8Probabilities.ContextStride));
             }
 
             int idx = n > 0 ? 1 : 0;
-            coeffs[WebpConstants.Zigzag[n]] = (short)(br.GetSigned(v) * dq[idx]);
+            coeffs[WebpConstants.Zigzag[n]] = (short)(Vp8BitReader.GetSigned(br, ref value, ref bits, ref range, v) * dq[idx]);
         }
 
-        return 16;
+        br.StoreState(value, bits, range);
+        return n;
     }
 
-    private static int GetLargeValue(Vp8BitReader br, byte[] p)
+    /// <summary>
+    /// Reads the magnitude of a coefficient that is larger than 1. See RFC 6386, section 13.2.
+    /// </summary>
+    /// <param name="br">The bit reader of the token partition.</param>
+    /// <param name="value">The value window.</param>
+    /// <param name="bits">The number of valid bits below the 8-bit comparison window.</param>
+    /// <param name="range">The range minus 1.</param>
+    /// <param name="p">The first probability of the token.</param>
+    /// <returns>The magnitude.</returns>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static int GetLargeValue(Vp8BitReader br, ref ulong value, ref int bits, ref uint range, ref byte p)
     {
-        // See section 13 - 2: http://tools.ietf.org/html/rfc6386#section-13.2
         int v;
-        if (br.GetBit(p[3]) == 0)
+        if (Vp8BitReader.GetBit(br, ref value, ref bits, ref range, Unsafe.Add(ref p, (nuint)3)) == 0)
         {
-            if (br.GetBit(p[4]) == 0)
+            if (Vp8BitReader.GetBit(br, ref value, ref bits, ref range, Unsafe.Add(ref p, (nuint)4)) == 0)
             {
                 v = 2;
             }
             else
             {
-                v = 3 + br.GetBit(p[5]);
+                v = 3 + Vp8BitReader.GetBit(br, ref value, ref bits, ref range, Unsafe.Add(ref p, (nuint)5));
             }
         }
-        else if (br.GetBit(p[6]) == 0)
+        else if (Vp8BitReader.GetBit(br, ref value, ref bits, ref range, Unsafe.Add(ref p, (nuint)6)) == 0)
         {
-            if (br.GetBit(p[7]) == 0)
+            if (Vp8BitReader.GetBit(br, ref value, ref bits, ref range, Unsafe.Add(ref p, (nuint)7)) == 0)
             {
-                v = 5 + br.GetBit(159);
+                v = 5 + Vp8BitReader.GetBit(br, ref value, ref bits, ref range, 159);
             }
             else
             {
-                v = 7 + (2 * br.GetBit(165));
-                v += br.GetBit(145);
+                v = 7 + (2 * Vp8BitReader.GetBit(br, ref value, ref bits, ref range, 165));
+                v += Vp8BitReader.GetBit(br, ref value, ref bits, ref range, 145);
             }
         }
         else
         {
-            int bit1 = br.GetBit(p[8]);
-            int bit0 = br.GetBit(p[9 + bit1]);
+            int bit1 = Vp8BitReader.GetBit(br, ref value, ref bits, ref range, Unsafe.Add(ref p, (nuint)8));
+            int bit0 = Vp8BitReader.GetBit(br, ref value, ref bits, ref range, Unsafe.Add(ref p, (uint)(9 + bit1)));
 
             // Two bits give a category from 0 to 3, so the switch below sets the table in each case.
             int cat = (2 * bit1) + bit0;
-            v = 0;
-            byte[] tab = null;
-            switch (cat)
+            ReadOnlySpan<byte> tab = cat switch
             {
-                case 0:
-                    tab = WebpConstants.Cat3;
-                    break;
-                case 1:
-                    tab = WebpConstants.Cat4;
-                    break;
-                case 2:
-                    tab = WebpConstants.Cat5;
-                    break;
-                case 3:
-                    tab = WebpConstants.Cat6;
-                    break;
-            }
+                0 => WebpConstants.Cat3,
+                1 => WebpConstants.Cat4,
+                2 => WebpConstants.Cat5,
+                _ => WebpConstants.Cat6,
+            };
 
+            v = 0;
             for (int i = 0; i < tab.Length; i++)
             {
-                v += v + br.GetBit(tab[i]);
+                v += v + Vp8BitReader.GetBit(br, ref value, ref bits, ref range, tab[i]);
             }
 
             v += 3 + (8 << cat);
@@ -1191,7 +1248,12 @@ internal sealed class WebpLossyDecoder
         return v;
     }
 
-    private Vp8SegmentHeader ParseSegmentHeader(Vp8Proba proba)
+    /// <summary>
+    /// Reads the segment header from the first partition. See RFC 6386, section 9.3.
+    /// </summary>
+    /// <param name="proba">The probabilities. The method stores the segment tree probabilities in them when the segment map changes.</param>
+    /// <returns>The segment header.</returns>
+    private Vp8SegmentHeader ParseSegmentHeader(Vp8Probabilities proba)
     {
         Vp8SegmentHeader vp8SegmentHeader = new()
         {
@@ -1236,6 +1298,11 @@ internal sealed class WebpLossyDecoder
         return vp8SegmentHeader;
     }
 
+    /// <summary>
+    /// Reads the loop filter header from the first partition. See RFC 6386, section 9.4. A filter level of 0 turns the loop filter off.
+    /// The method also sets the cache offsets for the extra rows that the selected filter needs.
+    /// </summary>
+    /// <param name="dec">The decoder.</param>
     private void ParseFilterHeader(Vp8Decoder dec)
     {
         Vp8FilterHeader vp8FilterHeader = dec.FilterHeader;
@@ -1295,7 +1362,7 @@ internal sealed class WebpLossyDecoder
         dec.NumPartsMinusOne = (1 << (int)this.bitReader.ReadValue(2)) - 1;
         int lastPart = dec.NumPartsMinusOne;
 
-        // Each partition except the last one has a 3-byte size. libwebp rejects data that cannot hold them.
+        // RFC 6386, section 9.5, stores a 3-byte size for each partition except the last one. Data that cannot hold these sizes is not valid.
         int lastPartMul3 = lastPart * 3;
         if (sizeLeft < lastPartMul3)
         {
@@ -1321,7 +1388,7 @@ internal sealed class WebpLossyDecoder
 
         dec.Vp8BitReaders[lastPart] = new Vp8BitReader(this.bitReader.Data, (uint)sizeLeft, partStart);
 
-        // libwebp rejects a partition that starts with a value larger than the range.
+        // RFC 6386, section 7.2, keeps the bool decoder value less than the range at all times. A partition that starts with 0xFF is not valid.
         for (int p = 0; p <= lastPart; ++p)
         {
             if (!dec.Vp8BitReaders[p].IsStartValid)
@@ -1331,8 +1398,8 @@ internal sealed class WebpLossyDecoder
             }
         }
 
-        // libwebp rejects data in which the last partition is empty. The macroblock loop keeps the rows that
-        // the other partitions can decode.
+        // RFC 6386, section 9.5, gives the remainder of the data to the last partition. As in libwebp, an empty last partition is an error.
+        // The macroblock loop keeps the rows that the other partitions can decode.
         if (sizeLeft == 0)
         {
             segmentIntegrityHandling.ThrowOrIgnoreImageDataError("The VP8 data ends before the last token partition.");
@@ -1341,6 +1408,11 @@ internal sealed class WebpLossyDecoder
         return true;
     }
 
+    /// <summary>
+    /// Reads the quantizer indices from the first partition and calculates the dequantization factors of each segment. See RFC 6386, section 9.6.
+    /// Without segments, all segments share the factors of segment 0.
+    /// </summary>
+    /// <param name="decoder">The decoder.</param>
     private void ParseDequantizationIndices(Vp8Decoder decoder)
     {
         Vp8SegmentHeader vp8SegmentHeader = decoder.SegmentHeader;
@@ -1378,7 +1450,7 @@ internal sealed class WebpLossyDecoder
                 q = baseQ0;
             }
 
-            Vp8QuantMatrix m = decoder.DeQuantMatrices[i];
+            Vp8QuantizationMatrix m = decoder.DeQuantMatrices[i];
             m.Y1Mat[0] = WebpLookupTables.DcTable[Clip(q + dqy1Dc, 127)];
             m.Y1Mat[1] = WebpLookupTables.AcTable[Clip(q + 0, 127)];
             m.Y2Mat[0] = WebpLookupTables.DcTable[Clip(q + dqy2Dc, 127)] * 2;
@@ -1393,16 +1465,21 @@ internal sealed class WebpLossyDecoder
 
             m.UvMat[0] = WebpLookupTables.DcTable[Clip(q + dquvDc, 117)];
             m.UvMat[1] = WebpLookupTables.AcTable[Clip(q + dquvAc, 127)];
-
-            // For dithering strength evaluation.
-            m.UvQuant = q + dquvAc;
         }
     }
 
+    /// <summary>
+    /// Reads the coefficient probability updates and the skip probability from the first partition. See RFC 6386, section 13.4.
+    /// The method expands the probabilities of each band to all token positions of that band.
+    /// </summary>
+    /// <param name="dec">The decoder.</param>
     private void ParseProbabilities(Vp8Decoder dec)
     {
-        Vp8Proba proba = dec.Probabilities;
+        Vp8Probabilities proba = dec.Probabilities;
 
+        // NumBands * PositionStride is 8 * 33 = 264 bytes. The default value of an inline array is zero.
+        InlineArray264<byte> bandStorage = default;
+        Span<byte> bands = bandStorage;
         for (int t = 0; t < WebpConstants.NumTypes; ++t)
         {
             for (int b = 0; b < WebpConstants.NumBands; ++b)
@@ -1412,16 +1489,19 @@ internal sealed class WebpLossyDecoder
                     for (int p = 0; p < WebpConstants.NumProbas; ++p)
                     {
                         byte prob = WebpLookupTables.CoeffsUpdateProba[t, b, c, p];
-                        proba.Bands[t, b].Probabilities[c].Probabilities[p] = (byte)(this.bitReader.GetBit(prob) != 0
-                                    ? this.bitReader.ReadValue(8)
-                                    : WebpLookupTables.DefaultCoeffsProba[t, b, c, p]);
+                        bands[(b * Vp8Probabilities.PositionStride) + (c * Vp8Probabilities.ContextStride) + p] = (byte)(this.bitReader.GetBit(prob) != 0
+                            ? this.bitReader.ReadValue(8)
+                            : WebpLookupTables.DefaultCoeffsProba[t, b, c, p]);
                     }
                 }
             }
 
-            for (int b = 0; b < 16 + 1; ++b)
+            // Each token position gets the probabilities of its band.
+            Span<byte> type = proba.Coefficients.AsSpan(t * Vp8Probabilities.TypeStride, Vp8Probabilities.TypeStride);
+            for (int n = 0; n < Vp8Probabilities.NumPositions; ++n)
             {
-                proba.BandsPtr[t][b] = proba.Bands[t, WebpConstants.Vp8EncBands[b]];
+                bands.Slice(WebpConstants.Vp8EncBands[n] * Vp8Probabilities.PositionStride, Vp8Probabilities.PositionStride)
+                    .CopyTo(type[(n * Vp8Probabilities.PositionStride)..]);
             }
         }
 
@@ -1432,23 +1512,15 @@ internal sealed class WebpLossyDecoder
         }
     }
 
-    private static Vp8Io InitializeVp8Io(Vp8Decoder dec)
+    /// <summary>
+    /// Prepares the decoder for the macroblock loop. The method sets the range of macroblocks to filter and to decode.
+    /// </summary>
+    /// <param name="dec">The decoder.</param>
+    private static void InitializeMacroBlockRange(Vp8Decoder dec)
     {
         Vp8PictureHeader pictureHeader = dec.PictureHeader;
-        Vp8Io io = default;
-        io.Width = (int)pictureHeader.Width;
-        io.Height = (int)pictureHeader.Height;
-        io.UseScaling = false;
-        io.ScaledWidth = io.Width;
-        io.ScaledHeight = io.ScaledHeight;
-        io.MbW = io.Width;
-        io.MbH = io.Height;
-        uint strideLength = (pictureHeader.Width + 15) >> 4;
-        io.YStride = (int)(16 * strideLength);
-        io.UvStride = (int)(8 * strideLength);
-
-        int intraPredModeSize = 4 * dec.MbWidth;
-        dec.IntraT = new byte[intraPredModeSize];
+        int width = (int)pictureHeader.Width;
+        int height = (int)pictureHeader.Height;
 
         int extraPixels = WebpConstants.FilterExtraRows[(int)dec.Filter];
         if (dec.Filter == LoopFilter.Complex)
@@ -1476,8 +1548,8 @@ internal sealed class WebpLossyDecoder
         }
 
         // We need some 'extra' pixels on the right/bottom.
-        dec.BottomRightMbY = (io.Height + 15 + extraPixels) >> 4;
-        dec.BottomRightMbX = (io.Width + 15 + extraPixels) >> 4;
+        dec.BottomRightMbY = (height + 15 + extraPixels) >> 4;
+        dec.BottomRightMbX = (width + 15 + extraPixels) >> 4;
         if (dec.BottomRightMbX > dec.MbWidth)
         {
             dec.BottomRightMbX = dec.MbWidth;
@@ -1487,10 +1559,16 @@ internal sealed class WebpLossyDecoder
         {
             dec.BottomRightMbY = dec.MbHeight;
         }
-
-        return io;
     }
 
+    /// <summary>
+    /// Appends the 2-bit non-zero code of one block. The code selects the inverse transform. In zigzag order, the code is 3 when the last
+    /// non-zero coefficient is at position 3 or later, and 2 when it is at position 1 or 2. Otherwise the code is 1 for a non-zero DC and 0 for none.
+    /// </summary>
+    /// <param name="nzCoeffs">The codes of the previous blocks.</param>
+    /// <param name="nz">The position of the last non-zero coefficient plus one.</param>
+    /// <param name="dcNz">1 if the DC coefficient is not zero; otherwise 0.</param>
+    /// <returns>The codes shifted left by 2, with the new code in the low 2 bits.</returns>
     [MethodImpl(InliningOptions.ShortMethod)]
     private static uint NzCodeBits(uint nzCoeffs, int nz, int dcNz)
     {
@@ -1505,6 +1583,15 @@ internal sealed class WebpLossyDecoder
         return nzCoeffs;
     }
 
+    /// <summary>
+    /// Replaces the DC prediction mode at the image border. The DC prediction then uses only the edges that exist.
+    /// </summary>
+    /// <param name="mbx">The macroblock column.</param>
+    /// <param name="mby">The macroblock row.</param>
+    /// <param name="mode">The prediction mode.</param>
+    /// <returns>
+    /// For the DC mode: 6 without top and left samples, 5 without left samples, 4 without top samples, or 0. For other modes: <paramref name="mode"/>.
+    /// </returns>
     [MethodImpl(InliningOptions.ShortMethod)]
     private static int CheckMode(int mbx, int mby, int mode)
     {
@@ -1526,6 +1613,12 @@ internal sealed class WebpLossyDecoder
         return mode;
     }
 
+    /// <summary>
+    /// Clamps a value to the [0, <paramref name="max"/>] interval.
+    /// </summary>
+    /// <param name="value">The value.</param>
+    /// <param name="max">The maximum value.</param>
+    /// <returns>The clamped value.</returns>
     [MethodImpl(InliningOptions.ShortMethod)]
     private static int Clip(int value, int max) => Math.Clamp(value, 0, max);
 }

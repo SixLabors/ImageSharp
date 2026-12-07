@@ -8,8 +8,11 @@ namespace SixLabors.ImageSharp.Formats.Webp.Lossless;
 /// <summary>
 /// Holds the tree header in coded form.
 /// </summary>
+/// <remarks>
+/// The type is a value type, so a token buffer is one block of memory and the tokens need no allocation each.
+/// </remarks>
 [DebuggerDisplay("Code = {Code}, ExtraBits = {ExtraBits}")]
-internal class HuffmanTreeToken
+internal struct HuffmanTreeToken
 {
     /// <summary>
     /// Gets or sets the code. Value (0..15) or escape code (16, 17, 18).

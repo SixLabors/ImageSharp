@@ -445,6 +445,99 @@ public partial class PngEncoderTests
     }
 
     /// <summary>
+    /// Verifies that a lossless 8-bit APNG encode of decoded animation frames decodes to the same frames with the same blend modes.
+    /// The fixtures have partly transparent pixels that change over visible pixels of the previous frame.
+    /// </summary>
+    /// <typeparam name="TPixel">The pixel format.</typeparam>
+    /// <param name="provider">The animation fixture.</param>
+    [Theory]
+    [WithFile(TestImages.Png.APng, PixelTypes.Rgba32)]
+    [WithFile(TestImages.Png.FrameOffset, PixelTypes.Rgba32)]
+    [WithFile(TestImages.Png.Issue2882, PixelTypes.Rgba32)]
+    public void Encode_APng_RgbWithAlpha_RoundTripsFrames<TPixel>(TestImageProvider<TPixel> provider)
+        where TPixel : unmanaged, IPixel<TPixel>
+        => FeatureTestRunner.RunWithHwIntrinsicsFeature(
+            AnimationRoundTripTests<TPixel>.RunBit8,
+            HwIntrinsics.AllowAll | HwIntrinsics.DisableAVX512F | HwIntrinsics.DisableAVX | HwIntrinsics.DisableHWIntrinsic,
+            provider);
+
+    /// <summary>
+    /// Verifies that a 16-bit APNG encode of decoded animation frames with wider or associated pixel formats decodes to the same
+    /// frames, within the rounding of the stored pixel format.
+    /// </summary>
+    /// <typeparam name="TPixel">The pixel format.</typeparam>
+    /// <param name="provider">The animation fixture.</param>
+    [Theory]
+    [WithFile(TestImages.Png.APng, PixelTypes.Rgba32P | PixelTypes.Rgba64 | PixelTypes.RgbaVector)]
+    [WithFile(TestImages.Png.FrameOffset, PixelTypes.Rgba32P | PixelTypes.Rgba64 | PixelTypes.RgbaVector)]
+    [WithFile(TestImages.Png.Issue2882, PixelTypes.Rgba32P | PixelTypes.Rgba64 | PixelTypes.RgbaVector)]
+    public void Encode_APng_RgbWithAlpha16_RoundTripsFrames<TPixel>(TestImageProvider<TPixel> provider)
+        where TPixel : unmanaged, IPixel<TPixel>
+        => FeatureTestRunner.RunWithHwIntrinsicsFeature(
+            AnimationRoundTripTests<TPixel>.RunBit16,
+            HwIntrinsics.AllowAll | HwIntrinsics.DisableAVX512F | HwIntrinsics.DisableAVX | HwIntrinsics.DisableHWIntrinsic,
+            provider);
+
+    /// <summary>
+    /// Encodes the animation fixture as APNG, decodes it, and compares the frames and blend modes.
+    /// </summary>
+    /// <typeparam name="TPixel">The pixel format.</typeparam>
+    /// <param name="provider">The animation fixture.</param>
+    /// <param name="bitDepth">The bit depth of the encoded samples.</param>
+    /// <param name="comparer">The comparer for the decoded frames.</param>
+    private static void AssertAnimationRoundTrip<TPixel>(TestImageProvider<TPixel> provider, PngBitDepth bitDepth, ImageComparer comparer)
+        where TPixel : unmanaged, IPixel<TPixel>
+    {
+        using Image<TPixel> image = provider.GetImage(PngDecoder.Instance);
+
+        // The fixture widths are multiples of the vector widths. One column less makes the rows end with a scalar remainder.
+        image.Mutate(x => x.Crop(new Rectangle(0, 0, image.Width - 1, image.Height)));
+
+        using MemoryStream stream = new();
+        image.Save(stream, new PngEncoder { ColorType = PngColorType.RgbWithAlpha, BitDepth = bitDepth });
+        stream.Position = 0;
+
+        using Image<TPixel> output = Image.Load<TPixel>(stream);
+        Assert.Equal(image.Frames.Count, output.Frames.Count);
+        comparer.VerifySimilarity(image, output);
+
+        for (int i = 0; i < image.Frames.Count; i++)
+        {
+            Assert.Equal(image.Frames[i].Metadata.GetPngMetadata().BlendMode, output.Frames[i].Metadata.GetPngMetadata().BlendMode);
+        }
+    }
+
+    /// <summary>
+    /// Provides non-generic callbacks whose declaring type keeps the pixel format for RemoteExecutor.
+    /// </summary>
+    /// <typeparam name="TPixel">The pixel format.</typeparam>
+    private static class AnimationRoundTripTests<TPixel>
+        where TPixel : unmanaged, IPixel<TPixel>
+    {
+        /// <summary>
+        /// Runs the 8-bit round trip. Each Rgba32 sample fits in 8 bits, so the frames must decode without change.
+        /// </summary>
+        /// <param name="providerDump">The serialized image provider.</param>
+        public static void RunBit8(string providerDump)
+            => AssertAnimationRoundTrip(
+                FeatureTestRunner.DeserializeForXunit<TestImageProvider<TPixel>>(providerDump),
+                PngBitDepth.Bit8,
+                ImageComparer.Exact);
+
+        /// <summary>
+        /// Runs the 16-bit round trip. The encoder writes each unblended pixel, and the decoder blends it on the reference pixel.
+        /// Each stored pixel rounds once in the encoder and once in the decoder. Thus, each component can differ by up to two 8-bit
+        /// steps, which is 2 * 257 sixteen-bit units for each of the four components.
+        /// </summary>
+        /// <param name="providerDump">The serialized image provider.</param>
+        public static void RunBit16(string providerDump)
+            => AssertAnimationRoundTrip(
+                FeatureTestRunner.DeserializeForXunit<TestImageProvider<TPixel>>(providerDump),
+                PngBitDepth.Bit16,
+                ImageComparer.Tolerant(0, 4 * 2 * 257));
+    }
+
+    /// <summary>
     /// Verifies that the encoder writes dispose_op 0 (APNG_DISPOSE_OP_NONE) for a frame with the disposal mode Unspecified. The values 0, 1 and 2 are the
     /// only valid dispose_op values. See PNG Third Edition, section 11.3.6.2 "fcTL Frame Control Chunk".
     /// </summary>
@@ -847,5 +940,29 @@ public partial class PngEncoderTests
         using Image<Rgba32> output = Image.Load<Rgba32>(stream);
 
         ImageComparer.Exact.VerifySimilarity(image, output);
+    }
+
+    /// <summary>
+    /// The fcTL delay is a fraction of two 16-bit values. A delay that the fraction cannot hold is written as the nearest delay that it
+    /// holds. A delay of 65535 seconds or more is 65535/1. A short delay gets the largest denominator for which the rounded numerator fits.
+    /// See the APNG specification, the fcTL chunk: https://wiki.mozilla.org/APNG_Specification.
+    /// </summary>
+    [Fact]
+    public void Encode_FrameDelayOutsideFraction_IsNearestFraction()
+    {
+        using Image<Rgba32> image = new(8, 8);
+        image.Frames.AddFrame(image.Frames.RootFrame);
+        image.Frames.RootFrame.Metadata.GetPngMetadata().FrameDelay = new Rational(100000, 1);
+
+        // 1/100000 second times 65535 is 0.65535, which rounds to 1. Thus the nearest fraction is 1/65535.
+        image.Frames[1].Metadata.GetPngMetadata().FrameDelay = new Rational(1, 100000);
+
+        using MemoryStream stream = new();
+        image.Save(stream, new PngEncoder());
+        stream.Position = 0;
+        using Image<Rgba32> decoded = Image.Load<Rgba32>(stream);
+
+        Assert.Equal(new Rational(ushort.MaxValue, 1), decoded.Frames.RootFrame.Metadata.GetPngMetadata().FrameDelay);
+        Assert.Equal(new Rational(1, ushort.MaxValue), decoded.Frames[1].Metadata.GetPngMetadata().FrameDelay);
     }
 }

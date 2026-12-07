@@ -2,25 +2,30 @@
 // Licensed under the Six Labors Split License.
 
 using System.Buffers;
+using SixLabors.ImageSharp.Compression;
 using SixLabors.ImageSharp.Memory;
 
 namespace SixLabors.ImageSharp.Formats.Webp.Lossless;
 
+/// <summary>
+/// Computes the lossless backward references (literals, color cache indices and copies) of an image.
+/// </summary>
 internal static class BackwardReferenceEncoder
 {
     /// <summary>
-    /// Maximum bit length.
+    /// The start value of an entropy search. It is larger than any real entropy.
     /// </summary>
-    public const int MaxLengthBits = 12;
-
     private const float MaxEntropy = 1e30f;
 
+    /// <summary>
+    /// The number of the smallest plane codes that the box LZ77 search uses as window offsets.
+    /// </summary>
     private const int WindowOffsetsSizeMax = 32;
 
     /// <summary>
-    /// We want the max value to be attainable and stored in MaxLengthBits bits.
+    /// The maximum copy length. It is the maximum match length of the shared hash chain.
     /// </summary>
-    public const int MaxLength = (1 << MaxLengthBits) - 1;
+    public const int MaxLength = Lz77HashChain.MaxLength;
 
     /// <summary>
     /// Minimum number of pixels for which it is cheaper to encode a
@@ -29,106 +34,167 @@ internal static class BackwardReferenceEncoder
     private const int MinLength = 4;
 
     /// <summary>
-    /// Evaluates best possible backward references for specified quality. The input cacheBits to 'GetBackwardReferences'
-    /// sets the maximum cache bits to use (passing 0 implies disabling the local color cache).
-    /// The optimal cache bits is evaluated and set for the cacheBits parameter.
-    /// The return value is the pointer to the best of the two backward refs viz, refs[0] or refs[1].
+    /// The shortest copy that the WebP format can write. Thus the LZ77 parses try all copy lengths.
     /// </summary>
-    public static Vp8LBackwardRefs GetBackwardReferences(
+    private const int MinCopyLength = 1;
+
+    /// <summary>
+    /// Finds the best backward references with a color cache and, when <paramref name="doNotCache"/> is set, also the best backward references
+    /// without a color cache.
+    /// </summary>
+    /// <remarks>
+    /// Each LZ77 type in <paramref name="lz77TypesToTry"/> gives references without a cache. When <paramref name="doNotCache"/> is set, their cost
+    /// is compared first. Then the best cache size is found and the references get the cache codes. The best result of each case is kept. For
+    /// quality 25 and up, the trace-backwards search then tries to improve the LZ77 results.
+    /// The method swaps the slots of <paramref name="refs"/>, so the caller reads the results from the slots after the call.
+    /// </remarks>
+    /// <param name="width">The image width.</param>
+    /// <param name="height">The image height.</param>
+    /// <param name="bgra">The image pixels, at their flat positions.</param>
+    /// <param name="quality">The encoding quality, from 0 to 100.</param>
+    /// <param name="lz77TypesToTry">The <see cref="Vp8LLz77Type"/> flags of the LZ77 types to try.</param>
+    /// <param name="cacheBitsMax">The maximum number of color cache bits. 0 disables the color cache.</param>
+    /// <param name="doNotCache">Whether to also find the best references without a color cache.</param>
+    /// <param name="memoryAllocator">The memory allocator.</param>
+    /// <param name="hashChain">The hash chain of the image.</param>
+    /// <param name="refs">
+    /// The reference buffers. Slot 0 gets the best references with a color cache. When <paramref name="doNotCache"/> is set, slot 1 gets the best
+    /// references without a color cache, and slot 2 is the working buffer. Else slot 1 is the working buffer.
+    /// </param>
+    /// <param name="cacheBitsBest">The number of color cache bits of the references in slot 0. 0 means no color cache.</param>
+    public static void GetBackwardReferences(
         int width,
         int height,
-        ReadOnlySpan<uint> bgra,
+        Buffer2D<uint> bgra,
         uint quality,
         int lz77TypesToTry,
-        ref int cacheBits,
+        int cacheBitsMax,
+        bool doNotCache,
         MemoryAllocator memoryAllocator,
         Vp8LHashChain hashChain,
-        Vp8LBackwardRefs best,
-        Vp8LBackwardRefs worst)
+        Span<Vp8LBackwardReferences> refs,
+        out int cacheBitsBest)
     {
-        int lz77TypeBest = 0;
-        double bitCostBest = -1;
-        int cacheBitsInitial = cacheBits;
-        Vp8LHashChain? hashChainBox = null;
-        Vp8LStreaks stats = new();
-        Vp8LBitEntropy bitsEntropy = new();
+        // Index 0 of the best values is for a color cache, index 1 for no color cache.
+        int tmpIndex = doNotCache ? 2 : 1;
+        int lz77TypeBestCache = 0;
+        int lz77TypeBestNoCache = 0;
+        double bitCostBestCache = double.MaxValue;
+        double bitCostBestNoCache = double.MaxValue;
+        cacheBitsBest = 0;
 
-        ColorCache[] colorCache = new ColorCache[WebpConstants.MaxColorCacheBits + 1];
+        // The box hash chain is for the box LZ77 type only, which runs at most one time.
+        using Vp8LHashChain? hashChainBox = (lz77TypesToTry & (int)Vp8LLz77Type.Lz77Box) != 0 ? new Vp8LHashChain(memoryAllocator, width, height) : null;
+
         for (int lz77Type = 1; lz77TypesToTry > 0; lz77TypesToTry &= ~lz77Type, lz77Type <<= 1)
         {
-            int cacheBitsTmp = cacheBitsInitial;
             if ((lz77TypesToTry & lz77Type) == 0)
             {
                 continue;
             }
 
+            Vp8LBackwardReferences tmp = refs[tmpIndex];
             switch ((Vp8LLz77Type)lz77Type)
             {
                 case Vp8LLz77Type.Lz77Rle:
-                    BackwardReferencesRle(width, height, bgra, 0, worst);
+                    BackwardReferencesRle(width, height, memoryAllocator, bgra, 0, tmp);
                     break;
                 case Vp8LLz77Type.Lz77Standard:
                     // Compute LZ77 with no cache (0 bits), as the ideal LZ77 with a color cache is not that different in practice.
-                    BackwardReferencesLz77(width, height, bgra, 0, hashChain, worst);
+                    BackwardReferencesLz77(width, height, memoryAllocator, bgra, 0, hashChain, tmp);
                     break;
                 case Vp8LLz77Type.Lz77Box:
-                    hashChainBox = new Vp8LHashChain(memoryAllocator, width * height);
-                    BackwardReferencesLz77Box(width, height, bgra, 0, hashChain, hashChainBox, worst);
+                    BackwardReferencesLz77Box(width, height, bgra, 0, memoryAllocator, hashChain, hashChainBox!, tmp);
                     break;
+            }
+
+            // The case without a color cache comes first: the color cache step below changes the working references.
+            double bitCostNoCache = 0;
+            if (doNotCache)
+            {
+                using OwnedVp8LHistogram histo = OwnedVp8LHistogram.Create(memoryAllocator, tmp, 0);
+                bitCostNoCache = histo.EstimateBits();
+                if (bitCostNoCache < bitCostBestNoCache)
+                {
+                    // A copy, not a swap: the color cache step below must start from these references.
+                    tmp.CopyTo(refs[1]);
+                    bitCostBestNoCache = bitCostNoCache;
+                    lz77TypeBestNoCache = lz77Type;
+                }
             }
 
             // Next, try with a color cache and update the references.
-            cacheBitsTmp = CalculateBestCacheSize(memoryAllocator, colorCache, bgra, quality, worst, cacheBitsTmp);
-            if (cacheBitsTmp > 0)
+            int cacheBits = CalculateBestCacheSize(memoryAllocator, bgra, quality, tmp, cacheBitsMax);
+            if (cacheBits > 0)
             {
-                BackwardRefsWithLocalCache(bgra, cacheBitsTmp, worst);
+                BackwardRefsWithLocalCache(memoryAllocator, bgra, cacheBits, tmp);
             }
 
-            // Keep the best backward references.
-            using OwnedVp8LHistogram histo = OwnedVp8LHistogram.Create(memoryAllocator, worst, cacheBitsTmp);
-            double bitCost = histo.EstimateBits(stats, bitsEntropy);
-
-            if (lz77TypeBest == 0 || bitCost < bitCostBest)
+            double bitCost;
+            if (doNotCache && cacheBits == 0)
             {
-                (best, worst) = (worst, best);
-                bitCostBest = bitCost;
-                cacheBits = cacheBitsTmp;
-                lz77TypeBest = lz77Type;
+                // The references did not change, so the cost of the case without a color cache applies.
+                bitCost = bitCostNoCache;
+            }
+            else
+            {
+                using OwnedVp8LHistogram histo = OwnedVp8LHistogram.Create(memoryAllocator, tmp, cacheBits);
+                bitCost = histo.EstimateBits();
+            }
+
+            if (bitCost < bitCostBestCache)
+            {
+                (refs[0], refs[tmpIndex]) = (refs[tmpIndex], refs[0]);
+                bitCostBestCache = bitCost;
+                lz77TypeBestCache = lz77Type;
+                cacheBitsBest = cacheBits;
             }
         }
 
-        // Improve on simple LZ77 but only for high quality (TraceBackwards is costly).
-        if ((lz77TypeBest == (int)Vp8LLz77Type.Lz77Standard || lz77TypeBest == (int)Vp8LLz77Type.Lz77Box) && quality >= 25)
+        // Improve on simple LZ77 but only for high quality (TraceBackwards is costly). The case without a color cache comes first, as above.
+        for (int i = doNotCache ? 1 : 0; i >= 0; i--)
         {
-            Vp8LHashChain hashChainTmp = lz77TypeBest == (int)Vp8LLz77Type.Lz77Standard ? hashChain : hashChainBox!;
-            BackwardReferencesTraceBackwards(width, height, memoryAllocator, bgra, cacheBits, hashChainTmp, best, worst);
-            using OwnedVp8LHistogram histo = OwnedVp8LHistogram.Create(memoryAllocator, worst, cacheBits);
-            double bitCostTrace = histo.EstimateBits(stats, bitsEntropy);
-            if (bitCostTrace < bitCostBest)
+            int lz77TypeBest = i == 1 ? lz77TypeBestNoCache : lz77TypeBestCache;
+            double bitCostBest = i == 1 ? bitCostBestNoCache : bitCostBestCache;
+            if ((lz77TypeBest == (int)Vp8LLz77Type.Lz77Standard || lz77TypeBest == (int)Vp8LLz77Type.Lz77Box) && quality >= 25)
             {
-                best = worst;
+                Vp8LHashChain hashChainTmp = lz77TypeBest == (int)Vp8LLz77Type.Lz77Standard ? hashChain : hashChainBox!;
+                int cacheBits = i == 1 ? 0 : cacheBitsBest;
+                BackwardReferencesTraceBackwards(width, height, memoryAllocator, bgra, cacheBits, hashChainTmp, refs[i], refs[tmpIndex]);
+                using OwnedVp8LHistogram histo = OwnedVp8LHistogram.Create(memoryAllocator, refs[tmpIndex], cacheBits);
+                double bitCostTrace = histo.EstimateBits();
+                if (bitCostTrace < bitCostBest)
+                {
+                    (refs[i], refs[tmpIndex]) = (refs[tmpIndex], refs[i]);
+                }
+            }
+
+            BackwardReferences2DLocality(width, refs[i]);
+
+            if (i == 1 && lz77TypeBestCache == lz77TypeBestNoCache && cacheBitsBest == 0)
+            {
+                // The best case with a color cache uses no cache and the same LZ77 type, so both results are the same.
+                refs[1].CopyTo(refs[0]);
+                break;
             }
         }
-
-        BackwardReferences2DLocality(width, best);
-
-        hashChainBox?.Dispose();
-
-        return best;
     }
 
     /// <summary>
-    /// Evaluate optimal cache bits for the local color cache.
-    /// The input bestCacheBits sets the maximum cache bits to use (passing 0 implies disabling the local color cache).
-    /// The local color cache is also disabled for the lower (smaller then 25) quality.
+    /// Finds the number of color cache bits that gives the smallest entropy for the references.
+    /// A quality of 25 or less disables the color cache.
     /// </summary>
-    /// <returns>Best cache size.</returns>
+    /// <param name="memoryAllocator">The memory allocator.</param>
+    /// <param name="bgra">The image pixels, at their flat positions.</param>
+    /// <param name="quality">The encoding quality, from 0 to 100.</param>
+    /// <param name="refs">The backward references without a color cache.</param>
+    /// <param name="bestCacheBits">The maximum number of cache bits. 0 disables the color cache.</param>
+    /// <returns>The best number of cache bits, from 0 to <paramref name="bestCacheBits"/>.</returns>
     private static int CalculateBestCacheSize(
         MemoryAllocator memoryAllocator,
-        Span<ColorCache> colorCache,
-        ReadOnlySpan<uint> bgra,
+        Buffer2D<uint> bgra,
         uint quality,
-        Vp8LBackwardRefs refs,
+        Vp8LBackwardReferences refs,
         int bestCacheBits)
     {
         int cacheBitsMax = quality <= 25 ? 0 : bestCacheBits;
@@ -141,93 +207,108 @@ internal static class BackwardReferenceEncoder
         double entropyMin = MaxEntropy;
         int pos = 0;
 
-        using Vp8LHistogramSet histos = new(memoryAllocator, colorCache.Length, 0);
-        for (int i = 0; i < colorCache.Length; i++)
-        {
-            histos[i].PaletteCodeBits = i;
-            colorCache[i] = new ColorCache(i);
-        }
-
-        // Find the cacheBits giving the lowest entropy.
-        foreach (PixOrCopy v in refs)
-        {
-            if (v.IsLiteral())
-            {
-                uint pix = bgra[pos++];
-                int a = (int)(pix >> 24) & 0xff;
-                int r = (int)(pix >> 16) & 0xff;
-                int g = (int)(pix >> 8) & 0xff;
-                int b = (int)(pix >> 0) & 0xff;
-
-                // The keys of the caches can be derived from the longest one.
-                int key = ColorCache.HashPix(pix, 32 - cacheBitsMax);
-
-                // Do not use the color cache for cacheBits = 0.
-                ++histos[0].Blue[b];
-                ++histos[0].Literal[g];
-                ++histos[0].Red[r];
-                ++histos[0].Alpha[a];
-
-                // Deal with cacheBits > 0.
-                for (int i = cacheBitsMax; i >= 1; --i, key >>= 1)
-                {
-                    if (colorCache[i].Lookup(key) == pix)
-                    {
-                        ++histos[i].Literal[WebpConstants.NumLiteralCodes + WebpConstants.NumLengthCodes + key];
-                    }
-                    else
-                    {
-                        colorCache[i].Set((uint)key, pix);
-                        ++histos[i].Blue[b];
-                        ++histos[i].Literal[g];
-                        ++histos[i].Red[r];
-                        ++histos[i].Alpha[a];
-                    }
-                }
-            }
-            else
-            {
-                // We should compute the contribution of the (distance, length)
-                // histograms but those are the same independently from the cache size.
-                // As those constant contributions are in the end added to the other
-                // histogram contributions, we can ignore them, except for the length
-                // prefix that is part of the literal_ histogram.
-                int len = v.Len;
-                uint bgraPrev = bgra[pos] ^ 0xffffffffu;
-
-                int extraBits = 0, extraBitsValue = 0;
-                int code = LosslessUtils.PrefixEncode(len, ref extraBits, ref extraBitsValue);
-                for (int i = 0; i <= cacheBitsMax; i++)
-                {
-                    ++histos[i].Literal[WebpConstants.NumLiteralCodes + code];
-                }
-
-                // Update the color caches.
-                do
-                {
-                    if (bgra[pos] != bgraPrev)
-                    {
-                        // Efficiency: insert only if the color changes.
-                        int key = ColorCache.HashPix(bgra[pos], 32 - cacheBitsMax);
-                        for (int i = cacheBitsMax; i >= 1; --i, key >>= 1)
-                        {
-                            colorCache[i].Colors[key] = bgra[pos];
-                        }
-
-                        bgraPrev = bgra[pos];
-                    }
-
-                    pos++;
-                }
-                while (--len != 0);
-            }
-        }
-
-        Vp8LStreaks stats = new();
-        Vp8LBitEntropy bitsEntropy = new();
+        // Each histogram has the size for cacheBitsMax, which is the largest cache size of the search.
+        // The histograms count the literals directly, so they must start at zero.
+        // The set has at most 12 histograms, so one buffer holds it.
+        using Vp8LHistogramSet histos = new(memoryAllocator, cacheBitsMax + 1, cacheBitsMax, AllocationOptions.Clean, true);
         for (int i = 0; i <= cacheBitsMax; i++)
         {
-            double entropy = histos[i].EstimateBits(stats, bitsEntropy);
+            histos[i].PaletteCodeBits = i;
+        }
+
+        // The caches of 1 to cacheBitsMax bits are in one pooled buffer: cache i has 1 << i values at offset (1 << i) - 1. The caches start empty.
+        using IMemoryOwner<uint> cacheOwner = memoryAllocator.Allocate<uint>((2 << cacheBitsMax) - 1, AllocationOptions.Clean);
+        Span<uint> caches = cacheOwner.GetSpan();
+
+        // Find the cacheBits giving the lowest entropy. All histograms have the size for cacheBitsMax, so histogram i
+        // starts at i * histogramSize in the memory of the set. Get that memory once, not once for each pixel.
+        Span<uint> histogramData = histos.Buffer;
+        int histogramSize = histos.HistogramSize;
+
+        // The pixels are read in order, so the plane read gets a new buffer only at a buffer end.
+        Span<uint> pixels = default;
+        int pixelsStart = 0;
+        int blockCount = refs.BlockCount;
+        for (int block = 0; block < blockCount; block++)
+        {
+            foreach (PixelOrCopy v in refs.GetBlock(block))
+            {
+                if (v.IsLiteral())
+                {
+                    uint pix = Buffer2DExtensions.GetPlaneValue(bgra, pos++, ref pixels, ref pixelsStart);
+                    int a = (int)(pix >> 24) & 0xff;
+                    int r = (int)(pix >> 16) & 0xff;
+                    int g = (int)(pix >> 8) & 0xff;
+                    int b = (int)(pix >> 0) & 0xff;
+
+                    // The keys of the caches can be derived from the longest one.
+                    int key = ColorCache.HashPix(pix, 32 - cacheBitsMax);
+
+                    // Do not use the color cache for cacheBits = 0.
+                    ++histogramData[Vp8LHistogram.BlueOffset + b];
+                    ++histogramData[Vp8LHistogram.LiteralOffset + g];
+                    ++histogramData[Vp8LHistogram.RedOffset + r];
+                    ++histogramData[Vp8LHistogram.AlphaOffset + a];
+
+                    // Deal with cacheBits > 0.
+                    for (int i = cacheBitsMax; i >= 1; --i, key >>= 1)
+                    {
+                        int histogramStart = i * histogramSize;
+                        ref uint cached = ref caches[(1 << i) - 1 + key];
+                        if (cached == pix)
+                        {
+                            ++histogramData[histogramStart + Vp8LHistogram.LiteralOffset + WebpConstants.NumLiteralCodes + WebpConstants.NumLengthCodes + key];
+                        }
+                        else
+                        {
+                            cached = pix;
+                            ++histogramData[histogramStart + Vp8LHistogram.BlueOffset + b];
+                            ++histogramData[histogramStart + Vp8LHistogram.LiteralOffset + g];
+                            ++histogramData[histogramStart + Vp8LHistogram.RedOffset + r];
+                            ++histogramData[histogramStart + Vp8LHistogram.AlphaOffset + a];
+                        }
+                    }
+                }
+                else
+                {
+                    // The distance and length histograms do not change with the cache size. They add the same bits to each cache size,
+                    // so the compare can leave them out. Only the length prefix is in the literal histogram, so it is counted.
+                    int len = v.Len;
+                    uint bgraPrev = Buffer2DExtensions.GetPlaneValue(bgra, pos, ref pixels, ref pixelsStart) ^ 0xffffffffu;
+
+                    int extraBits = 0, extraBitsValue = 0;
+                    int code = LosslessUtils.PrefixEncode(len, ref extraBits, ref extraBitsValue);
+                    for (int i = 0; i <= cacheBitsMax; i++)
+                    {
+                        ++histogramData[(i * histogramSize) + Vp8LHistogram.LiteralOffset + WebpConstants.NumLiteralCodes + code];
+                    }
+
+                    // Update the color caches.
+                    do
+                    {
+                        uint pixel = Buffer2DExtensions.GetPlaneValue(bgra, pos, ref pixels, ref pixelsStart);
+                        if (pixel != bgraPrev)
+                        {
+                            // Efficiency: insert only if the color changes.
+                            int key = ColorCache.HashPix(pixel, 32 - cacheBitsMax);
+                            for (int i = cacheBitsMax; i >= 1; --i, key >>= 1)
+                            {
+                                caches[(1 << i) - 1 + key] = pixel;
+                            }
+
+                            bgraPrev = pixel;
+                        }
+
+                        pos++;
+                    }
+                    while (--len != 0);
+                }
+            }
+        }
+
+        for (int i = 0; i <= cacheBitsMax; i++)
+        {
+            double entropy = histos[i].EstimateBits();
             if (i == 0 || entropy < entropyMin)
             {
                 entropyMin = entropy;
@@ -238,356 +319,160 @@ internal static class BackwardReferenceEncoder
         return bestCacheBits;
     }
 
+    /// <summary>
+    /// Finds the token sequence with the lowest estimated cost and writes it to the destination.
+    /// The cost model comes from the source references. The search uses the matches of the hash chain.
+    /// </summary>
+    /// <param name="xSize">The image width.</param>
+    /// <param name="ySize">The image height.</param>
+    /// <param name="memoryAllocator">The memory allocator.</param>
+    /// <param name="bgra">The BGRA pixels, at their flat positions.</param>
+    /// <param name="cacheBits">The number of color cache bits. 0 disables the color cache.</param>
+    /// <param name="hashChain">The hash chain with the best match at each pixel.</param>
+    /// <param name="refsSrc">The references that give the cost model.</param>
+    /// <param name="refsDst">Receives the new references.</param>
     private static void BackwardReferencesTraceBackwards(
         int xSize,
         int ySize,
         MemoryAllocator memoryAllocator,
-        ReadOnlySpan<uint> bgra,
+        Buffer2D<uint> bgra,
         int cacheBits,
         Vp8LHashChain hashChain,
-        Vp8LBackwardRefs refsSrc,
-        Vp8LBackwardRefs refsDst)
+        Vp8LBackwardReferences refsSrc,
+        Vp8LBackwardReferences refsDst)
     {
-        int distArraySize = xSize * ySize;
-        using IMemoryOwner<ushort> distArrayBuffer = memoryAllocator.Allocate<ushort>(distArraySize);
-        Span<ushort> distArray = distArrayBuffer.GetSpan();
-
-        BackwardReferencesHashChainDistanceOnly(xSize, ySize, memoryAllocator, bgra, cacheBits, hashChain, refsSrc, distArrayBuffer);
-        int chosenPathSize = TraceBackwards(distArray, distArraySize);
-        Span<ushort> chosenPath = distArray[(distArraySize - chosenPathSize)..];
-        BackwardReferencesHashChainFollowChosenPath(bgra, cacheBits, chosenPath, chosenPathSize, hashChain, refsDst);
-    }
-
-    private static void BackwardReferencesHashChainDistanceOnly(
-        int xSize,
-        int ySize,
-        MemoryAllocator memoryAllocator,
-        ReadOnlySpan<uint> bgra,
-        int cacheBits,
-        Vp8LHashChain hashChain,
-        Vp8LBackwardRefs refs,
-        IMemoryOwner<ushort> distArrayBuffer)
-    {
-        int pixCount = xSize * ySize;
         bool useColorCache = cacheBits > 0;
         int literalArraySize = WebpConstants.NumLiteralCodes + WebpConstants.NumLengthCodes + (cacheBits > 0 ? 1 << cacheBits : 0);
-        CostModel costModel = new(memoryAllocator, literalArraySize);
-        int offsetPrev = -1;
-        int lenPrev = -1;
-        double offsetCost = -1;
-        int firstOffsetIsConstant = -1;  // initialized with 'impossible' value.
-        int reach = 0;
-        ColorCache? colorCache = null;
 
-        if (useColorCache)
-        {
-            colorCache = new ColorCache(cacheBits);
-        }
+        // The five cost tables of the cost model are slices of one pooled buffer.
+        // No clear: CostModel.Build writes each entry of each table before any read.
+        const int valuesInBytes = CostModel.ValuesInBytes;
+        using IMemoryOwner<double> costTablesBuffer = memoryAllocator.Allocate<double>((3 * valuesInBytes) + WebpConstants.NumDistanceCodes + literalArraySize);
+        Span<double> costTables = costTablesBuffer.GetSpan();
+        Span<double> alphaCosts = costTables[..valuesInBytes];
+        Span<double> redCosts = costTables.Slice(valuesInBytes, valuesInBytes);
+        Span<double> blueCosts = costTables.Slice(2 * valuesInBytes, valuesInBytes);
+        Span<double> distanceCosts = costTables.Slice(3 * valuesInBytes, WebpConstants.NumDistanceCodes);
+        Span<double> literalCosts = costTables.Slice((3 * valuesInBytes) + WebpConstants.NumDistanceCodes, literalArraySize);
+        CostModel.Build(memoryAllocator, xSize, cacheBits, refsSrc, alphaCosts, redCosts, blueCosts, distanceCosts, literalCosts);
 
-        costModel.Build(xSize, cacheBits, refs);
-        using CostManager costManager = new(memoryAllocator, distArrayBuffer, pixCount, costModel);
-        Span<float> costManagerCosts = costManager.Costs.GetSpan();
-        Span<ushort> distArray = distArrayBuffer.GetSpan();
+        // The cost search and the token writer each run the color cache from the start, so each has its own cache.
+        // A cache has at most 2^11 values, so it comes from the pool. A new cache holds zeros.
+        using IMemoryOwner<uint>? costCacheOwner = useColorCache ? memoryAllocator.Allocate<uint>(1 << cacheBits, AllocationOptions.Clean) : null;
+        using IMemoryOwner<uint>? writerCacheOwner = useColorCache ? memoryAllocator.Allocate<uint>(1 << cacheBits, AllocationOptions.Clean) : null;
 
-        // We loop one pixel at a time, but store all currently best points to non-processed locations from this point.
-        distArray[0] = 0;
-
-        // Add first pixel as literal.
-        AddSingleLiteralWithCostModel(bgra, colorCache, costModel, 0, useColorCache, 0.0f, costManagerCosts, distArray);
-
-        for (int i = 1; i < pixCount; i++)
-        {
-            float prevCost = costManagerCosts[i - 1];
-            int offset = hashChain.FindOffset(i);
-            int len = hashChain.FindLength(i);
-
-            // Try adding the pixel as a literal.
-            AddSingleLiteralWithCostModel(bgra, colorCache, costModel, i, useColorCache, prevCost, costManagerCosts, distArray);
-
-            // If we are dealing with a non-literal.
-            if (len >= 2)
-            {
-                if (offset != offsetPrev)
-                {
-                    int code = DistanceToPlaneCode(xSize, offset);
-                    offsetCost = costModel.GetDistanceCost(code);
-                    firstOffsetIsConstant = 1;
-                    costManager.PushInterval(prevCost + offsetCost, i, len);
-                }
-                else
-                {
-                    // Instead of considering all contributions from a pixel i by calling:
-                    // costManager.PushInterval(prevCost + offsetCost, i, len);
-                    // we optimize these contributions in case offsetCost stays the same
-                    // for consecutive pixels. This describes a set of pixels similar to a
-                    // previous set (e.g. constant color regions).
-                    if (firstOffsetIsConstant != 0)
-                    {
-                        reach = i - 1 + lenPrev - 1;
-                        firstOffsetIsConstant = 0;
-                    }
-
-                    if (i + len - 1 > reach)
-                    {
-                        int lenJ = 0;
-                        int j;
-                        for (j = i; j <= reach; j++)
-                        {
-                            int offsetJ = hashChain.FindOffset(j + 1);
-                            lenJ = hashChain.FindLength(j + 1);
-                            if (offsetJ != offset)
-                            {
-                                lenJ = hashChain.FindLength(j);
-                                break;
-                            }
-                        }
-
-                        // Update the cost at j - 1 and j.
-                        costManager.UpdateCostAtIndex(j - 1, false);
-                        costManager.UpdateCostAtIndex(j, false);
-
-                        costManager.PushInterval(costManagerCosts[j - 1] + offsetCost, j, lenJ);
-                        reach = j + lenJ - 1;
-                    }
-                }
-            }
-
-            costManager.UpdateCostAtIndex(i, true);
-            offsetPrev = offset;
-            lenPrev = len;
-        }
-    }
-
-    private static int TraceBackwards(Span<ushort> distArray, int distArraySize)
-    {
-        int chosenPathSize = 0;
-        int pathPos = distArraySize;
-        int curPos = distArraySize - 1;
-        while (curPos >= 0)
-        {
-            ushort cur = distArray[curPos];
-            pathPos--;
-            chosenPathSize++;
-            distArray[pathPos] = cur;
-            curPos -= cur;
-        }
-
-        return chosenPathSize;
-    }
-
-    private static void BackwardReferencesHashChainFollowChosenPath(
-        ReadOnlySpan<uint> bgra,
-        int cacheBits,
-        ReadOnlySpan<ushort> chosenPath,
-        int chosenPathSize,
-        Vp8LHashChain hashChain,
-        Vp8LBackwardRefs backwardRefs)
-    {
-        bool useColorCache = cacheBits > 0;
-        ColorCache? colorCache = null;
-        int i = 0;
-
-        if (useColorCache)
-        {
-            colorCache = new ColorCache(cacheBits);
-        }
-
-        backwardRefs.Clear();
-        for (int ix = 0; ix < chosenPathSize; ix++)
-        {
-            int len = chosenPath[ix];
-            if (len != 1)
-            {
-                int offset = hashChain.FindOffset(i);
-                backwardRefs.Add(PixOrCopy.CreateCopy((uint)offset, (ushort)len));
-
-                if (useColorCache)
-                {
-                    for (int k = 0; k < len; k++)
-                    {
-                        colorCache!.Insert(bgra[i + k]);
-                    }
-                }
-
-                i += len;
-            }
-            else
-            {
-                PixOrCopy v;
-                int idx = useColorCache ? colorCache!.Contains(bgra[i]) : -1;
-                if (idx >= 0)
-                {
-                    // useColorCache is true and color cache contains bgra[i]
-                    // Push pixel as a color cache index.
-                    v = PixOrCopy.CreateCacheIdx(idx);
-                }
-                else
-                {
-                    if (useColorCache)
-                    {
-                        colorCache!.Insert(bgra[i]);
-                    }
-
-                    v = PixOrCopy.CreateLiteral(bgra[i]);
-                }
-
-                backwardRefs.Add(v);
-                i++;
-            }
-        }
-    }
-
-    private static void AddSingleLiteralWithCostModel(
-        ReadOnlySpan<uint> bgra,
-        ColorCache? colorCache,
-        CostModel costModel,
-        int idx,
-        bool useColorCache,
-        float prevCost,
-        Span<float> cost,
-        Span<ushort> distArray)
-    {
-        double costVal = prevCost;
-        uint color = bgra[idx];
-        int ix = useColorCache ? colorCache!.Contains(color) : -1;
-        if (ix >= 0)
-        {
-            const double mul0 = 0.68;
-            costVal += costModel.GetCacheCost((uint)ix) * mul0;
-        }
-        else
-        {
-            const double mul1 = 0.82;
-            if (useColorCache)
-            {
-                colorCache!.Insert(color);
-            }
-
-            costVal += costModel.GetLiteralCost(color) * mul1;
-        }
-
-        if (cost[idx] > costVal)
-        {
-            cost[idx] = (float)costVal;
-            distArray[idx] = 1;  // only one is inserted.
-        }
-    }
-
-    private static void BackwardReferencesLz77(int xSize, int ySize, ReadOnlySpan<uint> bgra, int cacheBits, Vp8LHashChain hashChain, Vp8LBackwardRefs refs)
-    {
-        int iLastCheck = -1;
-        bool useColorCache = cacheBits > 0;
-        int pixCount = xSize * ySize;
-        ColorCache? colorCache = null;
-        if (useColorCache)
-        {
-            colorCache = new ColorCache(cacheBits);
-        }
-
-        refs.Clear();
-        for (int i = 0; i < pixCount;)
-        {
-            // Alternative #1: Code the pixels starting at 'i' using backward reference.
-            int j;
-            int offset = hashChain.FindOffset(i);
-            int len = hashChain.FindLength(i);
-            if (len >= MinLength)
-            {
-                int lenIni = len;
-                int maxReach = 0;
-                int jMax = i + lenIni >= pixCount ? pixCount - 1 : i + lenIni;
-
-                // Only start from what we have not checked already.
-                iLastCheck = i > iLastCheck ? i : iLastCheck;
-
-                // We know the best match for the current pixel but we try to find the
-                // best matches for the current pixel AND the next one combined.
-                // The naive method would use the intervals:
-                // [i,i+len) + [i+len, length of best match at i+len)
-                // while we check if we can use:
-                // [i,j) (where j<=i+len) + [j, length of best match at j)
-                for (j = iLastCheck + 1; j <= jMax; j++)
-                {
-                    int lenJ = hashChain.FindLength(j);
-                    int reach = j + (lenJ >= MinLength ? lenJ : 1); // 1 for single literal.
-                    if (reach > maxReach)
-                    {
-                        len = j - i;
-                        maxReach = reach;
-                        if (maxReach >= pixCount)
-                        {
-                            break;
-                        }
-                    }
-                }
-            }
-            else
-            {
-                len = 1;
-            }
-
-            // Go with literal or backward reference.
-            if (len == 1)
-            {
-                AddSingleLiteral(bgra[i], useColorCache, colorCache, refs);
-            }
-            else
-            {
-                refs.Add(PixOrCopy.CreateCopy((uint)offset, (ushort)len));
-                if (useColorCache)
-                {
-                    for (j = i; j < i + len; j++)
-                    {
-                        colorCache!.Insert(bgra[j]);
-                    }
-                }
-            }
-
-            i += len;
-        }
+        Span<uint> costCacheColors = useColorCache ? costCacheOwner!.GetSpan() : default;
+        CostOperator cost = new(bgra, costCacheColors, cacheBits, alphaCosts, redCosts, blueCosts, distanceCosts, literalCosts);
+        TokenWriter writer = new(bgra, refsDst, useColorCache ? writerCacheOwner!.GetSpan() : default, cacheBits);
+        Lz77Parser.ParseOptimal(memoryAllocator, hashChain.OffsetLength, xSize * ySize, xSize, MinCopyLength, ref cost, ref writer);
+        writer.End();
     }
 
     /// <summary>
-    /// Compute an LZ77 by forcing matches to happen within a given distance cost.
-    /// We therefore limit the algorithm to the lowest 32 values in the PlaneCode definition.
+    /// Computes greedy LZ77 references from the hash chain matches.
+    /// A match can be shortened when the next match then reaches further.
     /// </summary>
+    /// <param name="xSize">The image width.</param>
+    /// <param name="ySize">The image height.</param>
+    /// <param name="memoryAllocator">The memory allocator of the color cache.</param>
+    /// <param name="bgra">The BGRA pixels, at their flat positions.</param>
+    /// <param name="cacheBits">The number of color cache bits. 0 disables the color cache.</param>
+    /// <param name="hashChain">The hash chain with the best match at each pixel.</param>
+    /// <param name="refs">Receives the references.</param>
+    private static void BackwardReferencesLz77(
+        int xSize,
+        int ySize,
+        MemoryAllocator memoryAllocator,
+        Buffer2D<uint> bgra,
+        int cacheBits,
+        Vp8LHashChain hashChain,
+        Vp8LBackwardReferences refs)
+    {
+        // The color cache has at most 2^11 values, so it comes from the pool. The owner lives for the pass. A new cache holds zeros.
+        using IMemoryOwner<uint>? colorCacheOwner = cacheBits > 0 ? memoryAllocator.Allocate<uint>(1 << cacheBits, AllocationOptions.Clean) : null;
+
+        TokenWriter writer = new(bgra, refs, cacheBits > 0 ? colorCacheOwner!.GetSpan() : default, cacheBits);
+        Lz77Parser.ParseGreedy(hashChain.OffsetLength, xSize * ySize, MinLength, MinCopyLength, ref writer);
+        writer.End();
+    }
+
+    /// <summary>
+    /// Computes LZ77 references whose matches have a small distance cost: only the 32 lowest plane codes are used.
+    /// </summary>
+    /// <param name="xSize">The image width.</param>
+    /// <param name="ySize">The image height.</param>
+    /// <param name="bgra">The image pixels, at their flat positions.</param>
+    /// <param name="cacheBits">The number of color cache bits. 0 disables the color cache.</param>
+    /// <param name="memoryAllocator">The memory allocator.</param>
+    /// <param name="hashChainBest">The hash chain of the image, with the best match of each pixel.</param>
+    /// <param name="hashChain">The hash chain that gets the box-limited matches.</param>
+    /// <param name="refs">The references that get the result.</param>
     private static void BackwardReferencesLz77Box(
         int xSize,
         int ySize,
-        ReadOnlySpan<uint> bgra,
+        Buffer2D<uint> bgra,
         int cacheBits,
+        MemoryAllocator memoryAllocator,
         Vp8LHashChain hashChainBest,
         Vp8LHashChain hashChain,
-        Vp8LBackwardRefs refs)
+        Vp8LBackwardReferences refs)
     {
         int pixelCount = xSize * ySize;
-        int[] windowOffsets = new int[WindowOffsetsSizeMax];
-        int[] windowOffsetsNew = new int[WindowOffsetsSizeMax];
+
+        // windowOffsets must start at zero, because a zero entry marks a plane code that no offset reaches.
+        // The default value of an inline array has every element zero. WindowOffsetsSizeMax is 32.
+        InlineArray32<int> windowOffsetsStorage = default;
+        InlineArray32<int> windowOffsetsNewStorage = default;
+        Span<int> windowOffsets = windowOffsetsStorage;
+        Span<int> windowOffsetsNew = windowOffsetsNewStorage;
         int windowOffsetsSize = 0;
         int windowOffsetsNewSize = 0;
-        short[] counts = new short[xSize * ySize];
+
+        // No clear: the loop below writes every entry of counts. The plane comes from the pool in buffers of whole rows, so a large
+        // image causes no unpooled memory.
+        using Buffer2D<short> counts = memoryAllocator.Allocate2D<short>(xSize, ySize);
+        Buffer2D<uint> bestOffsetLength = hashChainBest.OffsetLength;
         int bestOffsetPrev = -1;
         int bestLengthPrev = -1;
 
+        // Each plane read keeps the buffer of its last position. The reads at the current pixel and at the window offsets go to
+        // different places, so each has its own buffer.
+        Span<uint> pixels = default;
+        int pixelsStart = 0;
+        Span<uint> windowPixels = default;
+        int windowPixelsStart = 0;
+        Span<short> currentCounts = default;
+        int currentCountsStart = 0;
+        Span<short> windowCounts = default;
+        int windowCountsStart = 0;
+        Span<uint> bestEntries = default;
+        int bestEntriesStart = 0;
+        Span<uint> entries = default;
+        int entriesStart = 0;
+
         // counts[i] counts how many times a pixel is repeated starting at position i.
         int i = pixelCount - 2;
-        int countsPos = i;
-        counts[countsPos + 1] = 1;
-        for (; i >= 0; --i, --countsPos)
+        short nextCount = 1;
+        Buffer2DExtensions.GetPlaneValue(counts, i + 1, ref currentCounts, ref currentCountsStart) = nextCount;
+        uint nextPixel = Buffer2DExtensions.GetPlaneValue(bgra, i + 1, ref pixels, ref pixelsStart);
+        for (; i >= 0; --i)
         {
-            if (bgra[i] == bgra[i + 1])
+            uint pixel = Buffer2DExtensions.GetPlaneValue(bgra, i, ref pixels, ref pixelsStart);
+            if (pixel == nextPixel)
             {
                 // Max out the counts to MaxLength.
-                counts[countsPos] = counts[countsPos + 1];
-                if (counts[countsPos + 1] != MaxLength)
+                if (nextCount != MaxLength)
                 {
-                    counts[countsPos]++;
+                    nextCount++;
                 }
             }
             else
             {
-                counts[countsPos] = 1;
+                nextCount = 1;
             }
+
+            Buffer2DExtensions.GetPlaneValue(counts, i, ref currentCounts, ref currentCountsStart) = nextCount;
+            nextPixel = pixel;
         }
 
         // Figure out the window offsets around a pixel. They are stored in a
@@ -642,19 +527,20 @@ internal static class BackwardReferenceEncoder
             }
         }
 
-        Span<uint> hashChainOffsetLength = hashChain.OffsetLength.GetSpan();
-        hashChainOffsetLength[0] = 0;
+        Buffer2D<uint> hashChainOffsetLength = hashChain.OffsetLength;
+        Buffer2DExtensions.GetPlaneValue(hashChainOffsetLength, 0, ref entries, ref entriesStart) = 0;
         for (i = 1; i < pixelCount; i++)
         {
             int ind;
-            int bestLength = hashChainBest.FindLength(i);
+            uint bestEntry = Buffer2DExtensions.GetPlaneValue(bestOffsetLength, i, ref bestEntries, ref bestEntriesStart);
+            int bestLength = Lz77HashChain.FindLength(bestEntry);
             int bestOffset = 0;
             bool doCompute = true;
 
             if (bestLength >= MaxLength)
             {
-                // Do not recompute the best match if we already have a maximal one in the window.
-                bestOffset = hashChainBest.FindOffset(i);
+                // A match of the maximum length at an offset of the window needs no new search.
+                bestOffset = Lz77HashChain.FindOffset(bestEntry);
                 for (ind = 0; ind < windowOffsetsSize; ind++)
                 {
                     if (bestOffset == windowOffsets[ind])
@@ -667,8 +553,7 @@ internal static class BackwardReferenceEncoder
 
             if (doCompute)
             {
-                // Figure out if we should use the offset/length from the previous pixel
-                // as an initial guess and therefore only inspect the offsets in windowOffsetsNew[].
+                // A match of the previous pixel gives a first match one value shorter. Then only the new window offsets need a check.
                 bool usePrev = bestLengthPrev is > 1 and < MaxLength;
                 int numInd = usePrev ? windowOffsetsNewSize : windowOffsetsSize;
                 bestLength = usePrev ? bestLengthPrev - 1 : 0;
@@ -680,7 +565,9 @@ internal static class BackwardReferenceEncoder
                     int currLength = 0;
                     int j = i;
                     int jOffset = usePrev ? i - windowOffsetsNew[ind] : i - windowOffsets[ind];
-                    if (jOffset < 0 || bgra[jOffset] != bgra[i])
+                    if (jOffset < 0
+                        || Buffer2DExtensions.GetPlaneValue(bgra, jOffset, ref windowPixels, ref windowPixelsStart)
+                        != Buffer2DExtensions.GetPlaneValue(bgra, i, ref pixels, ref pixelsStart))
                     {
                         continue;
                     }
@@ -688,8 +575,8 @@ internal static class BackwardReferenceEncoder
                     // The longest match is the sum of how many times each pixel is repeated.
                     do
                     {
-                        int countsJOffset = counts[jOffset];
-                        int countsJ = counts[j];
+                        int countsJOffset = Buffer2DExtensions.GetPlaneValue(counts, jOffset, ref windowCounts, ref windowCountsStart);
+                        int countsJ = Buffer2DExtensions.GetPlaneValue(counts, j, ref currentCounts, ref currentCountsStart);
                         if (countsJOffset != countsJ)
                         {
                             currLength += countsJOffset < countsJ ? countsJOffset : countsJ;
@@ -701,7 +588,10 @@ internal static class BackwardReferenceEncoder
                         jOffset += countsJOffset;
                         j += countsJOffset;
                     }
-                    while (currLength <= MaxLength && j < pixelCount && bgra[jOffset] == bgra[j]);
+                    while (currLength <= MaxLength
+                        && j < pixelCount
+                        && Buffer2DExtensions.GetPlaneValue(bgra, jOffset, ref windowPixels, ref windowPixelsStart)
+                        == Buffer2DExtensions.GetPlaneValue(bgra, j, ref pixels, ref pixelsStart));
 
                     if (bestLength < currLength)
                     {
@@ -719,59 +609,88 @@ internal static class BackwardReferenceEncoder
 
             if (bestLength <= MinLength)
             {
-                hashChainOffsetLength[i] = 0;
+                Buffer2DExtensions.GetPlaneValue(hashChainOffsetLength, i, ref entries, ref entriesStart) = 0;
                 bestOffsetPrev = 0;
                 bestLengthPrev = 0;
             }
             else
             {
-                hashChainOffsetLength[i] = (uint)((bestOffset << MaxLengthBits) | bestLength);
+                uint entry = (uint)((bestOffset << Lz77HashChain.MaxLengthBits) | bestLength);
+                Buffer2DExtensions.GetPlaneValue(hashChainOffsetLength, i, ref entries, ref entriesStart) = entry;
                 bestOffsetPrev = bestOffset;
                 bestLengthPrev = bestLength;
             }
         }
 
-        hashChainOffsetLength[0] = 0;
-        BackwardReferencesLz77(xSize, ySize, bgra, cacheBits, hashChain, refs);
+        Buffer2DExtensions.GetPlaneValue(hashChainOffsetLength, 0, ref entries, ref entriesStart) = 0;
+        BackwardReferencesLz77(xSize, ySize, memoryAllocator, bgra, cacheBits, hashChain, refs);
     }
 
-    private static void BackwardReferencesRle(int xSize, int ySize, ReadOnlySpan<uint> bgra, int cacheBits, Vp8LBackwardRefs refs)
+    /// <summary>
+    /// Computes references that use only copies from the previous pixel or from the pixel above.
+    /// </summary>
+    /// <param name="xSize">The image width.</param>
+    /// <param name="ySize">The image height.</param>
+    /// <param name="memoryAllocator">The memory allocator of the color cache.</param>
+    /// <param name="bgra">The BGRA pixels, at their flat positions.</param>
+    /// <param name="cacheBits">The number of color cache bits. 0 disables the color cache.</param>
+    /// <param name="refs">Receives the references.</param>
+    private static void BackwardReferencesRle(
+        int xSize,
+        int ySize,
+        MemoryAllocator memoryAllocator,
+        Buffer2D<uint> bgra,
+        int cacheBits,
+        Vp8LBackwardReferences refs)
     {
         int pixelCount = xSize * ySize;
         bool useColorCache = cacheBits > 0;
-        ColorCache? colorCache = null;
 
-        if (useColorCache)
-        {
-            colorCache = new ColorCache(cacheBits);
-        }
+        // The color cache has at most 2^11 values, so it comes from the pool. The owner lives for the pass. A new cache holds zeros.
+        using IMemoryOwner<uint>? colorCacheOwner = useColorCache ? memoryAllocator.Allocate<uint>(1 << cacheBits, AllocationOptions.Clean) : null;
+        Span<uint> cacheColors = useColorCache ? colorCacheOwner!.GetSpan() : default;
+        int cacheShift = 32 - cacheBits;
 
-        refs.Clear();
+        // The current pixels, the previous pixels and the pixels above are read in order, each with its own buffer.
+        Span<uint> pixels = default;
+        int pixelsStart = 0;
+        Span<uint> left = default;
+        int leftStart = 0;
+        Span<uint> above = default;
+        int aboveStart = 0;
+
+        // Get the token storage one time for each block. A block holds at least one token, so the first literal fits.
+        Span<PixelOrCopy> tokens = refs.BeginWrite();
+        int tokenCount = 0;
 
         // Add first pixel as literal.
-        AddSingleLiteral(bgra[0], useColorCache, colorCache, refs);
+        uint firstPixel = Buffer2DExtensions.GetPlaneValue(bgra, 0, ref pixels, ref pixelsStart);
+        tokens[tokenCount++] = CreateSingleLiteral(firstPixel, useColorCache, cacheColors, cacheShift);
         int i = 1;
         while (i < pixelCount)
         {
-            int maxLen = LosslessUtils.MaxFindCopyLength(pixelCount - i);
-            int rleLen = LosslessUtils.FindMatchLength(bgra[i..], bgra[(i - 1)..], 0, maxLen);
-            int prevRowLen = i < xSize ? 0 : LosslessUtils.FindMatchLength(bgra[i..], bgra[(i - xSize)..], 0, maxLen);
+            PixelOrCopy v;
+            int maxLen = Lz77HashChain.MaxFindCopyLength(pixelCount - i);
+            int rleLen = Lz77HashChain.FindMatchLength(bgra, i, i - 1, 0, maxLen, ref pixels, ref pixelsStart, ref left, ref leftStart);
+            int prevRowLen = i < xSize
+                ? 0
+                : Lz77HashChain.FindMatchLength(bgra, i, i - xSize, 0, maxLen, ref pixels, ref pixelsStart, ref above, ref aboveStart);
+
             if (rleLen >= prevRowLen && rleLen >= MinLength)
             {
-                refs.Add(PixOrCopy.CreateCopy(1, (ushort)rleLen));
+                v = PixelOrCopy.CreateCopy(1, (ushort)rleLen);
 
-                // We don't need to update the color cache here since it is always the
-                // same pixel being copied, and that does not change the color cache state.
+                // The run copies the same pixel, so the color cache does not change.
                 i += rleLen;
             }
             else if (prevRowLen >= MinLength)
             {
-                refs.Add(PixOrCopy.CreateCopy((uint)xSize, (ushort)prevRowLen));
+                v = PixelOrCopy.CreateCopy((uint)xSize, (ushort)prevRowLen);
                 if (useColorCache)
                 {
                     for (int k = 0; k < prevRowLen; ++k)
                     {
-                        colorCache!.Insert(bgra[i + k]);
+                        ColorCache.Insert(cacheColors, cacheShift, Buffer2DExtensions.GetPlaneValue(bgra, i + k, ref pixels, ref pixelsStart));
                     }
                 }
 
@@ -779,98 +698,382 @@ internal static class BackwardReferenceEncoder
             }
             else
             {
-                AddSingleLiteral(bgra[i], useColorCache, colorCache, refs);
+                v = CreateSingleLiteral(Buffer2DExtensions.GetPlaneValue(bgra, i, ref pixels, ref pixelsStart), useColorCache, cacheColors, cacheShift);
                 i++;
+            }
+
+            if (tokenCount == tokens.Length)
+            {
+                tokens = refs.NextBlock();
+                tokenCount = 0;
+            }
+
+            tokens[tokenCount++] = v;
+        }
+
+        refs.EndWrite(tokenCount);
+    }
+
+    /// <summary>
+    /// Replaces the literals that the color cache holds with cache index tokens, in place.
+    /// </summary>
+    /// <param name="memoryAllocator">The memory allocator of the color cache.</param>
+    /// <param name="bgra">The image pixels, at their flat positions.</param>
+    /// <param name="cacheBits">The number of color cache bits.</param>
+    /// <param name="refs">The backward references to update.</param>
+    private static void BackwardRefsWithLocalCache(MemoryAllocator memoryAllocator, Buffer2D<uint> bgra, int cacheBits, Vp8LBackwardReferences refs)
+    {
+        // The pixels are read in order, so the plane read gets a new buffer only at a buffer end.
+        Span<uint> pixels = default;
+        int pixelsStart = 0;
+        int pixelIndex = 0;
+
+        // A new cache holds zeros.
+        using IMemoryOwner<uint> colorCacheOwner = memoryAllocator.Allocate<uint>(1 << cacheBits, AllocationOptions.Clean);
+        Span<uint> cacheColors = colorCacheOwner.GetSpan();
+        int cacheShift = 32 - cacheBits;
+        int blockCount = refs.BlockCount;
+        for (int block = 0; block < blockCount; block++)
+        {
+            foreach (ref PixelOrCopy v in refs.GetBlock(block))
+            {
+                if (v.IsLiteral())
+                {
+                    uint bgraLiteral = v.BgraOrDistance;
+                    int ix = ColorCache.Contains(cacheColors, cacheShift, bgraLiteral);
+                    if (ix >= 0)
+                    {
+                        // Color cache contains bgraLiteral
+                        v = PixelOrCopy.CreateCacheIdx(ix);
+                    }
+                    else
+                    {
+                        ColorCache.Insert(cacheColors, cacheShift, bgraLiteral);
+                    }
+
+                    pixelIndex++;
+                }
+                else
+                {
+                    // refs was created without local cache, so it can not have cache indexes.
+                    for (int k = 0; k < v.Len; ++k)
+                    {
+                        ColorCache.Insert(cacheColors, cacheShift, Buffer2DExtensions.GetPlaneValue(bgra, pixelIndex++, ref pixels, ref pixelsStart));
+                    }
+                }
             }
         }
     }
 
     /// <summary>
-    /// Update (in-place) backward references for the specified cacheBits.
+    /// Converts the pixel distance of each copy to its plane code, in place.
     /// </summary>
-    private static void BackwardRefsWithLocalCache(ReadOnlySpan<uint> bgra, int cacheBits, Vp8LBackwardRefs refs)
+    /// <param name="xSize">The image width.</param>
+    /// <param name="refs">The references to convert.</param>
+    private static void BackwardReferences2DLocality(int xSize, Vp8LBackwardReferences refs)
     {
-        int pixelIndex = 0;
-        ColorCache colorCache = new(cacheBits);
-        foreach (ref PixOrCopy v in refs)
+        int blockCount = refs.BlockCount;
+        for (int block = 0; block < blockCount; block++)
         {
-            if (v.IsLiteral())
+            foreach (ref PixelOrCopy v in refs.GetBlock(block))
             {
-                uint bgraLiteral = v.BgraOrDistance;
-                int ix = colorCache.Contains(bgraLiteral);
-                if (ix >= 0)
+                if (v.IsCopy())
                 {
-                    // Color cache contains bgraLiteral
-                    v = PixOrCopy.CreateCacheIdx(ix);
-                }
-                else
-                {
-                    colorCache.Insert(bgraLiteral);
-                }
-
-                pixelIndex++;
-            }
-            else
-            {
-                // refs was created without local cache, so it can not have cache indexes.
-                for (int k = 0; k < v.Len; ++k)
-                {
-                    colorCache.Insert(bgra[pixelIndex++]);
+                    int dist = (int)v.BgraOrDistance;
+                    int transformedDist = DistanceToPlaneCode(xSize, dist);
+                    v = PixelOrCopy.CreateCopy((uint)transformedDist, v.Len);
                 }
             }
         }
     }
 
-    private static void BackwardReferences2DLocality(int xSize, Vp8LBackwardRefs refs)
+    /// <summary>
+    /// Creates the token of one pixel: a cache index when the color cache holds the pixel. Otherwise, a literal, and the pixel is stored
+    /// in the color cache.
+    /// </summary>
+    /// <param name="pixel">The BGRA pixel.</param>
+    /// <param name="useColorCache">Whether the color cache is enabled.</param>
+    /// <param name="cacheColors">The entries of the color cache. They are not read when the color cache is disabled.</param>
+    /// <param name="cacheShift">The shift of the color cache hash: 32 minus the cache bits.</param>
+    /// <returns>The token.</returns>
+    private static PixelOrCopy CreateSingleLiteral(uint pixel, bool useColorCache, Span<uint> cacheColors, int cacheShift)
     {
-        foreach (ref PixOrCopy v in refs)
-        {
-            if (v.IsCopy())
-            {
-                int dist = (int)v.BgraOrDistance;
-                int transformedDist = DistanceToPlaneCode(xSize, dist);
-                v = PixOrCopy.CreateCopy((uint)transformedDist, v.Len);
-            }
-        }
-    }
-
-    private static void AddSingleLiteral(uint pixel, bool useColorCache, ColorCache? colorCache, Vp8LBackwardRefs refs)
-    {
-        PixOrCopy v;
+        PixelOrCopy v;
         if (useColorCache)
         {
-            int key = colorCache!.GetIndex(pixel);
-            if (colorCache.Lookup(key) == pixel)
+            int key = ColorCache.HashPix(pixel, cacheShift);
+            if (cacheColors[key] == pixel)
             {
-                v = PixOrCopy.CreateCacheIdx(key);
+                v = PixelOrCopy.CreateCacheIdx(key);
             }
             else
             {
-                v = PixOrCopy.CreateLiteral(pixel);
-                colorCache.Set((uint)key, pixel);
+                v = PixelOrCopy.CreateLiteral(pixel);
+                cacheColors[key] = pixel;
             }
         }
         else
         {
-            v = PixOrCopy.CreateLiteral(pixel);
+            v = PixelOrCopy.CreateLiteral(pixel);
         }
 
-        refs.Add(v);
+        return v;
     }
 
-    public static int DistanceToPlaneCode(int xSize, int dist)
+    /// <summary>
+    /// Converts a pixel distance to a distance code. A distance to one of the 120 nearest 2D neighbors gets a code from 1 to 120.
+    /// Any other distance gets the distance plus 120. The plane code is the zero-based distance symbol of
+    /// <see cref="Lz77DistanceCodes.GetSymbol"/> plus one.
+    /// </summary>
+    /// <param name="xSize">The image width.</param>
+    /// <param name="dist">The backward distance in pixels.</param>
+    /// <returns>The distance code.</returns>
+    public static int DistanceToPlaneCode(int xSize, int dist) => Lz77DistanceCodes.GetSymbol(dist, xSize) + 1;
+
+    /// <summary>
+    /// Gives the WebP cost model to the optimal LZ77 parse. The literal costs use the color cache, as the token writer does.
+    /// </summary>
+    private ref struct CostOperator : ILz77CostOperator
     {
-        int yOffset = dist / xSize;
-        int xOffset = dist - (yOffset * xSize);
-        if (xOffset <= 8 && yOffset < 8)
+        /// <summary>
+        /// The cost factor of a pixel that the color cache holds. The factor is empirical.
+        /// </summary>
+        private const double CacheCostFactor = 0.68;
+
+        /// <summary>
+        /// The cost factor of a literal pixel. The factor is empirical.
+        /// </summary>
+        private const double LiteralCostFactor = 0.82;
+
+        /// <summary>
+        /// The BGRA pixels, at their flat positions.
+        /// </summary>
+        private readonly Buffer2D<uint> bgra;
+
+        /// <summary>
+        /// The entries of the color cache. They are not read when the color cache is disabled.
+        /// </summary>
+        private readonly Span<uint> cacheColors;
+
+        /// <summary>
+        /// The shift of the color cache hash: 32 minus the cache bits.
+        /// </summary>
+        private readonly int cacheShift;
+
+        /// <summary>
+        /// Whether the color cache is enabled.
+        /// </summary>
+        private readonly bool useColorCache;
+
+        /// <summary>
+        /// The alpha cost table of the cost model.
+        /// </summary>
+        private readonly ReadOnlySpan<double> alphaCosts;
+
+        /// <summary>
+        /// The red cost table of the cost model.
+        /// </summary>
+        private readonly ReadOnlySpan<double> redCosts;
+
+        /// <summary>
+        /// The blue cost table of the cost model.
+        /// </summary>
+        private readonly ReadOnlySpan<double> blueCosts;
+
+        /// <summary>
+        /// The distance cost table of the cost model.
+        /// </summary>
+        private readonly ReadOnlySpan<double> distanceCosts;
+
+        /// <summary>
+        /// The literal cost table of the cost model. It holds the green, length prefix and color cache index costs.
+        /// </summary>
+        private readonly ReadOnlySpan<double> literalCosts;
+
+        /// <summary>
+        /// The buffer of the last pixel read. See <see cref="Buffer2DExtensions.GetPlaneValue{T}"/>.
+        /// </summary>
+        private Span<uint> pixels;
+
+        /// <summary>
+        /// The flat position of the first value of <see cref="pixels"/>.
+        /// </summary>
+        private int pixelsStart;
+
+        /// <summary>
+        /// Initializes a new instance of the <see cref="CostOperator"/> struct.
+        /// </summary>
+        /// <param name="bgra">The BGRA pixels, at their flat positions.</param>
+        /// <param name="cacheColors">The entries of a new color cache, or an empty span when the color cache is disabled.</param>
+        /// <param name="cacheBits">The number of color cache bits. 0 disables the color cache.</param>
+        /// <param name="alphaCosts">The alpha cost table that <see cref="CostModel.Build"/> filled.</param>
+        /// <param name="redCosts">The red cost table that <see cref="CostModel.Build"/> filled.</param>
+        /// <param name="blueCosts">The blue cost table that <see cref="CostModel.Build"/> filled.</param>
+        /// <param name="distanceCosts">The distance cost table that <see cref="CostModel.Build"/> filled.</param>
+        /// <param name="literalCosts">The literal cost table that <see cref="CostModel.Build"/> filled.</param>
+        public CostOperator(
+            Buffer2D<uint> bgra,
+            Span<uint> cacheColors,
+            int cacheBits,
+            ReadOnlySpan<double> alphaCosts,
+            ReadOnlySpan<double> redCosts,
+            ReadOnlySpan<double> blueCosts,
+            ReadOnlySpan<double> distanceCosts,
+            ReadOnlySpan<double> literalCosts)
         {
-            return (int)WebpLookupTables.PlaneToCodeLut[(yOffset * 16) + 8 - xOffset] + 1;
-        }
-        else if (xOffset > xSize - 8 && yOffset < 7)
-        {
-            return (int)WebpLookupTables.PlaneToCodeLut[((yOffset + 1) * 16) + 8 + (xSize - xOffset)] + 1;
+            this.bgra = bgra;
+            this.cacheColors = cacheColors;
+            this.cacheShift = 32 - cacheBits;
+            this.useColorCache = cacheBits > 0;
+            this.alphaCosts = alphaCosts;
+            this.redCosts = redCosts;
+            this.blueCosts = blueCosts;
+            this.distanceCosts = distanceCosts;
+            this.literalCosts = literalCosts;
         }
 
-        return dist + 120;
+        /// <inheritdoc/>
+        public double GetLiteralCost(int position)
+        {
+            // A pixel that the color cache holds costs its cache index. Any other pixel costs its four components and goes into the cache.
+            uint color = Buffer2DExtensions.GetPlaneValue(this.bgra, position, ref this.pixels, ref this.pixelsStart);
+            int index = this.useColorCache ? ColorCache.Contains(this.cacheColors, this.cacheShift, color) : -1;
+            if (index >= 0)
+            {
+                return CostModel.GetCacheCost(this.literalCosts, (uint)index) * CacheCostFactor;
+            }
+
+            if (this.useColorCache)
+            {
+                ColorCache.Insert(this.cacheColors, this.cacheShift, color);
+            }
+
+            return CostModel.GetLiteralCost(this.alphaCosts, this.redCosts, this.blueCosts, this.literalCosts, color) * LiteralCostFactor;
+        }
+
+        /// <inheritdoc/>
+        /// <remarks>
+        /// The WebP cost model gives a copy of length k + 1 the cost of the length prefix of k.
+        /// </remarks>
+        public readonly double GetLengthCost(int length) => CostModel.GetLengthCost(this.literalCosts, length - 1);
+
+        /// <inheritdoc/>
+        /// <remarks>
+        /// The WebP cost model counts the plane codes, which are the distance symbols plus one.
+        /// </remarks>
+        public readonly double GetDistanceCost(int symbol) => CostModel.GetDistanceCost(this.distanceCosts, symbol + 1);
+    }
+
+    /// <summary>
+    /// Writes the tokens of an LZ77 parse to backward references. A pixel that the color cache holds becomes a cache index token.
+    /// </summary>
+    private ref struct TokenWriter : ILz77TokenWriter
+    {
+        /// <summary>
+        /// The BGRA pixels, at their flat positions.
+        /// </summary>
+        private readonly Buffer2D<uint> bgra;
+
+        /// <summary>
+        /// The references that receive the tokens.
+        /// </summary>
+        private readonly Vp8LBackwardReferences refs;
+
+        /// <summary>
+        /// The entries of the color cache. They are not read when the color cache is disabled.
+        /// </summary>
+        private readonly Span<uint> cacheColors;
+
+        /// <summary>
+        /// The shift of the color cache hash: 32 minus the cache bits.
+        /// </summary>
+        private readonly int cacheShift;
+
+        /// <summary>
+        /// Whether the color cache is enabled.
+        /// </summary>
+        private readonly bool useColorCache;
+
+        /// <summary>
+        /// The buffer of the last pixel read. See <see cref="Buffer2DExtensions.GetPlaneValue{T}"/>.
+        /// </summary>
+        private Span<uint> pixels;
+
+        /// <summary>
+        /// The flat position of the first value of <see cref="pixels"/>.
+        /// </summary>
+        private int pixelsStart;
+
+        /// <summary>
+        /// The token block that receives the next token.
+        /// </summary>
+        private Span<PixelOrCopy> tokens;
+
+        /// <summary>
+        /// The number of tokens in <see cref="tokens"/>.
+        /// </summary>
+        private int tokenCount;
+
+        /// <summary>
+        /// Initializes a new instance of the <see cref="TokenWriter"/> struct. It starts a write of the references.
+        /// </summary>
+        /// <param name="bgra">The BGRA pixels, at their flat positions.</param>
+        /// <param name="refs">The references that receive the tokens. Their earlier tokens are replaced.</param>
+        /// <param name="cacheColors">The entries of a new color cache, or an empty span when the color cache is disabled.</param>
+        /// <param name="cacheBits">The number of color cache bits. 0 disables the color cache.</param>
+        public TokenWriter(Buffer2D<uint> bgra, Vp8LBackwardReferences refs, Span<uint> cacheColors, int cacheBits)
+        {
+            this.bgra = bgra;
+            this.refs = refs;
+            this.cacheColors = cacheColors;
+            this.cacheShift = 32 - cacheBits;
+            this.useColorCache = cacheBits > 0;
+
+            // Get the token storage one time for each block.
+            this.tokens = refs.BeginWrite();
+        }
+
+        /// <inheritdoc/>
+        public void WriteLiteral(int position)
+        {
+            uint pixel = Buffer2DExtensions.GetPlaneValue(this.bgra, position, ref this.pixels, ref this.pixelsStart);
+            this.Add(CreateSingleLiteral(pixel, this.useColorCache, this.cacheColors, this.cacheShift));
+        }
+
+        /// <inheritdoc/>
+        public void WriteCopy(int position, int length, int distance)
+        {
+            // The decoder puts each copied pixel into the color cache, so the encoder does the same.
+            if (this.useColorCache)
+            {
+                for (int k = 0; k < length; k++)
+                {
+                    uint pixel = Buffer2DExtensions.GetPlaneValue(this.bgra, position + k, ref this.pixels, ref this.pixelsStart);
+                    ColorCache.Insert(this.cacheColors, this.cacheShift, pixel);
+                }
+            }
+
+            this.Add(PixelOrCopy.CreateCopy((uint)distance, (ushort)length));
+        }
+
+        /// <summary>
+        /// Ends the write of the references. Call it after the parse.
+        /// </summary>
+        public readonly void End() => this.refs.EndWrite(this.tokenCount);
+
+        /// <summary>
+        /// Adds a token. When the block is full, the token goes to the next block.
+        /// </summary>
+        /// <param name="token">The token.</param>
+        private void Add(PixelOrCopy token)
+        {
+            if (this.tokenCount == this.tokens.Length)
+            {
+                this.tokens = this.refs.NextBlock();
+                this.tokenCount = 0;
+            }
+
+            this.tokens[this.tokenCount++] = token;
+        }
     }
 }

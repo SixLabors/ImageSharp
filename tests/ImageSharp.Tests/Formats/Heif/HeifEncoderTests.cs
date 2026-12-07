@@ -385,11 +385,15 @@ public partial class HeifEncoderTests
             ChromaSubsampling = HeifChromaSubsampling.Yuv444
         };
 
-        IImageDecoder referenceDecoder = MagickReferenceDecoder.Heif;
+        MagickReferenceDecoder referenceDecoder = MagickReferenceDecoder.Heif;
         string outputFile = provider.Utility.SaveTestOutputFile(image, "avif", encoder, speed);
 
         using FileStream stream = File.OpenRead(outputFile);
+
+        // The only Decode overload that takes a CancellationToken is protected. https://github.com/xunit/xunit/issues/3673
+#pragma warning disable xUnit1051
         using Image<Rgba32> reference = referenceDecoder.Decode<Rgba32>(DecoderOptions.Default, stream);
+#pragma warning restore xUnit1051
         stream.Position = 0;
         using Image<Rgba32> managed = Image.Load<Rgba32>(stream);
         Assert.Empty(ImageComparer.Exact.CompareImages(reference, managed));
@@ -412,7 +416,7 @@ public partial class HeifEncoderTests
             Speed = HeifEncodingSpeed.Level9,
         };
 
-        IImageDecoder referenceDecoder = MagickReferenceDecoder.Heif;
+        MagickReferenceDecoder referenceDecoder = MagickReferenceDecoder.Heif;
         string outputFile = image.VerifyEncoder(
             provider,
             "avif",
@@ -422,7 +426,11 @@ public partial class HeifEncoderTests
             referenceDecoder: referenceDecoder);
 
         using FileStream stream = File.OpenRead(outputFile);
+
+        // The only Decode overload that takes a CancellationToken is protected. https://github.com/xunit/xunit/issues/3673
+#pragma warning disable xUnit1051
         using Image<Rgba32> reference = referenceDecoder.Decode<Rgba32>(DecoderOptions.Default, stream);
+#pragma warning restore xUnit1051
         reference.DebugSave(provider, extension: "png", encoder: new PngEncoder());
     }
 
@@ -589,7 +597,7 @@ public partial class HeifEncoderTests
             Speed = HeifEncodingSpeed.Level9,
         };
 
-        IImageDecoder referenceDecoder = MagickReferenceDecoder.Heif;
+        MagickReferenceDecoder referenceDecoder = MagickReferenceDecoder.Heif;
         string outputFile = image.VerifyEncoder(
             provider,
             "avif",
@@ -599,7 +607,11 @@ public partial class HeifEncoderTests
             referenceDecoder: referenceDecoder);
 
         using FileStream stream = File.OpenRead(outputFile);
+
+        // The only Decode overload that takes a CancellationToken is protected. https://github.com/xunit/xunit/issues/3673
+#pragma warning disable xUnit1051
         using Image<Rgba64> reference = referenceDecoder.Decode<Rgba64>(DecoderOptions.Default, stream);
+#pragma warning restore xUnit1051
         reference.DebugSave(provider, bitDepth, encoder: new PngEncoder
         {
             BitDepth = PngBitDepth.Bit16
@@ -2881,4 +2893,25 @@ public partial class HeifEncoderTests
     // The bounds allow for the image tune, whose quality curve quantizes more coarsely than the PSNR curve.
     private static ImageComparer GetLossyComparer(int quality)
         => ImageComparer.Tolerant(quality >= 75 ? 0.015F : quality >= 50 ? 0.02F : 0.04F);
+
+    /// <summary>
+    /// The time-to-sample box stores each sample duration in a 32-bit field. A longer duration is written as the longest duration that
+    /// the field holds. The delays 4294967295/1 and 1/20 second give the timescale 1000, so the first sample duration saturates.
+    /// </summary>
+    [Fact]
+    public void Av1ImageSequence_FrameDelayOutsideField_IsSaturated()
+    {
+        using Image<Rgb24> image = new(8, 8);
+        image.Frames.AddFrame(image.Frames.RootFrame);
+        image.Frames.RootFrame.Metadata.GetHeifMetadata().FrameDelay = new Rational(uint.MaxValue, 1);
+        image.Frames[1].Metadata.GetHeifMetadata().FrameDelay = new Rational(1, 20);
+
+        using MemoryStream stream = new();
+        image.Save(stream, new HeifEncoder { Speed = HeifEncodingSpeed.Level9 });
+        stream.Position = 0;
+        using Image<Rgb24> decoded = Image.Load<Rgb24>(stream);
+
+        Assert.Equal(new Rational(uint.MaxValue, 1000), decoded.Frames.RootFrame.Metadata.GetHeifMetadata().FrameDelay);
+        Assert.Equal(new Rational(1, 20), decoded.Frames[1].Metadata.GetHeifMetadata().FrameDelay);
+    }
 }

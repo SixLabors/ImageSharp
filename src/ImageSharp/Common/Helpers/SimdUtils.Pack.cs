@@ -10,6 +10,9 @@ using SixLabors.ImageSharp.PixelFormats;
 
 namespace SixLabors.ImageSharp;
 
+/// <content>
+/// Packs planar 8-bit color samples to pixels and unpacks pixels to planar samples.
+/// </content>
 internal static partial class SimdUtils
 {
     /// <summary>
@@ -112,6 +115,119 @@ internal static partial class SimdUtils
     }
 
     /// <summary>
+    /// Packs four planes of 8-bit red, green, blue and alpha samples to <see cref="Rgba32"/> pixels.
+    /// </summary>
+    /// <param name="redChannel">The red samples.</param>
+    /// <param name="greenChannel">The green samples. The length is the length of <paramref name="redChannel"/>.</param>
+    /// <param name="blueChannel">The blue samples. The length is the length of <paramref name="redChannel"/>.</param>
+    /// <param name="alphaChannel">The alpha samples. The length is the length of <paramref name="redChannel"/>.</param>
+    /// <param name="destination">The destination pixels. It holds at least one pixel for each red sample.</param>
+    [MethodImpl(InliningOptions.ShortMethod)]
+    public static void PackFromRgbaPlanes(
+        ReadOnlySpan<byte> redChannel,
+        ReadOnlySpan<byte> greenChannel,
+        ReadOnlySpan<byte> blueChannel,
+        ReadOnlySpan<byte> alphaChannel,
+        Span<Rgba32> destination)
+    {
+        DebugGuard.IsTrue(greenChannel.Length == redChannel.Length, nameof(greenChannel), "Channels must be of same size!");
+        DebugGuard.IsTrue(blueChannel.Length == redChannel.Length, nameof(blueChannel), "Channels must be of same size!");
+        DebugGuard.IsTrue(alphaChannel.Length == redChannel.Length, nameof(alphaChannel), "Channels must be of same size!");
+        DebugGuard.IsTrue(destination.Length >= redChannel.Length, nameof(destination), "'destination' span should not be shorter than the source channels!");
+
+        // Rgba32 stores exactly one pixel per source sample, so caller padding
+        // must never extend the work performed by the remainder.
+        destination = destination[..redChannel.Length];
+
+        if (Vector512.IsHardwareAccelerated)
+        {
+            // One byte lane of each plane represents one pixel. Interleave4 writes the R, G, B, A bytes of each lane
+            // as one Rgba32 pixel, so each group writes 64 pixels.
+            nuint groups = redChannel.Vector512Count<byte>();
+            ref byte red = ref MemoryMarshal.GetReference(redChannel);
+            ref byte green = ref MemoryMarshal.GetReference(greenChannel);
+            ref byte blue = ref MemoryMarshal.GetReference(blueChannel);
+            ref byte alpha = ref MemoryMarshal.GetReference(alphaChannel);
+            ref byte output = ref Unsafe.As<Rgba32, byte>(ref MemoryMarshal.GetReference(destination));
+
+            for (nuint group = 0; group < groups; group++)
+            {
+                nuint offset = group * (uint)Vector512<byte>.Count;
+                Vector512<byte> r = Vector512.LoadUnsafe(ref red, offset);
+                Vector512<byte> g = Vector512.LoadUnsafe(ref green, offset);
+                Vector512<byte> b = Vector512.LoadUnsafe(ref blue, offset);
+                Vector512<byte> a = Vector512.LoadUnsafe(ref alpha, offset);
+                Interleave4(r, g, b, a, ref Unsafe.Add(ref output, offset * 4));
+            }
+
+            int converted = (int)groups * Vector512<byte>.Count;
+            redChannel = redChannel[converted..];
+            greenChannel = greenChannel[converted..];
+            blueChannel = blueChannel[converted..];
+            alphaChannel = alphaChannel[converted..];
+            destination = destination[converted..];
+        }
+
+        if (Vector256.IsHardwareAccelerated)
+        {
+            // See the Vector512 stage.
+            nuint groups = redChannel.Vector256Count<byte>();
+            ref byte red = ref MemoryMarshal.GetReference(redChannel);
+            ref byte green = ref MemoryMarshal.GetReference(greenChannel);
+            ref byte blue = ref MemoryMarshal.GetReference(blueChannel);
+            ref byte alpha = ref MemoryMarshal.GetReference(alphaChannel);
+            ref byte output = ref Unsafe.As<Rgba32, byte>(ref MemoryMarshal.GetReference(destination));
+
+            for (nuint group = 0; group < groups; group++)
+            {
+                nuint offset = group * (uint)Vector256<byte>.Count;
+                Vector256<byte> r = Vector256.LoadUnsafe(ref red, offset);
+                Vector256<byte> g = Vector256.LoadUnsafe(ref green, offset);
+                Vector256<byte> b = Vector256.LoadUnsafe(ref blue, offset);
+                Vector256<byte> a = Vector256.LoadUnsafe(ref alpha, offset);
+                Interleave4(r, g, b, a, ref Unsafe.Add(ref output, offset * 4));
+            }
+
+            int converted = (int)groups * Vector256<byte>.Count;
+            redChannel = redChannel[converted..];
+            greenChannel = greenChannel[converted..];
+            blueChannel = blueChannel[converted..];
+            alphaChannel = alphaChannel[converted..];
+            destination = destination[converted..];
+        }
+
+        if (Vector128.IsHardwareAccelerated)
+        {
+            // See the Vector512 stage.
+            nuint groups = redChannel.Vector128Count<byte>();
+            ref byte red = ref MemoryMarshal.GetReference(redChannel);
+            ref byte green = ref MemoryMarshal.GetReference(greenChannel);
+            ref byte blue = ref MemoryMarshal.GetReference(blueChannel);
+            ref byte alpha = ref MemoryMarshal.GetReference(alphaChannel);
+            ref byte output = ref Unsafe.As<Rgba32, byte>(ref MemoryMarshal.GetReference(destination));
+
+            for (nuint group = 0; group < groups; group++)
+            {
+                nuint offset = group * (uint)Vector128<byte>.Count;
+                Vector128<byte> r = Vector128.LoadUnsafe(ref red, offset);
+                Vector128<byte> g = Vector128.LoadUnsafe(ref green, offset);
+                Vector128<byte> b = Vector128.LoadUnsafe(ref blue, offset);
+                Vector128<byte> a = Vector128.LoadUnsafe(ref alpha, offset);
+                Interleave4(r, g, b, a, ref Unsafe.Add(ref output, offset * 4));
+            }
+
+            int converted = (int)groups * Vector128<byte>.Count;
+            redChannel = redChannel[converted..];
+            greenChannel = greenChannel[converted..];
+            blueChannel = blueChannel[converted..];
+            alphaChannel = alphaChannel[converted..];
+            destination = destination[converted..];
+        }
+
+        PackFromRgbaPlanesRemainder(redChannel, greenChannel, blueChannel, alphaChannel, destination);
+    }
+
+    /// <summary>
     /// Unpacks <see cref="Rgb24"/> pixels to three planes of red, green and blue values from 0 to 255.
     /// </summary>
     /// <param name="redChannel">The red values.</param>
@@ -195,9 +311,9 @@ internal static partial class SimdUtils
             // exact stores avoid coupling the SIMD path to padding beyond the row or the next memory-group segment.
             ref byte destination0 = ref Unsafe.Add(ref destinationBase, i * 48);
             StoreRgb24Batch(Vector128.ShuffleNative(rgba0, removeAlpha), ref destination0);
-            StoreRgb24Batch(Vector128.ShuffleNative(rgba1, removeAlpha), ref Unsafe.Add(ref destination0, 12));
-            StoreRgb24Batch(Vector128.ShuffleNative(rgba2, removeAlpha), ref Unsafe.Add(ref destination0, 24));
-            StoreRgb24Batch(Vector128.ShuffleNative(rgba3, removeAlpha), ref Unsafe.Add(ref destination0, 36));
+            StoreRgb24Batch(Vector128.ShuffleNative(rgba1, removeAlpha), ref Unsafe.Add(ref destination0, 12U));
+            StoreRgb24Batch(Vector128.ShuffleNative(rgba2, removeAlpha), ref Unsafe.Add(ref destination0, 24U));
+            StoreRgb24Batch(Vector128.ShuffleNative(rgba3, removeAlpha), ref Unsafe.Add(ref destination0, 36U));
         }
 
         int convertedCount = (int)(batchCount * (uint)Vector128<byte>.Count);
@@ -245,9 +361,9 @@ internal static partial class SimdUtils
 
             ref Vector128<byte> destination0 = ref Unsafe.Add(ref destinationBase, i * 4);
             destination0 = rgba0;
-            Unsafe.Add(ref destination0, 1) = rgba1;
-            Unsafe.Add(ref destination0, 2) = rgba2;
-            Unsafe.Add(ref destination0, 3) = rgba3;
+            Unsafe.Add(ref destination0, 1U) = rgba1;
+            Unsafe.Add(ref destination0, 2U) = rgba2;
+            Unsafe.Add(ref destination0, 3U) = rgba3;
         }
 
         int convertedCount = (int)(batchCount * (uint)Vector128<byte>.Count);
@@ -298,7 +414,7 @@ internal static partial class SimdUtils
     private static void StoreRgb24Batch(Vector128<byte> value, ref byte destination)
     {
         Unsafe.WriteUnaligned(ref destination, value.AsUInt64().ToScalar());
-        Unsafe.WriteUnaligned(ref Unsafe.Add(ref destination, 8), value.AsUInt32().GetElement(2));
+        Unsafe.WriteUnaligned(ref Unsafe.Add(ref destination, 8U), value.AsUInt32().GetElement(2));
     }
 
     /// <summary>
@@ -323,9 +439,9 @@ internal static partial class SimdUtils
         for (nuint i = 0; i < batchCount; i++)
         {
             ref Rgb24 d0 = ref Unsafe.Add(ref rgb, i * 4);
-            ref Rgb24 d1 = ref Unsafe.Add(ref d0, 1);
-            ref Rgb24 d2 = ref Unsafe.Add(ref d0, 2);
-            ref Rgb24 d3 = ref Unsafe.Add(ref d0, 3);
+            ref Rgb24 d1 = ref Unsafe.Add(ref d0, 1U);
+            ref Rgb24 d2 = ref Unsafe.Add(ref d0, 2U);
+            ref Rgb24 d3 = ref Unsafe.Add(ref d0, 3U);
 
             ref ByteTuple4 rr = ref Unsafe.Add(ref r, i);
             ref ByteTuple4 gg = ref Unsafe.Add(ref g, i);
@@ -378,9 +494,9 @@ internal static partial class SimdUtils
         for (nuint i = 0; i < batchCount; i++)
         {
             ref Rgba32 d0 = ref Unsafe.Add(ref rgb, i * 4);
-            ref Rgba32 d1 = ref Unsafe.Add(ref d0, 1);
-            ref Rgba32 d2 = ref Unsafe.Add(ref d0, 2);
-            ref Rgba32 d3 = ref Unsafe.Add(ref d0, 3);
+            ref Rgba32 d1 = ref Unsafe.Add(ref d0, 1U);
+            ref Rgba32 d2 = ref Unsafe.Add(ref d0, 2U);
+            ref Rgba32 d3 = ref Unsafe.Add(ref d0, 3U);
 
             ref ByteTuple4 rr = ref Unsafe.Add(ref r, i);
             ref ByteTuple4 gg = ref Unsafe.Add(ref g, i);
@@ -464,6 +580,37 @@ internal static partial class SimdUtils
             d.G = Unsafe.Add(ref g, i);
             d.B = Unsafe.Add(ref b, i);
             d.A = 255;
+        }
+    }
+
+    /// <summary>
+    /// Packs the samples that the vector paths leave to <see cref="Rgba32"/> pixels, one pixel at a time.
+    /// </summary>
+    /// <param name="redChannel">The red samples.</param>
+    /// <param name="greenChannel">The green samples.</param>
+    /// <param name="blueChannel">The blue samples.</param>
+    /// <param name="alphaChannel">The alpha samples.</param>
+    /// <param name="destination">The destination pixels.</param>
+    private static void PackFromRgbaPlanesRemainder(
+        ReadOnlySpan<byte> redChannel,
+        ReadOnlySpan<byte> greenChannel,
+        ReadOnlySpan<byte> blueChannel,
+        ReadOnlySpan<byte> alphaChannel,
+        Span<Rgba32> destination)
+    {
+        ref byte r = ref MemoryMarshal.GetReference(redChannel);
+        ref byte g = ref MemoryMarshal.GetReference(greenChannel);
+        ref byte b = ref MemoryMarshal.GetReference(blueChannel);
+        ref byte a = ref MemoryMarshal.GetReference(alphaChannel);
+        ref Rgba32 rgba = ref MemoryMarshal.GetReference(destination);
+
+        for (nuint i = 0; i < (uint)redChannel.Length; i++)
+        {
+            ref Rgba32 d = ref Unsafe.Add(ref rgba, i);
+            d.R = Unsafe.Add(ref r, i);
+            d.G = Unsafe.Add(ref g, i);
+            d.B = Unsafe.Add(ref b, i);
+            d.A = Unsafe.Add(ref a, i);
         }
     }
 
@@ -557,9 +704,9 @@ internal static partial class SimdUtils
                     out Vector256<byte> rgb3);
 
                 ref byte destination0 = ref Unsafe.Add(ref destinationBase, 96 * i);
-                ref byte destination1 = ref Unsafe.Add(ref destination0, 24);
-                ref byte destination2 = ref Unsafe.Add(ref destination1, 24);
-                ref byte destination3 = ref Unsafe.Add(ref destination2, 24);
+                ref byte destination1 = ref Unsafe.Add(ref destination0, 24U);
+                ref byte destination2 = ref Unsafe.Add(ref destination1, 24U);
+                ref byte destination3 = ref Unsafe.Add(ref destination2, 24U);
 
                 Unsafe.As<byte, Vector256<byte>>(ref destination0) = rgb0;
                 Unsafe.As<byte, Vector256<byte>>(ref destination1) = rgb1;
@@ -583,9 +730,9 @@ internal static partial class SimdUtils
                     out Vector256<byte> rgb3);
 
                 ref byte destination0 = ref Unsafe.Add(ref destinationBase, 96 * i);
-                ref byte destination1 = ref Unsafe.Add(ref destination0, 24);
-                ref byte destination2 = ref Unsafe.Add(ref destination1, 24);
-                ref byte destination3 = ref Unsafe.Add(ref destination2, 24);
+                ref byte destination1 = ref Unsafe.Add(ref destination0, 24U);
+                ref byte destination2 = ref Unsafe.Add(ref destination1, 24U);
+                ref byte destination3 = ref Unsafe.Add(ref destination2, 24U);
 
                 Unsafe.As<byte, Vector256<byte>>(ref destination0) = rgb0;
                 Unsafe.As<byte, Vector256<byte>>(ref destination1) = rgb1;
@@ -600,7 +747,7 @@ internal static partial class SimdUtils
                     // The final compacted vector contains 24 RGB bytes followed by eight unused bytes. Exact stores
                     // retain all useful bytes without writing beyond an unpadded destination row.
                     Unsafe.As<byte, Vector128<byte>>(ref destination3) = rgb3.GetLower();
-                    Unsafe.As<byte, ulong>(ref Unsafe.Add(ref destination3, 16)) = rgb3.GetUpper().AsUInt64().ToScalar();
+                    Unsafe.As<byte, ulong>(ref Unsafe.Add(ref destination3, 16U)) = rgb3.GetUpper().AsUInt64().ToScalar();
                 }
             }
 
@@ -647,9 +794,9 @@ internal static partial class SimdUtils
 
                 ref Vector256<byte> destination0 = ref Unsafe.Add(ref destinationBase, i * 4);
                 destination0 = rgba0;
-                Unsafe.Add(ref destination0, 1) = rgba1;
-                Unsafe.Add(ref destination0, 2) = rgba2;
-                Unsafe.Add(ref destination0, 3) = rgba3;
+                Unsafe.Add(ref destination0, 1U) = rgba1;
+                Unsafe.Add(ref destination0, 2U) = rgba2;
+                Unsafe.Add(ref destination0, 3U) = rgba3;
             }
 
             int convertedCount = (int)batchCount * Vector256<byte>.Count;

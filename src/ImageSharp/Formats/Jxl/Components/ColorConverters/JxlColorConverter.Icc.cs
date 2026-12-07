@@ -2,7 +2,6 @@
 // Licensed under the Six Labors Split License.
 
 using System.Numerics;
-using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using System.Runtime.Intrinsics;
 using SixLabors.ImageSharp.ColorProfiles;
@@ -11,7 +10,7 @@ namespace SixLabors.ImageSharp.Formats.Jxl.Components.ColorConverters;
 
 internal abstract partial class JxlColorConverterBase
 {
-    private sealed partial class JxlColorConverter<TOperator>
+    private sealed partial class JxlColorConverter<TOperator, TState>
     {
         /// <summary>
         /// Converts working RGB through the prepared destination profile and separates its device components from alpha.
@@ -58,7 +57,8 @@ internal abstract partial class JxlColorConverterBase
                 profileConverter.Convert<Rgb, Rgb>(rgb, rgb);
             }
 
-            TOperator operation = this.operation;
+            // Copy the prepared state of the operation once. Stores to the component rows then cannot force the JIT to reload it in each block.
+            TState state = this.state;
             ReadOnlySpan<Vector3> packed = MemoryMarshal.Cast<Rgb, Vector3>(rgb);
             ReadOnlySpan<Vector4> packedCmyk = MemoryMarshal.Cast<float, Vector4>(cmykSamples);
             ref float first = ref MemoryMarshal.GetReference(component0);
@@ -99,7 +99,7 @@ internal abstract partial class JxlColorConverterBase
 
                     if (TOperator.ComponentCount != 1)
                     {
-                        operation.Invoke(ref r, ref g, ref b, ref k);
+                        TOperator.Invoke(ref r, ref g, ref b, ref k, in state);
                         g.StoreUnsafe(ref second, (nuint)i);
                         b.StoreUnsafe(ref third, (nuint)i);
 
@@ -145,7 +145,7 @@ internal abstract partial class JxlColorConverterBase
 
                     if (TOperator.ComponentCount != 1)
                     {
-                        operation.Invoke(ref r, ref g, ref b, ref k);
+                        TOperator.Invoke(ref r, ref g, ref b, ref k, in state);
                         g.StoreUnsafe(ref second, (nuint)i);
                         b.StoreUnsafe(ref third, (nuint)i);
 
@@ -191,7 +191,7 @@ internal abstract partial class JxlColorConverterBase
 
                     if (TOperator.ComponentCount != 1)
                     {
-                        operation.Invoke(ref r, ref g, ref b, ref k);
+                        TOperator.Invoke(ref r, ref g, ref b, ref k, in state);
                         g.StoreUnsafe(ref second, (nuint)i);
                         b.StoreUnsafe(ref third, (nuint)i);
 
@@ -242,7 +242,7 @@ internal abstract partial class JxlColorConverterBase
 
                 if (TOperator.ComponentCount != 1)
                 {
-                    operation.Invoke(ref r, ref g, ref b, ref k);
+                    TOperator.Invoke(ref r, ref g, ref b, ref k, in state);
                     component1[i] = g;
                     component2[i] = b;
 

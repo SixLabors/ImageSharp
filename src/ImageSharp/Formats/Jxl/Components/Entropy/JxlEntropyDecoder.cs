@@ -219,10 +219,14 @@ internal sealed class JxlEntropyDecoder : IDisposable
                 // All clusters share one table buffer. Cache its span before filling the fixed-size ranges.
                 ansOwner = allocator.Allocate<JxlAnsDecoder.Bucket>(clusterCount << alphabetBits);
                 Span<JxlAnsDecoder.Bucket> buckets = ansOwner.Memory.Span;
+
+                // One pooled scratch serves all distributions of the stream.
+                using IMemoryOwner<int> scratchOwner = allocator.Allocate<int>(JxlAnsDecoder.ScratchLength);
+                Span<int> scratch = scratchOwner.Memory.Span[..JxlAnsDecoder.ScratchLength];
                 for (int i = 0; i < clusterCount; i++)
                 {
                     Span<JxlAnsDecoder.Bucket> table = buckets.Slice(clusters[i].TableOffset, 1 << alphabetBits);
-                    JxlAnsDecoder.ReadDistribution(ref reader, table);
+                    JxlAnsDecoder.ReadDistribution(ref reader, table, scratch);
                     for (int symbol = 0; symbol < table.Length; symbol++)
                     {
                         // Alias buckets retain each original symbol's frequency. Only nonzero support can emit a token.

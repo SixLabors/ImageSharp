@@ -1,19 +1,17 @@
 // Copyright (c) Six Labors.
 // Licensed under the Six Labors Split License.
 
-using System.Numerics;
 using System.Runtime.CompilerServices;
-using System.Runtime.InteropServices;
 using System.Runtime.Intrinsics;
-using SixLabors.ImageSharp.ColorProfiles;
-using SixLabors.ImageSharp.PixelFormats;
+using SixLabors.ImageSharp.Common.Helpers;
+using SixLabors.ImageSharp.Metadata.Profiles.Icc;
 
 namespace SixLabors.ImageSharp.Formats.Webp.ColorConverters;
 
 internal abstract partial class WebpColorConverterBase
 {
     /// <summary>
-    /// Converts native lossy YCbCr samples to BGR using the WebP fixed-point matrix.
+    /// Converts between RGB and the native lossy YCbCr samples with the WebP fixed-point matrix.
     /// </summary>
     internal readonly struct YCbCrOperator : IWebpColorConverterOperator
     {
@@ -133,81 +131,88 @@ internal abstract partial class WebpColorConverterBase
         private const int ChromaCenter = 128;
 
         /// <inheritdoc />
-        public static void ConvertToSamples(ref int c0, ref int c1, ref int c2)
+        public static WebpColorType ColorType => WebpColorType.Yuv;
+
+        /// <inheritdoc />
+        public static void ConvertToRgb(ref int c0, ref int c1, ref int c2)
         {
             // WebP's YCbCr matrix uses coefficients scaled by 2^14. The first shift removes eight fractional bits;
-            // the final shift removes six. Offsets include Y=16, U=V=128 and rounding, producing B, G, R in c0, c1, c2.
+            // the final shift removes six. Offsets include Y=16, U=V=128 and rounding, producing R, G, B in c0, c1, c2.
             int y = c0;
             int u = c1;
             int v = c2;
             int luma = (y * YMult) >> DecodeProductShift;
 
             // Each product is truncated before the channel terms are combined, as in WebP's scalar decoder.
-            c0 = Clip((luma + ((u * BCbMult) >> DecodeProductShift) - BOffset) >> DecodeResultShift);
-            c1 = Clip((luma - ((u * GCbMult) >> DecodeProductShift) - ((v * GCrMult) >> DecodeProductShift) + GOffset) >> DecodeResultShift);
-            c2 = Clip((luma + ((v * RCrMult) >> DecodeProductShift) - ROffset) >> DecodeResultShift);
+            c0 = Numerics.ClampToByte((luma + ((v * RCrMult) >> DecodeProductShift) - ROffset) >> DecodeResultShift);
+            c1 = Numerics.ClampToByte((luma - ((u * GCbMult) >> DecodeProductShift) - ((v * GCrMult) >> DecodeProductShift) + GOffset) >> DecodeResultShift);
+            c2 = Numerics.ClampToByte((luma + ((u * BCbMult) >> DecodeProductShift) - BOffset) >> DecodeResultShift);
         }
 
         /// <inheritdoc />
-        public static void ConvertToSamples(ref Vector128<int> c0, ref Vector128<int> c1, ref Vector128<int> c2)
+        public static void ConvertToRgb(ref Vector128<ushort> c0, ref Vector128<ushort> c1, ref Vector128<ushort> c2)
         {
-            // Each int lane is one pixel. Keep six fractional bits after the first shift, then apply the BGR offsets.
-            // Arithmetic shifts preserve negative intermediate values so clipping maps them to zero.
-            Vector128<int> luma = Vector128.ShiftRightArithmetic(c0 * Vector128.Create(YMult), DecodeProductShift);
+            // Each 16-bit lane holds one code. A code shifted left by 8 makes the high half of the unsigned product (code * mult) >> 8, the truncated
+            // product of the scalar form. The red and green sums are from -14234 to 30815, so they fit a signed lane. The blue sum is up to 51923, so it
+            // uses an unsigned lane, and the saturating subtraction stops at 0, where the scalar form clips a negative value to 0 too.
+            Vector128<ushort> luma = Vector128_.MultiplyHigh(c0 << 8, Vector128.Create((ushort)YMult));
+            Vector128<ushort> u = c1 << 8;
+            Vector128<ushort> v = c2 << 8;
+            Vector128<short> red = (luma + Vector128_.MultiplyHigh(v, Vector128.Create((ushort)RCrMult)) - Vector128.Create((ushort)ROffset)).AsInt16();
+            Vector128<ushort> uGreen = Vector128_.MultiplyHigh(u, Vector128.Create((ushort)GCbMult));
+            Vector128<ushort> vGreen = Vector128_.MultiplyHigh(v, Vector128.Create((ushort)GCrMult));
+            Vector128<short> green = (luma + Vector128.Create((ushort)GOffset) - uGreen - vGreen).AsInt16();
+            Vector128<ushort> uBlue = Vector128_.MultiplyHigh(u, Vector128.Create((ushort)BCbMult));
+            Vector128<ushort> blue = Vector128.SubtractSaturate(luma + uBlue, Vector128.Create((ushort)BOffset));
 
-            Vector128<int> uBlue = Vector128.ShiftRightArithmetic(c1 * Vector128.Create(BCbMult), DecodeProductShift);
-            Vector128<int> uGreen = Vector128.ShiftRightArithmetic(c1 * Vector128.Create(GCbMult), DecodeProductShift);
-            Vector128<int> vGreen = Vector128.ShiftRightArithmetic(c2 * Vector128.Create(GCrMult), DecodeProductShift);
-            Vector128<int> vRed = Vector128.ShiftRightArithmetic(c2 * Vector128.Create(RCrMult), DecodeProductShift);
-
-            c0 = Clip(Vector128.ShiftRightArithmetic(luma + uBlue - Vector128.Create(BOffset), DecodeResultShift));
-            c1 = Clip(Vector128.ShiftRightArithmetic(luma - uGreen - vGreen + Vector128.Create(GOffset), DecodeResultShift));
-            c2 = Clip(Vector128.ShiftRightArithmetic(luma + vRed - Vector128.Create(ROffset), DecodeResultShift));
+            Vector128<short> max = Vector128.Create((short)byte.MaxValue);
+            c0 = Vector128.Clamp(Vector128.ShiftRightArithmetic(red, DecodeResultShift), Vector128<short>.Zero, max).AsUInt16();
+            c1 = Vector128.Clamp(Vector128.ShiftRightArithmetic(green, DecodeResultShift), Vector128<short>.Zero, max).AsUInt16();
+            c2 = Vector128.Min(Vector128.ShiftRightLogical(blue, DecodeResultShift), Vector128.Create((ushort)byte.MaxValue));
         }
 
         /// <inheritdoc />
-        public static void ConvertToSamples(ref Vector256<int> c0, ref Vector256<int> c1, ref Vector256<int> c2)
+        public static void ConvertToRgb(ref Vector256<ushort> c0, ref Vector256<ushort> c1, ref Vector256<ushort> c2)
         {
-            // Each int lane is one pixel. Keep six fractional bits after the first shift, then apply the BGR offsets.
-            // Arithmetic shifts preserve negative intermediate values so clipping maps them to zero.
-            Vector256<int> luma = Vector256.ShiftRightArithmetic(c0 * Vector256.Create(YMult), DecodeProductShift);
+            // Each 16-bit lane holds one code. A code shifted left by 8 makes the high half of the unsigned product (code * mult) >> 8, the truncated
+            // product of the scalar form. The red and green sums are from -14234 to 30815, so they fit a signed lane. The blue sum is up to 51923, so it
+            // uses an unsigned lane, and the saturating subtraction stops at 0, where the scalar form clips a negative value to 0 too.
+            Vector256<ushort> luma = Vector256_.MultiplyHigh(c0 << 8, Vector256.Create((ushort)YMult));
+            Vector256<ushort> u = c1 << 8;
+            Vector256<ushort> v = c2 << 8;
+            Vector256<short> red = (luma + Vector256_.MultiplyHigh(v, Vector256.Create((ushort)RCrMult)) - Vector256.Create((ushort)ROffset)).AsInt16();
+            Vector256<ushort> uGreen = Vector256_.MultiplyHigh(u, Vector256.Create((ushort)GCbMult));
+            Vector256<ushort> vGreen = Vector256_.MultiplyHigh(v, Vector256.Create((ushort)GCrMult));
+            Vector256<short> green = (luma + Vector256.Create((ushort)GOffset) - uGreen - vGreen).AsInt16();
+            Vector256<ushort> uBlue = Vector256_.MultiplyHigh(u, Vector256.Create((ushort)BCbMult));
+            Vector256<ushort> blue = Vector256.SubtractSaturate(luma + uBlue, Vector256.Create((ushort)BOffset));
 
-            Vector256<int> uBlue = Vector256.ShiftRightArithmetic(c1 * Vector256.Create(BCbMult), DecodeProductShift);
-            Vector256<int> uGreen = Vector256.ShiftRightArithmetic(c1 * Vector256.Create(GCbMult), DecodeProductShift);
-            Vector256<int> vGreen = Vector256.ShiftRightArithmetic(c2 * Vector256.Create(GCrMult), DecodeProductShift);
-            Vector256<int> vRed = Vector256.ShiftRightArithmetic(c2 * Vector256.Create(RCrMult), DecodeProductShift);
-
-            c0 = Clip(Vector256.ShiftRightArithmetic(luma + uBlue - Vector256.Create(BOffset), DecodeResultShift));
-            c1 = Clip(Vector256.ShiftRightArithmetic(luma - uGreen - vGreen + Vector256.Create(GOffset), DecodeResultShift));
-            c2 = Clip(Vector256.ShiftRightArithmetic(luma + vRed - Vector256.Create(ROffset), DecodeResultShift));
+            Vector256<short> max = Vector256.Create((short)byte.MaxValue);
+            c0 = Vector256.Clamp(Vector256.ShiftRightArithmetic(red, DecodeResultShift), Vector256<short>.Zero, max).AsUInt16();
+            c1 = Vector256.Clamp(Vector256.ShiftRightArithmetic(green, DecodeResultShift), Vector256<short>.Zero, max).AsUInt16();
+            c2 = Vector256.Min(Vector256.ShiftRightLogical(blue, DecodeResultShift), Vector256.Create((ushort)byte.MaxValue));
         }
 
         /// <inheritdoc />
-        public static void ConvertToSamples(ref Vector512<int> c0, ref Vector512<int> c1, ref Vector512<int> c2)
+        public static void ConvertToRgb(ref Vector512<ushort> c0, ref Vector512<ushort> c1, ref Vector512<ushort> c2)
         {
-            // Each int lane is one pixel. Keep six fractional bits after the first shift, then apply the BGR offsets.
-            // Arithmetic shifts preserve negative intermediate values so clipping maps them to zero.
-            Vector512<int> luma = Vector512.ShiftRightArithmetic(c0 * Vector512.Create(YMult), DecodeProductShift);
+            // Each 16-bit lane holds one code. A code shifted left by 8 makes the high half of the unsigned product (code * mult) >> 8, the truncated
+            // product of the scalar form. The red and green sums are from -14234 to 30815, so they fit a signed lane. The blue sum is up to 51923, so it
+            // uses an unsigned lane, and the saturating subtraction stops at 0, where the scalar form clips a negative value to 0 too.
+            Vector512<ushort> luma = Vector512_.MultiplyHigh(c0 << 8, Vector512.Create((ushort)YMult));
+            Vector512<ushort> u = c1 << 8;
+            Vector512<ushort> v = c2 << 8;
+            Vector512<short> red = (luma + Vector512_.MultiplyHigh(v, Vector512.Create((ushort)RCrMult)) - Vector512.Create((ushort)ROffset)).AsInt16();
+            Vector512<ushort> uGreen = Vector512_.MultiplyHigh(u, Vector512.Create((ushort)GCbMult));
+            Vector512<ushort> vGreen = Vector512_.MultiplyHigh(v, Vector512.Create((ushort)GCrMult));
+            Vector512<short> green = (luma + Vector512.Create((ushort)GOffset) - uGreen - vGreen).AsInt16();
+            Vector512<ushort> uBlue = Vector512_.MultiplyHigh(u, Vector512.Create((ushort)BCbMult));
+            Vector512<ushort> blue = Vector512.SubtractSaturate(luma + uBlue, Vector512.Create((ushort)BOffset));
 
-            Vector512<int> uBlue = Vector512.ShiftRightArithmetic(c1 * Vector512.Create(BCbMult), DecodeProductShift);
-            Vector512<int> uGreen = Vector512.ShiftRightArithmetic(c1 * Vector512.Create(GCbMult), DecodeProductShift);
-            Vector512<int> vGreen = Vector512.ShiftRightArithmetic(c2 * Vector512.Create(GCrMult), DecodeProductShift);
-            Vector512<int> vRed = Vector512.ShiftRightArithmetic(c2 * Vector512.Create(RCrMult), DecodeProductShift);
-
-            c0 = Clip(Vector512.ShiftRightArithmetic(luma + uBlue - Vector512.Create(BOffset), DecodeResultShift));
-            c1 = Clip(Vector512.ShiftRightArithmetic(luma - uGreen - vGreen + Vector512.Create(GOffset), DecodeResultShift));
-            c2 = Clip(Vector512.ShiftRightArithmetic(luma + vRed - Vector512.Create(ROffset), DecodeResultShift));
-        }
-
-        /// <summary>
-        /// Clamps a signed channel code to the byte range.
-        /// </summary>
-        /// <param name="value">The signed channel code with no remaining fractional bits.</param>
-        /// <returns>Codes below zero become zero; codes above 255 become 255. Other codes remain unchanged.</returns>
-        private static int Clip(int value)
-        {
-            // Clamp before narrowing to byte, which would otherwise wrap out-of-range matrix results.
-            return Math.Clamp(value, 0, byte.MaxValue);
+            Vector512<short> max = Vector512.Create((short)byte.MaxValue);
+            c0 = Vector512.Clamp(Vector512.ShiftRightArithmetic(red, DecodeResultShift), Vector512<short>.Zero, max).AsUInt16();
+            c1 = Vector512.Clamp(Vector512.ShiftRightArithmetic(green, DecodeResultShift), Vector512<short>.Zero, max).AsUInt16();
+            c2 = Vector512.Min(Vector512.ShiftRightLogical(blue, DecodeResultShift), Vector512.Create((ushort)byte.MaxValue));
         }
 
         /// <summary>
@@ -244,13 +249,113 @@ internal abstract partial class WebpColorConverterBase
         }
 
         /// <inheritdoc />
-        public static void ConvertSamplesWithIcc(
-            Configuration configuration, ReadOnlySpan<byte> source, ColorProfileConverter converter, Span<Vector4> vectors, Span<Rgb> rgb)
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public static void ConvertToProfile(
+            int c0, int c1, int c2, float maximum, IccColorSpaceType profileSpace, out float p0, out float p1, out float p2)
         {
-            // Three-byte decoder output stores B, G, R. The pixel API exposes straight RGB vectors to the ICC transform.
-            ReadOnlySpan<Bgr24> bgr = MemoryMarshal.Cast<byte, Bgr24>(source);
-            PixelOperations<Bgr24>.Instance.ToUnassociatedScaledVector4(configuration, bgr, vectors);
-            converter.Convert(vectors);
+            // A YCbCr profile reads the stored Y, Cb, Cr codes. An RGB profile reads RGB after the WebP matrix.
+            // The matrix clips RGB to the code range, so the normalized components stay in [0, 1].
+            if (profileSpace != IccColorSpaceType.YCbCr)
+            {
+                ConvertToRgb(ref c0, ref c1, ref c2);
+            }
+
+            p0 = c0 / maximum;
+            p1 = c1 / maximum;
+            p2 = c2 / maximum;
+        }
+
+        /// <inheritdoc />
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public static void ConvertToProfile(
+            Vector128<int> c0,
+            Vector128<int> c1,
+            Vector128<int> c2,
+            Vector128<float> maximum,
+            IccColorSpaceType profileSpace,
+            out Vector128<float> p0,
+            out Vector128<float> p1,
+            out Vector128<float> p2)
+        {
+            // A YCbCr profile reads the stored Y, Cb, Cr codes. An RGB profile reads RGB after the WebP matrix.
+            // The matrix clips RGB to the code range, so the normalized components stay in [0, 1].
+            if (profileSpace != IccColorSpaceType.YCbCr)
+            {
+                // The four codes narrow to the low four 16-bit lanes, and the high lanes are 0.
+                Vector128<ushort> s0 = Vector128.Narrow(c0.AsUInt32(), Vector128<uint>.Zero);
+                Vector128<ushort> s1 = Vector128.Narrow(c1.AsUInt32(), Vector128<uint>.Zero);
+                Vector128<ushort> s2 = Vector128.Narrow(c2.AsUInt32(), Vector128<uint>.Zero);
+                ConvertToRgb(ref s0, ref s1, ref s2);
+                c0 = Vector128.WidenLower(s0).AsInt32();
+                c1 = Vector128.WidenLower(s1).AsInt32();
+                c2 = Vector128.WidenLower(s2).AsInt32();
+            }
+
+            p0 = Vector128.ConvertToSingle(c0) / maximum;
+            p1 = Vector128.ConvertToSingle(c1) / maximum;
+            p2 = Vector128.ConvertToSingle(c2) / maximum;
+        }
+
+        /// <inheritdoc />
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public static void ConvertToProfile(
+            Vector256<int> c0,
+            Vector256<int> c1,
+            Vector256<int> c2,
+            Vector256<float> maximum,
+            IccColorSpaceType profileSpace,
+            out Vector256<float> p0,
+            out Vector256<float> p1,
+            out Vector256<float> p2)
+        {
+            // A YCbCr profile reads the stored Y, Cb, Cr codes. An RGB profile reads RGB after the WebP matrix.
+            // The matrix clips RGB to the code range, so the normalized components stay in [0, 1].
+            if (profileSpace != IccColorSpaceType.YCbCr)
+            {
+                // The eight codes narrow to one vector of 16-bit lanes and widen back in the same order.
+                Vector128<ushort> s0 = Vector128.Narrow(c0.GetLower().AsUInt32(), c0.GetUpper().AsUInt32());
+                Vector128<ushort> s1 = Vector128.Narrow(c1.GetLower().AsUInt32(), c1.GetUpper().AsUInt32());
+                Vector128<ushort> s2 = Vector128.Narrow(c2.GetLower().AsUInt32(), c2.GetUpper().AsUInt32());
+                ConvertToRgb(ref s0, ref s1, ref s2);
+                c0 = Vector256.Create(Vector128.WidenLower(s0), Vector128.WidenUpper(s0)).AsInt32();
+                c1 = Vector256.Create(Vector128.WidenLower(s1), Vector128.WidenUpper(s1)).AsInt32();
+                c2 = Vector256.Create(Vector128.WidenLower(s2), Vector128.WidenUpper(s2)).AsInt32();
+            }
+
+            p0 = Vector256.ConvertToSingle(c0) / maximum;
+            p1 = Vector256.ConvertToSingle(c1) / maximum;
+            p2 = Vector256.ConvertToSingle(c2) / maximum;
+        }
+
+        /// <inheritdoc />
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public static void ConvertToProfile(
+            Vector512<int> c0,
+            Vector512<int> c1,
+            Vector512<int> c2,
+            Vector512<float> maximum,
+            IccColorSpaceType profileSpace,
+            out Vector512<float> p0,
+            out Vector512<float> p1,
+            out Vector512<float> p2)
+        {
+            // A YCbCr profile reads the stored Y, Cb, Cr codes. An RGB profile reads RGB after the WebP matrix.
+            // The matrix clips RGB to the code range, so the normalized components stay in [0, 1].
+            if (profileSpace != IccColorSpaceType.YCbCr)
+            {
+                // The sixteen codes narrow to one vector of 16-bit lanes and widen back in the same order.
+                Vector256<ushort> s0 = Vector256.Narrow(c0.GetLower().AsUInt32(), c0.GetUpper().AsUInt32());
+                Vector256<ushort> s1 = Vector256.Narrow(c1.GetLower().AsUInt32(), c1.GetUpper().AsUInt32());
+                Vector256<ushort> s2 = Vector256.Narrow(c2.GetLower().AsUInt32(), c2.GetUpper().AsUInt32());
+                ConvertToRgb(ref s0, ref s1, ref s2);
+                c0 = Vector512.Create(Vector256.WidenLower(s0), Vector256.WidenUpper(s0)).AsInt32();
+                c1 = Vector512.Create(Vector256.WidenLower(s1), Vector256.WidenUpper(s1)).AsInt32();
+                c2 = Vector512.Create(Vector256.WidenLower(s2), Vector256.WidenUpper(s2)).AsInt32();
+            }
+
+            p0 = Vector512.ConvertToSingle(c0) / maximum;
+            p1 = Vector512.ConvertToSingle(c1) / maximum;
+            p2 = Vector512.ConvertToSingle(c2) / maximum;
         }
 
         /// <inheritdoc />

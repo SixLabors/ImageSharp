@@ -397,7 +397,7 @@ public partial class GifEncoderTests
 
     public static string[] Animated => TestImages.Gif.Animated;
 
-    [Theory]//(Skip = "Enable for visual animated testing")]
+    [Theory] // (Skip = "Enable for visual animated testing")]
     [WithFileCollection(nameof(Animated), PixelTypes.Rgba32)]
     public void Encode_Animated_VisualTest<TPixel>(TestImageProvider<TPixel> provider)
         where TPixel : unmanaged, IPixel<TPixel>
@@ -532,5 +532,26 @@ public partial class GifEncoderTests
         using Image<Rgba32> output = Image.Load<Rgba32>(stream);
 
         ImageComparer.Exact.VerifySimilarity(image, output);
+    }
+
+    /// <summary>
+    /// The delay field of the graphic control extension has 16 bits, in units of 1/100 second. A delay outside the field is written as
+    /// the nearest delay that the field holds. A longer delay is 65535, and a negative delay is 0.
+    /// </summary>
+    [Fact]
+    public void Encode_FrameDelayOutsideField_IsSaturated()
+    {
+        using Image<Rgba32> image = new(8, 8);
+        image.Frames.AddFrame(image.Frames.RootFrame);
+        image.Frames.RootFrame.Metadata.GetGifMetadata().FrameDelay = 70000;
+        image.Frames[1].Metadata.GetGifMetadata().FrameDelay = -5;
+
+        using MemoryStream stream = new();
+        image.Save(stream, new GifEncoder());
+        stream.Position = 0;
+        using Image<Rgba32> decoded = Image.Load<Rgba32>(stream);
+
+        Assert.Equal(ushort.MaxValue, decoded.Frames.RootFrame.Metadata.GetGifMetadata().FrameDelay);
+        Assert.Equal(0, decoded.Frames[1].Metadata.GetGifMetadata().FrameDelay);
     }
 }

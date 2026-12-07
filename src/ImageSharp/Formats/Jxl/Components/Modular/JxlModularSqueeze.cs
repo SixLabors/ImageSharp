@@ -24,6 +24,59 @@ internal static class JxlModularSqueeze
     private const int TileColumns = 8;
 
     /// <summary>
+    /// The largest width and height of the first preview of the default squeeze steps.
+    /// </summary>
+    private const int MaximumFirstPreviewSize = 8;
+
+    /// <summary>
+    /// Gets the default squeeze steps: the steps of a squeeze transform that codes no explicit steps.
+    /// </summary>
+    /// <param name="width">The width of the first nonmetadata channel.</param>
+    /// <param name="height">The height of the first nonmetadata channel.</param>
+    /// <param name="channelCount">The number of nonmetadata channels, one or more.</param>
+    /// <param name="secondMatchesFirst">Whether the second nonmetadata channel exists and has the size of the first.</param>
+    /// <param name="metadataCount">The number of leading metadata channels.</param>
+    /// <param name="steps">The list that receives the steps in order.</param>
+    public static void GetDefaultSteps(
+        int width,
+        int height,
+        int channelCount,
+        bool secondMatchesFirst,
+        int metadataCount,
+        List<JxlModularTransformHeader.SqueezeStep> steps)
+    {
+        // Channels 1 and 2 are chroma when they have the size of channel 0. Squeeze them first, so the preview is 4:2:0.
+        if (channelCount > 2 && secondMatchesFirst)
+        {
+            steps.Add(new JxlModularTransformHeader.SqueezeStep(true, false, metadataCount + 1, 2));
+            steps.Add(new JxlModularTransformHeader.SqueezeStep(false, false, metadataCount + 1, 2));
+        }
+
+        // A tall or square image starts with a vertical step, then the steps alternate until the preview is 8 x 8 or smaller.
+        // The first nonmetadata channel sets the schedule for all nonmetadata channels. The appended residuals are not squeezed again.
+        if (width <= height && height > MaximumFirstPreviewSize)
+        {
+            steps.Add(new JxlModularTransformHeader.SqueezeStep(false, true, metadataCount, channelCount));
+            height = (height + 1) / 2;
+        }
+
+        while (width > MaximumFirstPreviewSize || height > MaximumFirstPreviewSize)
+        {
+            if (width > MaximumFirstPreviewSize)
+            {
+                steps.Add(new JxlModularTransformHeader.SqueezeStep(true, true, metadataCount, channelCount));
+                width = (width + 1) / 2;
+            }
+
+            if (height > MaximumFirstPreviewSize)
+            {
+                steps.Add(new JxlModularTransformHeader.SqueezeStep(false, true, metadataCount, channelCount));
+                height = (height + 1) / 2;
+            }
+        }
+    }
+
+    /// <summary>
     /// Splits an integer sample row into reversible pair averages and smooth residuals.
     /// </summary>
     /// <param name="source">The original row. Its samples have two spare signed bits for squeeze arithmetic.</param>
@@ -300,7 +353,7 @@ internal static class JxlModularSqueeze
     /// <param name="residuals">The floor-sized residual plane.</param>
     /// <param name="destination">The complete reconstructed plane.</param>
     /// <param name="horizontal">Whether pairs occupy adjacent columns instead of adjacent rows.</param>
-    /// <param name="cancellationToken">The token checked before each row or row batch.</param>
+    /// <param name="cancellationToken">The token checked before each row batch, or once before an unpaired plane is copied.</param>
     public static void Apply(
         Buffer2DRegion<int> averages,
         Buffer2DRegion<int> residuals,
@@ -316,7 +369,7 @@ internal static class JxlModularSqueeze
     /// <param name="residuals">The floor-sized residual channel.</param>
     /// <param name="destination">The complete output channel with the same storage width.</param>
     /// <param name="horizontal">Whether pairs occupy adjacent columns instead of adjacent rows.</param>
-    /// <param name="cancellationToken">The token checked before each row or row batch.</param>
+    /// <param name="cancellationToken">The token checked before each row batch, or once before an unpaired plane is copied.</param>
     public static void Apply(
         JxlModularChannel averages,
         JxlModularChannel residuals,
@@ -344,7 +397,7 @@ internal static class JxlModularSqueeze
     /// <param name="residuals">The floor-sized residual plane.</param>
     /// <param name="destination">The complete output plane.</param>
     /// <param name="horizontal">Whether pairs occupy adjacent columns instead of adjacent rows.</param>
-    /// <param name="cancellationToken">The token checked before each row or row batch.</param>
+    /// <param name="cancellationToken">The token checked before each row batch, or once before an unpaired plane is copied.</param>
     public static void Apply<TSample>(
         Buffer2DRegion<TSample> averages,
         Buffer2DRegion<TSample> residuals,
@@ -357,12 +410,8 @@ internal static class JxlModularSqueeze
         // Copy the unpaired samples without borrowing a row from that empty channel.
         if (residuals.Width == 0 || residuals.Height == 0)
         {
-            for (int y = 0; y < destination.Height; y++)
-            {
-                cancellationToken.ThrowIfCancellationRequested();
-                averages.DangerousGetRowSpan(y).CopyTo(destination.DangerousGetRowSpan(y));
-            }
-
+            cancellationToken.ThrowIfCancellationRequested();
+            averages.CopyTo(destination);
             return;
         }
 

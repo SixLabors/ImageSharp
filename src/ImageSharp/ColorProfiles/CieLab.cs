@@ -139,9 +139,11 @@ public readonly struct CieLab : IProfileConnectingSpace<CieLab, CieXyz>
 
         const float inv116 = 1 / 116F;
 
-        float fx = xr > CieConstants.Epsilon ? new TensorPrimitives_.PowOperator(0.3333333F).Invoke(xr) : ((CieConstants.Kappa * xr) + 16F) * inv116;
-        float fy = yr > CieConstants.Epsilon ? new TensorPrimitives_.PowOperator(0.3333333F).Invoke(yr) : ((CieConstants.Kappa * yr) + 16F) * inv116;
-        float fz = zr > CieConstants.Epsilon ? new TensorPrimitives_.PowOperator(0.3333333F).Invoke(zr) : ((CieConstants.Kappa * zr) + 16F) * inv116;
+        // Classify the cube root exponent one time for the three components.
+        TensorPrimitives_.PowOperator cubeRoot = new(0.3333333F);
+        float fx = xr > CieConstants.Epsilon ? TensorPrimitives_.PowOperator.Invoke(xr, in cubeRoot) : ((CieConstants.Kappa * xr) + 16F) * inv116;
+        float fy = yr > CieConstants.Epsilon ? TensorPrimitives_.PowOperator.Invoke(yr, in cubeRoot) : ((CieConstants.Kappa * yr) + 16F) * inv116;
+        float fz = zr > CieConstants.Epsilon ? TensorPrimitives_.PowOperator.Invoke(zr, in cubeRoot) : ((CieConstants.Kappa * zr) + 16F) * inv116;
 
         float l = (116F * fy) - 16F;
         float a = 500F * (fx - fy);

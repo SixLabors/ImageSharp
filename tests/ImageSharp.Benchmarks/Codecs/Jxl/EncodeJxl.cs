@@ -18,8 +18,8 @@ namespace SixLabors.ImageSharp.Benchmarks.Codecs.Jxl;
 /// Compares complete single-threaded encoding of the same unassociated sRGB eight-bit RGBA pixels.
 /// </summary>
 /// <remarks>
-/// Both encoders use the selected reconstruction distance and preserve transparent colors.
-/// The native reference uses effort two for progressive lossless output and effort one for the other settings.
+/// Both encoders use the selected reconstruction distance and effort, and preserve transparent colors. Effort one of libjxl writes
+/// progressive lossless output with its fast lossless mode, which ignores the progressive setting, so both encoders use effort two there.
 /// Both timed methods include encoder creation, encoding and disposal. Both write into one shared output stream.
 /// </remarks>
 [MarkdownExporter]
@@ -30,6 +30,11 @@ public unsafe class EncodeJxl
     /// The managed settings, with explicit color, distance and precision instead of decoded-file metadata.
     /// </summary>
     private ManagedEncoder encoder;
+
+    /// <summary>
+    /// The effort that both encoders use. Progressive lossless output at effort one uses effort two.
+    /// </summary>
+    private int effort;
 
     /// <summary>
     /// The contiguous source pixels shared by the managed image and the native frame input.
@@ -50,20 +55,30 @@ public unsafe class EncodeJxl
     /// <summary>
     /// Gets or sets the stored input decoded before benchmark measurement.
     /// </summary>
-    [Params(TestImages.Jxl.EmptyPalette, TestImages.Jxl.PermutedSections, TestImages.Jxl.ProgressiveAc, TestImages.Jxl.Dice)]
+    [Params(TestImages.Jxl.Dice, TestImages.Jxl.EmptyPalette)]
     public string TestImage { get; set; }
 
     /// <summary>
-    /// Gets or sets the reconstruction distance. Zero selects lossless encoding; one selects lossy encoding.
+    /// Gets the lossless and lossy settings tested on each input by both encoders.
     /// </summary>
-    [Params(0F, 1F)]
-    public float Distance { get; set; }
+    public static IEnumerable<EncodingCase> EncodingCases =>
+    [
+        new(0F, false, 1),
+        new(0F, false, 3),
+        new(0F, false, 5),
+        new(0F, true, 3),
+        new(1F, false, 1),
+        new(1F, false, 3),
+        new(1F, false, 5),
+        new(1F, false, 7),
+        new(1F, true, 5)
+    ];
 
     /// <summary>
-    /// Gets or sets whether both encoders write progressive output.
+    /// Gets or sets the settings that both encoders use for this case.
     /// </summary>
-    [Params(false, true)]
-    public bool Progressive { get; set; }
+    [ParamsSource(nameof(EncodingCases))]
+    public EncodingCase Settings { get; set; }
 
     /// <summary>
     /// Loads equivalent source pixels before measurement.
@@ -71,12 +86,16 @@ public unsafe class EncodeJxl
     [GlobalSetup]
     public void ReadImages()
     {
+        // Both encoders use the same effort, so both run the same entropy settings.
+        EncodingCase settings = this.Settings;
+        this.effort = settings.Distance == 0 && settings.Progressive && settings.Effort == 1 ? 2 : settings.Effort;
         this.encoder = new()
         {
             ColorType = JxlColorType.Rgb,
             BitDepth = new(8, 0),
-            Distance = this.Distance,
-            Progressive = this.Progressive,
+            Distance = settings.Distance,
+            Effort = this.effort,
+            Progressive = settings.Progressive,
             SkipMetadata = true,
             TransparentColorMode = TransparentColorMode.Preserve
         };
@@ -84,7 +103,7 @@ public unsafe class EncodeJxl
         byte[] bytes = File.ReadAllBytes(Path.Combine(TestEnvironment.InputImagesDirectoryFullPath, this.TestImage));
         DecoderOptions options = new(Configuration.Default) { SkipMetadata = true, ColorProfileHandling = ColorProfileHandling.Convert };
         using Image<Rgba32> decoded = Image.Load<Rgba32>(options, bytes);
-        this.pixels = new Rgba32[checked(decoded.Width * decoded.Height)];
+        this.pixels = new Rgba32[decoded.Width * decoded.Height];
         decoded.CopyPixelDataTo(this.pixels);
 
         // Both encoders read this same array. The image view has fresh metadata because conversion above produced sRGB pixels.
@@ -93,9 +112,9 @@ public unsafe class EncodeJxl
         this.outputStream = new MemoryStream();
 
         uint version = NativeJxl.JxlEncoderVersion();
-        int effort = this.Distance == 0 && this.Progressive ? 2 : 1;
-        Console.WriteLine($"libjxl {version / 1000000}.{(version / 1000) % 1000}.{version % 1000}; effort {effort}, distance {this.Distance}, one thread.");
-        Console.WriteLine($"Progressive: {this.Progressive}.");
+        string nativeVersion = $"{version / 1000000}.{(version / 1000) % 1000}.{version % 1000}";
+        Console.WriteLine($"libjxl {nativeVersion}; effort {this.effort}, distance {settings.Distance}, one thread.");
+        Console.WriteLine($"Progressive: {settings.Progressive}.");
         Console.WriteLine($"{this.TestImage}: {this.image.Width} x {this.image.Height}, unassociated sRGB RGBA8.");
     }
 
@@ -141,6 +160,7 @@ public unsafe class EncodeJxl
     /// <param name="output">The stream that receives complete encoded bytes.</param>
     private void EncodeLibjxl(MemoryStream output)
     {
+        EncodingCase options = this.Settings;
         global::JxlNet.JxlEncoder* native = NativeJxl.JxlEncoderCreate(null);
         if (native is null)
         {
@@ -162,7 +182,7 @@ public unsafe class EncodeJxl
             info.num_extra_channels = 1;
             info.alpha_bits = 8;
             info.alpha_premultiplied = 0;
-            info.uses_original_profile = this.Distance == 0 ? 1 : 0;
+            info.uses_original_profile = options.Distance == 0 ? 1 : 0;
             Check(NativeJxl.JxlEncoderSetBasicInfo(native, &info));
 
             JxlColorEncoding color;
@@ -175,20 +195,31 @@ public unsafe class EncodeJxl
                 throw new OutOfMemoryException("libjxl could not allocate frame settings.");
             }
 
-            Check(NativeJxl.JxlEncoderSetFrameLossless(settings, this.Distance == 0 ? 1 : 0));
-            Check(NativeJxl.JxlEncoderSetFrameDistance(settings, this.Distance));
+            Check(NativeJxl.JxlEncoderSetFrameLossless(settings, options.Distance == 0 ? 1 : 0));
+            Check(NativeJxl.JxlEncoderSetFrameDistance(settings, options.Distance));
             Check(NativeJxl.JxlEncoderSetExtraChannelDistance(settings, 0, 0F));
 
-            // Effort one's fast lossless path always writes one pass and ignores RESPONSIVE. Effort two
-            // selects the ordinary modular encoder so the requested progressive lossless setting takes effect.
-            int effort = this.Distance == 0 && this.Progressive ? 2 : 1;
-            Check(NativeJxl.JxlEncoderFrameSettingsSetOption(settings, JxlEncoderFrameSettingId.JXL_ENC_FRAME_SETTING_EFFORT, effort));
+            // Effort one's fast lossless path always writes one pass and ignores RESPONSIVE, so progressive lossless output uses effort
+            // two. The managed encoder uses the same effort.
+            Check(NativeJxl.JxlEncoderFrameSettingsSetOption(settings, JxlEncoderFrameSettingId.JXL_ENC_FRAME_SETTING_EFFORT, this.effort));
 
             // Native lossless output uses modular Squeeze progression. Lossy output uses VarDCT spectral AC passes.
-            Check(NativeJxl.JxlEncoderFrameSettingsSetOption(
-                settings,
-                this.Distance == 0 ? JxlEncoderFrameSettingId.JXL_ENC_FRAME_SETTING_RESPONSIVE : JxlEncoderFrameSettingId.JXL_ENC_FRAME_SETTING_PROGRESSIVE_AC,
-                this.Progressive ? 1 : 0));
+            JxlEncoderFrameSettingId progressiveOption = options.Distance == 0
+                ? JxlEncoderFrameSettingId.JXL_ENC_FRAME_SETTING_RESPONSIVE
+                : JxlEncoderFrameSettingId.JXL_ENC_FRAME_SETTING_PROGRESSIVE_AC;
+
+            Check(NativeJxl.JxlEncoderFrameSettingsSetOption(settings, progressiveOption, options.Progressive ? 1 : 0));
+
+            // The managed progressive option also writes the groups center first, writes no patches, and writes lossy DC in an LF frame.
+            if (options.Progressive)
+            {
+                Check(NativeJxl.JxlEncoderFrameSettingsSetOption(settings, JxlEncoderFrameSettingId.JXL_ENC_FRAME_SETTING_GROUP_ORDER, 1));
+                Check(NativeJxl.JxlEncoderFrameSettingsSetOption(settings, JxlEncoderFrameSettingId.JXL_ENC_FRAME_SETTING_PATCHES, 0));
+                if (options.Distance > 0)
+                {
+                    Check(NativeJxl.JxlEncoderFrameSettingsSetOption(settings, JxlEncoderFrameSettingId.JXL_ENC_FRAME_SETTING_PROGRESSIVE_DC, 1));
+                }
+            }
 
             // Preserve RGB even where alpha is zero. The managed encoder uses TransparentColorMode.Preserve.
             Check(NativeJxl.JxlEncoderFrameSettingsSetOption(settings, JxlEncoderFrameSettingId.JXL_ENC_FRAME_SETTING_KEEP_INVISIBLE, 1));
@@ -207,7 +238,7 @@ public unsafe class EncodeJxl
                 fixed (byte* storage = buffer)
                 {
                     // Pin the shared source for the complete operation. Native input preparation and any internal copies remain measured.
-                    nuint length = checked((nuint)this.pixels.Length * (nuint)Unsafe.SizeOf<Rgba32>());
+                    nuint length = (nuint)this.pixels.Length * (nuint)Unsafe.SizeOf<Rgba32>();
                     Check(NativeJxl.JxlEncoderAddImageFrame(settings, &format, input, length));
                     NativeJxl.JxlEncoderCloseInput(native);
                     while (true)
@@ -215,7 +246,7 @@ public unsafe class EncodeJxl
                         byte* next = storage;
                         nuint available = (nuint)buffer.Length;
                         JxlEncoderStatus status = NativeJxl.JxlEncoderProcessOutput(native, &next, &available);
-                        output.Write(buffer[..(buffer.Length - checked((int)available))]);
+                        output.Write(buffer[..(buffer.Length - (int)available)]);
                         if (status == JxlEncoderStatus.JXL_ENC_SUCCESS)
                         {
                             break;
@@ -248,66 +279,83 @@ public unsafe class EncodeJxl
         }
     }
 
-    /* Results 12.11.2026
-    BenchmarkDotNet v0.15.8, Windows 11 (10.0.26300.9818)
-    AMD RYZEN AI MAX+ 395 w/ Radeon 8060S 3.00GHz, 1 CPU, 32 logical and 16 physical cores
-    .NET SDK 11.0.100-preview.7.26381.103
-      [Host]     : .NET 10.0.14 (10.0.14, 10.0.1426.52326), X64 RyuJIT x86-64-v4
-      Job-RCQXAA : .NET 10.0.14 (10.0.14, 10.0.1426.52326), X64 RyuJIT x86-64-v4
+    /// <summary>
+    /// The encoding settings for a single benchmark case.
+    /// </summary>
+    /// <param name="distance">The reconstruction distance.</param>
+    /// <param name="progressive">Whether to write progressive output.</param>
+    /// <param name="effort">The encoding effort.</param>
+    public readonly struct EncodingCase(float distance, bool progressive, int effort)
+    {
+        /// <summary>
+        /// Gets the reconstruction distance. Zero selects lossless encoding and one selects lossy encoding.
+        /// </summary>
+        public float Distance { get; } = distance;
 
+        /// <summary>
+        /// Gets a value indicating whether to write progressive output.
+        /// </summary>
+        public bool Progressive { get; } = progressive;
+
+        /// <summary>
+        /// Gets the encoding effort.
+        /// </summary>
+        public int Effort { get; } = effort;
+
+        /// <summary>
+        /// Returns the settings as they appear in the benchmark report.
+        /// </summary>
+        /// <returns>The distance, progressive mode and effort.</returns>
+        public override string ToString()
+            => FormattableString.Invariant($"Distance: {this.Distance}, Progressive: {this.Progressive}, Effort: {this.Effort}");
+    }
+
+    /* Results 05.12.2026
+    BenchmarkDotNet v0.15.8, Windows 11 (10.0.26300.10075)
+    AMD RYZEN AI MAX+ 395 w/ Radeon 8060S 3.00GHz, 1 CPU, 32 logical and 16 physical cores
+    .NET SDK 11.0.100
+    [Host]     : .NET 10.0.15 (10.0.15, 10.0.1526.53008), X64 RyuJIT x86-64-v4
+    Job-RCQXAA : .NET 10.0.15 (10.0.15, 10.0.1526.53008), X64 RyuJIT x86-64-v4
     Arguments=/p:DebugType=portable  IterationCount=3  LaunchCount=1
     WarmupCount=3
 
-    | Method     | TestImage                 | Distance | Progressive | Mean       | Error       | StdDev    | Ratio | RatioSD | Gen0     | Gen1     | Gen2     | Allocated | Alloc Ratio |
-    |----------- |-------------------------- |--------- |------------ |-----------:|------------:|----------:|------:|--------:|---------:|---------:|---------:|----------:|------------:|
-    | ImageSharp | Jxl/dice.jxl              | 0        | False       |   4.416 ms |   0.5669 ms | 0.0311 ms |  0.52 |    0.00 |   7.8125 |   7.8125 |   7.8125 |   10959 B |       40.29 |
-    | Libjxl     | Jxl/dice.jxl              | 0        | False       |   8.532 ms |   1.2719 ms | 0.0697 ms |  1.00 |    0.01 |        - |        - |        - |     272 B |        1.00 |
-    |            |                           |          |             |            |             |           |       |         |          |          |          |           |             |
-    | ImageSharp | Jxl/dice.jxl              | 0        | True        |   5.396 ms |   0.4826 ms | 0.0265 ms |  0.15 |    0.00 |  15.6250 |  15.6250 |  15.6250 |   21131 B |       28.91 |
-    | Libjxl     | Jxl/dice.jxl              | 0        | True        |  36.439 ms |   2.0891 ms | 0.1145 ms |  1.00 |    0.00 |        - |        - |        - |     731 B |        1.00 |
-    |            |                           |          |             |            |             |           |       |         |          |          |          |           |             |
-    | ImageSharp | Jxl/dice.jxl              | 1        | False       |   5.157 ms |   1.3154 ms | 0.0721 ms |  0.24 |    0.00 |  15.6250 |  15.6250 |  15.6250 |    8770 B |       21.87 |
-    | Libjxl     | Jxl/dice.jxl              | 1        | False       |  21.226 ms |   4.2897 ms | 0.2351 ms |  1.00 |    0.01 |        - |        - |        - |     401 B |        1.00 |
-    |            |                           |          |             |            |             |           |       |         |          |          |          |           |             |
-    | ImageSharp | Jxl/dice.jxl              | 1        | True        |   5.184 ms |   1.0561 ms | 0.0579 ms |  0.17 |    0.00 |  15.6250 |  15.6250 |  15.6250 |    8770 B |       21.87 |
-    | Libjxl     | Jxl/dice.jxl              | 1        | True        |  29.779 ms |   1.8818 ms | 0.1031 ms |  1.00 |    0.00 |        - |        - |        - |     401 B |        1.00 |
-    |            |                           |          |             |            |             |           |       |         |          |          |          |           |             |
-    | ImageSharp | Jxl/has_permutation.jxl   | 0        | False       |   5.908 ms |   0.4359 ms | 0.0239 ms |  0.27 |    0.00 |   7.8125 |   7.8125 |   7.8125 |   11138 B |       27.78 |
-    | Libjxl     | Jxl/has_permutation.jxl   | 0        | False       |  21.489 ms |   0.5220 ms | 0.0286 ms |  1.00 |    0.00 |        - |        - |        - |     401 B |        1.00 |
-    |            |                           |          |             |            |             |           |       |         |          |          |          |           |             |
-    | ImageSharp | Jxl/has_permutation.jxl   | 0        | True        |  13.321 ms |   0.8920 ms | 0.0489 ms |  0.10 |    0.00 |  31.2500 |  31.2500 |  31.2500 |   10451 B |        4.75 |
-    | Libjxl     | Jxl/has_permutation.jxl   | 0        | True        | 139.785 ms |  10.9720 ms | 0.6014 ms |  1.00 |    0.01 |        - |        - |        - |    2198 B |        1.00 |
-    |            |                           |          |             |            |             |           |       |         |          |          |          |           |             |
-    | ImageSharp | Jxl/has_permutation.jxl   | 1        | False       |  21.953 ms |   9.0182 ms | 0.4943 ms |  0.29 |    0.01 |  62.5000 |  62.5000 |  62.5000 |   11102 B |        8.42 |
-    | Libjxl     | Jxl/has_permutation.jxl   | 1        | False       |  75.391 ms |   9.5058 ms | 0.5210 ms |  1.00 |    0.01 |        - |        - |        - |    1318 B |        1.00 |
-    |            |                           |          |             |            |             |           |       |         |          |          |          |           |             |
-    | ImageSharp | Jxl/has_permutation.jxl   | 1        | True        |  30.069 ms |  20.8179 ms | 1.1411 ms |  0.23 |    0.02 |  62.5000 |  62.5000 |  62.5000 |   11135 B |        5.07 |
-    | Libjxl     | Jxl/has_permutation.jxl   | 1        | True        | 132.523 ms | 163.2294 ms | 8.9472 ms |  1.00 |    0.08 |        - |        - |        - |    2198 B |        1.00 |
-    |            |                           |          |             |            |             |           |       |         |          |          |          |           |             |
-    | ImageSharp | Jxl/issue648_palette0.jxl | 0        | False       |  15.571 ms |   2.1124 ms | 0.1158 ms |  0.41 |    0.01 |  31.2500 |  31.2500 |  31.2500 |   36222 B |       49.55 |
-    | Libjxl     | Jxl/issue648_palette0.jxl | 0        | False       |  37.653 ms |  21.5425 ms | 1.1808 ms |  1.00 |    0.04 |        - |        - |        - |     731 B |        1.00 |
-    |            |                           |          |             |            |             |           |       |         |          |          |          |           |             |
-    | ImageSharp | Jxl/issue648_palette0.jxl | 0        | True        |  20.627 ms |   1.5929 ms | 0.0873 ms |  0.12 |    0.00 |  62.5000 |  62.5000 |  62.5000 |   12447 B |        5.66 |
-    | Libjxl     | Jxl/issue648_palette0.jxl | 0        | True        | 165.912 ms |  10.4955 ms | 0.5753 ms |  1.00 |    0.00 |        - |        - |        - |    2198 B |        1.00 |
-    |            |                           |          |             |            |             |           |       |         |          |          |          |           |             |
-    | ImageSharp | Jxl/issue648_palette0.jxl | 1        | False       |  21.051 ms |   5.7083 ms | 0.3129 ms |  0.31 |    0.00 |  62.5000 |  62.5000 |  62.5000 |   10894 B |        9.30 |
-    | Libjxl     | Jxl/issue648_palette0.jxl | 1        | False       |  67.920 ms |  10.6730 ms | 0.5850 ms |  1.00 |    0.01 |        - |        - |        - |    1171 B |        1.00 |
-    |            |                           |          |             |            |             |           |       |         |          |          |          |           |             |
-    | ImageSharp | Jxl/issue648_palette0.jxl | 1        | True        |  25.149 ms |   4.0404 ms | 0.2215 ms |  0.24 |    0.00 |  62.5000 |  62.5000 |  62.5000 |   10911 B |        6.11 |
-    | Libjxl     | Jxl/issue648_palette0.jxl | 1        | True        | 102.883 ms |  11.9190 ms | 0.6533 ms |  1.00 |    0.01 |        - |        - |        - |    1787 B |        1.00 |
-    |            |                           |          |             |            |             |           |       |         |          |          |          |           |             |
-    | ImageSharp | Jxl/progressive_ac.jxl    | 0        | False       |  29.919 ms |   2.5288 ms | 0.1386 ms |  0.39 |    0.00 |  31.2500 |  31.2500 |  31.2500 |   36222 B |       27.48 |
-    | Libjxl     | Jxl/progressive_ac.jxl    | 0        | False       |  77.084 ms |   3.6761 ms | 0.2015 ms |  1.00 |    0.00 |        - |        - |        - |    1318 B |        1.00 |
-    |            |                           |          |             |            |             |           |       |         |          |          |          |           |             |
-    | ImageSharp | Jxl/progressive_ac.jxl    | 0        | True        |  40.029 ms |   1.0292 ms | 0.0564 ms |  0.15 |    0.00 | 153.8462 | 153.8462 | 153.8462 |   26330 B |        6.19 |
-    | Libjxl     | Jxl/progressive_ac.jxl    | 0        | True        | 275.095 ms |  28.2466 ms | 1.5483 ms |  1.00 |    0.01 |        - |        - |        - |    4252 B |        1.00 |
-    |            |                           |          |             |            |             |           |       |         |          |          |          |           |             |
-    | ImageSharp | Jxl/progressive_ac.jxl    | 1        | False       |  41.247 ms |  29.3119 ms | 1.6067 ms |  0.27 |    0.01 | 153.8462 | 153.8462 | 153.8462 |   14381 B |        6.54 |
-    | Libjxl     | Jxl/progressive_ac.jxl    | 1        | False       | 150.854 ms |  30.4876 ms | 1.6711 ms |  1.00 |    0.01 |        - |        - |        - |    2198 B |        1.00 |
-    |            |                           |          |             |            |             |           |       |         |          |          |          |           |             |
-    | ImageSharp | Jxl/progressive_ac.jxl    | 1        | True        |  53.636 ms |   5.6686 ms | 0.3107 ms |  0.27 |    0.00 | 222.2222 | 222.2222 | 222.2222 |   16764 B |        5.81 |
-    | Libjxl     | Jxl/progressive_ac.jxl    | 1        | True        | 198.356 ms |  39.6413 ms | 2.1729 ms |  1.00 |    0.01 |        - |        - |        - |    2883 B |        1.00 |
-
-    Allocated reports managed memory only.
+    | Method     | TestImage                 | Distance | Progressive | Effort |       Mean |     StdDev | Ratio |
+    |------------|---------------------------|----------|-------------|--------|-----------:|-----------:|------:|
+    | ImageSharp | Jxl/dice.jxl              | 0        | False       | 1      |   2.639 ms |  0.0284 ms |  0.29 |
+    | Libjxl     | Jxl/dice.jxl              | 0        | False       | 1      |   9.095 ms |  0.1792 ms |  1.00 |
+    | ImageSharp | Jxl/dice.jxl              | 0        | False       | 3      |  45.437 ms |  0.7545 ms |  0.70 |
+    | Libjxl     | Jxl/dice.jxl              | 0        | False       | 3      |  64.898 ms |  1.0681 ms |  1.00 |
+    | ImageSharp | Jxl/dice.jxl              | 0        | False       | 5      | 148.623 ms |  5.0373 ms |  0.63 |
+    | Libjxl     | Jxl/dice.jxl              | 0        | False       | 5      | 235.742 ms |  4.1030 ms |  1.00 |
+    | ImageSharp | Jxl/dice.jxl              | 0        | True        | 3      |  46.728 ms |  1.2658 ms |  0.61 |
+    | Libjxl     | Jxl/dice.jxl              | 0        | True        | 3      |  76.329 ms |  3.0298 ms |  1.00 |
+    | ImageSharp | Jxl/dice.jxl              | 1        | False       | 1      |   7.998 ms |  0.0390 ms |  0.34 |
+    | Libjxl     | Jxl/dice.jxl              | 1        | False       | 1      |  23.397 ms |  0.3313 ms |  1.00 |
+    | ImageSharp | Jxl/dice.jxl              | 1        | False       | 3      |  19.656 ms |  2.7232 ms |  0.57 |
+    | Libjxl     | Jxl/dice.jxl              | 1        | False       | 3      |  34.747 ms |  0.2641 ms |  1.00 |
+    | ImageSharp | Jxl/dice.jxl              | 1        | False       | 5      |  90.468 ms |  7.7220 ms |  0.73 |
+    | Libjxl     | Jxl/dice.jxl              | 1        | False       | 5      | 123.802 ms |  5.6043 ms |  1.00 |
+    | ImageSharp | Jxl/dice.jxl              | 1        | False       | 7      | 193.586 ms | 25.4957 ms |  0.86 |
+    | Libjxl     | Jxl/dice.jxl              | 1        | False       | 7      | 226.431 ms |  3.0206 ms |  1.00 |
+    | ImageSharp | Jxl/dice.jxl              | 1        | True        | 5      |  61.096 ms |  3.6410 ms |  0.45 |
+    | Libjxl     | Jxl/dice.jxl              | 1        | True        | 5      | 136.417 ms | 10.3285 ms |  1.00 |
+    | ImageSharp | Jxl/issue648_palette0.jxl | 0        | False       | 1      |  10.561 ms |  0.3112 ms |  0.26 |
+    | Libjxl     | Jxl/issue648_palette0.jxl | 0        | False       | 1      |  40.760 ms |  1.0867 ms |  1.00 |
+    | ImageSharp | Jxl/issue648_palette0.jxl | 0        | False       | 3      | 173.065 ms |  4.7962 ms |  0.68 |
+    | Libjxl     | Jxl/issue648_palette0.jxl | 0        | False       | 3      | 255.289 ms | 14.2067 ms |  1.00 |
+    | ImageSharp | Jxl/issue648_palette0.jxl | 0        | False       | 5      | 558.823 ms |  9.9998 ms |  0.62 |
+    | Libjxl     | Jxl/issue648_palette0.jxl | 0        | False       | 5      | 896.221 ms | 40.2013 ms |  1.00 |
+    | ImageSharp | Jxl/issue648_palette0.jxl | 0        | True        | 3      | 186.801 ms |  4.4501 ms |  0.61 |
+    | Libjxl     | Jxl/issue648_palette0.jxl | 0        | True        | 3      | 306.693 ms |  8.5875 ms |  1.00 |
+    | ImageSharp | Jxl/issue648_palette0.jxl | 1        | False       | 1      |  23.184 ms |  0.0928 ms |  0.33 |
+    | Libjxl     | Jxl/issue648_palette0.jxl | 1        | False       | 1      |  69.511 ms |  0.7335 ms |  1.00 |
+    | ImageSharp | Jxl/issue648_palette0.jxl | 1        | False       | 3      |  67.542 ms |  3.9083 ms |  0.56 |
+    | Libjxl     | Jxl/issue648_palette0.jxl | 1        | False       | 3      | 121.815 ms |  6.7280 ms |  1.00 |
+    | ImageSharp | Jxl/issue648_palette0.jxl | 1        | False       | 5      | 225.867 ms |  5.3618 ms |  0.41 |
+    | Libjxl     | Jxl/issue648_palette0.jxl | 1        | False       | 5      | 547.311 ms | 23.7645 ms |  1.00 |
+    | ImageSharp | Jxl/issue648_palette0.jxl | 1        | False       | 7      | 469.506 ms | 16.8563 ms |  0.61 |
+    | Libjxl     | Jxl/issue648_palette0.jxl | 1        | False       | 7      | 773.136 ms | 61.4656 ms |  1.00 |
+    | ImageSharp | Jxl/issue648_palette0.jxl | 1        | True        | 5      | 204.619 ms |  1.7832 ms |  0.45 |
+    | Libjxl     | Jxl/issue648_palette0.jxl | 1        | True        | 5      | 456.544 ms |  0.3576 ms |  1.00 |
     */
 }

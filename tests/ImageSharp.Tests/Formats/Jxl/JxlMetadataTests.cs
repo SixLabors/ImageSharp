@@ -309,7 +309,7 @@ public class JxlMetadataTests
     }
 
     /// <summary>
-    /// Verifies exact JPEG XL timing, bounded shared durations and replacement behavior through the frame metadata API.
+    /// Verifies exact JPEG XL timing, bounded shared durations, and the blend and disposal modes through the frame metadata API.
     /// </summary>
     /// <param name="numerator">The exact duration numerator.</param>
     /// <param name="denominator">The exact duration denominator.</param>
@@ -328,12 +328,16 @@ public class JxlMetadataTests
     [InlineData(-1L, -2L, 5000000L, -1L, -2L)]
     [InlineData(long.MinValue, long.MinValue, 10000000L, long.MinValue, long.MinValue)]
     [InlineData(1L, long.MaxValue, 0L, 1L, long.MaxValue)]
-    public void FrameMetadataRetainsDisplayDelayWithoutRepeatingNativeBlending(
+    public void FrameMetadataRetainsDisplayDelayAndModes(
         long numerator, long denominator, long ticks, long encodingNumerator, long encodingDenominator)
     {
         ImageFrameMetadata frameMetadata = new();
         JxlFrameMetadata source = frameMetadata.GetFormatMetadata(JxlFormat.Instance);
         source.FrameDelay = new LongRational(numerator, denominator);
+
+        // Values other than the defaults show that the modes pass through the clone and the shared metadata.
+        source.BlendMode = FrameBlendMode.Over;
+        source.DisposalMode = FrameDisposalMode.RestoreToPrevious;
 
         JxlFrameMetadata clone = frameMetadata.DeepClone().GetFormatMetadata(JxlFormat.Instance);
         FormatConnectingFrameMetadata connecting = clone.ToFormatConnectingFrameMetadata();
@@ -342,8 +346,10 @@ public class JxlMetadataTests
         Assert.NotSame(source, clone);
         Assert.Equal(new LongRational(numerator, denominator), clone.FrameDelay);
         Assert.Equal(TimeSpan.FromTicks(ticks), connecting.Duration);
-        Assert.Equal(FrameBlendMode.Source, connecting.BlendMode);
-        Assert.Equal(FrameDisposalMode.DoNotDispose, connecting.DisposalMode);
+        Assert.Equal(FrameBlendMode.Over, connecting.BlendMode);
+        Assert.Equal(FrameDisposalMode.RestoreToPrevious, connecting.DisposalMode);
+        Assert.Equal(FrameBlendMode.Over, restored.BlendMode);
+        Assert.Equal(FrameDisposalMode.RestoreToPrevious, restored.DisposalMode);
 
         // Only the shared duration loses fractional ticks or values beyond TimeSpan's range.
         // Cloning and conversion must leave the original JPEG XL fraction unchanged.

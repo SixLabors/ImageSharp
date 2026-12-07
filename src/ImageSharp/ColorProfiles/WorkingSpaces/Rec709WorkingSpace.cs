@@ -12,14 +12,6 @@ namespace SixLabors.ImageSharp.ColorProfiles.WorkingSpaces;
 /// </summary>
 public sealed class Rec709WorkingSpace : RgbWorkingSpace
 {
-    // The coefficients do not depend on the RGB primaries or white point. Prepare the two wrapped
-    // operations once; the existing companding traversal retains alpha and handles every SIMD width.
-    private static readonly CompandingUtilities.SymmetricOperator<Rec709Companding.ExpandOperator> SymmetricExpand = new(
-        new Rec709Companding.ExpandOperator(Rec709Companding.NonlinearScale, Rec709Companding.NonlinearOffset, Rec709Companding.NonlinearThreshold));
-
-    private static readonly CompandingUtilities.SymmetricOperator<Rec709Companding.CompressOperator> SymmetricCompress = new(
-        new Rec709Companding.CompressOperator(Rec709Companding.NonlinearScale, Rec709Companding.NonlinearOffset, Rec709Companding.LinearThreshold));
-
     /// <summary>
     /// Initializes a new instance of the <see cref="Rec709WorkingSpace" /> class.
     /// </summary>
@@ -52,7 +44,9 @@ public sealed class Rec709WorkingSpace : RgbWorkingSpace
     {
         if (this.UseSymmetricCurves)
         {
-            CompandingUtilities.Compand(vectors, SymmetricCompress, PixelColorRange.Extended);
+            CompandingUtilities.Compress<CompandingUtilities.SymmetricCurve<Rec709Companding.Curve<Rec709Companding.Coefficients>>>(
+                vectors,
+                PixelColorRange.Extended);
         }
         else
         {
@@ -65,7 +59,9 @@ public sealed class Rec709WorkingSpace : RgbWorkingSpace
     {
         if (this.UseSymmetricCurves)
         {
-            CompandingUtilities.Compand(vectors, SymmetricExpand, PixelColorRange.Extended);
+            CompandingUtilities.Expand<CompandingUtilities.SymmetricCurve<Rec709Companding.Curve<Rec709Companding.Coefficients>>>(
+                vectors,
+                PixelColorRange.Extended);
         }
         else
         {
@@ -76,13 +72,17 @@ public sealed class Rec709WorkingSpace : RgbWorkingSpace
     /// <inheritdoc/>
     public override Vector4 Compress(Vector4 vector)
         => this.UseSymmetricCurves
-            ? CompandingUtilities.Compand(vector, SymmetricCompress, PixelColorRange.Extended)
+            ? CompandingUtilities.Compress<CompandingUtilities.SymmetricCurve<Rec709Companding.Curve<Rec709Companding.Coefficients>>>(
+                    vector,
+                    PixelColorRange.Extended)
             : Rec709Companding.Compress(vector);
 
     /// <inheritdoc/>
     public override Vector4 Expand(Vector4 vector)
         => this.UseSymmetricCurves
-            ? CompandingUtilities.Compand(vector, SymmetricExpand, PixelColorRange.Extended)
+            ? CompandingUtilities.Expand<CompandingUtilities.SymmetricCurve<Rec709Companding.Curve<Rec709Companding.Coefficients>>>(
+                    vector,
+                    PixelColorRange.Extended)
             : Rec709Companding.Expand(vector);
 
     /// <inheritdoc/>

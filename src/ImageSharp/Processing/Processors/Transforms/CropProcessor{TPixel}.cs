@@ -2,8 +2,6 @@
 // Licensed under the Six Labors Split License.
 
 using System.Numerics;
-using System.Runtime.CompilerServices;
-using SixLabors.ImageSharp.Advanced;
 using SixLabors.ImageSharp.Memory;
 using SixLabors.ImageSharp.PixelFormats;
 
@@ -47,58 +45,8 @@ internal class CropProcessor<TPixel> : TransformProcessor<TPixel>
     /// <inheritdoc/>
     protected override void OnFrameApply(ImageFrame<TPixel> source, ImageFrame<TPixel> destination)
     {
-        // Handle crop dimensions identical to the original
-        if (source.Width == destination.Width
-            && source.Height == destination.Height
-            && this.SourceRectangle == this.cropRectangle)
-        {
-            // the cloned will be blank here copy all the pixel data over
-            source.PixelBuffer.CopyTo(destination.PixelBuffer);
-            return;
-        }
-
-        Rectangle bounds = this.cropRectangle;
-
-        // Copying is too cheap to benefit from parallelization;
-        // the overhead exceeds the work per task. See #3111.
-        RowOperation operation = new(bounds, source.PixelBuffer, destination.PixelBuffer);
-
-        for (int y = bounds.Top; y < bounds.Bottom; y++)
-        {
-            operation.Invoke(y);
-        }
-    }
-
-    /// <summary>
-    /// A <see langword="struct"/> implementing the processor logic for <see cref="CropProcessor{T}"/>.
-    /// </summary>
-    private readonly struct RowOperation : IRowOperation
-    {
-        private readonly Rectangle bounds;
-        private readonly Buffer2D<TPixel> source;
-        private readonly Buffer2D<TPixel> destination;
-
-        /// <summary>
-        /// Initializes a new instance of the <see cref="RowOperation"/> struct.
-        /// </summary>
-        /// <param name="bounds">The target processing bounds for the current instance.</param>
-        /// <param name="source">The source <see cref="Image{TPixel}"/> for the current instance.</param>
-        /// <param name="destination">The destination <see cref="Image{TPixel}"/> for the current instance.</param>
-        [MethodImpl(InliningOptions.ShortMethod)]
-        public RowOperation(Rectangle bounds, Buffer2D<TPixel> source, Buffer2D<TPixel> destination)
-        {
-            this.bounds = bounds;
-            this.source = source;
-            this.destination = destination;
-        }
-
-        /// <inheritdoc/>
-        [MethodImpl(InliningOptions.ShortMethod)]
-        public void Invoke(int y)
-        {
-            Span<TPixel> sourceRow = this.source.DangerousGetRowSpan(y)[this.bounds.Left..];
-            Span<TPixel> targetRow = this.destination.DangerousGetRowSpan(y - this.bounds.Top);
-            sourceRow[..this.bounds.Width].CopyTo(targetRow);
-        }
+        // The destination has the crop size. A crop of the full frame takes the whole-buffer path of the region copy.
+        // Copying is too cheap to benefit from parallelization. The overhead is larger than the work per task. See #3111.
+        source.PixelBuffer.GetRegion(this.cropRectangle).CopyTo(destination.PixelBuffer.GetRegion());
     }
 }

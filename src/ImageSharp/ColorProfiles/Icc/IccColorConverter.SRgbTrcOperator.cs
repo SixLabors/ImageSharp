@@ -40,9 +40,9 @@ internal static partial class IccColorConverter
         /// <inheritdoc/>
         public Vector4 Convert(Vector4 value)
         {
-            value.X = this.curve0.Invoke(value.X);
-            value.Y = this.curve1.Invoke(value.Y);
-            value.Z = this.curve2.Invoke(value.Z);
+            value.X = SRgbCurveOperator.Invoke(value.X, in this.curve0);
+            value.Y = SRgbCurveOperator.Invoke(value.Y, in this.curve1);
+            value.Z = SRgbCurveOperator.Invoke(value.Z, in this.curve2);
             return value;
         }
 
@@ -51,9 +51,9 @@ internal static partial class IccColorConverter
         public void Convert(ref Vector128<float> x, ref Vector128<float> y, ref Vector128<float> z, ref Vector128<float> w)
         {
             // Setup selected this formula for every channel. Keep each profile's coefficients and fourth component.
-            x = this.curve0.Invoke(x);
-            y = this.curve1.Invoke(y);
-            z = this.curve2.Invoke(z);
+            x = SRgbCurveOperator.Invoke(x, in this.curve0);
+            y = SRgbCurveOperator.Invoke(y, in this.curve1);
+            z = SRgbCurveOperator.Invoke(z, in this.curve2);
         }
 
         /// <inheritdoc/>
@@ -61,9 +61,9 @@ internal static partial class IccColorConverter
         public void Convert(ref Vector256<float> x, ref Vector256<float> y, ref Vector256<float> z, ref Vector256<float> w)
         {
             // Setup selected this formula for every channel. Keep each profile's coefficients and fourth component.
-            x = this.curve0.Invoke(x);
-            y = this.curve1.Invoke(y);
-            z = this.curve2.Invoke(z);
+            x = SRgbCurveOperator.Invoke(x, in this.curve0);
+            y = SRgbCurveOperator.Invoke(y, in this.curve1);
+            z = SRgbCurveOperator.Invoke(z, in this.curve2);
         }
 
         /// <inheritdoc/>
@@ -71,9 +71,9 @@ internal static partial class IccColorConverter
         public void Convert(ref Vector512<float> x, ref Vector512<float> y, ref Vector512<float> z, ref Vector512<float> w)
         {
             // Setup selected this formula for every channel. Keep each profile's coefficients and fourth component.
-            x = this.curve0.Invoke(x);
-            y = this.curve1.Invoke(y);
-            z = this.curve2.Invoke(z);
+            x = SRgbCurveOperator.Invoke(x, in this.curve0);
+            y = SRgbCurveOperator.Invoke(y, in this.curve1);
+            z = SRgbCurveOperator.Invoke(z, in this.curve2);
         }
     }
 }

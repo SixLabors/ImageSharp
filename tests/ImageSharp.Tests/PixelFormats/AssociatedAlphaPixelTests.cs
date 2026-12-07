@@ -1015,7 +1015,8 @@ public class AssociatedToUnassociatedPackedPixelConversionTests
             for (int associated = 0; associated <= alpha; associated++)
             {
                 // This integer expression is the exact nearest 8-bit unassociated value for associated * 255 / alpha.
-                byte unassociated = alpha == 0 ? (byte)0 : (byte)(((associated * byte.MaxValue) + (alpha / 2)) / alpha);
+                // A midpoint rounds to the even value, as the byte packers do.
+                byte unassociated = alpha == 0 ? (byte)0 : (byte)DivideRoundToEven(associated * byte.MaxValue, alpha);
                 Rgba32P source = new((byte)associated, 0, 0, (byte)alpha);
                 Rgba32 expectedUnassociated = new(unassociated, 0, 0, (byte)alpha);
 
@@ -1040,7 +1041,7 @@ public class AssociatedToUnassociatedPackedPixelConversionTests
         {
             for (int associated = 0; associated <= alpha; associated++)
             {
-                byte unassociated = alpha == 0 ? (byte)0 : (byte)(((associated * byte.MaxValue) + (alpha / 2)) / alpha);
+                byte unassociated = alpha == 0 ? (byte)0 : (byte)DivideRoundToEven(associated * byte.MaxValue, alpha);
                 Rgba32P source = new((byte)associated, 0, 0, (byte)alpha);
                 Color color = Color.FromPixel(source);
                 sourcePixels[index++] = source;
@@ -1081,8 +1082,8 @@ public class AssociatedToUnassociatedPackedPixelConversionTests
         {
             for (int associated = 0; associated <= alpha; associated++)
             {
-                byte unassociated = alpha == 0 ? (byte)0 : (byte)(((associated * byte.MaxValue) + (alpha / 2)) / alpha);
-                byte unassociatedAlpha = (byte)(((alpha * byte.MaxValue) + 127) / 254);
+                byte unassociated = alpha == 0 ? (byte)0 : (byte)DivideRoundToEven(associated * byte.MaxValue, alpha);
+                byte unassociatedAlpha = (byte)DivideRoundToEven(alpha * byte.MaxValue, 254);
                 NormalizedByte4P source = CreateNormalizedByte4P(associated, 0, 0, alpha);
 
                 Rgba32 actualUnassociated = source.ToRgba32();
@@ -1106,8 +1107,8 @@ public class AssociatedToUnassociatedPackedPixelConversionTests
         {
             for (int associated = 0; associated <= alpha; associated++)
             {
-                byte unassociated = alpha == 0 ? (byte)0 : (byte)(((associated * byte.MaxValue) + (alpha / 2)) / alpha);
-                byte unassociatedAlpha = (byte)(((alpha * byte.MaxValue) + 127) / 254);
+                byte unassociated = alpha == 0 ? (byte)0 : (byte)DivideRoundToEven(associated * byte.MaxValue, alpha);
+                byte unassociatedAlpha = (byte)DivideRoundToEven(alpha * byte.MaxValue, 254);
                 NormalizedByte4P source = CreateNormalizedByte4P(associated, 0, 0, alpha);
                 Color color = Color.FromPixel(source);
                 sourcePixels[index++] = source;
@@ -1140,8 +1141,8 @@ public class AssociatedToUnassociatedPackedPixelConversionTests
         {
             for (int associated = 0; associated <= alpha; associated++)
             {
-                byte unassociated = alpha == 0 ? (byte)0 : (byte)(((associated * byte.MaxValue) + (alpha / 2)) / alpha);
-                byte unassociatedAlpha = (byte)(((alpha * byte.MaxValue) + 127) / 254);
+                byte unassociated = alpha == 0 ? (byte)0 : (byte)DivideRoundToEven(associated * byte.MaxValue, alpha);
+                byte unassociatedAlpha = (byte)DivideRoundToEven(alpha * byte.MaxValue, 254);
 
                 source[index] = CreateNormalizedByte4P(associated, 0, 0, alpha);
                 expectedUnassociated[index++] = new Bgra32(unassociated, 0, 0, unassociatedAlpha);
@@ -1186,7 +1187,8 @@ public class AssociatedToUnassociatedPackedPixelConversionTests
             for (int associated = 0; associated <= alpha; associated++)
             {
                 // This integer expression is the exact nearest 8-bit unassociated value for associated * 255 / alpha.
-                byte unassociated = alpha == 0 ? (byte)0 : (byte)(((associated * byte.MaxValue) + (alpha / 2)) / alpha);
+                // A midpoint rounds to the even value, as the byte packers do.
+                byte unassociated = alpha == 0 ? (byte)0 : (byte)DivideRoundToEven(associated * byte.MaxValue, alpha);
 
                 source[index] = createPixel((byte)associated, 0, 0, (byte)alpha);
                 expectedUnassociated[index++] = new Bgra32(unassociated, 0, 0, (byte)alpha);
@@ -1249,6 +1251,21 @@ public class AssociatedToUnassociatedPackedPixelConversionTests
             Assert.Equal(expected[i], TPixel.FromRgba32(source[i]));
             Assert.Equal(expected[i], Color.FromPixel(source[i]).ToPixel<TPixel>());
         }
+    }
+
+    /// <summary>
+    /// Divides two nonnegative integers and rounds the quotient to the nearest integer. A midpoint rounds to the even integer,
+    /// as the byte packers do. The integer arithmetic keeps the expected value independent of the floating-point implementation.
+    /// </summary>
+    /// <param name="numerator">The nonnegative numerator.</param>
+    /// <param name="denominator">The positive denominator.</param>
+    /// <returns>The rounded quotient.</returns>
+    private static int DivideRoundToEven(int numerator, int denominator)
+    {
+        int quotient = numerator / denominator;
+        int twiceRemainder = 2 * (numerator % denominator);
+
+        return twiceRemainder > denominator || (twiceRemainder == denominator && (quotient & 1) == 1) ? quotient + 1 : quotient;
     }
 
     private static NormalizedByte4P CreateNormalizedByte4P(int red, int green, int blue, int alpha)

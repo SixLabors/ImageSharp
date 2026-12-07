@@ -546,7 +546,10 @@ public class JxlDecoderTests
             // Vary the row end to cover vector remainders and scalar tails. Sentinel bytes detect a context
             // packing store that writes a complete register instead of its four, eight or sixteen valid bytes.
             contexts.AsSpan().Fill(byte.MaxValue);
-            varDct.DequantizeDcRow(
+
+            // The factors are the DC multipliers divided by 2 to the power of the extra precision. The expected bits use the extra
+            // precision 1.
+            JxlVarDctDecoder.DequantizeDcRow(
                 x[..length],
                 y[..length],
                 b[..length],
@@ -554,7 +557,12 @@ public class JxlDecoderTests
                 outputY.AsSpan(0, length),
                 outputB.AsSpan(0, length),
                 contexts.AsSpan(1, length),
-                1);
+                varDct.DcMultipliers * .5F,
+                varDct.DcCorrelationX,
+                varDct.DcCorrelationB,
+                varDct.GetDcThresholds(0),
+                varDct.GetDcThresholds(1),
+                varDct.GetDcThresholds(2));
 
             Assert.Equal(byte.MaxValue, contexts[0]);
             Assert.Equal(byte.MaxValue, contexts[length + 1]);
@@ -901,8 +909,8 @@ public class JxlDecoderTests
     }
 
     /// <summary>
-    /// Verifies that a damaged later frame header is damaged image data. The Strict and IgnoreAncillary modes throw. The IgnoreImageData mode keeps the canvases
-    /// that the decoder decoded before the damaged frame.
+    /// Verifies that a damaged later frame header is damaged image data. The Strict and IgnoreAncillary modes throw.
+    /// The IgnoreImageData mode keeps the canvases that the decoder decoded before the damaged frame.
     /// </summary>
     [Fact]
     public void DecodeRetainsCompleteFramesBeforeDamagedFrameHeader()

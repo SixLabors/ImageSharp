@@ -8,7 +8,7 @@ using SixLabors.ImageSharp.Common.Helpers;
 namespace SixLabors.ImageSharp.ColorProfiles.Companding;
 
 /// <content>
-/// Provides the shared component formulas and signed scalar and SIMD operators.
+/// Provides the shared component formulas and signed scalar and SIMD curves.
 /// </content>
 public static partial class PqCompanding
 {
@@ -101,7 +101,8 @@ public static partial class PqCompanding
     internal static float ExpandMagnitude(float value)
     {
         // Write x^(1/M) as 1+d. Evaluating expm1(log(x)/M) retains the small root offset before the PQ rational amplifies it.
-        float logarithm = MathF.Log(value) / M;
+        // The SIMD logarithm gives the same result as the SIMD overloads. Thus a remainder pixel does not depend on the row length.
+        float logarithm = Vector128.Log(Vector128.CreateScalarUnsafe(value)).ToScalar() / M;
 
         // Positive-light PQ has log(C1) <= logarithm < log(C2/C3), or approximately [-0.179202,0.008741].
         // The degree-seven expm1 series has truncation error below 2.661e-11 on that interval, before float rounding.
@@ -129,7 +130,7 @@ public static partial class PqCompanding
         // from amplifying its logarithm error by the full inverse exponent. Integer powers use the same ordered products in every width.
         float square = ratio * ratio;
         float cube = square * ratio;
-        return (cube * cube) * InverseInnerPower.Invoke(ratio);
+        return (cube * cube) * TensorPrimitives_.PowOperator.Invoke(ratio, in InverseInnerPower);
     }
 
     /// <summary>
@@ -161,7 +162,7 @@ public static partial class PqCompanding
 
         Vector128<float> square = Vector128.Multiply(ratio, ratio);
         Vector128<float> cube = Vector128.Multiply(square, ratio);
-        return Vector128.Multiply(Vector128.Multiply(cube, cube), InverseInnerPower.Invoke(ratio));
+        return Vector128.Multiply(Vector128.Multiply(cube, cube), TensorPrimitives_.PowOperator.Invoke(ratio, in InverseInnerPower));
     }
 
     /// <summary>
@@ -193,7 +194,7 @@ public static partial class PqCompanding
 
         Vector256<float> square = Vector256.Multiply(ratio, ratio);
         Vector256<float> cube = Vector256.Multiply(square, ratio);
-        return Vector256.Multiply(Vector256.Multiply(cube, cube), InverseInnerPower.Invoke(ratio));
+        return Vector256.Multiply(Vector256.Multiply(cube, cube), TensorPrimitives_.PowOperator.Invoke(ratio, in InverseInnerPower));
     }
 
     /// <summary>
@@ -225,7 +226,7 @@ public static partial class PqCompanding
 
         Vector512<float> square = Vector512.Multiply(ratio, ratio);
         Vector512<float> cube = Vector512.Multiply(square, ratio);
-        return Vector512.Multiply(Vector512.Multiply(cube, cube), InverseInnerPower.Invoke(ratio));
+        return Vector512.Multiply(Vector512.Multiply(cube, cube), TensorPrimitives_.PowOperator.Invoke(ratio, in InverseInnerPower));
     }
 
     /// <summary>
@@ -236,7 +237,7 @@ public static partial class PqCompanding
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     internal static float CompressMagnitude(float value)
     {
-        float power = InnerPower.Invoke(value);
+        float power = TensorPrimitives_.PowOperator.Invoke(value, in InnerPower);
         float numerator = C1 + (C2 * power);
         float denominator = 1F + (C3 * power);
         float ratio = numerator / denominator;
@@ -249,7 +250,7 @@ public static partial class PqCompanding
         float thirtySecond = sixteenth * sixteenth;
         float sixtyFourth = thirtySecond * thirtySecond;
         float integer = ((sixtyFourth * eighth) * fourth) * square;
-        return integer * OuterPower.Invoke(ratio);
+        return integer * TensorPrimitives_.PowOperator.Invoke(ratio, in OuterPower);
     }
 
     /// <summary>
@@ -260,7 +261,7 @@ public static partial class PqCompanding
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     internal static Vector128<float> CompressMagnitude(Vector128<float> value)
     {
-        Vector128<float> power = InnerPower.Invoke(value);
+        Vector128<float> power = TensorPrimitives_.PowOperator.Invoke(value, in InnerPower);
         Vector128<float> numerator = Vector128.Add(Vector128.Create(C1), Vector128.Multiply(Vector128.Create(C2), power));
         Vector128<float> denominator = Vector128.Add(Vector128.Create(1F), Vector128.Multiply(Vector128.Create(C3), power));
         Vector128<float> ratio = Vector128.Divide(numerator, denominator);
@@ -273,7 +274,7 @@ public static partial class PqCompanding
         Vector128<float> thirtySecond = Vector128.Multiply(sixteenth, sixteenth);
         Vector128<float> sixtyFourth = Vector128.Multiply(thirtySecond, thirtySecond);
         Vector128<float> integer = Vector128.Multiply(Vector128.Multiply(Vector128.Multiply(sixtyFourth, eighth), fourth), square);
-        return Vector128.Multiply(integer, OuterPower.Invoke(ratio));
+        return Vector128.Multiply(integer, TensorPrimitives_.PowOperator.Invoke(ratio, in OuterPower));
     }
 
     /// <summary>
@@ -284,7 +285,7 @@ public static partial class PqCompanding
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     internal static Vector256<float> CompressMagnitude(Vector256<float> value)
     {
-        Vector256<float> power = InnerPower.Invoke(value);
+        Vector256<float> power = TensorPrimitives_.PowOperator.Invoke(value, in InnerPower);
         Vector256<float> numerator = Vector256.Add(Vector256.Create(C1), Vector256.Multiply(Vector256.Create(C2), power));
         Vector256<float> denominator = Vector256.Add(Vector256.Create(1F), Vector256.Multiply(Vector256.Create(C3), power));
         Vector256<float> ratio = Vector256.Divide(numerator, denominator);
@@ -297,7 +298,7 @@ public static partial class PqCompanding
         Vector256<float> thirtySecond = Vector256.Multiply(sixteenth, sixteenth);
         Vector256<float> sixtyFourth = Vector256.Multiply(thirtySecond, thirtySecond);
         Vector256<float> integer = Vector256.Multiply(Vector256.Multiply(Vector256.Multiply(sixtyFourth, eighth), fourth), square);
-        return Vector256.Multiply(integer, OuterPower.Invoke(ratio));
+        return Vector256.Multiply(integer, TensorPrimitives_.PowOperator.Invoke(ratio, in OuterPower));
     }
 
     /// <summary>
@@ -308,7 +309,7 @@ public static partial class PqCompanding
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     internal static Vector512<float> CompressMagnitude(Vector512<float> value)
     {
-        Vector512<float> power = InnerPower.Invoke(value);
+        Vector512<float> power = TensorPrimitives_.PowOperator.Invoke(value, in InnerPower);
         Vector512<float> numerator = Vector512.Add(Vector512.Create(C1), Vector512.Multiply(Vector512.Create(C2), power));
         Vector512<float> denominator = Vector512.Add(Vector512.Create(1F), Vector512.Multiply(Vector512.Create(C3), power));
         Vector512<float> ratio = Vector512.Divide(numerator, denominator);
@@ -321,114 +322,71 @@ public static partial class PqCompanding
         Vector512<float> thirtySecond = Vector512.Multiply(sixteenth, sixteenth);
         Vector512<float> sixtyFourth = Vector512.Multiply(thirtySecond, thirtySecond);
         Vector512<float> integer = Vector512.Multiply(Vector512.Multiply(Vector512.Multiply(sixtyFourth, eighth), fourth), square);
-        return Vector512.Multiply(integer, OuterPower.Invoke(ratio));
+        return Vector512.Multiply(integer, TensorPrimitives_.PowOperator.Invoke(ratio, in OuterPower));
     }
 
     /// <summary>
-    /// Decodes signed PQ component magnitudes before final result bounds.
+    /// Applies the PQ transfer curve to nonnegative components, and applies the luminance normalization.
     /// </summary>
-    internal readonly struct ExpandOperator : TensorPrimitives_.IUnaryOperator
+    /// <remarks>
+    /// The prepared value is the positive finite normalization factor. The caller calculates it from a validated peak luminance.
+    /// <see cref="CompandingUtilities.SymmetricCurve{TCurve, TParameter}"/> applies this curve to signed components.
+    /// </remarks>
+    internal readonly struct Curve : CompandingUtilities.ICompandingCurve<float>
     {
-        private readonly float scale;
-
-        /// <summary>
-        /// Initializes a new instance of the <see cref="ExpandOperator"/> struct.
-        /// </summary>
-        /// <param name="scale">The finite positive normalization factor prepared from a validated peak luminance.</param>
-        public ExpandOperator(float scale) => this.scale = scale;
+        /// <inheritdoc/>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public static float Expand(float value, float parameter) => ExpandMagnitude(value) * parameter;
 
         /// <inheritdoc/>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        public float Invoke(float value)
+        public static Vector128<float> Expand(Vector128<float> value, float parameter)
+            => Vector128.Multiply(ExpandMagnitude(value), Vector128.Create(parameter));
+
+        /// <inheritdoc/>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public static Vector256<float> Expand(Vector256<float> value, float parameter)
+            => Vector256.Multiply(ExpandMagnitude(value), Vector256.Create(parameter));
+
+        /// <inheritdoc/>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public static Vector512<float> Expand(Vector512<float> value, float parameter)
+            => Vector512.Multiply(ExpandMagnitude(value), Vector512.Create(parameter));
+
+        /// <inheritdoc/>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public static float Compress(float value, float parameter)
         {
-            float magnitude = ExpandMagnitude(MathF.Abs(value));
-            magnitude *= this.scale;
-            return MathF.CopySign(magnitude, value);
+            // PQ has a nonzero mathematical code at zero light. Zero light keeps the exact zero code.
+            float result = CompressMagnitude(value * parameter);
+            return value == 0F ? 0F : result;
         }
 
         /// <inheritdoc/>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        public Vector128<float> Invoke(Vector128<float> value)
+        public static Vector128<float> Compress(Vector128<float> value, float parameter)
         {
-            Vector128<float> magnitude = ExpandMagnitude(Vector128.Abs(value));
-            magnitude = Vector128.Multiply(magnitude, Vector128.Create(this.scale));
-            return Vector128.CopySign(magnitude, value);
+            // PQ has a nonzero mathematical code at zero light. Zero light keeps the exact zero code.
+            Vector128<float> result = CompressMagnitude(Vector128.Multiply(value, Vector128.Create(parameter)));
+            return Vector128.ConditionalSelect(Vector128.Equals(value, Vector128<float>.Zero), Vector128<float>.Zero, result);
         }
 
         /// <inheritdoc/>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        public Vector256<float> Invoke(Vector256<float> value)
+        public static Vector256<float> Compress(Vector256<float> value, float parameter)
         {
-            Vector256<float> magnitude = ExpandMagnitude(Vector256.Abs(value));
-            magnitude = Vector256.Multiply(magnitude, Vector256.Create(this.scale));
-            return Vector256.CopySign(magnitude, value);
+            // PQ has a nonzero mathematical code at zero light. Zero light keeps the exact zero code.
+            Vector256<float> result = CompressMagnitude(Vector256.Multiply(value, Vector256.Create(parameter)));
+            return Vector256.ConditionalSelect(Vector256.Equals(value, Vector256<float>.Zero), Vector256<float>.Zero, result);
         }
 
         /// <inheritdoc/>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        public Vector512<float> Invoke(Vector512<float> value)
+        public static Vector512<float> Compress(Vector512<float> value, float parameter)
         {
-            Vector512<float> magnitude = ExpandMagnitude(Vector512.Abs(value));
-            magnitude = Vector512.Multiply(magnitude, Vector512.Create(this.scale));
-            return Vector512.CopySign(magnitude, value);
-        }
-    }
-
-    /// <summary>
-    /// Encodes signed PQ component magnitudes before final result bounds.
-    /// </summary>
-    internal readonly struct CompressOperator : TensorPrimitives_.IUnaryOperator
-    {
-        private readonly float scale;
-
-        /// <summary>
-        /// Initializes a new instance of the <see cref="CompressOperator"/> struct.
-        /// </summary>
-        /// <param name="scale">The finite positive normalization factor prepared from a validated peak luminance.</param>
-        public CompressOperator(float scale) => this.scale = scale;
-
-        /// <inheritdoc/>
-        [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        public float Invoke(float value)
-        {
-            float magnitude = CompressMagnitude(MathF.Abs(value) * this.scale);
-
-            // PQ has a nonzero mathematical code at zero light. Preserve exact signed zero at the public component boundary.
-            magnitude = value == 0F ? 0F : magnitude;
-            return MathF.CopySign(magnitude, value);
-        }
-
-        /// <inheritdoc/>
-        [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        public Vector128<float> Invoke(Vector128<float> value)
-        {
-            Vector128<float> magnitude = CompressMagnitude(Vector128.Multiply(Vector128.Abs(value), Vector128.Create(this.scale)));
-
-            // PQ has a nonzero mathematical code at zero light. Preserve exact signed zero at the public component boundary.
-            magnitude = Vector128.ConditionalSelect(Vector128.Equals(value, Vector128<float>.Zero), Vector128<float>.Zero, magnitude);
-            return Vector128.CopySign(magnitude, value);
-        }
-
-        /// <inheritdoc/>
-        [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        public Vector256<float> Invoke(Vector256<float> value)
-        {
-            Vector256<float> magnitude = CompressMagnitude(Vector256.Multiply(Vector256.Abs(value), Vector256.Create(this.scale)));
-
-            // PQ has a nonzero mathematical code at zero light. Preserve exact signed zero at the public component boundary.
-            magnitude = Vector256.ConditionalSelect(Vector256.Equals(value, Vector256<float>.Zero), Vector256<float>.Zero, magnitude);
-            return Vector256.CopySign(magnitude, value);
-        }
-
-        /// <inheritdoc/>
-        [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        public Vector512<float> Invoke(Vector512<float> value)
-        {
-            Vector512<float> magnitude = CompressMagnitude(Vector512.Multiply(Vector512.Abs(value), Vector512.Create(this.scale)));
-
-            // PQ has a nonzero mathematical code at zero light. Preserve exact signed zero at the public component boundary.
-            magnitude = Vector512.ConditionalSelect(Vector512.Equals(value, Vector512<float>.Zero), Vector512<float>.Zero, magnitude);
-            return Vector512.CopySign(magnitude, value);
+            // PQ has a nonzero mathematical code at zero light. Zero light keeps the exact zero code.
+            Vector512<float> result = CompressMagnitude(Vector512.Multiply(value, Vector512.Create(parameter)));
+            return Vector512.ConditionalSelect(Vector512.Equals(value, Vector512<float>.Zero), Vector512<float>.Zero, result);
         }
     }
 }

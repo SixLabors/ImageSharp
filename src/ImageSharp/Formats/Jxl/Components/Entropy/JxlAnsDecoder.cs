@@ -26,15 +26,30 @@ internal static class JxlAnsDecoder
     private const int MaximumDeclaredAlphabetSize = 255 + 3;
 
     /// <summary>
+    /// The number of scratch entries of <see cref="ReadDistribution"/>: the frequencies, the frequency codes and the repeat counts of
+    /// the largest declared alphabet, then the five 256-entry work arrays of <see cref="BuildAliasTable"/>.
+    /// </summary>
+    public const int ScratchLength = (3 * MaximumDeclaredAlphabetSize) + AliasScratchLength;
+
+    /// <summary>
+    /// The number of scratch entries of <see cref="BuildAliasTable"/>: the cutoff, the alias, the offset, the underfull and the overfull
+    /// entry of each of 256 buckets.
+    /// </summary>
+    public const int AliasScratchLength = 5 * 256;
+
+    /// <summary>
     /// Reads one distribution and builds its alias table without allocating a 4096-entry symbol table.
     /// </summary>
     /// <param name="reader">The bounded codestream reader.</param>
     /// <param name="buckets">The caller-owned table, with 32, 64, 128 or 256 entries.</param>
-    public static void ReadDistribution(ref JxlBitReader reader, Span<Bucket> buckets)
+    /// <param name="scratch">
+    /// Pooled scratch with <see cref="ScratchLength"/> entries. The caller allocates it once for all distributions of a stream.
+    /// </param>
+    public static void ReadDistribution(ref JxlBitReader reader, Span<Bucket> buckets, Span<int> scratch)
     {
         // Each form declares its own alphabet size. The method reads into storage for the largest declared size. Then it compares that size with the table
         // once, after it reads all frequencies.
-        Span<int> frequencies = stackalloc int[MaximumDeclaredAlphabetSize];
+        Span<int> frequencies = scratch[..MaximumDeclaredAlphabetSize];
         frequencies.Clear();
         int alphabetSize;
 
@@ -68,7 +83,7 @@ internal static class JxlAnsDecoder
         }
         else
         {
-            alphabetSize = ReadComplexDistribution(ref reader, frequencies);
+            alphabetSize = ReadComplexDistribution(ref reader, frequencies, scratch.Slice(MaximumDeclaredAlphabetSize, 2 * MaximumDeclaredAlphabetSize));
         }
 
         if (alphabetSize > buckets.Length)
@@ -76,7 +91,23 @@ internal static class JxlAnsDecoder
             throw new InvalidImageContentException("The JPEG XL ANS alphabet exceeds its table.");
         }
 
-        frequencies = frequencies[..buckets.Length];
+        BuildAliasTable(frequencies[..buckets.Length], buckets, scratch.Slice(3 * MaximumDeclaredAlphabetSize, AliasScratchLength));
+    }
+
+    /// <summary>
+    /// Builds the alias table of a distribution. The decoder and the encoder use the same table, so they map each ANS state to the
+    /// same symbol and offset.
+    /// </summary>
+    /// <remarks>
+    /// The state index <c>i</c> in 0 to 4095 selects bucket <c>i &gt;&gt; bucketBits</c> and the position <c>i &amp; bucketMask</c> in it.
+    /// A position below <see cref="Bucket.Cutoff"/> gives the bucket symbol with offset position. A position at or above it gives
+    /// <see cref="Bucket.AliasSymbol"/> with offset position plus <see cref="Bucket.AliasOffset"/>.
+    /// </remarks>
+    /// <param name="frequencies">The frequency of each symbol. The length is the table length, and the frequencies add up to 4096.</param>
+    /// <param name="buckets">Receives the table, with 32, 64, 128 or 256 entries.</param>
+    /// <param name="scratch">Pooled scratch with <see cref="AliasScratchLength"/> entries.</param>
+    public static void BuildAliasTable(ReadOnlySpan<int> frequencies, Span<Bucket> buckets, Span<int> scratch)
+    {
         int bucketSize = ProbabilityTotal / buckets.Length;
         int singleSymbol = frequencies.IndexOf(ProbabilityTotal);
         if (singleSymbol >= 0)
@@ -97,11 +128,12 @@ internal static class JxlAnsDecoder
             return;
         }
 
-        Span<int> cutoff = stackalloc int[256];
-        Span<int> alias = stackalloc int[256];
-        Span<int> offset = stackalloc int[256];
-        Span<int> underfull = stackalloc int[256];
-        Span<int> overfull = stackalloc int[256];
+        // The five work arrays of 256 entries come from the pooled scratch of the caller, not from the stack.
+        Span<int> cutoff = scratch[..256];
+        Span<int> alias = scratch.Slice(256, 256);
+        Span<int> offset = scratch.Slice(512, 256);
+        Span<int> underfull = scratch.Slice(768, 256);
+        Span<int> overfull = scratch.Slice(1024, 256);
         int underCount = 0;
         int overCount = 0;
 
@@ -180,8 +212,9 @@ internal static class JxlAnsDecoder
     /// </summary>
     /// <param name="reader">The bounded codestream reader.</param>
     /// <param name="frequencies">The zero-initialized distribution storage, with space for the largest declared alphabet.</param>
+    /// <param name="scratch">Scratch for the frequency codes and the repeat counts, with space for twice the largest declared alphabet.</param>
     /// <returns>The declared alphabet size. The caller compares it with its table.</returns>
-    private static int ReadComplexDistribution(ref JxlBitReader reader, Span<int> frequencies)
+    private static int ReadComplexDistribution(ref JxlBitReader reader, Span<int> frequencies, Span<int> scratch)
     {
         int bits = 0;
         while (bits < 3 && reader.ReadBoolean())
@@ -196,8 +229,8 @@ internal static class JxlAnsDecoder
             throw new InvalidImageContentException("The JPEG XL ANS distribution parameters are invalid.");
         }
 
-        Span<int> codes = stackalloc int[MaximumDeclaredAlphabetSize];
-        Span<int> repeats = stackalloc int[MaximumDeclaredAlphabetSize];
+        Span<int> codes = scratch[..MaximumDeclaredAlphabetSize];
+        Span<int> repeats = scratch.Slice(MaximumDeclaredAlphabetSize, MaximumDeclaredAlphabetSize);
         codes.Clear();
         repeats.Clear();
         int omitted = -1;

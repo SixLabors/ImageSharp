@@ -1510,8 +1510,7 @@ internal sealed partial class HeifEncoderCore
     /// </summary>
     /// <param name="delay">The frame delay in seconds.</param>
     /// <param name="timescale">The number of time units in one second.</param>
-    /// <returns>The sample duration. The value is at least 1.</returns>
-    /// <exception cref="ImageFormatException">The sample duration does not fit in the 32-bit duration field.</exception>
+    /// <returns>The sample duration. The value is at least 1 and at most <see cref="uint.MaxValue"/>.</returns>
     private static uint GetSequenceSampleDuration(Rational delay, uint timescale)
     {
         // HEIF metadata uses a zero numerator or a zero denominator for an unspecified duration. A sample needs a
@@ -1525,13 +1524,9 @@ internal sealed partial class HeifEncoderCore
         ulong scaledDuration = ((ulong)delay.Numerator * timescale) + (delay.Denominator / 2U);
         ulong duration = Math.Max(1UL, scaledDuration / delay.Denominator);
 
-        // The time-to-sample box stores each sample duration in a 32-bit field.
-        if (duration > uint.MaxValue)
-        {
-            throw new ImageFormatException($"The frame delay of {delay} seconds is too long to encode for AVIF format.");
-        }
-
-        return (uint)duration;
+        // The time-to-sample box stores each sample duration in a 32-bit field. A longer duration is written as the longest one that the
+        // field holds. The other encoders also saturate a frame delay that their format cannot hold.
+        return (uint)Math.Min(duration, uint.MaxValue);
     }
 
     /// <summary>
@@ -1896,7 +1891,6 @@ internal sealed partial class HeifEncoderCore
         /// <param name="exifData">The Exif bytes, or <see langword="null"/>.</param>
         /// <param name="exifTiffHeaderOffset">The offset of the TIFF header in <paramref name="exifData"/>.</param>
         /// <param name="xmpData">The XMP bytes, or <see langword="null"/>.</param>
-        /// <exception cref="ImageFormatException">The duration of all plays does not fit in the 64-bit duration field.</exception>
         public HeifSequenceEncoding(
             int width,
             int height,
@@ -1923,14 +1917,10 @@ internal sealed partial class HeifEncoderCore
             this.XmpData = xmpData;
             this.MediaDuration = GetSequenceMediaDuration(colorTrack.Samples);
 
-            // The version 1 movie and track headers store the duration of all plays in a 64-bit field.
-            // The check runs here, before the encoder writes the first output byte.
-            if (repeatCount != 0 && this.MediaDuration > ulong.MaxValue / repeatCount)
-            {
-                throw new ImageFormatException($"The duration of {repeatCount} plays is too long to encode for AVIF format.");
-            }
-
-            this.TrackDuration = repeatCount == 0 ? ulong.MaxValue : this.MediaDuration * repeatCount;
+            // The version 1 movie and track headers store the duration of all plays in a 64-bit field. A longer duration is written as the
+            // longest one that the field holds. The encoders also saturate a frame delay that their format cannot hold.
+            bool saturated = repeatCount == 0 || this.MediaDuration > ulong.MaxValue / repeatCount;
+            this.TrackDuration = saturated ? ulong.MaxValue : this.MediaDuration * repeatCount;
         }
 
         /// <summary>
@@ -2005,6 +1995,9 @@ internal sealed partial class HeifEncoderCore
     /// </summary>
     private readonly struct HeifSequenceTrackEncoding
     {
+        /// <summary>
+        /// The samples of the track in decode order.
+        /// </summary>
         private readonly ReadOnlyMemory<HeifSequenceSampleInfo> samples;
 
         /// <summary>

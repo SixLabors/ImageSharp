@@ -1,6 +1,9 @@
 // Copyright (c) Six Labors.
 // Licensed under the Six Labors Split License.
 
+using System.Runtime.CompilerServices;
+using System.Runtime.InteropServices;
+using SixLabors.ImageSharp.Formats;
 using SixLabors.ImageSharp.Formats.Webp;
 using SixLabors.ImageSharp.Formats.Webp.BitWriter;
 using SixLabors.ImageSharp.Formats.Webp.Lossy;
@@ -14,13 +17,13 @@ public class Vp8BitWriterTests
     public void BitWriterResize_WithinCapacity_DoesNotReallocate()
     {
         using Vp8Encoder encoder = CreateEncoder();
-        Vp8BitWriter writer = new(4096, encoder);
-        byte[] buffer = writer.Buffer;
+        using Vp8BitWriter writer = new(Configuration.Default.MemoryAllocator, 4096, encoder);
+        ref byte buffer = ref MemoryMarshal.GetReference(writer.Buffer);
 
         writer.BitWriterResize(1);
         writer.BitWriterResize(4096);
 
-        Assert.Same(buffer, writer.Buffer);
+        Assert.True(Unsafe.AreSame(ref buffer, ref MemoryMarshal.GetReference(writer.Buffer)));
         Assert.Equal(4096, writer.Buffer.Length);
     }
 
@@ -29,20 +32,20 @@ public class Vp8BitWriterTests
     {
         const int targetBytes = 256 * 1024;
         using Vp8Encoder encoder = CreateEncoder();
-        Vp8BitWriter writer = new(1024, encoder);
+        using Vp8BitWriter writer = new(Configuration.Default.MemoryAllocator, 1024, encoder);
         Random random = new(42);
-        byte[] buffer = writer.Buffer;
+        int capacity = writer.Buffer.Length;
         int reallocations = 0;
 
-        // Emit pseudo-random modes until the partition holds at least targetBytes, counting how often
-        // the backing buffer is replaced.
+        // Emit pseudo-random modes until the partition holds at least targetBytes. The buffer is not pinned, so its address
+        // can move. A reallocation is the only change of the capacity, so count the capacity changes.
         while (writer.NumBytes < targetBytes)
         {
             writer.PutUvMode(random.Next(4));
-            if (!ReferenceEquals(buffer, writer.Buffer))
+            if (writer.Buffer.Length != capacity)
             {
                 reallocations++;
-                buffer = writer.Buffer;
+                capacity = writer.Buffer.Length;
             }
         }
 
@@ -67,5 +70,6 @@ public class Vp8BitWriterTests
             1,
             60,
             50,
-            false);
+            false,
+            TransparentColorMode.Clear);
 }

@@ -982,4 +982,49 @@ public class GifDecoderTests
             0x3B
         ];
     }
+
+    /// <summary>
+    /// Verifies that a RestoreToPrevious frame after a RestoreToBackground frame restores the cleared canvas. GIF89a section 23
+    /// requires the decoder to restore the area to its state before the frame. That state is the canvas after the clear.
+    /// </summary>
+    [Fact]
+    public void Decode_RestoreToPreviousAfterRestoreToBackground_RestoresClearedCanvas()
+    {
+        Rgba32 red = new(255, 0, 0);
+        Rgba32 blue = new(0, 0, 255);
+        Rgba32 green = new(0, 255, 0);
+
+        // The first frame is red and clears its area after display.
+        using Image<Rgba32> image = new(4, 4, red);
+        image.Frames.RootFrame.Metadata.GetGifMetadata().DisposalMode = FrameDisposalMode.RestoreToBackground;
+
+        // The second frame draws blue on the left half of the cleared canvas, and the decoder restores the canvas after display.
+        ImageFrame<Rgba32> second = image.Frames.CreateFrame();
+        second.Metadata.GetGifMetadata().DisposalMode = FrameDisposalMode.RestoreToPrevious;
+
+        // The third frame draws green on the top row of the cleared canvas.
+        ImageFrame<Rgba32> third = image.Frames.CreateFrame();
+        third.Metadata.GetGifMetadata().DisposalMode = FrameDisposalMode.DoNotDispose;
+
+        for (int i = 0; i < 4; i++)
+        {
+            second[0, i] = blue;
+            second[1, i] = blue;
+            third[i, 0] = green;
+        }
+
+        using MemoryStream stream = new();
+        image.Save(stream, new GifEncoder());
+        stream.Position = 0;
+
+        using Image<Rgba32> output = Image.Load<Rgba32>(stream);
+        Assert.Equal(3, output.Frames.Count);
+        Assert.Equal(blue, output.Frames[1][0, 3]);
+        Assert.Equal(0, output.Frames[1][3, 3].A);
+
+        // Only the top row of the third frame is visible. The restored canvas under the other rows is clear.
+        Assert.Equal(green, output.Frames[2][3, 0]);
+        Assert.Equal(0, output.Frames[2][0, 3].A);
+        Assert.Equal(0, output.Frames[2][3, 3].A);
+    }
 }

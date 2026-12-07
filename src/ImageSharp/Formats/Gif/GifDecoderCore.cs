@@ -752,7 +752,6 @@ internal sealed class GifDecoderCore : ImageDecoderCore
         bool useBackground;
         FrameDisposalMode disposalMethod = this.graphicsControlExtension.DisposalMethod;
         ImageFrame<TPixel> currentFrame;
-        ImageFrame<TPixel>? restoreFrame = null;
 
         // GIF89a section 22. The LZW minimum code size follows the color table, also in a frame without a color table. The decoder reads and checks the value
         // before it creates the frame. If the mode ignores a missing or invalid value, the frame keeps its initial pixels. Then the caller skips the data
@@ -796,31 +795,21 @@ internal sealed class GifDecoderCore : ImageDecoderCore
 
             this.SetFrameMetadata(currentFrame.Metadata);
 
-            if (disposalMethod == FrameDisposalMode.RestoreToPrevious)
-            {
-                restoreFrame = previousFrame;
-            }
-
             if (previousDisposalMode == FrameDisposalMode.RestoreToBackground)
             {
                 this.RestoreToBackground(currentFrame, backgroundPixel, !useBackground);
             }
         }
 
-        if (disposalMethod == FrameDisposalMode.RestoreToPrevious)
-        {
-            previousFrame = restoreFrame;
-        }
-        else
+        // RestoreToPrevious restores the canvas state from before this frame. That state is the previous frame, its disposal mode
+        // and its restore area. Thus, after a RestoreToBackground frame, the next frame also starts on the cleared area.
+        if (disposalMethod != FrameDisposalMode.RestoreToPrevious)
         {
             previousFrame = currentFrame;
-        }
-
-        previousDisposalMode = disposalMethod;
-
-        if (disposalMethod == FrameDisposalMode.RestoreToBackground)
-        {
-            this.restoreArea = Rectangle.Intersect(image.Bounds, new Rectangle(descriptor.Left, descriptor.Top, descriptor.Width, descriptor.Height));
+            previousDisposalMode = disposalMethod;
+            this.restoreArea = disposalMethod == FrameDisposalMode.RestoreToBackground
+                ? Rectangle.Intersect(image.Bounds, new Rectangle(descriptor.Left, descriptor.Top, descriptor.Width, descriptor.Height))
+                : null;
         }
 
         // A frame without a color table has no colors for its indices. A frame without a valid LZW minimum code size has no indices. In both cases, the decoder
@@ -1035,8 +1024,6 @@ internal sealed class GifDecoderCore : ImageDecoderCore
         {
             pixelRegion.Fill(background);
         }
-
-        this.restoreArea = null;
     }
 
     /// <summary>

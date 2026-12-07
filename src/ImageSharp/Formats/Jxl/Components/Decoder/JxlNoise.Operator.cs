@@ -506,9 +506,9 @@ internal readonly partial struct JxlNoise
     }
 
     /// <summary>
-    /// Retains the eight parallel 64-bit generators defined by the JPEG XL noise synthesis algorithm.
+    /// Holds the eight xorshift128+ generators of the JPEG XL noise synthesis. <see cref="JxlXorShift128Plus.StepOperator"/> advances them.
     /// </summary>
-    private struct Xorshift128Plus
+    private struct NoiseRandom
     {
         /// <summary>
         /// The eight independent 64-bit generator lanes.
@@ -549,13 +549,13 @@ internal readonly partial struct JxlNoise
         private InlineArray8<ulong> state1;
 
         /// <summary>
-        /// Initializes a new instance of the <see cref="Xorshift128Plus"/> struct with the native four-seed mapping.
+        /// Initializes a new instance of the <see cref="NoiseRandom"/> struct with the native four-seed mapping.
         /// </summary>
         /// <param name="visibleFrame">The high word of the first seed.</param>
         /// <param name="nonvisibleFrame">The low word of the first seed.</param>
         /// <param name="left">The high word of the second seed.</param>
         /// <param name="top">The low word of the second seed.</param>
-        public Xorshift128Plus(uint visibleFrame, uint nonvisibleFrame, uint left, uint top)
+        public NoiseRandom(uint visibleFrame, uint nonvisibleFrame, uint left, uint top)
         {
             this.state0 = default;
             this.state1 = default;
@@ -578,19 +578,17 @@ internal readonly partial struct JxlNoise
             ref ulong second = ref this.state1[0];
             ref float output = ref MemoryMarshal.GetReference(destination);
 
-            // Each 64-bit generator contributes its low and high 32-bit words in that order. Keep their top
-            // 23 bits as a float mantissa with the exponent bits of 1.0: [1,2).
+            // JxlXorShift128Plus.StepOperator advances the generators. Each 64-bit generator gives its low 32-bit word and then
+            // its high 32-bit word. The top 23 bits of each word become a float mantissa with the exponent bits of 1.0: [1,2).
             if (Vector512.IsHardwareAccelerated)
             {
                 for (nuint i = 0; i < GeneratorCount; i += (nuint)Vector512<ulong>.Count)
                 {
-                    Vector512<ulong> s1 = Vector512.LoadUnsafe(ref first, i);
-                    Vector512<ulong> s0 = Vector512.LoadUnsafe(ref second, i);
-                    Vector512<ulong> bits = s1 + s0;
-                    s0.StoreUnsafe(ref first, i);
-                    s1 ^= Vector512.ShiftLeft(s1, 23);
-                    s1 ^= s0 ^ Vector512.ShiftRightLogical(s1, 18) ^ Vector512.ShiftRightLogical(s0, 5);
-                    s1.StoreUnsafe(ref second, i);
+                    Vector512<ulong> state0 = Vector512.LoadUnsafe(ref first, i);
+                    Vector512<ulong> state1 = Vector512.LoadUnsafe(ref second, i);
+                    Vector512<ulong> bits = JxlXorShift128Plus.StepOperator.Invoke(ref state0, ref state1);
+                    state0.StoreUnsafe(ref first, i);
+                    state1.StoreUnsafe(ref second, i);
                     Vector512<uint> floatBits = Vector512.ShiftRightLogical(bits.AsUInt32(), 9) | Vector512.Create(0x3F800000U);
                     floatBits.AsSingle().StoreUnsafe(ref output, 2 * i);
                 }
@@ -599,13 +597,11 @@ internal readonly partial struct JxlNoise
             {
                 for (nuint i = 0; i < GeneratorCount; i += (nuint)Vector256<ulong>.Count)
                 {
-                    Vector256<ulong> s1 = Vector256.LoadUnsafe(ref first, i);
-                    Vector256<ulong> s0 = Vector256.LoadUnsafe(ref second, i);
-                    Vector256<ulong> bits = s1 + s0;
-                    s0.StoreUnsafe(ref first, i);
-                    s1 ^= Vector256.ShiftLeft(s1, 23);
-                    s1 ^= s0 ^ Vector256.ShiftRightLogical(s1, 18) ^ Vector256.ShiftRightLogical(s0, 5);
-                    s1.StoreUnsafe(ref second, i);
+                    Vector256<ulong> state0 = Vector256.LoadUnsafe(ref first, i);
+                    Vector256<ulong> state1 = Vector256.LoadUnsafe(ref second, i);
+                    Vector256<ulong> bits = JxlXorShift128Plus.StepOperator.Invoke(ref state0, ref state1);
+                    state0.StoreUnsafe(ref first, i);
+                    state1.StoreUnsafe(ref second, i);
                     Vector256<uint> floatBits = Vector256.ShiftRightLogical(bits.AsUInt32(), 9) | Vector256.Create(0x3F800000U);
                     floatBits.AsSingle().StoreUnsafe(ref output, 2 * i);
                 }
@@ -614,27 +610,20 @@ internal readonly partial struct JxlNoise
             {
                 for (nuint i = 0; i < GeneratorCount; i += (nuint)Vector128<ulong>.Count)
                 {
-                    Vector128<ulong> s1 = Vector128.LoadUnsafe(ref first, i);
-                    Vector128<ulong> s0 = Vector128.LoadUnsafe(ref second, i);
-                    Vector128<ulong> bits = s1 + s0;
-                    s0.StoreUnsafe(ref first, i);
-                    s1 ^= Vector128.ShiftLeft(s1, 23);
-                    s1 ^= s0 ^ Vector128.ShiftRightLogical(s1, 18) ^ Vector128.ShiftRightLogical(s0, 5);
-                    s1.StoreUnsafe(ref second, i);
+                    Vector128<ulong> state0 = Vector128.LoadUnsafe(ref first, i);
+                    Vector128<ulong> state1 = Vector128.LoadUnsafe(ref second, i);
+                    Vector128<ulong> bits = JxlXorShift128Plus.StepOperator.Invoke(ref state0, ref state1);
+                    state0.StoreUnsafe(ref first, i);
+                    state1.StoreUnsafe(ref second, i);
                     Vector128<uint> floatBits = Vector128.ShiftRightLogical(bits.AsUInt32(), 9) | Vector128.Create(0x3F800000U);
                     floatBits.AsSingle().StoreUnsafe(ref output, 2 * i);
                 }
             }
             else
             {
-                for (int i = 0; i < GeneratorCount; i++)
+                for (nuint i = 0; i < GeneratorCount; i++)
                 {
-                    ulong s1 = this.state0[i];
-                    ulong s0 = this.state1[i];
-                    ulong bits = s1 + s0;
-                    this.state0[i] = s0;
-                    s1 ^= s1 << 23;
-                    this.state1[i] = s1 ^ s0 ^ (s1 >> 18) ^ (s0 >> 5);
+                    ulong bits = JxlXorShift128Plus.StepOperator.Invoke(ref Unsafe.Add(ref first, i), ref Unsafe.Add(ref second, i));
                     Unsafe.Add(ref output, 2 * i) = BitConverter.UInt32BitsToSingle(((uint)bits >> 9) | 0x3F800000U);
                     Unsafe.Add(ref output, (2 * i) + 1) = BitConverter.UInt32BitsToSingle(((uint)(bits >> 32) >> 9) | 0x3F800000U);
                 }

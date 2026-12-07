@@ -3,6 +3,7 @@
 
 using System.Buffers;
 using System.Numerics;
+using SixLabors.ImageSharp.Formats.Jxl.Components.VarDct;
 using SixLabors.ImageSharp.Memory;
 
 namespace SixLabors.ImageSharp.Formats.Jxl.Components.Decoder;
@@ -237,8 +238,8 @@ internal readonly partial struct JxlNoise
                         Span<float> border = workspace.Slice(nextBorder + (((channel * BorderRows) + row) * borderStride), borderStride);
                         for (int halo = 0; halo < Radius; halo++)
                         {
-                            border[halo] = border[Radius + JxlUpsampler.MirrorIndex(halo - Radius, size.Width)];
-                            border[Radius + size.Width + halo] = border[Radius + JxlUpsampler.MirrorIndex((long)size.Width + halo, size.Width)];
+                            border[halo] = border[Radius + JxlSymmetricConvolution.Mirror(halo - Radius, size.Width)];
+                            border[Radius + size.Width + halo] = border[Radius + JxlSymmetricConvolution.Mirror((long)size.Width + halo, size.Width)];
                         }
                     }
                 }
@@ -273,7 +274,7 @@ internal readonly partial struct JxlNoise
         uint left,
         uint top)
     {
-        Xorshift128Plus random = new(visibleFrame, nonvisibleFrame, left, top);
+        NoiseRandom random = new(visibleFrame, nonvisibleFrame, left, top);
         InlineArray16<float> tailStorage = default;
         Span<float> tail = tailStorage;
         for (int channel = 0; channel < ColorChannels; channel++)
@@ -346,8 +347,8 @@ internal readonly partial struct JxlNoise
                 int rowOffset = tileOffset + (channel * tilePlaneLength) + (row * tileStride);
                 for (int halo = 0; halo < Radius; halo++)
                 {
-                    int leftX = JxlUpsampler.MirrorIndex((long)left + halo - Radius, size.Width);
-                    int rightX = JxlUpsampler.MirrorIndex((long)left + width + halo, size.Width);
+                    int leftX = JxlSymmetricConvolution.Mirror((long)left + halo - Radius, size.Width);
+                    int rightX = JxlSymmetricConvolution.Mirror((long)left + width + halo, size.Width);
                     int leftSource = (((leftX / groupSize) % retainedGroups) * tileLength)
                         + (channel * tilePlaneLength) + (row * tileStride) + Radius + (leftX % groupSize);
 
@@ -381,7 +382,7 @@ internal readonly partial struct JxlNoise
             {
                 for (int tap = 0; tap < Diameter; tap++)
                 {
-                    int sourceY = JxlUpsampler.MirrorIndex((long)y + tap - Radius, size.Height);
+                    int sourceY = JxlSymmetricConvolution.Mirror((long)y + tap - Radius, size.Height);
                     rowStorage[(channel * Diameter) + tap] = sourceY < bandY
                         ? previousBorder + (((channel * BorderRows) + sourceY - bandY + BorderRows) * borderStride) + left
                         : tileOffset + (channel * tilePlaneLength) + ((sourceY - bandY) * tileStride);

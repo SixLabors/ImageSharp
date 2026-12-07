@@ -9,6 +9,9 @@ using SixLabors.ImageSharp.Metadata.Profiles.Icc;
 
 namespace SixLabors.ImageSharp.Formats.Jpeg.Components;
 
+/// <content>
+/// Contains the color operator contract and the generic converter that runs it.
+/// </content>
 internal abstract partial class JpegColorConverterBase
 {
     /// <summary>
@@ -216,7 +219,6 @@ internal abstract partial class JpegColorConverterBase
         /// <param name="c3">The fourth component, replaced in place when used.</param>
         /// <param name="maximumValue">The maximum JPEG sample code.</param>
         /// <param name="halfValue">The integer JPEG chroma midpoint.</param>
-        /// <param name="scale">The reciprocal maximum JPEG sample code.</param>
         /// <param name="profileSpace">The profile's device color space, used to select the required JPEG model transform.</param>
         public static abstract void ConvertToProfile(
             ref float c0,
@@ -225,7 +227,6 @@ internal abstract partial class JpegColorConverterBase
             ref float c3,
             float maximumValue,
             float halfValue,
-            float scale,
             IccColorSpaceType profileSpace);
 
         /// <summary>
@@ -237,7 +238,6 @@ internal abstract partial class JpegColorConverterBase
         /// <param name="c3">The fourth component lanes, replaced in place when used.</param>
         /// <param name="maximumValue">The maximum JPEG sample code.</param>
         /// <param name="halfValue">The integer JPEG chroma midpoint.</param>
-        /// <param name="scale">The reciprocal maximum JPEG sample code.</param>
         /// <param name="profileSpace">The profile's device color space, used to select the required JPEG model transform.</param>
         public static abstract void ConvertToProfile(
             ref Vector128<float> c0,
@@ -246,7 +246,6 @@ internal abstract partial class JpegColorConverterBase
             ref Vector128<float> c3,
             Vector128<float> maximumValue,
             Vector128<float> halfValue,
-            Vector128<float> scale,
             IccColorSpaceType profileSpace);
 
         /// <summary>
@@ -258,7 +257,6 @@ internal abstract partial class JpegColorConverterBase
         /// <param name="c3">The fourth component lanes, replaced in place when used.</param>
         /// <param name="maximumValue">The maximum JPEG sample code.</param>
         /// <param name="halfValue">The integer JPEG chroma midpoint.</param>
-        /// <param name="scale">The reciprocal maximum JPEG sample code.</param>
         /// <param name="profileSpace">The profile's device color space, used to select the required JPEG model transform.</param>
         public static abstract void ConvertToProfile(
             ref Vector256<float> c0,
@@ -267,7 +265,6 @@ internal abstract partial class JpegColorConverterBase
             ref Vector256<float> c3,
             Vector256<float> maximumValue,
             Vector256<float> halfValue,
-            Vector256<float> scale,
             IccColorSpaceType profileSpace);
 
         /// <summary>
@@ -279,7 +276,6 @@ internal abstract partial class JpegColorConverterBase
         /// <param name="c3">The fourth component lanes, replaced in place when used.</param>
         /// <param name="maximumValue">The maximum JPEG sample code.</param>
         /// <param name="halfValue">The integer JPEG chroma midpoint.</param>
-        /// <param name="scale">The reciprocal maximum JPEG sample code.</param>
         /// <param name="profileSpace">The profile's device color space, used to select the required JPEG model transform.</param>
         public static abstract void ConvertToProfile(
             ref Vector512<float> c0,
@@ -288,7 +284,6 @@ internal abstract partial class JpegColorConverterBase
             ref Vector512<float> c3,
             Vector512<float> maximumValue,
             Vector512<float> halfValue,
-            Vector512<float> scale,
             IccColorSpaceType profileSpace);
 
         /// <summary>

@@ -98,7 +98,7 @@ internal abstract class Rgba32CompatiblePixelOperations<TPixel> : PixelOperation
         if (TPixel.GetPixelTypeInfo().AlphaRepresentation == PixelAlphaRepresentation.Associated)
         {
             // Use the rounded destination alpha before packing associated RGB, matching the single-pixel byte conversion.
-            this.Pack<AssociateToByteOperator>(configuration, source, destination[..source.Length]);
+            this.Pack<PixelFormats.PixelOperations.AssociateToUnormOperator<byte>>(configuration, source, destination[..source.Length]);
         }
         else
         {
@@ -120,7 +120,7 @@ internal abstract class Rgba32CompatiblePixelOperations<TPixel> : PixelOperation
 
         if (TPixel.GetPixelTypeInfo().AlphaRepresentation == PixelAlphaRepresentation.Associated)
         {
-            this.Pack<ReassociateToByteOperator>(configuration, source, destination[..source.Length]);
+            this.Pack<PixelFormats.PixelOperations.ReassociateToUnormOperator<byte>>(configuration, source, destination[..source.Length]);
         }
         else
         {
@@ -239,7 +239,7 @@ internal abstract class Rgba32CompatiblePixelOperations<TPixel> : PixelOperation
     private static int CalculateVector4ConversionThreshold()
     {
         // The conversions convert the row tails with vectors at each width, so the threshold does not depend on the width.
-        // It only pays for the staging pass. The bulk path takes less time than the single-pixel path at 64 pixels and more
+        // The threshold covers only the cost of the staging pass. The bulk path takes less time than the single-pixel path at 64 pixels and more
         // time at 16 pixels (Rgb24 ToVector4 and FromVector4 benchmarks, with 512-bit and with 256-bit vectors).
         return Vector128.IsHardwareAccelerated ? 64 : int.MaxValue;
     }
@@ -345,7 +345,7 @@ internal abstract class Rgba32CompatiblePixelOperations<TPixel> : PixelOperation
     /// <returns>The associated byte magnitudes.</returns>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public static Vector4 AssociateToByte(Vector4 source)
-        => AssociateToByteOperator.Apply(source.AsVector128()).AsVector4();
+        => PixelFormats.PixelOperations.AssociateToUnormOperator<byte>.Apply(source.AsVector128()).AsVector4();
 
     /// <summary>
     /// Converts an associated scaled vector to associated byte magnitudes using the alpha byte the destination stores.
@@ -354,7 +354,7 @@ internal abstract class Rgba32CompatiblePixelOperations<TPixel> : PixelOperation
     /// <returns>The associated byte magnitudes.</returns>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public static Vector4 ReassociateToByte(Vector4 source)
-        => ReassociateToByteOperator.Apply(source.AsVector128()).AsVector4();
+        => PixelFormats.PixelOperations.ReassociateToUnormOperator<byte>.Apply(source.AsVector128()).AsVector4();
 
     /// <summary>
     /// Converts a floating-point byte magnitude to a byte.
@@ -363,129 +363,4 @@ internal abstract class Rgba32CompatiblePixelOperations<TPixel> : PixelOperation
     /// <returns>The clamped byte, rounded to the nearest integer with ties to even.</returns>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public static byte ConvertToByte(float value) => (byte)MathF.Round(ColorNumerics.ClampToFinite(value, 0, byte.MaxValue));
-
-    /// <summary>
-    /// Converts unassociated scaled RGBA pixels to associated byte magnitudes, with the alpha byte that the destination stores.
-    /// </summary>
-    /// <remarks>
-    /// The components are bounded to [0, 1] first. NaN becomes zero.
-    /// The alpha byte is alpha * 255, rounded to the nearest integer with ties to even, as the byte packer rounds.
-    /// RGB is multiplied by that alpha byte, so the result is associated and in byte units in one step.
-    /// </remarks>
-    private readonly struct AssociateToByteOperator : PixelFormats.PixelOperations.IAlphaOperator
-    {
-        /// <inheritdoc/>
-        [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        public static Vector128<float> Apply(Vector128<float> source)
-        {
-            source = ColorNumerics.ClampToFinite(source, Vector128<float>.Zero, Vector128<float>.One);
-            Vector128<float> alpha = Vector128_.ShuffleNative(source, 0b_11_11_11_11);
-            Vector128<float> storedAlpha = Vector128.Round(alpha * Vector128.Create((float)byte.MaxValue));
-
-            // RGB is associated with the quantized alpha byte. The alpha lane stores that byte.
-            Vector128<float> alphaMask = Vector128.Create(0, 0, 0, -1).AsSingle();
-            return Vector128.ConditionalSelect(alphaMask, storedAlpha, source * storedAlpha);
-        }
-
-        /// <inheritdoc/>
-        [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        public static Vector256<float> Apply(Vector256<float> source)
-        {
-            source = ColorNumerics.ClampToFinite(source, Vector256<float>.Zero, Vector256<float>.One);
-            Vector256<float> alpha = Vector256_.ShuffleNative(source, 0b_11_11_11_11);
-            Vector256<float> storedAlpha = Vector256.Round(alpha * Vector256.Create((float)byte.MaxValue));
-
-            // Each four-lane group uses its own alpha byte, as in the 128-bit form.
-            Vector256<float> alphaMask = Vector256.Create(0, 0, 0, -1, 0, 0, 0, -1).AsSingle();
-            return Vector256.ConditionalSelect(alphaMask, storedAlpha, source * storedAlpha);
-        }
-
-        /// <inheritdoc/>
-        [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        public static Vector512<float> Apply(Vector512<float> source)
-        {
-            source = ColorNumerics.ClampToFinite(source, Vector512<float>.Zero, Vector512<float>.One);
-            Vector512<float> alpha = Vector512_.ShuffleNative(source, 0b_11_11_11_11);
-            Vector512<float> storedAlpha = Vector512.Round(alpha * Vector512.Create((float)byte.MaxValue));
-
-            // Each four-lane group uses its own alpha byte, as in the 128-bit form.
-            Vector512<float> alphaMask = Vector512.Create(0, 0, 0, -1, 0, 0, 0, -1, 0, 0, 0, -1, 0, 0, 0, -1).AsSingle();
-            return Vector512.ConditionalSelect(alphaMask, storedAlpha, source * storedAlpha);
-        }
-    }
-
-    /// <summary>
-    /// Converts associated scaled RGBA pixels to associated byte magnitudes, with the alpha byte that the destination stores.
-    /// </summary>
-    /// <remarks>
-    /// Alpha is made finite and nonnegative. Zero alpha gives zero for all components.
-    /// When alpha * 255 is already a whole byte, RGB is multiplied by 255. This keeps RGB values that are on byte midpoints.
-    /// Otherwise, RGB is divided by alpha and multiplied by the stored alpha byte.
-    /// Then RGB is bounded to [0, stored alpha], so the stored pixel is a valid associated color.
-    /// </remarks>
-    private readonly struct ReassociateToByteOperator : PixelFormats.PixelOperations.IAlphaOperator
-    {
-        /// <inheritdoc/>
-        [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        public static Vector128<float> Apply(Vector128<float> source)
-        {
-            Vector128<float> zero = Vector128<float>.Zero;
-            Vector128<float> byteMax = Vector128.Create((float)byte.MaxValue);
-
-            // Keep positive finite alpha for the RGB division. Infinity becomes float.MaxValue.
-            Vector128<float> alpha = Vector128_.ShuffleNative(source, 0b_11_11_11_11);
-            alpha = ColorNumerics.ClampToFinite(alpha, zero, Vector128.Create(float.MaxValue));
-            Vector128<float> byteAlpha = alpha * byteMax;
-            Vector128<float> storedAlpha = Vector128.Round(ColorNumerics.ClampToFinite(byteAlpha, zero, byteMax));
-            Vector128<float> result = (source / alpha) * storedAlpha;
-
-            Vector128<float> alphaMask = Vector128.Create(0, 0, 0, -1).AsSingle();
-            result = Vector128.ConditionalSelect(Vector128.Equals(byteAlpha, storedAlpha), source * byteMax, result);
-            result = Vector128.ConditionalSelect(alphaMask, storedAlpha, result);
-            result = ColorNumerics.ClampToFinite(result, zero, storedAlpha);
-            return Vector128.ConditionalSelect(Vector128.Equals(alpha, zero), zero, result);
-        }
-
-        /// <inheritdoc/>
-        [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        public static Vector256<float> Apply(Vector256<float> source)
-        {
-            Vector256<float> zero = Vector256<float>.Zero;
-            Vector256<float> byteMax = Vector256.Create((float)byte.MaxValue);
-
-            // Each four-lane group uses its own alpha, with the same rules as the 128-bit form.
-            Vector256<float> alpha = Vector256_.ShuffleNative(source, 0b_11_11_11_11);
-            alpha = ColorNumerics.ClampToFinite(alpha, zero, Vector256.Create(float.MaxValue));
-            Vector256<float> byteAlpha = alpha * byteMax;
-            Vector256<float> storedAlpha = Vector256.Round(ColorNumerics.ClampToFinite(byteAlpha, zero, byteMax));
-            Vector256<float> result = (source / alpha) * storedAlpha;
-
-            Vector256<float> alphaMask = Vector256.Create(0, 0, 0, -1, 0, 0, 0, -1).AsSingle();
-            result = Vector256.ConditionalSelect(Vector256.Equals(byteAlpha, storedAlpha), source * byteMax, result);
-            result = Vector256.ConditionalSelect(alphaMask, storedAlpha, result);
-            result = ColorNumerics.ClampToFinite(result, zero, storedAlpha);
-            return Vector256.ConditionalSelect(Vector256.Equals(alpha, zero), zero, result);
-        }
-
-        /// <inheritdoc/>
-        [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        public static Vector512<float> Apply(Vector512<float> source)
-        {
-            Vector512<float> zero = Vector512<float>.Zero;
-            Vector512<float> byteMax = Vector512.Create((float)byte.MaxValue);
-
-            // Each four-lane group uses its own alpha, with the same rules as the 128-bit form.
-            Vector512<float> alpha = Vector512_.ShuffleNative(source, 0b_11_11_11_11);
-            alpha = ColorNumerics.ClampToFinite(alpha, zero, Vector512.Create(float.MaxValue));
-            Vector512<float> byteAlpha = alpha * byteMax;
-            Vector512<float> storedAlpha = Vector512.Round(ColorNumerics.ClampToFinite(byteAlpha, zero, byteMax));
-            Vector512<float> result = (source / alpha) * storedAlpha;
-
-            Vector512<float> alphaMask = Vector512.Create(0, 0, 0, -1, 0, 0, 0, -1, 0, 0, 0, -1, 0, 0, 0, -1).AsSingle();
-            result = Vector512.ConditionalSelect(Vector512.Equals(byteAlpha, storedAlpha), source * byteMax, result);
-            result = Vector512.ConditionalSelect(alphaMask, storedAlpha, result);
-            result = ColorNumerics.ClampToFinite(result, zero, storedAlpha);
-            return Vector512.ConditionalSelect(Vector512.Equals(alpha, zero), zero, result);
-        }
-    }
 }

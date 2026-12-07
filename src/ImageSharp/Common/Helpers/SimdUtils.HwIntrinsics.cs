@@ -106,7 +106,7 @@ internal static partial class SimdUtils
         /// </para>
         /// <para>
         /// The destination can overlap the end of the source: <c>Rgba32CompatiblePixelOperations{TPixel}.Unpack</c> puts the bytes
-        /// in the last part of the destination. This is safe because each step loads its bytes before it stores its floats, and
+        /// in the last part of the destination. This overlap is safe because each step loads its bytes before it stores its floats, and
         /// the steps move forward. Thus, a step does not overwrite bytes that a later step must read.
         /// </para>
         /// </remarks>
@@ -162,13 +162,14 @@ internal static partial class SimdUtils
 
             if (Vector256.IsHardwareAccelerated)
             {
-                // This is the main loop without 512-bit vectors. After the 512-bit loop, it runs at most once.
+                // This loop is the main loop when 512-bit vectors are not accelerated. After the 512-bit loop, it runs at most once.
                 nuint n = destination.Vector256Count<byte>();
 
                 ref byte sourceBase = ref MemoryMarshal.GetReference(source);
                 ref Vector256<float> destinationBase = ref Unsafe.As<float, Vector256<float>>(ref MemoryMarshal.GetReference(destination));
                 Vector256<float> high = Vector256.Create(Numerics.ByteReciprocalHigh);
                 Vector256<float> low = Vector256.Create(Numerics.ByteReciprocalLow);
+                Vector256<float> divisor = Vector256.Create(Numerics.ByteMaximum);
 
                 for (nuint i = 0; i < n; i++)
                 {
@@ -180,10 +181,10 @@ internal static partial class SimdUtils
                     Vector256<int> i2 = Vector256_.Widen(Vector64.LoadUnsafe(ref sourceBase, si + (nuint)(Vector256<int>.Count * 2)));
                     Vector256<int> i3 = Vector256_.Widen(Vector64.LoadUnsafe(ref sourceBase, si + (nuint)(Vector256<int>.Count * 3)));
 
-                    Vector256<float> f0 = Vector256_.DivideByReciprocalParts(Vector256.ConvertToSingle(i0), high, low);
-                    Vector256<float> f1 = Vector256_.DivideByReciprocalParts(Vector256.ConvertToSingle(i1), high, low);
-                    Vector256<float> f2 = Vector256_.DivideByReciprocalParts(Vector256.ConvertToSingle(i2), high, low);
-                    Vector256<float> f3 = Vector256_.DivideByReciprocalParts(Vector256.ConvertToSingle(i3), high, low);
+                    Vector256<float> f0 = Vector256_.DivideByReciprocalParts(Vector256.ConvertToSingle(i0), divisor, high, low);
+                    Vector256<float> f1 = Vector256_.DivideByReciprocalParts(Vector256.ConvertToSingle(i1), divisor, high, low);
+                    Vector256<float> f2 = Vector256_.DivideByReciprocalParts(Vector256.ConvertToSingle(i2), divisor, high, low);
+                    Vector256<float> f3 = Vector256_.DivideByReciprocalParts(Vector256.ConvertToSingle(i3), divisor, high, low);
 
                     ref Vector256<float> d = ref Unsafe.Add(ref destinationBase, i * 4);
 
@@ -202,7 +203,7 @@ internal static partial class SimdUtils
 
             if (Vector128.IsHardwareAccelerated)
             {
-                // This is the main loop without wider vectors. After a wider loop, it runs at most once.
+                // This loop is the main loop when wider vectors are not accelerated. After a wider loop, it runs at most once.
                 nuint n = destination.Vector128Count<byte>();
 
                 ref byte sourceBase = ref MemoryMarshal.GetReference(source);
@@ -210,6 +211,7 @@ internal static partial class SimdUtils
 
                 Vector128<float> high = Vector128.Create(Numerics.ByteReciprocalHigh);
                 Vector128<float> low = Vector128.Create(Numerics.ByteReciprocalLow);
+                Vector128<float> divisor = Vector128.Create(Numerics.ByteMaximum);
 
                 for (nuint i = 0; i < n; i++)
                 {
@@ -223,10 +225,10 @@ internal static partial class SimdUtils
                         out Vector128<int> i2,
                         out Vector128<int> i3);
 
-                    Vector128<float> f0 = Vector128_.DivideByReciprocalParts(Vector128.ConvertToSingle(i0), high, low);
-                    Vector128<float> f1 = Vector128_.DivideByReciprocalParts(Vector128.ConvertToSingle(i1), high, low);
-                    Vector128<float> f2 = Vector128_.DivideByReciprocalParts(Vector128.ConvertToSingle(i2), high, low);
-                    Vector128<float> f3 = Vector128_.DivideByReciprocalParts(Vector128.ConvertToSingle(i3), high, low);
+                    Vector128<float> f0 = Vector128_.DivideByReciprocalParts(Vector128.ConvertToSingle(i0), divisor, high, low);
+                    Vector128<float> f1 = Vector128_.DivideByReciprocalParts(Vector128.ConvertToSingle(i1), divisor, high, low);
+                    Vector128<float> f2 = Vector128_.DivideByReciprocalParts(Vector128.ConvertToSingle(i2), divisor, high, low);
+                    Vector128<float> f3 = Vector128_.DivideByReciprocalParts(Vector128.ConvertToSingle(i3), divisor, high, low);
 
                     ref Vector128<float> d = ref Unsafe.Add(ref destinationBase, i * 4);
 
@@ -237,17 +239,17 @@ internal static partial class SimdUtils
                     Unsafe.Add(ref d, 3U) = TAlpha.Apply(f3);
                 }
 
-                // The last 1 to 3 pixels. Each step converts the 4 bytes of one pixel to one float vector. It continues after the
-                // 4 * n float vectors of the loop above.
+                // These steps convert the last 1 to 3 pixels. Each step converts the 4 bytes of one pixel to one float vector.
+                // The steps start after the 4 * n float vectors of the loop above.
                 nuint end = destination.Length.Vector128Count<float>();
 
                 for (nuint i = n * 4; i < end; i++)
                 {
-                    // The 4 bytes go into the low lane. Two widens give four 32-bit lanes. The values are less than 256,
+                    // The 4 bytes go into the low lane. Two widen operations give four 32-bit lanes. The values are less than 256,
                     // so the signed conversion is exact.
                     Vector128<byte> bytes = Vector128.CreateScalarUnsafe(Unsafe.ReadUnaligned<uint>(ref Unsafe.Add(ref sourceBase, i * 4))).AsByte();
                     Vector128<int> codes = Vector128.WidenLower(Vector128.WidenLower(bytes)).AsInt32();
-                    Vector128<float> f = Vector128_.DivideByReciprocalParts(Vector128.ConvertToSingle(codes), high, low);
+                    Vector128<float> f = Vector128_.DivideByReciprocalParts(Vector128.ConvertToSingle(codes), divisor, high, low);
 
                     Unsafe.Add(ref destinationBase, i) = TAlpha.Apply(f);
                 }
@@ -355,7 +357,7 @@ internal static partial class SimdUtils
         /// </para>
         /// <para>
         /// The destination can overlap the start of the source: for three-byte formats,
-        /// <c>Rgba32CompatiblePixelOperations{TPixel}.Pack</c> writes the bytes at the start of the source buffer. This is safe
+        /// <c>Rgba32CompatiblePixelOperations{TPixel}.Pack</c> writes the bytes at the start of the source buffer. This overlap is safe
         /// because each step loads its floats before it stores its bytes, and the steps move forward. Thus, a step does not
         /// overwrite floats that a later step must read.
         /// </para>
@@ -404,7 +406,7 @@ internal static partial class SimdUtils
 
             if (Vector256.IsHardwareAccelerated)
             {
-                // This is the main loop without 512-bit vectors. After the 512-bit loop, it runs at most once.
+                // This loop is the main loop when 512-bit vectors are not accelerated. After the 512-bit loop, it runs at most once.
                 nuint n = destination.Vector256Count<byte>();
 
                 ref Vector256<float> sourceBase = ref Unsafe.As<float, Vector256<float>>(ref MemoryMarshal.GetReference(source));
@@ -433,7 +435,7 @@ internal static partial class SimdUtils
 
             if (Vector128.IsHardwareAccelerated)
             {
-                // This is the main loop without wider vectors. After a wider loop, it runs at most once.
+                // This loop is the main loop when wider vectors are not accelerated. After a wider loop, it runs at most once.
                 nuint n = destination.Vector128Count<byte>();
 
                 ref Vector128<float> sourceBase = ref Unsafe.As<float, Vector128<float>>(ref MemoryMarshal.GetReference(source));
@@ -454,8 +456,8 @@ internal static partial class SimdUtils
                         scale);
                 }
 
-                // The last 1 to 3 pixels. Each step converts the 4 floats of one pixel to its 4 bytes. It continues after the
-                // 4 * n float vectors of the loop above.
+                // These steps convert the last 1 to 3 pixels. Each step converts the 4 floats of one pixel to its 4 bytes.
+                // The steps start after the 4 * n float vectors of the loop above.
                 nuint end = source.Length.Vector128Count<float>();
                 ref byte destinationBytes = ref MemoryMarshal.GetReference(destination);
 

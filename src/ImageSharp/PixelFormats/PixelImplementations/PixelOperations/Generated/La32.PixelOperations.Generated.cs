@@ -111,6 +111,7 @@ public partial struct La32
             {
                 nuint groups = (source.Length - i).Vector256Count<uint>();
                 Vector256<uint> mask = Vector256.Create((uint)ushort.MaxValue);
+                Vector256<float> divisor = Vector256.Create(Numerics.UInt16Maximum);
                 Vector256<float> high = Vector256.Create(Numerics.UInt16ReciprocalHigh);
                 Vector256<float> low = Vector256.Create(Numerics.UInt16ReciprocalLow);
 
@@ -121,8 +122,8 @@ public partial struct La32
                 for (nuint group = 0; group < groups; group++, i += Vector256<uint>.Count)
                 {
                     Vector256<uint> packed = Vector256.LoadUnsafe(ref input, (uint)i);
-                    Vector256<float> first = Vector256_.DivideByReciprocalParts(Vector256.ConvertToSingle((packed & mask).AsInt32()), high, low);
-                    Vector256<float> second = Vector256_.DivideByReciprocalParts(Vector256.ConvertToSingle((packed >>> 16).AsInt32()), high, low);
+                    Vector256<float> first = Vector256_.DivideByReciprocalParts(Vector256.ConvertToSingle((packed & mask).AsInt32()), divisor, high, low);
+                    Vector256<float> second = Vector256_.DivideByReciprocalParts(Vector256.ConvertToSingle((packed >>> 16).AsInt32()), divisor, high, low);
 
                     // Replicate luminance into RGB and retain the pixel's independent alpha. Each output vector is [L, L, L, A].
                     SimdUtils.Interleave4<TAlpha>(first, first, first, second, ref Unsafe.Add(ref output, (nuint)(uint)i * 4));
@@ -133,6 +134,7 @@ public partial struct La32
             {
                 nuint groups = (source.Length - i).Vector128Count<uint>();
                 Vector128<uint> mask = Vector128.Create((uint)ushort.MaxValue);
+                Vector128<float> divisor = Vector128.Create(Numerics.UInt16Maximum);
                 Vector128<float> high = Vector128.Create(Numerics.UInt16ReciprocalHigh);
                 Vector128<float> low = Vector128.Create(Numerics.UInt16ReciprocalLow);
 
@@ -143,8 +145,8 @@ public partial struct La32
                 for (nuint group = 0; group < groups; group++, i += Vector128<uint>.Count)
                 {
                     Vector128<uint> packed = Vector128.LoadUnsafe(ref input, (uint)i);
-                    Vector128<float> first = Vector128_.DivideByReciprocalParts(Vector128.ConvertToSingle((packed & mask).AsInt32()), high, low);
-                    Vector128<float> second = Vector128_.DivideByReciprocalParts(Vector128.ConvertToSingle((packed >>> 16).AsInt32()), high, low);
+                    Vector128<float> first = Vector128_.DivideByReciprocalParts(Vector128.ConvertToSingle((packed & mask).AsInt32()), divisor, high, low);
+                    Vector128<float> second = Vector128_.DivideByReciprocalParts(Vector128.ConvertToSingle((packed >>> 16).AsInt32()), divisor, high, low);
 
                     // Replicate luminance into RGB and retain the pixel's independent alpha. Each output vector is [L, L, L, A].
                     SimdUtils.Interleave4<TAlpha>(first, first, first, second, ref Unsafe.Add(ref output, (nuint)(uint)i * 4));

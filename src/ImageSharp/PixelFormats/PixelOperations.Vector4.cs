@@ -42,10 +42,14 @@ internal static partial class PixelOperations
     public static Vector256<float> ClampToPixelRange(Vector256<float> value)
     {
         // Repeat the same RGBA bounds for both pixels. Neighboring pixels do not affect each other's limits.
-        Vector128<float> minimum = Vector128.Create(ColorNumerics.MinColorValue, ColorNumerics.MinColorValue, ColorNumerics.MinColorValue, 0F);
-        Vector128<float> maximum = Vector128.Create(ColorNumerics.MaxColorValue, ColorNumerics.MaxColorValue, ColorNumerics.MaxColorValue, 1F);
+        // Each bound is one Create call with constant lanes, so the JIT emits one constant load. Two joined halves
+        // are not constants, and the JIT builds them again in each loop iteration.
+        const float min = ColorNumerics.MinColorValue;
+        const float max = ColorNumerics.MaxColorValue;
+        Vector256<float> minimum = Vector256.Create(min, min, min, 0F, min, min, min, 0F);
+        Vector256<float> maximum = Vector256.Create(max, max, max, 1F, max, max, max, 1F);
 
-        return ColorNumerics.ClampToFinite(value, Vector256.Create(minimum, minimum), Vector256.Create(maximum, maximum));
+        return ColorNumerics.ClampToFinite(value, minimum, maximum);
     }
 
     /// <summary>
@@ -57,12 +61,14 @@ internal static partial class PixelOperations
     public static Vector512<float> ClampToPixelRange(Vector512<float> value)
     {
         // Repeat the same RGBA bounds for all four pixels, as in the narrower paths.
-        Vector128<float> minimum = Vector128.Create(ColorNumerics.MinColorValue, ColorNumerics.MinColorValue, ColorNumerics.MinColorValue, 0F);
-        Vector128<float> maximum = Vector128.Create(ColorNumerics.MaxColorValue, ColorNumerics.MaxColorValue, ColorNumerics.MaxColorValue, 1F);
-        Vector256<float> lower = Vector256.Create(minimum, minimum);
-        Vector256<float> upper = Vector256.Create(maximum, maximum);
+        // Each bound is one Create call with constant lanes, so the JIT emits one constant load. Joined halves are not
+        // constants: the JIT inserts them again in each loop iteration and can keep them in stack memory.
+        const float min = ColorNumerics.MinColorValue;
+        const float max = ColorNumerics.MaxColorValue;
+        Vector512<float> minimum = Vector512.Create(min, min, min, 0F, min, min, min, 0F, min, min, min, 0F, min, min, min, 0F);
+        Vector512<float> maximum = Vector512.Create(max, max, max, 1F, max, max, max, 1F, max, max, max, 1F, max, max, max, 1F);
 
-        return ColorNumerics.ClampToFinite(value, Vector512.Create(lower, lower), Vector512.Create(upper, upper));
+        return ColorNumerics.ClampToFinite(value, minimum, maximum);
     }
 
     /// <summary>

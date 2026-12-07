@@ -63,30 +63,29 @@ public class PixelConversion_PackFromRgbPlanesExact
     [Benchmark]
     public void ExactDestination() => SimdUtils.PackFromRgbPlanes(this.red, this.green, this.blue, this.exactDestination);
 
-    /* Results 07.12.2026
-    BenchmarkDotNet v0.15.8, Windows 11 (10.0.26300.10075)
-    AMD RYZEN AI MAX+ 395 w/ Radeon 8060S 3.00GHz, 1 CPU, 32 logical and 16 physical cores
-    .NET SDK 11.0.100
-      [Host]     : .NET 10.0.15 (10.0.15, 10.0.1526.53008), X64 RyuJIT x86-64-v4
-      DefaultJob : .NET 10.0.15 (10.0.15, 10.0.1526.53008), X64 RyuJIT x86-64-v4
+    /* Results 08.12.2026
+BenchmarkDotNet v0.15.8, Windows 11 (10.0.26300.10075)
+AMD RYZEN AI MAX+ 395 w/ Radeon 8060S 3.00GHz, 1 CPU, 32 logical and 16 physical cores
+.NET SDK 11.0.100
+  [Host]     : .NET 10.0.15 (10.0.15, 10.0.1526.53008), X64 RyuJIT x86-64-v4
+  DefaultJob : .NET 10.0.15 (10.0.15, 10.0.1526.53008), X64 RyuJIT x86-64-v4
 
-
-    | Method             | Count | Mean       | Error     | StdDev    | Ratio | RatioSD |
-    |------------------- |------ |-----------:|----------:|----------:|------:|--------:|
-    | PaddedDestination  | 23    |  11.275 ns | 0.1313 ns | 0.1228 ns |  1.00 |    0.01 |
-    | PaddedProxyAndCopy | 23    |  15.254 ns | 0.2301 ns | 0.1922 ns |  1.35 |    0.02 |
-    | ExactDestination   | 23    |   9.441 ns | 0.1102 ns | 0.0976 ns |  0.84 |    0.01 |
-    |                    |       |            |           |           |       |         |
-    | PaddedDestination  | 1920  |  87.293 ns | 0.7431 ns | 0.6951 ns |  1.00 |    0.01 |
-    | PaddedProxyAndCopy | 1920  | 115.002 ns | 0.9818 ns | 0.9643 ns |  1.32 |    0.01 |
-    | ExactDestination   | 1920  |  87.608 ns | 0.8259 ns | 0.7726 ns |  1.00 |    0.01 |
-    |                    |       |            |           |           |       |         |
-    | PaddedDestination  | 1927  |  88.033 ns | 0.7466 ns | 0.5829 ns |  1.00 |    0.01 |
-    | PaddedProxyAndCopy | 1927  | 118.611 ns | 1.3457 ns | 1.1930 ns |  1.35 |    0.02 |
-    | ExactDestination   | 1927  |  86.298 ns | 0.5253 ns | 0.4914 ns |  0.98 |    0.01 |
-    |                    |       |            |           |           |       |         |
-    | PaddedDestination  | 4242  | 187.079 ns | 2.8702 ns | 2.2409 ns |  1.00 |    0.02 |
-    | PaddedProxyAndCopy | 4242  | 259.558 ns | 5.1080 ns | 8.1019 ns |  1.39 |    0.05 |
-    | ExactDestination   | 4242  | 186.648 ns | 3.5066 ns | 3.1085 ns |  1.00 |    0.02 |
-    */
+| Method             | Count | Mean       | Error     | StdDev    | Ratio | RatioSD |
+|------------------- |------ |-----------:|----------:|----------:|------:|--------:|
+| PaddedDestination  | 23    |   9.957 ns | 0.0870 ns | 0.0814 ns |  1.00 |    0.01 |
+| PaddedProxyAndCopy | 23    |  11.539 ns | 0.0668 ns | 0.0625 ns |  1.16 |    0.01 |
+| ExactDestination   | 23    |   9.214 ns | 0.0578 ns | 0.0513 ns |  0.93 |    0.01 |
+|                    |       |            |           |           |       |         |
+| PaddedDestination  | 1920  |  83.592 ns | 0.6058 ns | 0.5370 ns |  1.00 |    0.01 |
+| PaddedProxyAndCopy | 1920  | 117.670 ns | 0.4576 ns | 0.3821 ns |  1.41 |    0.01 |
+| ExactDestination   | 1920  |  82.493 ns | 0.4639 ns | 0.3874 ns |  0.99 |    0.01 |
+|                    |       |            |           |           |       |         |
+| PaddedDestination  | 1927  |  85.762 ns | 1.0713 ns | 0.9497 ns |  1.00 |    0.02 |
+| PaddedProxyAndCopy | 1927  | 121.481 ns | 0.8369 ns | 0.7419 ns |  1.42 |    0.02 |
+| ExactDestination   | 1927  |  84.154 ns | 0.7777 ns | 0.7275 ns |  0.98 |    0.01 |
+|                    |       |            |           |           |       |         |
+| PaddedDestination  | 4242  | 182.512 ns | 1.2176 ns | 1.1389 ns |  1.00 |    0.01 |
+| PaddedProxyAndCopy | 4242  | 241.054 ns | 0.7428 ns | 0.5799 ns |  1.32 |    0.01 |
+| ExactDestination   | 4242  | 182.697 ns | 0.9349 ns | 0.8287 ns |  1.00 |    0.01 |
+*/
 }

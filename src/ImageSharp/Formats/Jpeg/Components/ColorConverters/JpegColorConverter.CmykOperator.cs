@@ -3,6 +3,7 @@
 
 using System.Runtime.CompilerServices;
 using System.Runtime.Intrinsics;
+using SixLabors.ImageSharp.Common.Helpers;
 using SixLabors.ImageSharp.Metadata.Profiles.Icc;
 
 namespace SixLabors.ImageSharp.Formats.Jpeg.Components;
@@ -49,14 +50,16 @@ internal abstract partial class JpegColorConverterBase
             ref Vector128<float> c2,
             ref Vector128<float> c3,
             Vector128<float> maximumValue,
+            Vector128<float> high,
+            Vector128<float> low,
             Vector128<float> halfValue,
             IccColorSpaceType profileSpace)
         {
             // Adobe stores inverted CMYK. Subtract before normalization to retain the existing operation order.
-            c0 = (maximumValue - c0) / maximumValue;
-            c1 = (maximumValue - c1) / maximumValue;
-            c2 = (maximumValue - c2) / maximumValue;
-            c3 = (maximumValue - c3) / maximumValue;
+            c0 = Vector128_.DivideByReciprocalParts(maximumValue - c0, maximumValue, high, low);
+            c1 = Vector128_.DivideByReciprocalParts(maximumValue - c1, maximumValue, high, low);
+            c2 = Vector128_.DivideByReciprocalParts(maximumValue - c2, maximumValue, high, low);
+            c3 = Vector128_.DivideByReciprocalParts(maximumValue - c3, maximumValue, high, low);
         }
 
         /// <inheritdoc/>
@@ -67,14 +70,16 @@ internal abstract partial class JpegColorConverterBase
             ref Vector256<float> c2,
             ref Vector256<float> c3,
             Vector256<float> maximumValue,
+            Vector256<float> high,
+            Vector256<float> low,
             Vector256<float> halfValue,
             IccColorSpaceType profileSpace)
         {
             // Adobe stores inverted CMYK. Subtract before normalization to retain the existing operation order.
-            c0 = (maximumValue - c0) / maximumValue;
-            c1 = (maximumValue - c1) / maximumValue;
-            c2 = (maximumValue - c2) / maximumValue;
-            c3 = (maximumValue - c3) / maximumValue;
+            c0 = Vector256_.DivideByReciprocalParts(maximumValue - c0, maximumValue, high, low);
+            c1 = Vector256_.DivideByReciprocalParts(maximumValue - c1, maximumValue, high, low);
+            c2 = Vector256_.DivideByReciprocalParts(maximumValue - c2, maximumValue, high, low);
+            c3 = Vector256_.DivideByReciprocalParts(maximumValue - c3, maximumValue, high, low);
         }
 
         /// <inheritdoc/>
@@ -85,14 +90,16 @@ internal abstract partial class JpegColorConverterBase
             ref Vector512<float> c2,
             ref Vector512<float> c3,
             Vector512<float> maximumValue,
+            Vector512<float> high,
+            Vector512<float> low,
             Vector512<float> halfValue,
             IccColorSpaceType profileSpace)
         {
             // Adobe stores inverted CMYK. Subtract before normalization to retain the existing operation order.
-            c0 = (maximumValue - c0) / maximumValue;
-            c1 = (maximumValue - c1) / maximumValue;
-            c2 = (maximumValue - c2) / maximumValue;
-            c3 = (maximumValue - c3) / maximumValue;
+            c0 = Vector512_.DivideByReciprocalParts(maximumValue - c0, high, low);
+            c1 = Vector512_.DivideByReciprocalParts(maximumValue - c1, high, low);
+            c2 = Vector512_.DivideByReciprocalParts(maximumValue - c2, high, low);
+            c3 = Vector512_.DivideByReciprocalParts(maximumValue - c3, high, low);
         }
 
         /// <inheritdoc/>

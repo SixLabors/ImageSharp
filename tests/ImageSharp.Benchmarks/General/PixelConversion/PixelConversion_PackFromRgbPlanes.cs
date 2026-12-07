@@ -269,17 +269,21 @@ public unsafe class PixelConversion_PackFromRgbPlanes
     }
 #pragma warning restore
 
-    // Results @ Anton's PC, 2020 Dec 05
-    // .NET Core 3.1.1
-    // Intel Core i7-7700HQ CPU 2.80GHz (Kaby Lake), 1 CPU, 8 logical and 4 physical cores
-    //
-    // |                           Method | Count |       Mean |    Error |   StdDev | Ratio | RatioSD |
-    // |--------------------------------- |------ |-----------:|---------:|---------:|------:|--------:|
-    // |     Rgb24_Scalar_PerElement_Span |  1024 | 1,634.6 ns | 26.56 ns | 24.84 ns |  3.12 |    0.05 |
-    // |   Rgb24_Scalar_PerElement_Unsafe |  1024 | 1,284.7 ns |  4.70 ns |  4.16 ns |  2.46 |    0.01 |
-    // | Rgb24_Scalar_PerElement_Batched8 |  1024 | 1,182.3 ns |  5.12 ns |  4.27 ns |  2.26 |    0.01 |
-    // | Rgb24_Scalar_PerElement_Batched4 |  1024 | 1,146.2 ns | 16.38 ns | 14.52 ns |  2.19 |    0.02 |
-    // |                Rgba32_Avx2_Float |  1024 |   522.7 ns |  1.78 ns |  1.39 ns |  1.00 |    0.00 |
-    // |                Rgb24_Avx2_Bytes |  1024 |   243.3 ns |  1.56 ns |  1.30 ns |  0.47 |    0.00 |
-    // |                Rgba32_Avx2_Bytes |  1024 |   146.0 ns |  2.48 ns |  2.32 ns |  0.28 |    0.01 |
+    /* Results 08.12.2026
+BenchmarkDotNet v0.15.8, Windows 11 (10.0.26300.10075)
+AMD RYZEN AI MAX+ 395 w/ Radeon 8060S 3.00GHz, 1 CPU, 32 logical and 16 physical cores
+.NET SDK 11.0.100
+  [Host]     : .NET 10.0.15 (10.0.15, 10.0.1526.53008), X64 RyuJIT x86-64-v4
+  DefaultJob : .NET 10.0.15 (10.0.15, 10.0.1526.53008), X64 RyuJIT x86-64-v4
+
+| Method                           | Count | Mean      | Error    | StdDev   | Ratio | RatioSD |
+|--------------------------------- |------ |----------:|---------:|---------:|------:|--------:|
+| Rgb24_Scalar_PerElement_Span     | 1024  | 358.73 ns | 3.734 ns | 3.493 ns |  3.40 |    0.04 |
+| Rgb24_Scalar_PerElement_Unsafe   | 1024  | 390.81 ns | 2.642 ns | 2.206 ns |  3.71 |    0.03 |
+| Rgb24_Scalar_PerElement_Batched8 | 1024  | 343.60 ns | 2.530 ns | 2.243 ns |  3.26 |    0.03 |
+| Rgb24_Scalar_PerElement_Batched4 | 1024  | 325.56 ns | 0.709 ns | 0.554 ns |  3.09 |    0.02 |
+| Rgba32_Avx2_Float                | 1024  | 105.47 ns | 0.682 ns | 0.570 ns |  1.00 |    0.01 |
+| Rgb24_Avx2_Bytes                 | 1024  |  42.92 ns | 0.351 ns | 0.311 ns |  0.41 |    0.00 |
+| Rgba32_Avx2_Bytes                | 1024  |  26.62 ns | 0.138 ns | 0.129 ns |  0.25 |    0.00 |
+*/
 }

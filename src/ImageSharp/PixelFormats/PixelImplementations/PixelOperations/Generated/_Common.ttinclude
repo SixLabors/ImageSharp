@@ -12,6 +12,7 @@ using System.Numerics;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using SixLabors.ImageSharp.PixelFormats.Utils;
+
 <#+
     private static readonly string[] CommonPixelTypes =
         [
@@ -67,6 +68,10 @@ using SixLabors.ImageSharp.PixelFormats.Utils;
     // These layouts store associated bytes. Channel shuffles retain those bytes; straight-alpha conversions change their meaning.
     private static readonly string[] AssociatedOptimizedPixelTypes =
         ["Rgba32P", "Argb32P", "Abgr32P", "Bgra32P"];
+
+    // These layouts store associated words. PixelOperations<TPixel> has a named bulk conversion for each of them.
+    private static readonly string[] AssociatedUnsigned16PixelTypes =
+        ["Rgba64P"];
 
     void GenerateGenericConverterMethods(string pixelType)
     {
@@ -237,12 +242,30 @@ using SixLabors.ImageSharp.PixelFormats.Utils;
     }
 
     /// <summary>
+    /// Generates self-copy, named destination and generic dispatch overrides for an associated word layout.
+    /// </summary>
+    /// <param name="pixelType">The associated pixel type.</param>
+    void GenerateAllAssociatedUnsigned16ConversionMethods(string pixelType)
+    {
+        GenerateDefaultSelfConversionMethods(pixelType);
+
+        // Each destination owns the conversion from the associated words. Its stack-block default converts directly, so
+        // the source needs no heap row and no single-pixel loop.
+        foreach (string destinationType in CommonPixelTypes.Concat(AssociatedOptimizedPixelTypes))
+        {
+            GenerateOwnedConvertToMethod(pixelType, destinationType);
+        }
+
+        GenerateGenericConverterMethods(pixelType);
+    }
+
+    /// <summary>
     /// Routes all named RgbaVector source conversions through its generic bulk conversion.
     /// </summary>
     void GenerateRgbaVectorFromMethods()
     {
-        // Keep the source list shared with the other generated pixel operations, including associated byte layouts.
-        foreach (string sourceType in CommonPixelTypes.Concat(AssociatedOptimizedPixelTypes))
+        // Keep the source list shared with the other generated pixel operations, including associated byte and word layouts.
+        foreach (string sourceType in CommonPixelTypes.Concat(AssociatedOptimizedPixelTypes).Concat(AssociatedUnsigned16PixelTypes))
         {
 #>
 
@@ -325,12 +348,16 @@ using SixLabors.ImageSharp.PixelFormats.Utils;
             string vector = "Vector" + width;
             string blueValue = pixelType == "La32" ? "first" : vector + "<float>.Zero";
             string alphaValue = pixelType == "La32" ? "second" : vector + ".Create(1F)";
+            string divisorArgument = width == 512 ? string.Empty : "divisor, ";
 #>
 
             if (<#=vector#>.IsHardwareAccelerated)
             {
                 nuint groups = (source.Length - i).Vector<#=width#>Count<uint>();
                 <#=vector#><uint> mask = <#=vector#>.Create((uint)ushort.MaxValue);
+<#+ if (width != 512) { #>
+                <#=vector#><float> divisor = <#=vector#>.Create(Numerics.UInt16Maximum);
+<#+ } #>
                 <#=vector#><float> high = <#=vector#>.Create(Numerics.UInt16ReciprocalHigh);
                 <#=vector#><float> low = <#=vector#>.Create(Numerics.UInt16ReciprocalLow);
 
@@ -341,8 +368,8 @@ using SixLabors.ImageSharp.PixelFormats.Utils;
                 for (nuint group = 0; group < groups; group++, i += <#=vector#><uint>.Count)
                 {
                     <#=vector#><uint> packed = <#=vector#>.LoadUnsafe(ref input, (uint)i);
-                    <#=vector#><float> first = <#=vector#>_.DivideByReciprocalParts(<#=vector#>.ConvertToSingle((packed & mask).AsInt32()), high, low);
-                    <#=vector#><float> second = <#=vector#>_.DivideByReciprocalParts(<#=vector#>.ConvertToSingle((packed >>> 16).AsInt32()), high, low);
+                    <#=vector#><float> first = <#=vector#>_.DivideByReciprocalParts(<#=vector#>.ConvertToSingle((packed & mask).AsInt32()), <#=divisorArgument#>high, low);
+                    <#=vector#><float> second = <#=vector#>_.DivideByReciprocalParts(<#=vector#>.ConvertToSingle((packed >>> 16).AsInt32()), <#=divisorArgument#>high, low);
 
 <#+ if (pixelType == "La32") { #>
                     // Replicate luminance into RGB and retain the pixel's independent alpha. Each output vector is [L, L, L, A].

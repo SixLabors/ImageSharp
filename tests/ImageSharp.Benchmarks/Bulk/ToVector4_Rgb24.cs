@@ -20,36 +20,36 @@ public class ToVector4_Rgb24 : ToVector4<Rgb24>
             this.Destination.GetSpan());
     }
 
-    /* Results 07.12.2026
-    BenchmarkDotNet v0.15.8, Windows 11 (10.0.26300.10075)
-    AMD RYZEN AI MAX+ 395 w/ Radeon 8060S 3.00GHz, 1 CPU, 32 logical and 16 physical cores
-    .NET SDK 11.0.100
-      [Host]     : .NET 10.0.15 (10.0.15, 10.0.1526.53008), X64 RyuJIT x86-64-v4
-      Job-RCQXAA : .NET 10.0.15 (10.0.15, 10.0.1526.53008), X64 RyuJIT x86-64-v4
+    /* Results 08.12.2026
+BenchmarkDotNet v0.15.8, Windows 11 (10.0.26300.10075)
+AMD RYZEN AI MAX+ 395 w/ Radeon 8060S 3.00GHz, 1 CPU, 32 logical and 16 physical cores
+.NET SDK 11.0.100
+  [Host]     : .NET 10.0.15 (10.0.15, 10.0.1526.53008), X64 RyuJIT x86-64-v4
+  Job-RCQXAA : .NET 10.0.15 (10.0.15, 10.0.1526.53008), X64 RyuJIT x86-64-v4
 
-    Arguments=/p:DebugType=portable  IterationCount=3  LaunchCount=1
-    WarmupCount=3
+Arguments=/p:DebugType=portable  IterationCount=3  LaunchCount=1
+WarmupCount=3
 
-    | Method                      | Count | Mean        | Error      | StdDev    | Ratio | RatioSD | Gen0   | Allocated | Alloc Ratio |
-    |---------------------------- |------ |------------:|-----------:|----------:|------:|--------:|-------:|----------:|------------:|
-    | PixelOperations_Base        | 7     |    14.89 ns |   2.603 ns |  0.143 ns |  1.00 |    0.01 | 0.0014 |      24 B |        1.00 |
-    | PixelOperations_Specialized | 7     |    17.08 ns |   6.560 ns |  0.360 ns |  1.15 |    0.02 |      - |         - |        0.00 |
-    |                             |       |             |            |           |       |         |        |           |             |
-    | PixelOperations_Base        | 16    |    22.79 ns |  46.581 ns |  2.553 ns |  1.01 |    0.14 | 0.0014 |      24 B |        1.00 |
-    | PixelOperations_Specialized | 16    |    24.95 ns |  39.952 ns |  2.190 ns |  1.10 |    0.14 |      - |         - |        0.00 |
-    |                             |       |             |            |           |       |         |        |           |             |
-    | PixelOperations_Base        | 64    |    58.10 ns |  14.664 ns |  0.804 ns |  1.00 |    0.02 | 0.0014 |      24 B |        1.00 |
-    | PixelOperations_Specialized | 64    |    45.64 ns |  49.905 ns |  2.735 ns |  0.79 |    0.04 |      - |         - |        0.00 |
-    |                             |       |             |            |           |       |         |        |           |             |
-    | PixelOperations_Base        | 67    |    60.03 ns |  13.751 ns |  0.754 ns |  1.00 |    0.02 | 0.0014 |      24 B |        1.00 |
-    | PixelOperations_Specialized | 67    |    31.96 ns |  13.310 ns |  0.730 ns |  0.53 |    0.01 |      - |         - |        0.00 |
-    |                             |       |             |            |           |       |         |        |           |             |
-    | PixelOperations_Base        | 256   |   216.74 ns |   7.622 ns |  0.418 ns |  1.00 |    0.00 | 0.0014 |      24 B |        1.00 |
-    | PixelOperations_Specialized | 256   |    49.50 ns |   8.000 ns |  0.439 ns |  0.23 |    0.00 |      - |         - |        0.00 |
-    |                             |       |             |            |           |       |         |        |           |             |
-    | PixelOperations_Base        | 2048  | 1,308.68 ns | 755.839 ns | 41.430 ns |  1.00 |    0.04 |      - |      24 B |        1.00 |
-    | PixelOperations_Specialized | 2048  |   250.26 ns |  74.388 ns |  4.077 ns |  0.19 |    0.01 |      - |         - |        0.00 |
-    */
+| Method                      | Count | Mean        | Error      | StdDev   | Ratio | RatioSD | Gen0   | Allocated | Alloc Ratio |
+|---------------------------- |------ |------------:|-----------:|---------:|------:|--------:|-------:|----------:|------------:|
+| PixelOperations_Base        | 7     |    12.98 ns |   0.186 ns | 0.010 ns |  1.00 |    0.00 | 0.0014 |      24 B |        1.00 |
+| PixelOperations_Specialized | 7     |    18.20 ns |   4.507 ns | 0.247 ns |  1.40 |    0.02 |      - |         - |        0.00 |
+|                             |       |             |            |          |       |         |        |           |             |
+| PixelOperations_Base        | 16    |    18.00 ns |   0.772 ns | 0.042 ns |  1.00 |    0.00 | 0.0014 |      24 B |        1.00 |
+| PixelOperations_Specialized | 16    |    20.62 ns |   0.922 ns | 0.051 ns |  1.15 |    0.00 |      - |         - |        0.00 |
+|                             |       |             |            |          |       |         |        |           |             |
+| PixelOperations_Base        | 64    |    46.14 ns |   1.710 ns | 0.094 ns |  1.00 |    0.00 | 0.0014 |      24 B |        1.00 |
+| PixelOperations_Specialized | 64    |    28.58 ns |   2.056 ns | 0.113 ns |  0.62 |    0.00 |      - |         - |        0.00 |
+|                             |       |             |            |          |       |         |        |           |             |
+| PixelOperations_Base        | 67    |    48.20 ns |   5.660 ns | 0.310 ns |  1.00 |    0.01 | 0.0014 |      24 B |        1.00 |
+| PixelOperations_Specialized | 67    |    26.67 ns |   2.585 ns | 0.142 ns |  0.55 |    0.00 |      - |         - |        0.00 |
+|                             |       |             |            |          |       |         |        |           |             |
+| PixelOperations_Base        | 256   |   173.36 ns |  26.166 ns | 1.434 ns |  1.00 |    0.01 | 0.0014 |      24 B |        1.00 |
+| PixelOperations_Specialized | 256   |    48.59 ns |   7.969 ns | 0.437 ns |  0.28 |    0.00 |      - |         - |        0.00 |
+|                             |       |             |            |          |       |         |        |           |             |
+| PixelOperations_Base        | 2048  | 1,630.04 ns | 111.180 ns | 6.094 ns |  1.00 |    0.00 |      - |      24 B |        1.00 |
+| PixelOperations_Specialized | 2048  |   250.60 ns |   5.386 ns | 0.295 ns |  0.15 |    0.00 |      - |         - |        0.00 |
+*/
 }
 
 // 2020-11-02

@@ -491,6 +491,21 @@ public partial class PixelOperationsTests
         }
     }
 
+    public partial class Rgba64P_OperationsTests : PixelOperationsTests<Rgba64P>
+    {
+        public Rgba64P_OperationsTests(ITestOutputHelper output)
+            : base(output)
+        {
+        }
+
+        [Fact]
+        public void PixelTypeInfoHasCorrectAlphaRepresentation()
+        {
+            var alphaRepresentation = Rgba64P.GetPixelTypeInfo().AlphaRepresentation;
+            Assert.Equal(PixelAlphaRepresentation.Associated, alphaRepresentation);
+        }
+    }
+
     public partial class RgbaHalf_OperationsTests : PixelOperationsTests<RgbaHalf>
     {
         public RgbaHalf_OperationsTests(ITestOutputHelper output)

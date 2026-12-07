@@ -107,34 +107,31 @@ public class DecodeTiffIcc
         return image.Size;
     }
 
-    /* Results 12.11.2026
-    BenchmarkDotNet v0.15.8, Windows 11 (10.0.26300.9818)
-    AMD RYZEN AI MAX+ 395 w/ Radeon 8060S 3.00GHz, 1 CPU, 32 logical and 16 physical cores
-    .NET SDK 11.0.100-preview.7.26381.103
-      [Host]     : .NET 10.0.14 (10.0.14, 10.0.1426.52326), X64 RyuJIT x86-64-v4
-      Job-RCQXAA : .NET 10.0.14 (10.0.14, 10.0.1426.52326), X64 RyuJIT x86-64-v4
+    /* Results 08.12.2026
+BenchmarkDotNet v0.15.8, Windows 11 (10.0.26300.10075)
+AMD RYZEN AI MAX+ 395 w/ Radeon 8060S 3.00GHz, 1 CPU, 32 logical and 16 physical cores
+.NET SDK 11.0.100
+  [Host]     : .NET 10.0.15 (10.0.15, 10.0.1526.53008), X64 RyuJIT x86-64-v4
+  Job-RCQXAA : .NET 10.0.15 (10.0.15, 10.0.1526.53008), X64 RyuJIT x86-64-v4
 
-    Arguments=/p:DebugType=portable  IterationCount=3  LaunchCount=1
-    WarmupCount=3
+Arguments=/p:DebugType=portable  IterationCount=3  LaunchCount=1
+WarmupCount=3
 
-    | Method      | TestImage                                   | Mean         | Error        | StdDev     | Ratio | RatioSD | Gen0      | Gen1      | Gen2     | Allocated  | Alloc Ratio |
-    |------------ |-------------------------------------------- |-------------:|-------------:|-----------:|------:|--------:|----------:|----------:|---------:|-----------:|------------:|
-    | ImageMagick | Tiff/icc-profiles/Perceptual_CIELAB.tiff    |  1,235.19 us |   170.571 us |   9.350 us |  1.00 |    0.01 |         - |         - |        - |    6.32 KB |        1.00 |
-    | ImageSharp  | Tiff/icc-profiles/Perceptual_CIELAB.tiff    |    157.48 us |    39.497 us |   2.165 us |  0.13 |    0.00 |    1.7090 |         - |        - |   29.55 KB |        4.67 |
-    |             |                                             |              |              |            |       |         |           |           |          |            |             |
-    | ImageMagick | Tiff/icc-profiles/Perceptual_CMYK.tiff      | 57,363.65 us | 2,535.386 us | 138.973 us | 1.000 |    0.00 |         - |         - |        - |    7.73 KB |        1.00 |
-    | ImageSharp  | Tiff/icc-profiles/Perceptual_CMYK.tiff      |    446.96 us |   260.416 us |  14.274 us | 0.008 |    0.00 | 1018.5547 | 1001.9531 | 995.1172 | 5969.18 KB |      772.46 |
-    |             |                                             |              |              |            |       |         |           |           |          |            |             |
-    | ImageMagick | Tiff/icc-profiles/Perceptual_RGB16.tiff     | 17,495.68 us | 6,126.566 us | 335.818 us | 1.000 |    0.02 |         - |         - |        - |     6.7 KB |        1.00 |
-    | ImageSharp  | Tiff/icc-profiles/Perceptual_RGB16.tiff     |     54.46 us |     3.044 us |   0.167 us | 0.003 |    0.00 |    1.8311 |    0.1221 |        - |   30.75 KB |        4.59 |
-    |             |                                             |              |              |            |       |         |           |           |          |            |             |
-    | ImageMagick | Tiff/icc-profiles/Perceptual_RGB8_Webp.tiff | 17,061.02 us | 4,884.549 us | 267.739 us | 1.000 |    0.02 |         - |         - |        - |    5.88 KB |        1.00 |
-    | ImageSharp  | Tiff/icc-profiles/Perceptual_RGB8_Webp.tiff |     73.19 us |     2.252 us |   0.123 us | 0.004 |    0.00 |    6.5918 |    1.0986 |        - |  108.77 KB |       18.50 |
-    |             |                                             |              |              |            |       |         |           |           |          |            |             |
-    | ImageMagick | Tiff/icc-profiles/Perceptual_RGB8.tiff      | 17,393.21 us | 2,057.046 us | 112.754 us | 1.000 |    0.01 |         - |         - |        - |     6.7 KB |        1.00 |
-    | ImageSharp  | Tiff/icc-profiles/Perceptual_RGB8.tiff      |     56.44 us |     0.346 us |   0.019 us | 0.003 |    0.00 |    1.8311 |    0.0610 |        - |   30.52 KB |        4.56 |
-
-    Allocated reports managed memory only.
-    Both methods include conversion from the embedded ICC profile to sRGB. ImageMagick retains Q16 output; ImageSharp writes Rgba32.
-    */
+| Method      | TestImage                                   | Mean         | Error         | StdDev     | Ratio | RatioSD | Gen0     | Gen1     | Gen2     | Allocated  | Alloc Ratio |
+|------------ |-------------------------------------------- |-------------:|--------------:|-----------:|------:|--------:|---------:|---------:|---------:|-----------:|------------:|
+| ImageMagick | Tiff/icc-profiles/Perceptual_CIELAB.tiff    |  1,254.60 μs |    192.777 μs |  10.567 μs |  1.00 |    0.01 |        - |        - |        - |    6.32 KB |        1.00 |
+| ImageSharp  | Tiff/icc-profiles/Perceptual_CIELAB.tiff    |    157.69 μs |     38.973 μs |   2.136 μs |  0.13 |    0.00 |   1.4648 |        - |        - |   27.47 KB |        4.35 |
+|             |                                             |              |               |            |       |         |          |          |          |            |             |
+| ImageMagick | Tiff/icc-profiles/Perceptual_CMYK.tiff      | 57,612.86 μs | 10,815.889 μs | 592.855 μs | 1.000 |    0.01 |        - |        - |        - |    7.73 KB |        1.00 |
+| ImageSharp  | Tiff/icc-profiles/Perceptual_CMYK.tiff      |    494.23 μs |    142.792 μs |   7.827 μs | 0.009 |    0.00 | 341.7969 | 332.0313 | 328.1250 | 2829.22 KB |      366.12 |
+|             |                                             |              |               |            |       |         |          |          |          |            |             |
+| ImageMagick | Tiff/icc-profiles/Perceptual_RGB16.tiff     | 17,603.20 μs |  5,290.058 μs | 289.966 μs | 1.000 |    0.02 |        - |        - |        - |     6.7 KB |        1.00 |
+| ImageSharp  | Tiff/icc-profiles/Perceptual_RGB16.tiff     |     56.71 μs |      1.509 μs |   0.083 μs | 0.003 |    0.00 |   1.7090 |        - |        - |    28.8 KB |        4.30 |
+|             |                                             |              |               |            |       |         |          |          |          |            |             |
+| ImageMagick | Tiff/icc-profiles/Perceptual_RGB8_Webp.tiff | 16,638.50 μs |  1,075.033 μs |  58.926 μs | 1.000 |    0.00 |        - |        - |        - |    5.88 KB |        1.00 |
+| ImageSharp  | Tiff/icc-profiles/Perceptual_RGB8_Webp.tiff |     60.97 μs |      9.372 μs |   0.514 μs | 0.004 |    0.00 |   1.7090 |        - |        - |   29.46 KB |        5.01 |
+|             |                                             |              |               |            |       |         |          |          |          |            |             |
+| ImageMagick | Tiff/icc-profiles/Perceptual_RGB8.tiff      | 17,541.43 μs |  4,401.742 μs | 241.274 μs | 1.000 |    0.02 |        - |        - |        - |     6.7 KB |        1.00 |
+| ImageSharp  | Tiff/icc-profiles/Perceptual_RGB8.tiff      |     56.49 μs |     18.227 μs |   0.999 μs | 0.003 |    0.00 |   1.7090 |        - |        - |   28.46 KB |        4.25 |
+*/
 }

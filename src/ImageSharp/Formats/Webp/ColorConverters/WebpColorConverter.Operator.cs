@@ -132,6 +132,7 @@ internal abstract partial class WebpColorConverterBase
         /// <param name="c0">The first native components.</param>
         /// <param name="c1">The second native components.</param>
         /// <param name="c2">The third native components.</param>
+        /// <param name="divisor">The divisor 255, <see cref="Numerics.ByteMaximum"/>, in each lane.</param>
         /// <param name="high">The high part of the reciprocal of 255, <see cref="Numerics.ByteReciprocalHigh"/>, in each lane.</param>
         /// <param name="low">The low part of the reciprocal of 255, <see cref="Numerics.ByteReciprocalLow"/>, in each lane.</param>
         /// <param name="profileSpace">The source profile's device color space. It selects the model of the profile components.</param>
@@ -142,6 +143,7 @@ internal abstract partial class WebpColorConverterBase
             Vector128<int> c0,
             Vector128<int> c1,
             Vector128<int> c2,
+            Vector128<float> divisor,
             Vector128<float> high,
             Vector128<float> low,
             IccColorSpaceType profileSpace,
@@ -155,6 +157,7 @@ internal abstract partial class WebpColorConverterBase
         /// <param name="c0">The first native components.</param>
         /// <param name="c1">The second native components.</param>
         /// <param name="c2">The third native components.</param>
+        /// <param name="divisor">The divisor 255, <see cref="Numerics.ByteMaximum"/>, in each lane.</param>
         /// <param name="high">The high part of the reciprocal of 255, <see cref="Numerics.ByteReciprocalHigh"/>, in each lane.</param>
         /// <param name="low">The low part of the reciprocal of 255, <see cref="Numerics.ByteReciprocalLow"/>, in each lane.</param>
         /// <param name="profileSpace">The source profile's device color space. It selects the model of the profile components.</param>
@@ -165,6 +168,7 @@ internal abstract partial class WebpColorConverterBase
             Vector256<int> c0,
             Vector256<int> c1,
             Vector256<int> c2,
+            Vector256<float> divisor,
             Vector256<float> high,
             Vector256<float> low,
             IccColorSpaceType profileSpace,

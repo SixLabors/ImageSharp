@@ -107,67 +107,75 @@ public class ToVector4UInt16<TPixel>
     }
 }
 
-/* Measured 2026-10-18
+/* Results 08.12.2026
+BenchmarkDotNet v0.15.8, Windows 11 (10.0.26300.10075)
+AMD RYZEN AI MAX+ 395 w/ Radeon 8060S 3.00GHz, 1 CPU, 32 logical and 16 physical cores
+.NET SDK 11.0.100
+  [Host]     : .NET 10.0.15 (10.0.15, 10.0.1526.53008), X64 RyuJIT x86-64-v4
+  Job-RCQXAA : .NET 10.0.15 (10.0.15, 10.0.1526.53008), X64 RyuJIT x86-64-v4
 
-| Source | Method             | Categories   | Count |         Mean |       Error |     StdDev | Ratio | RatioSD | Allocated | Alloc Ratio |
-| ------ | ------------------ | ------------ | ----- | -----------: | ----------: | ---------: | ----: | ------: | --------: | ----------: |
-| L16    | AssociatedScalar   | Associated   | 64    |     50.67 ns |   20.827 ns |   1.142 ns |  1.00 |    0.03 |         - |          NA |
-| L16    | AssociatedBulk     | Associated   | 64    |     11.02 ns |    0.738 ns |   0.040 ns |  0.22 |    0.00 |         - |          NA |
-|        |                    |              |       |              |             |            |       |         |           |             |
-| L16    | AssociatedScalar   | Associated   | 1024  |    835.27 ns |  379.926 ns |  20.825 ns |  1.00 |    0.03 |         - |          NA |
-| L16    | AssociatedBulk     | Associated   | 1024  |     93.78 ns |   50.435 ns |   2.765 ns |  0.11 |    0.00 |         - |          NA |
-|        |                    |              |       |              |             |            |       |         |           |             |
-| L16    | UnassociatedScalar | Unassociated | 64    |     50.44 ns |    9.207 ns |   0.505 ns |  1.00 |    0.01 |         - |          NA |
-| L16    | UnassociatedBulk   | Unassociated | 64    |     10.94 ns |    0.509 ns |   0.028 ns |  0.22 |    0.00 |         - |          NA |
-|        |                    |              |       |              |             |            |       |         |           |             |
-| L16    | UnassociatedScalar | Unassociated | 1024  |    841.55 ns |  442.277 ns |  24.243 ns |  1.00 |    0.04 |         - |          NA |
-| L16    | UnassociatedBulk   | Unassociated | 1024  |     91.87 ns |   12.257 ns |   0.672 ns |  0.11 |    0.00 |         - |          NA |
-|        |                    |              |       |              |             |            |       |         |           |             |
-| La32   | AssociatedScalar   | Associated   | 64    |     75.21 ns |   69.735 ns |   3.822 ns |  1.00 |    0.06 |         - |          NA |
-| La32   | AssociatedBulk     | Associated   | 64    |     19.68 ns |    2.169 ns |   0.119 ns |  0.26 |    0.01 |         - |          NA |
-|        |                    |              |       |              |             |            |       |         |           |             |
-| La32   | AssociatedScalar   | Associated   | 1024  |  1,206.64 ns |  171.099 ns |   9.379 ns |  1.00 |    0.01 |         - |          NA |
-| La32   | AssociatedBulk     | Associated   | 1024  |    188.48 ns |   48.467 ns |   2.657 ns |  0.16 |    0.00 |         - |          NA |
-|        |                    |              |       |              |             |            |       |         |           |             |
-| La32   | UnassociatedScalar | Unassociated | 64    |     63.50 ns |   10.803 ns |   0.592 ns |  1.00 |    0.01 |         - |          NA |
-| La32   | UnassociatedBulk   | Unassociated | 64    |     10.90 ns |   11.663 ns |   0.639 ns |  0.17 |    0.01 |         - |          NA |
-|        |                    |              |       |              |             |            |       |         |           |             |
-| La32   | UnassociatedScalar | Unassociated | 1024  |  1,030.27 ns |  159.927 ns |   8.766 ns |  1.00 |    0.01 |         - |          NA |
-| La32   | UnassociatedBulk   | Unassociated | 1024  |    101.83 ns |   85.635 ns |   4.694 ns |  0.10 |    0.00 |         - |          NA |
-|        |                    |              |       |              |             |            |       |         |           |             |
-| Rg32   | AssociatedScalar   | Associated   | 64    |    42.813 ns |  16.2429 ns |  0.8903 ns |  1.00 |    0.03 |         - |          NA |
-| Rg32   | AssociatedBulk     | Associated   | 64    |    14.129 ns |   3.7253 ns |  0.2042 ns |  0.33 |    0.01 |         - |          NA |
-|        |                    |              |       |              |             |            |       |         |           |             |
-| Rg32   | AssociatedScalar   | Associated   | 1024  |   680.702 ns | 353.7679 ns | 19.3912 ns |  1.00 |    0.04 |         - |          NA |
-| Rg32   | AssociatedBulk     | Associated   | 1024  |   100.810 ns |  10.8027 ns |  0.5921 ns |  0.15 |    0.00 |         - |          NA |
-|        |                    |              |       |              |             |            |       |         |           |             |
-| Rg32   | UnassociatedScalar | Unassociated | 64    |    43.220 ns |  36.5518 ns |  2.0035 ns |  1.00 |    0.06 |         - |          NA |
-| Rg32   | UnassociatedBulk   | Unassociated | 64    |     9.919 ns |   0.8220 ns |  0.0451 ns |  0.23 |    0.01 |         - |          NA |
-|        |                    |              |       |              |             |            |       |         |           |             |
-| Rg32   | UnassociatedScalar | Unassociated | 1024  |   721.544 ns | 349.2846 ns | 19.1455 ns |  1.00 |    0.03 |         - |          NA |
-| Rg32   | UnassociatedBulk   | Unassociated | 1024  |   110.353 ns |  32.5550 ns |  1.7844 ns |  0.15 |    0.00 |         - |          NA |
-|        |                    |              |       |              |             |            |       |         |           |             |
-| Rgb48  | AssociatedScalar   | Associated   | 64    |     96.59 ns |   32.076 ns |   1.758 ns |  1.00 |    0.02 |         - |          NA |
-| Rgb48  | AssociatedBulk     | Associated   | 64    |     22.04 ns |   53.588 ns |   2.937 ns |  0.23 |    0.03 |         - |          NA |
-|        |                    |              |       |              |             |            |       |         |           |             |
-| Rgb48  | AssociatedScalar   | Associated   | 1024  |  1,563.97 ns |  485.675 ns |  26.621 ns |  1.00 |    0.02 |         - |          NA |
-| Rgb48  | AssociatedBulk     | Associated   | 1024  |    247.89 ns |  150.670 ns |   8.259 ns |  0.16 |    0.01 |         - |          NA |
-|        |                    |              |       |              |             |            |       |         |           |             |
-| Rgb48  | UnassociatedScalar | Unassociated | 64    |     94.17 ns |    2.547 ns |   0.140 ns |  1.00 |    0.00 |         - |          NA |
-| Rgb48  | UnassociatedBulk   | Unassociated | 64    |     16.20 ns |    4.138 ns |   0.227 ns |  0.17 |    0.00 |         - |          NA |
-|        |                    |              |       |              |             |            |       |         |           |             |
-| Rgb48  | UnassociatedScalar | Unassociated | 1024  |  1,517.66 ns |   31.153 ns |   1.708 ns |  1.00 |    0.00 |         - |          NA |
-| Rgb48  | UnassociatedBulk   | Unassociated | 1024  |    233.85 ns |   51.750 ns |   2.837 ns |  0.15 |    0.00 |         - |          NA |
-|        |                    |              |       |              |             |            |       |         |           |             |
-| Rgba64 | AssociatedScalar   | Associated   | 64    |    65.140 ns |   38.345 ns |  2.1018 ns |  1.00 |    0.04 |         - |          NA |
-| Rgba64 | AssociatedBulk     | Associated   | 64    |    20.286 ns |    1.099 ns |  0.0603 ns |  0.31 |    0.01 |         - |          NA |
-|        |                    |              |       |              |             |            |       |         |           |             |
-| Rgba64 | AssociatedScalar   | Associated   | 1024  | 1,017.931 ns |  614.304 ns | 33.6721 ns |  1.00 |    0.04 |         - |          NA |
-| Rgba64 | AssociatedBulk     | Associated   | 1024  |   223.050 ns |   18.426 ns |  1.0100 ns |  0.22 |    0.01 |         - |          NA |
-|        |                    |              |       |              |             |            |       |         |           |             |
-| Rgba64 | UnassociatedScalar | Unassociated | 64    |    60.407 ns |   31.996 ns |  1.7538 ns |  1.00 |    0.04 |         - |          NA |
-| Rgba64 | UnassociatedBulk   | Unassociated | 64    |     9.218 ns |    2.579 ns |  0.1414 ns |  0.15 |    0.00 |         - |          NA |
-|        |                    |              |       |              |             |            |       |         |           |             |
-| Rgba64 | UnassociatedScalar | Unassociated | 1024  |   965.061 ns |  506.989 ns | 27.7898 ns |  1.00 |    0.04 |         - |          NA |
-| Rgba64 | UnassociatedBulk   | Unassociated | 1024  |   133.177 ns |   57.225 ns |  3.1367 ns |  0.14 |    0.00 |         - |          NA |
+Arguments=/p:DebugType=portable  IterationCount=3  LaunchCount=1
+WarmupCount=3
+
+| Source | Method             | Categories   | Count | Mean        | Error       | StdDev     | Ratio | RatioSD | Allocated | Alloc Ratio |
+|------- |------------------- |------------- |------ |------------:|------------:|-----------:|------:|--------:|----------:|------------:|
+| L16    | AssociatedScalar   | Associated   | 64    |    49.06 ns |    2.211 ns |   0.121 ns |  1.00 |         |         - |          NA |
+| L16    | AssociatedBulk     | Associated   | 64    |    12.39 ns |    1.127 ns |   0.062 ns |  0.25 |         |         - |          NA |
+|        |                    |              |       |             |             |            |       |         |           |             |
+| L16    | AssociatedScalar   | Associated   | 1024  |   816.07 ns |   23.128 ns |   1.268 ns |  1.00 |         |         - |          NA |
+| L16    | AssociatedBulk     | Associated   | 1024  |    89.15 ns |    6.003 ns |   0.329 ns |  0.11 |         |         - |          NA |
+|        |                    |              |       |             |             |            |       |         |           |             |
+| L16    | UnassociatedScalar | Unassociated | 64    |    49.11 ns |    4.037 ns |   0.221 ns |  1.00 |         |         - |          NA |
+| L16    | UnassociatedBulk   | Unassociated | 64    |    10.18 ns |    0.615 ns |   0.034 ns |  0.21 |         |         - |          NA |
+|        |                    |              |       |             |             |            |       |         |           |             |
+| L16    | UnassociatedScalar | Unassociated | 1024  |   816.87 ns |   56.210 ns |   3.081 ns |  1.00 |         |         - |          NA |
+| L16    | UnassociatedBulk   | Unassociated | 1024  |    90.60 ns |   16.198 ns |   0.888 ns |  0.11 |         |         - |          NA |
+|        |                    |              |       |             |             |            |       |         |           |             |
+| La32   | AssociatedScalar   | Associated   | 64    |    71.68 ns |    3.838 ns |   0.210 ns |  1.00 |    0.00 |         - |          NA |
+| La32   | AssociatedBulk     | Associated   | 64    |    11.89 ns |    0.756 ns |   0.041 ns |  0.17 |    0.00 |         - |          NA |
+|        |                    |              |       |             |             |            |       |         |           |             |
+| La32   | AssociatedScalar   | Associated   | 1024  | 1,176.46 ns |  312.027 ns |  17.103 ns |  1.00 |    0.02 |         - |          NA |
+| La32   | AssociatedBulk     | Associated   | 1024  |   157.18 ns |   23.411 ns |   1.283 ns |  0.13 |    0.00 |         - |          NA |
+|        |                    |              |       |             |             |            |       |         |           |             |
+| La32   | UnassociatedScalar | Unassociated | 64    |    62.11 ns |    9.363 ns |   0.513 ns |  1.00 |    0.01 |         - |          NA |
+| La32   | UnassociatedBulk   | Unassociated | 64    |    10.95 ns |    0.758 ns |   0.042 ns |  0.18 |    0.00 |         - |          NA |
+|        |                    |              |       |             |             |            |       |         |           |             |
+| La32   | UnassociatedScalar | Unassociated | 1024  | 1,016.02 ns |   11.977 ns |   0.656 ns |  1.00 |    0.00 |         - |          NA |
+| La32   | UnassociatedBulk   | Unassociated | 1024  |    98.40 ns |   12.657 ns |   0.694 ns |  0.10 |    0.00 |         - |          NA |
+|        |                    |              |       |             |             |            |       |         |           |             |
+| Rg32   | AssociatedScalar   | Associated   | 64    |   44.221 ns |   8.9953 ns |  0.4931 ns |  1.00 |    0.01 |         - |          NA |
+| Rg32   | AssociatedBulk     | Associated   | 64    |    8.412 ns |   2.0696 ns |  0.1134 ns |  0.19 |    0.00 |         - |          NA |
+|        |                    |              |       |             |             |            |       |         |           |             |
+| Rg32   | AssociatedScalar   | Associated   | 1024  |  670.980 ns | 163.6277 ns |  8.9690 ns |  1.00 |    0.02 |         - |          NA |
+| Rg32   | AssociatedBulk     | Associated   | 1024  |  101.898 ns |  17.0403 ns |  0.9340 ns |  0.15 |    0.00 |         - |          NA |
+|        |                    |              |       |             |             |            |       |         |           |             |
+| Rg32   | UnassociatedScalar | Unassociated | 64    |   44.496 ns |  10.0586 ns |  0.5513 ns |  1.00 |    0.02 |         - |          NA |
+| Rg32   | UnassociatedBulk   | Unassociated | 64    |   15.817 ns |   0.2804 ns |  0.0154 ns |  0.36 |    0.00 |         - |          NA |
+|        |                    |              |       |             |             |            |       |         |           |             |
+| Rg32   | UnassociatedScalar | Unassociated | 1024  |  658.341 ns | 372.3435 ns | 20.4094 ns |  1.00 |    0.04 |         - |          NA |
+| Rg32   | UnassociatedBulk   | Unassociated | 1024  |   98.390 ns |  15.9369 ns |  0.8736 ns |  0.15 |    0.00 |         - |          NA |
+|        |                    |              |       |             |             |            |       |         |           |             |
+| Rgb48  | AssociatedScalar   | Associated   | 64    |    93.21 ns |    2.339 ns |   0.128 ns |  1.00 |         |         - |          NA |
+| Rgb48  | AssociatedBulk     | Associated   | 64    |    18.75 ns |   28.325 ns |   1.553 ns |  0.20 |         |         - |          NA |
+|        |                    |              |       |             |             |            |       |         |           |             |
+| Rgb48  | AssociatedScalar   | Associated   | 1024  | 1,513.90 ns |   48.417 ns |   2.654 ns |  1.00 |         |         - |          NA |
+| Rgb48  | AssociatedBulk     | Associated   | 1024  |   224.73 ns |   33.891 ns |   1.858 ns |  0.15 |         |         - |          NA |
+|        |                    |              |       |             |             |            |       |         |           |             |
+| Rgb48  | UnassociatedScalar | Unassociated | 64    |    93.28 ns |    6.040 ns |   0.331 ns |  1.00 |         |         - |          NA |
+| Rgb48  | UnassociatedBulk   | Unassociated | 64    |    18.18 ns |    3.243 ns |   0.178 ns |  0.19 |         |         - |          NA |
+|        |                    |              |       |             |             |            |       |         |           |             |
+| Rgb48  | UnassociatedScalar | Unassociated | 1024  | 1,512.49 ns |   62.178 ns |   3.408 ns |  1.00 |         |         - |          NA |
+| Rgb48  | UnassociatedBulk   | Unassociated | 1024  |   221.71 ns |   36.413 ns |   1.996 ns |  0.15 |         |         - |          NA |
+|        |                    |              |       |             |             |            |       |         |           |             |
+| Rgba64 | AssociatedScalar   | Associated   | 64    |    61.98 ns |   11.871 ns |   0.651 ns |  1.00 |    0.01 |         - |          NA |
+| Rgba64 | AssociatedBulk     | Associated   | 64    |    12.98 ns |    1.150 ns |   0.063 ns |  0.21 |    0.00 |         - |          NA |
+|        |                    |              |       |             |             |            |       |         |           |             |
+| Rgba64 | AssociatedScalar   | Associated   | 1024  | 1,009.62 ns |  669.513 ns |  36.698 ns |  1.00 |    0.04 |         - |          NA |
+| Rgba64 | AssociatedBulk     | Associated   | 1024  |   132.15 ns |   19.612 ns |   1.075 ns |  0.13 |    0.00 |         - |          NA |
+|        |                    |              |       |             |             |            |       |         |           |             |
+| Rgba64 | UnassociatedScalar | Unassociated | 64    |    56.95 ns |   14.373 ns |   0.788 ns |  1.00 |    0.02 |         - |          NA |
+| Rgba64 | UnassociatedBulk   | Unassociated | 64    |    12.01 ns |    1.534 ns |   0.084 ns |  0.21 |    0.00 |         - |          NA |
+|        |                    |              |       |             |             |            |       |         |           |             |
+| Rgba64 | UnassociatedScalar | Unassociated | 1024  |   914.07 ns |   74.294 ns |   4.072 ns |  1.00 |    0.01 |         - |          NA |
+| Rgba64 | UnassociatedBulk   | Unassociated | 1024  |    97.01 ns |   18.553 ns |   1.017 ns |  0.11 |    0.00 |         - |          NA |
 */

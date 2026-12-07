@@ -54,18 +54,21 @@ internal sealed class TiffRgba64LittleEndianDecoder<TPixel> : TiffBaseColorDecod
             return;
         }
 
-        // Native-order Rgba64 rows feed the associated pixel operation in one pass.
+        // Native-order associated rows have the Rgba64P layout, so each destination format converts them in one bulk call.
         // Zero-alpha RGB codes remain available to destination alpha conversion.
-        vectors = this.GetVectorBuffer(this.configuration.MemoryAllocator, width);
-
+        // ICC stages them as straight vectors instead, so the completed row is unassociated in both branches.
         for (int y = top; y < top + height; y++)
         {
-            int offset = (y - top) * rowBytes;
             Span<TPixel> pixelRow = pixels.DangerousGetRowSpan(y).Slice(left, width);
-            ReadOnlySpan<Rgba64> samples = MemoryMarshal.Cast<byte, Rgba64>(data.Slice(offset, rowBytes));
-            PixelOperations<Rgba64>.Instance.ToUnassociatedScaledVector4(this.configuration, samples, vectors);
-            this.StoreColorVectors(this.configuration, vectors, pixelRow, PixelAlphaRepresentation.Associated);
-            this.CompleteColorRow(this.configuration, vectors, pixelRow, PixelAlphaRepresentation.Associated);
+            ReadOnlySpan<byte> row = data.Slice((y - top) * rowBytes, rowBytes);
+            ReadOnlySpan<Rgba64P> samples = MemoryMarshal.Cast<byte, Rgba64P>(row);
+
+            if (!this.TryStoreColorPixels(this.configuration, samples, vectors, 0))
+            {
+                PixelOperations<TPixel>.Instance.FromRgba64PBytes(this.configuration, row, pixelRow, width);
+            }
+
+            this.CompleteColorRow(this.configuration, vectors, pixelRow, PixelAlphaRepresentation.Unassociated);
         }
     }
 }

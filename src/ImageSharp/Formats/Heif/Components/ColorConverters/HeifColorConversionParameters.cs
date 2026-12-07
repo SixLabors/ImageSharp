@@ -3,6 +3,7 @@
 
 using SixLabors.ImageSharp.ColorProfiles;
 using SixLabors.ImageSharp.ColorProfiles.Companding;
+using SixLabors.ImageSharp.Common.Helpers;
 using SixLabors.ImageSharp.Metadata.Profiles.Cicp;
 
 namespace SixLabors.ImageSharp.Formats.Heif.Components;
@@ -71,6 +72,14 @@ internal readonly struct HeifColorConversionParameters
         this.RgbBias = rgbBias;
         this.RgbScale = rgbScale;
         this.RgbSampleMaximum = rgbSampleMaximum;
+
+        // The reversible transform divides integer codes by these values. The vector forms use the two-part reciprocals.
+        Numerics.GetReciprocalParts(rgbScale, out float rgbHigh, out float rgbLow);
+        this.RgbScaleReciprocalHigh = rgbHigh;
+        this.RgbScaleReciprocalLow = rgbLow;
+        Numerics.GetReciprocalParts(lumaSampleMaximum, out float lumaHigh, out float lumaLow);
+        this.LumaSampleMaximumReciprocalHigh = lumaHigh;
+        this.LumaSampleMaximumReciprocalLow = lumaLow;
     }
 
     /// <summary>
@@ -182,6 +191,34 @@ internal readonly struct HeifColorConversionParameters
     /// Gets the largest reversible transform RGB code value.
     /// </summary>
     public float RgbSampleMaximum { get; }
+
+    /// <summary>
+    /// Gets the high part of the reciprocal of <see cref="RgbScale"/>, from <see cref="Numerics.GetReciprocalParts"/>.
+    /// </summary>
+    /// <remarks>
+    /// <see cref="RgbScale"/> is 2^n - 1, or 219 times a power of two. For each integer code, the vector
+    /// <c>DivideByReciprocalParts</c> methods then give the same float as the division by <see cref="RgbScale"/>.
+    /// </remarks>
+    public float RgbScaleReciprocalHigh { get; }
+
+    /// <summary>
+    /// Gets the low part of the reciprocal of <see cref="RgbScale"/>, from <see cref="Numerics.GetReciprocalParts"/>.
+    /// </summary>
+    public float RgbScaleReciprocalLow { get; }
+
+    /// <summary>
+    /// Gets the high part of the reciprocal of <see cref="LumaSampleMaximum"/>, from <see cref="Numerics.GetReciprocalParts"/>.
+    /// </summary>
+    /// <remarks>
+    /// For each integer code, the vector <c>DivideByReciprocalParts</c> methods then give the same float as the division by
+    /// <see cref="LumaSampleMaximum"/>.
+    /// </remarks>
+    public float LumaSampleMaximumReciprocalHigh { get; }
+
+    /// <summary>
+    /// Gets the low part of the reciprocal of <see cref="LumaSampleMaximum"/>, from <see cref="Numerics.GetReciprocalParts"/>.
+    /// </summary>
+    public float LumaSampleMaximumReciprocalLow { get; }
 
     /// <summary>
     /// Resolves the H.273 matrix coefficients and sample ranges used by AV1 image items.

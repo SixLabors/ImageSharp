@@ -153,7 +153,7 @@ public class NormalizeBytes
 
     /// <summary>
     /// Multiplies by 1 / 255 as a high float part and a low float part: <c>FusedMultiplyAdd(x, high, x * low)</c>.
-    /// This is the arithmetic of <c>SimdUtils.HwIntrinsics.ByteToNormalizedFloat</c> on main.
+    /// This operator uses the arithmetic of <c>SimdUtils.HwIntrinsics.ByteToNormalizedFloat</c> on main.
     /// </summary>
     private readonly struct ReciprocalFmaOperator : INormalizeOperator
     {
@@ -177,25 +177,25 @@ public class NormalizeBytes
             => Vector128.FusedMultiplyAdd(value, Vector128.Create(High), value * Vector128.Create(Low));
     }
 
-    /* Results 07.12.2026
-    BenchmarkDotNet v0.15.8, Windows 11 (10.0.26300.10075)
-    AMD RYZEN AI MAX+ 395 w/ Radeon 8060S 3.00GHz, 1 CPU, 32 logical and 16 physical cores
-    .NET SDK 11.0.100
-      [Host]     : .NET 10.0.15 (10.0.15, 10.0.1526.53008), X64 RyuJIT x86-64-v4
-      Job-RCQXAA : .NET 10.0.15 (10.0.15, 10.0.1526.53008), X64 RyuJIT x86-64-v4
+    /* Results 08.12.2026
+BenchmarkDotNet v0.15.8, Windows 11 (10.0.26300.10075)
+AMD RYZEN AI MAX+ 395 w/ Radeon 8060S 3.00GHz, 1 CPU, 32 logical and 16 physical cores
+.NET SDK 11.0.100
+  [Host]     : .NET 10.0.15 (10.0.15, 10.0.1526.53008), X64 RyuJIT x86-64-v4
+  Job-RCQXAA : .NET 10.0.15 (10.0.15, 10.0.1526.53008), X64 RyuJIT x86-64-v4
 
-    Arguments=/p:DebugType=portable  IterationCount=3  LaunchCount=1
-    WarmupCount=3
+Arguments=/p:DebugType=portable  IterationCount=3  LaunchCount=1
+WarmupCount=3
 
-    | Method        | Count | Mean        | Error       | StdDev     | Ratio | RatioSD | Allocated | Alloc Ratio |
-    |-------------- |------ |------------:|------------:|-----------:|------:|--------:|----------:|------------:|
-    | Divide        | 64    |   1.0533 ns |   0.1320 ns |  0.0072 ns |  1.00 |    0.01 |         - |          NA |
-    | ReciprocalFma | 64    |   0.9832 ns |   0.1589 ns |  0.0087 ns |  0.93 |    0.01 |         - |          NA |
-    |               |       |             |             |            |       |         |           |             |
-    | Divide        | 1024  |  30.8469 ns |   1.6919 ns |  0.0927 ns |  1.00 |    0.00 |         - |          NA |
-    | ReciprocalFma | 1024  |  18.9123 ns |   1.7574 ns |  0.0963 ns |  0.61 |    0.00 |         - |          NA |
-    |               |       |             |             |            |       |         |           |             |
-    | Divide        | 16384 | 512.4690 ns |  28.4389 ns |  1.5588 ns |  1.00 |    0.00 |         - |          NA |
-    | ReciprocalFma | 16384 | 370.7148 ns | 238.2979 ns | 13.0619 ns |  0.72 |    0.02 |         - |          NA |
-    */
+| Method        | Count | Mean        | Error       | StdDev     | Ratio | RatioSD | Allocated | Alloc Ratio |
+|-------------- |------ |------------:|------------:|-----------:|------:|--------:|----------:|------------:|
+| Divide        | 64    |   1.0256 ns |   0.3998 ns |  0.0219 ns |  1.00 |    0.03 |         - |          NA |
+| ReciprocalFma | 64    |   0.9123 ns |   0.1895 ns |  0.0104 ns |  0.89 |    0.02 |         - |          NA |
+|               |       |             |             |            |       |         |           |             |
+| Divide        | 1024  |  30.3611 ns |   0.2457 ns |  0.0135 ns |  1.00 |    0.00 |         - |          NA |
+| ReciprocalFma | 1024  |  17.6408 ns |   1.3227 ns |  0.0725 ns |  0.58 |    0.00 |         - |          NA |
+|               |       |             |             |            |       |         |           |             |
+| Divide        | 16384 | 514.4904 ns | 280.8086 ns | 15.3921 ns |  1.00 |    0.04 |         - |          NA |
+| ReciprocalFma | 16384 | 400.9463 ns | 826.7969 ns | 45.3195 ns |  0.78 |    0.08 |         - |          NA |
+*/
 }

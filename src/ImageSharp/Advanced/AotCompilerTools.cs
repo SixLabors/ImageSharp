@@ -117,6 +117,7 @@ internal static class AotCompilerTools
             Seed<Rgba32>();
             Seed<Rgba32P>();
             Seed<Rgba64>();
+            Seed<Rgba64P>();
             Seed<RgbaHalf>();
             Seed<RgbaHalfP>();
             Seed<RgbaVector>();
@@ -211,6 +212,9 @@ internal static class AotCompilerTools
         operations.FromRgba32PBytes(default, default, default, default);
         operations.ToRgba32PBytes(default, default, default, default);
 
+        operations.FromRgba64PBytes(default, default, default, default);
+        operations.ToRgba64PBytes(default, default, default, default);
+
         operations.FromBgr24Bytes(default, default, default, default);
         operations.ToBgr24Bytes(default, default, default, default);
 
@@ -291,6 +295,7 @@ internal static class AotCompilerTools
         img.CloneAs<Rgba32>(default);
         img.CloneAs<Rgba32P>(default);
         img.CloneAs<Rgba64>(default);
+        img.CloneAs<Rgba64P>(default);
         img.CloneAs<RgbaHalf>(default);
         img.CloneAs<RgbaHalfP>(default);
         img.CloneAs<RgbaVector>(default);

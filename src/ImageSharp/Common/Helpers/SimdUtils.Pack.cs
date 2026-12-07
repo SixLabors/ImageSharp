@@ -216,7 +216,7 @@ internal static partial class SimdUtils
                 Interleave4(r, g, b, a, ref Unsafe.Add(ref output, offset * 4));
             }
 
-            // The last 4 to 15 pixels. Each step reads 4 samples from each plane into the low lanes. The first 4 pixels of
+            // These steps convert the last 4 to 15 pixels. Each step reads 4 samples from each plane into the low lanes. The first 4 pixels of
             // the interleave are complete, and they fill 16 bytes of the destination. Index i counts groups of 4 pixels.
             nuint stepCount = (nuint)(uint)redChannel.Length / 4;
             for (nuint i = groups * 4; i < stepCount; i++)
@@ -303,9 +303,9 @@ internal static partial class SimdUtils
             StoreBytesAsSingles(blue, ref Unsafe.Add(ref blueBase, offset));
         }
 
-        // The last 4 to 15 pixels. Each step reads the 12 bytes of 4 pixels exactly, as 8 bytes and then 4 bytes, into the
+        // These steps convert the last 4 to 15 pixels. Each step reads the 12 bytes of 4 pixels exactly, as 8 bytes and then 4 bytes, into the
         // low 12 lanes. Each shuffle puts the 4 samples of one channel in the low 4 lanes. Index 255 sets the other lanes
-        // to 0. Two widens give 4 int lanes, and the conversion of values less than 256 is exact. Index i counts groups
+        // to 0. Two widen operations give 4 int lanes, and the conversion of values less than 256 is exact. Index i counts groups
         // of 4 pixels.
         Vector128<byte> redIndices = Vector128.Create((byte)0, 3, 6, 9, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255);
         Vector128<byte> greenIndices = Vector128.Create((byte)1, 4, 7, 10, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255);
@@ -342,7 +342,7 @@ internal static partial class SimdUtils
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     private static void StoreBytesAsSingles(Vector128<byte> value, ref float destination)
     {
-        // Each widen doubles the lane size. Bytes 0-7 give the first 8 floats and bytes 8-15 give the last 8 floats.
+        // Each widen operation doubles the lane size. Bytes 0-7 give the first 8 floats and bytes 8-15 give the last 8 floats.
         // The values are less than 256, so the signed conversion is exact.
         Vector128<ushort> lower = Vector128.WidenLower(value);
         Vector128<ushort> upper = Vector128.WidenUpper(value);
@@ -416,7 +416,7 @@ internal static partial class SimdUtils
             StoreRgb24Batch(Vector128.ShuffleNative(rgba3, removeAlpha), ref Unsafe.Add(ref destination0, 36U));
         }
 
-        // The last 4 to 15 pixels. Each step reads 4 samples from each plane into the low lanes. The first 4 pixels of the
+        // These steps convert the last 4 to 15 pixels. Each step reads 4 samples from each plane into the low lanes. The first 4 pixels of the
         // interleave are complete, and the exact 12-byte store writes them. Index i counts groups of 4 pixels.
         nuint stepCount = (nuint)(uint)redChannel.Length / 4;
         for (nuint i = batchCount * 4; i < stepCount; i++)
@@ -480,7 +480,7 @@ internal static partial class SimdUtils
             Unsafe.Add(ref destination0, 3U) = rgba3;
         }
 
-        // The last 4 to 15 pixels. Each step reads 4 samples from each plane into the low lanes. The first 4 pixels of the
+        // These steps convert the last 4 to 15 pixels. Each step reads 4 samples from each plane into the low lanes. The first 4 pixels of the
         // interleave are complete, and they fill one 16-byte vector of the destination. Index i counts groups of 4 pixels.
         nuint stepCount = (nuint)(uint)redChannel.Length / 4;
         for (nuint i = batchCount * 4; i < stepCount; i++)

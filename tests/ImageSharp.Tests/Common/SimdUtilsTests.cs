@@ -278,30 +278,135 @@ public partial class SimdUtilsTests
             HwIntrinsics.AllowAll | HwIntrinsics.DisableAVX512F | HwIntrinsics.DisableAVX2 | HwIntrinsics.DisableHWIntrinsic);
 
     [Fact]
-    public void DivideByReciprocalParts_EqualsDivision_ForEveryByteAndUInt16Value()
-    {
-        // The scalar contract is x / maximum in single precision. The owner must give the same float for each integer input
-        // from 0 to the maximum, at each vector width.
-        static void AssertEqualsDivision(int maximum, float high, float low)
-        {
-            for (int x = 0; x <= maximum; x++)
-            {
-                float expected = x / (float)maximum;
+    public void DivideByReciprocalParts_EqualsDivision_ForEveryIntegerValue_AtEveryVectorWidth() =>
+        FeatureTestRunner.RunWithHwIntrinsicsFeature(
+            RunDivideByReciprocalPartsEveryIntegerValue,
+            HwIntrinsics.AllowAll | HwIntrinsics.DisableAVX512F | HwIntrinsics.DisableAVX);
 
-                Assert.Equal(
-                    Vector128.Create(expected),
-                    Vector128_.DivideByReciprocalParts(Vector128.Create((float)x), Vector128.Create(high), Vector128.Create(low)));
-                Assert.Equal(
-                    Vector256.Create(expected),
-                    Vector256_.DivideByReciprocalParts(Vector256.Create((float)x), Vector256.Create(high), Vector256.Create(low)));
-                Assert.Equal(
-                    Vector512.Create(expected),
-                    Vector512_.DivideByReciprocalParts(Vector512.Create((float)x), Vector512.Create(high), Vector512.Create(low)));
+    [Fact]
+    public void DivideByReciprocalParts_EqualsDivision_ForEveryJpegOperatorInput_AtEveryVectorWidth() =>
+        FeatureTestRunner.RunWithHwIntrinsicsFeature(
+            RunDivideByReciprocalPartsEveryJpegOperatorInput,
+            HwIntrinsics.AllowAll | HwIntrinsics.DisableAVX512F | HwIntrinsics.DisableAVX);
+
+    /// <summary>
+    /// Checks every integer value against the divisors that the codecs use for integer sample codes.
+    /// </summary>
+    private static void RunDivideByReciprocalPartsEveryIntegerValue()
+    {
+        // The byte and ushort constants are the parts of 255 and 65535.
+        Numerics.GetReciprocalParts(byte.MaxValue, out float byteHigh, out float byteLow);
+        Numerics.GetReciprocalParts(ushort.MaxValue, out float uint16High, out float uint16Low);
+        Assert.Equal(Numerics.ByteReciprocalHigh, byteHigh);
+        Assert.Equal(Numerics.ByteReciprocalLow, byteLow);
+        Assert.Equal(Numerics.UInt16ReciprocalHigh, uint16High);
+        Assert.Equal(Numerics.UInt16ReciprocalLow, uint16Low);
+
+        // Codecs divide integer codes by 2^n - 1 and by 219 or 224 times a power of two. A float with a magnitude of more than
+        // 2^24 is an integer of at most 2^24, multiplied by a power of two. A power of two changes only the exponent of the value
+        // and of the quotient. Thus, the integers from 0 to 2^24 of either sign cover every integer float.
+        List<float> divisors = [219F, 224F];
+        for (int bits = 1; bits <= 31; bits++)
+        {
+            divisors.Add((float)((1U << bits) - 1U));
+        }
+
+        foreach (float divisor in divisors)
+        {
+            AssertDivideByReciprocalPartsEqualsDivision(divisor, 0, 1U << 24, true);
+        }
+    }
+
+    /// <summary>
+    /// Checks every value that a JPEG operator divides by its maximum sample value.
+    /// </summary>
+    private static void RunDivideByReciprocalPartsEveryJpegOperatorInput()
+    {
+        // The IDCT does not round samples. It adds the level offset and clamps to [0, maximum], so a sample is zero or at least
+        // 2^-17 (2^-13 at 12 bits). The operators divide samples, maximum - sample, and YCbCr matrix output. Each nonzero input
+        // has a magnitude from 2^-64 to 2^16. The check covers zero and every float of either sign in that range.
+        uint first = BitConverter.SingleToUInt32Bits(MathF.ScaleB(1F, -64));
+        uint last = BitConverter.SingleToUInt32Bits(MathF.ScaleB(1F, 16));
+
+        AssertDivideByReciprocalPartsEqualsDivision(255F, 0, 0, false);
+        AssertDivideByReciprocalPartsEqualsDivision(255F, first, last, false);
+        AssertDivideByReciprocalPartsEqualsDivision(4095F, 0, 0, false);
+        AssertDivideByReciprocalPartsEqualsDivision(4095F, first, last, false);
+    }
+
+    /// <summary>
+    /// Checks <c>DivideByReciprocalParts</c> against the scalar division at each accelerated vector width.
+    /// </summary>
+    /// <param name="divisor">The divisor.</param>
+    /// <param name="first">The first integer, or the first float bit pattern.</param>
+    /// <param name="last">The last integer, or the last float bit pattern.</param>
+    /// <param name="integers">Whether the range holds integers, or float bit patterns.</param>
+    private static void AssertDivideByReciprocalPartsEqualsDivision(float divisor, uint first, uint last, bool integers)
+    {
+        Numerics.GetReciprocalParts(divisor, out float high, out float low);
+
+        // Each block holds consecutive values. The last block repeats the last value in the lanes past it, so no lane is outside
+        // the range. Each value and its negation must give the same value as the division. The float comparison accepts a zero
+        // of the other sign. All other floats are equal only when their bits are equal.
+        if (Vector512.IsHardwareAccelerated)
+        {
+            Vector512<float> d = Vector512.Create(divisor);
+            Vector512<float> h = Vector512.Create(high);
+            Vector512<float> l = Vector512.Create(low);
+
+            for (ulong n = first; n <= last; n += (uint)Vector512<uint>.Count)
+            {
+                Vector512<uint> next = Vector512.Min(Vector512.Create((uint)n) + Vector512<uint>.Indices, Vector512.Create(last));
+                Vector512<float> value = integers ? Vector512.ConvertToSingle(next.AsInt32()) : next.AsSingle();
+                Vector512<float> actual = Vector512_.DivideByReciprocalParts(value, h, l);
+                Vector512<float> negativeActual = Vector512_.DivideByReciprocalParts(-value, h, l);
+
+                if (!Vector512.EqualsAll(value / d, actual) || !Vector512.EqualsAll(-value / d, negativeActual))
+                {
+                    Assert.Fail($"Vector512, divisor {divisor}: {value} gave {actual} and {negativeActual}.");
+                }
             }
         }
 
-        AssertEqualsDivision(byte.MaxValue, Numerics.ByteReciprocalHigh, Numerics.ByteReciprocalLow);
-        AssertEqualsDivision(ushort.MaxValue, Numerics.UInt16ReciprocalHigh, Numerics.UInt16ReciprocalLow);
+        if (Vector256.IsHardwareAccelerated)
+        {
+            Vector256<float> d = Vector256.Create(divisor);
+            Vector256<float> h = Vector256.Create(high);
+            Vector256<float> l = Vector256.Create(low);
+
+            for (ulong n = first; n <= last; n += (uint)Vector256<uint>.Count)
+            {
+                Vector256<uint> next = Vector256.Min(Vector256.Create((uint)n) + Vector256<uint>.Indices, Vector256.Create(last));
+                Vector256<float> value = integers ? Vector256.ConvertToSingle(next.AsInt32()) : next.AsSingle();
+                Vector256<float> actual = Vector256_.DivideByReciprocalParts(value, d, h, l);
+                Vector256<float> negativeActual = Vector256_.DivideByReciprocalParts(-value, d, h, l);
+
+                if (!Vector256.EqualsAll(value / d, actual) || !Vector256.EqualsAll(-value / d, negativeActual))
+                {
+                    Assert.Fail($"Vector256, divisor {divisor}: {value} gave {actual} and {negativeActual}.");
+                }
+            }
+        }
+
+        if (Vector128.IsHardwareAccelerated)
+        {
+            Vector128<float> d = Vector128.Create(divisor);
+            Vector128<float> h = Vector128.Create(high);
+            Vector128<float> l = Vector128.Create(low);
+
+            for (ulong n = first; n <= last; n += (uint)Vector128<uint>.Count)
+            {
+                Vector128<uint> next = Vector128.Min(Vector128.Create((uint)n) + Vector128<uint>.Indices, Vector128.Create(last));
+                Vector128<float> value = integers ? Vector128.ConvertToSingle(next.AsInt32()) : next.AsSingle();
+                Vector128<float> actual = Vector128_.DivideByReciprocalParts(value, d, h, l);
+                Vector128<float> negativeActual = Vector128_.DivideByReciprocalParts(-value, d, h, l);
+
+                if (!Vector128.EqualsAll(value / d, actual) || !Vector128.EqualsAll(-value / d, negativeActual))
+                {
+                    Assert.Fail($"Vector128, divisor {divisor}: {value} gave {actual} and {negativeActual}.");
+                }
+            }
+        }
     }
 
     [Fact]
@@ -369,7 +474,7 @@ public partial class SimdUtilsTests
 
             Assert.Equal(expected, result);
 
-            // The alpha forms take whole RGBA pixels; the oracle applies the operator to each pixel of the oracle row.
+            // The alpha forms take whole RGBA pixels. The oracle applies the operator to each pixel of the oracle row.
             int pixelBytes = count & ~3;
             float[] associated = new float[pixelBytes];
             SimdUtils.ByteToNormalizedFloat<PixelOperations.AssociateOperator>(source.AsSpan(0, pixelBytes), associated);
@@ -384,8 +489,8 @@ public partial class SimdUtilsTests
     private static void RunByteToNormalizedFloatEveryByteValue()
     {
         // The scalar contract is Rgba32.ToVector4(): each byte divided by 255 in single precision.
-        // A row of 4, 16, 32 or 64 bytes runs only the 4-byte step, the 128-bit, the 256-bit or the 512-bit loop, when that width
-        // is accelerated. Each row length goes through all 256 byte values, so every value passes through every step.
+        // When a width is accelerated, a row of 4, 16, 32 or 64 bytes runs only one step: the 4-byte step, or the 128-bit,
+        // 256-bit or 512-bit loop. Each row length goes through all 256 byte values, so every value passes through every step.
         byte[] values = new byte[256];
         for (int i = 0; i < values.Length; i++)
         {
@@ -417,8 +522,8 @@ public partial class SimdUtilsTests
             float.NaN, float.PositiveInfinity, float.NegativeInfinity, -0F, 0F, 1F, -1F, 2F, 1e30F, .5F / byte.MaxValue, 254.5F / byte.MaxValue
         ];
 
-        // Scalar rule of the conversion: NaN to 0, clamp to [0, 1], scale by 255, then round to the nearest integer with ties
-        // to even.
+        // The scalar conversion changes NaN to 0, clamps to [0, 1], and multiplies by 255. Then it rounds to the nearest
+        // integer, with ties to even.
         static byte Oracle(float x)
         {
             float clamped = x >= 0F ? (x > 1F ? 1F : x) : 0F;
@@ -447,7 +552,7 @@ public partial class SimdUtilsTests
                 [.. magnitudes.Select(x => (byte)MathF.Round(x >= 0F ? (x > byte.MaxValue ? byte.MaxValue : x) : 0F, MidpointRounding.ToEven))],
                 magnitudeResult);
 
-            // The unassociate form takes whole RGBA pixels: the operator per pixel, then the same rule per component.
+            // The unassociate form takes whole RGBA pixels. The oracle applies the operator to each pixel, then the same rule to each component.
             int pixelFloats = count & ~3;
             byte[] unassociated = new byte[pixelFloats];
             SimdUtils.NormalizedFloatToByteSaturate<PixelOperations.UnassociateOperator>(source.AsSpan(0, pixelFloats), unassociated);

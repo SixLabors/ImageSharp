@@ -425,37 +425,45 @@ public class TiffIntegerColorConversion
     }
 }
 
-/* Measured 2026-10-18
+/* Results 08.12.2026
+BenchmarkDotNet v0.15.8, Windows 11 (10.0.26300.10075)
+AMD RYZEN AI MAX+ 395 w/ Radeon 8060S 3.00GHz, 1 CPU, 32 logical and 16 physical cores
+.NET SDK 11.0.100
+  [Host]     : .NET 10.0.15 (10.0.15, 10.0.1526.53008), X64 RyuJIT x86-64-v4
+  Job-RCQXAA : .NET 10.0.15 (10.0.15, 10.0.1526.53008), X64 RyuJIT x86-64-v4
 
-| Method                             | Categories                   |       Mean |     Error |    StdDev | Ratio | RatioSD |   Gen0 | Code Size | Allocated | Alloc Ratio |
-| ---------------------------------- | ---------------------------- | ---------: | --------: | --------: | ----: | ------: | -----: | --------: | --------: | ----------: |
-| Black16BigEndianScalar             | Black16BigEndian             | 1,126.6 ns | 103.90 ns |  61.83 ns |  1.00 |    0.07 |      - |   1,107 B |         - |          NA |
-| Black16BigEndianBulk               | Black16BigEndian             |   877.1 ns |  16.35 ns |   8.55 ns |  0.78 |    0.04 |      - |   4,452 B |         - |          NA |
-|                                    |                              |            |           |           |       |         |        |           |           |             |
-| Gray4Scalar                        | Gray4                        | 2,045.2 ns |  58.31 ns |  38.57 ns |  1.00 |    0.03 |      - |   1,612 B |         - |          NA |
-| Gray4Bulk                          | Gray4                        | 1,247.4 ns |  31.64 ns |  20.93 ns |  0.61 |    0.01 |      - |   6,747 B |         - |          NA |
-|                                    |                              |            |           |           |       |         |        |           |           |             |
-| Rgb444Scalar                       | Rgb444                       | 6,907.4 ns | 177.18 ns | 105.44 ns |  1.00 |    0.02 |      - |   3,053 B |         - |          NA |
-| Rgb444Bulk                         | Rgb444                       | 1,448.5 ns | 185.48 ns | 122.69 ns |  0.21 |    0.02 |      - |   5,656 B |         - |          NA |
-|                                    |                              |            |           |           |       |         |        |           |           |             |
-| Rgba16BigEndianAssociatedScalar    | Rgba16BigEndianAssociated    | 3,775.9 ns |  89.21 ns |  53.09 ns |  1.00 |    0.02 |      - |   1,536 B |         - |          NA |
-| Rgba16BigEndianAssociatedBulk      | Rgba16BigEndianAssociated    | 1,247.6 ns | 114.85 ns |  75.97 ns |  0.33 |    0.02 |      - |   7,240 B |         - |          NA |
-|                                    |                              |            |           |           |       |         |        |           |           |             |
-| Rgba16BigEndianStraightScalar      | Rgba16BigEndianStraight      | 2,591.8 ns |  71.47 ns |  37.38 ns |  1.00 |    0.02 |      - |   1,585 B |         - |          NA |
-| Rgba16BigEndianStraightBulk        | Rgba16BigEndianStraight      | 1,708.2 ns |  48.37 ns |  28.78 ns |  0.66 |    0.01 |      - |   6,365 B |         - |          NA |
-|                                    |                              |            |           |           |       |         |        |           |           |             |
-| Rgba16LittleEndianAssociatedScalar | Rgba16LittleEndianAssociated | 3,609.8 ns | 183.68 ns | 109.31 ns |  1.00 |    0.04 |      - |   1,814 B |         - |          NA |
-| Rgba16LittleEndianAssociatedBulk   | Rgba16LittleEndianAssociated |   520.4 ns |  10.02 ns |   6.63 ns |  0.14 |    0.00 | 0.0086 |   8,544 B |     144 B |          NA |
-|                                    |                              |            |           |           |       |         |        |           |           |             |
-| Rgba4444Scalar                     | Rgba4444                     | 8,433.2 ns | 131.80 ns |  87.18 ns |  1.00 |    0.01 |      - |   3,511 B |         - |          NA |
-| Rgba4444Bulk                       | Rgba4444                     | 1,221.7 ns |  31.25 ns |  18.60 ns |  0.14 |    0.00 |      - |   5,257 B |         - |          NA |
-|                                    |                              |            |           |           |       |         |        |           |           |             |
-| White16BigEndianScalar             | White16BigEndian             | 1,238.9 ns |  26.11 ns |  15.54 ns |  1.00 |    0.02 |      - |   1,114 B |         - |          NA |
-| White16BigEndianBulk               | White16BigEndian             |   964.1 ns |  98.03 ns |  64.84 ns |  0.78 |    0.05 |      - |   4,450 B |         - |          NA |
-|                                    |                              |            |           |           |       |         |        |           |           |             |
-| White16LittleEndianScalar          | White16LittleEndian          | 1,123.2 ns |  27.60 ns |  16.42 ns |  1.00 |    0.02 |      - |   1,109 B |         - |          NA |
-| White16LittleEndianBulk            | White16LittleEndian          |   865.5 ns |  12.88 ns |   7.67 ns |  0.77 |    0.01 |      - |   4,919 B |         - |          NA |
-|                                    |                              |            |           |           |       |         |        |           |           |             |
-| White8Scalar                       | White8                       |   621.8 ns |  17.91 ns |  11.85 ns |  1.00 |    0.03 |      - |   1,129 B |         - |          NA |
-| White8Bulk                         | White8                       |   518.3 ns |  10.19 ns |   6.74 ns |  0.83 |    0.02 |      - |   1,255 B |         - |          NA |
+Arguments=/p:DebugType=portable  IterationCount=3  LaunchCount=1
+WarmupCount=3
+
+| Method                             | Categories                   | Mean       | Error        | StdDev    | Ratio | RatioSD | Code Size | Allocated | Alloc Ratio |
+|----------------------------------- |----------------------------- |-----------:|-------------:|----------:|------:|--------:|----------:|----------:|------------:|
+| Black16BigEndianScalar             | Black16BigEndian             | 1,017.4 ns |     76.92 ns |   4.22 ns |  1.00 |    0.01 |   1,107 B |         - |          NA |
+| Black16BigEndianBulk               | Black16BigEndian             |   291.6 ns |     14.49 ns |   0.79 ns |  0.29 |    0.00 |   8,659 B |         - |          NA |
+|                                    |                              |            |              |           |       |         |           |           |             |
+| Gray4Scalar                        | Gray4                        | 2,395.7 ns |  7,005.43 ns | 383.99 ns |  1.02 |    0.21 |   1,612 B |         - |          NA |
+| Gray4Bulk                          | Gray4                        | 1,310.8 ns |    267.76 ns |  14.68 ns |  0.56 |    0.09 |  10,413 B |         - |          NA |
+|                                    |                              |            |              |           |       |         |           |           |             |
+| Rgb444Scalar                       | Rgb444                       | 6,380.1 ns |  3,703.65 ns | 203.01 ns |  1.00 |    0.04 |   2,803 B |         - |          NA |
+| Rgb444Bulk                         | Rgb444                       | 1,648.9 ns |  1,006.45 ns |  55.17 ns |  0.26 |    0.01 |   7,409 B |         - |          NA |
+|                                    |                              |            |              |           |       |         |           |           |             |
+| Rgba16BigEndianAssociatedScalar    | Rgba16BigEndianAssociated    | 4,055.7 ns |    557.12 ns |  30.54 ns |  1.00 |    0.01 |   1,626 B |         - |          NA |
+| Rgba16BigEndianAssociatedBulk      | Rgba16BigEndianAssociated    | 1,961.4 ns |  3,491.75 ns | 191.39 ns |  0.48 |    0.04 |   9,107 B |         - |          NA |
+|                                    |                              |            |              |           |       |         |           |           |             |
+| Rgba16BigEndianStraightScalar      | Rgba16BigEndianStraight      | 2,518.0 ns |    275.89 ns |  15.12 ns |  1.00 |    0.01 |   1,585 B |         - |          NA |
+| Rgba16BigEndianStraightBulk        | Rgba16BigEndianStraight      |   477.2 ns |    146.59 ns |   8.04 ns |  0.19 |    0.00 |   8,240 B |         - |          NA |
+|                                    |                              |            |              |           |       |         |           |           |             |
+| Rgba16LittleEndianAssociatedScalar | Rgba16LittleEndianAssociated | 3,983.3 ns |  1,627.69 ns |  89.22 ns |  1.00 |    0.03 |   1,900 B |         - |          NA |
+| Rgba16LittleEndianAssociatedBulk   | Rgba16LittleEndianAssociated |   761.8 ns |    218.80 ns |  11.99 ns |  0.19 |    0.00 |   7,839 B |         - |          NA |
+|                                    |                              |            |              |           |       |         |           |           |             |
+| Rgba4444Scalar                     | Rgba4444                     | 8,165.3 ns | 10,739.09 ns | 588.65 ns |  1.00 |    0.09 |   3,278 B |         - |          NA |
+| Rgba4444Bulk                       | Rgba4444                     |   697.8 ns |    262.55 ns |  14.39 ns |  0.09 |    0.01 |   6,238 B |         - |          NA |
+|                                    |                              |            |              |           |       |         |           |           |             |
+| White16BigEndianScalar             | White16BigEndian             | 1,199.0 ns |    194.11 ns |  10.64 ns |  1.00 |    0.01 |   1,118 B |         - |          NA |
+| White16BigEndianBulk               | White16BigEndian             |   299.5 ns |     10.92 ns |   0.60 ns |  0.25 |    0.00 |   8,664 B |         - |          NA |
+|                                    |                              |            |              |           |       |         |           |           |             |
+| White16LittleEndianScalar          | White16LittleEndian          | 1,018.4 ns |     92.02 ns |   5.04 ns |  1.00 |    0.01 |   1,113 B |         - |          NA |
+| White16LittleEndianBulk            | White16LittleEndian          |   324.3 ns |     27.20 ns |   1.49 ns |  0.32 |    0.00 |   8,996 B |         - |          NA |
+|                                    |                              |            |              |           |       |         |           |           |             |
+| White8Scalar                       | White8                       |   581.3 ns |     60.39 ns |   3.31 ns |  1.00 |    0.01 |   1,129 B |         - |          NA |
+| White8Bulk                         | White8                       |   144.9 ns |     14.16 ns |   0.78 ns |  0.25 |    0.00 |   1,255 B |         - |          NA |
 */

@@ -245,19 +245,27 @@ public class TiffPackedHighDepthColorConversion
     }
 }
 
-/* Measured 2026-10-18
+/* Results 08.12.2026
+BenchmarkDotNet v0.15.8, Windows 11 (10.0.26300.10075)
+AMD RYZEN AI MAX+ 395 w/ Radeon 8060S 3.00GHz, 1 CPU, 32 logical and 16 physical cores
+.NET SDK 11.0.100
+  [Host]     : .NET 10.0.15 (10.0.15, 10.0.1526.53008), X64 RyuJIT x86-64-v4
+  Job-RCQXAA : .NET 10.0.15 (10.0.15, 10.0.1526.53008), X64 RyuJIT x86-64-v4
 
-| Method       | Categories |       Mean |     Error |    StdDev | Ratio | RatioSD | Allocated | Alloc Ratio |
-| ------------ | ---------- | ---------: | --------: | --------: | ----: | ------: | --------: | ----------: |
-| ScalarRgb24  | RGB24      | 2,580.6 ns |  59.30 ns |  35.29 ns |  1.00 |    0.02 |         - |          NA |
-| BulkRgb24    | RGB24      |   795.4 ns |   9.51 ns |   6.29 ns |  0.31 |    0.00 |         - |          NA |
-|              |            |            |           |           |       |         |           |             |
-| ScalarRgb32  | RGB32      | 1,807.0 ns |  35.11 ns |  23.23 ns |  1.00 |    0.02 |         - |          NA |
-| BulkRgb32    | RGB32      |   769.9 ns |  10.86 ns |   6.46 ns |  0.43 |    0.01 |         - |          NA |
-|              |            |            |           |           |       |         |           |             |
-| ScalarRgba24 | RGBA24     | 3,799.5 ns | 282.16 ns | 167.91 ns |  1.00 |    0.06 |         - |          NA |
-| BulkRgba24   | RGBA24     |   906.1 ns | 117.43 ns |  77.67 ns |  0.24 |    0.02 |         - |          NA |
-|              |            |            |           |           |       |         |           |             |
-| ScalarRgba32 | RGBA32     | 2,292.1 ns |  83.02 ns |  43.42 ns |  1.00 |    0.03 |         - |          NA |
-| BulkRgba32   | RGBA32     |   831.6 ns |   7.70 ns |   4.03 ns |  0.36 |    0.01 |         - |          NA |
+Arguments=/p:DebugType=portable  IterationCount=3  LaunchCount=1
+WarmupCount=3
+
+| Method       | Categories | Mean       | Error     | StdDev   | Ratio | Allocated | Alloc Ratio |
+|------------- |----------- |-----------:|----------:|---------:|------:|----------:|------------:|
+| ScalarRgb24  | RGB24      | 2,550.5 ns | 361.46 ns | 19.81 ns |  1.00 |         - |          NA |
+| BulkRgb24    | RGB24      |   942.4 ns | 196.42 ns | 10.77 ns |  0.37 |         - |          NA |
+|              |            |            |           |          |       |           |             |
+| ScalarRgb32  | RGB32      | 1,879.6 ns |  24.85 ns |  1.36 ns |  1.00 |         - |          NA |
+| BulkRgb32    | RGB32      |   869.0 ns | 265.00 ns | 14.53 ns |  0.46 |         - |          NA |
+|              |            |            |           |          |       |           |             |
+| ScalarRgba24 | RGBA24     | 3,493.3 ns | 768.03 ns | 42.10 ns |  1.00 |         - |          NA |
+| BulkRgba24   | RGBA24     | 1,110.8 ns |  46.06 ns |  2.52 ns |  0.32 |         - |          NA |
+|              |            |            |           |          |       |           |             |
+| ScalarRgba32 | RGBA32     | 2,329.5 ns | 290.51 ns | 15.92 ns |  1.00 |         - |          NA |
+| BulkRgba32   | RGBA32     |   428.8 ns |  21.75 ns |  1.19 ns |  0.18 |         - |          NA |
 */

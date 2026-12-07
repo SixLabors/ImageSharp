@@ -209,7 +209,7 @@ internal readonly partial struct BmpBitFields
         private readonly uint bias;
         private readonly uint multiplier;
         private readonly int position;
-        private readonly float scale;
+        private readonly float divisor;
 
         /// <summary>
         /// Initializes a new instance of the <see cref="Channel"/> struct.
@@ -221,8 +221,9 @@ internal readonly partial struct BmpBitFields
             this.position = position;
             if (mask == 0)
             {
-                // The zero multiplier and the zero scale make the channel 0. The zero shift keeps the vector shift
-                // count in range.
+                // The zero multiplier and the zero low make the channel 0. The divisor 1 keeps the scaled value 0, not NaN.
+                // The zero shift keeps the vector shift count in range.
+                this.divisor = 1F;
                 return;
             }
 
@@ -235,8 +236,9 @@ internal readonly partial struct BmpBitFields
             // The channel width is the position of the highest bit of low, plus 1. For 0x3F that is 6.
             this.Bits = 32 - BitOperations.LeadingZeroCount(this.low);
 
-            // The largest channel value is low, so the scaled value is from 0 to 1.
-            this.scale = 1F / this.low;
+            // The largest channel value is low, so the scaled value is from 0 to 1. When low is less than 2^24, the division gives the
+            // nearest float to value / low. A multiply by a rounded reciprocal can be one bit wrong.
+            this.divisor = this.low;
 
             if (this.Bits <= 8)
             {
@@ -259,7 +261,7 @@ internal readonly partial struct BmpBitFields
         /// <param name="sample">The sample.</param>
         /// <returns>The scaled value.</returns>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        public float Scale(uint sample) => ((sample >> this.shift) & this.low) * this.scale;
+        public float Scale(uint sample) => ((sample >> this.shift) & this.low) / this.divisor;
 
         /// <summary>
         /// Unpacks the channel of one sample.

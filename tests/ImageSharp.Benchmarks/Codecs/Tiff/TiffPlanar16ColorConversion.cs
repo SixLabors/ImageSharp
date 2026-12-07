@@ -243,25 +243,33 @@ public class TiffPlanar16ColorConversion
     }
 }
 
-/* Measured 2026-10-18
+/* Results 08.12.2026
+BenchmarkDotNet v0.15.8, Windows 11 (10.0.26300.10075)
+AMD RYZEN AI MAX+ 395 w/ Radeon 8060S 3.00GHz, 1 CPU, 32 logical and 16 physical cores
+.NET SDK 11.0.100
+  [Host]     : .NET 10.0.15 (10.0.15, 10.0.1526.53008), X64 RyuJIT x86-64-v4
+  Job-RCQXAA : .NET 10.0.15 (10.0.15, 10.0.1526.53008), X64 RyuJIT x86-64-v4
 
-| Method               | Categories       | IsBigEndian |       Mean |       Error |    StdDev | Ratio | RatioSD | Allocated | Alloc Ratio |
-| -------------------- | ---------------- | ----------- | ---------: | ----------: | --------: | ----: | ------: | --------: | ----------: |
-| RgbScalar            | RGB16            | False       | 1,528.5 ns |   279.25 ns |  15.31 ns |  1.00 |    0.01 |         - |          NA |
-| RgbBulk              | RGB16            | False       |   704.1 ns |   333.98 ns |  18.31 ns |  0.46 |    0.01 |         - |          NA |
+Arguments=/p:DebugType=portable  IterationCount=3  LaunchCount=1
+WarmupCount=3
+
+| Method               | Categories       | IsBigEndian | Mean       | Error       | StdDev    | Ratio | RatioSD | Allocated | Alloc Ratio |
+|--------------------- |----------------- |------------ |-----------:|------------:|----------:|------:|--------:|----------:|------------:|
+| RgbScalar            | RGB16            | False       | 1,665.7 ns |   419.81 ns |  23.01 ns |  1.00 |    0.02 |         - |          NA |
+| RgbBulk              | RGB16            | False       |   689.0 ns | 1,315.45 ns |  72.10 ns |  0.41 |    0.04 |         - |          NA |
 |                      |                  |             |            |             |           |       |         |           |             |
-| RgbScalar            | RGB16            | True        | 1,548.3 ns |    67.98 ns |   3.73 ns |  1.00 |    0.00 |         - |          NA |
-| RgbBulk              | RGB16            | True        |   768.9 ns |   666.22 ns |  36.52 ns |  0.50 |    0.02 |         - |          NA |
+| RgbScalar            | RGB16            | True        | 1,656.4 ns |   100.31 ns |   5.50 ns |  1.00 |    0.00 |         - |          NA |
+| RgbBulk              | RGB16            | True        |   563.8 ns |    49.05 ns |   2.69 ns |  0.34 |    0.00 |         - |          NA |
 |                      |                  |             |            |             |           |       |         |           |             |
-| RgbaScalar           | RGBA16           | False       |   981.3 ns |   497.00 ns |  27.24 ns |  1.00 |    0.03 |         - |          NA |
-| RgbaBulk             | RGBA16           | False       |   531.4 ns |   694.20 ns |  38.05 ns |  0.54 |    0.04 |         - |          NA |
+| RgbaScalar           | RGBA16           | False       | 1,192.5 ns | 2,444.61 ns | 134.00 ns |  1.01 |    0.13 |         - |          NA |
+| RgbaBulk             | RGBA16           | False       |   579.0 ns | 1,480.84 ns |  81.17 ns |  0.49 |    0.07 |         - |          NA |
 |                      |                  |             |            |             |           |       |         |           |             |
-| RgbaScalar           | RGBA16           | True        | 1,257.1 ns | 1,673.53 ns |  91.73 ns |  1.00 |    0.09 |         - |          NA |
-| RgbaBulk             | RGBA16           | True        |   512.9 ns |   117.84 ns |   6.46 ns |  0.41 |    0.03 |         - |          NA |
+| RgbaScalar           | RGBA16           | True        | 1,255.9 ns |   447.90 ns |  24.55 ns |  1.00 |    0.02 |         - |          NA |
+| RgbaBulk             | RGBA16           | True        |   658.4 ns |   953.85 ns |  52.28 ns |  0.52 |    0.04 |         - |          NA |
 |                      |                  |             |            |             |           |       |         |           |             |
-| RgbaAssociatedScalar | RGBA16Associated | False       | 1,615.6 ns | 1,132.88 ns |  62.10 ns |  1.00 |    0.05 |         - |          NA |
-| RgbaAssociatedBulk   | RGBA16Associated | False       |   979.2 ns |   534.25 ns |  29.28 ns |  0.61 |    0.03 |         - |          NA |
+| RgbaAssociatedScalar | RGBA16Associated | False       | 2,160.3 ns |   198.84 ns |  10.90 ns |  1.00 |    0.01 |         - |          NA |
+| RgbaAssociatedBulk   | RGBA16Associated | False       | 1,049.8 ns |   234.99 ns |  12.88 ns |  0.49 |    0.01 |         - |          NA |
 |                      |                  |             |            |             |           |       |         |           |             |
-| RgbaAssociatedScalar | RGBA16Associated | True        | 1,917.0 ns | 2,682.04 ns | 147.01 ns |  1.00 |    0.10 |         - |          NA |
-| RgbaAssociatedBulk   | RGBA16Associated | True        |   924.0 ns |   503.26 ns |  27.59 ns |  0.48 |    0.04 |         - |          NA |
+| RgbaAssociatedScalar | RGBA16Associated | True        | 2,199.4 ns |   299.26 ns |  16.40 ns |  1.00 |    0.01 |         - |          NA |
+| RgbaAssociatedBulk   | RGBA16Associated | True        |   997.1 ns |   525.41 ns |  28.80 ns |  0.45 |    0.01 |         - |          NA |
 */

@@ -1191,13 +1191,18 @@ public class JxlEncoderTests
         source.Save(referenceStream, referenceEncoder);
         referenceStream.Position = 0;
 
-        if (provider.SourceFileOrDescription == TestImages.Jxl.LosslessFloat)
+        if (provider.SourceFileOrDescription is TestImages.Jxl.LosslessFloat or TestImages.Jxl.Patches or TestImages.Jxl.GrayscalePatchesVarDct)
         {
-            // libjxl expands sRGB to linear light with a polynomial that is fitted only on [0, 1]. This HDR source has samples
-            // above 1, where that polynomial gives wrong linear values and the encoder uses the exact power curve. Thus libjxl
-            // cannot give the expected pixels here. The expected pixels are the approved libjxl decode of the encoder output.
-            // Float EXR keeps the samples above 1 at full precision.
-            native.DebugSave(provider, details, "exr", true, true, new ExrEncoder { PixelType = ExrPixelType.Float });
+            // The libjxl encode cannot give the expected pixels for these sources. The expected pixels are the approved libjxl
+            // decode of the encoder output. Float EXR with lossless ZIP compression keeps all samples, also the samples above 1,
+            // at full precision.
+            // - lossless_pfm: libjxl expands sRGB to linear light with a polynomial that is fitted only on [0, 1]. This HDR source
+            //   has samples above 1, where that polynomial gives wrong linear values and the encoder uses the exact power curve.
+            // - Patch sources: libjxl sorts the patches by area with std::sort (enc_patch_dictionary.cc), which does not keep the
+            //   order of equal areas. Thus the reference frame layout can depend on the C++ standard library. On Windows the libjxl
+            //   encode matched the encoder output to 0.00001%. On the Linux x64 and arm64 CI runners, the libjxl encode of
+            //   patches.jxl at distance 3 and effort 8 differed by 0.069%, with the same pixel differences on both runners.
+            native.DebugSave(provider, details, "exr", true, true, new ExrEncoder { PixelType = ExrPixelType.Float, Compression = ExrCompression.Zip });
             native.CompareToReferenceOutput(ImageComparer.Tolerant(0.00052F), provider, details, "exr");
         }
         else

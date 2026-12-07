@@ -93,6 +93,63 @@ public class BmpMetadataTests
         });
     }
 
+    /// <summary>
+    /// Checks that Identify and Decode do not read the profile data of a linked profile as ICC data.
+    /// </summary>
+    /// <param name="provider">The existing BMP with an embedded profile.</param>
+    [Theory]
+    [WithFile(TestImages.Bmp.IccProfile, PixelTypes.Rgba32)]
+    public void DecodeAndIdentify_LinkedProfile_DoesNotReadIccProfile(TestImageProvider<Rgba32> provider)
+    {
+        byte[] encoded = TestFile.Create(provider.SourceFileOrDescription).Bytes.ToArray();
+        Span<byte> infoHeaderData = encoded.AsSpan(BmpFileHeader.Size, BmpInfoHeader.SizeV5);
+        BmpInfoHeader header = BmpInfoHeader.ParseV5(infoHeaderData);
+
+        // A linked profile stores a null-terminated file name at the profile offset. Strict handling throws for any ICC
+        // data that the decoder reads, so the file name must not be read as a profile.
+        byte[] fileName = "profile.icc\0"u8.ToArray();
+        fileName.CopyTo(encoded.AsSpan(BmpFileHeader.Size + header.ProfileData));
+        header.CsType = BmpColorSpace.PROFILE_LINKED;
+        header.ProfileSize = fileName.Length;
+        header.WriteV5Header(infoHeaderData);
+
+        DecoderOptions options = new() { SegmentIntegrityHandling = SegmentIntegrityHandling.Strict };
+        using Image<Rgba32> expected = provider.GetImage();
+        ImageInfo info = Image.Identify(options, encoded);
+        using Image<Rgba32> image = Image.Load<Rgba32>(options, encoded);
+
+        Assert.Equal(expected.Size, info.Size);
+        Assert.Null(info.Metadata.IccProfile);
+        Assert.Equal(expected.Size, image.Size);
+        Assert.Null(image.Metadata.IccProfile);
+    }
+
     private static byte[] CreateBmpWithMalformedIccProfile()
         => CorruptedMetadataImageFactory.CreateImageWithMalformedIccProfile(new BmpEncoder());
+
+    [Theory]
+    [InlineData(BmpBitsPerPixel.Bit8, PixelColorType.Indexed)]
+    [InlineData(BmpBitsPerPixel.Bit16, PixelColorType.BGR)]
+    [InlineData(BmpBitsPerPixel.Bit24, PixelColorType.BGR)]
+    [InlineData(BmpBitsPerPixel.Bit32, PixelColorType.BGR | PixelColorType.Alpha)]
+    public void GetPixelTypeInfo_ReportsStorageOrder(BmpBitsPerPixel bitsPerPixel, PixelColorType expected)
+    {
+        // A bitmap stores blue first, so each direct color depth reports BGR.
+        BmpMetadata metadata = new() { BitsPerPixel = bitsPerPixel };
+
+        Assert.Equal(expected, metadata.GetPixelTypeInfo().ColorType);
+    }
+
+    [Fact]
+    public void GetPixelTypeInfo_Bit16_ReportsEncodedLayout()
+    {
+        // The encoder writes 16-bit pixels with the 5-5-5 layout.
+        BmpMetadata metadata = new() { BitsPerPixel = BmpBitsPerPixel.Bit16 };
+        PixelComponentInfo info = metadata.GetPixelTypeInfo().ComponentInfo.Value;
+
+        Assert.Equal(3, info.ComponentCount);
+        Assert.Equal(5, info.GetComponentPrecision(0));
+        Assert.Equal(5, info.GetComponentPrecision(1));
+        Assert.Equal(5, info.GetComponentPrecision(2));
+    }
 }

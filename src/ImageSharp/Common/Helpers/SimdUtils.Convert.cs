@@ -148,46 +148,50 @@ internal static partial class SimdUtils
         if (Vector512.IsHardwareAccelerated)
         {
             nuint groups = (source.Length - i).Vector512Count<float>();
-            Vector512<float> maximum = Vector512.Create((float)ushort.MaxValue);
+            Vector512<float> high = Vector512.Create(Numerics.UInt16ReciprocalHigh);
+            Vector512<float> low = Vector512.Create(Numerics.UInt16ReciprocalLow);
 
-            // One 256-bit load supplies 16 ushort codes. Widen them once, then divide in 512-bit float lanes.
+            // One 256-bit load supplies 16 ushort codes. Widen them once, then scale them in 512-bit float lanes.
             for (nuint group = 0; group < groups; group++, i += Vector512<float>.Count)
             {
                 Vector256<ushort> codes = Vector256.LoadUnsafe(ref input, (uint)i);
                 Vector512<uint> widened = Vector512.WidenLower(codes.ToVector512());
-                TAlpha.Apply(Vector512.ConvertToSingle(widened.AsInt32()) / maximum).StoreUnsafe(ref output, (uint)i);
+                TAlpha.Apply(Vector512_.DivideByReciprocalParts(Vector512.ConvertToSingle(widened.AsInt32()), high, low)).StoreUnsafe(ref output, (uint)i);
             }
         }
 
         if (Vector256.IsHardwareAccelerated)
         {
             nuint groups = (source.Length - i).Vector256Count<float>();
-            Vector256<float> maximum = Vector256.Create((float)ushort.MaxValue);
+            Vector256<float> high = Vector256.Create(Numerics.UInt16ReciprocalHigh);
+            Vector256<float> low = Vector256.Create(Numerics.UInt16ReciprocalLow);
 
-            // One 128-bit load supplies 8 ushort codes. Widen them once, then divide in 256-bit float lanes.
+            // One 128-bit load supplies 8 ushort codes. Widen them once, then scale them in 256-bit float lanes.
             for (nuint group = 0; group < groups; group++, i += Vector256<float>.Count)
             {
                 Vector128<ushort> codes = Vector128.LoadUnsafe(ref input, (uint)i);
                 Vector256<uint> widened = Vector256.WidenLower(codes.ToVector256());
-                TAlpha.Apply(Vector256.ConvertToSingle(widened.AsInt32()) / maximum).StoreUnsafe(ref output, (uint)i);
+                TAlpha.Apply(Vector256_.DivideByReciprocalParts(Vector256.ConvertToSingle(widened.AsInt32()), high, low)).StoreUnsafe(ref output, (uint)i);
             }
         }
 
         if (Vector128.IsHardwareAccelerated)
         {
             nuint groups = (source.Length - i).Vector128Count<float>();
-            Vector128<float> maximum = Vector128.Create((float)ushort.MaxValue);
+            Vector128<float> high = Vector128.Create(Numerics.UInt16ReciprocalHigh);
+            Vector128<float> low = Vector128.Create(Numerics.UInt16ReciprocalLow);
 
-            // One 64-bit load supplies 4 ushort codes. Widen them once, then divide in 128-bit float lanes.
+            // One 64-bit load supplies 4 ushort codes. Widen them once, then scale them in 128-bit float lanes.
             for (nuint group = 0; group < groups; group++, i += Vector128<float>.Count)
             {
                 Vector64<ushort> codes = Vector64.LoadUnsafe(ref input, (uint)i);
                 Vector128<uint> widened = Vector128.WidenLower(codes.ToVector128());
-                TAlpha.Apply(Vector128.ConvertToSingle(widened.AsInt32()) / maximum).StoreUnsafe(ref output, (uint)i);
+                TAlpha.Apply(Vector128_.DivideByReciprocalParts(Vector128.ConvertToSingle(widened.AsInt32()), high, low)).StoreUnsafe(ref output, (uint)i);
             }
         }
 
-        // Division matches the single-pixel API exactly; multiplying by a rounded reciprocal can change the final float bit.
+        // The vector steps use the two-part reciprocal, which gives the same float as this division for each ushort code.
+        // A single rounded reciprocal can change the last bit.
         int remainder = i;
         for (; i < source.Length; i++)
         {

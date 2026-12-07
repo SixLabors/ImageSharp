@@ -19,6 +19,37 @@ public class ToVector4_Rgb24 : ToVector4<Rgb24>
             this.Source.GetSpan(),
             this.Destination.GetSpan());
     }
+
+    /* Results 07.12.2026
+    BenchmarkDotNet v0.15.8, Windows 11 (10.0.26300.10075)
+    AMD RYZEN AI MAX+ 395 w/ Radeon 8060S 3.00GHz, 1 CPU, 32 logical and 16 physical cores
+    .NET SDK 11.0.100
+      [Host]     : .NET 10.0.15 (10.0.15, 10.0.1526.53008), X64 RyuJIT x86-64-v4
+      Job-RCQXAA : .NET 10.0.15 (10.0.15, 10.0.1526.53008), X64 RyuJIT x86-64-v4
+
+    Arguments=/p:DebugType=portable  IterationCount=3  LaunchCount=1
+    WarmupCount=3
+
+    | Method                      | Count | Mean        | Error      | StdDev    | Ratio | RatioSD | Gen0   | Allocated | Alloc Ratio |
+    |---------------------------- |------ |------------:|-----------:|----------:|------:|--------:|-------:|----------:|------------:|
+    | PixelOperations_Base        | 7     |    14.89 ns |   2.603 ns |  0.143 ns |  1.00 |    0.01 | 0.0014 |      24 B |        1.00 |
+    | PixelOperations_Specialized | 7     |    17.08 ns |   6.560 ns |  0.360 ns |  1.15 |    0.02 |      - |         - |        0.00 |
+    |                             |       |             |            |           |       |         |        |           |             |
+    | PixelOperations_Base        | 16    |    22.79 ns |  46.581 ns |  2.553 ns |  1.01 |    0.14 | 0.0014 |      24 B |        1.00 |
+    | PixelOperations_Specialized | 16    |    24.95 ns |  39.952 ns |  2.190 ns |  1.10 |    0.14 |      - |         - |        0.00 |
+    |                             |       |             |            |           |       |         |        |           |             |
+    | PixelOperations_Base        | 64    |    58.10 ns |  14.664 ns |  0.804 ns |  1.00 |    0.02 | 0.0014 |      24 B |        1.00 |
+    | PixelOperations_Specialized | 64    |    45.64 ns |  49.905 ns |  2.735 ns |  0.79 |    0.04 |      - |         - |        0.00 |
+    |                             |       |             |            |           |       |         |        |           |             |
+    | PixelOperations_Base        | 67    |    60.03 ns |  13.751 ns |  0.754 ns |  1.00 |    0.02 | 0.0014 |      24 B |        1.00 |
+    | PixelOperations_Specialized | 67    |    31.96 ns |  13.310 ns |  0.730 ns |  0.53 |    0.01 |      - |         - |        0.00 |
+    |                             |       |             |            |           |       |         |        |           |             |
+    | PixelOperations_Base        | 256   |   216.74 ns |   7.622 ns |  0.418 ns |  1.00 |    0.00 | 0.0014 |      24 B |        1.00 |
+    | PixelOperations_Specialized | 256   |    49.50 ns |   8.000 ns |  0.439 ns |  0.23 |    0.00 |      - |         - |        0.00 |
+    |                             |       |             |            |           |       |         |        |           |             |
+    | PixelOperations_Base        | 2048  | 1,308.68 ns | 755.839 ns | 41.430 ns |  1.00 |    0.04 |      - |      24 B |        1.00 |
+    | PixelOperations_Specialized | 2048  |   250.26 ns |  74.388 ns |  4.077 ns |  0.19 |    0.01 |      - |         - |        0.00 |
+    */
 }
 
 // 2020-11-02

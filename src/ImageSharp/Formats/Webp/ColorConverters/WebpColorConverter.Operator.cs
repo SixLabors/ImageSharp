@@ -132,7 +132,8 @@ internal abstract partial class WebpColorConverterBase
         /// <param name="c0">The first native components.</param>
         /// <param name="c1">The second native components.</param>
         /// <param name="c2">The third native components.</param>
-        /// <param name="maximum">The maximum code, 255, in each lane.</param>
+        /// <param name="high">The high part of the reciprocal of 255, <see cref="Numerics.ByteReciprocalHigh"/>, in each lane.</param>
+        /// <param name="low">The low part of the reciprocal of 255, <see cref="Numerics.ByteReciprocalLow"/>, in each lane.</param>
         /// <param name="profileSpace">The source profile's device color space. It selects the model of the profile components.</param>
         /// <param name="p0">The first profile components.</param>
         /// <param name="p1">The second profile components.</param>
@@ -141,7 +142,8 @@ internal abstract partial class WebpColorConverterBase
             Vector128<int> c0,
             Vector128<int> c1,
             Vector128<int> c2,
-            Vector128<float> maximum,
+            Vector128<float> high,
+            Vector128<float> low,
             IccColorSpaceType profileSpace,
             out Vector128<float> p0,
             out Vector128<float> p1,
@@ -153,7 +155,8 @@ internal abstract partial class WebpColorConverterBase
         /// <param name="c0">The first native components.</param>
         /// <param name="c1">The second native components.</param>
         /// <param name="c2">The third native components.</param>
-        /// <param name="maximum">The maximum code, 255, in each lane.</param>
+        /// <param name="high">The high part of the reciprocal of 255, <see cref="Numerics.ByteReciprocalHigh"/>, in each lane.</param>
+        /// <param name="low">The low part of the reciprocal of 255, <see cref="Numerics.ByteReciprocalLow"/>, in each lane.</param>
         /// <param name="profileSpace">The source profile's device color space. It selects the model of the profile components.</param>
         /// <param name="p0">The first profile components.</param>
         /// <param name="p1">The second profile components.</param>
@@ -162,7 +165,8 @@ internal abstract partial class WebpColorConverterBase
             Vector256<int> c0,
             Vector256<int> c1,
             Vector256<int> c2,
-            Vector256<float> maximum,
+            Vector256<float> high,
+            Vector256<float> low,
             IccColorSpaceType profileSpace,
             out Vector256<float> p0,
             out Vector256<float> p1,
@@ -174,7 +178,8 @@ internal abstract partial class WebpColorConverterBase
         /// <param name="c0">The first native components.</param>
         /// <param name="c1">The second native components.</param>
         /// <param name="c2">The third native components.</param>
-        /// <param name="maximum">The maximum code, 255, in each lane.</param>
+        /// <param name="high">The high part of the reciprocal of 255, <see cref="Numerics.ByteReciprocalHigh"/>, in each lane.</param>
+        /// <param name="low">The low part of the reciprocal of 255, <see cref="Numerics.ByteReciprocalLow"/>, in each lane.</param>
         /// <param name="profileSpace">The source profile's device color space. It selects the model of the profile components.</param>
         /// <param name="p0">The first profile components.</param>
         /// <param name="p1">The second profile components.</param>
@@ -183,7 +188,8 @@ internal abstract partial class WebpColorConverterBase
             Vector512<int> c0,
             Vector512<int> c1,
             Vector512<int> c2,
-            Vector512<float> maximum,
+            Vector512<float> high,
+            Vector512<float> low,
             IccColorSpaceType profileSpace,
             out Vector512<float> p0,
             out Vector512<float> p1,

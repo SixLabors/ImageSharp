@@ -28,6 +28,34 @@ internal static class Numerics
     private const int ShuffleAlphaControl = 0b_11_11_11_11;
 
     /// <summary>
+    /// The high part of 1 / 255: the double reciprocal rounded to float.
+    /// </summary>
+    /// <remarks>
+    /// <c>FusedMultiplyAdd(x, ByteReciprocalHigh, x * ByteReciprocalLow)</c> gives the same float as <c>x / 255F</c> for each
+    /// integer x from 0 to 255. A multiply by the high part alone can differ in the last bit.
+    /// </remarks>
+    public const float ByteReciprocalHigh = (float)(1D / byte.MaxValue);
+
+    /// <summary>
+    /// The low part of 1 / 255: the double reciprocal minus <see cref="ByteReciprocalHigh"/>, rounded to float.
+    /// </summary>
+    public const float ByteReciprocalLow = (float)((1D / byte.MaxValue) - ByteReciprocalHigh);
+
+    /// <summary>
+    /// The high part of 1 / 65535: the double reciprocal rounded to float.
+    /// </summary>
+    /// <remarks>
+    /// <c>FusedMultiplyAdd(x, UInt16ReciprocalHigh, x * UInt16ReciprocalLow)</c> gives the same float as <c>x / 65535F</c> for
+    /// each integer x from 0 to 65535. A multiply by the high part alone can differ in the last bit.
+    /// </remarks>
+    public const float UInt16ReciprocalHigh = (float)(1D / ushort.MaxValue);
+
+    /// <summary>
+    /// The low part of 1 / 65535: the double reciprocal minus <see cref="UInt16ReciprocalHigh"/>, rounded to float.
+    /// </summary>
+    public const float UInt16ReciprocalLow = (float)((1D / ushort.MaxValue) - UInt16ReciprocalHigh);
+
+    /// <summary>
     /// Determine the Greatest CommonDivisor (GCD) of two numbers.
     /// </summary>
     /// <param name="a">The first value.</param>

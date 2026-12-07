@@ -331,16 +331,18 @@ using SixLabors.ImageSharp.PixelFormats.Utils;
             {
                 nuint groups = (source.Length - i).Vector<#=width#>Count<uint>();
                 <#=vector#><uint> mask = <#=vector#>.Create((uint)ushort.MaxValue);
-                <#=vector#><float> maximum = <#=vector#>.Create((float)ushort.MaxValue);
+                <#=vector#><float> high = <#=vector#>.Create(Numerics.UInt16ReciprocalHigh);
+                <#=vector#><float> low = <#=vector#>.Create(Numerics.UInt16ReciprocalLow);
 
                 // One register contains <#=width / 32#> pixels. Masking and shifting separate the two word components.
                 // Both values fit signed int, so conversion avoids the extra work needed for the full uint range.
-                // Divide by 65535 as the single-pixel API does. Multiplying by a rounded reciprocal can change the final float.
+                // The two-part reciprocal gives the same float as the single-pixel division by 65535. A single rounded
+                // reciprocal can change the last bit.
                 for (nuint group = 0; group < groups; group++, i += <#=vector#><uint>.Count)
                 {
                     <#=vector#><uint> packed = <#=vector#>.LoadUnsafe(ref input, (uint)i);
-                    <#=vector#><float> first = <#=vector#>.ConvertToSingle((packed & mask).AsInt32()) / maximum;
-                    <#=vector#><float> second = <#=vector#>.ConvertToSingle((packed >>> 16).AsInt32()) / maximum;
+                    <#=vector#><float> first = <#=vector#>_.DivideByReciprocalParts(<#=vector#>.ConvertToSingle((packed & mask).AsInt32()), high, low);
+                    <#=vector#><float> second = <#=vector#>_.DivideByReciprocalParts(<#=vector#>.ConvertToSingle((packed >>> 16).AsInt32()), high, low);
 
 <#+ if (pixelType == "La32") { #>
                     // Replicate luminance into RGB and retain the pixel's independent alpha. Each output vector is [L, L, L, A].

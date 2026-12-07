@@ -6,6 +6,7 @@ using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using System.Runtime.Intrinsics;
 using SixLabors.ImageSharp.ColorProfiles;
+using SixLabors.ImageSharp.Common.Helpers;
 using SixLabors.ImageSharp.Metadata.Profiles.Icc;
 using SixLabors.ImageSharp.PixelFormats;
 
@@ -38,60 +39,75 @@ internal abstract partial class WebpColorConverterBase
 
             if (Vector512.IsHardwareAccelerated)
             {
-                Vector512<float> maximum = Vector512.Create((float)byte.MaxValue);
+                Vector512<float> high = Vector512.Create(Numerics.ByteReciprocalHigh);
+                Vector512<float> low = Vector512.Create(Numerics.ByteReciprocalLow);
                 for (; i + 16 <= length; i += 16)
                 {
                     TOperator.ConvertToProfile(
                         Load16(ref Unsafe.Add(ref s0, (uint)i)),
                         Load16(ref Unsafe.Add(ref s1, (uint)i)),
                         Load16(ref Unsafe.Add(ref s2, (uint)i)),
-                        maximum,
+                        high,
+                        low,
                         profileSpace,
                         out Vector512<float> p0,
                         out Vector512<float> p1,
                         out Vector512<float> p2);
 
-                    Vector512<float> w = hasAlpha ? Vector512.ConvertToSingle(Load16(ref Unsafe.Add(ref a, (uint)i))) / maximum : Vector512<float>.One;
+                    Vector512<float> w = hasAlpha
+                        ? Vector512_.DivideByReciprocalParts(Vector512.ConvertToSingle(Load16(ref Unsafe.Add(ref a, (uint)i))), high, low)
+                        : Vector512<float>.One;
+
                     SimdUtils.Interleave4(p0, p1, p2, w, ref Unsafe.Add(ref packed, (nuint)(uint)i * 4));
                 }
             }
 
             if (Vector256.IsHardwareAccelerated)
             {
-                Vector256<float> maximum = Vector256.Create((float)byte.MaxValue);
+                Vector256<float> high = Vector256.Create(Numerics.ByteReciprocalHigh);
+                Vector256<float> low = Vector256.Create(Numerics.ByteReciprocalLow);
                 for (; i + 8 <= length; i += 8)
                 {
                     TOperator.ConvertToProfile(
                         Load8(ref Unsafe.Add(ref s0, (uint)i)),
                         Load8(ref Unsafe.Add(ref s1, (uint)i)),
                         Load8(ref Unsafe.Add(ref s2, (uint)i)),
-                        maximum,
+                        high,
+                        low,
                         profileSpace,
                         out Vector256<float> p0,
                         out Vector256<float> p1,
                         out Vector256<float> p2);
 
-                    Vector256<float> w = hasAlpha ? Vector256.ConvertToSingle(Load8(ref Unsafe.Add(ref a, (uint)i))) / maximum : Vector256<float>.One;
+                    Vector256<float> w = hasAlpha
+                        ? Vector256_.DivideByReciprocalParts(Vector256.ConvertToSingle(Load8(ref Unsafe.Add(ref a, (uint)i))), high, low)
+                        : Vector256<float>.One;
+
                     SimdUtils.Interleave4(p0, p1, p2, w, ref Unsafe.Add(ref packed, (nuint)(uint)i * 4));
                 }
             }
 
             if (Vector128.IsHardwareAccelerated)
             {
-                Vector128<float> maximum = Vector128.Create((float)byte.MaxValue);
+                Vector128<float> high = Vector128.Create(Numerics.ByteReciprocalHigh);
+                Vector128<float> low = Vector128.Create(Numerics.ByteReciprocalLow);
                 for (; i + 4 <= length; i += 4)
                 {
                     TOperator.ConvertToProfile(
                         Load4(ref Unsafe.Add(ref s0, (uint)i)),
                         Load4(ref Unsafe.Add(ref s1, (uint)i)),
                         Load4(ref Unsafe.Add(ref s2, (uint)i)),
-                        maximum,
+                        high,
+                        low,
                         profileSpace,
                         out Vector128<float> p0,
                         out Vector128<float> p1,
                         out Vector128<float> p2);
 
-                    Vector128<float> w = hasAlpha ? Vector128.ConvertToSingle(Load4(ref Unsafe.Add(ref a, (uint)i))) / maximum : Vector128<float>.One;
+                    Vector128<float> w = hasAlpha
+                        ? Vector128_.DivideByReciprocalParts(Vector128.ConvertToSingle(Load4(ref Unsafe.Add(ref a, (uint)i))), high, low)
+                        : Vector128<float>.One;
+
                     SimdUtils.Interleave4(p0, p1, p2, w, ref Unsafe.Add(ref packed, (nuint)(uint)i * 4));
                 }
             }
@@ -129,7 +145,8 @@ internal abstract partial class WebpColorConverterBase
 
             if (Vector512.IsHardwareAccelerated)
             {
-                Vector512<float> maximum = Vector512.Create((float)byte.MaxValue);
+                Vector512<float> high = Vector512.Create(Numerics.ByteReciprocalHigh);
+                Vector512<float> low = Vector512.Create(Numerics.ByteReciprocalLow);
                 Vector512<uint> mask = Vector512.Create((uint)byte.MaxValue);
                 for (; i + 16 <= length; i += 16)
                 {
@@ -138,20 +155,22 @@ internal abstract partial class WebpColorConverterBase
                         ((bgra >> 16) & mask).AsInt32(),
                         ((bgra >> 8) & mask).AsInt32(),
                         (bgra & mask).AsInt32(),
-                        maximum,
+                        high,
+                        low,
                         profileSpace,
                         out Vector512<float> p0,
                         out Vector512<float> p1,
                         out Vector512<float> p2);
 
-                    Vector512<float> w = Vector512.ConvertToSingle((bgra >> 24).AsInt32()) / maximum;
+                    Vector512<float> w = Vector512_.DivideByReciprocalParts(Vector512.ConvertToSingle((bgra >> 24).AsInt32()), high, low);
                     SimdUtils.Interleave4(p0, p1, p2, w, ref Unsafe.Add(ref packed, (nuint)(uint)i * 4));
                 }
             }
 
             if (Vector256.IsHardwareAccelerated)
             {
-                Vector256<float> maximum = Vector256.Create((float)byte.MaxValue);
+                Vector256<float> high = Vector256.Create(Numerics.ByteReciprocalHigh);
+                Vector256<float> low = Vector256.Create(Numerics.ByteReciprocalLow);
                 Vector256<uint> mask = Vector256.Create((uint)byte.MaxValue);
                 for (; i + 8 <= length; i += 8)
                 {
@@ -160,20 +179,22 @@ internal abstract partial class WebpColorConverterBase
                         ((bgra >> 16) & mask).AsInt32(),
                         ((bgra >> 8) & mask).AsInt32(),
                         (bgra & mask).AsInt32(),
-                        maximum,
+                        high,
+                        low,
                         profileSpace,
                         out Vector256<float> p0,
                         out Vector256<float> p1,
                         out Vector256<float> p2);
 
-                    Vector256<float> w = Vector256.ConvertToSingle((bgra >> 24).AsInt32()) / maximum;
+                    Vector256<float> w = Vector256_.DivideByReciprocalParts(Vector256.ConvertToSingle((bgra >> 24).AsInt32()), high, low);
                     SimdUtils.Interleave4(p0, p1, p2, w, ref Unsafe.Add(ref packed, (nuint)(uint)i * 4));
                 }
             }
 
             if (Vector128.IsHardwareAccelerated)
             {
-                Vector128<float> maximum = Vector128.Create((float)byte.MaxValue);
+                Vector128<float> high = Vector128.Create(Numerics.ByteReciprocalHigh);
+                Vector128<float> low = Vector128.Create(Numerics.ByteReciprocalLow);
                 Vector128<uint> mask = Vector128.Create((uint)byte.MaxValue);
                 for (; i + 4 <= length; i += 4)
                 {
@@ -182,13 +203,14 @@ internal abstract partial class WebpColorConverterBase
                         ((bgra >> 16) & mask).AsInt32(),
                         ((bgra >> 8) & mask).AsInt32(),
                         (bgra & mask).AsInt32(),
-                        maximum,
+                        high,
+                        low,
                         profileSpace,
                         out Vector128<float> p0,
                         out Vector128<float> p1,
                         out Vector128<float> p2);
 
-                    Vector128<float> w = Vector128.ConvertToSingle((bgra >> 24).AsInt32()) / maximum;
+                    Vector128<float> w = Vector128_.DivideByReciprocalParts(Vector128.ConvertToSingle((bgra >> 24).AsInt32()), high, low);
                     SimdUtils.Interleave4(p0, p1, p2, w, ref Unsafe.Add(ref packed, (nuint)(uint)i * 4));
                 }
             }

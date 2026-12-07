@@ -234,26 +234,14 @@ internal abstract class Rgba32CompatiblePixelOperations<TPixel> : PixelOperation
     /// <summary>
     /// Selects the minimum input count at which RGBA staging uses accelerated conversion.
     /// </summary>
-    /// <returns>The existing width-dependent threshold, or the scalar-only threshold.</returns>
+    /// <returns>64 when 128-bit vectors are accelerated, or the scalar-only threshold.</returns>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     private static int CalculateVector4ConversionThreshold()
     {
-        if (!Vector128.IsHardwareAccelerated)
-        {
-            return int.MaxValue;
-        }
-
-        if (Vector512.IsHardwareAccelerated)
-        {
-            return 512;
-        }
-
-        if (Vector256.IsHardwareAccelerated)
-        {
-            return 256;
-        }
-
-        return 128;
+        // The conversions convert the row tails with vectors at each width, so the threshold does not depend on the width.
+        // It only pays for the staging pass. The bulk path takes less time than the single-pixel path at 64 pixels and more
+        // time at 16 pixels (Rgb24 ToVector4 and FromVector4 benchmarks, with 512-bit and with 256-bit vectors).
+        return Vector128.IsHardwareAccelerated ? 64 : int.MaxValue;
     }
 
     /// <summary>

@@ -216,7 +216,21 @@ internal static partial class SimdUtils
                 Interleave4(r, g, b, a, ref Unsafe.Add(ref output, offset * 4));
             }
 
-            int converted = (int)groups * Vector128<byte>.Count;
+            // The last 4 to 15 pixels. Each step reads 4 samples from each plane into the low lanes. The first 4 pixels of
+            // the interleave are complete, and they fill 16 bytes of the destination. Index i counts groups of 4 pixels.
+            nuint stepCount = (nuint)(uint)redChannel.Length / 4;
+            for (nuint i = groups * 4; i < stepCount; i++)
+            {
+                nuint offset = i * 4;
+                Vector128<byte> r = Vector128.CreateScalarUnsafe(Unsafe.ReadUnaligned<uint>(ref Unsafe.Add(ref red, offset))).AsByte();
+                Vector128<byte> g = Vector128.CreateScalarUnsafe(Unsafe.ReadUnaligned<uint>(ref Unsafe.Add(ref green, offset))).AsByte();
+                Vector128<byte> b = Vector128.CreateScalarUnsafe(Unsafe.ReadUnaligned<uint>(ref Unsafe.Add(ref blue, offset))).AsByte();
+                Vector128<byte> a = Vector128.CreateScalarUnsafe(Unsafe.ReadUnaligned<uint>(ref Unsafe.Add(ref alpha, offset))).AsByte();
+                InterleaveRgbPlanes(r, g, b, a, out Vector128<byte> rgba, out _, out _, out _);
+                rgba.StoreUnsafe(ref output, offset * 4);
+            }
+
+            int converted = (int)(stepCount * 4);
             redChannel = redChannel[converted..];
             greenChannel = greenChannel[converted..];
             blueChannel = blueChannel[converted..];
@@ -250,11 +264,97 @@ internal static partial class SimdUtils
             HwIntrinsics.UnpackToRgbPlanesReduce(ref redChannel, ref greenChannel, ref blueChannel, ref source);
         }
 
+        if (Vector128.IsHardwareAccelerated)
+        {
+            UnpackToRgbPlanesVector128Reduce(ref redChannel, ref greenChannel, ref blueChannel, ref source);
+        }
+
         UnpackToRgbPlanesScalar(redChannel, greenChannel, blueChannel, source);
     }
 
     /// <summary>
-    /// Packs complete sixteen-pixel batches into exact-length <see cref="Rgb24"/> storage using portable 128-bit SIMD.
+    /// Unpacks sixteen-pixel batches, then groups of 4 pixels, from <see cref="Rgb24"/> pixels to three planes of values
+    /// from 0 to 255 with portable 128-bit SIMD. At most 3 pixels remain.
+    /// </summary>
+    /// <param name="redChannel">The red destination span, advanced past the converted pixels.</param>
+    /// <param name="greenChannel">The green destination span, advanced past the converted pixels.</param>
+    /// <param name="blueChannel">The blue destination span, advanced past the converted pixels.</param>
+    /// <param name="source">The source pixel span, advanced past the converted pixels.</param>
+    private static void UnpackToRgbPlanesVector128Reduce(
+        ref Span<float> redChannel,
+        ref Span<float> greenChannel,
+        ref Span<float> blueChannel,
+        ref ReadOnlySpan<Rgb24> source)
+    {
+        ReadOnlySpan<byte> packed = MemoryMarshal.AsBytes(source);
+        ref byte sourceBase = ref MemoryMarshal.GetReference(packed);
+        ref float redBase = ref MemoryMarshal.GetReference(redChannel);
+        ref float greenBase = ref MemoryMarshal.GetReference(greenChannel);
+        ref float blueBase = ref MemoryMarshal.GetReference(blueChannel);
+        nuint batchCount = (nuint)(uint)source.Length / (uint)Vector128<byte>.Count;
+
+        // Deinterleave3 reads the 48 bytes of 16 pixels exactly and returns the 16 samples of each channel.
+        for (nuint i = 0; i < batchCount; i++)
+        {
+            nuint offset = i * (uint)Vector128<byte>.Count;
+            Deinterleave3(packed, (int)offset, out Vector128<byte> red, out Vector128<byte> green, out Vector128<byte> blue);
+            StoreBytesAsSingles(red, ref Unsafe.Add(ref redBase, offset));
+            StoreBytesAsSingles(green, ref Unsafe.Add(ref greenBase, offset));
+            StoreBytesAsSingles(blue, ref Unsafe.Add(ref blueBase, offset));
+        }
+
+        // The last 4 to 15 pixels. Each step reads the 12 bytes of 4 pixels exactly, as 8 bytes and then 4 bytes, into the
+        // low 12 lanes. Each shuffle puts the 4 samples of one channel in the low 4 lanes. Index 255 sets the other lanes
+        // to 0. Two widens give 4 int lanes, and the conversion of values less than 256 is exact. Index i counts groups
+        // of 4 pixels.
+        Vector128<byte> redIndices = Vector128.Create((byte)0, 3, 6, 9, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255);
+        Vector128<byte> greenIndices = Vector128.Create((byte)1, 4, 7, 10, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255);
+        Vector128<byte> blueIndices = Vector128.Create((byte)2, 5, 8, 11, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255);
+        nuint stepCount = (nuint)(uint)source.Length / 4;
+        for (nuint i = batchCount * 4; i < stepCount; i++)
+        {
+            ref byte pixels = ref Unsafe.Add(ref sourceBase, i * 12);
+            Vector128<byte> bytes = Vector128.Create(
+                Unsafe.ReadUnaligned<ulong>(ref pixels),
+                Unsafe.ReadUnaligned<uint>(ref Unsafe.Add(ref pixels, 8U))).AsByte();
+
+            nuint offset = i * 4;
+            Vector128<int> red = Vector128.WidenLower(Vector128.WidenLower(Vector128.ShuffleNative(bytes, redIndices))).AsInt32();
+            Vector128<int> green = Vector128.WidenLower(Vector128.WidenLower(Vector128.ShuffleNative(bytes, greenIndices))).AsInt32();
+            Vector128<int> blue = Vector128.WidenLower(Vector128.WidenLower(Vector128.ShuffleNative(bytes, blueIndices))).AsInt32();
+            Vector128.ConvertToSingle(red).StoreUnsafe(ref redBase, offset);
+            Vector128.ConvertToSingle(green).StoreUnsafe(ref greenBase, offset);
+            Vector128.ConvertToSingle(blue).StoreUnsafe(ref blueBase, offset);
+        }
+
+        int convertedCount = (int)(stepCount * 4);
+        redChannel = redChannel[convertedCount..];
+        greenChannel = greenChannel[convertedCount..];
+        blueChannel = blueChannel[convertedCount..];
+        source = source[convertedCount..];
+    }
+
+    /// <summary>
+    /// Widens sixteen byte values to sixteen floats and stores them in order.
+    /// </summary>
+    /// <param name="value">The byte values.</param>
+    /// <param name="destination">The first of sixteen destination floats.</param>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static void StoreBytesAsSingles(Vector128<byte> value, ref float destination)
+    {
+        // Each widen doubles the lane size. Bytes 0-7 give the first 8 floats and bytes 8-15 give the last 8 floats.
+        // The values are less than 256, so the signed conversion is exact.
+        Vector128<ushort> lower = Vector128.WidenLower(value);
+        Vector128<ushort> upper = Vector128.WidenUpper(value);
+        Vector128.ConvertToSingle(Vector128.WidenLower(lower).AsInt32()).StoreUnsafe(ref destination);
+        Vector128.ConvertToSingle(Vector128.WidenUpper(lower).AsInt32()).StoreUnsafe(ref destination, 4U);
+        Vector128.ConvertToSingle(Vector128.WidenLower(upper).AsInt32()).StoreUnsafe(ref destination, 8U);
+        Vector128.ConvertToSingle(Vector128.WidenUpper(upper).AsInt32()).StoreUnsafe(ref destination, 12U);
+    }
+
+    /// <summary>
+    /// Packs sixteen-pixel batches, then groups of 4 pixels, into exact-length <see cref="Rgb24"/> storage using portable
+    /// 128-bit SIMD. At most 3 samples remain.
     /// </summary>
     /// <param name="redChannel">The red source span, advanced past the converted batches.</param>
     /// <param name="greenChannel">The green source span, advanced past the converted batches.</param>
@@ -316,7 +416,20 @@ internal static partial class SimdUtils
             StoreRgb24Batch(Vector128.ShuffleNative(rgba3, removeAlpha), ref Unsafe.Add(ref destination0, 36U));
         }
 
-        int convertedCount = (int)(batchCount * (uint)Vector128<byte>.Count);
+        // The last 4 to 15 pixels. Each step reads 4 samples from each plane into the low lanes. The first 4 pixels of the
+        // interleave are complete, and the exact 12-byte store writes them. Index i counts groups of 4 pixels.
+        nuint stepCount = (nuint)(uint)redChannel.Length / 4;
+        for (nuint i = batchCount * 4; i < stepCount; i++)
+        {
+            nuint sourceOffset = i * 4;
+            Vector128<byte> red = Vector128.CreateScalarUnsafe(Unsafe.ReadUnaligned<uint>(ref Unsafe.Add(ref redBase, sourceOffset))).AsByte();
+            Vector128<byte> green = Vector128.CreateScalarUnsafe(Unsafe.ReadUnaligned<uint>(ref Unsafe.Add(ref greenBase, sourceOffset))).AsByte();
+            Vector128<byte> blue = Vector128.CreateScalarUnsafe(Unsafe.ReadUnaligned<uint>(ref Unsafe.Add(ref blueBase, sourceOffset))).AsByte();
+            InterleaveRgbPlanes(red, green, blue, opaqueAlpha, out Vector128<byte> rgba, out _, out _, out _);
+            StoreRgb24Batch(Vector128.ShuffleNative(rgba, removeAlpha), ref Unsafe.Add(ref destinationBase, i * 12));
+        }
+
+        int convertedCount = (int)(stepCount * 4);
         redChannel = redChannel[convertedCount..];
         greenChannel = greenChannel[convertedCount..];
         blueChannel = blueChannel[convertedCount..];
@@ -324,7 +437,8 @@ internal static partial class SimdUtils
     }
 
     /// <summary>
-    /// Packs complete sixteen-pixel batches into exact-length <see cref="Rgba32"/> storage using portable 128-bit SIMD.
+    /// Packs sixteen-pixel batches, then groups of 4 pixels, into exact-length <see cref="Rgba32"/> storage using portable
+    /// 128-bit SIMD. At most 3 samples remain.
     /// </summary>
     /// <param name="redChannel">The red source span, advanced past the converted batches.</param>
     /// <param name="greenChannel">The green source span, advanced past the converted batches.</param>
@@ -366,7 +480,20 @@ internal static partial class SimdUtils
             Unsafe.Add(ref destination0, 3U) = rgba3;
         }
 
-        int convertedCount = (int)(batchCount * (uint)Vector128<byte>.Count);
+        // The last 4 to 15 pixels. Each step reads 4 samples from each plane into the low lanes. The first 4 pixels of the
+        // interleave are complete, and they fill one 16-byte vector of the destination. Index i counts groups of 4 pixels.
+        nuint stepCount = (nuint)(uint)redChannel.Length / 4;
+        for (nuint i = batchCount * 4; i < stepCount; i++)
+        {
+            nuint sourceOffset = i * 4;
+            Vector128<byte> red = Vector128.CreateScalarUnsafe(Unsafe.ReadUnaligned<uint>(ref Unsafe.Add(ref redBase, sourceOffset))).AsByte();
+            Vector128<byte> green = Vector128.CreateScalarUnsafe(Unsafe.ReadUnaligned<uint>(ref Unsafe.Add(ref greenBase, sourceOffset))).AsByte();
+            Vector128<byte> blue = Vector128.CreateScalarUnsafe(Unsafe.ReadUnaligned<uint>(ref Unsafe.Add(ref blueBase, sourceOffset))).AsByte();
+            InterleaveRgbPlanes(red, green, blue, opaqueAlpha, out Vector128<byte> rgba, out _, out _, out _);
+            Unsafe.Add(ref destinationBase, i) = rgba;
+        }
+
+        int convertedCount = (int)(stepCount * 4);
         redChannel = redChannel[convertedCount..];
         greenChannel = greenChannel[convertedCount..];
         blueChannel = blueChannel[convertedCount..];
@@ -374,12 +501,12 @@ internal static partial class SimdUtils
     }
 
     /// <summary>
-    /// Interleaves sixteen planar RGB samples into four groups of four opaque RGBA pixels.
+    /// Interleaves sixteen planar RGB samples and their alpha samples into four groups of four RGBA pixels.
     /// </summary>
     /// <param name="red">The red component lanes.</param>
     /// <param name="green">The green component lanes.</param>
     /// <param name="blue">The blue component lanes.</param>
-    /// <param name="alpha">The opaque alpha lanes.</param>
+    /// <param name="alpha">The alpha lanes.</param>
     /// <param name="rgba0">The first four interleaved pixels.</param>
     /// <param name="rgba1">The second four interleaved pixels.</param>
     /// <param name="rgba2">The third four interleaved pixels.</param>

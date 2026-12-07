@@ -412,6 +412,22 @@ internal static class Vector256_
     }
 
     /// <summary>
+    /// Divides integer values by a maximum with a reciprocal in two parts: <c>FusedMultiplyAdd(value, high, value * low)</c>.
+    /// </summary>
+    /// <remarks>
+    /// For the parts in <see cref="Numerics.ByteReciprocalHigh"/> and <see cref="Numerics.UInt16ReciprocalHigh"/>, each lane
+    /// that holds an integer from 0 to the maximum gives the same float as the scalar <c>value / maximum</c>. The multiply and
+    /// the FMA cost less than a vector division.
+    /// </remarks>
+    /// <param name="value">The integer values as floats.</param>
+    /// <param name="high">The reciprocal of the maximum, rounded to float.</param>
+    /// <param name="low">The rest of the double reciprocal, rounded to float.</param>
+    /// <returns>The values divided by the maximum.</returns>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public static Vector256<float> DivideByReciprocalParts(Vector256<float> value, Vector256<float> high, Vector256<float> low)
+        => Vector256.FusedMultiplyAdd(value, high, value * low);
+
+    /// <summary>
     /// Performs a conversion from a 256-bit vector of 8 single-precision floating-point values to a 256-bit vector of 8 signed 32-bit integer values.
     /// Rounding is equivalent to <see cref="MidpointRounding.ToEven"/>.
     /// </summary>

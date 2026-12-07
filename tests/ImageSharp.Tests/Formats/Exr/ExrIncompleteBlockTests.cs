@@ -1,11 +1,11 @@
 // Copyright (c) Six Labors.
 // Licensed under the Six Labors Split License.
 
-using System.Numerics;
 using SixLabors.ImageSharp.Formats;
 using SixLabors.ImageSharp.Formats.Exr.Constants;
 using SixLabors.ImageSharp.PixelFormats;
 using SixLabors.ImageSharp.Tests.Memory;
+using SixLabors.ImageSharp.Tests.TestUtilities.ImageComparison;
 
 namespace SixLabors.ImageSharp.Tests.Formats.Exr;
 
@@ -38,7 +38,8 @@ public class ExrIncompleteBlockTests
     }
 
     /// <summary>
-    /// A recovered RLE block keeps its complete samples and never exposes pooled bytes.
+    /// A recovered RLE block keeps its complete samples and never exposes pooled bytes. The other pixels keep the
+    /// fill value, transparent black.
     /// </summary>
     /// <param name="length">The number of decoded bytes the block supplies.</param>
     /// <param name="completeSamples">The number of samples that have both of their byte halves.</param>
@@ -52,7 +53,7 @@ public class ExrIncompleteBlockTests
         configuration.MemoryAllocator = new TestMemoryAllocator(0x3F);
         DecoderOptions options = new(configuration) { SegmentIntegrityHandling = SegmentIntegrityHandling.IgnoreImageData };
 
-        using Image<RgbaVector> image = Image.Load<RgbaVector>(options, data);
+        using Image<Rgba32> image = Image.Load<Rgba32>(options, data);
         AssertRedPrefix(image, completeSamples);
     }
 
@@ -75,7 +76,8 @@ public class ExrIncompleteBlockTests
     }
 
     /// <summary>
-    /// A recovered B44 block keeps its complete tiles and never exposes pooled bytes.
+    /// A recovered B44 block keeps its complete tiles and never exposes pooled bytes. The other pixels keep the fill
+    /// value, transparent black.
     /// </summary>
     /// <param name="tiles">The number of complete 4x4 tiles the block supplies.</param>
     [Theory]
@@ -88,29 +90,49 @@ public class ExrIncompleteBlockTests
         configuration.MemoryAllocator = new TestMemoryAllocator(0x3F);
         DecoderOptions options = new(configuration) { SegmentIntegrityHandling = SegmentIntegrityHandling.IgnoreImageData };
 
-        using Image<RgbaVector> image = Image.Load<RgbaVector>(options, data);
+        using Image<Rgba32> image = Image.Load<Rgba32>(options, data);
 
         // Each tile covers four pixels of the single row.
         AssertRedPrefix(image, tiles * 4);
     }
 
     /// <summary>
-    /// Asserts that the first pixels have red 1 and that all other pixels are black.
+    /// B44 compresses only HALF channels. A B44 block stores the samples of a FLOAT channel without change. Thus a FLOAT block with a smaller byte count ends
+    /// before its samples are complete. The Strict and IgnoreAncillary modes throw. The IgnoreImageData mode keeps the fill value for the rows of the block.
+    /// </summary>
+    [Fact]
+    public void Decode_CompressedFloatB44Block_FollowsImageDataPolicy()
+    {
+        // The 256x1 FLOAT block holds 1024 bytes. The chunk declares 8 bytes. Thus the block is not a raw block.
+        byte[] data = ExrZipDecoderTests.BuildExr(new byte[8], ExrPixelType.Float, (byte)ExrCompression.B44, 0);
+
+        foreach (SegmentIntegrityHandling integrity in new[] { SegmentIntegrityHandling.Strict, SegmentIntegrityHandling.IgnoreAncillary })
+        {
+            DecoderOptions options = new(Configuration.Default) { SegmentIntegrityHandling = integrity };
+            Assert.Throws<InvalidImageContentException>(() =>
+            {
+                using Image<Rgba32> image = Image.Load<Rgba32>(options, data);
+            });
+        }
+
+        DecoderOptions ignore = new(Configuration.Default) { SegmentIntegrityHandling = SegmentIntegrityHandling.IgnoreImageData };
+        using Image<Rgba32> actual = Image.Load<Rgba32>(ignore, data);
+        AssertRedPrefix(actual, 0);
+    }
+
+    /// <summary>
+    /// Asserts that the first pixels are opaque red and that all other pixels keep the fill value, transparent black.
     /// </summary>
     /// <param name="image">The decoded 256x1 image.</param>
-    /// <param name="count">The number of pixels with red 1.</param>
-    private static void AssertRedPrefix(Image<RgbaVector> image, int count)
+    /// <param name="count">The number of complete pixels with red 1.</param>
+    private static void AssertRedPrefix(Image<Rgba32> image, int count)
     {
-        Assert.Equal(new Size(256, 1), image.Size);
-
-        // The file has only a red channel. The decoder sets green and blue to 0 and alpha to 1.
-        // Color conversion can move red 1 by a few millionths. Stale pooled bytes decode far outside the tolerance.
-        ApproximateFloatComparer comparer = new(1e-4F);
-        for (int x = 0; x < image.Width; x++)
-        {
-            Vector4 expected = new(x < count ? 1 : 0, 0, 0, 1);
-            Assert.Equal(expected, image[x, 0].ToVector4(), comparer);
-        }
+        // The file has only a red channel. The decoder sets green and blue to 0 and alpha to 1 for each decoded pixel.
+        // The decoder does not convert the pixels that the block does not hold, so they keep the fill value.
+        Rgba32[] pixels = new Rgba32[256];
+        pixels.AsSpan(0, count).Fill(new Rgba32(255, 0, 0, 255));
+        using Image<Rgba32> expected = Image.LoadPixelData<Rgba32>(pixels, 256, 1);
+        ImageComparer.Exact.VerifySimilarity(expected, image);
     }
 
     /// <summary>

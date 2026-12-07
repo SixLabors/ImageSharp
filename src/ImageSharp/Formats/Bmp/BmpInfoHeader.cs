@@ -36,7 +36,7 @@ internal struct BmpInfoHeader
     public const int AdobeV3Size = 52;
 
     /// <summary>
-    /// Special case of the BITMAPINFOHEADER V3 used by adobe where the color bitmasks (including the alpha channel) are part of the info header instead of following it.
+    /// The size of the Adobe variant of the BITMAPINFOHEADER V3. The color masks and the alpha mask are in the info header.
     /// </summary>
     public const int AdobeV3WithAlphaSize = 56;
 
@@ -71,16 +71,16 @@ internal struct BmpInfoHeader
         int height,
         short planes,
         ushort bitsPerPixel,
-        BmpCompression compression = default,
+        BmpInfoCompression compression = default,
         int imageSize = 0,
         int xPelsPerMeter = 0,
         int yPelsPerMeter = 0,
         int clrUsed = 0,
         int clrImportant = 0,
-        int redMask = 0,
-        int greenMask = 0,
-        int blueMask = 0,
-        int alphaMask = 0,
+        uint redMask = 0,
+        uint greenMask = 0,
+        uint blueMask = 0,
+        uint alphaMask = 0,
         BmpColorSpace csType = 0,
         int redX = 0,
         int redY = 0,
@@ -160,10 +160,9 @@ internal struct BmpInfoHeader
     public ushort BitsPerPixel { get; set; }
 
     /// <summary>
-    /// Gets or sets the compression method being used.
-    /// See the next table for a list of possible values.
+    /// Gets or sets the compression of the pixel data. See <see cref="BmpInfoCompression"/>.
     /// </summary>
-    public BmpCompression Compression { get; set; }
+    public BmpInfoCompression Compression { get; set; }
 
     /// <summary>
     /// Gets or sets the image size. This is the size of the raw bitmap data (see below),
@@ -198,25 +197,25 @@ internal struct BmpInfoHeader
     /// <summary>
     /// Gets or sets red color mask. This is used with the BITFIELDS decoding.
     /// </summary>
-    public int RedMask { get; set; }
+    public uint RedMask { get; set; }
 
     /// <summary>
     /// Gets or sets green color mask. This is used with the BITFIELDS decoding.
     /// </summary>
-    public int GreenMask { get; set; }
+    public uint GreenMask { get; set; }
 
     /// <summary>
     /// Gets or sets blue color mask. This is used with the BITFIELDS decoding.
     /// </summary>
-    public int BlueMask { get; set; }
+    public uint BlueMask { get; set; }
 
     /// <summary>
-    /// Gets or sets alpha color mask. This is not used yet.
+    /// Gets or sets alpha color mask.
     /// </summary>
-    public int AlphaMask { get; set; }
+    public uint AlphaMask { get; set; }
 
     /// <summary>
-    /// Gets or sets the Color space type. Not used yet.
+    /// Gets or sets the color space type.
     /// </summary>
     public BmpColorSpace CsType { get; set; }
 
@@ -339,7 +338,7 @@ internal struct BmpInfoHeader
             height: BinaryPrimitives.ReadInt32LittleEndian(data.Slice(8, 4)),
             planes: BinaryPrimitives.ReadInt16LittleEndian(data.Slice(12, 2)),
             bitsPerPixel: BinaryPrimitives.ReadUInt16LittleEndian(data.Slice(14, 2)),
-            compression: (BmpCompression)BinaryPrimitives.ReadInt32LittleEndian(data.Slice(16, 4)),
+            compression: (BmpInfoCompression)BinaryPrimitives.ReadInt32LittleEndian(data.Slice(16, 4)),
             imageSize: BinaryPrimitives.ReadInt32LittleEndian(data.Slice(20, 4)),
             xPelsPerMeter: BinaryPrimitives.ReadInt32LittleEndian(data.Slice(24, 4)),
             yPelsPerMeter: BinaryPrimitives.ReadInt32LittleEndian(data.Slice(28, 4)),
@@ -360,16 +359,16 @@ internal struct BmpInfoHeader
             height: BinaryPrimitives.ReadInt32LittleEndian(data.Slice(8, 4)),
             planes: BinaryPrimitives.ReadInt16LittleEndian(data.Slice(12, 2)),
             bitsPerPixel: BinaryPrimitives.ReadUInt16LittleEndian(data.Slice(14, 2)),
-            compression: (BmpCompression)BinaryPrimitives.ReadInt32LittleEndian(data.Slice(16, 4)),
+            compression: (BmpInfoCompression)BinaryPrimitives.ReadInt32LittleEndian(data.Slice(16, 4)),
             imageSize: BinaryPrimitives.ReadInt32LittleEndian(data.Slice(20, 4)),
             xPelsPerMeter: BinaryPrimitives.ReadInt32LittleEndian(data.Slice(24, 4)),
             yPelsPerMeter: BinaryPrimitives.ReadInt32LittleEndian(data.Slice(28, 4)),
             clrUsed: BinaryPrimitives.ReadInt32LittleEndian(data.Slice(32, 4)),
             clrImportant: BinaryPrimitives.ReadInt32LittleEndian(data.Slice(36, 4)),
-            redMask: BinaryPrimitives.ReadInt32LittleEndian(data.Slice(40, 4)),
-            greenMask: BinaryPrimitives.ReadInt32LittleEndian(data.Slice(44, 4)),
-            blueMask: BinaryPrimitives.ReadInt32LittleEndian(data.Slice(48, 4)),
-            alphaMask: withAlpha ? BinaryPrimitives.ReadInt32LittleEndian(data.Slice(52, 4)) : 0);
+            redMask: BinaryPrimitives.ReadUInt32LittleEndian(data.Slice(40, 4)),
+            greenMask: BinaryPrimitives.ReadUInt32LittleEndian(data.Slice(44, 4)),
+            blueMask: BinaryPrimitives.ReadUInt32LittleEndian(data.Slice(48, 4)),
+            alphaMask: withAlpha ? BinaryPrimitives.ReadUInt32LittleEndian(data.Slice(52, 4)) : 0);
 
     /// <summary>
     /// Parses a OS/2 version 2 bitmap header (64 bytes). Only the first 40 bytes are parsed which are
@@ -393,22 +392,25 @@ internal struct BmpInfoHeader
         switch (BinaryPrimitives.ReadInt32LittleEndian(data.Slice(16, 4)))
         {
             case 0:
-                infoHeader.Compression = BmpCompression.RGB;
+                infoHeader.Compression = BmpInfoCompression.Rgb;
                 break;
             case 1:
-                infoHeader.Compression = BmpCompression.RLE8;
+                infoHeader.Compression = BmpInfoCompression.Rle8;
                 break;
             case 2:
-                infoHeader.Compression = BmpCompression.RLE4;
+                infoHeader.Compression = BmpInfoCompression.Rle4;
+                break;
+            case 3:
+                // BCA_HUFFMAN1D is "valid for a bi-level (one bit per pel) bit map". See BITMAPINFOHEADER2:
+                // http://www.edm2.com/index.php/BITMAPINFOHEADER2
+                infoHeader.Compression = BmpInfoCompression.Huffman1D;
                 break;
             case 4:
-                infoHeader.Compression = BmpCompression.RLE24;
+                infoHeader.Compression = BmpInfoCompression.Rle24;
                 break;
             default:
-                // Compression type 3 (1DHuffman) is not supported.
-                BmpThrowHelper.ThrowInvalidImageContentException(
-                    "Compression type is not supported. ImageSharp only supports uncompressed, RLE4, RLE8 and RLE24.");
-
+                // No Windows compression value is negative. Thus the header check of the decoder rejects this value as a compression that it does not know.
+                infoHeader.Compression = (BmpInfoCompression)(-1);
                 break;
         }
 
@@ -434,16 +436,16 @@ internal struct BmpInfoHeader
         height: BinaryPrimitives.ReadInt32LittleEndian(data.Slice(8, 4)),
         planes: BinaryPrimitives.ReadInt16LittleEndian(data.Slice(12, 2)),
         bitsPerPixel: BinaryPrimitives.ReadUInt16LittleEndian(data.Slice(14, 2)),
-        compression: (BmpCompression)BinaryPrimitives.ReadInt32LittleEndian(data.Slice(16, 4)),
+        compression: (BmpInfoCompression)BinaryPrimitives.ReadInt32LittleEndian(data.Slice(16, 4)),
         imageSize: BinaryPrimitives.ReadInt32LittleEndian(data.Slice(20, 4)),
         xPelsPerMeter: BinaryPrimitives.ReadInt32LittleEndian(data.Slice(24, 4)),
         yPelsPerMeter: BinaryPrimitives.ReadInt32LittleEndian(data.Slice(28, 4)),
         clrUsed: BinaryPrimitives.ReadInt32LittleEndian(data.Slice(32, 4)),
         clrImportant: BinaryPrimitives.ReadInt32LittleEndian(data.Slice(36, 4)),
-        redMask: BinaryPrimitives.ReadInt32LittleEndian(data.Slice(40, 4)),
-        greenMask: BinaryPrimitives.ReadInt32LittleEndian(data.Slice(44, 4)),
-        blueMask: BinaryPrimitives.ReadInt32LittleEndian(data.Slice(48, 4)),
-        alphaMask: BinaryPrimitives.ReadInt32LittleEndian(data.Slice(52, 4)),
+        redMask: BinaryPrimitives.ReadUInt32LittleEndian(data.Slice(40, 4)),
+        greenMask: BinaryPrimitives.ReadUInt32LittleEndian(data.Slice(44, 4)),
+        blueMask: BinaryPrimitives.ReadUInt32LittleEndian(data.Slice(48, 4)),
+        alphaMask: BinaryPrimitives.ReadUInt32LittleEndian(data.Slice(52, 4)),
         csType: (BmpColorSpace)BinaryPrimitives.ReadInt32LittleEndian(data.Slice(56, 4)),
         redX: BinaryPrimitives.ReadInt32LittleEndian(data.Slice(60, 4)),
         redY: BinaryPrimitives.ReadInt32LittleEndian(data.Slice(64, 4)),
@@ -464,16 +466,8 @@ internal struct BmpInfoHeader
     /// <param name="data">The data to parse.</param>
     /// <returns>The parsed header.</returns>
     /// <seealso href="https://docs.microsoft.com/de-de/windows/win32/api/wingdi/ns-wingdi-bitmapv5header?redirectedfrom=MSDN"/>
-    /// <exception cref="ArgumentException">Invalid size.</exception>
-    public static BmpInfoHeader ParseV5(ReadOnlySpan<byte> data)
-    {
-        if (data.Length < SizeV5)
-        {
-            throw new ArgumentException($"Must be {SizeV5} bytes. Was {data.Length} bytes.", nameof(data));
-        }
-
-        return MemoryMarshal.Cast<byte, BmpInfoHeader>(data)[0];
-    }
+    /// <remarks>The decoder passes a buffer of <see cref="MaxHeaderSize"/> bytes, so the data has the full header.</remarks>
+    public static BmpInfoHeader ParseV5(ReadOnlySpan<byte> data) => MemoryMarshal.Cast<byte, BmpInfoHeader>(data)[0];
 
     /// <summary>
     /// Writes a bitmap version 3 (Microsoft Windows NT) header to a buffer (40 bytes).
@@ -488,6 +482,41 @@ internal struct BmpInfoHeader
         BinaryPrimitives.WriteInt16LittleEndian(buffer.Slice(12, 2), this.Planes);
         BinaryPrimitives.WriteUInt16LittleEndian(buffer.Slice(14, 2), this.BitsPerPixel);
         BinaryPrimitives.WriteInt32LittleEndian(buffer.Slice(16, 4), (int)this.Compression);
+        BinaryPrimitives.WriteInt32LittleEndian(buffer.Slice(20, 4), this.ImageSize);
+        BinaryPrimitives.WriteInt32LittleEndian(buffer.Slice(24, 4), this.XPelsPerMeter);
+        BinaryPrimitives.WriteInt32LittleEndian(buffer.Slice(28, 4), this.YPelsPerMeter);
+        BinaryPrimitives.WriteInt32LittleEndian(buffer.Slice(32, 4), this.ClrUsed);
+        BinaryPrimitives.WriteInt32LittleEndian(buffer.Slice(36, 4), this.ClrImportant);
+    }
+
+    /// <summary>
+    /// Writes an OS/2 2.x header (BITMAPINFOHEADER2) to a buffer (64 bytes).
+    /// </summary>
+    /// <remarks>
+    /// The first 40 bytes have the layout of the V3 header, but the compression has the OS/2 values. The last 24 bytes
+    /// are 0: units of pixels per meter, bottom-up rows, no halftone and RGB color entries. See the Encyclopedia of
+    /// Graphics File Formats, OS/2 Bitmap: https://www.fileformat.info/format/os2bmp/egff.htm
+    /// </remarks>
+    /// <param name="buffer">The buffer to write to.</param>
+    public void WriteOs2Version2Header(Span<byte> buffer)
+    {
+        // The OS/2 compression values are the reverse of the mapping in ParseOs2Version2.
+        int compression = this.Compression switch
+        {
+            BmpInfoCompression.Rle8 => 1,
+            BmpInfoCompression.Rle4 => 2,
+            BmpInfoCompression.Huffman1D => 3,
+            BmpInfoCompression.Rle24 => 4,
+            _ => 0
+        };
+
+        buffer[..Os2v2Size].Clear();
+        BinaryPrimitives.WriteInt32LittleEndian(buffer[..4], Os2v2Size);
+        BinaryPrimitives.WriteInt32LittleEndian(buffer.Slice(4, 4), this.Width);
+        BinaryPrimitives.WriteInt32LittleEndian(buffer.Slice(8, 4), this.Height);
+        BinaryPrimitives.WriteInt16LittleEndian(buffer.Slice(12, 2), this.Planes);
+        BinaryPrimitives.WriteUInt16LittleEndian(buffer.Slice(14, 2), this.BitsPerPixel);
+        BinaryPrimitives.WriteInt32LittleEndian(buffer.Slice(16, 4), compression);
         BinaryPrimitives.WriteInt32LittleEndian(buffer.Slice(20, 4), this.ImageSize);
         BinaryPrimitives.WriteInt32LittleEndian(buffer.Slice(24, 4), this.XPelsPerMeter);
         BinaryPrimitives.WriteInt32LittleEndian(buffer.Slice(28, 4), this.YPelsPerMeter);
@@ -513,10 +542,10 @@ internal struct BmpInfoHeader
         BinaryPrimitives.WriteInt32LittleEndian(buffer.Slice(28, 4), this.YPelsPerMeter);
         BinaryPrimitives.WriteInt32LittleEndian(buffer.Slice(32, 4), this.ClrUsed);
         BinaryPrimitives.WriteInt32LittleEndian(buffer.Slice(36, 4), this.ClrImportant);
-        BinaryPrimitives.WriteInt32LittleEndian(buffer.Slice(40, 4), this.RedMask);
-        BinaryPrimitives.WriteInt32LittleEndian(buffer.Slice(44, 4), this.GreenMask);
-        BinaryPrimitives.WriteInt32LittleEndian(buffer.Slice(48, 4), this.BlueMask);
-        BinaryPrimitives.WriteInt32LittleEndian(buffer.Slice(52, 4), this.AlphaMask);
+        BinaryPrimitives.WriteUInt32LittleEndian(buffer.Slice(40, 4), this.RedMask);
+        BinaryPrimitives.WriteUInt32LittleEndian(buffer.Slice(44, 4), this.GreenMask);
+        BinaryPrimitives.WriteUInt32LittleEndian(buffer.Slice(48, 4), this.BlueMask);
+        BinaryPrimitives.WriteUInt32LittleEndian(buffer.Slice(52, 4), this.AlphaMask);
         BinaryPrimitives.WriteInt32LittleEndian(buffer.Slice(56, 4), (int)this.CsType);
         BinaryPrimitives.WriteInt32LittleEndian(buffer.Slice(60, 4), this.RedX);
         BinaryPrimitives.WriteInt32LittleEndian(buffer.Slice(64, 4), this.RedY);

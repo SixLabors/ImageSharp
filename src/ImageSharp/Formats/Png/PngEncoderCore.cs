@@ -201,6 +201,14 @@ internal sealed class PngEncoderCore : IDisposable
         bool animateRootFrame = this.animateRootFrame ?? pngMetadata.AnimateRootFrame;
         this.SanitizeAndSetEncoderOptions<TPixel>(this.encoder, pngMetadata, out this.use16Bit, out this.bytesPerPixel);
 
+        // The encoder holds a scanline and its filter type byte in one buffer, so their length must fit in an int. PngHeader.Validate
+        // applies the same limit to the decoder. An Adam7 pass is not wider than the image, so this check bounds each pass too.
+        long scanlineLength = PngHeader.CalculateScanlineLength(this.width, this.bitDepth, this.bytesPerPixel);
+        if (scanlineLength >= int.MaxValue)
+        {
+            InvalidMemoryOperationException.ThrowAllocationOverLimitException((ulong)scanlineLength + 1, int.MaxValue);
+        }
+
         // PNG emits one profile for the whole image, including every APNG frame. Frame metadata takes precedence for container resources.
         IccProfile? outputIccProfile = IccProfile.GetCompatibleProfileForEncoding(
             sourceIccProfile, pngMetadata.GetPixelTypeInfo().ColorType, this.memoryAllocator, out ColorProfileConverter? colorProfileConverter);
@@ -219,13 +227,17 @@ internal sealed class PngEncoderCore : IDisposable
 
             bool clearTransparency = EncodingUtilities.ShouldReplaceTransparentPixels<TPixel>(this.encoder.TransparentColorMode);
 
+            // The transparent color of the metadata replaces each transparent pixel. PNG Third Edition section 11.3.1.1 gives gray
+            // and RGB samples no alpha, and only a sample equal to the tRNS color decodes as transparent.
+            Color replacement = pngMetadata.TransparentColor ?? Color.Transparent;
+
             // No need to clone when quantizing. The quantizer will do it for us.
             // TODO: We should really try to avoid the clone entirely.
             if (clearTransparency && this.colorType is not PngColorType.Palette)
             {
                 currentFrame = clonedFrame = currentFrame.Clone();
                 currentFrameRegion = currentFrame.PixelBuffer.GetRegion();
-                EncodingUtilities.ReplaceTransparentPixels(this.configuration, in currentFrameRegion);
+                EncodingUtilities.ReplaceTransparentPixels(this.configuration, in currentFrameRegion, replacement);
             }
 
             // Do not move this. We require an accurate bit depth for the header chunk.
@@ -301,7 +313,6 @@ internal sealed class PngEncoderCore : IDisposable
                 }
 
                 PngFrameMetadata frameMetadata = currentFrame.Metadata.GetPngMetadata();
-                FrameDisposalMode previousDisposal = frameMetadata.DisposalMode;
                 FrameControl frameControl = this.WriteFrameControlChunk(stream, frameMetadata, currentFrame.Bounds, 0);
                 uint sequenceNumber = 1;
                 if (animateRootFrame)
@@ -315,17 +326,16 @@ internal sealed class PngEncoderCore : IDisposable
 
                 currentFrameIndex++;
 
-                // Compare later frames with the first animated frame, which may differ from the separate cover image.
-                ImageFrame<TPixel> previousFrame = currentFrame;
+                // Each later frame is compared with the frame that the decoder builds it on. The disposal mode of each frame selects that
+                // frame. The first animated frame can differ from the separate cover image.
+                ImageFrame<TPixel>? referenceFrame = AnimationUtilities.SelectReferenceFrame(frameMetadata.DisposalMode, currentFrame, null);
 
                 // This frame is reused to store de-duplicated pixel buffers.
-                using ImageFrame<TPixel> encodingFrame = new(image.Configuration, previousFrame.Size);
+                using ImageFrame<TPixel> encodingFrame = new(image.Configuration, currentFrame.Size);
 
                 for (; currentFrameIndex < image.Frames.Count; currentFrameIndex++)
                 {
                     cancellationToken.ThrowIfCancellationRequested();
-
-                    ImageFrame<TPixel>? prev = previousDisposal == FrameDisposalMode.RestoreToBackground ? null : previousFrame;
 
                     currentFrame = image.Frames[currentFrameIndex];
                     currentFrameRegion = currentFrame.PixelBuffer.GetRegion();
@@ -334,33 +344,33 @@ internal sealed class PngEncoderCore : IDisposable
 
                     frameMetadata = currentFrame.Metadata.GetPngMetadata();
 
-                    // Determine whether to blend the current frame over the existing canvas.
-                    // Blending is applied only when the blend method is 'Over' (source-over blending)
-                    // and when the frame's disposal method is not 'RestoreToPrevious', which indicates that
-                    // the frame should not permanently alter the canvas.
-                    bool blend = frameMetadata.BlendMode == FrameBlendMode.Over
-                                 && frameMetadata.DisposalMode != FrameDisposalMode.RestoreToPrevious;
+                    // PNG Third Edition section 11.3.6.2 starts and clears the output buffer with fully transparent black, so the
+                    // canvas is transparent.
+                    AnimationBlendMode blendMode = frameMetadata.BlendMode == FrameBlendMode.Over
+                        ? AnimationBlendMode.Over
+                        : AnimationBlendMode.Source;
 
-                    // Establish the background color for the current frame.
-                    // If the disposal method is 'RestoreToBackground', use the predefined background color;
-                    // otherwise, use transparent, as no explicit background restoration is needed.
-                    Color background = frameMetadata.DisposalMode == FrameDisposalMode.RestoreToBackground
-                        ? this.backgroundColor.Value
-                        : Color.Transparent;
-
-                    (bool difference, Rectangle bounds) =
+                    (_, Rectangle bounds) =
                         AnimationUtilities.DeDuplicatePixels(
                             image.Configuration,
-                            prev,
+                            referenceFrame,
                             currentFrame,
                             nextFrame,
                             encodingFrame,
-                            background,
-                            blend);
+                            Color.Transparent,
+                            replacement,
+                            blendMode);
+
+                    // PNG Third Edition section 11.3.6.2 clears only the area of a RestoreToBackground frame to transparent black. The
+                    // next frame uses a transparent canvas as its reference, so this frame must cover the full image.
+                    if (frameMetadata.DisposalMode == FrameDisposalMode.RestoreToBackground)
+                    {
+                        bounds = currentFrame.Bounds;
+                    }
 
                     if (clearTransparency && this.colorType is not PngColorType.Palette)
                     {
-                        EncodingUtilities.ReplaceTransparentPixels(encodingFrame);
+                        EncodingUtilities.ReplaceTransparentPixels(encodingFrame, replacement);
                     }
 
                     // Each frame control sequence number must be incremented by the number of frame data chunks that follow.
@@ -383,8 +393,7 @@ internal sealed class PngEncoderCore : IDisposable
                     Buffer2DRegion<TPixel> encodingFrameRegion = encodingFrame.PixelBuffer.GetRegion(bounds);
                     sequenceNumber += this.WriteDataChunks(in frameControl, in encodingFrameRegion, quantized, stream, true, colorProfileConverter) + 1;
 
-                    previousFrame = currentFrame;
-                    previousDisposal = frameMetadata.DisposalMode;
+                    referenceFrame = AnimationUtilities.SelectReferenceFrame(frameMetadata.DisposalMode, currentFrame, referenceFrame);
                 }
             }
 
@@ -459,17 +468,9 @@ internal sealed class PngEncoderCore : IDisposable
             if (this.use16Bit)
             {
                 // 16 bit grayscale
-                using IMemoryOwner<L16> luminanceBuffer = this.memoryAllocator.Allocate<L16>(rowSpan.Length);
-                Span<L16> luminanceSpan = luminanceBuffer.GetSpan();
-                ref L16 luminanceRef = ref MemoryMarshal.GetReference(luminanceSpan);
+                Span<L16> luminanceSpan = MemoryMarshal.Cast<byte, L16>(rawScanlineSpan)[..rowSpan.Length];
                 PixelOperations<TPixel>.Instance.ToL16(this.configuration, rowSpan, luminanceSpan);
-
-                // Can't map directly to byte array as it's big-endian.
-                for (int x = 0, o = 0; x < luminanceSpan.Length; x++, o += 2)
-                {
-                    L16 luminance = Unsafe.Add(ref luminanceRef, (uint)x);
-                    BinaryPrimitives.WriteUInt16BigEndian(rawScanlineSpan.Slice(o, 2), luminance.PackedValue);
-                }
+                ToBigEndian(MemoryMarshal.Cast<L16, ushort>(luminanceSpan));
             }
             else if (this.bitDepth == 8)
             {
@@ -499,18 +500,9 @@ internal sealed class PngEncoderCore : IDisposable
         else if (this.use16Bit)
         {
             // 16 bit grayscale + alpha
-            using IMemoryOwner<La32> laBuffer = this.memoryAllocator.Allocate<La32>(rowSpan.Length);
-            Span<La32> laSpan = laBuffer.GetSpan();
-            ref La32 laRef = ref MemoryMarshal.GetReference(laSpan);
+            Span<La32> laSpan = MemoryMarshal.Cast<byte, La32>(rawScanlineSpan)[..rowSpan.Length];
             PixelOperations<TPixel>.Instance.ToLa32(this.configuration, rowSpan, laSpan);
-
-            // Can't map directly to byte array as it's big endian.
-            for (int x = 0, o = 0; x < laSpan.Length; x++, o += 4)
-            {
-                La32 la = Unsafe.Add(ref laRef, (uint)x);
-                BinaryPrimitives.WriteUInt16BigEndian(rawScanlineSpan.Slice(o, 2), la.L);
-                BinaryPrimitives.WriteUInt16BigEndian(rawScanlineSpan.Slice(o + 2, 2), la.A);
-            }
+            ToBigEndian(MemoryMarshal.Cast<La32, ushort>(laSpan));
         }
         else
         {
@@ -558,45 +550,37 @@ internal sealed class PngEncoderCore : IDisposable
             case 8:
 
                 // 16 bit Rgba
-                using (IMemoryOwner<Rgba64> rgbaBuffer = this.memoryAllocator.Allocate<Rgba64>(rowSpan.Length))
-                {
-                    Span<Rgba64> rgbaSpan = rgbaBuffer.GetSpan();
-                    ref Rgba64 rgbaRef = ref MemoryMarshal.GetReference(rgbaSpan);
-                    PixelOperations<TPixel>.Instance.ToRgba64(this.configuration, rowSpan, rgbaSpan);
-
-                    // Can't map directly to byte array as it's big endian.
-                    for (int x = 0, o = 0; x < rowSpan.Length; x++, o += 8)
-                    {
-                        Rgba64 rgba = Unsafe.Add(ref rgbaRef, (uint)x);
-                        BinaryPrimitives.WriteUInt16BigEndian(rawScanlineSpan.Slice(o, 2), rgba.R);
-                        BinaryPrimitives.WriteUInt16BigEndian(rawScanlineSpan.Slice(o + 2, 2), rgba.G);
-                        BinaryPrimitives.WriteUInt16BigEndian(rawScanlineSpan.Slice(o + 4, 2), rgba.B);
-                        BinaryPrimitives.WriteUInt16BigEndian(rawScanlineSpan.Slice(o + 6, 2), rgba.A);
-                    }
-                }
-
+                Span<Rgba64> rgbaSpan = MemoryMarshal.Cast<byte, Rgba64>(rawScanlineSpan)[..rowSpan.Length];
+                PixelOperations<TPixel>.Instance.ToRgba64(this.configuration, rowSpan, rgbaSpan);
+                ToBigEndian(MemoryMarshal.Cast<Rgba64, ushort>(rgbaSpan));
                 break;
 
             default:
 
                 // 16 bit Rgb
-                using (IMemoryOwner<Rgb48> rgbBuffer = this.memoryAllocator.Allocate<Rgb48>(rowSpan.Length))
-                {
-                    Span<Rgb48> rgbSpan = rgbBuffer.GetSpan();
-                    ref Rgb48 rgbRef = ref MemoryMarshal.GetReference(rgbSpan);
-                    PixelOperations<TPixel>.Instance.ToRgb48(this.configuration, rowSpan, rgbSpan);
-
-                    // Can't map directly to byte array as it's big endian.
-                    for (int x = 0, o = 0; x < rowSpan.Length; x++, o += 6)
-                    {
-                        Rgb48 rgb = Unsafe.Add(ref rgbRef, (uint)x);
-                        BinaryPrimitives.WriteUInt16BigEndian(rawScanlineSpan.Slice(o, 2), rgb.R);
-                        BinaryPrimitives.WriteUInt16BigEndian(rawScanlineSpan.Slice(o + 2, 2), rgb.G);
-                        BinaryPrimitives.WriteUInt16BigEndian(rawScanlineSpan.Slice(o + 4, 2), rgb.B);
-                    }
-                }
-
+                Span<Rgb48> rgbSpan = MemoryMarshal.Cast<byte, Rgb48>(rawScanlineSpan)[..rowSpan.Length];
+                PixelOperations<TPixel>.Instance.ToRgb48(this.configuration, rowSpan, rgbSpan);
+                ToBigEndian(MemoryMarshal.Cast<Rgb48, ushort>(rgbSpan));
                 break;
+        }
+    }
+
+    /// <summary>
+    /// Changes native-order 16-bit samples in place to the big-endian order of PNG.
+    /// </summary>
+    /// <remarks>
+    /// See PNG Third Edition, section 7.1 "Integers and byte order": https://www.w3.org/TR/png-3/#7Integers-and-byte-order.
+    /// The pixel conversion writes the samples straight to the scanline buffer, so the row needs no other buffer.
+    /// </remarks>
+    /// <param name="samples">The samples.</param>
+    private static void ToBigEndian(Span<ushort> samples)
+    {
+        // The byte order of the file is always big-endian. The check is for the byte order of the CPU, which the
+        // ushort view of the bytes uses. A little-endian CPU must swap the two bytes of each sample. A big-endian
+        // CPU writes the file order as its native order. The JIT treats the check as a constant.
+        if (BitConverter.IsLittleEndian)
+        {
+            BinaryPrimitives.ReverseEndianness(samples, samples);
         }
     }
 
@@ -614,15 +598,8 @@ internal sealed class PngEncoderCore : IDisposable
         switch (this.colorType)
         {
             case PngColorType.Palette:
-                if (this.bitDepth < 8)
-                {
-                    PngEncoderHelpers.ScaleDownFrom8BitArray(quantized!.DangerousGetRowSpan(row), this.currentScanline.GetSpan(), this.bitDepth);
-                }
-                else
-                {
-                    quantized?.DangerousGetRowSpan(row).CopyTo(this.currentScanline.GetSpan());
-                }
-
+                // The palette has at most 2^bitDepth entries, so each index fits in bitDepth bits.
+                EncodingUtilities.PackIndices(quantized!.DangerousGetRowSpan(row), this.currentScanline.GetSpan(), this.bitDepth);
                 break;
             case PngColorType.Grayscale:
             case PngColorType.GrayscaleWithAlpha:
@@ -638,31 +615,33 @@ internal sealed class PngEncoderCore : IDisposable
     /// Apply the line filter for the raw scanline to enable better compression.
     /// </summary>
     /// <param name="filter">The filtered buffer.</param>
-    /// <param name="attempt">Used for attempting optimized filtering.</param>
-    private void FilterPixelBytes(ref Span<byte> filter, ref Span<byte> attempt)
+    private void FilterPixelBytes(Span<byte> filter)
     {
+        Span<byte> current = this.currentScanline.GetSpan();
+        Span<byte> previous = this.previousScanline.GetSpan();
+
         switch (this.filterMethod)
         {
             case PngFilterMethod.None:
-                NoneFilter.Encode(this.currentScanline.GetSpan(), filter);
+                PngFilterEncoder.EncodeNone(current, filter);
                 break;
             case PngFilterMethod.Sub:
-                SubFilter.Encode(this.currentScanline.GetSpan(), filter, this.bytesPerPixel, out int _);
+                PngFilterEncoder.Encode<SubFilterOperator>(current, previous, filter, this.bytesPerPixel, out _);
                 break;
 
             case PngFilterMethod.Up:
-                UpFilter.Encode(this.currentScanline.GetSpan(), this.previousScanline.GetSpan(), filter, out int _);
+                PngFilterEncoder.Encode<UpFilterOperator>(current, previous, filter, this.bytesPerPixel, out _);
                 break;
 
             case PngFilterMethod.Average:
-                AverageFilter.Encode(this.currentScanline.GetSpan(), this.previousScanline.GetSpan(), filter, (uint)this.bytesPerPixel, out int _);
+                PngFilterEncoder.Encode<AverageFilterOperator>(current, previous, filter, this.bytesPerPixel, out _);
                 break;
 
             case PngFilterMethod.Paeth:
-                PaethFilter.Encode(this.currentScanline.GetSpan(), this.previousScanline.GetSpan(), filter, this.bytesPerPixel, out int _);
+                PngFilterEncoder.Encode<PaethFilterOperator>(current, previous, filter, this.bytesPerPixel, out _);
                 break;
             default:
-                this.ApplyOptimalFilteredScanline(ref filter, ref attempt);
+                this.ApplyOptimalFilteredScanline(filter);
                 break;
         }
     }
@@ -674,19 +653,17 @@ internal sealed class PngEncoderCore : IDisposable
     /// <typeparam name="TPixel">The pixel format.</typeparam>
     /// <param name="rowSpan">The row span.</param>
     /// <param name="filter">The filtered buffer.</param>
-    /// <param name="attempt">Used for attempting optimized filtering.</param>
     /// <param name="quantized">The quantized pixels. Can be <see langword="null"/>.</param>
     /// <param name="row">The row number.</param>
     private void CollectAndFilterPixelRow<TPixel>(
         ReadOnlySpan<TPixel> rowSpan,
-        ref Span<byte> filter,
-        ref Span<byte> attempt,
+        Span<byte> filter,
         IndexedImageFrame<TPixel>? quantized,
         int row)
         where TPixel : unmanaged, IPixel<TPixel>
     {
         this.CollectPixelBytes(rowSpan, quantized, row);
-        this.FilterPixelBytes(ref filter, ref attempt);
+        this.FilterPixelBytes(filter);
     }
 
     /// <summary>
@@ -694,70 +671,48 @@ internal sealed class PngEncoderCore : IDisposable
     /// </summary>
     /// <param name="row">The row span.</param>
     /// <param name="filter">The filtered buffer.</param>
-    /// <param name="attempt">Used for attempting optimized filtering.</param>
     private void EncodeAdam7IndexedPixelRow(
         ReadOnlySpan<byte> row,
-        ref Span<byte> filter,
-        ref Span<byte> attempt)
+        Span<byte> filter)
     {
         // CollectPixelBytes
-        if (this.bitDepth < 8)
-        {
-            PngEncoderHelpers.ScaleDownFrom8BitArray(row, this.currentScanline.GetSpan(), this.bitDepth);
-        }
-        else
-        {
-            row.CopyTo(this.currentScanline.GetSpan());
-        }
-
-        this.FilterPixelBytes(ref filter, ref attempt);
+        EncodingUtilities.PackIndices(row, this.currentScanline.GetSpan(), this.bitDepth);
+        this.FilterPixelBytes(filter);
     }
 
     /// <summary>
-    /// Applies all PNG filters to the given scanline and returns the filtered scanline that is deemed
-    /// to be most compressible, using lowest total variation as proxy for compressibility.
+    /// Writes the scanline with the PNG filter whose residuals are deemed the most compressible. The lowest sum of
+    /// absolute signed residuals is the estimate of compressibility.
     /// </summary>
     /// <param name="filter">The filtered buffer.</param>
-    /// <param name="attempt">Used for attempting optimized filtering.</param>
-    private void ApplyOptimalFilteredScanline(ref Span<byte> filter, ref Span<byte> attempt)
+    private void ApplyOptimalFilteredScanline(Span<byte> filter)
     {
         // Palette images don't compress well with adaptive filtering.
         // Nor do images comprising a single row.
         if (this.colorType == PngColorType.Palette || this.height == 1 || this.bitDepth < 8)
         {
-            NoneFilter.Encode(this.currentScanline.GetSpan(), filter);
+            PngFilterEncoder.EncodeNone(this.currentScanline.GetSpan(), filter);
             return;
         }
 
         Span<byte> current = this.currentScanline.GetSpan();
         Span<byte> previous = this.previousScanline.GetSpan();
 
-        int min = int.MaxValue;
-        SubFilter.Encode(current, attempt, this.bytesPerPixel, out int sum);
-        if (sum < min)
+        // One pass computes the sums of all four filters. Only the chosen filter then writes its residuals.
+        switch (PngFilterEncoder.SelectFilter(current, previous, this.bytesPerPixel))
         {
-            min = sum;
-            RuntimeUtility.Swap(ref filter, ref attempt);
-        }
-
-        UpFilter.Encode(current, previous, attempt, out sum);
-        if (sum < min)
-        {
-            min = sum;
-            RuntimeUtility.Swap(ref filter, ref attempt);
-        }
-
-        AverageFilter.Encode(current, previous, attempt, (uint)this.bytesPerPixel, out sum);
-        if (sum < min)
-        {
-            min = sum;
-            RuntimeUtility.Swap(ref filter, ref attempt);
-        }
-
-        PaethFilter.Encode(current, previous, attempt, this.bytesPerPixel, out sum);
-        if (sum < min)
-        {
-            RuntimeUtility.Swap(ref filter, ref attempt);
+            case FilterType.Sub:
+                PngFilterEncoder.Encode<SubFilterOperator>(current, previous, filter, this.bytesPerPixel, out _);
+                break;
+            case FilterType.Up:
+                PngFilterEncoder.Encode<UpFilterOperator>(current, previous, filter, this.bytesPerPixel, out _);
+                break;
+            case FilterType.Average:
+                PngFilterEncoder.Encode<AverageFilterOperator>(current, previous, filter, this.bytesPerPixel, out _);
+                break;
+            default:
+                PngFilterEncoder.Encode<PaethFilterOperator>(current, previous, filter, this.bytesPerPixel, out _);
+                break;
         }
     }
 
@@ -977,8 +932,9 @@ internal sealed class PngEncoderCore : IDisposable
         // For interoperability, wrap raw IPTC (IIM) in a Photoshop IRB (8BIM, resource 0x0404),
         // since "Raw profile type iptc" commonly stores IRB payloads.
 
-        // The complete resource must fit in one buffer, including its header and padding.
-        int irbLength = checked((int)IptcWriter.GetPhotoshopResourceLength(iptcData.Length));
+        // The complete resource must fit in one buffer, including its header and padding. The array length is at most Array.MaxLength,
+        // so the 12-byte header and the padding byte keep the length inside int.
+        int irbLength = (int)IptcWriter.GetPhotoshopResourceLength(iptcData.Length);
         using IMemoryOwner<byte> irb = this.memoryAllocator.Allocate<byte>(irbLength);
         Span<byte> irbSpan = irb.GetSpan()[..irbLength];
         IptcWriter.WritePhotoshopResource(irbSpan, iptcData);
@@ -1026,12 +982,19 @@ internal sealed class PngEncoderCore : IDisposable
         // Use 64 bytes per line (128 hex chars) to keep the chunk readable.
         const int bytesPerLine = 64;
 
-        int hexChars = payload.Length * 2;
-        int lineCount = (payload.Length + (bytesPerLine - 1)) / bytesPerLine;
-        int newlineCount = 2 + lineCount; // header line + length line + hex lines
-        int capacity = header.Length + 32 + hexChars + newlineCount;
+        // The text has 2 hex characters for each byte and one line break for each line. .NET limits a string to 0x3FFFFFDF
+        // characters, so a large payload is rejected before the text is built.
+        const int maxStringLength = 0x3FFFFFDF;
+        long hexChars = (long)payload.Length * 2;
+        long lineCount = (payload.Length + (bytesPerLine - 1L)) / bytesPerLine;
+        long newlineCount = 2 + lineCount; // header line + length line + hex lines
+        long capacity = header.Length + 32 + hexChars + newlineCount;
+        if (capacity > maxStringLength)
+        {
+            InvalidMemoryOperationException.ThrowAllocationOverLimitException((ulong)capacity, maxStringLength);
+        }
 
-        StringBuilder sb = new(capacity);
+        StringBuilder sb = new((int)capacity);
         sb.Append(header).Append('\n');
         sb.Append(payload.Length).Append('\n');
 
@@ -1047,6 +1010,11 @@ internal sealed class PngEncoderCore : IDisposable
         return sb.ToString();
     }
 
+    /// <summary>
+    /// Appends the bytes as upper-case hexadecimal digits, two for each byte.
+    /// </summary>
+    /// <param name="sb">The string builder.</param>
+    /// <param name="data">The bytes.</param>
     private static void AppendHex(StringBuilder sb, ReadOnlySpan<byte> data)
     {
         const string hex = "0123456789ABCDEF";
@@ -1286,12 +1254,46 @@ internal sealed class PngEncoderCore : IDisposable
             }
             else
             {
+                // The key is a color. Its sample uses the scale and the rounding of the pixel samples in CollectGrayscaleBytes, so
+                // a transparent pixel and the key give the same sample. PNG Third Edition section 11.3.1.1 stores the sample in
+                // the low bits.
                 L8 l8 = pngMetadata.TransparentColor.Value.ToPixel<L8>();
+                int scale = 255 / (ColorNumerics.GetColorCountForBitDepth(this.bitDepth) - 1);
                 alpha.Clear();
-                alpha[1] = l8.PackedValue;
+                alpha[1] = (byte)MathF.Round(l8.PackedValue / (float)scale);
                 this.WriteChunk(stream, PngChunkType.Transparency, this.chunkDataBuffer, 0, 2);
             }
         }
+    }
+
+    /// <summary>
+    /// Gets the fcTL delay fraction of a frame delay. Both parts of the fraction have 16 bits. A delay that the fraction cannot hold
+    /// exactly is written as the nearest delay that it holds. The other encoders also saturate a frame delay that their format cannot hold.
+    /// </summary>
+    /// <remarks>
+    /// A delay whose parts fit is written as it is, so a zero denominator keeps its meaning of 1/100 second. See the APNG specification,
+    /// the fcTL chunk: https://wiki.mozilla.org/APNG_Specification. Another delay keeps its value in seconds: the denominator is the
+    /// largest one for which the rounded numerator fits. A delay of 65535 seconds or more is 65535/1.
+    /// </remarks>
+    /// <param name="delay">The frame delay in seconds.</param>
+    /// <returns>The numerator and the denominator of the fcTL delay.</returns>
+    private static (ushort Numerator, ushort Denominator) GetFrameDelayFraction(Rational delay)
+    {
+        if (delay.Numerator <= ushort.MaxValue && delay.Denominator <= ushort.MaxValue)
+        {
+            return ((ushort)delay.Numerator, (ushort)delay.Denominator);
+        }
+
+        // A zero denominator means 1/100 second, as in the fcTL chunk. The parts are 32-bit, so the value is exact in double.
+        double seconds = (double)delay.Numerator / (delay.Denominator == 0 ? 100U : delay.Denominator);
+        if (seconds >= ushort.MaxValue)
+        {
+            return (ushort.MaxValue, 1);
+        }
+
+        // seconds * denominator stays at or below 65535, so the rounded numerator fits.
+        uint denominator = seconds == 0 ? 1U : (uint)Math.Min(ushort.MaxValue, Math.Floor(ushort.MaxValue / seconds));
+        return ((ushort)Math.Round(seconds * denominator), (ushort)denominator);
     }
 
     /// <summary>
@@ -1301,16 +1303,18 @@ internal sealed class PngEncoderCore : IDisposable
     /// <param name="frameMetadata">The frame metadata.</param>
     /// <param name="bounds">The frame area of interest.</param>
     /// <param name="sequenceNumber">The frame sequence number.</param>
+    /// <returns>The written frame control.</returns>
     private FrameControl WriteFrameControlChunk(Stream stream, PngFrameMetadata frameMetadata, Rectangle bounds, uint sequenceNumber)
     {
+        (ushort delayNumerator, ushort delayDenominator) = GetFrameDelayFraction(frameMetadata.FrameDelay);
         FrameControl fcTL = new(
             sequenceNumber: sequenceNumber,
             width: (uint)bounds.Width,
             height: (uint)bounds.Height,
             xOffset: (uint)bounds.Left,
             yOffset: (uint)bounds.Top,
-            delayNumerator: (ushort)frameMetadata.FrameDelay.Numerator,
-            delayDenominator: (ushort)frameMetadata.FrameDelay.Denominator,
+            delayNumerator: delayNumerator,
+            delayDenominator: delayDenominator,
             disposalMode: frameMetadata.DisposalMode,
             blendMode: frameMetadata.BlendMode);
 
@@ -1419,22 +1423,20 @@ internal sealed class PngEncoderCore : IDisposable
         ColorProfileConverter? colorProfileConverter)
         where TPixel : unmanaged, IPixel<TPixel>
     {
-        int bytesPerScanline = this.CalculateScanlineLength(pixels.Width);
+        int bytesPerScanline = (int)PngHeader.CalculateScanlineLength(pixels.Width, this.bitDepth, this.bytesPerPixel);
         int filterLength = bytesPerScanline + 1;
         this.AllocateScanlineBuffers(bytesPerScanline);
 
         using IMemoryOwner<byte> filterBuffer = this.memoryAllocator.Allocate<byte>(filterLength, AllocationOptions.Clean);
-        using IMemoryOwner<byte> attemptBuffer = this.memoryAllocator.Allocate<byte>(filterLength, AllocationOptions.Clean);
 
         Span<byte> filter = filterBuffer.GetSpan();
-        Span<byte> attempt = attemptBuffer.GetSpan();
 
         if (colorProfileConverter is null)
         {
             for (int y = 0; y < pixels.Height; y++)
             {
                 ReadOnlySpan<TPixel> rowSpan = pixels.DangerousGetRowSpan(y);
-                this.CollectAndFilterPixelRow(rowSpan, ref filter, ref attempt, quantized, y);
+                this.CollectAndFilterPixelRow(rowSpan, filter, quantized, y);
                 deflateStream.Write(filter);
                 this.SwapScanlineBuffers();
             }
@@ -1453,7 +1455,7 @@ internal sealed class PngEncoderCore : IDisposable
             colorProfileConverter.Convert(this.configuration, rowSpan, vectors);
 
             ReadOnlySpan<RgbaVector> convertedRow = MemoryMarshal.Cast<Vector4, RgbaVector>(vectors)[..rowSpan.Length];
-            this.CollectAndFilterPixelRow(convertedRow, ref filter, ref attempt, null, y);
+            this.CollectAndFilterPixelRow(convertedRow, filter, null, y);
 
             deflateStream.Write(filter);
             this.SwapScanlineBuffers();
@@ -1475,21 +1477,23 @@ internal sealed class PngEncoderCore : IDisposable
             int startRow = Adam7.FirstRow[pass];
             int startCol = Adam7.FirstColumn[pass];
             int blockWidth = Adam7.ComputeBlockWidth(pixels.Width, pass);
+            if (blockWidth == 0)
+            {
+                // An image less than five pixels wide has passes without columns. Such a pass is empty and has no
+                // filter type bytes. See PNG Third Edition, section 9.1 "Filter methods and filter types".
+                continue;
+            }
 
-            int bytesPerScanline = this.bytesPerPixel <= 1
-                ? ((blockWidth * this.bitDepth) + 7) / 8
-                : blockWidth * this.bytesPerPixel;
+            int bytesPerScanline = (int)PngHeader.CalculateScanlineLength(blockWidth, this.bitDepth, this.bytesPerPixel);
 
             int filterLength = bytesPerScanline + 1;
             this.AllocateScanlineBuffers(bytesPerScanline);
 
             using IMemoryOwner<TPixel> blockBuffer = this.memoryAllocator.Allocate<TPixel>(blockWidth);
             using IMemoryOwner<byte> filterBuffer = this.memoryAllocator.Allocate<byte>(filterLength, AllocationOptions.Clean);
-            using IMemoryOwner<byte> attemptBuffer = this.memoryAllocator.Allocate<byte>(filterLength, AllocationOptions.Clean);
 
             Span<TPixel> block = blockBuffer.GetSpan();
             Span<byte> filter = filterBuffer.GetSpan();
-            Span<byte> attempt = attemptBuffer.GetSpan();
 
             if (colorProfileConverter is null)
             {
@@ -1507,7 +1511,7 @@ internal sealed class PngEncoderCore : IDisposable
                     // Note: quantized parameter not used
                     // Note: row parameter not used
                     ReadOnlySpan<TPixel> blockSpan = block;
-                    this.CollectAndFilterPixelRow(blockSpan, ref filter, ref attempt, null, -1);
+                    this.CollectAndFilterPixelRow(blockSpan, filter, null, -1);
 
                     deflateStream.Write(filter);
 
@@ -1539,7 +1543,7 @@ internal sealed class PngEncoderCore : IDisposable
                 colorProfileConverter.Convert(this.configuration, blockSpan, vectors);
 
                 ReadOnlySpan<RgbaVector> convertedRow = MemoryMarshal.Cast<Vector4, RgbaVector>(vectors)[..blockSpan.Length];
-                this.CollectAndFilterPixelRow(convertedRow, ref filter, ref attempt, null, -1);
+                this.CollectAndFilterPixelRow(convertedRow, filter, null, -1);
 
                 deflateStream.Write(filter);
 
@@ -1562,10 +1566,14 @@ internal sealed class PngEncoderCore : IDisposable
             int startRow = Adam7.FirstRow[pass];
             int startCol = Adam7.FirstColumn[pass];
             int blockWidth = Adam7.ComputeBlockWidth(quantized.Width, pass);
+            if (blockWidth == 0)
+            {
+                // A pass without columns is empty and has no filter type bytes. See PNG Third Edition, section 9.1
+                // "Filter methods and filter types".
+                continue;
+            }
 
-            int bytesPerScanline = this.bytesPerPixel <= 1
-                ? ((blockWidth * this.bitDepth) + 7) / 8
-                : blockWidth * this.bytesPerPixel;
+            int bytesPerScanline = (int)PngHeader.CalculateScanlineLength(blockWidth, this.bitDepth, this.bytesPerPixel);
 
             int filterLength = bytesPerScanline + 1;
 
@@ -1573,11 +1581,9 @@ internal sealed class PngEncoderCore : IDisposable
 
             using IMemoryOwner<byte> blockBuffer = this.memoryAllocator.Allocate<byte>(blockWidth);
             using IMemoryOwner<byte> filterBuffer = this.memoryAllocator.Allocate<byte>(filterLength, AllocationOptions.Clean);
-            using IMemoryOwner<byte> attemptBuffer = this.memoryAllocator.Allocate<byte>(filterLength, AllocationOptions.Clean);
 
             Span<byte> block = blockBuffer.GetSpan();
             Span<byte> filter = filterBuffer.GetSpan();
-            Span<byte> attempt = attemptBuffer.GetSpan();
 
             for (int row = startRow; row < quantized.Height; row += Adam7.RowIncrement[pass])
             {
@@ -1589,7 +1595,7 @@ internal sealed class PngEncoderCore : IDisposable
                 }
 
                 // Encode data
-                this.EncodeAdam7IndexedPixelRow(block, ref filter, ref attempt);
+                this.EncodeAdam7IndexedPixelRow(block, filter);
                 deflateStream.Write(filter);
 
                 this.SwapScanlineBuffers();
@@ -1678,26 +1684,8 @@ internal sealed class PngEncoderCore : IDisposable
     }
 
     /// <summary>
-    /// Calculates the scanline length.
+    /// Exchanges the previous and the current scanline buffers.
     /// </summary>
-    /// <param name="width">The width of the row.</param>
-    /// <returns>
-    /// The <see cref="int"/> representing the length.
-    /// </returns>
-    private int CalculateScanlineLength(int width)
-    {
-        int mod = this.bitDepth is 16 ? 16 : 8;
-        int scanlineLength = width * this.bitDepth * this.bytesPerPixel;
-
-        int amount = scanlineLength % mod;
-        if (amount != 0)
-        {
-            scanlineLength += mod - amount;
-        }
-
-        return scanlineLength / mod;
-    }
-
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     private void SwapScanlineBuffers()
     {
@@ -1756,7 +1744,7 @@ internal sealed class PngEncoderCore : IDisposable
         }
 
         use16Bit = bits == (byte)PngBitDepth.Bit16;
-        bytesPerPixel = CalculateBytesPerPixel(this.colorType, use16Bit);
+        bytesPerPixel = PngHeader.CalculateBytesPerPixel(this.colorType, bits);
 
         this.interlaceMode = encoder.InterlaceMethod ?? pngMetadata.InterlaceMethod;
         this.chunkFilter = encoder.SkipMetadata ? PngChunkFilter.ExcludeAll : encoder.ChunkFilter ?? PngChunkFilter.None;
@@ -1803,10 +1791,8 @@ internal sealed class PngEncoderCore : IDisposable
         {
             if (metadata.ColorTable?.Length > 0)
             {
-                // We can use the color data from the decoded metadata here.
-                // We avoid dithering by default to preserve the original colors.
-                QuantizerOptions options = new() { Dither = null, TransparentColorMode = encoder.TransparentColorMode };
-                this.quantizer = new PaletteQuantizer(metadata.ColorTable.Value, options);
+                // We can use the color data from the decoded metadata here, and keep its colors.
+                this.quantizer = EncodingUtilities.CreateDecodedPaletteQuantizer(metadata.ColorTable.Value, encoder.TransparentColorMode);
             }
             else
             {
@@ -1888,22 +1874,4 @@ internal sealed class PngEncoderCore : IDisposable
 
         return bitDepth;
     }
-
-    /// <summary>
-    /// Calculates the correct number of bytes per pixel for the given color type.
-    /// </summary>
-    /// <param name="pngColorType">The color type.</param>
-    /// <param name="use16Bit">Whether to use 16 bits per component.</param>
-    /// <returns>Bytes per pixel.</returns>
-    private static int CalculateBytesPerPixel(PngColorType? pngColorType, bool use16Bit)
-        => pngColorType switch
-        {
-            PngColorType.Grayscale => use16Bit ? 2 : 1,
-            PngColorType.GrayscaleWithAlpha => use16Bit ? 4 : 2,
-            PngColorType.Palette => 1,
-            PngColorType.Rgb => use16Bit ? 6 : 3,
-
-            // PngColorType.RgbWithAlpha
-            _ => use16Bit ? 8 : 4,
-        };
 }

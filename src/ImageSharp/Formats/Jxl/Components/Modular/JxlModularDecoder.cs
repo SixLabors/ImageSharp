@@ -1,6 +1,7 @@
 // Copyright (c) Six Labors.
 // Licensed under the Six Labors Split License.
 
+using System.Diagnostics;
 using System.Numerics;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
@@ -32,7 +33,6 @@ internal sealed partial class JxlModularDecoder : IDisposable
     private const int ReferenceBlockLength = 64;
     private const int PropertiesPerReference = 4;
     private const int FirstReferenceProperty = 16;
-    private const int MaximumFirstPreviewSize = 8;
 
     private readonly MemoryAllocator allocator;
     private readonly JxlModularWorkspace workspace;
@@ -277,15 +277,17 @@ internal sealed partial class JxlModularDecoder : IDisposable
                 this.UndoTransforms<int>(local, transforms, predictor, sampleBitDepth, CollectionsMarshal.AsSpan(targets), cancellationToken);
             }
 
-            // Parsing no longer needs the encoded layouts. Reuse that list to validate the restored channels
-            // against their retained borrowed targets without creating a per-group layout array.
+#if DEBUG
+            // The parse does not need the encoded layouts after this point. Debug builds use that list again to compare the restored channels with their
+            // retained borrowed targets. Thus they do not create a layout array for each group.
             this.layouts.Clear();
             foreach (JxlModularChannel target in targets)
             {
                 this.layouts.Add(target.Layout);
             }
+#endif
 
-            ValidateShapes(local, CollectionsMarshal.AsSpan(this.layouts));
+            AssertShapes(local, CollectionsMarshal.AsSpan(this.layouts));
             if (separateStorage)
             {
                 // The final local palette or squeeze can already have restored selected channels in their targets.
@@ -301,11 +303,8 @@ internal sealed partial class JxlModularDecoder : IDisposable
                             continue;
                         }
 
-                        for (int y = 0; y < local[c].Height; y++)
-                        {
-                            cancellationToken.ThrowIfCancellationRequested();
-                            source.DangerousGetRowSpan(y).CopyTo(target.DangerousGetRowSpan(y));
-                        }
+                        cancellationToken.ThrowIfCancellationRequested();
+                        source.CopyTo(target);
                     }
                     else
                     {
@@ -316,11 +315,8 @@ internal sealed partial class JxlModularDecoder : IDisposable
                             continue;
                         }
 
-                        for (int y = 0; y < local[c].Height; y++)
-                        {
-                            cancellationToken.ThrowIfCancellationRequested();
-                            source.DangerousGetRowSpan(y).CopyTo(target.DangerousGetRowSpan(y));
-                        }
+                        cancellationToken.ThrowIfCancellationRequested();
+                        source.CopyTo(target);
                     }
                 }
             }
@@ -348,7 +344,7 @@ internal sealed partial class JxlModularDecoder : IDisposable
             this.UndoTransforms<int>(this.channels, this.globalTransforms, this.globalPredictor, this.bitDepth, [], cancellationToken);
         }
 
-        ValidateShapes(this.channels, this.originalLayouts);
+        AssertShapes(this.channels, this.originalLayouts);
         this.globalTransforms.Clear();
     }
 
@@ -572,35 +568,15 @@ internal sealed partial class JxlModularDecoder : IDisposable
     private static void AddDefaultSqueezes(List<JxlModularChannelLayout> channels, List<Transform> transforms, ref int metadataCount)
     {
         int normalCount = channels.Count - metadataCount;
-        int width = channels[metadataCount].Width;
-        int height = channels[metadataCount].Height;
-        if (normalCount > 2 && channels[metadataCount + 1].Size == new Size(width, height))
-        {
-            AddSqueeze(channels, transforms, metadataCount + 1, 2, true, false, ref metadataCount);
-            AddSqueeze(channels, transforms, metadataCount + 1, 2, false, false, ref metadataCount);
-        }
+        Size first = channels[metadataCount].Size;
+        bool secondMatchesFirst = normalCount > 1 && channels[metadataCount + 1].Size == first;
+        List<JxlModularTransformHeader.SqueezeStep> steps = [];
+        JxlModularSqueeze.GetDefaultSteps(first.Width, first.Height, normalCount, secondMatchesFirst, metadataCount, steps);
 
-        // The first normal channel determines the preview schedule. Only its original normal-channel prefix
-        // is squeezed again; appended residuals remain available for later resolution groups.
-        if (width <= height && height > MaximumFirstPreviewSize)
+        // Each step selects channels at or after the metadata channels, so no step changes the metadata count.
+        foreach (JxlModularTransformHeader.SqueezeStep step in steps)
         {
-            AddSqueeze(channels, transforms, metadataCount, normalCount, false, true, ref metadataCount);
-            height = (height / 2) + (height & 1);
-        }
-
-        while (width > MaximumFirstPreviewSize || height > MaximumFirstPreviewSize)
-        {
-            if (width > MaximumFirstPreviewSize)
-            {
-                AddSqueeze(channels, transforms, metadataCount, normalCount, true, true, ref metadataCount);
-                width = (width / 2) + (width & 1);
-            }
-
-            if (height > MaximumFirstPreviewSize)
-            {
-                AddSqueeze(channels, transforms, metadataCount, normalCount, false, true, ref metadataCount);
-                height = (height / 2) + (height & 1);
-            }
+            AddSqueeze(channels, transforms, step.Begin, step.ChannelCount, step.Horizontal, step.InPlace, ref metadataCount);
         }
     }
 
@@ -1527,7 +1503,7 @@ internal sealed partial class JxlModularDecoder : IDisposable
         uint multiplier = node.Multiplier;
         int cluster = node.FirstChild;
         uint residual = symbols.ReadClusteredUInt32<TOperator>(ref reader, cluster, history, TOperator.UsesLz77 ? decoded++ : 0, maximumWidth);
-        int signed = (int)(residual >> 1) ^ -(int)(residual & 1);
+        int signed = JxlSignedPacking.UnpackSigned(residual);
         int value = (int)(guess + ((long)signed * multiplier));
 
         // Weighted errors advance even when this leaf selected another predictor.
@@ -1637,7 +1613,7 @@ internal sealed partial class JxlModularDecoder : IDisposable
             for (int x = 0; x < row.Length; x++)
             {
                 uint residual = symbols.ReadClusteredUInt32<TOperator>(ref reader, cluster, history, TOperator.UsesLz77 ? decoded++ : 0, maximumWidth);
-                int signed = (int)(residual >> 1) ^ -(int)(residual & 1);
+                int signed = JxlSignedPacking.UnpackSigned(residual);
                 row[x] = TSample.CreateTruncating((int)(guess + ((long)signed * multiplier)));
             }
         }
@@ -1701,7 +1677,7 @@ internal sealed partial class JxlModularDecoder : IDisposable
                 uint multiplier = node.Multiplier;
                 int cluster = node.FirstChild;
                 uint residual = symbols.ReadClusteredUInt32<TOperator>(ref reader, cluster, history, TOperator.UsesLz77 ? decoded++ : 0, maximumWidth);
-                int signed = (int)(residual >> 1) ^ -(int)(residual & 1);
+                int signed = JxlSignedPacking.UnpackSigned(residual);
                 int value = (int)(guess + ((long)signed * multiplier));
                 row[x] = value;
                 topLeft = y == 0 ? value : top;
@@ -1781,7 +1757,7 @@ internal sealed partial class JxlModularDecoder : IDisposable
                 uint multiplier = node.Multiplier;
                 int cluster = node.FirstChild;
                 uint residual = symbols.ReadClusteredUInt32<TOperator>(ref reader, cluster, history, TOperator.UsesLz77 ? decoded++ : 0, maximumWidth);
-                int signed = (int)(residual >> 1) ^ -(int)(residual & 1);
+                int signed = JxlSignedPacking.UnpackSigned(residual);
                 int value = (int)(guess + ((long)signed * multiplier));
                 Unsafe.Add(ref first, x) = value;
                 predictor.Update(errors, x, y, value);
@@ -2186,23 +2162,21 @@ internal sealed partial class JxlModularDecoder : IDisposable
     }
 
     /// <summary>
-    /// Validates restored output layouts before exporting local samples or exposing completed frame channels.
+    /// Asserts in debug builds that the inverse transforms restored the output layouts.
     /// </summary>
     /// <param name="channels">The reconstructed output descriptors.</param>
     /// <param name="expected">The original frame layouts or the layouts of retained borrowed group targets.</param>
-    private static void ValidateShapes(List<JxlModularChannel> channels, ReadOnlySpan<JxlModularChannelLayout> expected)
+    /// <remarks>
+    /// The transform parser checks each transform against the layouts that it changes. Each inverse transform restores those layouts. Thus the restored shapes
+    /// are an internal invariant, not a stream check.
+    /// </remarks>
+    [Conditional("DEBUG")]
+    private static void AssertShapes(List<JxlModularChannel> channels, ReadOnlySpan<JxlModularChannelLayout> expected)
     {
-        if (channels.Count != expected.Length)
-        {
-            throw new InvalidImageContentException("The JPEG XL inverse transforms changed the output channel count.");
-        }
-
+        DebugGuard.IsTrue(channels.Count == expected.Length, "The JPEG XL inverse transforms changed the output channel count.");
         for (int c = 0; c < channels.Count; c++)
         {
-            if (!channels[c].Layout.HasSameShape(expected[c]))
-            {
-                throw new InvalidImageContentException("The JPEG XL inverse transforms changed the output channel dimensions.");
-            }
+            DebugGuard.IsTrue(channels[c].Layout.HasSameShape(expected[c]), "The JPEG XL inverse transforms changed the output channel dimensions.");
         }
     }
 

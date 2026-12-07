@@ -11,37 +11,75 @@ namespace SixLabors.ImageSharp.Formats.Webp.Lossless;
 /// </summary>
 internal static class HuffmanUtils
 {
+    /// <summary>
+    /// The number of input bits that index the first-level Huffman decode table.
+    /// </summary>
     public const int HuffmanTableBits = 8;
 
+    /// <summary>
+    /// The number of input bits that index a packed table. A group uses a packed table only when the sum of its longest green, red, blue and alpha
+    /// code lengths is less than this value.
+    /// </summary>
     public const int HuffmanPackedBits = 6;
 
+    /// <summary>
+    /// The mask that selects the first-level table index from the input bits.
+    /// </summary>
     public const int HuffmanTableMask = (1 << HuffmanTableBits) - 1;
 
+    /// <summary>
+    /// The number of entries in a packed table.
+    /// </summary>
     public const uint HuffmanPackedTableSize = 1u << HuffmanPackedBits;
 
-    // Pre-reversed 4-bit values.
+    /// <summary>
+    /// The bit-reversed value of each 4-bit value.
+    /// </summary>
     private static readonly byte[] ReversedBits =
     [
         0x0, 0x8, 0x4, 0xc, 0x2, 0xa, 0x6, 0xe,
         0x1, 0x9, 0x5, 0xd, 0x3, 0xb, 0x7, 0xf
     ];
 
-    public static void CreateHuffmanTree(Span<uint> histogram, int treeDepthLimit, bool[] bufRle, Span<HuffmanTree> huffTree, HuffmanTreeCode huffCode)
+    /// <summary>
+    /// Creates a length-limited Huffman code for a histogram. The histogram counts are first changed to give longer runs of equal code lengths.
+    /// </summary>
+    /// <param name="histogram">The symbol counts. The method changes the counts.</param>
+    /// <param name="treeDepthLimit">The maximum code length.</param>
+    /// <param name="bufRle">A scratch buffer with at least one entry for each symbol.</param>
+    /// <param name="huffTree">A scratch buffer for the tree nodes, with at least three entries for each symbol.</param>
+    /// <param name="codeLengths">Receives the code length of each symbol. Its length sets the number of symbols. The code lengths must start at zero.</param>
+    /// <param name="codes">Receives the bit-reversed code of each symbol. It has the length of <paramref name="codeLengths"/>.</param>
+    public static void CreateHuffmanTree(
+        Span<uint> histogram,
+        int treeDepthLimit,
+        Span<bool> bufRle,
+        Span<HuffmanTree> huffTree,
+        Span<byte> codeLengths,
+        Span<short> codes)
     {
-        int numSymbols = huffCode.NumSymbols;
-        bufRle.AsSpan().Clear();
-        OptimizeHuffmanForRle(numSymbols, bufRle, histogram);
-        GenerateOptimalTree(huffTree, histogram, numSymbols, treeDepthLimit, huffCode.CodeLengths);
+        int numSymbols = codeLengths.Length;
+
+        // The RLE step reads and writes only the flags of the symbols, so only these flags need a clear.
+        Span<bool> goodForRle = bufRle[..numSymbols];
+        goodForRle.Clear();
+        OptimizeHuffmanForRle(numSymbols, goodForRle, histogram);
+        HuffmanCodeLengths.GenerateOptimalTree(huffTree, histogram, numSymbols, treeDepthLimit, codeLengths);
 
         // Create the actual bit codes for the bit lengths.
-        ConvertBitDepthsToSymbols(huffCode);
+        ConvertBitDepthsToSymbols(codeLengths, codes);
     }
 
     /// <summary>
     /// Change the population counts in a way that the consequent
     /// Huffman tree compression, especially its RLE-part, give smaller output.
     /// </summary>
-    public static void OptimizeHuffmanForRle(int length, bool[] goodForRle, Span<uint> counts)
+    /// <param name="length">The number of symbols in <paramref name="counts"/>.</param>
+    /// <param name="goodForRle">
+    /// The scratch flags, one for each symbol. All flags must be false on entry. Receives true for each count that already belongs to a good RLE run.
+    /// </param>
+    /// <param name="counts">The population count of each symbol. Receives the changed counts.</param>
+    public static void OptimizeHuffmanForRle(int length, Span<bool> goodForRle, Span<uint> counts)
     {
         // 1) Let's make the Huffman code more compatible with rle encoding.
         for (; length >= 0; --length)
@@ -152,133 +190,23 @@ internal static class HuffmanUtils
     }
 
     /// <summary>
-    /// Create an optimal Huffman tree.
+    /// Converts the code lengths of a Huffman code to code length tokens. Runs of zeros use codes 17 and 18.
+    /// Runs of a repeated nonzero length use code 16. The previous nonzero length starts at 8.
     /// </summary>
-    /// <see href="http://en.wikipedia.org/wiki/Huffman_coding"/>
-    /// <param name="tree">The huffman tree.</param>
-    /// <param name="histogram">The histogram.</param>
-    /// <param name="histogramSize">The size of the histogram.</param>
-    /// <param name="treeDepthLimit">The tree depth limit.</param>
-    /// <param name="bitDepths">How many bits are used for the symbol.</param>
-    public static void GenerateOptimalTree(Span<HuffmanTree> tree, ReadOnlySpan<uint> histogram, int histogramSize, int treeDepthLimit, byte[] bitDepths)
+    /// <param name="codeLengths">The code lengths of the Huffman code.</param>
+    /// <param name="tokens">Receives the tokens. A code never has more tokens than symbols.</param>
+    /// <returns>The number of tokens.</returns>
+    public static int CreateCompressedHuffmanTree(ReadOnlySpan<byte> codeLengths, Span<HuffmanTreeToken> tokens)
     {
-        uint countMin;
-        int treeSizeOrig = 0;
-
-        for (int i = 0; i < histogramSize; i++)
-        {
-            if (histogram[i] != 0)
-            {
-                ++treeSizeOrig;
-            }
-        }
-
-        if (treeSizeOrig == 0)
-        {
-            return;
-        }
-
-        Span<HuffmanTree> treePool = tree[treeSizeOrig..];
-
-        // For block sizes with less than 64k symbols we never need to do a
-        // second iteration of this loop.
-        for (countMin = 1; ; countMin *= 2)
-        {
-            int treeSize = treeSizeOrig;
-
-            // We need to pack the Huffman tree in treeDepthLimit bits.
-            // So, we try by faking histogram entries to be at least 'countMin'.
-            int idx = 0;
-            for (int j = 0; j < histogramSize; j++)
-            {
-                if (histogram[j] != 0)
-                {
-                    uint count = histogram[j] < countMin ? countMin : histogram[j];
-                    tree[idx].TotalCount = (int)count;
-                    tree[idx].Value = j;
-                    tree[idx].PoolIndexLeft = -1;
-                    tree[idx].PoolIndexRight = -1;
-                    idx++;
-                }
-            }
-
-            // Build the Huffman tree.
-            Span<HuffmanTree> treeSlice = tree[..treeSize];
-            treeSlice.Sort(HuffmanTree.Compare);
-
-            if (treeSize > 1)
-            {
-                // Normal case.
-                int treePoolSize = 0;
-                while (treeSize > 1)
-                {
-                    // Finish when we have only one root.
-                    treePool[treePoolSize++] = tree[treeSize - 1];
-                    treePool[treePoolSize++] = tree[treeSize - 2];
-                    int count = treePool[treePoolSize - 1].TotalCount + treePool[treePoolSize - 2].TotalCount;
-                    treeSize -= 2;
-
-                    // Search for the insertion point.
-                    int k;
-                    for (k = 0; k < treeSize; k++)
-                    {
-                        if (tree[k].TotalCount <= count)
-                        {
-                            break;
-                        }
-                    }
-
-                    int endIdx = k + 1;
-                    int num = treeSize - k;
-                    int startIdx = endIdx + num - 1;
-                    for (int i = startIdx; i >= endIdx; i--)
-                    {
-                        tree[i] = tree[i - 1];
-                    }
-
-                    tree[k].TotalCount = count;
-                    tree[k].Value = -1;
-                    tree[k].PoolIndexLeft = treePoolSize - 1;
-                    tree[k].PoolIndexRight = treePoolSize - 2;
-                    treeSize++;
-                }
-
-                SetBitDepths(tree, treePool, bitDepths, 0);
-            }
-            else if (treeSize == 1)
-            {
-                // Trivial case: only one element.
-                bitDepths[tree[0].Value] = 1;
-            }
-
-            // Test if this Huffman tree satisfies our 'treeDepthLimit' criteria.
-            int maxDepth = bitDepths[0];
-            for (int j = 1; j < histogramSize; j++)
-            {
-                if (maxDepth < bitDepths[j])
-                {
-                    maxDepth = bitDepths[j];
-                }
-            }
-
-            if (maxDepth <= treeDepthLimit)
-            {
-                break;
-            }
-        }
-    }
-
-    public static int CreateCompressedHuffmanTree(HuffmanTreeCode tree, HuffmanTreeToken[] tokensArray)
-    {
-        int depthSize = tree.NumSymbols;
+        int depthSize = codeLengths.Length;
         int prevValue = 8;  // 8 is the initial value for rle.
         int i = 0;
         int tokenPos = 0;
         while (i < depthSize)
         {
-            int value = tree.CodeLengths[i];
+            int value = codeLengths[i];
             int k = i + 1;
-            while (k < depthSize && tree.CodeLengths[k] == value)
+            while (k < depthSize && codeLengths[k] == value)
             {
                 k++;
             }
@@ -286,11 +214,11 @@ internal static class HuffmanUtils
             int runs = k - i;
             if (value == 0)
             {
-                tokenPos += CodeRepeatedZeros(runs, tokensArray.AsSpan(tokenPos));
+                tokenPos += CodeRepeatedZeros(runs, tokens[tokenPos..]);
             }
             else
             {
-                tokenPos += CodeRepeatedValues(runs, tokensArray.AsSpan(tokenPos), value, prevValue);
+                tokenPos += CodeRepeatedValues(runs, tokens[tokenPos..], value, prevValue);
                 prevValue = value;
             }
 
@@ -300,21 +228,15 @@ internal static class HuffmanUtils
         return tokenPos;
     }
 
+#pragma warning disable CA1517 // False positive: https://github.com/dotnet/sdk/issues/53388
     /// <summary>
-    /// Builds the lossless WebP Huffman table through the shared canonical table builder.
+    /// Writes the tokens for a run of zero code lengths. Code 17 repeats a zero 3 to 10 times. Code 18 repeats a zero 11 to 138 times.
+    /// A run of fewer than 3 zeros uses literal zeros.
     /// </summary>
-    /// <param name="table">The lookup storage.</param>
-    /// <param name="rootBits">The first lookup width.</param>
-    /// <param name="codeLengths">The code lengths for the alphabet.</param>
-    /// <param name="codeLengthsSize">The number of alphabet symbols.</param>
-    /// <returns>The table entry count, or zero for an invalid code.</returns>
-    public static int BuildHuffmanTable(Span<HuffmanCode> table, int rootBits, int[] codeLengths, int codeLengthsSize)
-    {
-        Span<int> sorted = codeLengthsSize <= 64 ? stackalloc int[codeLengthsSize] : new int[codeLengthsSize];
-        return HuffmanTableBuilder.Build(table, rootBits, codeLengths.AsSpan(0, codeLengthsSize), sorted);
-    }
-
-    private static int CodeRepeatedZeros(int repetitions, ReadOnlySpan<HuffmanTreeToken> tokens)
+    /// <param name="repetitions">The run length.</param>
+    /// <param name="tokens">Receives the tokens.</param>
+    /// <returns>The number of tokens written.</returns>
+    private static int CodeRepeatedZeros(int repetitions, Span<HuffmanTreeToken> tokens)
     {
         int pos = 0;
         while (repetitions >= 1)
@@ -356,7 +278,16 @@ internal static class HuffmanUtils
         return pos;
     }
 
-    private static int CodeRepeatedValues(int repetitions, ReadOnlySpan<HuffmanTreeToken> tokens, int value, int prevValue)
+    /// <summary>
+    /// Writes the tokens for a run of one nonzero code length. When the length differs from the previous nonzero length,
+    /// the first token is the length itself. Code 16 then repeats the previous length 3 to 6 times.
+    /// </summary>
+    /// <param name="repetitions">The run length.</param>
+    /// <param name="tokens">Receives the tokens.</param>
+    /// <param name="value">The code length of the run.</param>
+    /// <param name="prevValue">The previous nonzero code length.</param>
+    /// <returns>The number of tokens written.</returns>
+    private static int CodeRepeatedValues(int repetitions, Span<HuffmanTreeToken> tokens, int value, int prevValue)
     {
         int pos = 0;
 
@@ -399,21 +330,25 @@ internal static class HuffmanUtils
 
         return pos;
     }
+#pragma warning restore CA1517
 
     /// <summary>
     /// Get the actual bit values for a tree of bit depths.
     /// </summary>
-    /// <param name="tree">The huffman tree.</param>
-    private static void ConvertBitDepthsToSymbols(HuffmanTreeCode tree)
+    /// <param name="codeLengths">The code length of each symbol.</param>
+    /// <param name="codes">Receives the bit-reversed code of each symbol. It has the length of <paramref name="codeLengths"/>.</param>
+    private static void ConvertBitDepthsToSymbols(ReadOnlySpan<byte> codeLengths, Span<short> codes)
     {
-        // 0 bit-depth means that the symbol does not exist.
-        Span<uint> nextCode = stackalloc uint[WebpConstants.MaxAllowedCodeLength + 1];
-        Span<int> depthCount = stackalloc int[WebpConstants.MaxAllowedCodeLength + 1];
+        // 0 bit-depth means that the symbol does not exist. MaxAllowedCodeLength is 15, so each table has 16 entries.
+        InlineArray16<uint> nextCodeStorage = default;
+        InlineArray16<int> depthCountStorage = default;
+        Span<uint> nextCode = nextCodeStorage;
+        Span<int> depthCount = depthCountStorage;
 
-        int len = tree.NumSymbols;
+        int len = codeLengths.Length;
         for (int i = 0; i < len; i++)
         {
-            int codeLength = tree.CodeLengths[i];
+            int codeLength = codeLengths[i];
             depthCount[codeLength]++;
         }
 
@@ -429,24 +364,17 @@ internal static class HuffmanUtils
 
         for (int i = 0; i < len; i++)
         {
-            int codeLength = tree.CodeLengths[i];
-            tree.Codes[i] = (short)ReverseBits(codeLength, nextCode[codeLength]++);
+            int codeLength = codeLengths[i];
+            codes[i] = (short)ReverseBits(codeLength, nextCode[codeLength]++);
         }
     }
 
-    private static void SetBitDepths(ReadOnlySpan<HuffmanTree> tree, Span<HuffmanTree> pool, byte[] bitDepths, int level)
-    {
-        if (tree[0].PoolIndexLeft >= 0)
-        {
-            SetBitDepths(pool[tree[0].PoolIndexLeft..], pool, bitDepths, level + 1);
-            SetBitDepths(pool[tree[0].PoolIndexRight..], pool, bitDepths, level + 1);
-        }
-        else
-        {
-            bitDepths[tree[0].Value] = (byte)level;
-        }
-    }
-
+    /// <summary>
+    /// Reverses the order of the low bits of a value. The method reverses 4 bits at a time with a lookup table.
+    /// </summary>
+    /// <param name="numBits">The number of bits to reverse.</param>
+    /// <param name="bits">The value.</param>
+    /// <returns>The low <paramref name="numBits"/> bits of the value in reverse order.</returns>
     private static uint ReverseBits(int numBits, uint bits)
     {
         uint retval = 0;
@@ -465,6 +393,9 @@ internal static class HuffmanUtils
     /// <summary>
     /// Heuristics for selecting the stride ranges to collapse.
     /// </summary>
+    /// <param name="a">The population count of the current symbol.</param>
+    /// <param name="b">The average population count of the current stride.</param>
+    /// <returns><see langword="true"/> if the two counts differ by less than 4; otherwise, <see langword="false"/>.</returns>
     [MethodImpl(InliningOptions.ShortMethod)]
     private static bool ValuesShouldBeCollapsedToStrideAverage(int a, int b) => Math.Abs(a - b) < 4;
 }

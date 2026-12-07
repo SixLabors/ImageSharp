@@ -18,7 +18,7 @@ namespace SixLabors.ImageSharp.Formats.Jxl.Components.Modular;
 /// </summary>
 /// <remarks>
 /// The decoder owns the error storage and reuses it between channels. Prediction and error updates follow sample order on one thread.
-/// Arithmetic follows the weighted predictor in ISO/IEC 18181-1, as implemented by libjxl's context_predict.h.
+/// Arithmetic follows the weighted predictor in ISO/IEC 18181-1.
 /// </remarks>
 internal struct JxlWeightedPredictor : JxlModularPredictor.IWeightedPredictor
 {
@@ -111,6 +111,51 @@ internal struct JxlWeightedPredictor : JxlModularPredictor.IWeightedPredictor
     ];
 
     /// <summary>
+    /// Gets a value indicating whether every parameter equals the format default.
+    /// The header then stores only its all-default flag.
+    /// </summary>
+    public readonly bool IsDefault
+        => this.northPredictionCoefficient == 16 && this.westPredictionCoefficient == 10 && this.northWestErrorCoefficient == 7
+        && this.northErrorCoefficient == 7 && this.northEastErrorCoefficient == 7 && this.northDifferenceCoefficient == 0
+        && this.westDifferenceCoefficient == 0 && this.maximumWeights[0] == 13 && this.maximumWeights[1] == 12
+        && this.maximumWeights[2] == 12 && this.maximumWeights[3] == 12;
+
+    /// <summary>
+    /// Gets the first header coefficient. It scales the W, N and NE errors in the north correction prediction.
+    /// </summary>
+    public readonly byte NorthPredictionCoefficient => this.northPredictionCoefficient;
+
+    /// <summary>
+    /// Gets the second header coefficient. It scales the W, N and NW errors in the west correction prediction.
+    /// </summary>
+    public readonly byte WestPredictionCoefficient => this.westPredictionCoefficient;
+
+    /// <summary>
+    /// Gets the third header coefficient. It scales the NW error in the combined correction prediction.
+    /// </summary>
+    public readonly byte NorthWestErrorCoefficient => this.northWestErrorCoefficient;
+
+    /// <summary>
+    /// Gets the fourth header coefficient. It scales the N error in the combined correction prediction.
+    /// </summary>
+    public readonly byte NorthErrorCoefficient => this.northErrorCoefficient;
+
+    /// <summary>
+    /// Gets the fifth header coefficient. It scales the NE error in the combined correction prediction.
+    /// </summary>
+    public readonly byte NorthEastErrorCoefficient => this.northEastErrorCoefficient;
+
+    /// <summary>
+    /// Gets the sixth header coefficient. It scales the NN minus N difference in the combined correction prediction.
+    /// </summary>
+    public readonly byte NorthDifferenceCoefficient => this.northDifferenceCoefficient;
+
+    /// <summary>
+    /// Gets the seventh header coefficient. It scales the NW minus W difference in the combined correction prediction.
+    /// </summary>
+    public readonly byte WestDifferenceCoefficient => this.westDifferenceCoefficient;
+
+    /// <summary>
     /// Reads the modular group's weighted prediction coefficients, including the serialized all-default flag.
     /// </summary>
     /// <param name="reader">The group reader before the weighted parameter header.</param>
@@ -146,6 +191,48 @@ internal struct JxlWeightedPredictor : JxlModularPredictor.IWeightedPredictor
 
         return result;
     }
+
+    /// <summary>
+    /// Creates the weighted prediction parameters of one encoder preset.
+    /// </summary>
+    /// <param name="mode">
+    /// The preset: 0 is the format default, 1 the default 8-bit set, 2 the west set, 3 the north set, and 4 the alternative set.
+    /// Other values select preset 4, as in libjxl.
+    /// </param>
+    /// <returns>The parameters with uninitialized channel state. Call <see cref="Reset"/> before each channel.</returns>
+    public static JxlWeightedPredictor Create(int mode)
+    {
+        // Each row gives the seven correction coefficients in header order (N, W, NW error, N error, NE error,
+        // NN-N difference, NW-W difference), then the four maximum weights.
+        JxlWeightedPredictor result = default;
+        switch (mode)
+        {
+            case 0:
+                result.SetParameters(16, 10, 7, 7, 7, 0, 0, 13, 12, 12, 12);
+                break;
+            case 1:
+                result.SetParameters(8, 8, 4, 0, 3, 23, 2, 13, 12, 12, 11);
+                break;
+            case 2:
+                result.SetParameters(10, 9, 7, 0, 0, 16, 9, 13, 12, 13, 12);
+                break;
+            case 3:
+                result.SetParameters(16, 8, 0, 16, 0, 23, 0, 13, 13, 12, 12);
+                break;
+            default:
+                result.SetParameters(10, 10, 5, 5, 5, 12, 4, 13, 12, 12, 12);
+                break;
+        }
+
+        return result;
+    }
+
+    /// <summary>
+    /// Gets the four-bit maximum weight of one of the four predictions, in header order.
+    /// </summary>
+    /// <param name="index">The prediction index, from zero through three.</param>
+    /// <returns>The maximum weight, from zero through 15.</returns>
+    public readonly uint GetMaximumWeight(int index) => this.maximumWeights[index];
 
     /// <summary>
     /// Calculates the format's four exact integer predictor weights from wrapped local error sums.
@@ -320,13 +407,53 @@ internal struct JxlWeightedPredictor : JxlModularPredictor.IWeightedPredictor
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     private static uint GetWeight(uint error, uint maximumWeight)
     {
-        // All four predictor weights use this equation for every sample. Keep it in the caller, as in
-        // jxl-rs predict.rs, so the four local error lanes do not cross separate call boundaries.
+        // All four predictor weights use this equation for every sample. Keep it in the caller,
+        // so the four local error lanes do not cross separate call boundaries.
         // Widen before adding one: uint.MaxValue must have log2(error+1)=32. This shift bounds the
         // reciprocal index below 64 even at that endpoint, without changing the wrapped local error sum.
         int shift = Math.Max(0, BitOperations.Log2((ulong)error + 1) - ErrorWeightMagnitudeBits);
         ref uint table = ref MemoryMarshal.GetReference(Reciprocals);
         return MinimumWeight + ((maximumWeight * Unsafe.Add(ref table, (int)(error >> shift))) >> shift);
+    }
+
+    /// <summary>
+    /// Stores the header parameters of one encoder preset.
+    /// </summary>
+    /// <param name="north">The north correction coefficient.</param>
+    /// <param name="west">The west correction coefficient.</param>
+    /// <param name="northWestError">The NW error coefficient.</param>
+    /// <param name="northError">The N error coefficient.</param>
+    /// <param name="northEastError">The NE error coefficient.</param>
+    /// <param name="northDifference">The NN minus N difference coefficient.</param>
+    /// <param name="westDifference">The NW minus W difference coefficient.</param>
+    /// <param name="weight0">The maximum weight of the first prediction.</param>
+    /// <param name="weight1">The maximum weight of the second prediction.</param>
+    /// <param name="weight2">The maximum weight of the third prediction.</param>
+    /// <param name="weight3">The maximum weight of the fourth prediction.</param>
+    private void SetParameters(
+        byte north,
+        byte west,
+        byte northWestError,
+        byte northError,
+        byte northEastError,
+        byte northDifference,
+        byte westDifference,
+        uint weight0,
+        uint weight1,
+        uint weight2,
+        uint weight3)
+    {
+        this.northPredictionCoefficient = north;
+        this.westPredictionCoefficient = west;
+        this.northWestErrorCoefficient = northWestError;
+        this.northErrorCoefficient = northError;
+        this.northEastErrorCoefficient = northEastError;
+        this.northDifferenceCoefficient = northDifference;
+        this.westDifferenceCoefficient = westDifference;
+        this.maximumWeights[0] = weight0;
+        this.maximumWeights[1] = weight1;
+        this.maximumWeights[2] = weight2;
+        this.maximumWeights[3] = weight3;
     }
 
     /// <summary>
@@ -367,8 +494,8 @@ internal struct JxlWeightedPredictor : JxlModularPredictor.IWeightedPredictor
         int northWest = isInterior || x != 0 ? north - 1 : north;
 
         // Fixed lanes identify the four predictors for this one sample, not four image columns.
-        // Each wrapped sum combines the previous row's N, NE and NW errors exactly as libjxl and
-        // jxl-rs predict.rs do. Each load contains all four predictors at one neighboring column.
+        // Each wrapped sum combines the N, NE and NW errors of the previous row.
+        // Each load contains all four predictors at one neighboring column.
         ref int firstError = ref MemoryMarshal.GetReference(errors);
         ref uint errorWords = ref Unsafe.As<int, uint>(ref firstError);
         int predictorBase = this.combinedErrorLength;
@@ -444,14 +571,37 @@ internal struct JxlWeightedPredictor : JxlModularPredictor.IWeightedPredictor
         long nw = (long)topLeft << ExtraBits;
         long nn = (long)topTop << ExtraBits;
         long adjacentErrors = errorNorth + errorWest;
-        this.predictions[0] = w + ne - n;
-        this.predictions[1] = n - (((adjacentErrors + errorNorthEast) * this.northPredictionCoefficient) >> CorrectionShift);
-        this.predictions[2] = w - (((adjacentErrors + errorNorthWest) * this.westPredictionCoefficient) >> CorrectionShift);
-        this.predictions[3] = n - (((errorNorthWest * this.northWestErrorCoefficient) + (errorNorth * this.northErrorCoefficient)
+        long prediction0 = w + ne - n;
+        long prediction1 = n - (((adjacentErrors + errorNorthEast) * this.northPredictionCoefficient) >> CorrectionShift);
+        long prediction2 = w - (((adjacentErrors + errorNorthWest) * this.westPredictionCoefficient) >> CorrectionShift);
+        long prediction3 = n - (((errorNorthWest * this.northWestErrorCoefficient) + (errorNorth * this.northErrorCoefficient)
             + (errorNorthEast * this.northEastErrorCoefficient) + ((nn - n) * this.northDifferenceCoefficient)
             + ((nw - w) * this.westDifferenceCoefficient)) >> CorrectionShift);
 
-        long prediction = this.CombinePredictions(summedErrors);
+        // Update reads the four predictions after the sample is known. Store them with the same widths that Update loads:
+        // one 256-bit store for its 256-bit load, two 128-bit stores for its two 128-bit loads, or four scalar stores.
+        // A load that matches one earlier store forwards from the store buffer. Four scalar stores followed by one wide
+        // load cannot forward and stall until the stores retire.
+        ref long firstPrediction = ref this.predictions[0];
+        if (Vector256.IsHardwareAccelerated)
+        {
+            Vector256.Create(prediction0, prediction1, prediction2, prediction3).StoreUnsafe(ref firstPrediction);
+        }
+        else if (Vector128.IsHardwareAccelerated)
+        {
+            Vector128.Create(prediction0, prediction1).StoreUnsafe(ref firstPrediction);
+            Vector128.Create(prediction2, prediction3).StoreUnsafe(ref firstPrediction, (nuint)Vector128<long>.Count);
+        }
+        else
+        {
+            this.predictions[0] = prediction0;
+            this.predictions[1] = prediction1;
+            this.predictions[2] = prediction2;
+            this.predictions[3] = prediction3;
+        }
+
+        // The combination reads the predictions from registers, not from the stores above.
+        long prediction = this.CombinePredictions(summedErrors, prediction0, prediction1, prediction2, prediction3);
         if (((errorNorth ^ errorWest) | (errorNorth ^ errorNorthWest)) <= 0)
         {
             // The format bounds a prediction by W, NE and N only for this error-sign condition.
@@ -469,9 +619,17 @@ internal struct JxlWeightedPredictor : JxlModularPredictor.IWeightedPredictor
     /// Combines the four retained predictions with exact integer weights from their wrapped local error sums.
     /// </summary>
     /// <param name="errors">Four unsigned lanes in predictor order, each containing the wrapped N, NE and NW error sum.</param>
+    /// <param name="prediction0">The first prediction, W + NE - N, with three fractional bits.</param>
+    /// <param name="prediction1">The second prediction, the north correction prediction.</param>
+    /// <param name="prediction2">The third prediction, the west correction prediction.</param>
+    /// <param name="prediction3">The fourth prediction, the combined correction prediction.</param>
     /// <returns>The weighted prediction with its three fractional bits, before the error-sign clamp.</returns>
+    /// <remarks>
+    /// The caller passes the four predictions in registers. Reading them back from <see cref="predictions"/> right after the
+    /// scalar stores would stall on store forwarding.
+    /// </remarks>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    private long CombinePredictions(Vector128<uint> errors)
+    private long CombinePredictions(Vector128<uint> errors, long prediction0, long prediction1, long prediction2, long prediction3)
     {
         if (Avx512CD.VL.IsSupported || AdvSimd.IsSupported)
         {
@@ -493,18 +651,18 @@ internal struct JxlWeightedPredictor : JxlModularPredictor.IWeightedPredictor
                 // multiplication. Integer products and sums preserve the scalar result without floating-point rounding.
                 // Scaled int samples have magnitude at most 2^34. The five-bit correction coefficients keep each prediction
                 // below 2^37 in magnitude; normalized weights total at most 31, so every dot-product partial fits long.
+                // Lane i of the prediction vector holds prediction i, so each product pairs a prediction with its own weight.
                 Vector256<long> wideWeights = Vector256.WidenLower(weights.ToVector256()).AsInt64();
-                ref long firstPrediction = ref Unsafe.As<InlineArray4<long>, long>(ref this.predictions);
-                sum += Vector256.Sum(Vector256.LoadUnsafe(ref firstPrediction) * wideWeights);
+                sum += Vector256.Sum(Vector256.Create(prediction0, prediction1, prediction2, prediction3) * wideWeights);
             }
             else
             {
                 // Targets without DQ retain four scalar products instead of emulating long-lane multiplication.
                 // This also keeps ARM's native four-lane weight arithmetic without requiring a nonexistent general long multiply.
-                sum += this.predictions[0] * weights.GetElement(0);
-                sum += this.predictions[1] * weights.GetElement(1);
-                sum += this.predictions[2] * weights.GetElement(2);
-                sum += this.predictions[3] * weights.GetElement(3);
+                sum += prediction0 * weights.GetElement(0);
+                sum += prediction1 * weights.GetElement(1);
+                sum += prediction2 * weights.GetElement(2);
+                sum += prediction3 * weights.GetElement(3);
             }
 
             // Normalization proves 1 <= weightSum <= 31. Borrow the same table as CalculateWeights
@@ -527,10 +685,10 @@ internal struct JxlWeightedPredictor : JxlModularPredictor.IWeightedPredictor
         weight3 >>= scalarWeightShift;
         scalarWeightSum = weight0 + weight1 + weight2 + weight3;
         long scalarSum = (scalarWeightSum >> 1) - 1;
-        scalarSum += this.predictions[0] * weight0;
-        scalarSum += this.predictions[1] * weight1;
-        scalarSum += this.predictions[2] * weight2;
-        scalarSum += this.predictions[3] * weight3;
+        scalarSum += prediction0 * weight0;
+        scalarSum += prediction1 * weight1;
+        scalarSum += prediction2 * weight2;
+        scalarSum += prediction3 * weight3;
 
         // The scalar normalization has the same positive sum and table bounds as the SIMD path.
         ref uint scalarTable = ref MemoryMarshal.GetReference(Reciprocals);

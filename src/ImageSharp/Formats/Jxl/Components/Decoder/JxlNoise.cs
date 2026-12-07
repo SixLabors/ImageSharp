@@ -3,6 +3,7 @@
 
 using System.Buffers;
 using System.Numerics;
+using SixLabors.ImageSharp.Formats.Jxl.Components.VarDct;
 using SixLabors.ImageSharp.Memory;
 
 namespace SixLabors.ImageSharp.Formats.Jxl.Components.Decoder;
@@ -11,14 +12,12 @@ namespace SixLabors.ImageSharp.Formats.Jxl.Components.Decoder;
 /// Retains JPEG XL noise strengths and adds the format's correlated random noise to native component planes.
 /// </summary>
 /// <remarks>
-/// The arithmetic follows libjxl v0.13.0, revision 91837342b24034078780b687f57f670a7def8153:
-/// dec_noise.cc, xorshift128plus-inl.h and render_pipeline/stage_noise.cc.
 /// Random samples retain all 23 mantissa bits. No pixel bounds apply before the final pixel conversion.
 /// </remarks>
 internal readonly partial struct JxlNoise
 {
     /// <summary>
-    /// The two-pixel radius of the five-by-five Laplacian noise kernel in libjxl render_pipeline/stage_noise.cc.
+    /// The two-pixel radius of the five-by-five Laplacian noise kernel.
     /// </summary>
     private const int Radius = 2;
 
@@ -38,7 +37,7 @@ internal readonly partial struct JxlNoise
     private const int ColorChannels = 3;
 
     /// <summary>
-    /// The eight encoded intensity-strength samples in libjxl noise.h NoiseParams::Lut.
+    /// The eight encoded intensity-strength samples.
     /// </summary>
     private const int StrengthCount = 8;
 
@@ -65,12 +64,12 @@ internal readonly partial struct JxlNoise
     private const float CenterWeight = -3.84F;
 
     /// <summary>
-    /// The strength denominator from libjxl noise.h kNoisePrecision. Each ten-bit integer represents units of 1/1024.
+    /// The strength denominator. Each ten-bit integer represents units of 1/1024.
     /// </summary>
     private const float NoisePrecision = 1024F;
 
     /// <summary>
-    /// The strict activation threshold from libjxl NoiseParams::HasAny. Tables at or below it add no noise.
+    /// The strict activation threshold. Tables at or below it add no noise.
     /// </summary>
     private const float MinimumNoiseStrength = 1e-3F;
 
@@ -164,7 +163,7 @@ internal readonly partial struct JxlNoise
         int previousBorder = tileStorageLength;
         int nextBorder = tileStorageLength + borderLength;
 
-        // Native Random3Planes advances one RNG through all of plane zero, then one, then two for each group.
+        // One RNG advances through all of plane zero, then one, then two for each group.
         // Retain those complete groups. A three-slot horizontal ring keeps both neighbors until the center is consumed.
         // Two border strips keep the previous group's last four rows separate from the next strip under construction.
         for (int bandY = 0; bandY < size.Height;)
@@ -239,8 +238,8 @@ internal readonly partial struct JxlNoise
                         Span<float> border = workspace.Slice(nextBorder + (((channel * BorderRows) + row) * borderStride), borderStride);
                         for (int halo = 0; halo < Radius; halo++)
                         {
-                            border[halo] = border[Radius + JxlUpsampler.MirrorIndex(halo - Radius, size.Width)];
-                            border[Radius + size.Width + halo] = border[Radius + JxlUpsampler.MirrorIndex((long)size.Width + halo, size.Width)];
+                            border[halo] = border[Radius + JxlSymmetricConvolution.Mirror(halo - Radius, size.Width)];
+                            border[Radius + size.Width + halo] = border[Radius + JxlSymmetricConvolution.Mirror((long)size.Width + halo, size.Width)];
                         }
                     }
                 }
@@ -275,7 +274,7 @@ internal readonly partial struct JxlNoise
         uint left,
         uint top)
     {
-        Xorshift128Plus random = new(visibleFrame, nonvisibleFrame, left, top);
+        NoiseRandom random = new(visibleFrame, nonvisibleFrame, left, top);
         InlineArray16<float> tailStorage = default;
         Span<float> tail = tailStorage;
         for (int channel = 0; channel < ColorChannels; channel++)
@@ -348,8 +347,8 @@ internal readonly partial struct JxlNoise
                 int rowOffset = tileOffset + (channel * tilePlaneLength) + (row * tileStride);
                 for (int halo = 0; halo < Radius; halo++)
                 {
-                    int leftX = JxlUpsampler.MirrorIndex((long)left + halo - Radius, size.Width);
-                    int rightX = JxlUpsampler.MirrorIndex((long)left + width + halo, size.Width);
+                    int leftX = JxlSymmetricConvolution.Mirror((long)left + halo - Radius, size.Width);
+                    int rightX = JxlSymmetricConvolution.Mirror((long)left + width + halo, size.Width);
                     int leftSource = (((leftX / groupSize) % retainedGroups) * tileLength)
                         + (channel * tilePlaneLength) + (row * tileStride) + Radius + (leftX % groupSize);
 
@@ -383,7 +382,7 @@ internal readonly partial struct JxlNoise
             {
                 for (int tap = 0; tap < Diameter; tap++)
                 {
-                    int sourceY = JxlUpsampler.MirrorIndex((long)y + tap - Radius, size.Height);
+                    int sourceY = JxlSymmetricConvolution.Mirror((long)y + tap - Radius, size.Height);
                     rowStorage[(channel * Diameter) + tap] = sourceY < bandY
                         ? previousBorder + (((channel * BorderRows) + sourceY - bandY + BorderRows) * borderStride) + left
                         : tileOffset + (channel * tilePlaneLength) + ((sourceY - bandY) * tileStride);

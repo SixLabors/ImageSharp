@@ -3,7 +3,6 @@
 
 using System.Buffers;
 using System.Buffers.Binary;
-using System.Diagnostics.CodeAnalysis;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using SixLabors.ImageSharp.IO;
@@ -15,6 +14,11 @@ namespace SixLabors.ImageSharp.Formats.Qoi;
 
 internal class QoiDecoderCore : ImageDecoderCore
 {
+    /// <summary>
+    /// The error message for a header that is not a QOI header.
+    /// </summary>
+    private const string InvalidImageMessage = "The image is not a valid QOI image.";
+
     /// <summary>
     ///     The global configuration.
     /// </summary>
@@ -49,11 +53,17 @@ internal class QoiDecoderCore : ImageDecoderCore
         qoiMetadata.Channels = this.header.Channels;
         qoiMetadata.ColorSpace = this.header.ColorSpace;
         Image<TPixel> image = new(this.configuration, (int)this.header.Width, (int)this.header.Height, metadata);
-        Buffer2D<TPixel> pixels = image.GetRootFramePixelBuffer();
 
-        this.ProcessPixels(stream, pixels);
-
-        return image;
+        try
+        {
+            this.ProcessPixels(stream, image.GetRootFramePixelBuffer());
+            return image;
+        }
+        catch
+        {
+            image.Dispose();
+            throw;
+        }
     }
 
     /// <inheritdoc />
@@ -78,58 +88,39 @@ internal class QoiDecoderCore : ImageDecoderCore
     /// <exception cref="InvalidImageContentException">If the stream doesn't store a qoi image</exception>
     private void ProcessHeader(BufferedReadStream stream)
     {
-        Span<byte> magicBytes = stackalloc byte[4];
-        Span<byte> widthBytes = stackalloc byte[4];
-        Span<byte> heightBytes = stackalloc byte[4];
-
-        // Read magic bytes
-        int read = stream.Read(magicBytes);
-        if (read != 4 || !magicBytes.SequenceEqual([.. QoiConstants.Magic]))
+        Span<byte> headerBytes = stackalloc byte[QoiConstants.HeaderSize];
+        if (stream.Read(headerBytes) != headerBytes.Length || !headerBytes[..QoiConstants.Magic.Length].SequenceEqual(QoiConstants.Magic))
         {
-            ThrowInvalidImageContentException();
+            throw new InvalidImageContentException(InvalidImageMessage);
         }
 
-        // If it's a qoi image, read the rest of properties
-        read = stream.Read(widthBytes);
-        if (read != 4)
+        uint width = BinaryPrimitives.ReadUInt32BigEndian(headerBytes[4..]);
+        uint height = BinaryPrimitives.ReadUInt32BigEndian(headerBytes[8..]);
+
+        // The image types store each dimension as a positive int.
+        if (width == 0 || height == 0 || width > int.MaxValue || height > int.MaxValue)
         {
-            ThrowInvalidImageContentException();
+            throw new InvalidImageContentException($"The image has an invalid size: width = {width}, height = {height}");
         }
 
-        read = stream.Read(heightBytes);
-        if (read != 4)
+        byte channels = headerBytes[12];
+        byte colorSpace = headerBytes[13];
+        if (channels is not (3 or 4) || colorSpace is not (0 or 1))
         {
-            ThrowInvalidImageContentException();
-        }
-
-        // These numbers are in Big Endian so we have to reverse them to get the real number
-        uint width = BinaryPrimitives.ReadUInt32BigEndian(widthBytes);
-        uint height = BinaryPrimitives.ReadUInt32BigEndian(heightBytes);
-        if (width == 0 || height == 0)
-        {
-            throw new InvalidImageContentException(
-                $"The image has an invalid size: width = {width}, height = {height}");
-        }
-
-        int channels = stream.ReadByte();
-        if (channels is -1 or (not 3 and not 4))
-        {
-            ThrowInvalidImageContentException();
-        }
-
-        int colorSpace = stream.ReadByte();
-        if (colorSpace is -1 or (not 0 and not 1))
-        {
-            ThrowInvalidImageContentException();
+            throw new InvalidImageContentException(InvalidImageMessage);
         }
 
         this.header = new QoiHeader(width, height, (QoiChannels)channels, (QoiColorSpace)colorSpace);
     }
 
-    [DoesNotReturn]
-    private static void ThrowInvalidImageContentException()
-        => throw new InvalidImageContentException("The image is not a valid QOI image.");
-
+    /// <summary>
+    /// Decodes the QOI chunks into the pixel buffer and reads the end marker.
+    /// Damaged or truncated chunk data goes to <see cref="SegmentIntegrityHandlingExtensions.ThrowOrIgnoreImageDataError(SegmentIntegrityHandling, string)"/>.
+    /// When that method returns, the decode stops. The pixels that the decoder did not decode keep the fill value.
+    /// </summary>
+    /// <typeparam name="TPixel">The pixel type.</typeparam>
+    /// <param name="stream">The stream positioned at the first chunk.</param>
+    /// <param name="pixels">The destination pixel buffer.</param>
     private void ProcessPixels<TPixel>(BufferedReadStream stream, Buffer2D<TPixel> pixels)
         where TPixel : unmanaged, IPixel<TPixel>
     {
@@ -146,19 +137,27 @@ internal class QoiDecoderCore : ImageDecoderCore
         Span<byte> pixelBytes = MemoryMarshal.CreateSpan(ref Unsafe.As<Rgba32, byte>(ref readPixel), 4);
         TPixel pixel = default;
 
-        for (int i = 0; i < this.header.Height; i++)
+        for (int i = 0; i < pixels.Height; i++)
         {
             Span<TPixel> row = pixels.DangerousGetRowSpan(i);
             for (int j = 0; j < row.Length; j++)
             {
-                operationByte = (byte)stream.ReadByte();
+                int operation = stream.ReadByte();
+                if (operation < 0)
+                {
+                    this.Options.SegmentIntegrityHandling.ThrowOrIgnoreImageDataError("Not enough data to read a QOI chunk.");
+                    return;
+                }
+
+                operationByte = (byte)operation;
                 switch ((QoiChunk)operationByte)
                 {
                     // Reading one pixel with previous alpha intact
                     case QoiChunk.QoiOpRgb:
                         if (stream.Read(pixelBytes[..3]) < 3)
                         {
-                            ThrowInvalidImageContentException();
+                            this.Options.SegmentIntegrityHandling.ThrowOrIgnoreImageDataError("Not enough data to read a QOI RGB chunk.");
+                            return;
                         }
 
                         readPixel.A = previousPixel.A;
@@ -171,7 +170,8 @@ internal class QoiDecoderCore : ImageDecoderCore
                     case QoiChunk.QoiOpRgba:
                         if (stream.Read(pixelBytes) < 4)
                         {
-                            ThrowInvalidImageContentException();
+                            this.Options.SegmentIntegrityHandling.ThrowOrIgnoreImageDataError("Not enough data to read a QOI RGBA chunk.");
+                            return;
                         }
 
                         pixel = TPixel.FromRgba32(readPixel);
@@ -210,6 +210,12 @@ internal class QoiDecoderCore : ImageDecoderCore
                                 int diffGreen = operationByte & 0b00111111;
                                 int currentGreen = Numerics.Modulo256(previousPixel.G + (diffGreen - 32));
                                 int nextByte = stream.ReadByte();
+                                if (nextByte < 0)
+                                {
+                                    this.Options.SegmentIntegrityHandling.ThrowOrIgnoreImageDataError("Not enough data to read a QOI luma chunk.");
+                                    return;
+                                }
+
                                 int diffRedDG = nextByte >> 4;
                                 int diffBlueDG = nextByte & 0b00001111;
                                 int currentRed = Numerics.Modulo256(diffRedDG - 8 + (diffGreen - 32) + previousPixel.R);
@@ -220,14 +226,11 @@ internal class QoiDecoderCore : ImageDecoderCore
                                 previouslySeenPixels[pixelArrayPosition] = readPixel;
                                 break;
 
-                            // Repeating the previous pixel 1..63 times
-                            case QoiChunk.QoiOpRun:
+                            // The run repeats the previous pixel 1 to 62 times. The 2-bit tag has four values, and this case is the last one (QoiOpRun). The
+                            // bytes 0xFE and 0xFF also have this tag, but the outer switch reads them as QoiOpRgb and QoiOpRgba. Thus a run chunk always has a
+                            // valid length. See The Quite OK Image Format Specification, Version 1.0, QOI_OP_RUN (https://qoiformat.org/qoi-specification.pdf).
+                            default:
                                 int repetitions = operationByte & 0b00111111;
-                                if (repetitions is 62 or 63)
-                                {
-                                    ThrowInvalidImageContentException();
-                                }
-
                                 readPixel = previousPixel;
                                 pixel = TPixel.FromRgba32(readPixel);
                                 for (int k = -1; k < repetitions; k++, j++)
@@ -236,6 +239,14 @@ internal class QoiDecoderCore : ImageDecoderCore
                                     {
                                         j = 0;
                                         i++;
+                                        if (i == pixels.Height)
+                                        {
+                                            // The run is longer than the rest of the image. The decoder decoded all
+                                            // pixels of the image, so the IgnoreImageData mode keeps them.
+                                            this.Options.SegmentIntegrityHandling.ThrowOrIgnoreImageDataError("A QOI run chunk exceeds the image size.");
+                                            return;
+                                        }
+
                                         row = pixels.DangerousGetRowSpan(i);
                                     }
 
@@ -244,10 +255,6 @@ internal class QoiDecoderCore : ImageDecoderCore
 
                                 j--;
                                 continue;
-
-                            default:
-                                ThrowInvalidImageContentException();
-                                return;
                         }
 
                         break;
@@ -258,18 +265,17 @@ internal class QoiDecoderCore : ImageDecoderCore
             }
         }
 
-        // Check stream end
-        for (int i = 0; i < 7; i++)
+        // A QOI file is a 14-byte header, the data chunks and an 8-byte end marker. The end marker is seven 0x00 bytes
+        // and one 0x01 byte. See the QOI specification, version 1.0. A missing, short or wrong marker is damaged image
+        // data. The decoder decoded all pixels at this point, so the IgnoreImageData mode keeps them.
+        for (int i = 0; i < 8; i++)
         {
-            if (stream.ReadByte() != 0)
+            // ReadByte returns -1 at the end of the stream, which is not a marker byte.
+            if (stream.ReadByte() != (i < 7 ? 0 : 1))
             {
-                ThrowInvalidImageContentException();
+                this.Options.SegmentIntegrityHandling.ThrowOrIgnoreImageDataError("The QOI end marker is missing or not valid.");
+                return;
             }
-        }
-
-        if (stream.ReadByte() != 1)
-        {
-            ThrowInvalidImageContentException();
         }
     }
 

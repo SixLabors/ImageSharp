@@ -126,7 +126,7 @@ internal struct JxlModularChannel : IDisposable
     /// <param name="rows">Three int rows for short storage, or an empty span for int storage.</param>
     /// <returns>The wide current or preceding prediction row.</returns>
     /// <remarks>
-    /// Short samples use the same three-row int window as jxl-rs modular decode/channel.rs.
+    /// Short samples use a three-row int window.
     /// Keeping the full prediction result in that window preserves dependent arithmetic before the
     /// completed row is narrowed to storage. Int channels already supply their own wide rows.
     /// </remarks>
@@ -197,6 +197,17 @@ internal struct JxlModularChannel : IDisposable
 
         Buffer2D<int> buffer = allocator.Allocate2D<int>(layout.Size, options);
         return new JxlModularChannel(layout, buffer.GetRegion(), buffer);
+    }
+
+    /// <summary>
+    /// Borrows a signed 32-bit sample region that another owner keeps, such as the quantized DC plane of a VarDCT frame.
+    /// </summary>
+    /// <param name="region">The sample region. Its size is the logical size of the channel.</param>
+    /// <returns>A ready borrowed channel with the resolution shift 0. The source keeps ownership of the sample memory.</returns>
+    public static JxlModularChannel FromRegion(Buffer2DRegion<int> region)
+    {
+        JxlModularChannelLayout layout = new(region.Size, 0, 0);
+        return new JxlModularChannel(layout, layout.IsEmpty ? default : region, null);
     }
 
     /// <summary>

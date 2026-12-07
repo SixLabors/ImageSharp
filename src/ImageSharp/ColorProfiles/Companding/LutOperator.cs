@@ -10,7 +10,10 @@ namespace SixLabors.ImageSharp.ColorProfiles.Companding;
 /// <summary>
 /// Interpolates a sampled curve, including its inverse, across independent component lanes.
 /// </summary>
-internal readonly struct LutOperator : TensorPrimitives_.IUnaryOperator
+/// <remarks>
+/// The operator is its own state. The static members read the table and its settings from the state.
+/// </remarks>
+internal readonly struct LutOperator : TensorPrimitives_.IUnaryOperator<LutOperator>
 {
     private readonly float[] table;
     private readonly bool inverse;
@@ -47,19 +50,19 @@ internal readonly struct LutOperator : TensorPrimitives_.IUnaryOperator
     }
 
     /// <inheritdoc/>
-    public float Invoke(float value) => this.Convert(value);
+    public static float Invoke(float value, in LutOperator state) => state.Convert(value);
 
     /// <inheritdoc/>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    public Vector128<float> Invoke(Vector128<float> value) => this.Convert(value);
+    public static Vector128<float> Invoke(Vector128<float> value, in LutOperator state) => state.Convert(value);
 
     /// <inheritdoc/>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    public Vector256<float> Invoke(Vector256<float> value) => this.Convert(value);
+    public static Vector256<float> Invoke(Vector256<float> value, in LutOperator state) => state.Convert(value);
 
     /// <inheritdoc/>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    public Vector512<float> Invoke(Vector512<float> value) => this.Convert(value);
+    public static Vector512<float> Invoke(Vector512<float> value, in LutOperator state) => state.Convert(value);
 
     /// <summary>
     /// Interpolates one curve sample using the same endpoint and inverse-search rules as the vector paths.

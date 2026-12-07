@@ -11,8 +11,14 @@ using SixLabors.ImageSharp.Metadata.Profiles.Icc;
 
 namespace SixLabors.ImageSharp.Formats.Jpeg.Components;
 
+/// <content>
+/// Contains the ICC profile conversion of the operator-driven JPEG color converter.
+/// </content>
 internal abstract partial class JpegColorConverterBase
 {
+    /// <content>
+    /// Converts JPEG component planes through an ICC profile, and packs and unpacks the profile samples.
+    /// </content>
     internal sealed partial class JpegColorConverter<TOperator>
     {
         /// <summary>
@@ -35,7 +41,6 @@ internal abstract partial class JpegColorConverterBase
             ref float c2 = ref MemoryMarshal.GetReference(source.Component2);
             ref float c3 = ref MemoryMarshal.GetReference(source.Component3);
             ref float packed = ref Unsafe.As<Vector4, float>(ref MemoryMarshal.GetReference(destination));
-            float scale = 1F / this.MaximumValue;
             float halfValue = this.HalfValue;
             int i = 0;
 
@@ -46,7 +51,6 @@ internal abstract partial class JpegColorConverterBase
             {
                 Vector512<float> maximum = Vector512.Create(this.MaximumValue);
                 Vector512<float> half = Vector512.Create(halfValue);
-                Vector512<float> reciprocal = Vector512.Create(scale);
                 nuint vectorCount = source.Component0[i..].Vector512Count<float>();
 
                 for (nuint block = 0; block < vectorCount; block++, i += Vector512<float>.Count)
@@ -55,7 +59,7 @@ internal abstract partial class JpegColorConverterBase
                     Vector512<float> y = channels >= 3 ? Vector512.LoadUnsafe(ref c1, (nuint)i) : default;
                     Vector512<float> z = channels >= 3 ? Vector512.LoadUnsafe(ref c2, (nuint)i) : default;
                     Vector512<float> k = channels == 4 ? Vector512.LoadUnsafe(ref c3, (nuint)i) : default;
-                    TOperator.ConvertToProfile(ref x, ref y, ref z, ref k, maximum, half, reciprocal, profileSpace);
+                    TOperator.ConvertToProfile(ref x, ref y, ref z, ref k, maximum, half, profileSpace);
 
                     if (channels == 1)
                     {
@@ -71,7 +75,6 @@ internal abstract partial class JpegColorConverterBase
             {
                 Vector256<float> maximum = Vector256.Create(this.MaximumValue);
                 Vector256<float> half = Vector256.Create(halfValue);
-                Vector256<float> reciprocal = Vector256.Create(scale);
                 nuint vectorCount = source.Component0[i..].Vector256Count<float>();
 
                 for (nuint block = 0; block < vectorCount; block++, i += Vector256<float>.Count)
@@ -80,7 +83,7 @@ internal abstract partial class JpegColorConverterBase
                     Vector256<float> y = channels >= 3 ? Vector256.LoadUnsafe(ref c1, (nuint)i) : default;
                     Vector256<float> z = channels >= 3 ? Vector256.LoadUnsafe(ref c2, (nuint)i) : default;
                     Vector256<float> k = channels == 4 ? Vector256.LoadUnsafe(ref c3, (nuint)i) : default;
-                    TOperator.ConvertToProfile(ref x, ref y, ref z, ref k, maximum, half, reciprocal, profileSpace);
+                    TOperator.ConvertToProfile(ref x, ref y, ref z, ref k, maximum, half, profileSpace);
 
                     if (channels == 1)
                     {
@@ -96,7 +99,6 @@ internal abstract partial class JpegColorConverterBase
             {
                 Vector128<float> maximum = Vector128.Create(this.MaximumValue);
                 Vector128<float> half = Vector128.Create(halfValue);
-                Vector128<float> reciprocal = Vector128.Create(scale);
                 nuint vectorCount = source.Component0[i..].Vector128Count<float>();
 
                 for (nuint block = 0; block < vectorCount; block++, i += Vector128<float>.Count)
@@ -105,7 +107,7 @@ internal abstract partial class JpegColorConverterBase
                     Vector128<float> y = channels >= 3 ? Vector128.LoadUnsafe(ref c1, (nuint)i) : default;
                     Vector128<float> z = channels >= 3 ? Vector128.LoadUnsafe(ref c2, (nuint)i) : default;
                     Vector128<float> k = channels == 4 ? Vector128.LoadUnsafe(ref c3, (nuint)i) : default;
-                    TOperator.ConvertToProfile(ref x, ref y, ref z, ref k, maximum, half, reciprocal, profileSpace);
+                    TOperator.ConvertToProfile(ref x, ref y, ref z, ref k, maximum, half, profileSpace);
 
                     if (channels == 1)
                     {
@@ -147,7 +149,7 @@ internal abstract partial class JpegColorConverterBase
                 float y = channels >= 3 ? Unsafe.Add(ref c1, offset) : 0F;
                 float z = channels >= 3 ? Unsafe.Add(ref c2, offset) : 0F;
                 float k = channels == 4 ? Unsafe.Add(ref c3, offset) : 0F;
-                TOperator.ConvertToProfile(ref x, ref y, ref z, ref k, this.MaximumValue, halfValue, scale, profileSpace);
+                TOperator.ConvertToProfile(ref x, ref y, ref z, ref k, this.MaximumValue, halfValue, profileSpace);
 
                 Unsafe.Add(ref vectors, offset) = channels switch
                 {

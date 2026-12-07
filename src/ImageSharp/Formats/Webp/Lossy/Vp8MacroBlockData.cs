@@ -6,31 +6,22 @@ namespace SixLabors.ImageSharp.Formats.Webp.Lossy;
 /// <summary>
 /// Data needed to reconstruct a macroblock.
 /// </summary>
-internal class Vp8MacroBlockData
+/// <remarks>
+/// The coefficients of the macroblock are in <see cref="Vp8Decoder.Coefficients"/>, so the decoder allocates them once in pooled memory.
+/// The decoder keeps one value for each macroblock column in the pooled buffer <see cref="Vp8Decoder.MacroBlockData"/>. A struct with inline
+/// modes needs no allocation for each column, and the decoder changes each value in place through a reference.
+/// </remarks>
+internal struct Vp8MacroBlockData
 {
     /// <summary>
-    /// Initializes a new instance of the <see cref="Vp8MacroBlockData"/> class.
+    /// The modes. One 16x16 mode (#0) or sixteen 4x4 modes. This is a field, so that the decoder can write the modes in place.
     /// </summary>
-    public Vp8MacroBlockData()
-    {
-        this.Modes = new byte[16];
-        this.Coeffs = new short[384];
-    }
-
-    /// <summary>
-    /// Gets or sets the coefficients. 384 coeffs = (16+4+4) * 4*4.
-    /// </summary>
-    public short[] Coeffs { get; set; }
+    public InlineArray16<byte> Modes;
 
     /// <summary>
     /// Gets or sets a value indicating whether its intra4x4.
     /// </summary>
     public bool IsI4x4 { get; set; }
-
-    /// <summary>
-    /// Gets the modes. One 16x16 mode (#0) or sixteen 4x4 modes.
-    /// </summary>
-    public byte[] Modes { get; }
 
     /// <summary>
     /// Gets or sets the chroma prediction mode.
@@ -59,7 +50,13 @@ internal class Vp8MacroBlockData
     /// </summary>
     public uint NonZeroUv { get; set; }
 
+    /// <summary>
+    /// Gets or sets a value indicating whether the macroblock has no non-zero coefficients.
+    /// </summary>
     public bool Skip { get; set; }
 
+    /// <summary>
+    /// Gets or sets the segment of the macroblock. It selects the quantizer and the filter strength.
+    /// </summary>
     public byte Segment { get; set; }
 }

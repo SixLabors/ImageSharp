@@ -22,7 +22,22 @@ public class JxlFrameMetadata : IFormatFrameMetadata<JxlFrameMetadata>
     /// Initializes a new instance of the <see cref="JxlFrameMetadata"/> class by copying another instance.
     /// </summary>
     /// <param name="other">The metadata to copy.</param>
-    private JxlFrameMetadata(JxlFrameMetadata other) => this.FrameDelay = other.FrameDelay;
+    private JxlFrameMetadata(JxlFrameMetadata other)
+    {
+        this.FrameDelay = other.FrameDelay;
+        this.DisposalMode = other.DisposalMode;
+        this.BlendMode = other.BlendMode;
+    }
+
+    /// <summary>
+    /// Gets or sets how the frame is treated after it has been displayed, before the next frame is rendered on the canvas.
+    /// </summary>
+    public FrameDisposalMode DisposalMode { get; set; }
+
+    /// <summary>
+    /// Gets or sets how the transparent pixels of the frame are blended with the pixels of the canvas below it.
+    /// </summary>
+    public FrameBlendMode BlendMode { get; set; }
 
     /// <summary>
     /// Gets or sets the frame display duration in seconds.
@@ -63,7 +78,9 @@ public class JxlFrameMetadata : IFormatFrameMetadata<JxlFrameMetadata>
         => new()
         {
             // TimeSpan already stores integer ticks. Retain that exact fraction instead of approximating double seconds.
-            FrameDelay = new LongRational(Math.Max(metadata.Duration.Ticks, 0), TimeSpan.TicksPerSecond).Simplify()
+            FrameDelay = new LongRational(Math.Max(metadata.Duration.Ticks, 0), TimeSpan.TicksPerSecond).Simplify(),
+            DisposalMode = GetMode(metadata.DisposalMode),
+            BlendMode = metadata.BlendMode
         };
 
     /// <inheritdoc/>
@@ -75,12 +92,10 @@ public class JxlFrameMetadata : IFormatFrameMetadata<JxlFrameMetadata>
         LongRational delay = this.GetDisplayDuration();
         Int128 ticks = ((Int128)delay.Numerator * TimeSpan.TicksPerSecond) / delay.Denominator;
 
-        // Decoder output contains displayed, coalesced frames. Native reference-frame blending stays in the core;
-        // callers must not apply it again when these frames are encoded into another animated format.
         return new FormatConnectingFrameMetadata
         {
-            BlendMode = FrameBlendMode.Source,
-            DisposalMode = FrameDisposalMode.DoNotDispose,
+            BlendMode = this.BlendMode,
+            DisposalMode = this.DisposalMode,
             Duration = TimeSpan.FromTicks((long)Int128.Clamp(ticks, 0, long.MaxValue))
         };
     }
@@ -96,4 +111,17 @@ public class JxlFrameMetadata : IFormatFrameMetadata<JxlFrameMetadata>
         where TPixel : unmanaged, IPixel<TPixel>
     {
     }
+
+    /// <summary>
+    /// Maps a shared disposal mode to the disposal modes that the encoder expresses through reference slots.
+    /// </summary>
+    /// <param name="mode">The shared disposal mode.</param>
+    /// <returns>The same mode, or <see cref="FrameDisposalMode.DoNotDispose"/> for an unspecified mode.</returns>
+    private static FrameDisposalMode GetMode(FrameDisposalMode mode) => mode switch
+    {
+        FrameDisposalMode.RestoreToBackground => FrameDisposalMode.RestoreToBackground,
+        FrameDisposalMode.RestoreToPrevious => FrameDisposalMode.RestoreToPrevious,
+        FrameDisposalMode.DoNotDispose => FrameDisposalMode.DoNotDispose,
+        _ => FrameDisposalMode.DoNotDispose,
+    };
 }

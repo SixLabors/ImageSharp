@@ -8,10 +8,10 @@ using System.Numerics;
 using System.Numerics.Tensors;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
-using System.Runtime.Intrinsics;
 using SixLabors.ImageSharp.ColorProfiles;
 using SixLabors.ImageSharp.ColorProfiles.Icc;
 using SixLabors.ImageSharp.Common.Helpers;
+using SixLabors.ImageSharp.Compression.Ccitt;
 using SixLabors.ImageSharp.IO;
 using SixLabors.ImageSharp.Memory;
 using SixLabors.ImageSharp.Metadata;
@@ -23,26 +23,8 @@ namespace SixLabors.ImageSharp.Formats.Bmp;
 /// <summary>
 /// Performs the bitmap decoding operation.
 /// </summary>
-/// <remarks>
-/// A useful decoding source example can be found at <see href="https://dxr.mozilla.org/mozilla-central/source/image/decoders/nsBMPDecoder.cpp"/>
-/// </remarks>
 internal sealed class BmpDecoderCore : ImageDecoderCore
 {
-    /// <summary>
-    /// The default mask for the red part of the color for 16 bit rgb bitmaps.
-    /// </summary>
-    private const int DefaultRgb16RMask = 0x7C00;
-
-    /// <summary>
-    /// The default mask for the green part of the color for 16 bit rgb bitmaps.
-    /// </summary>
-    private const int DefaultRgb16GMask = 0x3E0;
-
-    /// <summary>
-    /// The default mask for the blue part of the color for 16 bit rgb bitmaps.
-    /// </summary>
-    private const int DefaultRgb16BMask = 0x1F;
-
     /// <summary>
     /// RLE flag value that indicates following byte has special meaning.
     /// </summary>
@@ -72,6 +54,11 @@ internal sealed class BmpDecoderCore : ImageDecoderCore
     /// The bitmap specific metadata.
     /// </summary>
     private BmpMetadata? bmpMetadata;
+
+    /// <summary>
+    /// The message for uncompressed pixel data that ends before the image is complete.
+    /// </summary>
+    private const string PixelDataEndMessage = "The BMP pixel data ends before the image is complete.";
 
     /// <summary>
     /// The file header containing general information.
@@ -123,6 +110,18 @@ internal sealed class BmpDecoderCore : ImageDecoderCore
         this.isDoubleHeight = options.UseDoubleHeight;
     }
 
+    /// <summary>
+    /// Makes one pixel of a row transparent. <see cref="ApplyMask{TOperator}"/> calls it for each set bit of the AND mask.
+    /// </summary>
+    private interface IMaskOperator
+    {
+        /// <summary>
+        /// Makes a pixel transparent.
+        /// </summary>
+        /// <param name="x">The pixel index in the row.</param>
+        void SetTransparent(int x);
+    }
+
     /// <inheritdoc />
     protected override Image<TPixel> Decode<TPixel>(BufferedReadStream stream, CancellationToken cancellationToken)
     {
@@ -130,14 +129,6 @@ internal sealed class BmpDecoderCore : ImageDecoderCore
         try
         {
             this.ReadImageHeaders(stream, out bool inverted, out bool isIndexed, out Color[] palette);
-
-            // The pixel decode supports these compressions only. Check before the allocation, so an unsupported file
-            // requests no pixel buffer.
-            if (this.infoHeader.Compression is not (BmpCompression.RGB or BmpCompression.RLE24 or BmpCompression.RLE8
-                or BmpCompression.RLE4 or BmpCompression.BitFields or BmpCompression.BI_ALPHABITFIELDS))
-            {
-                BmpThrowHelper.ThrowNotSupportedException("ImageSharp does not support this kind of bitmap files.");
-            }
 
             if (isIndexed)
             {
@@ -148,10 +139,10 @@ internal sealed class BmpDecoderCore : ImageDecoderCore
 
             Buffer2D<TPixel> pixels = image.GetRootFramePixelBuffer();
 
-            // The pixel decode does not throw for bad pixel data. When the data ends before the image is complete, the
-            // decode stops, and the image keeps the pixels decoded before the end. This is the same for each
-            // compression, and the same as for PNG and JPEG data. The image buffer is cleared at allocation, so the
-            // pixels after the end are transparent black. The allocator limits protect against large dimensions.
+            // Pixel data that is damaged, or that ends before the image is complete, throws in the Strict and
+            // IgnoreAncillary modes. In the IgnoreImageData mode, the image keeps the pixels decoded before the damage.
+            // This is the same for each compression. The image buffer is cleared at allocation, so the other pixels are
+            // transparent black. The allocator limits protect against large dimensions.
             this.ReadPixelData(stream, pixels, palette, this.bmpMetadata.InfoHeaderType, inverted);
 
             if (!isIndexed)
@@ -186,30 +177,26 @@ internal sealed class BmpDecoderCore : ImageDecoderCore
         where TPixel : unmanaged, IPixel<TPixel>
     {
         ushort bitsPerPixel = this.infoHeader.BitsPerPixel;
+        long pixelDataStart = stream.Position;
 
         switch (this.infoHeader.Compression)
         {
-            case BmpCompression.RGB when bitsPerPixel is 32 && infoHeaderType is BmpInfoHeaderType.WinVersion3:
+            // An icon bitmap can keep alpha in the fourth byte of a 32-bit BI_RGB pixel. See ReadRgb32Slow and the alpha rule in ReadInfoHeader.
+            case BmpInfoCompression.Rgb when bitsPerPixel is 32 && this.processedAlphaMask:
                 this.ReadRgb32Slow(stream, pixels, this.infoHeader.Width, this.infoHeader.Height, inverted);
 
                 break;
 
-            case BmpCompression.RGB when bitsPerPixel is 32:
-                this.ReadRgb32Fast(stream, pixels, this.infoHeader.Width, this.infoHeader.Height, inverted);
-
-                break;
-
-            case BmpCompression.RGB when bitsPerPixel is 24:
+            case BmpInfoCompression.Rgb when bitsPerPixel is 24:
                 this.ReadRgb24(stream, pixels, this.infoHeader.Width, this.infoHeader.Height, inverted);
+                if (this.processedAlphaMask)
+                {
+                    this.ReadAlphaMask(stream, pixels, pixelDataStart, bitsPerPixel, inverted);
+                }
 
                 break;
 
-            case BmpCompression.RGB when bitsPerPixel is 16:
-                this.ReadRgb555(stream, pixels, this.infoHeader.Width, this.infoHeader.Height, inverted, false);
-
-                break;
-
-            case BmpCompression.RGB when bitsPerPixel is > 0 and <= 8 && this.processedAlphaMask:
+            case BmpInfoCompression.Rgb when bitsPerPixel <= 8 && this.processedAlphaMask:
                 this.ReadRgbPaletteWithAlphaMask(
                     stream,
                     pixels,
@@ -221,7 +208,7 @@ internal sealed class BmpDecoderCore : ImageDecoderCore
 
                 break;
 
-            case BmpCompression.RGB when bitsPerPixel is > 0 and <= 8:
+            case BmpInfoCompression.Rgb when bitsPerPixel <= 8:
                 this.ReadRgbPalette(
                     stream,
                     pixels,
@@ -233,21 +220,35 @@ internal sealed class BmpDecoderCore : ImageDecoderCore
 
                 break;
 
-            case BmpCompression.RLE24:
-                this.ReadRle24(stream, pixels, this.infoHeader.Width, inverted);
+            case BmpInfoCompression.Rle24:
+                // RLE24 has no palette. Thus the FirstColorOfPalette option gives black, the color of a pixel with only zero bytes.
+                this.ReadRle(stream, pixels, inverted, this.GetRleSkippedPixel<TPixel>(), new BmpRleWriter<TPixel>.Rle24Operator(this.configuration));
 
                 break;
 
-            case BmpCompression.RLE8:
-            case BmpCompression.RLE4:
-                this.ReadRle(stream, this.infoHeader.Compression, pixels, palette, this.infoHeader.Width, inverted);
+            case BmpInfoCompression.Rle8:
+            case BmpInfoCompression.Rle4:
+                this.ReadRle(stream, this.infoHeader.Compression, pixels, palette, inverted);
 
                 break;
 
-            // Decode checks the compression before this method, so no other compression comes here.
-            case BmpCompression.BitFields:
-            case BmpCompression.BI_ALPHABITFIELDS:
+            case BmpInfoCompression.Huffman1D:
+                this.ReadHuffman1D(stream, pixels, palette, this.infoHeader.Width, this.infoHeader.Height, inverted);
+
+                break;
+
+            // The header check in ReadImageHeaders allows no other compression. BI_RGB has fixed masks at 16 and 32 bits (see ReadInfoHeader). Thus the decoder
+            // reads it as bit fields.
+            case BmpInfoCompression.Rgb:
+            case BmpInfoCompression.BitFields:
+            case BmpInfoCompression.AlphaBitFields:
                 this.ReadBitFields(stream, pixels, inverted);
+
+                // A 16-bit icon bitmap stores an AND mask after the color rows. A 32-bit icon pixel keeps alpha.
+                if (this.processedAlphaMask && bitsPerPixel is 16)
+                {
+                    this.ReadAlphaMask(stream, pixels, pixelDataStart, bitsPerPixel, inverted);
+                }
 
                 break;
         }
@@ -338,60 +339,48 @@ internal sealed class BmpDecoderCore : ImageDecoderCore
     private static int Invert(int y, int height, bool inverted) => (!inverted) ? height - y - 1 : y;
 
     /// <summary>
-    /// Calculates the amount of bytes to pad a row.
-    /// </summary>
-    /// <param name="width">The image width.</param>
-    /// <param name="componentCount">The pixel component count.</param>
-    /// <returns>
-    /// The padding.
-    /// </returns>
-    private static int CalculatePadding(int width, int componentCount)
-    {
-        int padding = (width * componentCount) % 4;
-
-        if (padding != 0)
-        {
-            padding = 4 - padding;
-        }
-
-        return padding;
-    }
-
-    /// <summary>
-    /// Decodes a bitmap containing the BITFIELDS Compression type. For each color channel, there will be a bitmask
-    /// which will be used to determine which bits belong to that channel.
+    /// Decodes a bitmap with a bit mask for each channel: a BI_BITFIELDS bitmap, or a 16-bit or 32-bit BI_RGB bitmap.
     /// </summary>
     /// <typeparam name="TPixel">The pixel format.</typeparam>
-    /// <param name="stream">The <see cref="BufferedReadStream"/> containing image data.</param>
-    /// <param name="pixels">The output pixel buffer containing the decoded image.</param>
+    /// <param name="stream">The <see cref="BufferedReadStream"/> that contains the image data.</param>
+    /// <param name="pixels">The output pixel buffer that holds the decoded image.</param>
     /// <param name="inverted">Whether the bitmap is inverted.</param>
     private void ReadBitFields<TPixel>(BufferedReadStream stream, Buffer2D<TPixel> pixels, bool inverted)
         where TPixel : unmanaged, IPixel<TPixel>
     {
-        // Every depth other than 16 uses 32-bit samples. The size check in Decode uses the same rule.
-        int bitsPerPixel = this.infoHeader.BitsPerPixel is 16 ? 16 : 32;
-        uint redMask = (uint)this.infoHeader.RedMask;
-        uint greenMask = (uint)this.infoHeader.GreenMask;
-        uint blueMask = (uint)this.infoHeader.BlueMask;
-        uint alphaMask = (uint)this.infoHeader.AlphaMask;
+        // The header check in ReadImageHeaders allows only 16 and 32 bits.
+        int bitsPerPixel = this.infoHeader.BitsPerPixel;
+        uint redMask = this.infoHeader.RedMask;
+        uint greenMask = this.infoHeader.GreenMask;
+        uint blueMask = this.infoHeader.BlueMask;
+        uint alphaMask = this.infoHeader.AlphaMask;
 
-        // These masks store each pixel as the bytes B, G, R, A. That is the layout of a 32-bit RGB bitmap with alpha,
-        // so the bulk BGRA conversion reads the row with no unpack.
-        if (bitsPerPixel is 32 && redMask is 0x00FF0000 && greenMask is 0x0000FF00 && blueMask is 0x000000FF && alphaMask is 0xFF000000)
+        // ReadInfoHeader finds the 16-bit layouts from the masks, and sets the color type from them. These layouts are the layouts of Bgr565 and Bgra5551, so
+        // the bulk conversions read the row with no unpack. The 5-5-5 layout with no alpha is Bgra5551 with an opaque bit 15.
+        switch (this.bmpMetadata!.ColorType)
         {
-            this.ReadRgb32Fast(stream, pixels, this.infoHeader.Width, this.infoHeader.Height, inverted);
-            return;
+            case BmpColorType.Bgr565:
+                this.ReadRgb565(stream, pixels, this.infoHeader.Width, this.infoHeader.Height, inverted);
+                return;
+
+            case BmpColorType.Bgra5551:
+                this.ReadRgb555(stream, pixels, this.infoHeader.Width, this.infoHeader.Height, inverted, true);
+                return;
+
+            case BmpColorType.Bgr when this.bmpMetadata.BitsPerPixel is BmpBitsPerPixel.Bit16:
+                this.ReadRgb555(stream, pixels, this.infoHeader.Width, this.infoHeader.Height, inverted, false);
+                return;
         }
 
-        // These masks are the 5-5-5 layout of a 16-bit RGB bitmap, with alpha in bit 15 when the alpha mask is set.
-        // That is the layout of Bgra5551, so the bulk Bgra5551 conversion reads the row with no unpack.
-        if (bitsPerPixel is 16
-            && redMask == DefaultRgb16RMask
-            && greenMask == DefaultRgb16GMask
-            && blueMask == DefaultRgb16BMask
-            && alphaMask is 0 or 0x8000)
+        // These masks store each pixel as the bytes B, G, R, A. That is the layout of a 32-bit RGB bitmap with alpha, so the bulk BGRA conversion reads the row
+        // with no unpack.
+        if (bitsPerPixel is 32
+            && redMask == BmpConstants.Bgra32Masks.Red
+            && greenMask == BmpConstants.Bgra32Masks.Green
+            && blueMask == BmpConstants.Bgra32Masks.Blue
+            && alphaMask == BmpConstants.Bgra32Masks.Alpha)
         {
-            this.ReadRgb555(stream, pixels, this.infoHeader.Width, this.infoHeader.Height, inverted, alphaMask != 0);
+            this.ReadRgb32Fast(stream, pixels, this.infoHeader.Width, this.infoHeader.Height, inverted);
             return;
         }
 
@@ -435,7 +424,7 @@ internal sealed class BmpDecoderCore : ImageDecoderCore
         uint alphaMask)
         where TPixel : unmanaged, IPixel<TPixel>
     {
-        BmpBitFields fields = CreateBitFields<TPixel>(redMask, greenMask, blueMask, alphaMask);
+        BmpBitFields fields = new(redMask, greenMask, blueMask, alphaMask);
 
         // A channel with more than 8 bits keeps its precision through Vector4. Each other mask fits a 4-byte pixel.
         if (bitsPerPixel is 16)
@@ -460,24 +449,6 @@ internal sealed class BmpDecoderCore : ImageDecoderCore
     }
 
     /// <summary>
-    /// Creates the bit fields that decode to <typeparamref name="TPixel"/>.
-    /// </summary>
-    /// <remarks>
-    /// For <see cref="Bgra32"/> the fields write B, G, R, A pixels. For each other pixel type they write R, G, B, A
-    /// pixels, the order of <see cref="Rgba32"/>. <see cref="ReadBitFields{TPixel, TSample}"/> uses the same rule to
-    /// write the image row directly for these two pixel types.
-    /// </remarks>
-    /// <typeparam name="TPixel">The pixel format.</typeparam>
-    /// <param name="redMask">The bitmask for the red channel.</param>
-    /// <param name="greenMask">The bitmask for the green channel.</param>
-    /// <param name="blueMask">The bitmask for the blue channel.</param>
-    /// <param name="alphaMask">The bitmask for the alpha channel, or 0 for an opaque bitmap.</param>
-    /// <returns>The bit fields.</returns>
-    private static BmpBitFields CreateBitFields<TPixel>(uint redMask, uint greenMask, uint blueMask, uint alphaMask)
-        where TPixel : unmanaged, IPixel<TPixel>
-        => new(redMask, greenMask, blueMask, alphaMask, typeof(TPixel) == typeof(Bgra32));
-
-    /// <summary>
     /// Decodes a bit-field bitmap whose channels each have 8 bits or fewer.
     /// </summary>
     /// <typeparam name="TPixel">The pixel format.</typeparam>
@@ -487,7 +458,7 @@ internal sealed class BmpDecoderCore : ImageDecoderCore
     /// <param name="width">The width of the image.</param>
     /// <param name="height">The height of the image.</param>
     /// <param name="inverted">Whether the bitmap is inverted.</param>
-    /// <param name="fields">The channel masks, from <see cref="CreateBitFields{TPixel}"/>.</param>
+    /// <param name="fields">The channel masks.</param>
     /// <param name="stopOnAlpha">
     /// Whether to stop at the first row with a fourth byte that is not 0. Only <see cref="ReadRgb32Slow{TPixel}"/> sets
     /// it, for 32-bit samples stored as B, G, R and a fourth byte.
@@ -507,21 +478,16 @@ internal sealed class BmpDecoderCore : ImageDecoderCore
         where TSample : struct, BmpBitFields.ISampleOperator
     {
         int pixelBytes = width * TSample.BytesPerSample;
-
-        // Stored rows start on four-byte boundaries.
-        int stride = (pixelBytes + 3) & ~3;
-        using IMemoryOwner<byte> row = this.memoryAllocator.Allocate<byte>(stride);
+        using IMemoryOwner<byte> row = this.memoryAllocator.Allocate<byte>(BmpConstants.GetStride(width, TSample.BytesPerSample * 8));
         Span<byte> rowSpan = row.GetSpan();
 
-        // The fields write Rgba32 pixels, or Bgra32 pixels for a Bgra32 image (see CreateBitFields). For those two
-        // pixel types, the fields write the image row, and no conversion pass follows. For each other pixel type,
-        // the fields write an Rgba32 row, and the bulk conversion writes the image row.
-        bool direct = typeof(TPixel) == typeof(Rgba32) || typeof(TPixel) == typeof(Bgra32);
-        using IMemoryOwner<Rgba32>? rgbaRow = direct ? null : this.memoryAllocator.Allocate<Rgba32>(width);
+        // The fields write an Rgba32 row. The bulk conversion then writes the image row.
+        using IMemoryOwner<Rgba32> rgbaRow = this.memoryAllocator.Allocate<Rgba32>(width);
+        Span<Rgba32> rgbaSpan = rgbaRow.GetSpan();
 
         for (int y = 0; y < height; y++)
         {
-            if (!TryReadPixelBytes(stream, rowSpan, pixelBytes))
+            if (!this.TryReadPixelBytes(stream, rowSpan, pixelBytes))
             {
                 return true;
             }
@@ -531,18 +497,9 @@ internal sealed class BmpDecoderCore : ImageDecoderCore
                 return false;
             }
 
+            fields.Unpack<TSample>(rowSpan, MemoryMarshal.Cast<Rgba32, uint>(rgbaSpan));
             Span<TPixel> pixelRow = pixels.DangerousGetRowSpan(Invert(y, height, inverted));
-
-            if (rgbaRow is null)
-            {
-                fields.Unpack<TSample>(rowSpan, MemoryMarshal.Cast<TPixel, uint>(pixelRow));
-            }
-            else
-            {
-                Span<Rgba32> rgbaSpan = rgbaRow.GetSpan();
-                fields.Unpack<TSample>(rowSpan, MemoryMarshal.Cast<Rgba32, uint>(rgbaSpan));
-                PixelOperations<TPixel>.Instance.FromRgba32(this.configuration, rgbaSpan, pixelRow);
-            }
+            PixelOperations<TPixel>.Instance.FromRgba32(this.configuration, rgbaSpan, pixelRow);
         }
 
         return true;
@@ -574,15 +531,14 @@ internal sealed class BmpDecoderCore : ImageDecoderCore
         where TSample : struct, BmpBitFields.ISampleOperator
     {
         int pixelBytes = width * TSample.BytesPerSample;
-        int stride = (pixelBytes + 3) & ~3;
-        using IMemoryOwner<byte> row = this.memoryAllocator.Allocate<byte>(stride);
+        using IMemoryOwner<byte> row = this.memoryAllocator.Allocate<byte>(BmpConstants.GetStride(width, TSample.BytesPerSample * 8));
         using IMemoryOwner<Vector4> vectorRow = this.memoryAllocator.Allocate<Vector4>(width);
         Span<byte> rowSpan = row.GetSpan();
         Span<Vector4> vectorSpan = vectorRow.GetSpan();
 
         for (int y = 0; y < height; y++)
         {
-            if (!TryReadPixelBytes(stream, rowSpan, pixelBytes))
+            if (!this.TryReadPixelBytes(stream, rowSpan, pixelBytes))
             {
                 return;
             }
@@ -596,33 +552,13 @@ internal sealed class BmpDecoderCore : ImageDecoderCore
     /// <summary>
     /// Decodes an RLE4 or RLE8 bitmap straight into the image rows.
     /// </summary>
-    /// <remarks>
-    /// <para>The data is a sequence of commands. Each command starts with two bytes, [a, b]:</para>
-    /// <list type="bullet">
-    /// <item><description>a &gt; 0: an encoded run of a pixels. RLE8: each pixel has index b. RLE4: the pixels
-    /// alternate between the high nibble and the low nibble of b, high nibble first.</description></item>
-    /// <item><description>a = 0, b = 0: end of line. The rest of the row is skipped.</description></item>
-    /// <item><description>a = 0, b = 1: end of bitmap. The rest of the image is skipped.</description></item>
-    /// <item><description>a = 0, b = 2: delta. Two bytes dx and dy follow. The data skips dy rows and dx
-    /// pixels.</description></item>
-    /// <item><description>a = 0, b &gt; 2: an absolute run of b indices. RLE8 stores one index in each byte. RLE4
-    /// stores two in each byte, high nibble first. The run data is padded to a two-byte boundary.</description></item>
-    /// </list>
-    /// </remarks>
     /// <typeparam name="TPixel">The pixel format.</typeparam>
     /// <param name="stream">The <see cref="BufferedReadStream"/> containing image data.</param>
     /// <param name="compression">The compression type. Either RLE4 or RLE8.</param>
     /// <param name="pixels">The <see cref="Buffer2D{TPixel}"/> to assign the palette to.</param>
     /// <param name="colors">The decoded pixel palette.</param>
-    /// <param name="width">The width of the bitmap.</param>
     /// <param name="inverted">Whether the bitmap is inverted.</param>
-    private void ReadRle<TPixel>(
-        BufferedReadStream stream,
-        BmpCompression compression,
-        Buffer2D<TPixel> pixels,
-        Color[] colors,
-        int width,
-        bool inverted)
+    private void ReadRle<TPixel>(BufferedReadStream stream, BmpInfoCompression compression, Buffer2D<TPixel> pixels, Color[] colors, bool inverted)
         where TPixel : unmanaged, IPixel<TPixel>
     {
         // The run data holds one index in each byte (RLE8) or nibble (RLE4), so a table of 256 entries covers both.
@@ -634,12 +570,50 @@ internal sealed class BmpDecoderCore : ImageDecoderCore
             ? paletteSpan[0]
             : this.GetRleSkippedPixel<TPixel>();
 
-        BmpRleWriter<TPixel> writer = new(pixels, inverted, skipped);
-        bool rle4 = compression is BmpCompression.RLE4;
+        if (compression is BmpInfoCompression.Rle4)
+        {
+            this.ReadRle(stream, pixels, inverted, skipped, new BmpRleWriter<TPixel>.Rle4Operator(paletteSpan));
+        }
+        else
+        {
+            this.ReadRle(stream, pixels, inverted, skipped, new BmpRleWriter<TPixel>.Rle8Operator(paletteSpan));
+        }
+    }
 
-        // The reader parses the commands from a chunk of memory. See BmpRleReader. The data can end before the image
-        // is complete. Then the decode stops, and the image keeps the pixels written so far (see Decode).
-        BmpRleReader reader = new(stream, this.memoryAllocator);
+    /// <summary>
+    /// Decodes an RLE4, RLE8 or RLE24 bitmap straight into the image rows.
+    /// </summary>
+    /// <remarks>
+    /// <para>The data is a sequence of commands. Each command starts with two bytes, [a, b]:</para>
+    /// <list type="bullet">
+    /// <item><description>a &gt; 0: an encoded run of a pixels. b starts the color of the run. See the operator.</description></item>
+    /// <item><description>a = 0, b = 0: end of line. The decoder skips the rest of the row.</description></item>
+    /// <item><description>a = 0, b = 1: end of bitmap. The decoder skips the rest of the image.</description></item>
+    /// <item><description>a = 0, b = 2: delta. Two bytes dx and dy follow. The data skips dy rows and dx pixels.</description></item>
+    /// <item><description>a = 0, b &gt; 2: an absolute run of b pixels. The operator gives the byte count of the run. Padding extends the run data to a
+    /// two-byte boundary.</description></item>
+    /// </list>
+    /// <para>
+    /// The reader reports data that ends before the image is complete. In the IgnoreImageData mode, the method then returns, and the image keeps the pixels
+    /// that the method wrote before the end.
+    /// </para>
+    /// </remarks>
+    /// <typeparam name="TPixel">The pixel format.</typeparam>
+    /// <typeparam name="TRun">The run operator of the compression.</typeparam>
+    /// <param name="stream">The <see cref="BufferedReadStream"/> that contains the image data.</param>
+    /// <param name="pixels">The image pixels.</param>
+    /// <param name="inverted">Whether the bitmap is inverted.</param>
+    /// <param name="skipped">The color of the pixels that the data skips.</param>
+    /// <param name="run">The run operator.</param>
+    private void ReadRle<TPixel, TRun>(BufferedReadStream stream, Buffer2D<TPixel> pixels, bool inverted, TPixel skipped, TRun run)
+        where TPixel : unmanaged, IPixel<TPixel>
+        where TRun : struct, BmpRleWriter<TPixel>.IRunOperator, allows ref struct
+    {
+        int width = pixels.Width;
+        BmpRleWriter<TPixel> writer = new(pixels, inverted, skipped);
+
+        // The reader parses the commands from a chunk of memory. See BmpRleReader.
+        BmpRleReader reader = new(stream, this.memoryAllocator, this.Options.SegmentIntegrityHandling);
         try
         {
             while (!writer.IsComplete)
@@ -654,16 +628,9 @@ internal sealed class BmpDecoderCore : ImageDecoderCore
 
                 if (length > 0)
                 {
-                    if (rle4)
+                    if (!run.WriteEncoded(ref reader, ref writer, length, value))
                     {
-                        // Encoded RLE4 run: even pixels take the high nibble (value >> 4), odd pixels take the low
-                        // nibble (value & 0xF).
-                        writer.FillPair(paletteSpan[value >> 4], paletteSpan[value & 0xF], length);
-                    }
-                    else
-                    {
-                        // Encoded RLE8 run: one color for the whole run.
-                        writer.Fill(paletteSpan[value], length);
+                        return;
                     }
 
                     continue;
@@ -691,24 +658,13 @@ internal sealed class BmpDecoderCore : ImageDecoderCore
                         break;
 
                     default:
-                        // Absolute run of 'value' indices. RLE4 stores two indices in each byte, high nibble first, so
-                        // it stores (value + 1) / 2 bytes: the last byte has one index in its high nibble when 'value' is
-                        // odd. RLE8 stores one index in each byte, so it stores 'value' bytes. Both expand from the run
-                        // data to the pixels in one pass.
-                        int byteCount = rle4 ? (value + 1) >> 1 : value;
-                        if (!reader.TryRead(byteCount, out ReadOnlySpan<byte> run))
+                        int byteCount = run.GetAbsoluteByteCount(value);
+                        if (!reader.TryRead(byteCount, out ReadOnlySpan<byte> data))
                         {
                             return;
                         }
 
-                        if (rle4)
-                        {
-                            writer.Write4(run, value, paletteSpan);
-                        }
-                        else
-                        {
-                            writer.Write(run, paletteSpan);
-                        }
+                        run.WriteAbsolute(ref writer, data, value);
 
                         // The run data ends on a two-byte boundary: an odd byte count has one pad byte.
                         if ((byteCount & 1) != 0)
@@ -729,97 +685,62 @@ internal sealed class BmpDecoderCore : ImageDecoderCore
     }
 
     /// <summary>
-    /// Decodes an RLE24 bitmap straight into the image rows.
+    /// Decodes an OS/2 Huffman 1D bitmap.
     /// </summary>
     /// <remarks>
-    /// The commands are the RLE8 commands of <see cref="ReadRle{TPixel}(BufferedReadStream, BmpCompression, Buffer2D{TPixel}, Color[], int, bool)"/>,
-    /// with a B, G, R color in place of an index. An encoded run is [a, B, G, R]. An absolute run of b pixels stores
-    /// 3 * b bytes, padded to a two-byte boundary.
+    /// <para>
+    /// The data uses the one-dimensional coding scheme of ITU-T T.4. An EOL code comes before the first row and after each row, and six EOL codes end the data.
+    /// The rows have no padding. See ITU-T Recommendation T.4 (07/2003), section 4.1, pages 3-4: https://www.itu.int/rec/T-REC-T.4
+    /// </para>
+    /// <para>
+    /// A white run is 0 bits, so it selects palette index 0. The OS/2 references do not give the order of the code bits in a byte. The bmpsuite reference file
+    /// pal1huffmsb.bmp stores the first code bit in the most significant bit, as libtiff writes CCITT data: https://github.com/jsummers/bmpsuite
+    /// </para>
+    /// <para>
+    /// A code that is not valid, or a run that is longer than the row, ends its row. The decode continues after the next EOL code. The row decoder reports such
+    /// damage, and data that ends before the last row. It throws in the Strict and IgnoreAncillary modes. In the IgnoreImageData mode, the image keeps the
+    /// decoded rows.
+    /// </para>
     /// </remarks>
     /// <typeparam name="TPixel">The pixel format.</typeparam>
-    /// <param name="stream">The <see cref="BufferedReadStream"/> containing image data.</param>
-    /// <param name="pixels">The <see cref="Buffer2D{TPixel}"/> to assign the palette to.</param>
+    /// <param name="stream">The <see cref="BufferedReadStream"/> that contains the image data.</param>
+    /// <param name="pixels">The output pixel buffer that holds the decoded image.</param>
+    /// <param name="colors">The decoded pixel palette.</param>
     /// <param name="width">The width of the bitmap.</param>
+    /// <param name="height">The height of the bitmap.</param>
     /// <param name="inverted">Whether the bitmap is inverted.</param>
-    private void ReadRle24<TPixel>(BufferedReadStream stream, Buffer2D<TPixel> pixels, int width, bool inverted)
+    private void ReadHuffman1D<TPixel>(
+        BufferedReadStream stream,
+        Buffer2D<TPixel> pixels,
+        Color[] colors,
+        int width,
+        int height,
+        bool inverted)
         where TPixel : unmanaged, IPixel<TPixel>
     {
-        // RLE24 has no palette. The first palette color option gives black, the color of zero bytes.
-        TPixel skipped = this.GetRleSkippedPixel<TPixel>();
-        BmpRleWriter<TPixel> writer = new(pixels, inverted, skipped);
+        // The compressed data runs to the end of the stream. With no data, the first row decode returns false.
+        long remaining = stream.Length - stream.Position;
+        using IMemoryOwner<byte> row = this.memoryAllocator.Allocate<byte>((width + 7) / 8);
+        using IMemoryOwner<TPixel> palette = this.CreatePaletteTable<TPixel>(colors, 1);
+        Span<byte> rowSpan = row.GetSpan();
+        Span<TPixel> paletteSpan = palette.GetSpan();
+        T4RowDecoder decoder = new(
+            stream,
+            CcittBitOrder.MostSignificantBitFirst,
+            (int)Math.Min(remaining, int.MaxValue),
+            width,
+            this.Options.SegmentIntegrityHandling);
 
-        // The reader parses the commands from a chunk of memory. See BmpRleReader. The data can end before the image
-        // is complete. Then the decode stops, and the image keeps the pixels written so far (see Decode).
-        BmpRleReader reader = new(stream, this.memoryAllocator);
-        try
+        for (int y = 0; y < height; y++)
         {
-            while (!writer.IsComplete)
+            // The row decoder writes only the 1 bits, so each row starts with all bits 0.
+            rowSpan.Clear();
+            if (!decoder.DecodeRow(rowSpan))
             {
-                if (!reader.TryRead(2, out ReadOnlySpan<byte> command))
-                {
-                    return;
-                }
-
-                int length = command[0];
-                int value = command[1];
-
-                if (length > 0)
-                {
-                    // Encoded run: 'value' is the blue byte. The green byte and the red byte follow.
-                    if (!reader.TryRead(2, out ReadOnlySpan<byte> greenRed))
-                    {
-                        return;
-                    }
-
-                    writer.Fill(TPixel.FromBgr24(new Bgr24(greenRed[1], greenRed[0], (byte)value)), length);
-                    continue;
-                }
-
-                switch (value)
-                {
-                    case RleEndOfLine:
-                        writer.EndOfLine();
-                        break;
-
-                    case RleEndOfBitmap:
-                        writer.EndOfBitmap();
-                        break;
-
-                    case RleDelta:
-                        // The delta moves dy rows down and dx pixels right: dy * width + dx pixels in the sequence.
-                        // The delta bytes are [dx, dy].
-                        if (!reader.TryRead(2, out ReadOnlySpan<byte> delta))
-                        {
-                            return;
-                        }
-
-                        writer.Skip(((long)delta[1] * width) + delta[0]);
-                        break;
-
-                    default:
-                        int byteCount = value * 3;
-                        if (!reader.TryRead(byteCount, out ReadOnlySpan<byte> run))
-                        {
-                            return;
-                        }
-
-                        writer.WriteBgr24(this.configuration, run);
-
-                        // The run data ends on a two-byte boundary: an odd byte count has one pad byte.
-                        if ((byteCount & 1) != 0)
-                        {
-                            reader.SkipPad();
-                        }
-
-                        break;
-                }
+                break;
             }
 
-            reader.Finish();
-        }
-        finally
-        {
-            reader.Dispose();
+            PaletteExpander.Expand<TPixel>(rowSpan, 1, paletteSpan, pixels.DangerousGetRowSpan(Invert(y, height, inverted)));
         }
     }
 
@@ -861,15 +782,7 @@ internal sealed class BmpDecoderCore : ImageDecoderCore
         int ppb = 8 / bitsPerPixel;
 
         int arrayWidth = (width + ppb - 1) / ppb;
-
-        // Rows are aligned on 4 byte boundaries.
-        int padding = arrayWidth % 4;
-        if (padding != 0)
-        {
-            padding = 4 - padding;
-        }
-
-        using IMemoryOwner<byte> row = this.memoryAllocator.Allocate<byte>(arrayWidth + padding, AllocationOptions.Clean);
+        using IMemoryOwner<byte> row = this.memoryAllocator.Allocate<byte>(BmpConstants.GetStride(width, bitsPerPixel), AllocationOptions.Clean);
         Span<byte> rowSpan = row.GetSpan();
 
         using IMemoryOwner<TPixel> palette = this.CreatePaletteTable<TPixel>(colors, bitsPerPixel);
@@ -878,12 +791,12 @@ internal sealed class BmpDecoderCore : ImageDecoderCore
         for (int y = 0; y < height; y++)
         {
             int newY = Invert(y, height, inverted);
-            if (!TryReadPixelBytes(stream, rowSpan, arrayWidth))
+            if (!this.TryReadPixelBytes(stream, rowSpan, arrayWidth))
             {
                 return;
             }
 
-            BmpPaletteExpander.Expand<TPixel>(rowSpan, bitsPerPixel, paletteSpan, pixels.DangerousGetRowSpan(newY));
+            PaletteExpander.Expand<TPixel>(rowSpan, bitsPerPixel, paletteSpan, pixels.DangerousGetRowSpan(newY));
         }
     }
 
@@ -919,12 +832,11 @@ internal sealed class BmpDecoderCore : ImageDecoderCore
         bool inverted)
         where TPixel : unmanaged, IPixel<TPixel>
     {
-        // A color row stores ceil(width * bitsPerPixel / 8) bytes. A mask row stores ceil(width / 8) bytes.
-        // Each row size rounds up to a multiple of 4: (n + 3) & ~3 clears the low two bits after the add.
+        // A color row stores ceil(width * bitsPerPixel / 8) bytes. A mask row stores ceil(width / 8) bytes. Each row starts on a four-byte boundary.
         int indexBytes = ((width * bitsPerPixel) + 7) / 8;
-        int indexStride = (indexBytes + 3) & ~3;
+        int indexStride = BmpConstants.GetStride(width, bitsPerPixel);
         int maskBytes = (width + 7) / 8;
-        int maskStride = (maskBytes + 3) & ~3;
+        int maskStride = BmpConstants.GetStride(width, 1);
         long indexStart = stream.Position;
         long maskStart = indexStart + ((long)indexStride * height);
 
@@ -955,50 +867,165 @@ internal sealed class BmpDecoderCore : ImageDecoderCore
         // The mask of the low bitsPerPixel bits, for example 0b1111 for 4 bits.
         int indexMask = entryCount - 1;
 
+        // The color rows come before all mask rows, so data that ends early can hold color rows without their mask
+        // rows. Missing mask bits are 0, as other missing image data is. A clear bit is opaque, so those rows keep
+        // their decoded colors.
+        bool maskEnded = false;
         for (int y = 0; y < height; y++)
         {
-            stream.Position = indexStart + ((long)y * indexStride);
-            if (!TryReadPixelBytes(stream, indexSpan, indexBytes))
+            // Some streams do not allow a seek past their end, for example the stream of an icon entry. Thus the
+            // decoder finds the end of the data before each seek.
+            long indexPosition = indexStart + ((long)y * indexStride);
+            if (indexPosition > stream.Length)
+            {
+                this.Options.SegmentIntegrityHandling.ThrowOrIgnoreImageDataError(PixelDataEndMessage);
+                return;
+            }
+
+            stream.Position = indexPosition;
+            if (!this.TryReadPixelBytes(stream, indexSpan, indexBytes))
             {
                 return;
             }
 
-            stream.Position = maskStart + ((long)y * maskStride);
-            if (!TryReadPixelBytes(stream, maskSpan, maskBytes))
+            if (maskEnded)
             {
-                return;
+                maskSpan.Clear();
+            }
+            else
+            {
+                int maskBytesRead = ReadMaskRow(stream, maskStart + ((long)y * maskStride), maskSpan);
+                if (maskBytesRead < maskBytes)
+                {
+                    // The mask bytes that are read stay. The bytes after them are 0.
+                    this.Options.SegmentIntegrityHandling.ThrowOrIgnoreImageDataError(PixelDataEndMessage);
+                    maskSpan[maskBytesRead..].Clear();
+                    maskEnded = true;
+                }
             }
 
             // One pass writes each pixel with its opaque color. Most icon pixels are opaque.
             Span<TPixel> pixelRow = pixels.DangerousGetRowSpan(Invert(y, height, inverted));
-            BmpPaletteExpander.Expand<TPixel>(indexSpan, bitsPerPixel, opaque, pixelRow);
+            PaletteExpander.Expand<TPixel>(indexSpan, bitsPerPixel, opaque, pixelRow);
 
-            // Then only the transparent pixels change. A mask byte of 0 has 8 opaque pixels, so the loop skips it.
-            for (int maskIndex = 0; maskIndex < maskBytes; maskIndex++)
+            // Then only the transparent pixels change.
+            ApplyMask(maskSpan, width, new PaletteMaskOperator<TPixel>(pixelRow, indexSpan, transparent, bitsPerPixel, indexMask));
+        }
+    }
+
+    /// <summary>
+    /// Reads the AND mask that follows the color rows of a 16-bit or 24-bit icon or cursor bitmap. Each pixel with a set
+    /// mask bit becomes transparent.
+    /// </summary>
+    /// <remarks>
+    /// <para>
+    /// An icon image stores the color rows (icXOR), then the AND mask rows (icAND) for each color depth. The mask has the
+    /// dimensions of the color rows and 1 bit for each pixel. See "Icons", section "The ICO File":
+    /// https://learn.microsoft.com/en-us/previous-versions/ms997538(v=msdn.10)
+    /// </para>
+    /// <para>
+    /// A 32-bit icon pixel keeps alpha in its fourth byte, so the 32-bit path does not read the mask.
+    /// <see cref="ReadRgbPaletteWithAlphaMask{TPixel}"/> reads the mask of a palette bitmap with its color rows.
+    /// </para>
+    /// <para>
+    /// Data that ends before the mask is complete is damaged. The missing mask bits are 0, as in the palette path. A
+    /// clear bit is opaque, so those pixels keep their decoded colors.
+    /// </para>
+    /// </remarks>
+    /// <typeparam name="TPixel">The pixel format.</typeparam>
+    /// <param name="stream">The <see cref="BufferedReadStream"/> containing image data.</param>
+    /// <param name="pixels">The decoded color pixels. The method changes the masked pixels.</param>
+    /// <param name="pixelDataStart">The stream position of the first color row.</param>
+    /// <param name="bitsPerPixel">The bit count of a color pixel: 16 or 24.</param>
+    /// <param name="inverted">Whether the bitmap is inverted.</param>
+    private void ReadAlphaMask<TPixel>(
+        BufferedReadStream stream,
+        Buffer2D<TPixel> pixels,
+        long pixelDataStart,
+        int bitsPerPixel,
+        bool inverted)
+        where TPixel : unmanaged, IPixel<TPixel>
+    {
+        int width = pixels.Width;
+        int height = pixels.Height;
+
+        // A color row and a mask row each start on a four-byte boundary. The mask rows start after all color rows.
+        int maskBytes = (width + 7) / 8;
+        int maskStride = BmpConstants.GetStride(width, 1);
+        long maskStart = pixelDataStart + ((long)BmpConstants.GetStride(width, bitsPerPixel) * height);
+
+        using IMemoryOwner<byte> maskRow = this.memoryAllocator.Allocate<byte>(maskBytes);
+        Span<byte> maskSpan = maskRow.GetSpan();
+
+        for (int y = 0; y < height; y++)
+        {
+            int maskBytesRead = ReadMaskRow(stream, maskStart + ((long)y * maskStride), maskSpan);
+            Span<TPixel> pixelRow = pixels.DangerousGetRowSpan(Invert(y, height, inverted));
+            ApplyMask(maskSpan[..maskBytesRead], width, new AlphaMaskOperator<TPixel>(pixelRow));
+
+            if (maskBytesRead < maskBytes)
             {
-                uint bits = maskSpan[maskIndex];
-                while (bits != 0)
+                this.Options.SegmentIntegrityHandling.ThrowOrIgnoreImageDataError(PixelDataEndMessage);
+                return;
+            }
+        }
+    }
+
+    /// <summary>
+    /// Reads one row of the AND mask of an icon bitmap.
+    /// </summary>
+    /// <remarks>
+    /// Some streams do not allow a seek past their end, for example the stream of an icon entry. Thus the method finds the end of the data before the seek.
+    /// </remarks>
+    /// <param name="stream">The <see cref="BufferedReadStream"/> that contains the image data.</param>
+    /// <param name="position">The stream position of the mask row.</param>
+    /// <param name="mask">The destination. Its length is the byte count of the mask bits of a row.</param>
+    /// <returns>The byte count that the stream has. It is less than the length of <paramref name="mask"/> when the data ends.</returns>
+    private static int ReadMaskRow(BufferedReadStream stream, long position, Span<byte> mask)
+    {
+        if (position > stream.Length)
+        {
+            return 0;
+        }
+
+        stream.Position = position;
+        return stream.ReadAtLeast(mask, mask.Length, false);
+    }
+
+    /// <summary>
+    /// Makes transparent each pixel of a row that has a set bit in the AND mask.
+    /// </summary>
+    /// <remarks>
+    /// The mask has 1 bit for each pixel, the first pixel in the most significant bit. A mask byte of 0 has 8 opaque pixels, so the loop skips it in one step.
+    /// Most icon pixels are opaque.
+    /// </remarks>
+    /// <typeparam name="TOperator">The operator that makes a pixel transparent.</typeparam>
+    /// <param name="mask">The mask bytes of the row.</param>
+    /// <param name="width">The pixel count of the row.</param>
+    /// <param name="op">The operator.</param>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static void ApplyMask<TOperator>(ReadOnlySpan<byte> mask, int width, TOperator op)
+        where TOperator : struct, IMaskOperator, allows ref struct
+    {
+        for (int maskIndex = 0; maskIndex < mask.Length; maskIndex++)
+        {
+            uint bits = mask[maskIndex];
+            while (bits != 0)
+            {
+                // Pixel 0 of a mask byte is bit 7, so the highest set bit is the first transparent pixel that is left. In a 32-bit value, bit p has 31 - p
+                // leading zeros. Thus the pixel offset in the byte is 7 - p = LeadingZeroCount(bits) - 24. The loop then clears the bit, so that the next
+                // iteration finds the next pixel.
+                int offset = BitOperations.LeadingZeroCount(bits) - 24;
+                bits &= ~(0x80U >> offset);
+
+                // The bits after the last pixel of the row are padding.
+                int x = (maskIndex * 8) + offset;
+                if (x >= width)
                 {
-                    // Pixel 0 of a mask byte is bit 7, so the highest set bit is the first transparent pixel left.
-                    // In a 32-bit value, bit p has 31 - p leading zeros, so the pixel offset in the byte is
-                    // 7 - p = LeadingZeroCount(bits) - 24. Clear the bit, so the next turn finds the next pixel.
-                    int offset = BitOperations.LeadingZeroCount(bits) - 24;
-                    bits &= ~(0x80U >> offset);
-
-                    // The bits after the last pixel of the row are padding.
-                    int x = (maskIndex * 8) + offset;
-                    if (x >= width)
-                    {
-                        break;
-                    }
-
-                    // The index of pixel x starts at bit x * bitsPerPixel of the row, the first pixel in the most
-                    // significant bits of a byte. Shift the index down to bit 0 and keep its low bitsPerPixel bits.
-                    int bitPosition = x * bitsPerPixel;
-                    int shift = 8 - bitsPerPixel - (bitPosition & 7);
-                    int index = (indexSpan[bitPosition >> 3] >> shift) & indexMask;
-                    pixelRow[x] = transparent[index];
+                    break;
                 }
+
+                op.SetTransparent(x);
             }
         }
     }
@@ -1015,13 +1042,12 @@ internal sealed class BmpDecoderCore : ImageDecoderCore
     private void ReadRgb24<TPixel>(BufferedReadStream stream, Buffer2D<TPixel> pixels, int width, int height, bool inverted)
         where TPixel : unmanaged, IPixel<TPixel>
     {
-        int padding = CalculatePadding(width, 3);
-        using IMemoryOwner<byte> row = this.memoryAllocator.AllocatePaddedPixelRowBuffer(width, 3, padding);
+        using IMemoryOwner<byte> row = this.memoryAllocator.Allocate<byte>(BmpConstants.GetStride(width, 24));
         Span<byte> rowSpan = row.GetSpan();
 
         for (int y = 0; y < height; y++)
         {
-            if (!TryReadPixelBytes(stream, rowSpan, width * 3))
+            if (!this.TryReadPixelBytes(stream, rowSpan, width * 3))
             {
                 return;
             }
@@ -1059,8 +1085,7 @@ internal sealed class BmpDecoderCore : ImageDecoderCore
         bool hasAlpha)
         where TPixel : unmanaged, IPixel<TPixel>
     {
-        int padding = CalculatePadding(width, 2);
-        using IMemoryOwner<byte> row = this.memoryAllocator.AllocatePaddedPixelRowBuffer(width, 2, padding);
+        using IMemoryOwner<byte> row = this.memoryAllocator.Allocate<byte>(BmpConstants.GetStride(width, 16));
         Span<byte> rowSpan = row.GetSpan();
 
         // Each pixel is one little-endian 16-bit value, so the pixel bytes of the row read as one ushort per pixel.
@@ -1068,19 +1093,59 @@ internal sealed class BmpDecoderCore : ImageDecoderCore
 
         for (int y = 0; y < height; y++)
         {
-            if (!TryReadPixelBytes(stream, rowSpan, width * 2))
+            if (!this.TryReadPixelBytes(stream, rowSpan, width * 2))
             {
                 return;
             }
 
             if (!hasAlpha)
             {
-                TensorPrimitives.BitwiseOr(samples, (ushort)0x8000, samples);
+                TensorPrimitives.BitwiseOr(samples, (ushort)BmpConstants.Bgr555Masks.Alpha, samples);
             }
 
             int newY = Invert(y, height, inverted);
             Span<TPixel> pixelSpan = pixels.DangerousGetRowSpan(newY);
             PixelOperations<TPixel>.Instance.FromBgra5551Bytes(
+                this.configuration,
+                rowSpan,
+                pixelSpan,
+                width);
+        }
+    }
+
+    /// <summary>
+    /// Reads a 16-bit bitmap with the 5-6-5 layout: blue in bits 0..4, green in bits 5..10 and red in bits 11..15.
+    /// </summary>
+    /// <remarks>
+    /// This is the <see cref="Bgr565"/> layout, so the row goes to the bulk <see cref="Bgr565"/> conversion. The
+    /// layout has no alpha bit, so each pixel is opaque.
+    /// </remarks>
+    /// <typeparam name="TPixel">The pixel format.</typeparam>
+    /// <param name="stream">The <see cref="BufferedReadStream"/> containing image data.</param>
+    /// <param name="pixels">The output pixel buffer containing the decoded image.</param>
+    /// <param name="width">The width of the bitmap.</param>
+    /// <param name="height">The height of the bitmap.</param>
+    /// <param name="inverted">Whether the bitmap is inverted.</param>
+    private void ReadRgb565<TPixel>(
+        BufferedReadStream stream,
+        Buffer2D<TPixel> pixels,
+        int width,
+        int height,
+        bool inverted)
+        where TPixel : unmanaged, IPixel<TPixel>
+    {
+        using IMemoryOwner<byte> row = this.memoryAllocator.Allocate<byte>(BmpConstants.GetStride(width, 16));
+        Span<byte> rowSpan = row.GetSpan();
+
+        for (int y = 0; y < height; y++)
+        {
+            if (!this.TryReadPixelBytes(stream, rowSpan, width * 2))
+            {
+                return;
+            }
+
+            Span<TPixel> pixelSpan = pixels.DangerousGetRowSpan(Invert(y, height, inverted));
+            PixelOperations<TPixel>.Instance.FromBgr565Bytes(
                 this.configuration,
                 rowSpan,
                 pixelSpan,
@@ -1100,13 +1165,12 @@ internal sealed class BmpDecoderCore : ImageDecoderCore
     private void ReadRgb32Fast<TPixel>(BufferedReadStream stream, Buffer2D<TPixel> pixels, int width, int height, bool inverted)
         where TPixel : unmanaged, IPixel<TPixel>
     {
-        int padding = CalculatePadding(width, 4);
-        using IMemoryOwner<byte> row = this.memoryAllocator.AllocatePaddedPixelRowBuffer(width, 4, padding);
+        using IMemoryOwner<byte> row = this.memoryAllocator.Allocate<byte>(BmpConstants.GetStride(width, 32));
         Span<byte> rowSpan = row.GetSpan();
 
         for (int y = 0; y < height; y++)
         {
-            if (!TryReadPixelBytes(stream, rowSpan, width * 4))
+            if (!this.TryReadPixelBytes(stream, rowSpan, width * 4))
             {
                 return;
             }
@@ -1122,13 +1186,13 @@ internal sealed class BmpDecoderCore : ImageDecoderCore
     }
 
     /// <summary>
-    /// Reads a 32-bit RGB bitmap with a version 3 header. The fourth byte of each pixel is alpha or is not used.
+    /// Reads a 32-bit BI_RGB icon bitmap. The fourth byte of each pixel is alpha or is not used.
     /// </summary>
     /// <remarks>
     /// <para>
-    /// A version 3 header has no alpha mask, so the header does not tell if the fourth byte is alpha. Many writers
-    /// store 0 in the unused byte. Thus a bitmap whose fourth bytes are all 0 is opaque, and a bitmap with any other
-    /// fourth byte has alpha.
+    /// The icon format does not tell if the fourth byte of an icon pixel is alpha.
+    /// Many writers store 0 in the unused byte. Thus an icon bitmap whose fourth bytes are all 0 is opaque, and an icon
+    /// bitmap with any other fourth byte has alpha.
     /// </para>
     /// <para>
     /// The decode starts as opaque, with the bit-field operator: B, G, R masks and no alpha mask, so each pixel gets
@@ -1148,7 +1212,7 @@ internal sealed class BmpDecoderCore : ImageDecoderCore
         where TPixel : unmanaged, IPixel<TPixel>
     {
         long start = stream.Position;
-        BmpBitFields opaque = CreateBitFields<TPixel>(0x00FF0000, 0x0000FF00, 0x000000FF, 0);
+        BmpBitFields opaque = new(BmpConstants.Bgra32Masks.Red, BmpConstants.Bgra32Masks.Green, BmpConstants.Bgra32Masks.Blue, 0);
 
         if (!this.ReadBitFields<TPixel, BmpBitFields.Sample32Operator>(stream, pixels, width, height, inverted, opaque, true))
         {
@@ -1161,70 +1225,13 @@ internal sealed class BmpDecoderCore : ImageDecoderCore
     /// Gets a value indicating whether a row of B, G, R, A pixels has an alpha byte that is not 0.
     /// </summary>
     /// <remarks>
-    /// Each pixel is one little-endian uint, with alpha in bits 24..31. The SIMD loops OR the pixels of the row into
-    /// one register, then test the alpha bits of all lanes one time. The narrower widths and the scalar loop take the
-    /// rest of the row. All forms give the same result as a test of each alpha byte.
+    /// Each pixel is one little-endian uint, with alpha in bits 24..31. The OR of all pixels has an alpha bit set
+    /// only when that bit is set in an alpha byte of the row.
     /// </remarks>
     /// <param name="row">The pixel bytes of the row, 4 for each pixel.</param>
     /// <returns><see langword="true"/> if an alpha byte is not 0. Else <see langword="false"/>.</returns>
     private static bool HasNonZeroAlpha(ReadOnlySpan<byte> row)
-    {
-        const uint alphaMask = 0xFF000000;
-        ReadOnlySpan<uint> pixels = MemoryMarshal.Cast<byte, uint>(row);
-        ref uint pixelBase = ref MemoryMarshal.GetReference(pixels);
-        nuint length = (uint)pixels.Length;
-        nuint x = 0;
-
-        if (Vector512.IsHardwareAccelerated && length >= (uint)Vector512<uint>.Count)
-        {
-            Vector512<uint> any = Vector512<uint>.Zero;
-            for (; x + (uint)Vector512<uint>.Count <= length; x += (uint)Vector512<uint>.Count)
-            {
-                any |= Vector512.LoadUnsafe(ref pixelBase, x);
-            }
-
-            if ((any & Vector512.Create(alphaMask)) != Vector512<uint>.Zero)
-            {
-                return true;
-            }
-        }
-
-        if (Vector256.IsHardwareAccelerated && length - x >= (uint)Vector256<uint>.Count)
-        {
-            Vector256<uint> any = Vector256<uint>.Zero;
-            for (; x + (uint)Vector256<uint>.Count <= length; x += (uint)Vector256<uint>.Count)
-            {
-                any |= Vector256.LoadUnsafe(ref pixelBase, x);
-            }
-
-            if ((any & Vector256.Create(alphaMask)) != Vector256<uint>.Zero)
-            {
-                return true;
-            }
-        }
-
-        if (Vector128.IsHardwareAccelerated && length - x >= (uint)Vector128<uint>.Count)
-        {
-            Vector128<uint> any = Vector128<uint>.Zero;
-            for (; x + (uint)Vector128<uint>.Count <= length; x += (uint)Vector128<uint>.Count)
-            {
-                any |= Vector128.LoadUnsafe(ref pixelBase, x);
-            }
-
-            if ((any & Vector128.Create(alphaMask)) != Vector128<uint>.Zero)
-            {
-                return true;
-            }
-        }
-
-        uint rest = 0;
-        for (; x < length; x++)
-        {
-            rest |= Unsafe.Add(ref pixelBase, x);
-        }
-
-        return (rest & alphaMask) != 0;
-    }
+        => (SimdUtils.Reduce<BitwiseOrReduction>(MemoryMarshal.Cast<byte, uint>(row)) & BmpConstants.Bgra32Masks.Alpha) != 0;
 
     /// <summary>
     /// Reads one stored row of pixel data.
@@ -1236,17 +1243,25 @@ internal sealed class BmpDecoderCore : ImageDecoderCore
     /// those bytes.
     /// </para>
     /// <para>
-    /// Data that ends before the image is complete is not an error. The caller stops and keeps the rows decoded
-    /// before the end, as the PNG and JPEG decoders do. The image buffer is cleared at allocation, so the rows after
-    /// the end are transparent black.
+    /// Data that ends before the image is complete throws in the Strict and IgnoreAncillary modes. In the
+    /// IgnoreImageData mode, the method returns <see langword="false"/>, and the caller stops and keeps the rows decoded
+    /// before the end. The image buffer is cleared at allocation, so the rows after the end are transparent black.
     /// </para>
     /// </remarks>
     /// <param name="stream">The <see cref="BufferedReadStream"/> containing image data.</param>
     /// <param name="buffer">The buffer, with room for the required bytes and any padding.</param>
     /// <param name="requiredBytes">The byte count of the pixels in the row.</param>
     /// <returns><see langword="true"/> if the stream has the pixel bytes of the row. Else <see langword="false"/>.</returns>
-    private static bool TryReadPixelBytes(BufferedReadStream stream, Span<byte> buffer, int requiredBytes)
-        => stream.ReadAtLeast(buffer, requiredBytes, false) >= requiredBytes;
+    private bool TryReadPixelBytes(BufferedReadStream stream, Span<byte> buffer, int requiredBytes)
+    {
+        if (stream.ReadAtLeast(buffer, requiredBytes, false) >= requiredBytes)
+        {
+            return true;
+        }
+
+        this.Options.SegmentIntegrityHandling.ThrowOrIgnoreImageDataError(PixelDataEndMessage);
+        return false;
+    }
 
     /// <summary>
     /// Reads the <see cref="BmpInfoHeader"/> from the stream.
@@ -1265,17 +1280,17 @@ internal sealed class BmpDecoderCore : ImageDecoderCore
             ResolutionUnits = PixelResolutionUnit.PixelsPerMeter
         };
 
-        // Read the header size.
-        stream.Read(buffer, 0, BmpInfoHeader.HeaderSizeSize);
-
+        // The method reads the header size first, and then the rest of the header. The dispatch below rejects each size that it does not know. The method
+        // rejects a size outside the range of known sizes before the read. Thus the decoder reports a damaged size as an unsupported header, not as truncated
+        // data. Inside the range, the read stays inside the buffer.
+        ReadHeaderBytes(stream, buffer[..BmpInfoHeader.HeaderSizeSize]);
         int headerSize = BinaryPrimitives.ReadInt32LittleEndian(buffer);
         if (headerSize is < BmpInfoHeader.CoreSize or > BmpInfoHeader.MaxHeaderSize)
         {
-            BmpThrowHelper.ThrowNotSupportedException($"ImageSharp does not support this BMP file. HeaderSize is '{headerSize}'.");
+            BmpThrowHelper.ThrowNotSupportedException($"ImageSharp does not support this BMP file. HeaderSize '{headerSize}'.");
         }
 
-        // Read the rest of the header.
-        stream.Read(buffer, BmpInfoHeader.HeaderSizeSize, headerSize - BmpInfoHeader.HeaderSizeSize);
+        ReadHeaderBytes(stream, buffer[BmpInfoHeader.HeaderSizeSize..headerSize]);
 
         BmpInfoHeaderType infoHeaderType = BmpInfoHeaderType.WinVersion2;
         if (headerSize == BmpInfoHeader.CoreSize)
@@ -1298,24 +1313,24 @@ internal sealed class BmpDecoderCore : ImageDecoderCore
 
             // If the info header is BMP version 3 and the compression type is BITFIELDS,
             // color masks for each color channel follow the info header.
-            if (this.infoHeader.Compression == BmpCompression.BitFields)
+            if (this.infoHeader.Compression == BmpInfoCompression.BitFields)
             {
                 Span<byte> bitfieldsBuffer = stackalloc byte[12];
-                stream.Read(bitfieldsBuffer);
+                ReadHeaderBytes(stream, bitfieldsBuffer);
                 Span<byte> data = bitfieldsBuffer;
-                this.infoHeader.RedMask = BinaryPrimitives.ReadInt32LittleEndian(data[..4]);
-                this.infoHeader.GreenMask = BinaryPrimitives.ReadInt32LittleEndian(data.Slice(4, 4));
-                this.infoHeader.BlueMask = BinaryPrimitives.ReadInt32LittleEndian(data.Slice(8, 4));
+                this.infoHeader.RedMask = BinaryPrimitives.ReadUInt32LittleEndian(data[..4]);
+                this.infoHeader.GreenMask = BinaryPrimitives.ReadUInt32LittleEndian(data.Slice(4, 4));
+                this.infoHeader.BlueMask = BinaryPrimitives.ReadUInt32LittleEndian(data.Slice(8, 4));
             }
-            else if (this.infoHeader.Compression == BmpCompression.BI_ALPHABITFIELDS)
+            else if (this.infoHeader.Compression == BmpInfoCompression.AlphaBitFields)
             {
                 Span<byte> bitfieldsBuffer = stackalloc byte[16];
-                stream.Read(bitfieldsBuffer);
+                ReadHeaderBytes(stream, bitfieldsBuffer);
                 Span<byte> data = bitfieldsBuffer;
-                this.infoHeader.RedMask = BinaryPrimitives.ReadInt32LittleEndian(data[..4]);
-                this.infoHeader.GreenMask = BinaryPrimitives.ReadInt32LittleEndian(data.Slice(4, 4));
-                this.infoHeader.BlueMask = BinaryPrimitives.ReadInt32LittleEndian(data.Slice(8, 4));
-                this.infoHeader.AlphaMask = BinaryPrimitives.ReadInt32LittleEndian(data.Slice(12, 4));
+                this.infoHeader.RedMask = BinaryPrimitives.ReadUInt32LittleEndian(data[..4]);
+                this.infoHeader.GreenMask = BinaryPrimitives.ReadUInt32LittleEndian(data.Slice(4, 4));
+                this.infoHeader.BlueMask = BinaryPrimitives.ReadUInt32LittleEndian(data.Slice(8, 4));
+                this.infoHeader.AlphaMask = BinaryPrimitives.ReadUInt32LittleEndian(data.Slice(12, 4));
             }
         }
         else if (headerSize == BmpInfoHeader.AdobeV3Size)
@@ -1347,10 +1362,13 @@ internal sealed class BmpDecoderCore : ImageDecoderCore
             // > 108 bytes
             infoHeaderType = BmpInfoHeaderType.WinVersion5;
             this.infoHeader = BmpInfoHeader.ParseV5(buffer);
-            if (this.infoHeader.ProfileData != 0 && this.infoHeader.ProfileSize != 0)
+
+            // Only PROFILE_EMBEDDED profile data is ICC data. For PROFILE_LINKED, the data is the file name of the
+            // profile, so the decoder does not read it.
+            if (this.infoHeader.CsType is BmpColorSpace.PROFILE_EMBEDDED)
             {
                 long streamPosition = stream.Position;
-                this.ExecuteAncillarySegmentAction(() => this.ReadIccProfile(stream, this.metadata, infoHeaderStart));
+                this.ReadIccProfile(stream, this.metadata, infoHeaderStart);
                 stream.Position = streamPosition;
             }
         }
@@ -1379,7 +1397,77 @@ internal sealed class BmpDecoderCore : ImageDecoderCore
         ushort bitsPerPixel = this.infoHeader.BitsPerPixel;
         this.bmpMetadata = this.metadata.GetBmpMetadata();
         this.bmpMetadata.InfoHeaderType = infoHeaderType;
-        this.bmpMetadata.BitsPerPixel = (BmpBitsPerPixel)bitsPerPixel;
+
+        // The masks give the layout of a 16-bit or 32-bit pixel. BI_RGB has fixed masks: 5-5-5 at 16 bits, and the bytes B, G, R at 32 bits. See
+        // BITMAPINFOHEADER, biBitCount: https://learn.microsoft.com/en-us/previous-versions/dd183376(v=vs.85)
+        // The other compressions use no masks. This switch sets the masks once. The color type below and the pixel decode (see ReadPixelData and ReadBitFields)
+        // then read the same layout.
+        switch (this.infoHeader.Compression)
+        {
+            case BmpInfoCompression.BitFields:
+            case BmpInfoCompression.AlphaBitFields:
+                break;
+
+            // RLE8 data has no 16-bit pixels. But a 16-bit RLE8 header keeps the 16-bit depth of the 5-5-5 layout in the metadata, so a re-encode keeps it.
+            case BmpInfoCompression.Rgb or BmpInfoCompression.Rle8 when bitsPerPixel is 16:
+                this.infoHeader.RedMask = BmpConstants.Bgr555Masks.Red;
+                this.infoHeader.GreenMask = BmpConstants.Bgr555Masks.Green;
+                this.infoHeader.BlueMask = BmpConstants.Bgr555Masks.Blue;
+                this.infoHeader.AlphaMask = 0;
+                break;
+
+            case BmpInfoCompression.Rgb when bitsPerPixel is 32:
+                // BI_RGB does not use the high byte of a 32-bit pixel: "The high byte in each DWORD is not used." Many bitmaps hold values other than 0 in that
+                // byte, and browsers ignore these values, so the bitmap is opaque. Two cases keep alpha in that byte. One is an icon bitmap, as icon readers
+                // expect (see ReadRgb32Slow). The other is a V4 or V5 header whose alpha mask selects that byte.
+                bool alpha32 = this.processedAlphaMask || this.infoHeader.AlphaMask == BmpConstants.Bgra32Masks.Alpha;
+                this.infoHeader.RedMask = BmpConstants.Bgra32Masks.Red;
+                this.infoHeader.GreenMask = BmpConstants.Bgra32Masks.Green;
+                this.infoHeader.BlueMask = BmpConstants.Bgra32Masks.Blue;
+                this.infoHeader.AlphaMask = alpha32 ? BmpConstants.Bgra32Masks.Alpha : 0;
+                break;
+
+            default:
+                this.infoHeader.RedMask = 0;
+                this.infoHeader.GreenMask = 0;
+                this.infoHeader.BlueMask = 0;
+                this.infoHeader.AlphaMask = 0;
+                break;
+        }
+
+        bool alpha = this.infoHeader.AlphaMask != 0;
+        bool rgb565 = this.infoHeader.RedMask is BmpConstants.Bgr565Masks.Red
+            && this.infoHeader.GreenMask is BmpConstants.Bgr565Masks.Green
+            && this.infoHeader.BlueMask is BmpConstants.Bgr565Masks.Blue;
+
+        // The 16-bit layouts of the encoder keep each decoded value only for their own masks. A channel of other width
+        // widens to 8 bits with values that a 5-bit or 6-bit channel cannot hold. For example, 2 bits give 0, 85, 170
+        // and 255. 85 is 10 in 5 bits, and 10 widens to 82. So other 16-bit masks map to the 24-bit or 32-bit layout,
+        // which keeps each decoded value.
+        bool rgb555 = this.infoHeader.RedMask is BmpConstants.Bgr555Masks.Red
+            && this.infoHeader.GreenMask is BmpConstants.Bgr555Masks.Green
+            && this.infoHeader.BlueMask is BmpConstants.Bgr555Masks.Blue;
+
+        bool rgba5551 = rgb555 && this.infoHeader.AlphaMask is BmpConstants.Bgr555Masks.Alpha;
+
+        (this.bmpMetadata.ColorType, BmpBitsPerPixel colorDepth) = bitsPerPixel switch
+        {
+            <= 8 => (BmpColorType.Palette, (BmpBitsPerPixel)bitsPerPixel),
+            16 when rgb565 && !alpha => (BmpColorType.Bgr565, BmpBitsPerPixel.Bit16),
+            16 when alpha => rgba5551 ? (BmpColorType.Bgra5551, BmpBitsPerPixel.Bit16) : (BmpColorType.Bgra, BmpBitsPerPixel.Bit32),
+            16 => rgb555 ? (BmpColorType.Bgr, BmpBitsPerPixel.Bit16) : (BmpColorType.Bgr, BmpBitsPerPixel.Bit24),
+            _ => (alpha ? BmpColorType.Bgra : BmpColorType.Bgr, (BmpBitsPerPixel)bitsPerPixel)
+        };
+
+        this.bmpMetadata.BitsPerPixel = colorDepth;
+
+        // The encoder writes RLE only for 4-bit and 8-bit palette bitmaps. It writes an RLE24 bitmap uncompressed.
+        this.bmpMetadata.Compression = this.infoHeader.Compression switch
+        {
+            BmpInfoCompression.Rle4 or BmpInfoCompression.Rle8 or BmpInfoCompression.Rle24 => BmpCompression.RunLength,
+            BmpInfoCompression.Huffman1D => BmpCompression.Huffman1D,
+            _ => BmpCompression.None
+        };
 
         this.Dimensions = new Size(this.infoHeader.Width, this.infoHeader.Height);
     }
@@ -1392,22 +1480,39 @@ internal sealed class BmpDecoderCore : ImageDecoderCore
     /// <param name="infoHeaderStart">The stream position where the info header begins.</param>
     private void ReadIccProfile(BufferedReadStream stream, ImageMetadata imageMetadata, long infoHeaderStart)
     {
+        // This method owns the profile checks. The caller checks only that the profile is embedded. A header with no profile offset or no profile size has no
+        // profile, so the decode continues without one.
+        if (this.infoHeader.ProfileData == 0 || this.infoHeader.ProfileSize == 0)
+        {
+            return;
+        }
+
         long profileStart = infoHeaderStart + this.infoHeader.ProfileData;
         if (this.infoHeader.ProfileData < 0 ||
-            this.infoHeader.ProfileSize <= 0 ||
+            this.infoHeader.ProfileSize < 0 ||
             !stream.IsReadRangeValid(profileStart, (uint)this.infoHeader.ProfileSize))
         {
-            BmpThrowHelper.ThrowInvalidImageContentException("Not enough data to read BMP ICC profile.");
+            this.Options.SegmentIntegrityHandling.ThrowOrIgnoreAncillaryError("Not enough data to read BMP ICC profile.");
+            return;
         }
 
         stream.Position = profileStart;
         IccReader reader = new();
-        if (!reader.TryReadSegment(stream, this.infoHeader.ProfileSize))
+        try
         {
-            BmpThrowHelper.ThrowInvalidImageContentException("Not enough data to read BMP ICC profile.");
-        }
+            if (!reader.TryReadSegment(stream, this.infoHeader.ProfileSize))
+            {
+                this.Options.SegmentIntegrityHandling.ThrowOrIgnoreAncillaryError("Not enough data to read BMP ICC profile.");
+                return;
+            }
 
-        imageMetadata.IccProfile = reader.ToProfile(this.Options.SegmentIntegrityHandling != SegmentIntegrityHandling.Strict);
+            imageMetadata.IccProfile = reader.ToProfile(this.Options.SegmentIntegrityHandling.IgnoresAncillaryErrors());
+        }
+        catch (InvalidIccProfileException ex)
+        {
+            // The ICC reader reports a damaged or oversized profile. The Strict mode throws. The other modes continue without the profile.
+            this.Options.SegmentIntegrityHandling.ThrowOrIgnoreAncillaryError("Invalid BMP ICC profile.", ex);
+        }
     }
 
     /// <summary>
@@ -1417,7 +1522,7 @@ internal sealed class BmpDecoderCore : ImageDecoderCore
     private void ReadFileHeader(BufferedReadStream stream)
     {
         Span<byte> buffer = stackalloc byte[BmpFileHeader.Size];
-        stream.Read(buffer, 0, BmpFileHeader.Size);
+        ReadHeaderBytes(stream, buffer);
 
         short fileTypeMarker = BinaryPrimitives.ReadInt16LittleEndian(buffer);
         switch (fileTypeMarker)
@@ -1428,7 +1533,7 @@ internal sealed class BmpDecoderCore : ImageDecoderCore
             case BmpConstants.TypeMarkers.BitmapArray:
                 // Because we only decode the first bitmap in the array, the array header will be ignored.
                 // The bitmap file header of the first image follows the array header.
-                stream.Read(buffer, 0, BmpFileHeader.Size);
+                ReadHeaderBytes(stream, buffer);
                 this.fileHeader = BmpFileHeader.Parse(buffer);
                 if (this.fileHeader.Value.Type != BmpConstants.TypeMarkers.Bitmap)
                 {
@@ -1441,6 +1546,19 @@ internal sealed class BmpDecoderCore : ImageDecoderCore
             default:
                 BmpThrowHelper.ThrowNotSupportedException($"ImageSharp does not support this BMP file. File header bitmap type marker '{fileTypeMarker}'.");
                 break;
+        }
+    }
+
+    /// <summary>
+    /// Reads header bytes. If the header data ends early, the method throws before the decoder allocates the pixels.
+    /// </summary>
+    /// <param name="stream">The <see cref="BufferedReadStream"/> that contains the image data.</param>
+    /// <param name="buffer">The destination. The method fills all of it.</param>
+    private static void ReadHeaderBytes(BufferedReadStream stream, Span<byte> buffer)
+    {
+        if (!stream.TryReadExactly(buffer))
+        {
+            BmpThrowHelper.ThrowInvalidImageContentException("The BMP header data ends before the header is complete.");
         }
     }
 
@@ -1465,8 +1583,8 @@ internal sealed class BmpDecoderCore : ImageDecoderCore
         // Direct-color BMPs may carry a table but convert their pixel data after decode instead.
         isIndexed = this.infoHeader.Compression switch
         {
-            BmpCompression.RLE4 or BmpCompression.RLE8 => true,
-            BmpCompression.RGB => this.infoHeader.BitsPerPixel is > 0 and <= 8,
+            BmpInfoCompression.Rle4 or BmpInfoCompression.Rle8 or BmpInfoCompression.Huffman1D => true,
+            BmpInfoCompression.Rgb => this.infoHeader.BitsPerPixel <= 8,
             _ => false
         };
 
@@ -1487,18 +1605,46 @@ internal sealed class BmpDecoderCore : ImageDecoderCore
             BmpThrowHelper.ThrowInvalidImageContentException("Width and height must be greater than 0.");
         }
 
-        // Uncompressed pixel data is only defined for these depths. Rejecting any other depth here, rather than in
-        // the pixel readers, also keeps identification from reporting a header that cannot be decoded.
-        if (this.infoHeader.Compression is BmpCompression.RGB && this.infoHeader.BitsPerPixel is not (1 or 2 or 4 or 8 or 16 or 24 or 32))
+        // Each compression is valid only with some bit depths. Huffman 1D is "valid for a bi-level (one bit per pel) bit map" only.
+        // See the OS/2 Presentation Manager Programming Reference, BITMAPINFOHEADER2: http://www.edm2.com/index.php/BITMAPINFOHEADER2
+        // The check runs before the pixel allocation, so Identify rejects each header that Decode rejects. The pixel decode (see ReadPixelData) has a path for
+        // each combination that passes.
+        ushort bitsPerPixel = this.infoHeader.BitsPerPixel;
+        switch (this.infoHeader.Compression)
         {
-            BmpThrowHelper.ThrowInvalidImageContentException($"Invalid bits per pixel: {this.infoHeader.BitsPerPixel}");
+            // RLE24 and Huffman 1D are valid only in OS/2 2.x headers. The OS/2 header parse maps them from the OS/2 values 4 and 3.
+            // A Windows header has no compression 100 or 101.
+            case BmpInfoCompression.Rle24 or BmpInfoCompression.Huffman1D when this.bmpMetadata.InfoHeaderType is not BmpInfoHeaderType.Os2Version2:
+                BmpThrowHelper.ThrowNotSupportedException("ImageSharp does not support this kind of bitmap files.");
+                break;
+
+            case BmpInfoCompression.Rgb when bitsPerPixel is 1 or 2 or 4 or 8 or 16 or 24 or 32:
+            case BmpInfoCompression.Rle8:
+            case BmpInfoCompression.Rle4 when bitsPerPixel is > 0 and <= 4:
+            case BmpInfoCompression.Rle24 when bitsPerPixel is 24:
+            case BmpInfoCompression.Huffman1D when bitsPerPixel is 1:
+            case BmpInfoCompression.BitFields or BmpInfoCompression.AlphaBitFields when bitsPerPixel is 16 or 32:
+                break;
+
+            case BmpInfoCompression.Rgb:
+            case BmpInfoCompression.Rle4:
+            case BmpInfoCompression.Rle24:
+            case BmpInfoCompression.Huffman1D:
+            case BmpInfoCompression.BitFields:
+            case BmpInfoCompression.AlphaBitFields:
+                BmpThrowHelper.ThrowInvalidImageContentException($"Compression {this.infoHeader.Compression} does not allow {bitsPerPixel} bits per pixel.");
+                break;
+
+            default:
+                BmpThrowHelper.ThrowNotSupportedException("ImageSharp does not support this kind of bitmap files.");
+                break;
         }
 
-        // Reject pixel offsets beyond the input before allocating or processing the color table.
-        if (this.fileHeader.HasValue && this.fileHeader.Value.Offset > stream.Length)
+        // The pixel data starts after the headers and inside the stream. The check runs before the decoder allocates or reads the color table.
+        if (this.fileHeader.HasValue && (this.fileHeader.Value.Offset < stream.Position || this.fileHeader.Value.Offset > stream.Length))
         {
             BmpThrowHelper.ThrowInvalidImageContentException(
-                $"Pixel data offset {this.fileHeader.Value.Offset} exceeds file size {stream.Length}.");
+                $"Pixel data offset {this.fileHeader.Value.Offset} is not between the end of the headers and the end of the file.");
         }
 
         // Core headers store RGBTRIPLE entries; later headers store RGBQUAD or RGB2 entries.
@@ -1510,14 +1656,14 @@ internal sealed class BmpDecoderCore : ImageDecoderCore
         uint colorCount = (uint)this.infoHeader.ClrUsed;
 
         // Indexed palettes cannot exceed the number of addressable colors; zero selects the full table.
-        if (this.infoHeader.BitsPerPixel is 1 or 2 or 4 or 8)
+        if (bitsPerPixel is 1 or 2 or 4 or 8)
         {
-            uint maxColors = (uint)ColorNumerics.GetColorCountForBitDepth(this.infoHeader.BitsPerPixel);
+            uint maxColors = (uint)ColorNumerics.GetColorCountForBitDepth(bitsPerPixel);
 
             if (colorCount > maxColors)
             {
                 BmpThrowHelper.ThrowInvalidImageContentException(
-                    $"The color table contains {colorCount} entries, exceeding the maximum of {maxColors} for a {this.infoHeader.BitsPerPixel}-bit image.");
+                    $"The color table contains {colorCount} entries, exceeding the maximum of {maxColors} for a {bitsPerPixel}-bit image.");
             }
 
             if (colorCount == 0)
@@ -1529,16 +1675,13 @@ internal sealed class BmpDecoderCore : ImageDecoderCore
         // Widen before multiplying so a malicious count cannot wrap to a small read followed by a huge palette allocation.
         ulong colorMapByteCount = (ulong)colorCount * (uint)bytesPerColorMapEntry;
 
-        // File-backed palettes must fit before pixel data; headerless embedded DIB palettes use the stream bound below.
-        if (this.fileHeader.HasValue && colorMapByteCount > 0)
+        // A palette in a file must fit before the pixel data. An embedded DIB palette with no file header uses the stream limit below. The offset check above
+        // keeps the offset at or after the stream position.
+        if (this.fileHeader.HasValue && colorMapByteCount > (ulong)(this.fileHeader.Value.Offset - stream.Position))
         {
-            long bytesBeforePixels = (long)this.fileHeader.Value.Offset - stream.Position;
-            if (bytesBeforePixels < 0 || (ulong)bytesBeforePixels < colorMapByteCount)
-            {
-                BmpThrowHelper.ThrowInvalidImageContentException(
-                    "Reading the color map would read beyond the bitmap offset. " +
-                    $"Either the color map size of '{colorMapByteCount}' is invalid or the bitmap offset.");
-            }
+            BmpThrowHelper.ThrowInvalidImageContentException(
+                "Reading the color map would read beyond the bitmap offset. " +
+                $"Either the color map size of '{colorMapByteCount}' is invalid or the bitmap offset.");
         }
 
         // The complete table must be present and fit an int-sized buffer before allocation or narrowing.
@@ -1558,10 +1701,8 @@ internal sealed class BmpDecoderCore : ImageDecoderCore
             using IMemoryOwner<byte> paletteBuffer = this.memoryAllocator.Allocate<byte>(colorMapSizeBytes);
             Span<byte> paletteBytes = paletteBuffer.GetSpan();
 
-            if (stream.Read(paletteBytes) != colorMapSizeBytes)
-            {
-                BmpThrowHelper.ThrowInvalidImageContentException("Could not read enough data for the palette!");
-            }
+            // TryGetReadLength proves that the stream has these bytes.
+            stream.ReadExactly(paletteBytes);
 
             // Bulk color conversion requires contiguous BGR pixels. Use the start of the read buffer
             // as the packed destination, with exactly three bytes per palette entry, avoiding a second buffer.
@@ -1579,20 +1720,102 @@ internal sealed class BmpDecoderCore : ImageDecoderCore
             this.bmpMetadata.ColorTable = palette;
         }
 
-        int skipAmount = 0;
+        // The checks above keep the offset at or after the end of the color table, and inside the stream.
         if (this.fileHeader.HasValue)
         {
-            skipAmount = this.fileHeader.Value.Offset - (int)stream.Position;
+            stream.Position = this.fileHeader.Value.Offset;
+        }
+    }
+
+    /// <summary>
+    /// Makes a palette pixel transparent: it takes the transparent form of the palette entry of the pixel.
+    /// </summary>
+    /// <typeparam name="TPixel">The pixel format.</typeparam>
+    private readonly ref struct PaletteMaskOperator<TPixel> : IMaskOperator
+        where TPixel : unmanaged, IPixel<TPixel>
+    {
+        /// <summary>
+        /// The image row that receives the transparent pixels.
+        /// </summary>
+        private readonly Span<TPixel> row;
+
+        /// <summary>
+        /// The packed palette indices of the row. The first pixel is in the most significant bits.
+        /// </summary>
+        private readonly ReadOnlySpan<byte> indices;
+
+        /// <summary>
+        /// The transparent form of each palette entry, one for each index value.
+        /// </summary>
+        private readonly ReadOnlySpan<TPixel> transparent;
+
+        /// <summary>
+        /// The bit count of one index: 1, 2, 4 or 8.
+        /// </summary>
+        private readonly int bitsPerPixel;
+
+        /// <summary>
+        /// The mask of the low <see cref="bitsPerPixel"/> bits.
+        /// </summary>
+        private readonly int indexMask;
+
+        /// <summary>
+        /// Initializes a new instance of the <see cref="PaletteMaskOperator{TPixel}"/> struct.
+        /// </summary>
+        /// <param name="row">The image row.</param>
+        /// <param name="indices">The palette indices of the row, packed, the first pixel in the most significant bits.</param>
+        /// <param name="transparent">The transparent form of each palette entry, one for each index value.</param>
+        /// <param name="bitsPerPixel">The bit count of one index: 1, 2, 4 or 8.</param>
+        /// <param name="indexMask">The mask of the low <paramref name="bitsPerPixel"/> bits.</param>
+        public PaletteMaskOperator(Span<TPixel> row, ReadOnlySpan<byte> indices, ReadOnlySpan<TPixel> transparent, int bitsPerPixel, int indexMask)
+        {
+            this.row = row;
+            this.indices = indices;
+            this.transparent = transparent;
+            this.bitsPerPixel = bitsPerPixel;
+            this.indexMask = indexMask;
         }
 
-        if ((skipAmount + (int)stream.Position) > stream.Length)
+        /// <inheritdoc/>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public void SetTransparent(int x)
         {
-            BmpThrowHelper.ThrowInvalidImageContentException("Invalid file header offset found. Offset is greater than the stream length.");
+            // The index of pixel x starts at bit x * bitsPerPixel of the row, the first pixel in the most significant bits of a byte. The code shifts the index
+            // down to bit 0 and keeps its low bitsPerPixel bits.
+            int bitPosition = x * this.bitsPerPixel;
+            int shift = 8 - this.bitsPerPixel - (bitPosition & 7);
+            int index = (this.indices[bitPosition >> 3] >> shift) & this.indexMask;
+            this.row[x] = this.transparent[index];
         }
+    }
 
-        if (skipAmount > 0)
+    /// <summary>
+    /// Makes a decoded pixel transparent: it keeps the color and sets alpha to 0.
+    /// </summary>
+    /// <typeparam name="TPixel">The pixel format.</typeparam>
+    private readonly ref struct AlphaMaskOperator<TPixel> : IMaskOperator
+        where TPixel : unmanaged, IPixel<TPixel>
+    {
+        /// <summary>
+        /// The image row that receives the transparent pixels.
+        /// </summary>
+        private readonly Span<TPixel> row;
+
+        /// <summary>
+        /// Initializes a new instance of the <see cref="AlphaMaskOperator{TPixel}"/> struct.
+        /// </summary>
+        /// <param name="row">The image row.</param>
+        public AlphaMaskOperator(Span<TPixel> row) => this.row = row;
+
+        /// <inheritdoc/>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public void SetTransparent(int x)
         {
-            stream.Skip(skipAmount);
+            // The alpha changes on unassociated color, before the pixel type applies its alpha association, as for the transparent palette entries of the
+            // palette path.
+            Vector4 color = this.row[x].ToUnassociatedScaledVector4();
+            color.W = 0F;
+            this.row[x] = TPixel.FromUnassociatedScaledVector4(color);
         }
     }
 }

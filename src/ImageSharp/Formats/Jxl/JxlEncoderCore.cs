@@ -3,13 +3,13 @@
 
 using System.Buffers;
 using System.Buffers.Binary;
+using System.IO.Compression;
 using System.Numerics;
 using System.Runtime.CompilerServices;
-using System.Runtime.InteropServices;
 using System.Text;
 using SixLabors.ImageSharp.ColorProfiles;
 using SixLabors.ImageSharp.ColorProfiles.WorkingSpaces;
-using SixLabors.ImageSharp.Compression;
+using SixLabors.ImageSharp.Formats.Jxl.Components.Butteraugli;
 using SixLabors.ImageSharp.Formats.Jxl.Components.ColorConverters;
 using SixLabors.ImageSharp.Formats.Jxl.Components.Decoder;
 using SixLabors.ImageSharp.Formats.Jxl.Components.Entropy;
@@ -27,7 +27,7 @@ namespace SixLabors.ImageSharp.Formats.Jxl;
 /// <summary>
 /// Coordinates modular and VarDCT frame encoding and writes the image and frame headers.
 /// </summary>
-internal sealed class JxlEncoderCore : IDisposable
+internal sealed partial class JxlEncoderCore : IDisposable
 {
     /// <summary>
     /// The width and height of a coding group for the default modular group shift.
@@ -35,39 +35,32 @@ internal sealed class JxlEncoderCore : IDisposable
     public const int GroupDimension = 256;
 
     /// <summary>
-    /// The signed sample carriers for colors, derived channels and one shared supplied-channel plane.
+    /// The signed sample storage: one group plane for each component of a fast lossless frame, or one carrier row for the supplied
+    /// alpha of another frame. Null when the frame needs neither.
     /// </summary>
     private readonly Buffer2D<int>? samples;
 
     /// <summary>
-    /// The prepared modular scratch region. VarDCT frames without extra channels need no modular sample storage.
+    /// The region of <see cref="samples"/>.
     /// </summary>
     private readonly Buffer2DRegion<int> sampleRegion;
 
     /// <summary>
-    /// The number of supplied-channel scratch planes removed by sharing their sequential carrier storage.
+    /// The group layout of the current frame. The coding group size is <see cref="GroupDimension"/> for VarDCT and fast lossless frames,
+    /// else 128, 256 or 512 by the frame size. <see cref="SetFrameBounds"/> sets it for each frame.
     /// </summary>
-    private readonly int suppliedScratchOffset;
+    private FrameLayout layout;
 
     /// <summary>
-    /// The final transformed planes retained between progressive passes. Plain frames have no retained planes.
+    /// Whether libjxl encodes the current frame in its streaming mode. See <see cref="UsesStreamingEncoding"/>.
     /// </summary>
-    private readonly JxlModularChannel[] progressiveChannels;
+    private bool streaming;
 
     /// <summary>
-    /// Five horizontally reduced rows per color component. Vertical squeeze needs the preceding odd row and two pairs.
+    /// The area of the image canvas that the current frame covers. An animation frame can cover only the pixels that changed.
+    /// The frame writers read the source pixels in this area and code a frame of its size.
     /// </summary>
-    private readonly Buffer2D<int>? squeezeRows;
-
-    /// <summary>
-    /// The number of color channels with two spare signed bits for reversible squeeze arithmetic.
-    /// </summary>
-    private readonly int squeezedComponents;
-
-    /// <summary>
-    /// The leading transformed channels encoded in the global stream instead of coding groups.
-    /// </summary>
-    private readonly int globalPrefixCount;
+    private Rectangle frameBounds;
 
     /// <summary>
     /// One converted pixel row, reused before the next source row is read.
@@ -80,9 +73,37 @@ internal sealed class JxlEncoderCore : IDisposable
     private readonly IMemoryOwner<float> floatRows;
 
     /// <summary>
+    /// The allocator of the scratch buffers of the entropy streams.
+    /// </summary>
+    private readonly MemoryAllocator memoryAllocator;
+
+    /// <summary>
+    /// The work buffers of the entropy code search. All entropy-coded streams of the image use them one after the other, so each buffer
+    /// is allocated once and grows only for a larger code.
+    /// </summary>
+    private readonly EntropyScratch entropyScratch;
+
+    /// <summary>
+    /// The tree learner of the modular streams. All trees of the image use its work buffers one after the other.
+    /// </summary>
+    private readonly JxlModularTreeLearner treeLearner;
+
+    /// <summary>
+    /// The tree storage of the streams with local trees, or <see langword="null"/> before the first local tree.
+    /// </summary>
+    private JxlModularEncoderTree? localTree;
+
+    /// <summary>
     /// The ordered byte lengths of the completed frame sections.
     /// </summary>
     private readonly IMemoryOwner<uint> sectionSizes;
+
+    /// <summary>
+    /// The coding groups of the current frame in the order of their sections, or <see langword="null"/> when every frame keeps the
+    /// natural order. A progressive frame writes its groups center first. The buffer holds the group count of the full frame, and
+    /// <see cref="SetFrameBounds"/> fills the first <see cref="FrameLayout.GroupCount"/> entries for each frame.
+    /// </summary>
+    private readonly IMemoryOwner<int>? groupOrder;
 
     /// <summary>
     /// The encoded image dimensions.
@@ -140,29 +161,9 @@ internal sealed class JxlEncoderCore : IDisposable
     private readonly bool alphaAssociated;
 
     /// <summary>
-    /// The number of coding groups across the image.
+    /// The number of entries in the section table of the current frame.
     /// </summary>
-    private readonly int groupColumns;
-
-    /// <summary>
-    /// The number of coding groups down the image.
-    /// </summary>
-    private readonly int groupRows;
-
-    /// <summary>
-    /// The total number of coding groups.
-    /// </summary>
-    private readonly int groupCount;
-
-    /// <summary>
-    /// The total number of DC groups.
-    /// </summary>
-    private readonly int dcGroupCount;
-
-    /// <summary>
-    /// The number of entries in the frame section table.
-    /// </summary>
-    private readonly int sectionCount;
+    private int sectionCount;
 
     /// <summary>
     /// The width of the reusable group storage.
@@ -230,9 +231,40 @@ internal sealed class JxlEncoderCore : IDisposable
     private readonly JxlEncoder encoder;
 
     /// <summary>
-    /// The payload stream during section construction, then the caller's stream during final emission.
+    /// The payload stream during section construction, then the codestream destination during final emission.
     /// </summary>
     private Stream outputStream;
+
+    /// <summary>
+    /// The caller's stream when the output uses the container. Then the codestream bytes go to <see cref="codestream"/> until
+    /// their box size is known. Otherwise <see langword="null"/>.
+    /// </summary>
+    private Stream? containerStream;
+
+    /// <summary>
+    /// The retained codestream bytes of the next codestream box when the output uses the container.
+    /// </summary>
+    private ChunkedMemoryStream? codestream;
+
+    /// <summary>
+    /// The number of partial codestream boxes written so far. It is the index of the next partial box.
+    /// </summary>
+    private uint partialCodestreamCount;
+
+    /// <summary>
+    /// The number of codestream bytes in the codestream boxes written so far. The frame index uses it for the frame offsets.
+    /// </summary>
+    private long codestreamLength;
+
+    /// <summary>
+    /// The EXIF data of the container, without the 4-byte TIFF header offset that starts the EXIF box, or <see langword="null"/>.
+    /// </summary>
+    private byte[]? exifData;
+
+    /// <summary>
+    /// The XMP payload of the container, or <see langword="null"/>.
+    /// </summary>
+    private byte[]? xmpPayload;
 
     /// <summary>
     /// The original compatible output profile, retained without a clone or a changed rendering intent.
@@ -248,6 +280,19 @@ internal sealed class JxlEncoderCore : IDisposable
     /// Whether the declared samples fit the format's signed 16-bit modular storage promise.
     /// </summary>
     private readonly bool narrowSamples;
+
+    /// <summary>
+    /// Whether the frame uses the fast lossless mode: effort 1, lossless, not progressive, one frame, and only color and alpha channels of
+    /// the same depth: integers of 8 or 16 bits, or binary16 floats as their 16-bit patterns. libjxl uses its fast lossless mode only at
+    /// effort 1 for these images. An animation, integers of another depth, or a frame index use the modular frame writer at effort 1,
+    /// as in libjxl.
+    /// </summary>
+    private readonly bool fastLossless;
+
+    /// <summary>
+    /// The effort of the frame tools. libjxl handles effort 1 only in its fast lossless mode. It codes every other frame at effort 2.
+    /// </summary>
+    private readonly int effort;
 
     /// <summary>
     /// Whether image features or displayed frame rates require a Level 10 container declaration.
@@ -300,9 +345,36 @@ internal sealed class JxlEncoderCore : IDisposable
     private readonly bool usesXyb;
 
     /// <summary>
-    /// The forward transform workspace and retained coefficients for lossy VarDCT frames.
+    /// The perceptual distance of lossy coding, or zero for lossless coding. A smaller positive distance than 0.05, the libjxl minimum
+    /// distance, is raised to 0.05.
     /// </summary>
-    private readonly JxlVarDctEncoder? varDct;
+    private readonly float distance;
+
+    /// <summary>
+    /// The factor by which the decoder upsamples the color of each frame: 1, or 2 for a lossy frame at a distance of 10 or more.
+    /// </summary>
+    private readonly int resampling;
+
+    /// <summary>
+    /// The forward transform workspace and retained coefficients of the current lossy VarDCT frame. The core owns one instance with the
+    /// image size. A cropped animation frame replaces it with an instance of the frame size while that frame is written.
+    /// </summary>
+    private JxlVarDctEncoder? varDct;
+
+    /// <summary>
+    /// The XYB transform of lossy coding, with the intensity target of the image.
+    /// </summary>
+    private readonly XybTransform xybTransform;
+
+    /// <summary>
+    /// Whether lossy coding gives the cleared colors of invisible samples the mean color of their neighbors.
+    /// </summary>
+    private readonly bool smoothsInvisible;
+
+    /// <summary>
+    /// Whether the current frame has patches. The frame writer sets it before <see cref="WriteFrameHeader"/> writes the patch flag.
+    /// </summary>
+    private bool hasPatches;
 
     /// <summary>
     /// Whether the image contains a displayed frame sequence.
@@ -471,6 +543,10 @@ internal sealed class JxlEncoderCore : IDisposable
 
         this.bitDepth = bitDepth;
         this.usesXyb = encoder.Distance > 0;
+        this.distance = this.usesXyb ? MathF.Max(encoder.Distance, .05F) : 0F;
+
+        // As in libjxl, a lossy image at a distance of 10 or more is coded at half size. The decoder upsamples the frame by two.
+        this.resampling = this.distance >= 10F ? 2 : 1;
         this.alphaBitDepth = alpha?.BitDepth ?? bitDepth;
         this.blackBitDepth = black?.BitDepth ?? bitDepth;
         this.alphaName = alpha?.Name ?? string.Empty;
@@ -516,16 +592,22 @@ internal sealed class JxlEncoderCore : IDisposable
         }
 
         this.componentCount = this.colorComponents + extraCount;
-        this.suppliedScratchOffset = Math.Max(encoder.ExtraChannels.Count - 1, 0);
 
-        // Unsqueezed integers need one sign bit. Squeeze reserves two further arithmetic bits;
-        // the native max_bitdepth + 2 < 16 rule includes that original sign bit.
-        this.narrowSamples = !this.usesXyb && bitDepth.ExponentBits == 0 && bitDepth.BitsPerSample <= (encoder.Progressive ? 12 : 14);
+        // Unsqueezed integers need one sign bit, and an RCT adds one bit. Squeeze reserves two further arithmetic bits, and it squeezes
+        // the extra channels too. The libjxl limit of bit depth + 2 < 16 includes that original sign bit.
+        int narrowBits = encoder.Progressive ? 12 : 14;
+        this.narrowSamples = !this.usesXyb && bitDepth.ExponentBits == 0 && bitDepth.BitsPerSample <= narrowBits;
+        this.fastLossless = encoder.Effort == 1 && !this.usesXyb && !encoder.Progressive && !this.hasBlack && encoder.ExtraChannels.Count == 0
+            && image.Frames.Count == 1 && !encoder.WriteFrameIndex
+            && ((bitDepth.ExponentBits == 0 && bitDepth.BitsPerSample is 8 or 16) || (bitDepth.ExponentBits == 5 && bitDepth.BitsPerSample == 16))
+            && this.alphaBitDepth == bitDepth;
+
+        this.effort = this.fastLossless || encoder.Effort != 1 ? encoder.Effort : 2;
         bool hasBlackChannel = false;
 
         foreach (JxlExtraChannelMetadata channel in this.extraChannels)
         {
-            this.narrowSamples &= channel.BitDepth.ExponentBits == 0 && channel.BitDepth.BitsPerSample <= 14;
+            this.narrowSamples &= channel.BitDepth.ExponentBits == 0 && channel.BitDepth.BitsPerSample <= narrowBits;
             hasBlackChannel |= channel.Type == JxlExtraChannelType.Black;
         }
 
@@ -550,6 +632,7 @@ internal sealed class JxlEncoderCore : IDisposable
         {
             PixelColorType sampleColorType = this.hasBlack
                 ? PixelColorType.CMYK : this.colorType == JxlColorType.Luminance ? PixelColorType.Luminance : PixelColorType.RGB;
+
             this.profile = IccProfile.GetCompatibleProfileForEncoding(
                 sourceProfile, sampleColorType, configuration.MemoryAllocator, out profileConverter);
         }
@@ -595,15 +678,18 @@ internal sealed class JxlEncoderCore : IDisposable
         // Named coordinates have exact format constants. Custom coordinates use signed millionths.
         this.whitePoint = whitePoint == KnownIlluminants.D65Chromaticity || whitePoint == KnownIlluminants.EChromaticity
             || whitePoint == KnownIlluminants.DciP3Chromaticity ? whitePoint : QuantizeChromaticity(whitePoint);
+
         this.primaries = primaries.Equals(srgbPrimaries) || primaries.Equals(KnownRgbWorkingSpaces.Rec2020.ChromaticityCoordinates)
             || primaries.Equals(KnownRgbWorkingSpaces.DisplayP3.ChromaticityCoordinates) ? primaries
             : new(QuantizeChromaticity(primaries.R), QuantizeChromaticity(primaries.G), QuantizeChromaticity(primaries.B));
+
         this.transferCharacteristics = useWorkingRgb ? CicpTransferCharacteristics.Iec61966_2_1 : metadata.TransferCharacteristics ?? (byte)transfer switch
         {
             1 or 6 or 14 or 15 => CicpTransferCharacteristics.ItuRBt709_6,
             8 or 13 or 16 or 17 or 18 => transfer,
             _ => CicpTransferCharacteristics.Iec61966_2_1
         };
+
         this.gamma = useWorkingRgb ? null : metadata.Gamma is Rational gamma ? (uint)Math.Round(gamma.ToDouble() * 10_000_000D)
             : metadata.TransferCharacteristics is null && (byte)transfer is 4 or 5
                 ? (uint)Math.Round(10_000_000D * 5D / ((byte)transfer == 4 ? 11D : 14D)) : null;
@@ -617,7 +703,7 @@ internal sealed class JxlEncoderCore : IDisposable
 
         this.intensityTarget = HalfTypeHelper.Unpack(HalfTypeHelper.Pack(useWorkingRgb ? defaultIntensity : metadata.IntensityTarget ?? defaultIntensity));
         XybTransform iso = KnownXybTransforms.Iso18181;
-        XybTransform xybTransform = new(iso.Forward, iso.Inverse, iso.Biases, this.intensityTarget);
+        this.xybTransform = new(iso.Forward, iso.Inverse, iso.Biases, this.intensityTarget);
         RgbWorkingSpace targetWorkingSpace = this.usesXyb || this.profile is not null ? KnownRgbWorkingSpaces.SRgb
             : JxlColorConverterBase.GetWorkingSpace(
                 this.whitePoint,
@@ -628,18 +714,21 @@ internal sealed class JxlEncoderCore : IDisposable
                 this.usesXyb);
 
         this.colorConverter = JxlColorConverterBase.CreateForEncoding(
-            this.colorType, this.usesXyb, xybTransform, this.hasBlack, targetWorkingSpace);
+            this.colorType, this.usesXyb, this.xybTransform, this.hasBlack, targetWorkingSpace);
 
-        this.groupWidth = encoder.Progressive && !this.usesXyb ? size.Width : Math.Min(size.Width, GroupDimension);
-        this.groupHeight = encoder.Progressive && !this.usesXyb ? 1 : Math.Min(size.Height, GroupDimension);
-        this.groupColumns = ((size.Width - 1) / GroupDimension) + 1;
-        this.groupRows = ((size.Height - 1) / GroupDimension) + 1;
-        this.groupCount = checked(this.groupColumns * this.groupRows);
+        // The full image frame sets the layout and the section count that size the retained section lengths. A cropped animation
+        // frame has at most as many sections.
+        this.SetFrameBounds(new Rectangle(Point.Empty, size));
 
-        // Each DC group spans eight coding groups on each axis. A single coding group combines every section.
-        this.dcGroupCount = checked((((this.groupColumns - 1) / 8) + 1) * (((this.groupRows - 1) / 8) + 1));
-        this.sectionCount = this.groupCount == 1 && !encoder.Progressive ? 1
-            : checked(2 + this.dcGroupCount + (this.groupCount * (encoder.Progressive ? this.usesXyb ? 3 : 2 : 1)));
+        // As in libjxl, the cleared colors of the invisible samples of an image with unassociated alpha get the mean color of
+        // their neighbors. That makes the frame smaller.
+        this.smoothsInvisible = encoder.TransparentColorMode == TransparentColorMode.Clear && hasAlpha && !this.alphaAssociated
+            && (this.suppliedAlphaIndex >= 0 || image.PixelType.AlphaRepresentation == PixelAlphaRepresentation.Unassociated);
+
+        // Modular and VarDCT frames convert the image row by row into whole-image planes, so their scratch rows span the image width.
+        // The fast lossless mode converts each coding group.
+        this.groupWidth = this.fastLossless ? Math.Min(size.Width, GroupDimension) : size.Width;
+        this.groupHeight = this.fastLossless ? Math.Min(size.Height, GroupDimension) : 1;
 
         MemoryAllocator allocator = configuration.MemoryAllocator;
 
@@ -653,18 +742,20 @@ internal sealed class JxlEncoderCore : IDisposable
         Buffer2D<int>? samples = null;
         IMemoryOwner<Vector4>? pixelRow = null;
         IMemoryOwner<float>? floatRows = null;
-        JxlModularChannel[] progressiveChannels = [];
-        Buffer2D<int>? squeezeRows = null;
         Buffer2D<float>? expandedAlpha = null;
         JxlUpsampler? alphaUpsampler = null;
         JxlVarDctEncoder? varDct = null;
+        IMemoryOwner<int>? groupOrder = null;
+        this.memoryAllocator = allocator;
+        this.entropyScratch = new EntropyScratch(allocator);
+        this.treeLearner = new JxlModularTreeLearner(allocator);
 
         try
         {
-            // Modular colors and derived channels stay live together until group coding ends. Supplied channels
-            // share one sequential scratch plane. VarDCT owns its colors and derived alpha, so it needs this
-            // scratch only when supplied channels exist. Do not reserve another derived-alpha plane here.
-            int samplePlanes = this.usesXyb ? Math.Min(encoder.ExtraChannels.Count, 1) : this.componentCount - this.suppliedScratchOffset;
+            // A fast lossless frame converts each component into a group plane, and it has no supplied channels. Other frames convert
+            // straight into their own planes and channels. They need only one carrier row, which holds the quantized supplied alpha
+            // before its reconstruction.
+            int samplePlanes = this.fastLossless ? this.componentCount : this.suppliedAlphaIndex >= 0 ? 1 : 0;
 
             if (samplePlanes != 0)
             {
@@ -698,55 +789,14 @@ internal sealed class JxlEncoderCore : IDisposable
 
             if (this.usesXyb)
             {
-                // DC sections precede AC sections. Retain quantized coefficients and pixel-derived alpha,
-                // but reuse one float group for color conversion and the forward DCT across the whole frame.
-                varDct = new(allocator, size, encoder.Distance, this.derivedAlphaIndex >= 0);
-
-                for (int c = 0; c < extraCount; c++)
-                {
-                    JxlModularChannelLayout layout = this.GetExtraChannelLayout(c);
-
-                    if (c != this.globalPrefixCount || layout.Width > GroupDimension || layout.Height > GroupDimension)
-                    {
-                        break;
-                    }
-
-                    this.globalPrefixCount++;
-                }
+                varDct = this.CreateVarDct(size);
             }
-            else if (encoder.Progressive)
+
+            // As cjxl does with its progressive option, every progressive frame writes its groups center first. A cropped animation
+            // frame has at most as many groups as the full frame.
+            if (encoder.Progressive)
             {
-                // Squeeze adds two signed arithmetic bits. Raw float carriers and wide integers retain their
-                // original bits in the final pass. Quantized XYB already has the required signed headroom.
-                this.squeezedComponents = this.usesXyb || (bitDepth.ExponentBits == 0 && bitDepth.BitsPerSample < 30)
-                    ? this.colorComponents : 0;
-                int colors = this.squeezedComponents;
-                progressiveChannels = new JxlModularChannel[this.componentCount + (2 * colors)];
-                int halfWidth = (size.Width + 1) / 2;
-                int halfHeight = (size.Height + 1) / 2;
-
-                for (int c = 0; c < progressiveChannels.Length; c++)
-                {
-                    // In-place horizontal then vertical squeeze orders averages, vertical details, horizontal
-                    // details, and unchanged channels. Their combined sample count equals the original image.
-                    JxlModularChannelLayout layout = c < colors
-                        ? new(new Size(halfWidth, halfHeight), 1, 1)
-                        : c < 2 * colors ? new(new Size(halfWidth, size.Height / 2), 1, 1)
-                        : c < 3 * colors ? new(new Size(size.Width / 2, size.Height), 1, 0)
-                        : c < (2 * colors) + this.colorComponents ? new(size, 0, 0)
-                        : this.GetExtraChannelLayout(c - (2 * colors) - this.colorComponents);
-                    progressiveChannels[c] = JxlModularChannel.Allocate(allocator, layout, false, AllocationOptions.None);
-
-                    if (c == this.globalPrefixCount && layout.Width <= GroupDimension && layout.Height <= GroupDimension)
-                    {
-                        this.globalPrefixCount++;
-                    }
-                }
-
-                if (colors != 0)
-                {
-                    squeezeRows = allocator.Allocate2D<int>(halfWidth, 5 * colors);
-                }
+                groupOrder = allocator.Allocate<int>(this.layout.GroupCount);
             }
 
             // Sections with no selected samples emit no header. Clean lengths keep those TOC entries at zero.
@@ -754,15 +804,10 @@ internal sealed class JxlEncoderCore : IDisposable
         }
         catch
         {
+            groupOrder?.Dispose();
             varDct?.Dispose();
             alphaUpsampler?.Dispose();
             expandedAlpha?.Dispose();
-            squeezeRows?.Dispose();
-
-            foreach (JxlModularChannel channel in progressiveChannels)
-            {
-                channel.Dispose();
-            }
 
             // The core owns its buffers only after construction succeeds. A failed rent returns the local owners.
             floatRows?.Dispose();
@@ -775,11 +820,172 @@ internal sealed class JxlEncoderCore : IDisposable
         this.samples = samples;
         this.pixelRow = pixelRow;
         this.floatRows = floatRows;
-        this.progressiveChannels = progressiveChannels;
-        this.squeezeRows = squeezeRows;
         this.expandedAlpha = expandedAlpha;
         this.alphaUpsampler = alphaUpsampler;
         this.varDct = varDct;
+        this.groupOrder = groupOrder;
+    }
+
+    /// <summary>
+    /// Gets the group of each group section of a pass of the current frame, in the order of the frame data, or empty for the natural
+    /// order.
+    /// </summary>
+    private ReadOnlySpan<int> GroupOrder => this.groupOrder is null ? [] : this.groupOrder.Memory.Span[..this.layout.GroupCount];
+
+    /// <summary>
+    /// Gets a value indicating whether libjxl encodes a frame in its streaming mode with its default buffering setting.
+    /// </summary>
+    /// <param name="effort">The encoder effort from 1 to 10.</param>
+    /// <param name="distance">The perceptual distance, or 0 for lossless coding.</param>
+    /// <param name="progressive">Whether the frame is progressive: progressive AC passes, or a progressive lossless frame.</param>
+    /// <param name="resampling">The factor by which the decoder upsamples the frame.</param>
+    /// <param name="groupCount">The number of groups of the frame.</param>
+    /// <returns><see langword="true"/> when libjxl uses the streaming mode.</returns>
+    /// <remarks>
+    /// <para>
+    /// libjxl keeps the whole frame for effort 10, for efforts 8 and 9 at a distance of more than 0.5, and for effort 7 at a distance
+    /// of 3 or more. It also keeps the whole frame when the frame has at most 8 groups, when it is progressive, or when it is
+    /// resampled. Otherwise it encodes the frame in its streaming mode. That mode has no patch search and no butteraugli search.
+    /// </para>
+    /// <para>
+    /// libjxl also keeps the whole frame for LF frames and a lossy palette. The encoder does not write those features.
+    /// </para>
+    /// </remarks>
+    private static bool UsesStreamingEncoding(int effort, float distance, bool progressive, int resampling, int groupCount)
+    {
+        if (effort == 10 || (effort >= 8 && distance > .5F) || (effort == 7 && distance >= 3F))
+        {
+            return false;
+        }
+
+        return groupCount > 8 && !progressive && resampling == 1;
+    }
+
+    /// <summary>
+    /// Sets the area of the next frame on the image canvas, its group layout, its streaming mode, its section count and its group order.
+    /// </summary>
+    /// <param name="bounds">The area of the image canvas that the frame covers.</param>
+    /// <remarks>
+    /// libjxl selects these values by the frame size, so a cropped animation frame can get another layout than the image.
+    /// A modular frame selects its group size by the frame size. VarDCT and fast lossless frames use 256 pixels. The groups of a
+    /// resampled frame cover the coded frame.
+    /// </remarks>
+    private void SetFrameBounds(Rectangle bounds)
+    {
+        Size size = bounds.Size;
+        bool modularFrame = !this.usesXyb && !this.fastLossless;
+        Size codedSize = new(((size.Width - 1) / this.resampling) + 1, ((size.Height - 1) / this.resampling) + 1);
+        this.frameBounds = bounds;
+        this.layout = new FrameLayout(codedSize, modularFrame ? FrameLayout.GetModularGroupSizeShift(size) : 1);
+        this.streaming = UsesStreamingEncoding(this.effort, this.distance, this.encoder.Progressive, this.resampling, this.layout.GroupCount);
+
+        // A progressive VarDCT frame has three passes, a progressive modular frame two.
+        this.sectionCount = this.layout.GetSectionCount(this.encoder.Progressive ? this.usesXyb ? 3 : 2 : 1);
+
+        // The constructor sets the first bounds before it allocates the order. Each frame sets its bounds again before it is written.
+        if (this.groupOrder is not null)
+        {
+            GetCenterFirstOrder(this.layout, this.groupOrder.Memory.Span[..this.layout.GroupCount], this.memoryAllocator);
+        }
+    }
+
+    /// <summary>
+    /// Gets the center-first order of the coding groups of a frame, as libjxl sorts them for a progressive frame.
+    /// </summary>
+    /// <param name="layout">The group layout of the frame.</param>
+    /// <param name="order">The destination with one entry for each group. Entry k receives the group of the k-th section of each pass.</param>
+    /// <param name="allocator">The allocator of the sort keys.</param>
+    /// <remarks>
+    /// The groups go in concentric squares around the group that holds the frame center, in clockwise order. Each square starts on the
+    /// side of the center group that is nearest to the frame center. The square of a group is its largest axis distance to the center
+    /// group, so the order shows the center of the frame first.
+    /// </remarks>
+    private static void GetCenterFirstOrder(in FrameLayout layout, Span<int> order, MemoryAllocator allocator)
+    {
+        // The frame center, and the center of the group that holds it.
+        long dimension = layout.GroupDimension;
+        long imageX = layout.Size.Width / 2;
+        long imageY = layout.Size.Height / 2;
+        long centerX = (imageX / dimension * dimension) + (dimension / 2);
+        long centerY = (imageY / dimension * dimension) + (dimension / 2);
+
+        // The side of the center group that is nearest to the frame center: 0 left, 1 bottom, 2 right, 3 top. The angle of each group
+        // turns by a quarter for each side, so the squares start on that side. The double arithmetic keeps the rounding of the
+        // reference, because a diagonal group can be at the wrap of the remainder.
+        double direction = -Math.Atan2(imageY - centerY, imageX - centerX);
+        long side = (long)(((direction + (5 * Math.PI / 4)) % (2 * Math.PI)) * 2 / Math.PI);
+        double start = side * (Math.PI / 2);
+
+        using IMemoryOwner<GroupKey> keyOwner = allocator.Allocate<GroupKey>(order.Length);
+        Span<GroupKey> keys = keyOwner.Memory.Span[..order.Length];
+        for (int group = 0; group < keys.Length; group++)
+        {
+            long dx = ((group % layout.GroupColumns) * dimension) + (dimension / 2) - centerX;
+            long dy = ((group / layout.GroupColumns) * dimension) + (dimension / 2) - centerY;
+            double angle = Math.IEEERemainder(Math.Atan2(dy, dx) + (Math.PI / 4) + start, 2 * Math.PI);
+            keys[group] = new GroupKey(Math.Max(Math.Abs(dx), Math.Abs(dy)), angle, group);
+        }
+
+        // Two groups have the same square and the same angle only when they are the same group, so the sort order is unique.
+        keys.Sort();
+        for (int i = 0; i < keys.Length; i++)
+        {
+            order[i] = keys[i].Group;
+        }
+    }
+
+    /// <summary>
+    /// Creates the VarDCT workspace of a lossy frame with the streaming mode of the current frame.
+    /// </summary>
+    /// <param name="size">The frame size before resampling.</param>
+    /// <returns>The workspace. The caller owns it.</returns>
+    /// <remarks>
+    /// The VarDCT frame keeps the whole-frame XYB planes and the quantized frame data until all sections are written.
+    /// </remarks>
+    private JxlVarDctEncoder CreateVarDct(Size size)
+    {
+        // As in libjxl, the butteraugli search maps the value one to 80 nits, or to the intensity target for PQ and HLG.
+        // The test reads the transfer function of the image header. The header signals PQ or HLG only when it has no ICC
+        // profile and no gamma. The encoder writes the profile or the gamma in place of the transfer function.
+        bool headerSignalsPqOrHlg = this.profile is null && this.gamma is null
+            && this.transferCharacteristics is CicpTransferCharacteristics.SmpteSt2084 or CicpTransferCharacteristics.AribStdB67;
+
+        float butteraugliIntensity = headerSignalsPqOrHlg ? this.intensityTarget : 80F;
+
+        // A resampled frame uses a quarter of the distance plus 0.25. That gives about the same bits per pixel as the image
+        // distance at full size.
+        float frameDistance = this.resampling == 1 ? this.distance : (this.distance * .25F) + .25F;
+
+        // cjxl turns patches off with its progressive option. With patches, the decoder requires that every extra channel has the
+        // upsampling of the color. A resampled extra channel with a dimension shift of 2 or more has a larger upsampling.
+        bool allowsPatches = !this.encoder.Progressive;
+        foreach (JxlExtraChannelMetadata channel in this.extraChannels)
+        {
+            allowsPatches &= this.resampling == 1 || channel.DimensionShift <= 1;
+        }
+
+        // A progressive frame reads its DC from an LF frame, as with the progressive DC of cjxl. libjxl writes no LF frame for an image
+        // with extra channels or for a resampled frame. An LF frame has no crop fields and always covers the image, so a cropped
+        // animation frame codes its own DC. The LF frame has one sample for each block.
+        bool usesLfFrame = this.encoder.Progressive && this.extraChannels.Length == 0 && this.resampling == 1 && size == this.size;
+        Size blocks = new(((size.Width - 1) / 8) + 1, ((size.Height - 1) / 8) + 1);
+
+        return new JxlVarDctEncoder(
+            this.memoryAllocator,
+            size,
+            this.resampling,
+            frameDistance,
+            this.distance,
+            this.effort,
+            this.bitDepth.BitsPerSample,
+            this.extraChannels.Length,
+            this.streaming,
+            allowsPatches,
+            usesLfFrame,
+            FrameLayout.GetModularGroupSizeShift(blocks),
+            this.smoothsInvisible,
+            this.xybTransform,
+            new JxlButteraugliParameters(1F, 1F, butteraugliIntensity));
     }
 
     /// <summary>
@@ -793,11 +999,11 @@ internal sealed class JxlEncoderCore : IDisposable
     {
         cancellationToken.ThrowIfCancellationRequested();
         this.PrepareAnimation(image);
-        this.WriteContainerMetadata(image.Metadata);
+        this.WriteContainerHeader(image.Metadata);
 
         if (this.usesXyb)
         {
-            this.EncodeAlpha(image, default(JxlSampleConverter.Binary32Operator), cancellationToken);
+            this.EncodeAlpha<TPixel, JxlSampleConverter.Binary32Operator, EmptyState>(image, default, cancellationToken);
             return;
         }
 
@@ -805,27 +1011,39 @@ internal sealed class JxlEncoderCore : IDisposable
 
         if (bitDepth.ExponentBits == 0 && bitDepth.BitsPerSample < 23)
         {
-            this.EncodeAlpha(image, new JxlSampleConverter.IntegerEncodingOperator(bitDepth.BitsPerSample), cancellationToken);
+            this.EncodeAlpha<TPixel, JxlSampleConverter.IntegerEncodingOperator, JxlSampleConverter.IntegerEncodingOperator>(
+                image,
+                new JxlSampleConverter.IntegerEncodingOperator(bitDepth.BitsPerSample),
+                cancellationToken);
         }
         else if (bitDepth.ExponentBits == 0)
         {
-            this.EncodeAlpha(image, new JxlSampleConverter.AccurateIntegerEncodingOperator(bitDepth.BitsPerSample), cancellationToken);
+            this.EncodeAlpha<TPixel, JxlSampleConverter.AccurateIntegerEncodingOperator, JxlSampleConverter.AccurateIntegerEncodingOperator>(
+                image,
+                new JxlSampleConverter.AccurateIntegerEncodingOperator(bitDepth.BitsPerSample),
+                cancellationToken);
         }
         else if (bitDepth.BitsPerSample == 32)
         {
-            this.EncodeAlpha(image, default(JxlSampleConverter.Binary32Operator), cancellationToken);
+            this.EncodeAlpha<TPixel, JxlSampleConverter.Binary32Operator, EmptyState>(image, default, cancellationToken);
         }
         else if (bitDepth.BitsPerSample == 16 && bitDepth.ExponentBits == 5)
         {
-            this.EncodeAlpha(image, default(JxlSampleConverter.HalfEncodingOperator), cancellationToken);
+            this.EncodeAlpha<TPixel, JxlSampleConverter.HalfEncodingOperator, EmptyState>(image, default, cancellationToken);
         }
         else if (bitDepth.ExponentBits == 8)
         {
-            this.EncodeAlpha(image, new JxlSampleConverter.Exponent8EncodingOperator(bitDepth.BitsPerSample), cancellationToken);
+            this.EncodeAlpha<TPixel, JxlSampleConverter.Exponent8EncodingOperator, JxlSampleConverter.Exponent8EncodingOperator>(
+                image,
+                new JxlSampleConverter.Exponent8EncodingOperator(bitDepth.BitsPerSample),
+                cancellationToken);
         }
         else
         {
-            this.EncodeAlpha(image, new JxlSampleConverter.CustomFloatEncodingOperator(bitDepth), cancellationToken);
+            this.EncodeAlpha<TPixel, JxlSampleConverter.CustomFloatEncodingOperator, JxlSampleConverter.CustomFloatEncodingOperator>(
+                image,
+                new JxlSampleConverter.CustomFloatEncodingOperator(bitDepth),
+                cancellationToken);
         }
     }
 
@@ -835,18 +1053,16 @@ internal sealed class JxlEncoderCore : IDisposable
         this.varDct?.Dispose();
         this.alphaUpsampler?.Dispose();
         this.expandedAlpha?.Dispose();
-        this.squeezeRows?.Dispose();
-
-        foreach (JxlModularChannel channel in this.progressiveChannels)
-        {
-            channel.Dispose();
-        }
-
         this.sectionSizes.Dispose();
+        this.groupOrder?.Dispose();
         this.floatRows.Dispose();
         this.pixelRow.Dispose();
         this.samples?.Dispose();
         this.payload.Dispose();
+        this.codestream?.Dispose();
+        this.entropyScratch.Dispose();
+        this.treeLearner.Dispose();
+        this.localTree?.Dispose();
     }
 
     /// <summary>
@@ -969,6 +1185,7 @@ internal sealed class JxlEncoderCore : IDisposable
         ulong denominator = (ulong)Int128.Abs(delay.Denominator);
         UInt128 ticks = (UInt128)numerator * this.ticksPerSecondNumerator
             / ((UInt128)denominator * this.ticksPerSecondDenominator);
+
         uint duration = (uint)UInt128.Min(ticks, uint.MaxValue);
 
         // A non-final zero duration denotes a hidden reference frame. Source image frames are displayed.
@@ -976,27 +1193,37 @@ internal sealed class JxlEncoderCore : IDisposable
     }
 
     /// <summary>
-    /// Writes the required level declaration and retained ancillary metadata before the final codestream box.
+    /// Writes the container signature, the file type box and the level box when the output needs the container. Then sends the
+    /// codestream to the retained codestream stream, so that each codestream box gets its exact size.
     /// </summary>
     /// <param name="metadata">The source image metadata, borrowed without changes.</param>
-    private void WriteContainerMetadata(SixLabors.ImageSharp.Metadata.ImageMetadata metadata)
+    /// <remarks>
+    /// libjxl uses the container when the image has metadata boxes, a frame index or needs Level 10. It writes the codestream headers in a first
+    /// partial codestream box before the metadata boxes. It writes each frame in a partial codestream box, or the whole codestream
+    /// in one complete codestream box when no partial box comes before the last frame. Each box has its size.
+    /// </remarks>
+    private void WriteContainerHeader(SixLabors.ImageSharp.Metadata.ImageMetadata metadata)
     {
         byte[]? exif = this.encoder.SkipMetadata ? null : metadata.ExifProfile?.GetDataForEncoding();
         byte[]? xmp = this.encoder.SkipMetadata ? null : metadata.XmpProfile?.GetDataForEncoding();
 
-        if (exif is null && xmp is null && !this.requiresLevelTen)
+        // The frame index is a box, so it also needs the container.
+        if (exif is null && xmp is null && !this.requiresLevelTen && !this.encoder.WriteFrameIndex)
         {
             return;
         }
 
         this.outputStream.Write(JxlConstants.ContainerSignature);
-        Span<byte> header = stackalloc byte[20];
+
+        // The ftyp box has 20 bytes. The repository has no 20-element inline array, so the box uses 20 of the 24 bytes.
+        InlineArray24<byte> storage = default;
+        Span<byte> header = storage;
         BinaryPrimitives.WriteUInt32BigEndian(header, 20);
         BinaryPrimitives.WriteUInt32BigEndian(header[4..], JxlConstants.FileTypeBox);
         BinaryPrimitives.WriteUInt32BigEndian(header[8..], JxlConstants.MajorBrand);
         BinaryPrimitives.WriteUInt32BigEndian(header[12..], 0);
         BinaryPrimitives.WriteUInt32BigEndian(header[16..], JxlConstants.MajorBrand);
-        this.outputStream.Write(header);
+        this.outputStream.Write(header[..20]);
 
         if (this.requiresLevelTen)
         {
@@ -1008,27 +1235,100 @@ internal sealed class JxlEncoderCore : IDisposable
             this.outputStream.Write(header[..9]);
         }
 
-        if (exif is not null)
+        this.exifData = exif;
+        this.xmpPayload = xmp;
+        this.containerStream = this.outputStream;
+        this.codestream = new ChunkedMemoryStream(this.memoryAllocator);
+        this.outputStream = this.codestream;
+    }
+
+    /// <summary>
+    /// Writes the retained codestream bytes and the bytes that follow them in one codestream box.
+    /// </summary>
+    /// <param name="container">The caller's stream.</param>
+    /// <param name="followingLength">The number of codestream bytes that the caller writes after this method returns.</param>
+    /// <param name="last">Whether the box holds the end of the codestream.</param>
+    /// <param name="cancellationToken">The token checked during the transfer.</param>
+    private void WriteCodestreamBox(Stream container, long followingLength, bool last, CancellationToken cancellationToken)
+    {
+        ChunkedMemoryStream codestream = this.codestream!;
+        long retained = codestream.Position;
+
+        // The last box is a complete codestream box when no partial box comes before it. A partial box starts with its 4-byte index.
+        // The high bit of the index marks the last partial box.
+        bool complete = last && this.partialCodestreamCount == 0;
+        long contentLength = retained + followingLength + (complete ? 0 : 4);
+        this.codestreamLength += retained + followingLength;
+
+        // The longest header has a 16-byte box header and a 4-byte partial index. It fits in the 24-byte inline array.
+        InlineArray24<byte> storage = default;
+        Span<byte> header = storage;
+        int headerLength;
+        if (contentLength + 8 <= uint.MaxValue)
         {
-            BinaryPrimitives.WriteUInt32BigEndian(header, checked((uint)exif.Length + 12U));
-            BinaryPrimitives.WriteUInt32BigEndian(header[4..], JxlConstants.ExifBox);
-            BinaryPrimitives.WriteUInt32BigEndian(header[8..], 0);
-            this.outputStream.Write(header[..12]);
-            this.outputStream.Write(exif);
+            BinaryPrimitives.WriteUInt32BigEndian(header, (uint)(contentLength + 8));
+            BinaryPrimitives.WriteUInt32BigEndian(header[4..], complete ? JxlConstants.CompleteCodestreamBox : JxlConstants.PartialCodestreamBox);
+            headerLength = 8;
+        }
+        else
+        {
+            // A box of 2^32 bytes or more has the size 1 and the 64-bit size after its type.
+            BinaryPrimitives.WriteUInt32BigEndian(header, 1);
+            BinaryPrimitives.WriteUInt32BigEndian(header[4..], complete ? JxlConstants.CompleteCodestreamBox : JxlConstants.PartialCodestreamBox);
+            BinaryPrimitives.WriteUInt64BigEndian(header[8..], (ulong)(contentLength + 16));
+            headerLength = 16;
         }
 
-        if (xmp is not null)
+        if (!complete)
         {
-            BinaryPrimitives.WriteUInt32BigEndian(header, checked((uint)xmp.Length + 8U));
-            BinaryPrimitives.WriteUInt32BigEndian(header[4..], JxlConstants.XmlBox);
-            this.outputStream.Write(header[..8]);
-            this.outputStream.Write(xmp);
+            BinaryPrimitives.WriteUInt32BigEndian(header[headerLength..], this.partialCodestreamCount++ | (last ? 0x80000000U : 0U));
+            headerLength += 4;
         }
 
-        // The final box extends to EOF. The codec can write its codestream directly without another retained copy.
-        BinaryPrimitives.WriteUInt32BigEndian(header, 0);
-        BinaryPrimitives.WriteUInt32BigEndian(header[4..], JxlConstants.CompleteCodestreamBox);
-        this.outputStream.Write(header[..8]);
+        container.Write(header[..headerLength]);
+        codestream.WriteTo(container, retained, cancellationToken);
+        codestream.Position = 0;
+    }
+
+    /// <summary>
+    /// Writes one metadata box as a Brotli-compressed box, as libjxl writes metadata boxes by default.
+    /// </summary>
+    /// <param name="container">The caller's stream.</param>
+    /// <param name="type">The type of the metadata box.</param>
+    /// <param name="zeroCount">The number of zero bytes, at most 4, that start the box content before the data.</param>
+    /// <param name="data">The data of the box content, or <see langword="null"/> when the image has no such metadata.</param>
+    /// <remarks>
+    /// The Brotli box holds the original box type, then the Brotli stream of the content. libjxl compresses at quality 4 with the
+    /// default window of 22 bits.
+    /// </remarks>
+    private void WriteCompressedMetadataBox(Stream container, uint type, int zeroCount, byte[]? data)
+    {
+        if (data is null)
+        {
+            return;
+        }
+
+        int contentLength = zeroCount + data.Length;
+        using IMemoryOwner<byte> compressedOwner = this.memoryAllocator.Allocate<byte>(BrotliEncoder.GetMaxCompressedLength(contentLength));
+        Span<byte> compressed = compressedOwner.Memory.Span;
+
+        // One Brotli stream compresses the zero bytes, then the data, so the content needs no joined copy. The buffer has the maximum
+        // compressed length of the content, so the final call completes the stream.
+        using BrotliEncoder brotli = new(4, 22);
+        ReadOnlySpan<byte> zeros = [0, 0, 0, 0];
+        _ = brotli.Compress(zeros[..zeroCount], compressed, out _, out int zeroBytes, false);
+        _ = brotli.Compress(data, compressed[zeroBytes..], out _, out int dataBytes, true);
+        int compressedLength = zeroBytes + dataBytes;
+
+        // An array length is at most int.MaxValue, and the compressed length is at most the maximum compressed length. Thus the box size
+        // fits in the 32-bit size field.
+        InlineArray12<byte> storage = default;
+        Span<byte> header = storage;
+        BinaryPrimitives.WriteUInt32BigEndian(header, (uint)compressedLength + 12U);
+        BinaryPrimitives.WriteUInt32BigEndian(header[4..], JxlConstants.CompressedMetadataBox);
+        BinaryPrimitives.WriteUInt32BigEndian(header[8..], type);
+        container.Write(header);
+        container.Write(compressed[..compressedLength]);
     }
 
     /// <summary>
@@ -1044,16 +1344,17 @@ internal sealed class JxlEncoderCore : IDisposable
     /// </summary>
     /// <typeparam name="TPixel">The source pixel type.</typeparam>
     /// <typeparam name="TColor">The prepared color packing operation.</typeparam>
+    /// <typeparam name="TColorState">The type of the prepared state of <typeparamref name="TColor"/>.</typeparam>
     /// <param name="image">The source frame.</param>
-    /// <param name="color">The prepared color operation.</param>
+    /// <param name="colorState">The prepared state of the color operation.</param>
     /// <param name="cancellationToken">The token checked during encoding.</param>
-    private void EncodeAlpha<TPixel, TColor>(Image<TPixel> image, TColor color, CancellationToken cancellationToken)
+    private void EncodeAlpha<TPixel, TColor, TColorState>(Image<TPixel> image, in TColorState colorState, CancellationToken cancellationToken)
         where TPixel : unmanaged, IPixel<TPixel>
-        where TColor : struct, JxlSampleConverter.IConversionOperator<float, int>
+        where TColor : struct, JxlSampleConverter.IConversionOperator<float, int, TColorState>
     {
         if (!this.hasAlpha || (!this.usesXyb && this.alphaBitDepth == this.bitDepth))
         {
-            this.EncodeBlack(image, this.outputStream, color, color, cancellationToken);
+            this.EncodeBlack<TPixel, TColor, TColorState, TColor, TColorState>(image, this.outputStream, in colorState, in colorState, cancellationToken);
             return;
         }
 
@@ -1061,32 +1362,58 @@ internal sealed class JxlEncoderCore : IDisposable
 
         if (bitDepth.ExponentBits == 0 && bitDepth.BitsPerSample < 23)
         {
-            this.EncodeBlack(image, this.outputStream, color, new JxlSampleConverter.IntegerEncodingOperator(bitDepth.BitsPerSample), cancellationToken);
+            this.EncodeBlack<TPixel, TColor, TColorState, JxlSampleConverter.IntegerEncodingOperator, JxlSampleConverter.IntegerEncodingOperator>(
+                image,
+                this.outputStream,
+                in colorState,
+                new JxlSampleConverter.IntegerEncodingOperator(bitDepth.BitsPerSample),
+                cancellationToken);
         }
         else if (bitDepth.ExponentBits == 0)
         {
-            this.EncodeBlack(
+            this.EncodeBlack<TPixel, TColor, TColorState, JxlSampleConverter.AccurateIntegerEncodingOperator,
+                JxlSampleConverter.AccurateIntegerEncodingOperator>(
                 image,
                 this.outputStream,
-                color,
+                in colorState,
                 new JxlSampleConverter.AccurateIntegerEncodingOperator(bitDepth.BitsPerSample),
                 cancellationToken);
         }
         else if (bitDepth.BitsPerSample == 32)
         {
-            this.EncodeBlack(image, this.outputStream, color, default(JxlSampleConverter.Binary32Operator), cancellationToken);
+            this.EncodeBlack<TPixel, TColor, TColorState, JxlSampleConverter.Binary32Operator, EmptyState>(
+                image,
+                this.outputStream,
+                in colorState,
+                default,
+                cancellationToken);
         }
         else if (bitDepth.BitsPerSample == 16 && bitDepth.ExponentBits == 5)
         {
-            this.EncodeBlack(image, this.outputStream, color, default(JxlSampleConverter.HalfEncodingOperator), cancellationToken);
+            this.EncodeBlack<TPixel, TColor, TColorState, JxlSampleConverter.HalfEncodingOperator, EmptyState>(
+                image,
+                this.outputStream,
+                in colorState,
+                default,
+                cancellationToken);
         }
         else if (bitDepth.ExponentBits == 8)
         {
-            this.EncodeBlack(image, this.outputStream, color, new JxlSampleConverter.Exponent8EncodingOperator(bitDepth.BitsPerSample), cancellationToken);
+            this.EncodeBlack<TPixel, TColor, TColorState, JxlSampleConverter.Exponent8EncodingOperator, JxlSampleConverter.Exponent8EncodingOperator>(
+                image,
+                this.outputStream,
+                in colorState,
+                new JxlSampleConverter.Exponent8EncodingOperator(bitDepth.BitsPerSample),
+                cancellationToken);
         }
         else
         {
-            this.EncodeBlack(image, this.outputStream, color, new JxlSampleConverter.CustomFloatEncodingOperator(bitDepth), cancellationToken);
+            this.EncodeBlack<TPixel, TColor, TColorState, JxlSampleConverter.CustomFloatEncodingOperator, JxlSampleConverter.CustomFloatEncodingOperator>(
+                image,
+                this.outputStream,
+                in colorState,
+                new JxlSampleConverter.CustomFloatEncodingOperator(bitDepth),
+                cancellationToken);
         }
     }
 
@@ -1095,27 +1422,41 @@ internal sealed class JxlEncoderCore : IDisposable
     /// </summary>
     /// <typeparam name="TPixel">The source pixel type.</typeparam>
     /// <typeparam name="TColor">The color conversion type.</typeparam>
+    /// <typeparam name="TColorState">The type of the prepared state of <typeparamref name="TColor"/>.</typeparam>
     /// <typeparam name="TAlpha">The alpha conversion type.</typeparam>
+    /// <typeparam name="TAlphaState">The type of the prepared state of <typeparamref name="TAlpha"/>.</typeparam>
     /// <param name="image">The complete source sequence.</param>
     /// <param name="stream">The borrowed destination stream.</param>
-    /// <param name="color">The prepared color conversion.</param>
-    /// <param name="alpha">The prepared alpha conversion.</param>
+    /// <param name="colorState">The prepared state of the color conversion.</param>
+    /// <param name="alphaState">The prepared state of the alpha conversion.</param>
     /// <param name="cancellationToken">The token checked during encoding.</param>
-    private void EncodeBlack<TPixel, TColor, TAlpha>(
-        Image<TPixel> image, Stream stream, TColor color, TAlpha alpha, CancellationToken cancellationToken)
+    private void EncodeBlack<TPixel, TColor, TColorState, TAlpha, TAlphaState>(
+        Image<TPixel> image, Stream stream, in TColorState colorState, in TAlphaState alphaState, CancellationToken cancellationToken)
         where TPixel : unmanaged, IPixel<TPixel>
-        where TColor : struct, JxlSampleConverter.IConversionOperator<float, int>
-        where TAlpha : struct, JxlSampleConverter.IConversionOperator<float, int>
+        where TColor : struct, JxlSampleConverter.IConversionOperator<float, int, TColorState>
+        where TAlpha : struct, JxlSampleConverter.IConversionOperator<float, int, TAlphaState>
     {
         if (!this.hasBlack || this.blackBitDepth == this.bitDepth)
         {
-            this.EncodeFrame(image, stream, color, alpha, color, cancellationToken);
+            this.EncodeFrame<TPixel, TColor, TColorState, TAlpha, TAlphaState, TColor, TColorState>(
+                image,
+                stream,
+                in colorState,
+                in alphaState,
+                in colorState,
+                cancellationToken);
             return;
         }
 
         if (this.blackBitDepth == this.alphaBitDepth)
         {
-            this.EncodeFrame(image, stream, color, alpha, alpha, cancellationToken);
+            this.EncodeFrame<TPixel, TColor, TColorState, TAlpha, TAlphaState, TAlpha, TAlphaState>(
+                image,
+                stream,
+                in colorState,
+                in alphaState,
+                in alphaState,
+                cancellationToken);
             return;
         }
 
@@ -1123,27 +1464,67 @@ internal sealed class JxlEncoderCore : IDisposable
 
         if (bitDepth.ExponentBits == 0 && bitDepth.BitsPerSample < 23)
         {
-            this.EncodeFrame(image, stream, color, alpha, new JxlSampleConverter.IntegerEncodingOperator(bitDepth.BitsPerSample), cancellationToken);
+            this.EncodeFrame<TPixel, TColor, TColorState, TAlpha, TAlphaState, JxlSampleConverter.IntegerEncodingOperator,
+                JxlSampleConverter.IntegerEncodingOperator>(
+                image,
+                stream,
+                in colorState,
+                in alphaState,
+                new JxlSampleConverter.IntegerEncodingOperator(bitDepth.BitsPerSample),
+                cancellationToken);
         }
         else if (bitDepth.ExponentBits == 0)
         {
-            this.EncodeFrame(image, stream, color, alpha, new JxlSampleConverter.AccurateIntegerEncodingOperator(bitDepth.BitsPerSample), cancellationToken);
+            this.EncodeFrame<TPixel, TColor, TColorState, TAlpha, TAlphaState, JxlSampleConverter.AccurateIntegerEncodingOperator,
+                JxlSampleConverter.AccurateIntegerEncodingOperator>(
+                image,
+                stream,
+                in colorState,
+                in alphaState,
+                new JxlSampleConverter.AccurateIntegerEncodingOperator(bitDepth.BitsPerSample),
+                cancellationToken);
         }
         else if (bitDepth.BitsPerSample == 32)
         {
-            this.EncodeFrame(image, stream, color, alpha, default(JxlSampleConverter.Binary32Operator), cancellationToken);
+            this.EncodeFrame<TPixel, TColor, TColorState, TAlpha, TAlphaState, JxlSampleConverter.Binary32Operator, EmptyState>(
+                image,
+                stream,
+                in colorState,
+                in alphaState,
+                default,
+                cancellationToken);
         }
         else if (bitDepth.BitsPerSample == 16 && bitDepth.ExponentBits == 5)
         {
-            this.EncodeFrame(image, stream, color, alpha, default(JxlSampleConverter.HalfEncodingOperator), cancellationToken);
+            this.EncodeFrame<TPixel, TColor, TColorState, TAlpha, TAlphaState, JxlSampleConverter.HalfEncodingOperator, EmptyState>(
+                image,
+                stream,
+                in colorState,
+                in alphaState,
+                default,
+                cancellationToken);
         }
         else if (bitDepth.ExponentBits == 8)
         {
-            this.EncodeFrame(image, stream, color, alpha, new JxlSampleConverter.Exponent8EncodingOperator(bitDepth.BitsPerSample), cancellationToken);
+            this.EncodeFrame<TPixel, TColor, TColorState, TAlpha, TAlphaState, JxlSampleConverter.Exponent8EncodingOperator,
+                JxlSampleConverter.Exponent8EncodingOperator>(
+                image,
+                stream,
+                in colorState,
+                in alphaState,
+                new JxlSampleConverter.Exponent8EncodingOperator(bitDepth.BitsPerSample),
+                cancellationToken);
         }
         else
         {
-            this.EncodeFrame(image, stream, color, alpha, new JxlSampleConverter.CustomFloatEncodingOperator(bitDepth), cancellationToken);
+            this.EncodeFrame<TPixel, TColor, TColorState, TAlpha, TAlphaState, JxlSampleConverter.CustomFloatEncodingOperator,
+                JxlSampleConverter.CustomFloatEncodingOperator>(
+                image,
+                stream,
+                in colorState,
+                in alphaState,
+                new JxlSampleConverter.CustomFloatEncodingOperator(bitDepth),
+                cancellationToken);
         }
     }
 
@@ -1152,77 +1533,98 @@ internal sealed class JxlEncoderCore : IDisposable
     /// </summary>
     /// <typeparam name="TPixel">The source pixel type.</typeparam>
     /// <typeparam name="TColor">The prepared color packing operation.</typeparam>
+    /// <typeparam name="TColorState">The type of the prepared state of <typeparamref name="TColor"/>.</typeparam>
     /// <typeparam name="TAlpha">The prepared alpha packing operation.</typeparam>
+    /// <typeparam name="TAlphaState">The type of the prepared state of <typeparamref name="TAlpha"/>.</typeparam>
     /// <typeparam name="TBlack">The prepared black-component conversion.</typeparam>
+    /// <typeparam name="TBlackState">The type of the prepared state of <typeparamref name="TBlack"/>.</typeparam>
     /// <param name="source">The source image and complete frame sequence.</param>
     /// <param name="stream">The destination stream.</param>
-    /// <param name="colorOperation">The color packing operation selected before traversal.</param>
-    /// <param name="alphaOperation">The alpha packing operation selected before traversal.</param>
-    /// <param name="blackOperation">The black-component conversion selected before traversal.</param>
+    /// <param name="colorState">The prepared state of the color packing operation selected before traversal.</param>
+    /// <param name="alphaState">The prepared state of the alpha packing operation selected before traversal.</param>
+    /// <param name="blackState">The prepared state of the black-component conversion selected before traversal.</param>
     /// <param name="cancellationToken">The token checked during conversion and emission.</param>
-    private void EncodeFrame<TPixel, TColor, TAlpha, TBlack>(
+    private void EncodeFrame<TPixel, TColor, TColorState, TAlpha, TAlphaState, TBlack, TBlackState>(
         Image<TPixel> source,
         Stream stream,
-        TColor colorOperation,
-        TAlpha alphaOperation,
-        TBlack blackOperation,
+        in TColorState colorState,
+        in TAlphaState alphaState,
+        in TBlackState blackState,
         CancellationToken cancellationToken)
         where TPixel : unmanaged, IPixel<TPixel>
-        where TColor : struct, JxlSampleConverter.IConversionOperator<float, int>
-        where TAlpha : struct, JxlSampleConverter.IConversionOperator<float, int>
-        where TBlack : struct, JxlSampleConverter.IConversionOperator<float, int>
+        where TColor : struct, JxlSampleConverter.IConversionOperator<float, int, TColorState>
+        where TAlpha : struct, JxlSampleConverter.IConversionOperator<float, int, TAlphaState>
+        where TBlack : struct, JxlSampleConverter.IConversionOperator<float, int, TBlackState>
     {
         JxlBitDepth depth = this.alphaBitDepth;
 
         if (this.suppliedAlphaIndex < 0 || (!this.alphaAssociated && this.encoder.TransparentColorMode != TransparentColorMode.Clear))
         {
-            this.EncodeFrame(source, stream, colorOperation, alphaOperation, blackOperation, default(JxlSampleConverter.Binary32Operator), cancellationToken);
+            this.EncodeFrame<TPixel, TColor, TColorState, TAlpha, TAlphaState, TBlack, TBlackState, JxlSampleConverter.Binary32Operator, EmptyState>(
+                source,
+                stream,
+                in colorState,
+                in alphaState,
+                in blackState,
+                default,
+                cancellationToken);
         }
         else if (depth.ExponentBits == 0 && this.bitDepth.BitsPerSample < 23)
         {
-            this.EncodeFrame(
+            this.EncodeFrame<TPixel, TColor, TColorState, TAlpha, TAlphaState, TBlack, TBlackState, JxlSampleConverter.IntegerOperator,
+                JxlSampleConverter.IntegerOperator>(
                 source,
                 stream,
-                colorOperation,
-                alphaOperation,
-                blackOperation,
+                in colorState,
+                in alphaState,
+                in blackState,
                 new JxlSampleConverter.IntegerOperator(depth.BitsPerSample),
                 cancellationToken);
         }
         else if (depth.ExponentBits == 0)
         {
-            this.EncodeFrame(
+            this.EncodeFrame<TPixel, TColor, TColorState, TAlpha, TAlphaState, TBlack, TBlackState, JxlSampleConverter.AccurateIntegerOperator,
+                JxlSampleConverter.AccurateIntegerOperator>(
                 source,
                 stream,
-                colorOperation,
-                alphaOperation,
-                blackOperation,
+                in colorState,
+                in alphaState,
+                in blackState,
                 new JxlSampleConverter.AccurateIntegerOperator(depth.BitsPerSample),
                 cancellationToken);
         }
         else if (depth.BitsPerSample == 32)
         {
-            this.EncodeFrame(source, stream, colorOperation, alphaOperation, blackOperation, default(JxlSampleConverter.Binary32Operator), cancellationToken);
+            this.EncodeFrame<TPixel, TColor, TColorState, TAlpha, TAlphaState, TBlack, TBlackState, JxlSampleConverter.Binary32Operator, EmptyState>(
+                source,
+                stream,
+                in colorState,
+                in alphaState,
+                in blackState,
+                default,
+                cancellationToken);
         }
         else if (depth.ExponentBits == 8)
         {
-            this.EncodeFrame(
+            this.EncodeFrame<TPixel, TColor, TColorState, TAlpha, TAlphaState, TBlack, TBlackState, JxlSampleConverter.Exponent8Operator,
+                JxlSampleConverter.Exponent8Operator>(
                 source,
                 stream,
-                colorOperation,
-                alphaOperation,
-                blackOperation,
+                in colorState,
+                in alphaState,
+                in blackState,
                 new JxlSampleConverter.Exponent8Operator(depth.BitsPerSample),
                 cancellationToken);
         }
         else
         {
-            this.EncodeFrame(
+            this.EncodeFrame<TPixel, TColor, TColorState, TAlpha, TAlphaState, TBlack, TBlackState, JxlSampleConverter.CustomFloatOperator,
+                JxlSampleConverter.CustomFloatOperator>(
                 source,
                 stream,
-                colorOperation,
-                alphaOperation,
-                blackOperation,
+                in colorState,
+                in alphaState,
+                in blackState,
                 new JxlSampleConverter.CustomFloatOperator(depth),
                 cancellationToken);
         }
@@ -1233,895 +1635,388 @@ internal sealed class JxlEncoderCore : IDisposable
     /// </summary>
     /// <typeparam name="TPixel">The source pixel type.</typeparam>
     /// <typeparam name="TColor">The prepared color packing operation.</typeparam>
+    /// <typeparam name="TColorState">The type of the prepared state of <typeparamref name="TColor"/>.</typeparam>
     /// <typeparam name="TAlpha">The prepared alpha packing operation.</typeparam>
+    /// <typeparam name="TAlphaState">The type of the prepared state of <typeparamref name="TAlpha"/>.</typeparam>
     /// <typeparam name="TBlack">The prepared black-component operation.</typeparam>
+    /// <typeparam name="TBlackState">The type of the prepared state of <typeparamref name="TBlack"/>.</typeparam>
     /// <typeparam name="TAlphaDecode">The prepared reconstruction of primary alpha from stored carriers.</typeparam>
+    /// <typeparam name="TAlphaDecodeState">The type of the prepared state of <typeparamref name="TAlphaDecode"/>.</typeparam>
     /// <param name="source">The source image and complete frame sequence.</param>
     /// <param name="stream">The destination stream.</param>
-    /// <param name="colorOperation">The prepared color operation.</param>
-    /// <param name="alphaOperation">The prepared alpha operation.</param>
-    /// <param name="blackOperation">The packing instance for the profile-derived black component.</param>
-    /// <param name="alphaDecodeOperation">The matching primary-alpha reconstruction.</param>
+    /// <param name="colorState">The prepared state of the color operation.</param>
+    /// <param name="alphaState">The prepared state of the alpha operation.</param>
+    /// <param name="blackState">The prepared state of the packing operation for the profile-derived black component.</param>
+    /// <param name="alphaDecodeState">The prepared state of the matching primary-alpha reconstruction.</param>
     /// <param name="cancellationToken">The token checked between groups, rows and output transfers.</param>
-    private void EncodeFrame<TPixel, TColor, TAlpha, TBlack, TAlphaDecode>(
+    private void EncodeFrame<TPixel, TColor, TColorState, TAlpha, TAlphaState, TBlack, TBlackState, TAlphaDecode, TAlphaDecodeState>(
         Image<TPixel> source,
         Stream stream,
-        TColor colorOperation,
-        TAlpha alphaOperation,
-        TBlack blackOperation,
-        TAlphaDecode alphaDecodeOperation,
+        in TColorState colorState,
+        in TAlphaState alphaState,
+        in TBlackState blackState,
+        in TAlphaDecodeState alphaDecodeState,
         CancellationToken cancellationToken)
         where TPixel : unmanaged, IPixel<TPixel>
-        where TColor : struct, JxlSampleConverter.IConversionOperator<float, int>
-        where TAlpha : struct, JxlSampleConverter.IConversionOperator<float, int>
-        where TBlack : struct, JxlSampleConverter.IConversionOperator<float, int>
-        where TAlphaDecode : struct, JxlSampleConverter.IConversionOperator<int, float>
+        where TColor : struct, JxlSampleConverter.IConversionOperator<float, int, TColorState>
+        where TAlpha : struct, JxlSampleConverter.IConversionOperator<float, int, TAlphaState>
+        where TBlack : struct, JxlSampleConverter.IConversionOperator<float, int, TBlackState>
+        where TAlphaDecode : struct, JxlSampleConverter.IConversionOperator<int, float, TAlphaDecodeState>
     {
         Configuration configuration = source.Configuration;
         MemoryAllocator allocator = configuration.MemoryAllocator;
-        int maximumBits = this.usesXyb || this.encoder.Progressive ? 32 : this.bitDepth.BitsPerSample;
 
-        foreach (JxlExtraChannelMetadata channel in this.extraChannels)
-        {
-            maximumBits = Math.Max(maximumBits, channel.BitDepth.BitsPerSample);
-        }
-
-        // Zigzag values can use every uint bit. Hybrid configuration zero therefore needs tokens through 32.
-        // The alphabet is a complete power of two selected from declared precision, independently of int carrier storage.
-        int codeLength = Math.Max(4, BitOperations.Log2((uint)maximumBits + 1) + 1);
-        int alphabetSize = 1 << codeLength;
-
-        // Each residual has one prefix and at most 31 literal bits. Reserve space for every complete
-        // word emitted by a 256-value batch, including up to 31 bits retained from the preceding batch.
-        int batchBytes = (((GroupDimension * (codeLength + 31)) + 31) / 32) * sizeof(uint);
-        using IMemoryOwner<byte> outputOwner = allocator.Allocate<byte>(Math.Max(batchBytes, configuration.StreamProcessingBufferSize));
-        using IMemoryOwner<int> lengthOwner = allocator.Allocate<int>(alphabetSize);
-        using IMemoryOwner<int> sortedOwner = allocator.Allocate<int>(alphabetSize);
-        using IMemoryOwner<uint> codeOwner = allocator.Allocate<uint>(alphabetSize);
+        // The output buffer holds at least one complete batch of the stream writer.
+        using IMemoryOwner<byte> outputOwner = allocator.Allocate<byte>(Math.Max(SymbolBatchBytes, configuration.StreamProcessingBufferSize));
         Span<byte> output = outputOwner.Memory.Span;
-        Span<int> lengths = lengthOwner.Memory.Span[..alphabetSize];
-        Span<int> sorted = sortedOwner.Memory.Span[..alphabetSize];
-        Span<uint> prefixCodes = codeOwner.Memory.Span[..alphabetSize];
-        lengths.Fill(codeLength);
-        _ = HuffmanTableBuilder.Build([], codeLength, lengths, sorted, prefixCodes);
-
-        bool combined = this.groupCount == 1 && !this.encoder.Progressive;
-        bool useGradient = this.usesXyb || this.bitDepth.ExponentBits == 0;
-
-        foreach (JxlExtraChannelMetadata channel in this.extraChannels)
-        {
-            useGradient &= channel.BitDepth.ExponentBits == 0;
-        }
 
         bool clearTransparent = this.suppliedAlphaIndex >= 0
             ? this.encoder.TransparentColorMode == TransparentColorMode.Clear
             : EncodingUtilities.ShouldReplaceTransparentPixels<TPixel>(this.encoder.TransparentColorMode);
+
         Span<Vector4> pixelRow = this.pixelRow.Memory.Span[..this.groupWidth];
         Span<float> floatRows = this.floatRows.Memory.Span;
-        Span<uint> sectionSizes = this.sectionSizes.Memory.Span[..this.sectionCount];
         ChunkedMemoryStream payload = this.payload;
-        this.WriteImageHeader(codeLength, prefixCodes, output);
+        this.WriteImageHeader(output);
 
-        if (this.varDct is JxlVarDctEncoder varDct)
+        // libjxl writes the codestream headers in the first partial codestream box when metadata boxes follow them.
+        if (this.containerStream is Stream metadataContainer && (this.exifData is not null || this.xmpPayload is not null))
         {
-            this.EncodeVarDctFrame(
-                source,
-                stream,
-                varDct,
-                useGradient,
-                clearTransparent,
-                codeLength,
-                prefixCodes,
-                pixelRow,
-                floatRows,
-                sectionSizes,
-                output,
-                colorOperation,
-                alphaOperation,
-                blackOperation,
-                alphaDecodeOperation,
-                cancellationToken);
-
-            return;
+            // The EXIF box starts with the 4-byte offset of the TIFF header, which is zero here.
+            this.WriteCodestreamBox(metadataContainer, 0, false, cancellationToken);
+            this.WriteCompressedMetadataBox(metadataContainer, JxlConstants.ExifBox, 4, this.exifData);
+            this.WriteCompressedMetadataBox(metadataContainer, JxlConstants.XmlBox, 0, this.xmpPayload);
         }
 
-        int frameIndex = 0;
+        int frameCount = source.Frames.Count;
 
-        foreach (ImageFrame<TPixel> image in source.Frames)
+        // An animation frame codes only the area that changed since its reference, as the PNG, GIF and WebP encoders do. The shared
+        // animation helpers compare the source pixels, so supplied extra channels, which have no pixels to compare, keep full frames.
+        bool crops = this.animated && this.encoder.ExtraChannels.Count == 0;
+
+        // The frame copy holds the changed pixels, with transparent pixels in place of unchanged pixels when the frame blends.
+        using ImageFrame<TPixel>? encodingFrame = crops ? new ImageFrame<TPixel>(configuration, this.size) : null;
+
+        // The frame index records the codestream offset, the start time in ticks and the number of presented frames before each
+        // listed frame.
+        using IMemoryOwner<long>? indexOwner = this.encoder.WriteFrameIndex ? allocator.Allocate<long>(3 * frameCount) : null;
+        Span<long> index = indexOwner is null ? [] : indexOwner.Memory.Span;
+        int indexCount = 0;
+        bool hasKeyframe = false;
+        ulong startTicks = 0;
+        int presentedCount = 0;
+
+        // The source frame whose canvas reference slot 1 holds, or null when the next frame has no reference canvas.
+        ImageFrame<TPixel>? reference = null;
+        JxlVarDctEncoder? imageVarDct = this.varDct;
+
+        for (int frameIndex = 0; frameIndex < frameCount; frameIndex++)
         {
+            ImageFrame<TPixel> image = source.Frames[frameIndex];
+            JxlFrameMetadata frameMetadata = image.Metadata.GetJxlMetadata();
+            FrameDisposalMode disposal = frameMetadata.DisposalMode;
+            bool last = frameIndex + 1 == frameCount;
             this.sourceFrameIndex = frameIndex;
-            this.PrepareExpandedAlpha(alphaOperation, alphaDecodeOperation, cancellationToken);
+            this.PrepareExpandedAlpha<TAlpha, TAlphaState, TAlphaDecode, TAlphaDecodeState>(in alphaState, in alphaDecodeState, cancellationToken);
 
-            // Rewind the same pooled chunks for every frame. The recorded position bounds each payload,
-            // so a smaller frame never emits bytes left over from its predecessor.
-            payload.Position = 0;
-            this.outputStream = payload;
+            // The libjxl GIF and APNG inputs keep the canvas of the previous frame in reference slot 1. Each later frame blends onto that
+            // slot, and the frame is saved there again when the next frame draws over it. A frame that restores the previous canvas is
+            // not saved, so the slot keeps the earlier canvas. A frame after a background restore has no reference canvas. As in the
+            // libjxl GIF input, that frame replaces the whole canvas, so the background color does not matter.
+            ImageFrame<TPixel> frame = image;
+            Rectangle bounds = new(Point.Empty, this.size);
+            bool blend = false;
+            uint blendSource = 0;
 
-            // LF-global starts with DC factors. The global tree has one leaf and no LZ77 or ANS state.
-            // Floating carriers use the zero predictor: their raw signed bit patterns need no overflowing subtraction.
-            this.WriteBits(1, 1, output);
-            this.WriteGlobalTree(useGradient, codeLength, prefixCodes, output);
-            this.WriteBits(1, 1, output); // Use the global tree.
-            this.WriteBits(1, 1, output); // Default weighted-predictor parameters.
-
-            if (this.squeezedComponents != 0)
+            if (reference is not null)
             {
-                this.WriteBits(2, 1, output); // One channel transform.
-                this.WriteBits(2, 2, output); // Squeeze transform.
-                this.WriteU32(2, (0, 0), (4, 1), (6, 9), (8, 41), output);
+                // The frame uses the blend mode of its metadata. ISO/IEC 18181-1 BlendingInfo selects the weight of a blend from the
+                // extra channels. With no extra channel, the weight is opaque, so the frame can blend without alpha. A cropped
+                // animation has only the derived channels, so a black channel without alpha leaves no channel for the weight. Only
+                // that frame replaces the canvas. The next frame is not passed: a JPEG XL frame has no disposal area, so the bounds
+                // need no pixels of it. The reference is never null here, so the canvas color is not used. With Over, a transparent
+                // pixel keeps the reference pixel, so matching pixels become transparent.
+                blend = frameMetadata.BlendMode == FrameBlendMode.Over && (this.derivedAlphaIndex >= 0 || this.extraChannels.Length == 0);
+                AnimationBlendMode blendMode = blend ? AnimationBlendMode.Over : AnimationBlendMode.Source;
+                (_, bounds) = AnimationUtilities.DeDuplicatePixels(
+                    configuration, reference, image, null, encodingFrame!, Color.Transparent, Color.Transparent, blendMode);
 
-                for (int direction = 0; direction < 2; direction++)
+                frame = encodingFrame!;
+                blendSource = 1;
+            }
+
+            // Slot 1 holds the reference frame of the next frame. Without crops, no frame uses a reference.
+            bool save = crops && !last && disposal is not (FrameDisposalMode.RestoreToBackground or FrameDisposalMode.RestoreToPrevious);
+            reference = crops ? AnimationUtilities.SelectReferenceFrame(disposal, image, reference) : null;
+
+            // A frame with patches writes its patch frame first. The frame index points at the first byte of the frame data.
+            long frameOffset = this.codestreamLength + (this.containerStream is null ? 0 : this.codestream!.Position);
+
+            // libjxl selects the layout by the frame size. A cropped lossy frame needs VarDCT planes of its own size. The core keeps
+            // the image-size workspace for the full frames.
+            this.SetFrameBounds(bounds);
+            bool combined = this.layout.GroupCount == 1 && !this.encoder.Progressive;
+            Span<uint> sectionSizes = this.sectionSizes.Memory.Span[..this.sectionCount];
+            if (imageVarDct is not null && bounds.Size != this.size)
+            {
+                this.varDct = this.CreateVarDct(bounds.Size);
+            }
+
+            try
+            {
+                // Rewind the same pooled chunks for every frame. The recorded position bounds each payload,
+                // so a smaller frame never emits bytes left over from its predecessor.
+                payload.Position = 0;
+                this.outputStream = payload;
+
+                // The fast lossless mode writes its own LF-global with a global tree.
+                if (this.fastLossless)
                 {
-                    this.WriteBits(1, direction == 0 ? 1U : 0U, output); // Horizontal, then vertical.
-                    this.WriteBits(1, 1, output); // Insert residuals after the selected colors.
-                    this.WriteU32(0, (3, 0), (6, 8), (10, 72), (13, 1096), output);
-                    this.WriteU32((uint)this.squeezedComponents, (0, 1), (0, 2), (0, 3), (4, 4), output);
-                }
-            }
-            else
-            {
-                this.WriteBits(2, 0, output); // No channel transforms.
-            }
-
-            if (this.encoder.Progressive)
-            {
-                this.PrepareProgressiveSamples(
-                    image, clearTransparent, pixelRow, floatRows, colorOperation, alphaOperation, blackOperation, alphaDecodeOperation, cancellationToken);
-                this.WriteProgressiveSections(useGradient, codeLength, prefixCodes, floatRows, sectionSizes, output, cancellationToken);
-            }
-            else
-            {
-                if (!combined)
-                {
-                    // A leading full-resolution channel larger than one coding group ends the global prefix.
-                    // Reduced channels then use DC or AC groups; HF-global has no data in this modular frame.
-                    this.FlushBits(output);
-                    sectionSizes[0] = checked((uint)payload.Position);
-                    this.WritePlainDcSections(useGradient, codeLength, prefixCodes, floatRows, sectionSizes, output, cancellationToken);
-                }
-
-                for (int index = 0; index < this.groupCount; index++)
-                {
-                    cancellationToken.ThrowIfCancellationRequested();
-                    int x = (index % this.groupColumns) * GroupDimension;
-                    int y = (index / this.groupColumns) * GroupDimension;
-                    Rectangle bounds = new(x, y, Math.Min(GroupDimension, image.Width - x), Math.Min(GroupDimension, image.Height - y));
-                    long sectionStart = combined ? 0 : payload.Position;
-
-                    if (!combined)
-                    {
-                        // Each AC group reuses the global tree and has no local channel transforms.
-                        this.WriteBits(1, 1, output);
-                        this.WriteBits(1, 1, output);
-                        this.WriteBits(2, 0, output);
-                    }
-
-                    this.WriteGroup(
-                        image,
-                        bounds,
-                        useGradient,
-                        clearTransparent,
-                        codeLength,
-                        prefixCodes,
-                        pixelRow,
-                        floatRows,
-                        output,
-                        colorOperation,
-                        alphaOperation,
-                        blackOperation,
-                        alphaDecodeOperation,
-                        cancellationToken);
-
-                    this.FlushBits(output);
-                    sectionSizes[combined ? 0 : 2 + this.dcGroupCount + index] = checked((uint)(payload.Position - sectionStart));
-                }
-            }
-
-            long remaining = payload.Position;
-            this.outputStream = stream;
-            bool last = ++frameIndex == source.Frames.Count;
-            uint duration = 0;
-
-            if (this.animated)
-            {
-                duration = this.GetFrameDuration(image.Metadata.GetJxlMetadata().GetDisplayDuration(), last);
-            }
-
-            this.WriteFrameHeader(sectionSizes, duration, last, output);
-
-            // Section lengths precede the entropy payload. Once the table is written, transfer this frame's
-            // completed bytes directly from retained chunks without copying them through the output workspace.
-            payload.WriteTo(stream, remaining, cancellationToken);
-        }
-    }
-
-    /// <summary>
-    /// Transforms lossy frames, then writes their DC, metadata and progressive AC sections in format order.
-    /// </summary>
-    /// <typeparam name="TPixel">The source pixel type.</typeparam>
-    /// <typeparam name="TColor">The closed color packing operator.</typeparam>
-    /// <typeparam name="TAlpha">The closed alpha packing operator.</typeparam>
-    /// <typeparam name="TBlack">The closed black packing operator.</typeparam>
-    /// <typeparam name="TAlphaDecode">The closed alpha reconstruction operator.</typeparam>
-    /// <param name="source">The unchanged source sequence.</param>
-    /// <param name="stream">The caller-owned output stream.</param>
-    /// <param name="varDct">The retained forward-transform and coefficient owner.</param>
-    /// <param name="gradient">Whether the shared modular tree uses the gradient predictor.</param>
-    /// <param name="clearTransparent">Whether conversion clears hidden transparent colors.</param>
-    /// <param name="codeLength">The prepared prefix width.</param>
-    /// <param name="prefixCodes">The prepared LSB-first codes.</param>
-    /// <param name="pixelRow">The reusable working pixel row.</param>
-    /// <param name="floatRows">The reusable conversion rows and residual scratch.</param>
-    /// <param name="sectionSizes">The retained section lengths.</param>
-    /// <param name="output">The retained byte buffer.</param>
-    /// <param name="colorOperation">The selected color sample operation.</param>
-    /// <param name="alphaOperation">The selected alpha sample operation.</param>
-    /// <param name="blackOperation">The selected black sample operation.</param>
-    /// <param name="alphaDecodeOperation">The selected alpha reconstruction.</param>
-    /// <param name="cancellationToken">The token checked between groups, rows and output transfers.</param>
-    private void EncodeVarDctFrame<TPixel, TColor, TAlpha, TBlack, TAlphaDecode>(
-        Image<TPixel> source,
-        Stream stream,
-        JxlVarDctEncoder varDct,
-        bool gradient,
-        bool clearTransparent,
-        int codeLength,
-        ReadOnlySpan<uint> prefixCodes,
-        Span<Vector4> pixelRow,
-        Span<float> floatRows,
-        Span<uint> sectionSizes,
-        Span<byte> output,
-        TColor colorOperation,
-        TAlpha alphaOperation,
-        TBlack blackOperation,
-        TAlphaDecode alphaDecodeOperation,
-        CancellationToken cancellationToken)
-        where TPixel : unmanaged, IPixel<TPixel>
-        where TColor : struct, JxlSampleConverter.IConversionOperator<float, int>
-        where TAlpha : struct, JxlSampleConverter.IConversionOperator<float, int>
-        where TBlack : struct, JxlSampleConverter.IConversionOperator<float, int>
-        where TAlphaDecode : struct, JxlSampleConverter.IConversionOperator<int, float>
-    {
-        bool combined = this.sectionCount == 1;
-        int passes = this.encoder.Progressive ? 3 : 1;
-        int dcColumns = ((this.groupColumns - 1) / 8) + 1;
-        Size blocks = new(((this.size.Width - 1) / 8) + 1, ((this.size.Height - 1) / 8) + 1);
-        Span<uint> residuals = MemoryMarshal.Cast<float, uint>(floatRows[..this.groupWidth]);
-        InlineArray64<uint> orderStorage = default;
-        Span<uint> order = orderStorage;
-        JxlCoefficientOrder.WriteNaturalCoefficientOrder(0, order, cancellationToken);
-        int frameIndex = 0;
-
-        foreach (ImageFrame<TPixel> image in source.Frames)
-        {
-            this.sourceFrameIndex = frameIndex;
-            this.PrepareExpandedAlpha(alphaOperation, alphaDecodeOperation, cancellationToken);
-
-            // Convert each source pixel once and transform each eight-row strip before reusing its
-            // float planes. Group origins remain aligned to 256 pixels, so alpha tiles and retained
-            // coefficients keep their existing coordinates. Only the final image strip needs bottom padding.
-            for (int group = 0; group < this.groupCount; group++)
-            {
-                int x = (group % this.groupColumns) * GroupDimension;
-                int y = (group / this.groupColumns) * GroupDimension;
-                int width = Math.Min(GroupDimension, image.Width - x);
-                int bottom = Math.Min(y + GroupDimension, image.Height);
-
-                for (; y < bottom; y += varDct.GroupHeight)
-                {
-                    Rectangle bounds = new(x, y, width, Math.Min(varDct.GroupHeight, bottom - y));
-                    this.ConvertRows(
-                        image,
-                        bounds,
+                    this.WriteFastLosslessFrame<TPixel, TColor, TColorState, TAlpha, TAlphaState, TBlack, TBlackState, TAlphaDecode, TAlphaDecodeState>(
+                        frame,
+                        combined,
                         clearTransparent,
                         pixelRow,
                         floatRows,
-                        colorOperation,
-                        alphaOperation,
-                        blackOperation,
-                        alphaDecodeOperation,
-                        cancellationToken);
-
-                    varDct.ProcessGroup(bounds, cancellationToken);
-                }
-            }
-
-            this.payload.Position = 0;
-            this.outputStream = this.payload;
-            this.WriteBits(1, 1, output); // Default DC matrices in X, Y, B order.
-            this.WriteU32((uint)varDct.GlobalScale, (11, 1), (11, 2049), (12, 4097), (16, 8193), output);
-            this.WriteU32((uint)varDct.DcQuantizer, (0, 16), (5, 1), (8, 1), (16, 1), output);
-            this.WriteBits(1, 1, output); // Default block contexts: no DC or quantizer thresholds.
-            this.WriteBits(1, 1, output); // Default color correlation: X=0, B=1.
-            this.WriteGlobalTree(gradient, codeLength, prefixCodes, output);
-
-            if (this.extraChannels.Length != 0)
-            {
-                this.WriteModularHeader(output);
-
-                for (int c = 0; c < this.globalPrefixCount; c++)
-                {
-                    JxlModularChannelLayout layout = this.GetExtraChannelLayout(c);
-                    this.WriteVarDctExtraChannel(
-                        varDct,
-                        c,
-                        new Rectangle(0, 0, layout.Width, layout.Height),
-                        gradient,
-                        residuals,
-                        codeLength,
-                        prefixCodes,
+                        sectionSizes,
                         output,
+                        in colorState,
+                        in alphaState,
+                        in blackState,
+                        in alphaDecodeState,
                         cancellationToken);
                 }
-            }
-
-            if (!combined)
-            {
-                this.FlushBits(output);
-                sectionSizes[0] = checked((uint)this.payload.Position);
-            }
-
-            for (int group = 0; group < this.dcGroupCount; group++)
-            {
-                long start = this.payload.Position;
-                int x = (group % dcColumns) * GroupDimension;
-                int y = (group / dcColumns) * GroupDimension;
-                Rectangle rectangle = new(x, y, Math.Min(GroupDimension, blocks.Width - x), Math.Min(GroupDimension, blocks.Height - y));
-                this.WriteBits(2, 0, output); // Linear DC quantization needs no extra precision bits.
-                this.WriteModularHeader(output);
-
-                // DC modular streams visit Y, X, B. Each substream resets its predictor at its own edges.
-                for (int encodedComponent = 0; encodedComponent < 3; encodedComponent++)
+                else
                 {
-                    int component = encodedComponent < 2 ? encodedComponent ^ 1 : encodedComponent;
-
-                    // Pixel conversion has finished. Reuse two of its component rows for DC prediction;
-                    // the disjoint first row still holds packed residuals for entropy emission.
-                    Span<int> values = MemoryMarshal.Cast<float, int>(floatRows.Slice(this.groupWidth, rectangle.Width));
-                    Span<int> previous = MemoryMarshal.Cast<float, int>(floatRows.Slice(2 * this.groupWidth, rectangle.Width));
-
-                    for (int row = 0; row < rectangle.Height; row++)
-                    {
-                        cancellationToken.ThrowIfCancellationRequested();
-                        varDct.CopyDcRow(component, rectangle.X, rectangle.Y + row, values);
-                        Span<uint> packed = residuals[..rectangle.Width];
-
-                        if (gradient)
-                        {
-                            JxlModularPredictor.PackGradientResiduals(values, row == 0 ? [] : previous, packed);
-                        }
-                        else
-                        {
-                            JxlModularPredictor.PackZeroResiduals(values, packed);
-                        }
-
-                        this.WriteValues(packed, codeLength, prefixCodes, output);
-
-                        // Retain the previous row by swapping scratch spans. Each component and DC
-                        // group starts with an empty predictor row, so old scratch values are never read.
-                        Span<int> next = previous;
-                        previous = values;
-                        values = next;
-                    }
+                    // Every other frame has one global tree and one entropy code for all its modular streams, as libjxl codes them.
+                    this.WriteFrame<TPixel, TColor, TColorState, TAlpha, TAlphaState, TBlack, TBlackState, TAlphaDecode, TAlphaDecodeState>(
+                        frame,
+                        stream,
+                        combined,
+                        clearTransparent,
+                        pixelRow,
+                        floatRows,
+                        sectionSizes,
+                        output,
+                        in colorState,
+                        in alphaState,
+                        in blackState,
+                        in alphaDecodeState,
+                        cancellationToken);
                 }
 
-                Rectangle pixels = new(rectangle.X * 8, rectangle.Y * 8, 8 * GroupDimension, 8 * GroupDimension);
-                this.WriteVarDctExtras(varDct, pixels, 3, 1000, gradient, residuals, codeLength, prefixCodes, output, cancellationToken);
+                long remaining = payload.Position;
+                this.outputStream = stream;
+                uint duration = 0;
 
-                // DCT8 has one transform record per block. The two correlation planes retain the native
-                // fast-path defaults. Sharpness four selects the native fast-path restoration strength.
-                int area = rectangle.Width * rectangle.Height;
-                this.WriteBits(32 - BitOperations.LeadingZeroCount((uint)(area - 1)), (uint)area - 1, output);
-                this.WriteModularHeader(output);
-                Size correlation = new(((rectangle.Width - 1) / 8) + 1, ((rectangle.Height - 1) / 8) + 1);
-                this.WriteConstantChannel(correlation, 0, gradient, residuals, codeLength, prefixCodes, output, cancellationToken);
-                this.WriteConstantChannel(correlation, 0, gradient, residuals, codeLength, prefixCodes, output, cancellationToken);
-                this.WriteConstantChannel(new Size(area, 1), 0, gradient, residuals, codeLength, prefixCodes, output, cancellationToken);
-                this.WriteConstantChannel(
-                    new Size(area, 1), varDct.AcQuantizer - 1, gradient, residuals, codeLength, prefixCodes, output, cancellationToken);
-
-                this.WriteConstantChannel(rectangle.Size, 4, gradient, residuals, codeLength, prefixCodes, output, cancellationToken);
-
-                if (!combined)
+                if (this.animated)
                 {
-                    this.FlushBits(output);
-                    sectionSizes[1 + group] = checked((uint)(this.payload.Position - start));
+                    duration = this.GetFrameDuration(frameMetadata.GetDisplayDuration(), last);
+                }
+
+                this.WriteFrameHeader(sectionSizes, duration, last, blend, blendSource, save, output);
+
+                // Section lengths precede the entropy payload. Once the table is written, transfer this frame's
+                // completed bytes directly from retained chunks without copying them through the output workspace.
+                // In the container, one codestream box holds the retained codestream bytes and the payload of the frame.
+                if (this.containerStream is Stream container)
+                {
+                    this.WriteCodestreamBox(container, remaining, last, cancellationToken);
+                    payload.WriteTo(container, remaining, cancellationToken);
+                }
+                else
+                {
+                    payload.WriteTo(stream, remaining, cancellationToken);
+                }
+
+                // A keyframe has no crop, no blend and no patches, so a decoder can start there, as libjxl requires for its frame index.
+                // The later frames must not use a canvas from before the keyframe: slot 1 then holds this frame or no reference canvas.
+                // The index always lists the first frame. libjxl writes the box only when it lists a keyframe.
+                bool keyframe = !blend && bounds.Size == this.size && !this.hasPatches && (last || reference is null || reference == image);
+                if (!index.IsEmpty && (keyframe || frameIndex == 0))
+                {
+                    index[3 * indexCount] = frameOffset;
+                    index[(3 * indexCount) + 1] = (long)startTicks;
+                    index[(3 * indexCount) + 2] = presentedCount;
+                    indexCount++;
+                    hasKeyframe |= keyframe;
+                }
+
+                // A frame with no duration that is not the last frame is not presented. The decoder shows it with the next frame.
+                startTicks += duration;
+                if (duration != 0 || last)
+                {
+                    presentedCount++;
                 }
             }
-
-            long acGlobalStart = this.payload.Position;
-            this.WriteBits(1, 1, output); // Default AC quantization matrices.
-            this.WriteBits(32 - BitOperations.LeadingZeroCount((uint)this.groupCount - 1), 0, output); // One AC histogram set.
-
-            for (int pass = 0; pass < passes; pass++)
+            finally
             {
-                this.WriteU32(0, (0, 0x5F), (0, 0x13), (0, 0), (13, 0), output); // Natural coefficient orders.
-                this.WritePrefixHeader(
-                    JxlConstants.DefaultBlockContextCount * (JxlConstants.NonzeroContextCount + JxlConstants.ZeroDensityContextCount),
-                    codeLength,
-                    output);
-            }
-
-            if (!combined)
-            {
-                this.FlushBits(output);
-                sectionSizes[1 + this.dcGroupCount] = checked((uint)(this.payload.Position - acGlobalStart));
-            }
-
-            for (int pass = 0; pass < passes; pass++)
-            {
-                // Spectral stages expose quarter and half resolution. Extra channels with those
-                // dimension shifts follow the same stages; full-resolution alpha belongs to the last pass.
-                int minimumShift = passes == 1 ? 0 : 2 - pass;
-                int maximumShift = passes == 1 ? 2 : minimumShift;
-
-                for (int group = 0; group < this.groupCount; group++)
+                // Return to the image-size workspace, also when the frame fails, so that the core disposes each workspace once.
+                if (this.varDct != imageVarDct)
                 {
-                    cancellationToken.ThrowIfCancellationRequested();
-                    long start = combined ? 0 : this.payload.Position;
-                    int x = (group % this.groupColumns) * (GroupDimension / 8);
-                    int y = (group / this.groupColumns) * (GroupDimension / 8);
-                    Rectangle rectangle = new(x, y, Math.Min(GroupDimension / 8, blocks.Width - x), Math.Min(GroupDimension / 8, blocks.Height - y));
-                    this.WriteAcGroup(varDct, rectangle, pass, passes, order, codeLength, prefixCodes, output, cancellationToken);
-                    Rectangle pixels = new(x * 8, y * 8, GroupDimension, GroupDimension);
-                    this.WriteVarDctExtras(
-                        varDct, pixels, minimumShift, maximumShift, gradient, residuals, codeLength, prefixCodes, output, cancellationToken);
-
-                    this.FlushBits(output);
-                    sectionSizes[combined ? 0 : 2 + this.dcGroupCount + (pass * this.groupCount) + group]
-                        = checked((uint)(this.payload.Position - start));
-                }
-            }
-
-            long length = this.payload.Position;
-            this.outputStream = stream;
-            bool last = ++frameIndex == source.Frames.Count;
-            uint duration = this.animated ? this.GetFrameDuration(image.Metadata.GetJxlMetadata().GetDisplayDuration(), last) : 0;
-            this.WriteFrameHeader(sectionSizes, duration, last, output);
-            this.payload.WriteTo(stream, length, cancellationToken);
-        }
-    }
-
-    /// <summary>
-    /// Writes one spectral contribution in block-row and Y, X, B order through the shared prefix writer.
-    /// </summary>
-    /// <param name="varDct">The retained quantized coefficients.</param>
-    /// <param name="rectangle">The group in block coordinates.</param>
-    /// <param name="pass">The spectral pass index.</param>
-    /// <param name="passes">One full pass or three spectral passes.</param>
-    /// <param name="order">The natural DCT8 coefficient order.</param>
-    /// <param name="codeLength">The prepared prefix width.</param>
-    /// <param name="prefixCodes">The prepared LSB-first codes.</param>
-    /// <param name="output">The retained byte buffer.</param>
-    /// <param name="cancellationToken">The token checked between block rows.</param>
-    private void WriteAcGroup(
-        JxlVarDctEncoder varDct,
-        Rectangle rectangle,
-        int pass,
-        int passes,
-        ReadOnlySpan<uint> order,
-        int codeLength,
-        ReadOnlySpan<uint> prefixCodes,
-        Span<byte> output,
-        CancellationToken cancellationToken)
-    {
-        InlineArray64<int> scanStorage = default;
-        Span<int> scan = scanStorage;
-        InlineArray64<uint> packedStorage = default;
-        Span<uint> packedValues = packedStorage;
-        InlineArray64<int> positionStorage = default;
-        Span<int> positions = positionStorage;
-        InlineArray64<int> indexStorage = default;
-        Span<int> indices = indexStorage;
-        int selectedCount = 0;
-
-        // Select each pass's frequencies once. The three spectral regions contain 3, 5 and 55 AC
-        // coefficients. Their scan positions retain the natural order, including gaps for earlier passes.
-        // Unselected scan entries start at zero and are never changed. Every selected entry is overwritten
-        // for every block, so scans need neither another coefficient pass nor a per-block clear.
-        for (int k = 1; k < 64; k++)
-        {
-            int index = (int)order[k];
-            int fx = index / 8;
-            int fy = index & 7;
-            int stage = fx < 2 && fy < 2 ? 0 : fx < 3 && fy < 3 ? 1 : 2;
-
-            if (passes == 1 || pass == stage)
-            {
-                positions[selectedCount] = k;
-                indices[selectedCount++] = index;
-            }
-        }
-
-        for (int y = rectangle.Y; y < rectangle.Bottom; y++)
-        {
-            cancellationToken.ThrowIfCancellationRequested();
-            _ = varDct.TryGetCoefficientRow(0, rectangle.X, y, rectangle.Width, out Span<int> rowX);
-            _ = varDct.TryGetCoefficientRow(1, rectangle.X, y, rectangle.Width, out Span<int> rowY);
-            _ = varDct.TryGetCoefficientRow(2, rectangle.X, y, rectangle.Width, out Span<int> rowB);
-
-            for (int x = rectangle.X; x < rectangle.Right; x++)
-            {
-                for (int encodedComponent = 0; encodedComponent < 3; encodedComponent++)
-                {
-                    int component = encodedComponent < 2 ? encodedComponent ^ 1 : encodedComponent;
-                    ReadOnlySpan<int> row = component switch
-                    {
-                        0 => rowX,
-                        1 => rowY,
-                        _ => rowB
-                    };
-
-                    // A normal allocator exposes this group row as one contiguous footprint. Small
-                    // segments borrow individual blocks instead; both paths visit the same 64-value layout.
-                    ReadOnlySpan<int> coefficients = row.IsEmpty
-                        ? varDct.GetCoefficientBlock(component, x, y)
-                        : row.Slice((x - rectangle.X) * 64, 64);
-
-                    int count = 0;
-                    int last = 0;
-
-                    // DC never appears in this scan. Selected positions increase in wire order, so
-                    // the final nonzero position also bounds the coefficient symbols that must be emitted.
-                    for (int i = 0; i < selectedCount; i++)
-                    {
-                        int k = positions[i];
-                        int value = coefficients[indices[i]];
-                        scan[k] = value;
-
-                        if (value != 0)
-                        {
-                            count++;
-                            last = k;
-                        }
-                    }
-
-                    this.WriteValue((uint)count, codeLength, prefixCodes, output);
-
-                    if (last != 0)
-                    {
-                        Span<uint> packed = packedValues[..last];
-                        JxlModularPredictor.PackZeroResiduals(scan.Slice(1, last), packed);
-                        this.WriteValues(packed, codeLength, prefixCodes, output);
-                    }
+                    this.varDct!.Dispose();
+                    this.varDct = imageVarDct;
                 }
             }
         }
-    }
 
-    /// <summary>
-    /// Writes the extra channels assigned to one DC or progressive AC section.
-    /// </summary>
-    /// <param name="varDct">The retained derived-alpha owner.</param>
-    /// <param name="pixels">The uncropped section rectangle in full-resolution pixels.</param>
-    /// <param name="minimumShift">The inclusive minimum channel reduction.</param>
-    /// <param name="maximumShift">The inclusive maximum channel reduction.</param>
-    /// <param name="gradient">Whether the global tree uses gradient prediction.</param>
-    /// <param name="residuals">The reusable residual row.</param>
-    /// <param name="codeLength">The prepared prefix width.</param>
-    /// <param name="prefixCodes">The prepared LSB-first codes.</param>
-    /// <param name="output">The retained byte buffer.</param>
-    /// <param name="cancellationToken">The token checked between channels and rows.</param>
-    private void WriteVarDctExtras(
-        JxlVarDctEncoder varDct,
-        Rectangle pixels,
-        int minimumShift,
-        int maximumShift,
-        bool gradient,
-        Span<uint> residuals,
-        int codeLength,
-        ReadOnlySpan<uint> prefixCodes,
-        Span<byte> output,
-        CancellationToken cancellationToken)
-    {
-        bool hasSamples = false;
-
-        for (int c = this.globalPrefixCount; c < this.extraChannels.Length; c++)
+        if (hasKeyframe)
         {
-            int shift = this.extraChannels[c].DimensionShift;
-
-            if (shift < minimumShift || shift > maximumShift)
-            {
-                continue;
-            }
-
-            Rectangle region = this.GetExtraChannelRegion(c, pixels.X, pixels.Y, pixels.Width);
-
-            if (region.Width == 0 || region.Height == 0)
-            {
-                continue;
-            }
-
-            if (!hasSamples)
-            {
-                this.WriteModularHeader(output);
-                hasSamples = true;
-            }
-
-            this.WriteVarDctExtraChannel(varDct, c, region, gradient, residuals, codeLength, prefixCodes, output, cancellationToken);
+            this.WriteFrameIndexBox(this.containerStream!, index[..(3 * indexCount)], (long)startTicks, presentedCount);
         }
     }
 
     /// <summary>
-    /// Writes supplied extra samples or retained pixel-derived alpha without another color conversion.
+    /// Writes the frame index box after the last codestream box.
     /// </summary>
-    /// <param name="varDct">The retained derived-alpha owner.</param>
-    /// <param name="index">The encoded extra-channel index.</param>
-    /// <param name="region">The clipped channel region in its own reduced coordinates.</param>
-    /// <param name="gradient">Whether the global tree uses gradient prediction.</param>
-    /// <param name="residuals">The reusable residual row.</param>
-    /// <param name="codeLength">The prepared prefix width.</param>
-    /// <param name="prefixCodes">The prepared LSB-first codes.</param>
-    /// <param name="output">The retained byte buffer.</param>
-    /// <param name="cancellationToken">The token checked between rows.</param>
-    private void WriteVarDctExtraChannel(
-        JxlVarDctEncoder varDct,
-        int index,
-        Rectangle region,
-        bool gradient,
-        Span<uint> residuals,
-        int codeLength,
-        ReadOnlySpan<uint> prefixCodes,
-        Span<byte> output,
-        CancellationToken cancellationToken)
+    /// <param name="container">The caller's stream.</param>
+    /// <param name="entries">
+    /// The codestream offset, the start time in ticks and the number of presented frames before each listed frame, in frame order.
+    /// </param>
+    /// <param name="totalTicks">The duration of the codestream in ticks.</param>
+    /// <param name="presentedCount">The number of presented frames in the codestream.</param>
+    /// <remarks>
+    /// <para>
+    /// The box holds the number of listed frames as a varint, then the tick duration in seconds as a 32-bit big-endian numerator and
+    /// denominator, then three varints for each listed frame. The first varint is the offset of the frame from the previous listed frame,
+    /// or from the codestream start for the first frame. The second varint is the time from the start of the frame to the start of the
+    /// next listed frame, in ticks. For the last listed frame, it is the time to the end of the codestream. The third varint is the number
+    /// of presented frames to the next listed frame, or to the end of the codestream for the last listed frame. A frame with no duration
+    /// that is not the last frame is not presented. A varint holds seven bits in each byte, low bits first. The high bit of a byte marks
+    /// that another byte follows.
+    /// </para>
+    /// <para>
+    /// The offsets match libjxl. libjxl writes the tick duration 1/1000. This method writes the tick duration of the animation header,
+    /// so the times use the ticks of the frame headers.
+    /// </para>
+    /// </remarks>
+    private void WriteFrameIndexBox(Stream container, ReadOnlySpan<long> entries, long totalTicks, int presentedCount)
     {
-        if (index < this.encoder.ExtraChannels.Count)
+        const int maximumVarintLength = 10;
+        int entryCount = entries.Length / 3;
+
+        // The box header, the entry count, the tick fraction, then three varints for each entry.
+        int capacity = 8 + maximumVarintLength + 8 + (entryCount * 3 * maximumVarintLength);
+        using IMemoryOwner<byte> owner = this.memoryAllocator.Allocate<byte>(capacity);
+        Span<byte> box = owner.Memory.Span;
+        int length = 8 + WriteVarint((ulong)entryCount, box[8..]);
+
+        // One tick lasts the clock denominator over its numerator in seconds. A still image has no clock, so it keeps the libjxl value.
+        BinaryPrimitives.WriteUInt32BigEndian(box[length..], this.animated ? this.ticksPerSecondDenominator : 1U);
+        BinaryPrimitives.WriteUInt32BigEndian(box[(length + 4)..], this.animated ? this.ticksPerSecondNumerator : 1000U);
+        length += 8;
+
+        for (int i = 0; i < entryCount; i++)
         {
-            this.CopySuppliedSamples(index, region, cancellationToken);
-
-            if (gradient)
-            {
-                this.WriteGradientComponent(this.colorComponents + index, region.Size, residuals, codeLength, prefixCodes, output, cancellationToken);
-            }
-            else
-            {
-                this.WriteZeroComponent(this.colorComponents + index, region.Size, residuals, codeLength, prefixCodes, output, cancellationToken);
-            }
-
-            return;
+            ReadOnlySpan<long> entry = entries.Slice(3 * i, 3);
+            bool lastEntry = i + 1 == entryCount;
+            long offset = i == 0 ? entry[0] : entry[0] - entries[3 * (i - 1)];
+            long ticks = (lastEntry ? totalTicks : entries[(3 * (i + 1)) + 1]) - entry[1];
+            long frames = (lastEntry ? presentedCount : entries[(3 * (i + 1)) + 2]) - entry[2];
+            length += WriteVarint((ulong)offset, box[length..]);
+            length += WriteVarint((ulong)ticks, box[length..]);
+            length += WriteVarint((ulong)frames, box[length..]);
         }
 
-        Span<uint> packed = residuals[..region.Width];
+        BinaryPrimitives.WriteUInt32BigEndian(box, (uint)length);
+        BinaryPrimitives.WriteUInt32BigEndian(box[4..], JxlConstants.FrameIndexBox);
+        container.Write(box[..length]);
+    }
 
-        for (int y = 0; y < region.Height; y++)
+    /// <summary>
+    /// Writes one varint of the frame index box: seven bits in each byte, low bits first, with the high bit set when a byte follows.
+    /// </summary>
+    /// <param name="value">The value to write.</param>
+    /// <param name="destination">The destination. It holds at least 10 bytes.</param>
+    /// <returns>The number of bytes written.</returns>
+    private static int WriteVarint(ulong value, Span<byte> destination)
+    {
+        int length = 0;
+        while (value >= 0x80)
         {
-            cancellationToken.ThrowIfCancellationRequested();
-            ReadOnlySpan<int> values = varDct.GetAlphaRow(region.X, region.Y + y)[..region.Width];
-            ReadOnlySpan<int> previous = y == 0 ? [] : varDct.GetAlphaRow(region.X, region.Y + y - 1)[..region.Width];
-
-            if (gradient)
-            {
-                JxlModularPredictor.PackGradientResiduals(values, previous, packed);
-            }
-            else
-            {
-                JxlModularPredictor.PackZeroResiduals(values, packed);
-            }
-
-            this.WriteValues(packed, codeLength, prefixCodes, output);
+            destination[length++] = (byte)(value | 0x80);
+            value >>= 7;
         }
+
+        destination[length++] = (byte)value;
+        return length;
     }
 
     /// <summary>
-    /// Emits a constant metadata plane in bounded batches without allocating its full sample grid.
-    /// </summary>
-    /// <param name="size">The metadata plane dimensions.</param>
-    /// <param name="value">The actual transform, quantizer, correlation or sharpness value.</param>
-    /// <param name="gradient">Whether the global tree uses gradient prediction.</param>
-    /// <param name="residuals">The reusable packed-value scratch.</param>
-    /// <param name="codeLength">The prepared prefix width.</param>
-    /// <param name="prefixCodes">The prepared LSB-first codes.</param>
-    /// <param name="output">The retained byte buffer.</param>
-    /// <param name="cancellationToken">The token checked between rows and batches.</param>
-    private void WriteConstantChannel(
-        Size size,
-        int value,
-        bool gradient,
-        Span<uint> residuals,
-        int codeLength,
-        ReadOnlySpan<uint> prefixCodes,
-        Span<byte> output,
-        CancellationToken cancellationToken)
-    {
-        Span<int> carriers = MemoryMarshal.Cast<uint, int>(residuals);
-
-        // A constant gradient-predicted plane has only one nonzero residual, at its first sample.
-        // The zero predictor stores the same value at every position. Pack through the existing SIMD worker.
-        carriers.Fill(gradient ? 0 : value);
-        JxlModularPredictor.PackZeroResiduals(carriers, residuals);
-
-        for (int y = 0; y < size.Height; y++)
-        {
-            for (int x = 0; x < size.Width; x += residuals.Length)
-            {
-                cancellationToken.ThrowIfCancellationRequested();
-                int count = Math.Min(residuals.Length, size.Width - x);
-
-                if (gradient && y == 0 && x == 0)
-                {
-                    carriers[0] = value;
-                    JxlModularPredictor.PackZeroResiduals(carriers[..1], residuals[..1]);
-                }
-
-                this.WriteValues(residuals[..count], codeLength, prefixCodes, output);
-
-                if (gradient)
-                {
-                    residuals[0] = 0;
-                }
-            }
-        }
-    }
-
-    /// <summary>
-    /// Writes the single-leaf shared modular tree and its residual entropy description.
-    /// </summary>
-    /// <param name="gradient">Whether integer channels use the clamped gradient instead of the zero predictor.</param>
-    /// <param name="codeLength">The prepared prefix width.</param>
-    /// <param name="prefixCodes">The prepared LSB-first codes.</param>
-    /// <param name="output">The retained byte buffer.</param>
-    private void WriteGlobalTree(bool gradient, int codeLength, ReadOnlySpan<uint> prefixCodes, Span<byte> output)
-    {
-        this.WriteBits(1, 1, output);
-        this.WritePrefixHeader(6, codeLength, output);
-        this.WriteValue(0, codeLength, prefixCodes, output); // Property zero marks a leaf.
-        this.WriteValue(gradient ? 5U : 0U, codeLength, prefixCodes, output);
-        this.WriteValue(0, codeLength, prefixCodes, output); // No signed prediction offset.
-        this.WriteValue(0, codeLength, prefixCodes, output); // Multiplier exponent zero.
-        this.WriteValue(0, codeLength, prefixCodes, output); // Unit residual multiplier, stored minus one.
-        this.WritePrefixHeader(1, codeLength, output);
-    }
-
-    /// <summary>
-    /// Writes a modular substream header that reuses the global tree and has no local transforms.
-    /// </summary>
-    /// <param name="output">The retained byte buffer.</param>
-    private void WriteModularHeader(Span<byte> output)
-    {
-        this.WriteBits(1, 1, output); // Reuse the global tree.
-        this.WriteBits(1, 1, output); // Default weighted-predictor parameters.
-        this.WriteBits(2, 0, output); // No local channel transforms.
-    }
-
-    /// <summary>
-    /// Converts one group into declared sample carriers, then emits its component-major entropy streams.
+    /// Gets the bounds of one coding group in source coordinates, clipped to the frame.
     /// </summary>
     /// <typeparam name="TPixel">The source pixel type.</typeparam>
-    /// <typeparam name="TColor">The prepared color packing operation.</typeparam>
-    /// <typeparam name="TAlpha">The prepared alpha packing operation.</typeparam>
-    /// <typeparam name="TBlack">The prepared black-component conversion.</typeparam>
-    /// <typeparam name="TAlphaDecode">The prepared primary-alpha reconstruction.</typeparam>
-    /// <param name="image">The unchanged source image.</param>
-    /// <param name="bounds">The clipped coding group in source coordinates.</param>
-    /// <param name="useGradient">Whether integer samples use the bounded gradient predictor.</param>
-    /// <param name="clearTransparent">Whether the output conversion clears colors at zero alpha.</param>
-    /// <param name="codeLength">The common prefix-code width.</param>
-    /// <param name="prefixCodes">The prepared least-significant-bit-first codes.</param>
-    /// <param name="pixelRow">The retained converted vector row.</param>
-    /// <param name="floatRows">Four retained component rows with this.groupWidth elements each.</param>
-    /// <param name="output">The retained output byte buffer.</param>
-    /// <param name="colorOperation">The color packing operation selected before traversal.</param>
-    /// <param name="alphaOperation">The alpha packing operation selected before traversal.</param>
-    /// <param name="blackOperation">The black-component conversion selected before traversal.</param>
-    /// <param name="alphaDecodeOperation">The primary-alpha reconstruction selected before traversal.</param>
-    /// <param name="cancellationToken">The token checked before rows.</param>
-    private void WriteGroup<TPixel, TColor, TAlpha, TBlack, TAlphaDecode>(
-        ImageFrame<TPixel> image,
-        Rectangle bounds,
-        bool useGradient,
-        bool clearTransparent,
-        int codeLength,
-        ReadOnlySpan<uint> prefixCodes,
-        Span<Vector4> pixelRow,
-        Span<float> floatRows,
-        Span<byte> output,
-        TColor colorOperation,
-        TAlpha alphaOperation,
-        TBlack blackOperation,
-        TAlphaDecode alphaDecodeOperation,
-        CancellationToken cancellationToken)
+    /// <param name="image">The source frame.</param>
+    /// <param name="index">The group index, in raster order.</param>
+    /// <returns>The group bounds.</returns>
+    private Rectangle GetGroupBounds<TPixel>(ImageFrame<TPixel> image, int index)
         where TPixel : unmanaged, IPixel<TPixel>
-        where TColor : struct, JxlSampleConverter.IConversionOperator<float, int>
-        where TAlpha : struct, JxlSampleConverter.IConversionOperator<float, int>
-        where TBlack : struct, JxlSampleConverter.IConversionOperator<float, int>
-        where TAlphaDecode : struct, JxlSampleConverter.IConversionOperator<int, float>
     {
-        this.ConvertRows(
-            image,
-            bounds,
-            clearTransparent,
-            pixelRow,
-            floatRows,
-            colorOperation,
-            alphaOperation,
-            blackOperation,
-            alphaDecodeOperation,
-            cancellationToken);
-
-        // Conversion is complete for the group. Reuse its first float scratch row as packed uint residuals;
-        // the next group overwrites that row before any float sample reads it. No additional row owner is needed.
-        Span<uint> residuals = MemoryMarshal.Cast<float, uint>(floatRows[..bounds.Width]);
-
-        // Select the predictor outside sample traversal. Both workers borrow the same completed component planes.
-        for (int component = 0; component < this.componentCount; component++)
-        {
-            Size componentSize = bounds.Size;
-            int extraIndex = component - this.colorComponents;
-
-            if (extraIndex >= 0 && extraIndex < this.encoder.ExtraChannels.Count)
-            {
-                int shift = this.extraChannels[extraIndex].DimensionShift;
-
-                // Eightfold-reduced samples belong to DC groups unless the whole frame has one combined stream.
-                if (shift >= 3 && this.groupCount != 1)
-                {
-                    continue;
-                }
-
-                Rectangle region = this.GetExtraChannelRegion(extraIndex, bounds.X, bounds.Y, GroupDimension);
-                componentSize = region.Size;
-                this.CopySuppliedSamples(extraIndex, region, cancellationToken);
-            }
-
-            if (useGradient)
-            {
-                this.WriteGradientComponent(component, componentSize, residuals, codeLength, prefixCodes, output, cancellationToken);
-            }
-            else
-            {
-                this.WriteZeroComponent(component, componentSize, residuals, codeLength, prefixCodes, output, cancellationToken);
-            }
-        }
+        int x = (index % this.layout.GroupColumns) * GroupDimension;
+        int y = (index / this.layout.GroupColumns) * GroupDimension;
+        return new(x, y, Math.Min(GroupDimension, image.Width - x), Math.Min(GroupDimension, image.Height - y));
     }
 
     /// <summary>
     /// Gets a supplied or derived extra channel's coded dimensions and grid reduction.
     /// </summary>
     /// <param name="index">The extra-channel index in encoded order.</param>
+    /// <param name="frameSize">The size of the frame before resampling: the size of an image frame, or the size of a patch reference frame.</param>
+    /// <param name="resampling">The factor by which the decoder upsamples the color of the frame: 1 or 2.</param>
     /// <returns>The channel layout before modular transforms.</returns>
-    private JxlModularChannelLayout GetExtraChannelLayout(int index)
+    /// <remarks>
+    /// The decoder upsamples an extra channel by the factor of its frame header field times two to the power of its dimension
+    /// shift. That factor is at least the color upsampling. The frame header writes the field 2 for a channel without a shift
+    /// in a resampled frame, and 1 for all other channels. The channel shift relative to the coded color is then the shift of
+    /// that factor less the shift of the color upsampling.
+    /// </remarks>
+    private JxlModularChannelLayout GetExtraChannelLayout(int index, Size frameSize, int resampling)
     {
-        int shift = this.extraChannels[index].DimensionShift;
-        return new(new Size(((this.size.Width - 1) >> shift) + 1, ((this.size.Height - 1) >> shift) + 1), shift, shift);
+        int colorShift = BitOperations.Log2((uint)resampling);
+        int factorShift = Math.Max(this.extraChannels[index].DimensionShift, colorShift);
+        int shift = factorShift - colorShift;
+        return new(new Size(((frameSize.Width - 1) >> factorShift) + 1, ((frameSize.Height - 1) >> factorShift) + 1), shift, shift);
     }
 
     /// <summary>
-    /// Maps a full coding-grid rectangle to one extra channel and clips its final reduced samples.
+    /// Downsamples an extra channel without a dimension shift by the resampling of the frame, with the box average, as libjxl does.
     /// </summary>
-    /// <param name="index">The extra-channel index.</param>
-    /// <param name="x">The full-resolution group origin on the horizontal axis.</param>
-    /// <param name="y">The full-resolution group origin on the vertical axis.</param>
-    /// <param name="dimension">The full coding-grid extent before edge clipping.</param>
-    /// <returns>The selected region in reduced channel coordinates.</returns>
-    private Rectangle GetExtraChannelRegion(int index, int x, int y, int dimension)
-    {
-        JxlModularChannelLayout layout = this.GetExtraChannelLayout(index);
-        x >>= layout.HorizontalShift;
-        y >>= layout.VerticalShift;
-        int width = Math.Min(dimension >> layout.HorizontalShift, Math.Max(layout.Width - x, 0));
-        int height = Math.Min(dimension >> layout.VerticalShift, Math.Max(layout.Height - y, 0));
-        return new(x, y, width, height);
-    }
-
-    /// <summary>
-    /// Packs a borrowed supplied region into the existing group sample rows without changing its source.
-    /// </summary>
-    /// <param name="index">The supplied extra-channel index.</param>
-    /// <param name="bounds">The region in reduced channel coordinates.</param>
+    /// <param name="index">The extra-channel index in encoded order.</param>
+    /// <param name="source">The channel at the frame size. The caller keeps the ownership.</param>
     /// <param name="cancellationToken">The token checked between rows.</param>
-    private void CopySuppliedSamples(int index, Rectangle bounds, CancellationToken cancellationToken)
+    /// <returns>The channel at the coded size. The caller owns it.</returns>
+    /// <remarks>
+    /// The source samples are already quantized to the channel precision. The box average of the samples is then quantized again.
+    /// </remarks>
+    private JxlModularChannel DownsampleExtraChannel(int index, JxlModularChannel source, CancellationToken cancellationToken)
     {
-        // The preceding supplied channel has finished entropy coding before this plane is filled again.
-        Rectangle targetBounds = new(0, this.usesXyb ? 0 : this.colorComponents * this.groupHeight, bounds.Width, bounds.Height);
-        this.EncodeSuppliedSamples(index, bounds, this.sampleRegion.GetSubRegion(targetBounds), cancellationToken);
+        MemoryAllocator allocator = this.memoryAllocator;
+        JxlBitDepth depth = this.extraChannels[index].BitDepth;
+        Size sourceSize = source.Size;
+        JxlModularChannelLayout layout = this.GetExtraChannelLayout(index, this.frameBounds.Size, this.resampling);
+        using Buffer2D<float> samples = allocator.Allocate2D<float>(sourceSize.Width, sourceSize.Height);
+        using Buffer2D<float> reduced = allocator.Allocate2D<float>(layout.Size.Width, layout.Size.Height);
+        for (int y = 0; y < sourceSize.Height; y++)
+        {
+            JxlSampleConverter.Convert(source.GetRow<int>(y), samples.DangerousGetRowSpan(y), depth, depth);
+        }
+
+        JxlDownsampler.DownsampleBox(samples, sourceSize.Width, sourceSize.Height, this.resampling, reduced, cancellationToken);
+        JxlModularChannel destination = JxlModularChannel.Allocate(allocator, layout, false, AllocationOptions.None);
+        for (int y = 0; y < layout.Size.Height; y++)
+        {
+            JxlSampleConverter.Encode(reduced.DangerousGetRowSpan(y)[..layout.Size.Width], destination.GetRow<int>(y), depth);
+        }
+
+        return destination;
     }
 
     /// <summary>
-    /// Selects one supplied channel's packing operation before traversing its plain or progressive target rows.
+    /// Selects one supplied channel's packing operation before traversing its group scratch or modular channel rows.
     /// </summary>
     /// <param name="index">The supplied extra-channel index.</param>
     /// <param name="bounds">The borrowed source region in channel coordinates.</param>
-    /// <param name="destination">The ready group scratch or progressive target region.</param>
+    /// <param name="destination">The ready group scratch region or modular channel region.</param>
     /// <param name="cancellationToken">The token checked between rows.</param>
     private void EncodeSuppliedSamples(int index, Rectangle bounds, Buffer2DRegion<int> destination, CancellationToken cancellationToken)
     {
@@ -2132,27 +2027,43 @@ internal sealed class JxlEncoderCore : IDisposable
         // and reuses the sample converter's SIMD arithmetic and scalar remainder without a second packing implementation.
         if (depth.ExponentBits == 0 && depth.BitsPerSample < 23)
         {
-            EncodeSuppliedSamples(source, destination, new JxlSampleConverter.IntegerEncodingOperator(depth.BitsPerSample), cancellationToken);
+            EncodeSuppliedSamples<JxlSampleConverter.IntegerEncodingOperator, JxlSampleConverter.IntegerEncodingOperator>(
+                source,
+                destination,
+                new JxlSampleConverter.IntegerEncodingOperator(depth.BitsPerSample),
+                cancellationToken);
         }
         else if (depth.ExponentBits == 0)
         {
-            EncodeSuppliedSamples(source, destination, new JxlSampleConverter.AccurateIntegerEncodingOperator(depth.BitsPerSample), cancellationToken);
+            EncodeSuppliedSamples<JxlSampleConverter.AccurateIntegerEncodingOperator, JxlSampleConverter.AccurateIntegerEncodingOperator>(
+                source,
+                destination,
+                new JxlSampleConverter.AccurateIntegerEncodingOperator(depth.BitsPerSample),
+                cancellationToken);
         }
         else if (depth.BitsPerSample == 32)
         {
-            EncodeSuppliedSamples(source, destination, default(JxlSampleConverter.Binary32Operator), cancellationToken);
+            EncodeSuppliedSamples<JxlSampleConverter.Binary32Operator, EmptyState>(source, destination, default, cancellationToken);
         }
         else if (depth.BitsPerSample == 16 && depth.ExponentBits == 5)
         {
-            EncodeSuppliedSamples(source, destination, default(JxlSampleConverter.HalfEncodingOperator), cancellationToken);
+            EncodeSuppliedSamples<JxlSampleConverter.HalfEncodingOperator, EmptyState>(source, destination, default, cancellationToken);
         }
         else if (depth.ExponentBits == 8)
         {
-            EncodeSuppliedSamples(source, destination, new JxlSampleConverter.Exponent8EncodingOperator(depth.BitsPerSample), cancellationToken);
+            EncodeSuppliedSamples<JxlSampleConverter.Exponent8EncodingOperator, JxlSampleConverter.Exponent8EncodingOperator>(
+                source,
+                destination,
+                new JxlSampleConverter.Exponent8EncodingOperator(depth.BitsPerSample),
+                cancellationToken);
         }
         else
         {
-            EncodeSuppliedSamples(source, destination, new JxlSampleConverter.CustomFloatEncodingOperator(depth), cancellationToken);
+            EncodeSuppliedSamples<JxlSampleConverter.CustomFloatEncodingOperator, JxlSampleConverter.CustomFloatEncodingOperator>(
+                source,
+                destination,
+                new JxlSampleConverter.CustomFloatEncodingOperator(depth),
+                cancellationToken);
         }
     }
 
@@ -2160,21 +2071,22 @@ internal sealed class JxlEncoderCore : IDisposable
     /// Packs supplied sample rows with the representation selected for this channel.
     /// </summary>
     /// <typeparam name="TOperation">The prepared sample packing operation.</typeparam>
+    /// <typeparam name="TState">The type of the prepared state of <typeparamref name="TOperation"/>.</typeparam>
     /// <param name="source">The caller-owned reduced source region.</param>
     /// <param name="destination">The encoder-owned carrier target of the same dimensions.</param>
-    /// <param name="operation">The prepared integer or floating-point operation.</param>
+    /// <param name="state">The prepared state of the integer or floating-point operation, or the empty state.</param>
     /// <param name="cancellationToken">The token checked between rows.</param>
-    private static void EncodeSuppliedSamples<TOperation>(
+    private static void EncodeSuppliedSamples<TOperation, TState>(
         Buffer2DRegion<float> source,
         Buffer2DRegion<int> destination,
-        TOperation operation,
+        in TState state,
         CancellationToken cancellationToken)
-        where TOperation : struct, JxlSampleConverter.IConversionOperator<float, int>
+        where TOperation : struct, JxlSampleConverter.IConversionOperator<float, int, TState>
     {
         for (int y = 0; y < source.Height; y++)
         {
             cancellationToken.ThrowIfCancellationRequested();
-            JxlSampleConverter.Encode(source.DangerousGetRowSpan(y), destination.DangerousGetRowSpan(y), operation);
+            JxlSampleConverter.Encode<float, int, TOperation, TState>(source.DangerousGetRowSpan(y), destination.DangerousGetRowSpan(y), in state);
         }
     }
 
@@ -2182,13 +2094,18 @@ internal sealed class JxlEncoderCore : IDisposable
     /// Reconstructs reduced primary alpha with the same sample precision and phase filters as decoding.
     /// </summary>
     /// <typeparam name="TAlpha">The alpha packing operation selected before frame traversal.</typeparam>
+    /// <typeparam name="TAlphaState">The type of the prepared state of <typeparamref name="TAlpha"/>.</typeparam>
     /// <typeparam name="TAlphaDecode">The matching primary-alpha reconstruction.</typeparam>
-    /// <param name="operation">The prepared alpha packing operation.</param>
-    /// <param name="decodeOperation">The reconstruction instance for the primary alpha's declared precision.</param>
+    /// <typeparam name="TAlphaDecodeState">The type of the prepared state of <typeparamref name="TAlphaDecode"/>.</typeparam>
+    /// <param name="state">The prepared state of the alpha packing operation.</param>
+    /// <param name="decodeState">The prepared state of the reconstruction for the primary alpha's declared precision.</param>
     /// <param name="cancellationToken">The token checked between rows and filter passes.</param>
-    private void PrepareExpandedAlpha<TAlpha, TAlphaDecode>(TAlpha operation, TAlphaDecode decodeOperation, CancellationToken cancellationToken)
-        where TAlpha : struct, JxlSampleConverter.IConversionOperator<float, int>
-        where TAlphaDecode : struct, JxlSampleConverter.IConversionOperator<int, float>
+    private void PrepareExpandedAlpha<TAlpha, TAlphaState, TAlphaDecode, TAlphaDecodeState>(
+        in TAlphaState state,
+        in TAlphaDecodeState decodeState,
+        CancellationToken cancellationToken)
+        where TAlpha : struct, JxlSampleConverter.IConversionOperator<float, int, TAlphaState>
+        where TAlphaDecode : struct, JxlSampleConverter.IConversionOperator<int, float, TAlphaDecodeState>
     {
         if (this.expandedAlpha is not Buffer2D<float> destination || this.alphaUpsampler is not JxlUpsampler upsampler)
         {
@@ -2196,7 +2113,7 @@ internal sealed class JxlEncoderCore : IDisposable
         }
 
         Buffer2D<float> source = this.encoder.ExtraChannels[this.suppliedAlphaIndex].Frames[this.sourceFrameIndex];
-        Span<int> carriers = this.GetComponentRow(this.colorComponents + this.suppliedAlphaIndex, 0);
+        Span<int> carriers = this.sampleRegion.DangerousGetRowSpan(0);
 
         for (int y = 0; y < source.Height; y++)
         {
@@ -2204,13 +2121,12 @@ internal sealed class JxlEncoderCore : IDisposable
             ReadOnlySpan<float> input = source.DangerousGetRowSpan(y);
             Span<float> output = destination.DangerousGetRowSpan(y);
 
-            // The plain encoder retains group-width carrier scratch, even when a reduced source row spans groups.
-            // Convert it in contiguous chunks before the in-place upsampler consumes the complete reduced rectangle.
+            // Convert the reduced row in chunks of the carrier row. The in-place upsampler then reads the complete reduced rectangle.
             for (int x = 0; x < source.Width; x += carriers.Length)
             {
                 int count = Math.Min(carriers.Length, source.Width - x);
-                JxlSampleConverter.Encode(input.Slice(x, count), carriers[..count], operation);
-                JxlSampleConverter.Convert<int, TAlphaDecode>(carriers[..count], output.Slice(x, count), decodeOperation);
+                JxlSampleConverter.Encode<float, int, TAlpha, TAlphaState>(input.Slice(x, count), carriers[..count], in state);
+                JxlSampleConverter.Convert<int, TAlphaDecode, TAlphaDecodeState>(carriers[..count], output.Slice(x, count), in decodeState);
             }
         }
 
@@ -2218,568 +2134,246 @@ internal sealed class JxlEncoderCore : IDisposable
     }
 
     /// <summary>
-    /// Writes eightfold-reduced supplied channels into their DC-group streams in a plain modular frame.
-    /// </summary>
-    /// <param name="gradient">Whether the shared tree uses gradient prediction.</param>
-    /// <param name="codeLength">The prepared prefix-code width.</param>
-    /// <param name="prefixCodes">The prepared prefix codes.</param>
-    /// <param name="floatRows">Conversion scratch reused for unsigned residuals.</param>
-    /// <param name="sectionSizes">The frame section table.</param>
-    /// <param name="output">The retained output byte workspace.</param>
-    /// <param name="cancellationToken">The token checked between groups and rows.</param>
-    private void WritePlainDcSections(
-        bool gradient,
-        int codeLength,
-        ReadOnlySpan<uint> prefixCodes,
-        Span<float> floatRows,
-        Span<uint> sectionSizes,
-        Span<byte> output,
-        CancellationToken cancellationToken)
-    {
-        int columns = ((this.groupColumns - 1) / 8) + 1;
-        Span<uint> residuals = MemoryMarshal.Cast<float, uint>(floatRows[..this.groupWidth]);
-
-        for (int group = 0; group < this.dcGroupCount; group++)
-        {
-            long start = this.payload.Position;
-            bool hasSamples = false;
-
-            for (int c = 0; c < this.encoder.ExtraChannels.Count; c++)
-            {
-                if (this.extraChannels[c].DimensionShift < 3)
-                {
-                    continue;
-                }
-
-                Rectangle region = this.GetExtraChannelRegion(
-                    c,
-                    (group % columns) * (8 * GroupDimension),
-                    (group / columns) * (8 * GroupDimension),
-                    8 * GroupDimension);
-
-                if (region.Width == 0 || region.Height == 0)
-                {
-                    continue;
-                }
-
-                if (!hasSamples)
-                {
-                    this.WriteBits(1, 1, output); // Reuse the global tree.
-                    this.WriteBits(1, 1, output); // Default weighted predictor.
-                    this.WriteBits(2, 0, output); // No local transforms.
-                    hasSamples = true;
-                }
-
-                this.CopySuppliedSamples(c, region, cancellationToken);
-
-                if (gradient)
-                {
-                    this.WriteGradientComponent(this.colorComponents + c, region.Size, residuals, codeLength, prefixCodes, output, cancellationToken);
-                }
-                else
-                {
-                    this.WriteZeroComponent(this.colorComponents + c, region.Size, residuals, codeLength, prefixCodes, output, cancellationToken);
-                }
-            }
-
-            this.FlushBits(output);
-            sectionSizes[1 + group] = checked((uint)(this.payload.Position - start));
-        }
-    }
-
-    /// <summary>
-    /// Converts source rows into the reusable sample planes for group coding or forward squeeze.
+    /// Converts the source rows of one fast lossless group into the group planes of the components.
     /// </summary>
     /// <typeparam name="TPixel">The source pixel type.</typeparam>
     /// <typeparam name="TColor">The prepared color sample operation.</typeparam>
+    /// <typeparam name="TColorState">The type of the prepared state of <typeparamref name="TColor"/>.</typeparam>
     /// <typeparam name="TAlpha">The prepared alpha sample operation.</typeparam>
+    /// <typeparam name="TAlphaState">The type of the prepared state of <typeparamref name="TAlpha"/>.</typeparam>
     /// <typeparam name="TBlack">The prepared black sample operation.</typeparam>
+    /// <typeparam name="TBlackState">The type of the prepared state of <typeparamref name="TBlack"/>.</typeparam>
     /// <typeparam name="TAlphaDecode">The prepared primary-alpha reconstruction.</typeparam>
+    /// <typeparam name="TAlphaDecodeState">The type of the prepared state of <typeparamref name="TAlphaDecode"/>.</typeparam>
     /// <param name="image">The unchanged source frame.</param>
-    /// <param name="bounds">The source rows and columns to convert.</param>
+    /// <param name="bounds">The source rows and columns to convert, in image coordinates.</param>
     /// <param name="clearTransparent">Whether output conversion clears hidden transparent colors.</param>
     /// <param name="pixelRow">The borrowed working pixel row.</param>
     /// <param name="floatRows">The borrowed component and conversion workspace.</param>
-    /// <param name="colorOperation">The color operation selected before traversal.</param>
-    /// <param name="alphaOperation">The alpha operation selected before traversal.</param>
-    /// <param name="blackOperation">The black operation selected before traversal.</param>
-    /// <param name="alphaDecodeOperation">The primary-alpha reconstruction selected before traversal.</param>
+    /// <param name="colorState">The prepared state of the color operation selected before traversal.</param>
+    /// <param name="alphaState">The prepared state of the alpha operation selected before traversal.</param>
+    /// <param name="blackState">The prepared state of the black operation selected before traversal.</param>
+    /// <param name="alphaDecodeState">The prepared state of the primary-alpha reconstruction selected before traversal.</param>
     /// <param name="cancellationToken">The token checked before each source row.</param>
-    private void ConvertRows<TPixel, TColor, TAlpha, TBlack, TAlphaDecode>(
+    private void ConvertRows<TPixel, TColor, TColorState, TAlpha, TAlphaState, TBlack, TBlackState, TAlphaDecode, TAlphaDecodeState>(
         ImageFrame<TPixel> image,
         Rectangle bounds,
         bool clearTransparent,
         Span<Vector4> pixelRow,
         Span<float> floatRows,
-        TColor colorOperation,
-        TAlpha alphaOperation,
-        TBlack blackOperation,
-        TAlphaDecode alphaDecodeOperation,
+        in TColorState colorState,
+        in TAlphaState alphaState,
+        in TBlackState blackState,
+        in TAlphaDecodeState alphaDecodeState,
         CancellationToken cancellationToken)
         where TPixel : unmanaged, IPixel<TPixel>
-        where TColor : struct, JxlSampleConverter.IConversionOperator<float, int>
-        where TAlpha : struct, JxlSampleConverter.IConversionOperator<float, int>
-        where TBlack : struct, JxlSampleConverter.IConversionOperator<float, int>
-        where TAlphaDecode : struct, JxlSampleConverter.IConversionOperator<int, float>
+        where TColor : struct, JxlSampleConverter.IConversionOperator<float, int, TColorState>
+        where TAlpha : struct, JxlSampleConverter.IConversionOperator<float, int, TAlphaState>
+        where TBlack : struct, JxlSampleConverter.IConversionOperator<float, int, TBlackState>
+        where TAlphaDecode : struct, JxlSampleConverter.IConversionOperator<int, float, TAlphaDecodeState>
     {
-        Configuration configuration = image.Configuration;
-        PixelOperations<TPixel> pixelOperations = PixelOperations<TPixel>.Instance;
+        // A fast lossless frame has no supplied channels and no black, so its planes are the colors and then the derived alpha. Group
+        // row y of component c is row (c * groupHeight) + y of the sample region.
         Span<Vector4> vectors = pixelRow[..bounds.Width];
-        Span<float> first = floatRows[..bounds.Width];
-        Span<float> second = floatRows.Slice(this.groupWidth, bounds.Width);
-        Span<float> third = floatRows.Slice(2 * this.groupWidth, bounds.Width);
-        Span<float> black = this.hasBlack ? floatRows.Slice(3 * this.groupWidth, bounds.Width) : [];
-        Span<float> alpha = floatRows.Slice((this.hasBlack ? 4 : 3) * this.groupWidth, bounds.Width);
-        Span<float> scratch = this.profileConverter is null
-            ? [] : floatRows.Slice((this.hasBlack ? 5 : 4) * this.groupWidth, (this.hasBlack ? 7 : 3) * bounds.Width);
-
+        bool threeColors = this.colorComponents == 3;
+        bool hasAlpha = this.derivedAlphaIndex >= 0;
         for (int y = 0; y < bounds.Height; y++)
         {
-            cancellationToken.ThrowIfCancellationRequested();
-            ReadOnlySpan<TPixel> source = image.PixelBuffer.DangerousGetRowSpan(bounds.Y + y).Slice(bounds.X, bounds.Width);
-            pixelOperations.ToUnassociatedScaledVector4(configuration, source, vectors);
-
-            if (this.suppliedAlphaIndex >= 0 && (this.alphaAssociated || clearTransparent))
-            {
-                // Alpha is replaced after unpacking source pixels. Source association still belongs to TPixel.
-                // Use the quantized, reconstructed alpha because that is what native output unpremultiplies.
-                if (this.expandedAlpha is Buffer2D<float> expanded)
-                {
-                    expanded.DangerousGetRowSpan(bounds.Y + y).Slice(bounds.X, bounds.Width).CopyTo(alpha);
-                }
-                else
-                {
-                    Buffer2D<float> input = this.encoder.ExtraChannels[this.suppliedAlphaIndex].Frames[this.sourceFrameIndex];
-                    Span<int> carriers = this.GetComponentRow(this.colorComponents + this.suppliedAlphaIndex, y)[..bounds.Width];
-                    JxlSampleConverter.Encode(input.DangerousGetRowSpan(bounds.Y + y).Slice(bounds.X, bounds.Width), carriers, alphaOperation);
-                    JxlSampleConverter.Convert<int, TAlphaDecode>(carriers, alpha, alphaDecodeOperation);
-                }
-
-                // Shared deinterleave/interleave workers preserve RGB bits and replace W across all SIMD widths and tails.
-                SimdUtils.DeinterleaveFloatPlanes(vectors, first, second, third, []);
-                SimdUtils.InterleaveFloatPlanes(first, second, third, alpha, vectors);
-            }
-
-            if (clearTransparent)
-            {
-                EncodingUtilities.ReplaceTransparentPixels(vectors);
-            }
-
-            // The paired converter owns device conversion, association and the coding color transform.
-            // Its scratch does not overlap its outputs. All storage belongs to this operation.
-            this.colorConverter.ConvertFromRgb(
+            this.ConvertRow<TPixel, TColor, TColorState, TAlpha, TAlphaState, TBlack, TBlackState, TAlphaDecode, TAlphaDecodeState>(
+                image,
+                bounds.X,
+                bounds.Y + y,
+                clearTransparent,
                 vectors,
-                first,
-                this.colorComponents == 1 ? [] : second,
-                this.colorComponents == 1 ? [] : third,
-                black,
-                this.hasAlpha ? alpha : [],
-                this.alphaAssociated,
-                this.profileConverter,
-                scratch);
-
-            if (this.varDct is JxlVarDctEncoder varDct)
-            {
-                // VarDCT quantizes frequency coefficients. Keep the converted XYB samples at float
-                // precision until the forward transform; modular sample quantization does not apply here.
-                first.CopyTo(varDct.GetColorRow(0, y));
-                second.CopyTo(varDct.GetColorRow(1, y));
-                third.CopyTo(varDct.GetColorRow(2, y));
-            }
-            else
-            {
-                JxlSampleConverter.Encode(first, this.GetComponentRow(0, y)[..bounds.Width], colorOperation);
-
-                if (this.colorComponents == 3)
-                {
-                    JxlSampleConverter.Encode(second, this.GetComponentRow(1, y)[..bounds.Width], colorOperation);
-                    JxlSampleConverter.Encode(third, this.GetComponentRow(2, y)[..bounds.Width], colorOperation);
-                }
-            }
-
-            if (this.derivedBlackIndex >= 0)
-            {
-                JxlSampleConverter.Encode(black, this.GetComponentRow(this.colorComponents + this.derivedBlackIndex, y)[..bounds.Width], blackOperation);
-            }
-
-            if (this.derivedAlphaIndex >= 0)
-            {
-                int alphaComponent = this.colorComponents + this.derivedAlphaIndex;
-                Span<int> destination = this.varDct is JxlVarDctEncoder varDctAlpha
-                    ? varDctAlpha.GetAlphaRow(bounds.X, bounds.Y + y)[..bounds.Width]
-                    : this.GetComponentRow(alphaComponent, y)[..bounds.Width];
-
-                JxlSampleConverter.Encode(alpha, destination, alphaOperation);
-            }
+                floatRows,
+                this.GetComponentRow(0, y)[..bounds.Width],
+                threeColors ? this.GetComponentRow(1, y)[..bounds.Width] : [],
+                threeColors ? this.GetComponentRow(2, y)[..bounds.Width] : [],
+                [],
+                hasAlpha ? this.GetComponentRow(this.colorComponents + this.derivedAlphaIndex, y)[..bounds.Width] : [],
+                [],
+                in colorState,
+                in alphaState,
+                in blackState,
+                in alphaDecodeState,
+                cancellationToken);
         }
     }
 
     /// <summary>
-    /// Converts rows into the final progressive channel order without retaining an untransformed image.
+    /// Converts one source row into the coded samples of the frame: the XYB planes of a VarDCT frame or the integer rows of the colors,
+    /// and the integer rows of the derived black and alpha.
     /// </summary>
+    /// <remarks>
+    /// The caller gives the destination rows, so each frame type converts straight into its own storage with no copy.
+    /// </remarks>
     /// <typeparam name="TPixel">The source pixel type.</typeparam>
     /// <typeparam name="TColor">The prepared color sample operation.</typeparam>
+    /// <typeparam name="TColorState">The type of the prepared state of <typeparamref name="TColor"/>.</typeparam>
     /// <typeparam name="TAlpha">The prepared alpha sample operation.</typeparam>
+    /// <typeparam name="TAlphaState">The type of the prepared state of <typeparamref name="TAlpha"/>.</typeparam>
     /// <typeparam name="TBlack">The prepared black sample operation.</typeparam>
+    /// <typeparam name="TBlackState">The type of the prepared state of <typeparamref name="TBlack"/>.</typeparam>
     /// <typeparam name="TAlphaDecode">The prepared primary-alpha reconstruction.</typeparam>
+    /// <typeparam name="TAlphaDecodeState">The type of the prepared state of <typeparamref name="TAlphaDecode"/>.</typeparam>
     /// <param name="image">The unchanged source frame.</param>
-    /// <param name="clearTransparent">Whether to clear hidden transparent colors.</param>
-    /// <param name="pixelRow">The working pixel row.</param>
-    /// <param name="floatRows">The component and conversion workspace.</param>
-    /// <param name="color">The prepared color operation.</param>
-    /// <param name="alpha">The prepared alpha operation.</param>
-    /// <param name="black">The prepared black operation.</param>
-    /// <param name="alphaDecode">The primary-alpha reconstruction selected before traversal.</param>
-    /// <param name="cancellationToken">The token checked before each converted row.</param>
-    private void PrepareProgressiveSamples<TPixel, TColor, TAlpha, TBlack, TAlphaDecode>(
+    /// <param name="x">The first source column, in image coordinates.</param>
+    /// <param name="y">The source row, in image coordinates.</param>
+    /// <param name="clearTransparent">Whether output conversion clears hidden transparent colors.</param>
+    /// <param name="vectors">The borrowed working pixel row, with the width of the row.</param>
+    /// <param name="floatRows">The borrowed component and conversion workspace.</param>
+    /// <param name="firstRow">The integer row of the first color, or empty for a VarDCT frame.</param>
+    /// <param name="secondRow">The integer row of the second color, or empty for a VarDCT frame or one color.</param>
+    /// <param name="thirdRow">The integer row of the third color, or empty for a VarDCT frame or one color.</param>
+    /// <param name="blackRow">The integer row of the derived black, or empty without derived black.</param>
+    /// <param name="alphaRow">The integer row of the derived alpha, or empty without derived alpha.</param>
+    /// <param name="carriers">
+    /// The carrier scratch of the supplied alpha, with the width of the row. It is read only when the colors use the supplied alpha.
+    /// </param>
+    /// <param name="colorState">The prepared state of the color operation selected before traversal.</param>
+    /// <param name="alphaState">The prepared state of the alpha operation selected before traversal.</param>
+    /// <param name="blackState">The prepared state of the black operation selected before traversal.</param>
+    /// <param name="alphaDecodeState">The prepared state of the primary-alpha reconstruction selected before traversal.</param>
+    /// <param name="cancellationToken">The token checked before the row.</param>
+    private void ConvertRow<TPixel, TColor, TColorState, TAlpha, TAlphaState, TBlack, TBlackState, TAlphaDecode, TAlphaDecodeState>(
         ImageFrame<TPixel> image,
+        int x,
+        int y,
         bool clearTransparent,
-        Span<Vector4> pixelRow,
+        Span<Vector4> vectors,
         Span<float> floatRows,
-        TColor color,
-        TAlpha alpha,
-        TBlack black,
-        TAlphaDecode alphaDecode,
+        Span<int> firstRow,
+        Span<int> secondRow,
+        Span<int> thirdRow,
+        Span<int> blackRow,
+        Span<int> alphaRow,
+        Span<int> carriers,
+        in TColorState colorState,
+        in TAlphaState alphaState,
+        in TBlackState blackState,
+        in TAlphaDecodeState alphaDecodeState,
         CancellationToken cancellationToken)
         where TPixel : unmanaged, IPixel<TPixel>
-        where TColor : struct, JxlSampleConverter.IConversionOperator<float, int>
-        where TAlpha : struct, JxlSampleConverter.IConversionOperator<float, int>
-        where TBlack : struct, JxlSampleConverter.IConversionOperator<float, int>
-        where TAlphaDecode : struct, JxlSampleConverter.IConversionOperator<int, float>
+        where TColor : struct, JxlSampleConverter.IConversionOperator<float, int, TColorState>
+        where TAlpha : struct, JxlSampleConverter.IConversionOperator<float, int, TAlphaState>
+        where TBlack : struct, JxlSampleConverter.IConversionOperator<float, int, TBlackState>
+        where TAlphaDecode : struct, JxlSampleConverter.IConversionOperator<int, float, TAlphaDecodeState>
     {
-        int colors = this.squeezedComponents;
-        Buffer2D<int>? squeezeRows = this.squeezeRows;
+        cancellationToken.ThrowIfCancellationRequested();
+        Configuration configuration = image.Configuration;
+        PixelOperations<TPixel> pixelOperations = PixelOperations<TPixel>.Instance;
+        int width = vectors.Length;
+        Span<float> first = floatRows[..width];
+        Span<float> second = floatRows.Slice(this.groupWidth, width);
+        Span<float> third = floatRows.Slice(2 * this.groupWidth, width);
+        Span<float> black = this.hasBlack ? floatRows.Slice(3 * this.groupWidth, width) : [];
+        Span<float> alpha = floatRows.Slice((this.hasBlack ? 4 : 3) * this.groupWidth, width);
+        Span<float> scratch = this.profileConverter is null
+            ? [] : floatRows.Slice((this.hasBlack ? 5 : 4) * this.groupWidth, (this.hasBlack ? 7 : 3) * width);
 
-        for (int y = 0; y < image.Height; y++)
+        ReadOnlySpan<TPixel> source = image.PixelBuffer.DangerousGetRowSpan(y).Slice(x, width);
+        pixelOperations.ToUnassociatedScaledVector4(configuration, source, vectors);
+
+        if (this.suppliedAlphaIndex >= 0 && (this.alphaAssociated || clearTransparent))
         {
-            this.ConvertRows(
-                image, new Rectangle(0, y, image.Width, 1), clearTransparent, pixelRow, floatRows, color, alpha, black, alphaDecode, cancellationToken);
-
-            if (squeezeRows is not null)
+            // Alpha is replaced after unpacking source pixels. Source association still belongs to TPixel.
+            // Use the quantized, reconstructed alpha because that is what native output unpremultiplies.
+            if (this.expandedAlpha is Buffer2D<float> expanded)
             {
-                for (int c = 0; c < colors; c++)
-                {
-                    JxlModularChannel horizontal = this.progressiveChannels[(2 * colors) + c];
-                    Span<int> details = horizontal.IsEmpty ? [] : horizontal.GetRow<int>(y);
-                    JxlModularSqueeze.ForwardHorizontal(
-                        this.GetComponentRow(c, 0), squeezeRows.DangerousGetRowSpan((5 * c) + (y % 5)), details);
-                }
-
-                // Five rows retain the preceding original odd row, the current pair and its lookahead pair.
-                // Each completed pair writes directly to the retained average and vertical-detail planes.
-                if (y >= 3 && (y & 1) != 0)
-                {
-                    this.SqueezeVerticalPair(squeezeRows, y - 3);
-                }
-            }
-
-            for (int c = colors; c < this.componentCount; c++)
-            {
-                if (c >= this.colorComponents && c < this.colorComponents + this.encoder.ExtraChannels.Count)
-                {
-                    continue;
-                }
-
-                this.GetComponentRow(c, 0).CopyTo(this.progressiveChannels[(2 * colors) + c].GetRow<int>(y));
-            }
-        }
-
-        // Supplied planes already have their declared spatial reduction. They bypass color conversion and squeeze.
-        // The retained progressive planes carry their quantized samples until their global, DC or AC stream is emitted.
-        for (int c = 0; c < this.encoder.ExtraChannels.Count; c++)
-        {
-            JxlModularChannel destination = this.progressiveChannels[(2 * colors) + this.colorComponents + c];
-            this.EncodeSuppliedSamples(c, new Rectangle(Point.Empty, destination.Size), destination.Region, cancellationToken);
-        }
-
-        if (squeezeRows is not null)
-        {
-            if (image.Height >= 2)
-            {
-                this.SqueezeVerticalPair(squeezeRows, ((image.Height / 2) - 1) * 2);
-            }
-
-            // An unmatched final row is already the final vertical average. No detail sample exists for it.
-            if ((image.Height & 1) != 0)
-            {
-                for (int c = 0; c < colors; c++)
-                {
-                    squeezeRows.DangerousGetRowSpan((5 * c) + ((image.Height - 1) % 5))
-                        .CopyTo(this.progressiveChannels[c].GetRow<int>(image.Height / 2));
-                }
-            }
-        }
-    }
-
-    /// <summary>
-    /// Splits one vertical pair using the retained original rows and format-defined edge samples.
-    /// </summary>
-    /// <param name="rows">Five horizontal-average rows per squeezed component.</param>
-    /// <param name="y">The even coordinate of the original first row.</param>
-    private void SqueezeVerticalPair(Buffer2D<int> rows, int y)
-    {
-        for (int c = 0; c < this.squeezedComponents; c++)
-        {
-            int start = 5 * c;
-            JxlModularSqueeze.ForwardVerticalPair(
-                rows.DangerousGetRowSpan(start + (y % 5)),
-                rows.DangerousGetRowSpan(start + ((y + 1) % 5)),
-                y == 0 ? [] : rows.DangerousGetRowSpan(start + ((y - 1) % 5)),
-                y + 2 < this.size.Height ? rows.DangerousGetRowSpan(start + ((y + 2) % 5)) : [],
-                y + 3 < this.size.Height ? rows.DangerousGetRowSpan(start + ((y + 3) % 5)) : [],
-                this.progressiveChannels[c].GetRow<int>(y / 2),
-                this.progressiveChannels[this.squeezedComponents + c].GetRow<int>(y / 2));
-        }
-    }
-
-    /// <summary>
-    /// Writes global progressive samples and two ordered passes over the remaining channel regions.
-    /// </summary>
-    /// <param name="gradient">Whether the global tree selects clamped gradient prediction.</param>
-    /// <param name="codeLength">The common symbol width.</param>
-    /// <param name="prefixCodes">The prepared prefix codes.</param>
-    /// <param name="floatRows">Conversion scratch reused as unsigned residuals after conversion ends.</param>
-    /// <param name="sectionSizes">The retained frame section table.</param>
-    /// <param name="output">The output byte workspace.</param>
-    /// <param name="cancellationToken">The token checked between groups and rows.</param>
-    private void WriteProgressiveSections(
-        bool gradient,
-        int codeLength,
-        ReadOnlySpan<uint> prefixCodes,
-        Span<float> floatRows,
-        Span<uint> sectionSizes,
-        Span<byte> output,
-        CancellationToken cancellationToken)
-    {
-        Span<uint> residuals = MemoryMarshal.Cast<float, uint>(floatRows[..this.groupWidth]);
-
-        for (int c = 0; c < this.globalPrefixCount; c++)
-        {
-            JxlModularChannel channel = this.progressiveChannels[c];
-
-            // A one-column or one-row image has an empty squeeze-detail plane and emits no samples for it.
-            if (channel.IsEmpty)
-            {
-                continue;
-            }
-
-            this.WriteProgressiveChannel(
-                channel, new Rectangle(Point.Empty, channel.Size), gradient, residuals, codeLength, prefixCodes, output, cancellationToken);
-        }
-
-        this.FlushBits(output);
-        sectionSizes[0] = checked((uint)this.payload.Position);
-
-        int dcColumns = ((this.groupColumns - 1) / 8) + 1;
-
-        for (int group = 0; group < this.dcGroupCount; group++)
-        {
-            long start = this.payload.Position;
-            bool hasSamples = false;
-            int groupX = (group % dcColumns) * (8 * GroupDimension);
-            int groupY = (group / dcColumns) * (8 * GroupDimension);
-
-            for (int c = this.globalPrefixCount; c < this.progressiveChannels.Length; c++)
-            {
-                JxlModularChannel channel = this.progressiveChannels[c];
-                int shift = Math.Min(channel.HorizontalShift, channel.VerticalShift);
-
-                if (shift < 3)
-                {
-                    continue;
-                }
-
-                int x = groupX >> channel.HorizontalShift;
-                int y = groupY >> channel.VerticalShift;
-                int width = Math.Min((8 * GroupDimension) >> channel.HorizontalShift, Math.Max(channel.Width - x, 0));
-                int height = Math.Min((8 * GroupDimension) >> channel.VerticalShift, Math.Max(channel.Height - y, 0));
-
-                if (width == 0 || height == 0)
-                {
-                    continue;
-                }
-
-                if (!hasSamples)
-                {
-                    this.WriteBits(1, 1, output); // Reuse the global tree.
-                    this.WriteBits(1, 1, output); // Default weighted predictor.
-                    this.WriteBits(2, 0, output); // No local transforms.
-                    hasSamples = true;
-                }
-
-                this.WriteProgressiveChannel(
-                    channel, new Rectangle(x, y, width, height), gradient, residuals, codeLength, prefixCodes, output, cancellationToken);
-            }
-
-            this.FlushBits(output);
-            sectionSizes[1 + group] = checked((uint)(this.payload.Position - start));
-        }
-
-        for (int pass = 0; pass < 2; pass++)
-        {
-            for (int group = 0; group < this.groupCount; group++)
-            {
-                cancellationToken.ThrowIfCancellationRequested();
-                long start = this.payload.Position;
-                bool hasSamples = false;
-                int groupX = (group % this.groupColumns) * GroupDimension;
-                int groupY = (group / this.groupColumns) * GroupDimension;
-
-                for (int c = this.globalPrefixCount; c < this.progressiveChannels.Length; c++)
-                {
-                    JxlModularChannel channel = this.progressiveChannels[c];
-                    int shift = Math.Min(channel.HorizontalShift, channel.VerticalShift);
-
-                    if (shift < (1 - pass) || shift > (pass == 0 ? 2 : 0))
-                    {
-                        continue;
-                    }
-
-                    // Shift the full coding-group rectangle before clipping its odd image edge. This is the
-                    // same grid used by the decoder, so a reduced edge sample belongs to exactly one group.
-                    int x = groupX >> channel.HorizontalShift;
-                    int y = groupY >> channel.VerticalShift;
-                    int width = Math.Min(GroupDimension >> channel.HorizontalShift, Math.Max(channel.Width - x, 0));
-                    int height = Math.Min(GroupDimension >> channel.VerticalShift, Math.Max(channel.Height - y, 0));
-
-                    if (width == 0 || height == 0)
-                    {
-                        continue;
-                    }
-
-                    if (!hasSamples)
-                    {
-                        this.WriteBits(1, 1, output); // Reuse the global tree.
-                        this.WriteBits(1, 1, output); // Default weighted predictor.
-                        this.WriteBits(2, 0, output); // No local transforms.
-                        hasSamples = true;
-                    }
-
-                    this.WriteProgressiveChannel(
-                        channel, new Rectangle(x, y, width, height), gradient, residuals, codeLength, prefixCodes, output, cancellationToken);
-                }
-
-                // A stream without selected channel samples has no header and occupies zero bytes.
-                this.FlushBits(output);
-                sectionSizes[2 + this.dcGroupCount + (pass * this.groupCount) + group] = checked((uint)(this.payload.Position - start));
-            }
-        }
-    }
-
-    /// <summary>
-    /// Emits a channel region with prediction restarted at its modular stream boundary.
-    /// </summary>
-    /// <param name="channel">The retained transformed plane.</param>
-    /// <param name="bounds">The selected region in channel coordinates.</param>
-    /// <param name="gradient">Whether to use the clamped-gradient tree leaf.</param>
-    /// <param name="workspace">The reusable unsigned residual row.</param>
-    /// <param name="codeLength">The prefix-code width.</param>
-    /// <param name="prefixCodes">The prepared prefix codes.</param>
-    /// <param name="output">The output byte workspace.</param>
-    /// <param name="cancellationToken">The token checked before each row.</param>
-    private void WriteProgressiveChannel(
-        JxlModularChannel channel,
-        Rectangle bounds,
-        bool gradient,
-        Span<uint> workspace,
-        int codeLength,
-        ReadOnlySpan<uint> prefixCodes,
-        Span<byte> output,
-        CancellationToken cancellationToken)
-    {
-        Span<uint> residuals = workspace[..bounds.Width];
-
-        for (int y = 0; y < bounds.Height; y++)
-        {
-            cancellationToken.ThrowIfCancellationRequested();
-            ReadOnlySpan<int> row = channel.GetRow<int>(bounds.Y + y).Slice(bounds.X, bounds.Width);
-
-            if (gradient)
-            {
-                ReadOnlySpan<int> previous = y == 0 ? [] : channel.GetRow<int>(bounds.Y + y - 1).Slice(bounds.X, bounds.Width);
-                JxlModularPredictor.PackGradientResiduals(row, previous, residuals);
+                expanded.DangerousGetRowSpan(y).Slice(x, width).CopyTo(alpha);
             }
             else
             {
-                JxlModularPredictor.PackZeroResiduals(row, residuals);
+                Buffer2D<float> input = this.encoder.ExtraChannels[this.suppliedAlphaIndex].Frames[this.sourceFrameIndex];
+                JxlSampleConverter.Encode<float, int, TAlpha, TAlphaState>(
+                    input.DangerousGetRowSpan(y).Slice(x, width),
+                    carriers,
+                    in alphaState);
+
+                JxlSampleConverter.Convert<int, TAlphaDecode, TAlphaDecodeState>(carriers, alpha, in alphaDecodeState);
             }
 
-            this.WriteValues(residuals, codeLength, prefixCodes, output);
+            // Shared deinterleave/interleave workers preserve RGB bits and replace W across all SIMD widths and tails.
+            SimdUtils.DeinterleaveFloatPlanes(vectors, first, second, third, []);
+            SimdUtils.InterleaveFloatPlanes(first, second, third, alpha, vectors);
         }
-    }
 
-    /// <summary>
-    /// Encodes one integer component with the shared clamped-gradient predictor.
-    /// </summary>
-    /// <param name="component">The selected component index.</param>
-    /// <param name="size">The clipped group size.</param>
-    /// <param name="residuals">The reused row scratch for packed unsigned residuals.</param>
-    /// <param name="codeLength">The common symbol width.</param>
-    /// <param name="prefixCodes">The prepared symbol codes.</param>
-    /// <param name="output">The retained output buffer.</param>
-    /// <param name="cancellationToken">The token checked before rows.</param>
-    private void WriteGradientComponent(
-        int component,
-        Size size,
-        Span<uint> residuals,
-        int codeLength,
-        ReadOnlySpan<uint> prefixCodes,
-        Span<byte> output,
-        CancellationToken cancellationToken)
-    {
-        residuals = residuals[..size.Width];
-
-        for (int y = 0; y < size.Height; y++)
+        if (clearTransparent)
         {
-            cancellationToken.ThrowIfCancellationRequested();
-            ReadOnlySpan<int> row = this.GetComponentRow(component, y)[..size.Width];
-            ReadOnlySpan<int> previous = y == 0 ? [] : this.GetComponentRow(component, y - 1)[..size.Width];
-            JxlModularPredictor.PackGradientResiduals(row, previous, residuals);
-
-            // Prediction and signed packing use independent SIMD lanes. Entropy emission retains one ordered bit reservoir.
-            this.WriteValues(residuals, codeLength, prefixCodes, output);
+            EncodingUtilities.ReplaceTransparentPixels(vectors);
         }
-    }
 
-    /// <summary>
-    /// Encodes raw floating-point carrier bits without prediction subtraction.
-    /// </summary>
-    /// <param name="component">The selected component index.</param>
-    /// <param name="size">The clipped group size.</param>
-    /// <param name="residuals">The reused row scratch for packed unsigned residuals.</param>
-    /// <param name="codeLength">The common symbol width.</param>
-    /// <param name="prefixCodes">The prepared symbol codes.</param>
-    /// <param name="output">The retained output buffer.</param>
-    /// <param name="cancellationToken">The token checked before rows.</param>
-    private void WriteZeroComponent(
-        int component,
-        Size size,
-        Span<uint> residuals,
-        int codeLength,
-        ReadOnlySpan<uint> prefixCodes,
-        Span<byte> output,
-        CancellationToken cancellationToken)
-    {
-        residuals = residuals[..size.Width];
+        // VarDCT quantizes frequency coefficients. The encoder keeps the converted XYB samples at float precision until the
+        // forward transform, so the converter writes them straight into the whole-frame planes. Modular sample quantization does
+        // not apply there. The row is in image coordinates, and a cropped frame starts at its origin on the image canvas.
+        JxlVarDctEncoder? varDct = this.varDct;
+        int frameX = x - this.frameBounds.X;
+        int frameY = y - this.frameBounds.Y;
+        Span<float> firstOutput = varDct is null ? first : varDct.GetColorRow(0, frameY).Slice(frameX, width);
+        Span<float> secondOutput = varDct is null ? second : varDct.GetColorRow(1, frameY).Slice(frameX, width);
+        Span<float> thirdOutput = varDct is null ? third : varDct.GetColorRow(2, frameY).Slice(frameX, width);
 
-        for (int y = 0; y < size.Height; y++)
+        // The paired converter owns device conversion, association and the coding color transform.
+        // Its scratch does not overlap its outputs. All storage belongs to this operation.
+        this.colorConverter.ConvertFromRgb(
+            vectors,
+            firstOutput,
+            this.colorComponents == 1 ? [] : secondOutput,
+            this.colorComponents == 1 ? [] : thirdOutput,
+            black,
+            this.hasAlpha ? alpha : [],
+            this.alphaAssociated,
+            this.profileConverter,
+            scratch);
+
+        if (varDct is not null)
         {
-            cancellationToken.ThrowIfCancellationRequested();
-            ReadOnlySpan<int> row = this.GetComponentRow(component, y)[..size.Width];
+            // The smoothing of the invisible samples reads the alpha of the neighbor rows, so the encoder keeps the whole alpha plane.
+            if (varDct.SmoothsInvisible)
+            {
+                alpha.CopyTo(varDct.GetAlphaRow(frameY)[frameX..]);
+            }
 
-            JxlModularPredictor.PackZeroResiduals(row, residuals);
+            // The XYB converter expands the borrowed row to linear sRGB in place before its forward transform. The butteraugli
+            // search uses these values as its reference. The search needs the values before the forward XYB, because the forward
+            // XYB clamps negative mixed values.
+            if (varDct.UsesLinearFrame)
+            {
+                SimdUtils.DeinterleaveFloatPlanes(
+                    vectors,
+                    varDct.GetLinearRow(0, frameY).Slice(frameX, width),
+                    varDct.GetLinearRow(1, frameY).Slice(frameX, width),
+                    varDct.GetLinearRow(2, frameY).Slice(frameX, width),
+                    []);
+            }
+        }
+        else
+        {
+            JxlSampleConverter.Encode<float, int, TColor, TColorState>(first, firstRow, in colorState);
 
-            this.WriteValues(residuals, codeLength, prefixCodes, output);
+            if (this.colorComponents == 3)
+            {
+                JxlSampleConverter.Encode<float, int, TColor, TColorState>(second, secondRow, in colorState);
+                JxlSampleConverter.Encode<float, int, TColor, TColorState>(third, thirdRow, in colorState);
+            }
+        }
+
+        if (this.derivedBlackIndex >= 0)
+        {
+            JxlSampleConverter.Encode<float, int, TBlack, TBlackState>(black, blackRow, in blackState);
+        }
+
+        if (this.derivedAlphaIndex >= 0)
+        {
+            JxlSampleConverter.Encode<float, int, TAlpha, TAlphaState>(alpha, alphaRow, in alphaState);
         }
     }
 
     /// <summary>
     /// Writes the image dimensions, color model and declared component precision.
     /// </summary>
-    /// <param name="codeLength">The prepared entropy symbol width, also sufficient for profile bytes.</param>
-    /// <param name="prefixCodes">The prepared canonical symbol codes.</param>
     /// <param name="output">The retained output buffer.</param>
-    private void WriteImageHeader(int codeLength, ReadOnlySpan<uint> prefixCodes, Span<byte> output)
+    private void WriteImageHeader(Span<byte> output)
     {
         this.WriteBits(16, 0x0AFF, output);
         this.WriteBits(1, 0, output); // General dimensions, including sizes that are not multiples of eight.
@@ -2841,6 +2435,7 @@ internal sealed class JxlEncoderCore : IDisposable
             uint white = this.whitePoint == KnownIlluminants.D65Chromaticity ? 1U
                 : this.whitePoint == KnownIlluminants.EChromaticity ? 10U
                 : this.whitePoint == KnownIlluminants.DciP3Chromaticity ? 11U : 2U;
+
             this.WriteU32(white, (0, 0), (0, 1), (4, 2), (6, 18), output);
 
             if (white == 2)
@@ -2853,6 +2448,7 @@ internal sealed class JxlEncoderCore : IDisposable
                 uint primaries = this.primaries.Equals(KnownRgbWorkingSpaces.SRgb.ChromaticityCoordinates) ? 1U
                     : this.primaries.Equals(KnownRgbWorkingSpaces.Rec2020.ChromaticityCoordinates) ? 9U
                     : this.primaries.Equals(KnownRgbWorkingSpaces.DisplayP3.ChromaticityCoordinates) ? 11U : 2U;
+
                 this.WriteU32(primaries, (0, 0), (0, 1), (4, 2), (6, 18), output);
 
                 if (primaries == 2)
@@ -2896,7 +2492,7 @@ internal sealed class JxlEncoderCore : IDisposable
 
         if (this.profile is not null)
         {
-            this.WriteIccProfile(this.profileData.Span, codeLength, prefixCodes, output);
+            this.WriteIccProfile(this.profileData.Span, output);
         }
 
         this.FlushBits(output);
@@ -2913,8 +2509,8 @@ internal sealed class JxlEncoderCore : IDisposable
         int y = (int)MathF.Round(value.Y * 1_000_000F);
 
         // Zigzag maps signed integers to 0, -1, 1, -2, 2. Setup and metadata validation ensure 22-bit storage.
-        this.WriteU32((uint)((x << 1) ^ (x >> 31)), (19, 0), (19, 524288), (20, 1048576), (21, 2097152), output);
-        this.WriteU32((uint)((y << 1) ^ (y >> 31)), (19, 0), (19, 524288), (20, 1048576), (21, 2097152), output);
+        this.WriteU32(JxlSignedPacking.PackSigned(x), (19, 0), (19, 524288), (20, 1048576), (21, 2097152), output);
+        this.WriteU32(JxlSignedPacking.PackSigned(y), (19, 0), (19, 524288), (20, 1048576), (21, 2097152), output);
     }
 
     /// <summary>
@@ -2969,72 +2565,35 @@ internal sealed class JxlEncoderCore : IDisposable
     }
 
     /// <summary>
-    /// Writes ICC prediction bytes directly into their entropy stream without a second profile-sized buffer.
+    /// Writes the ICC stream of the profile: the stream length, then the prediction stream through the entropy writer.
     /// </summary>
-    /// <param name="data">The unchanged original profile bytes.</param>
-    /// <param name="codeLength">The prepared entropy symbol width.</param>
-    /// <param name="prefixCodes">The canonical symbol codes.</param>
+    /// <param name="data">The profile bytes. A valid profile has at least the 128 header bytes.</param>
     /// <param name="output">The borrowed output byte buffer.</param>
-    private void WriteIccProfile(ReadOnlySpan<byte> data, int codeLength, ReadOnlySpan<uint> prefixCodes, Span<byte> output)
+    private void WriteIccProfile(ReadOnlySpan<byte> data, Span<byte> output)
     {
-        // A zero tag-list command followed by one literal insertion represents every valid profile tail.
-        // Header residuals still use the shared previous-byte predictions. All byte contexts share one prefix table.
-        Span<byte> commands = stackalloc byte[12];
-        int commandLength = 0;
+        int capacity = JxlIccPrediction.GetStreamCapacity(data.Length);
+        using IMemoryOwner<byte> streamOwner = this.memoryAllocator.Allocate<byte>(capacity);
+        using IMemoryOwner<uint> tagOwner = this.memoryAllocator.Allocate<uint>(data.Length, AllocationOptions.Clean);
+        int length = JxlIccPrediction.Predict(data, streamOwner.GetSpan()[..capacity], tagOwner.GetSpan()[..data.Length]);
+        ReadOnlySpan<byte> bytes = streamOwner.GetSpan()[..length];
+        this.WriteU64((ulong)length, output);
 
-        if (data.Length > JxlIccPrediction.HeaderSize)
+        // The ICC stream has 41 contexts and no row width. The context of each byte comes from the two stream bytes before it, as the
+        // decoder computes it. The loop is scalar: the stream is about as long as the profile, a few kilobytes for each image. The
+        // stream is the one stream of its token buffers, and a valid profile gives at least one stream byte.
+        using Buffer2D<uint> valueBuffer = this.memoryAllocator.Allocate2D<uint>(length, 1, true);
+        using Buffer2D<uint> contextBuffer = this.memoryAllocator.Allocate2D<uint>(length, 1, true);
+        Span<uint> values = valueBuffer.DangerousGetRowSpan(0);
+        Span<uint> contexts = contextBuffer.DangerousGetRowSpan(0);
+        for (int i = 0; i < length; i++)
         {
-            commands[commandLength++] = 0;
-            commands[commandLength++] = 1;
-            commandLength += WriteVarUInt((uint)(data.Length - JxlIccPrediction.HeaderSize), commands[commandLength..]);
+            values[i] = bytes[i];
+            contexts[i] = (uint)JxlIccPrediction.GetContext(i, bytes);
         }
 
-        Span<byte> preamble = stackalloc byte[12];
-        int preambleLength = WriteVarUInt((uint)data.Length, preamble);
-        preambleLength += WriteVarUInt((uint)commandLength, preamble[preambleLength..]);
-        this.WriteU64((ulong)(data.Length + commandLength + preambleLength), output);
-        this.WritePrefixHeader(41, codeLength, output);
-
-        foreach (byte value in preamble[..preambleLength])
-        {
-            this.WriteValue(value, codeLength, prefixCodes, output);
-        }
-
-        foreach (byte value in commands[..commandLength])
-        {
-            this.WriteValue(value, codeLength, prefixCodes, output);
-        }
-
-        for (int i = 0; i < JxlIccPrediction.HeaderSize; i++)
-        {
-            byte prediction = JxlIccPrediction.GetHeaderPrediction(data, data.Length, i);
-            this.WriteValue((byte)(data[i] - prediction), codeLength, prefixCodes, output);
-        }
-
-        foreach (byte value in data[JxlIccPrediction.HeaderSize..])
-        {
-            this.WriteValue(value, codeLength, prefixCodes, output);
-        }
-    }
-
-    /// <summary>
-    /// Writes an unsigned base-128 profile size or command operand into caller-owned scratch.
-    /// </summary>
-    /// <param name="value">The profile length or command operand.</param>
-    /// <param name="destination">Storage for the complete operand, at most five bytes.</param>
-    /// <returns>The number of initialized bytes.</returns>
-    private static int WriteVarUInt(uint value, Span<byte> destination)
-    {
-        int count = 0;
-        do
-        {
-            byte next = (byte)(value & 127);
-            value >>= 7;
-            destination[count++] = (byte)(next | (value != 0 ? 128 : 0));
-        }
-        while (value != 0);
-
-        return count;
+        // libjxl codes the ICC stream with forced prefix codes and the optimal copy search at every effort.
+        JxlEntropyOptions options = JxlEntropyOptions.ForIcc(length);
+        this.WriteSampleStream(options, valueBuffer, contextBuffer, length, JxlConstants.IccContextCount, 0, output, this.entropyScratch);
     }
 
     /// <summary>
@@ -3103,31 +2662,68 @@ internal sealed class JxlEncoderCore : IDisposable
     }
 
     /// <summary>
-    /// Writes a full-canvas modular frame with replacement blending and its ordered section lengths.
+    /// Converts the byte length of one frame section to its TOC entry.
+    /// </summary>
+    /// <param name="length">The section length in bytes. The section is part of the retained payload stream.</param>
+    /// <returns>The section length that <see cref="WriteFrameHeader"/> writes to the TOC.</returns>
+    /// <exception cref="ImageFormatException">The section is longer than a TOC entry can store.</exception>
+    private static uint GetSectionSize(long length)
+    {
+        // The payload is a ChunkedMemoryStream, so its length has no int or uint bound.
+        // A TOC entry is U32(Bits(10), BitsOffset(14, 1024), BitsOffset(22, 17408), BitsOffset(30, 4211712)).
+        // Thus the largest section is 4211712 + 2^30 - 1 bytes.
+        const long maximumSectionSize = 4211712 + (1L << 30) - 1;
+        if (length > maximumSectionSize)
+        {
+            throw new ImageFormatException($"Image is too large to encode with a section of {length} bytes for JPEG XL format.");
+        }
+
+        return (uint)length;
+    }
+
+    /// <summary>
+    /// Writes the header of a displayed frame with its canvas area, its blending, its reference slot and its ordered section lengths.
     /// </summary>
     /// <param name="sectionSizes">The complete ordered byte lengths, including empty DC/HF sections.</param>
     /// <param name="duration">The display duration in sequence-clock ticks.</param>
     /// <param name="last">Whether this is the final displayed frame.</param>
+    /// <param name="blend">Whether the frame blends onto its reference with its alpha. Otherwise it replaces the samples it covers.</param>
+    /// <param name="source">The reference slot below the frame: the samples outside its area, and the background of a blend.</param>
+    /// <param name="save">Whether the decoder saves the canvas of the frame in reference slot 1 for the next frames.</param>
     /// <param name="output">The retained output buffer.</param>
-    private void WriteFrameHeader(ReadOnlySpan<uint> sectionSizes, uint duration, bool last, Span<byte> output)
+    /// <remarks>
+    /// The frame covers <see cref="frameBounds"/>. As in libjxl, every extra channel uses the blending of the color, and the blend
+    /// uses the first alpha channel. libjxl does not clamp the alpha of a blend from an APNG input, so the clamp flag is clear.
+    /// </remarks>
+    private void WriteFrameHeader(ReadOnlySpan<uint> sectionSizes, uint duration, bool last, bool blend, uint source, bool save, Span<byte> output)
     {
-        // Lossless frames use modular samples. Lossy frames use XYB VarDCT with DCT8 blocks.
-        // Both paths keep full-resolution color and the default 256-pixel coding groups.
+        // Lossless frames use modular samples. Lossy frames use XYB VarDCT with the transforms that the effort selects.
+        // Both paths keep full-resolution color. VarDCT uses 256-pixel coding groups, modular frames select their group size.
         this.WriteBits(1, 0, output); // Explicit frame fields.
         this.WriteBits(2, 0, output); // Regular displayed frame.
         this.WriteBits(1, this.usesXyb ? 0U : 1U, output);
-        this.WriteBits(2, 0, output); // U64 zero: no frame feature flags.
+
+        // The frame feature flags: the patch flag, or the LF frame flag of a progressive VarDCT frame. Progressive frames have no patches.
+        bool usesLfFrame = this.varDct?.LfFrame is not null;
+        this.WriteU64((this.hasPatches ? JxlFrameHeader.Patches : 0) | (usesLfFrame ? JxlFrameHeader.UseLowFrequencyFrame : 0), output);
 
         if (!this.usesXyb)
         {
             this.WriteBits(1, 0, output); // Original-color samples do not use JPEG YCbCr.
         }
 
-        this.WriteBits(2, 0, output); // Full-resolution color.
-
-        for (int i = this.colorComponents; i < this.componentCount; i++)
+        // The color upsampling: code 0 for 1, code 1 for 2. In a resampled frame, an extra channel without a dimension shift has the
+        // upsampling 2. The other extra channels have no reduction beyond their dimension shift, which is at least the color upsampling.
+        // A frame with an LF frame has no upsampling fields: it is never resampled.
+        if (!usesLfFrame)
         {
-            this.WriteBits(2, 0, output); // No additional reduction beyond the channel's declared dimension shift.
+            this.WriteBits(2, this.resampling == 1 ? 0U : 1U, output);
+
+            for (int i = this.colorComponents; i < this.componentCount; i++)
+            {
+                bool reduced = this.resampling != 1 && this.extraChannels[i - this.colorComponents].DimensionShift == 0;
+                this.WriteBits(2, reduced ? 1U : 0U, output);
+            }
         }
 
         if (this.varDct is JxlVarDctEncoder varDct)
@@ -3137,15 +2733,94 @@ internal sealed class JxlEncoderCore : IDisposable
         }
         else
         {
-            this.WriteBits(2, 1, output); // Modular group size shift one selects 256 pixels.
+            this.WriteBits(2, (uint)this.layout.GroupSizeShift, output); // The group size is 128 pixels shifted left by this value.
         }
 
+        this.WritePasses(output);
+
+        // A frame that does not cover the image writes its origin and its size. The origin fields hold signed values with the low bit as
+        // the sign, so a nonnegative origin is twice its value. The size is in image pixels, before resampling.
+        Rectangle bounds = this.frameBounds;
+        bool crop = bounds.Size != this.size;
+        this.WriteBits(1, crop ? 1U : 0U, output);
+        if (crop)
+        {
+            this.WriteU32(JxlSignedPacking.PackSigned(bounds.X), (8, 0), (11, 256), (14, 2304), (30, 18688), output);
+            this.WriteU32(JxlSignedPacking.PackSigned(bounds.Y), (8, 0), (11, 256), (14, 2304), (30, 18688), output);
+            this.WriteU32((uint)bounds.Width, (8, 0), (11, 256), (14, 2304), (30, 18688), output);
+            this.WriteU32((uint)bounds.Height, (8, 0), (11, 256), (14, 2304), (30, 18688), output);
+        }
+
+        // The blending of the color, then of each extra channel (ISO/IEC 18181-1, BlendingInfo): mode 0 replaces, mode 2 blends with
+        // alpha. When the image has extra channels, the blend writes the alpha channel index and the clamp flag. A cropped animation
+        // has no supplied channels, and the caller blends with extra channels only when the derived alpha channel exists. With no
+        // extra channel, the blend has no index and no clamp flag, and its weight is opaque. A frame that blends or does not cover the
+        // image writes the reference slot below it.
+        uint mode = blend ? 2U : 0U;
+        bool weighted = blend && this.extraChannels.Length > 0;
+        for (int i = 0; i <= this.extraChannels.Length; i++)
+        {
+            this.WriteU32(mode, (0, 0), (0, 1), (0, 2), (2, 3), output);
+            if (weighted)
+            {
+                this.WriteU32((uint)this.derivedAlphaIndex, (0, 0), (0, 1), (0, 2), (3, 3), output);
+                this.WriteBits(1, 0, output); // No alpha clamp.
+            }
+
+            if (blend || crop)
+            {
+                this.WriteBits(2, source, output);
+            }
+        }
+
+        if (this.animated)
+        {
+            this.WriteU32(duration, (0, 0), (0, 1), (8, 0), (32, 0), output);
+        }
+
+        this.WriteBits(1, last ? 1U : 0U, output);
+
+        if (!last)
+        {
+            // The frame has a nonzero duration, so only a nonzero slot keeps it as a reference. A saved frame that replaces the whole
+            // canvas then chooses when the decoder saves it. As in libjxl, it saves the canvas after the color transform, which the next
+            // frames blend with.
+            this.WriteBits(2, save ? 1U : 0U, output);
+            if (save && !blend && !crop)
+            {
+                this.WriteBits(1, 0, output);
+            }
+        }
+
+        this.WriteBits(2, 0, output); // Empty frame name.
+        this.WriteFrameHeaderEnd(
+            this.varDct?.UsesGaborish ?? false,
+            this.varDct?.EpfIterations ?? 0,
+            sectionSizes,
+            2 + this.layout.DcGroupCount,
+            this.GroupOrder,
+            output);
+    }
+
+    /// <summary>
+    /// Writes the passes of a frame (ISO/IEC 18181-1, Passes): one pass, or the progressive passes of the image.
+    /// </summary>
+    /// <param name="output">The retained output buffer.</param>
+    /// <remarks>
+    /// A progressive XYB image has three passes in all its frames with passes: the VarDCT frames and their LF frames. A progressive lossless
+    /// frame has two passes.
+    /// </remarks>
+    private void WritePasses(Span<byte> output)
+    {
         this.WriteBits(2, this.encoder.Progressive ? this.usesXyb ? 2U : 1U : 0U, output);
 
         if (this.encoder.Progressive)
         {
             this.WriteBits(2, this.usesXyb ? 2U : 1U, output);
-            this.WriteBits(2, 0, output); // First-pass coefficients retain their full precision.
+
+            // libjxl writes the shift 1 for the first pass of a progressive lossless frame. A modular frame has no coefficients, so the
+            // shift has no effect on its samples. The first pass of a VarDCT frame keeps the full coefficient precision.
+            this.WriteBits(2, this.usesXyb ? 0U : 1U, output);
 
             if (this.usesXyb)
             {
@@ -3161,43 +2836,99 @@ internal sealed class JxlEncoderCore : IDisposable
                 this.WriteBits(2, 1, output); // The half-resolution stage ends after the 3x3 frequency region.
             }
         }
+    }
 
-        this.WriteBits(1, 0, output); // No crop or custom origin.
-        this.WriteBits(2, 0, output); // Replace the canvas color components.
-
-        for (int i = this.colorComponents; i < this.componentCount; i++)
+    /// <summary>
+    /// Writes the last frame header fields: the restoration filter, the frame extensions and the table of contents.
+    /// </summary>
+    /// <param name="gaborish">Whether the frame uses Gaborish with the default weights.</param>
+    /// <param name="iterations">
+    /// The number of EPF iterations, from 0 to 3, with the default parameters. If the count is not zero, this method also writes the
+    /// sharpness field. Only VarDCT frames have this field, so a modular frame passes 0.
+    /// </param>
+    /// <param name="sectionSizes">The byte lengths of the sections, in the order of the frame data.</param>
+    /// <param name="firstGroupSection">The index of the first group section: two plus the DC group count.</param>
+    /// <param name="groupOrder">
+    /// The group of each group section of a pass, in the order of the frame data, or empty for the natural order. Every pass has the order.
+    /// </param>
+    /// <param name="output">The retained output buffer.</param>
+    private void WriteFrameHeaderEnd(
+        bool gaborish,
+        int iterations,
+        ReadOnlySpan<uint> sectionSizes,
+        int firstGroupSection,
+        ReadOnlySpan<int> groupOrder,
+        Span<byte> output)
+    {
+        // The restoration filter (ISO/IEC 18181-1, RestorationFilter). The all-default form selects Gaborish with default weights and two
+        // EPF iterations with default parameters, so it replaces the explicit fields when the frame uses exactly those.
+        if (gaborish && iterations == 2)
         {
-            this.WriteBits(2, 0, output); // Replace each coalesced extra channel.
+            this.WriteBits(1, 1, output);
+        }
+        else
+        {
+            this.WriteBits(1, 0, output);
+            this.WriteBits(1, gaborish ? 1U : 0U, output);
+            if (gaborish)
+            {
+                this.WriteBits(1, 0, output); // Default Gaborish weights.
+            }
+
+            this.WriteBits(2, (uint)iterations, output);
+            if (iterations != 0)
+            {
+                this.WriteBits(1, 0, output); // Default VarDCT sharpness factors.
+                this.WriteBits(1, 0, output); // Default component distance scales and flush thresholds.
+                this.WriteBits(1, 0, output); // Default quantization, pass and border multipliers.
+            }
+
+            this.WriteBits(2, 0, output); // No restoration extensions.
         }
 
-        if (this.animated)
-        {
-            this.WriteU32(duration, (0, 0), (0, 1), (8, 0), (32, 0), output);
-        }
-
-        this.WriteBits(1, last ? 1U : 0U, output);
-
-        if (!last)
-        {
-            this.WriteBits(2, 0, output); // Full-canvas replacements do not retain native reference slots.
-        }
-
-        this.WriteBits(2, 0, output); // Empty frame name.
-        this.WriteBits(1, 0, output); // Explicit restoration parameters.
-        this.WriteBits(1, 0, output); // Disable Gaborish.
-        int iterations = this.varDct?.EpfIterations ?? 0;
-        this.WriteBits(2, (uint)iterations, output);
-
-        if (iterations != 0)
-        {
-            this.WriteBits(1, 0, output); // Default VarDCT sharpness factors.
-            this.WriteBits(1, 0, output); // Default component distance scales and flush thresholds.
-            this.WriteBits(1, 0, output); // Default quantization, pass and border multipliers.
-        }
-
-        this.WriteBits(2, 0, output); // No restoration extensions.
         this.WriteBits(2, 0, output); // No frame extensions.
-        this.WriteBits(1, 0, output); // Natural section order; no TOC permutation.
+
+        // The TOC permutation maps each section to its position in the frame data (ISO/IEC 18181-1, TOC). The global sections keep
+        // their positions. Group g of each pass is at the position of its entry in the group order.
+        this.WriteBits(1, groupOrder.IsEmpty ? 0U : 1U, output);
+        if (!groupOrder.IsEmpty)
+        {
+            // The permutation and its tree share one buffer. The tokens are the one stream of their own token buffers.
+            int count = sectionSizes.Length;
+            using IMemoryOwner<uint> permutationOwner = this.memoryAllocator.Allocate<uint>(2 * (count + 1));
+            using Buffer2D<uint> valueBuffer = this.memoryAllocator.Allocate2D<uint>(count + 1, 1, true);
+            using Buffer2D<uint> contextBuffer = this.memoryAllocator.Allocate2D<uint>(count + 1, 1, true);
+            Span<uint> permutationStorage = permutationOwner.GetSpan();
+            Span<uint> permutation = permutationStorage[..count];
+            Span<uint> tree = permutationStorage.Slice(count + 1, count + 1);
+            Span<uint> values = valueBuffer.DangerousGetRowSpan(0);
+            Span<uint> contexts = contextBuffer.DangerousGetRowSpan(0);
+            for (int i = 0; i < firstGroupSection; i++)
+            {
+                permutation[i] = (uint)i;
+            }
+
+            for (int passStart = firstGroupSection; passStart < count; passStart += groupOrder.Length)
+            {
+                for (int i = 0; i < groupOrder.Length; i++)
+                {
+                    permutation[passStart + groupOrder[i]] = (uint)(passStart + i);
+                }
+            }
+
+            // libjxl writes the permutation tokens with the default histogram parameters.
+            int tokenCount = JxlCoefficientOrderEncoder.TokenizePermutation(permutation, tree, 0, values, contexts);
+            this.WriteSampleStream(
+                JxlEntropyOptions.ForDefaultHistograms(),
+                valueBuffer,
+                contextBuffer,
+                tokenCount,
+                JxlPermutation.ContextCount,
+                0,
+                output,
+                this.entropyScratch);
+        }
+
         this.WriteBits((-this.pendingBits) & 7, 0, output);
 
         foreach (uint size in sectionSizes)
@@ -3209,168 +2940,83 @@ internal sealed class JxlEncoderCore : IDisposable
     }
 
     /// <summary>
-    /// Writes one no-LZ77 prefix description with a complete fixed-length alphabet and hybrid integer configuration zero.
+    /// Writes the header of a patch reference frame and its ordered section lengths.
     /// </summary>
-    /// <param name="contexts">The syntax-defined context count, all assigned to one cluster.</param>
-    /// <param name="codeLength">The fixed code width selected from the declared sample precision.</param>
+    /// <param name="size">The size of the patch frame.</param>
+    /// <param name="groupSizeShift">The group size shift of the patch frame.</param>
+    /// <param name="sectionSizes">The complete ordered byte lengths of the sections.</param>
     /// <param name="output">The retained output buffer.</param>
-    private void WritePrefixHeader(int contexts, int codeLength, Span<byte> output)
+    /// <remarks>
+    /// The frame is a modular frame of the reference-only type (ISO/IEC 18181-1, FrameHeader). The decoder does not show it. It saves
+    /// the frame in reference slot 3 before the color transform, so the patches add samples in the coded color space: XYB for a lossy
+    /// image, the original color for a lossless image. A reference-only frame has no passes,
+    /// no origin, no blending and no animation fields, and it is never the last frame.
+    /// </remarks>
+    private void WritePatchFrameHeader(Size size, int groupSizeShift, ReadOnlySpan<uint> sectionSizes, Span<byte> output)
     {
-        this.WriteBits(1, 0, output); // No LZ77 copy symbols or history.
+        this.WriteBits(1, 0, output); // Explicit frame fields.
+        this.WriteBits(2, 2, output); // Reference-only frame.
+        this.WriteBits(1, 1, output); // Modular encoding.
+        this.WriteBits(2, 0, output); // U64 zero: no frame feature flags.
 
-        if (contexts > 1)
+        if (!this.usesXyb)
         {
-            this.WriteBits(1, 1, output); // Simple context map.
-            this.WriteBits(2, 0, output); // Zero bits per entry assigns every context to cluster zero.
+            this.WriteBits(1, 0, output); // Original-color samples do not use JPEG YCbCr.
         }
 
-        this.WriteBits(1, 1, output); // Prefix entropy coding.
-        this.WriteBits(4, 0, output); // Hybrid split zero; leading and trailing configuration widths are also zero.
-        this.WriteBits(1, 1, output); // Alphabet size is greater than one.
-        this.WriteBits(4, (uint)(codeLength - 1), output);
-        this.WriteBits(codeLength - 1, (1U << (codeLength - 1)) - 1, output);
+        this.WriteBits(2, 0, output); // Full-resolution color.
 
-        // A complete fixed-length alphabet needs only one code-length symbol.
-        // Skip the first three zero entries. Give only the selected length a one-bit meta-code; its sole symbol
-        // then consumes zero bits until the complete fixed-length alphabet fills the prefix space.
-        this.WriteBits(2, 3, output);
-        ReadOnlySpan<byte> order = [4, 0, 5, 17, 6, 16, 7, 8, 9, 10, 11, 12, 13, 14, 15];
-
-        foreach (byte length in order)
+        for (int i = this.colorComponents; i < this.componentCount; i++)
         {
-            this.WriteBits(length == codeLength ? 4 : 2, length == codeLength ? 7U : 0U, output);
+            this.WriteBits(2, 0, output); // No additional reduction beyond the channel's declared dimension shift.
         }
+
+        this.WriteBits(2, (uint)groupSizeShift, output);
+
+        // A frame with the image size needs no custom size. The size uses the U32 alternatives of the frame size fields.
+        bool customSize = size != this.size;
+        this.WriteBits(1, customSize ? 1U : 0U, output);
+        if (customSize)
+        {
+            this.WriteU32((uint)size.Width, (8, 0), (11, 256), (14, 2304), (30, 18688), output);
+            this.WriteU32((uint)size.Height, (8, 0), (11, 256), (14, 2304), (30, 18688), output);
+        }
+
+        this.WriteBits(2, JxlPatchDictionaryEncoder.ReferenceSlot, output);
+        this.WriteBits(1, 1, output); // Save the samples before the color transform.
+        this.WriteBits(2, 0, output); // Empty frame name.
+
+        // A modular frame has no Gaborish and no EPF iterations. The patch frame has one pass and keeps the natural order.
+        this.WriteFrameHeaderEnd(false, 0, sectionSizes, sectionSizes.Length, [], output);
     }
 
     /// <summary>
-    /// Emits a residual row in bounded batches with reservoir state retained in local variables.
+    /// Writes the header of the LF frame of a progressive VarDCT frame and its section lengths.
     /// </summary>
-    /// <param name="values">The unsigned residuals in sample order.</param>
-    /// <param name="codeLength">The common entropy-symbol width.</param>
-    /// <param name="prefixCodes">The prepared code for each symbol.</param>
-    /// <param name="output">The retained buffer, large enough for one complete batch.</param>
-    private void WriteValues(ReadOnlySpan<uint> values, int codeLength, ReadOnlySpan<uint> prefixCodes, Span<byte> output)
-    {
-        // Like JPEG's coding-unit reserve, the batch bound moves stream-capacity checks outside sample emission.
-        // Only complete uint words leave the reservoir. Partial words remain unaligned between rows and batches.
-        ulong bits = this.bits;
-        int pendingBits = this.pendingBits;
-        int bufferedBytes = this.bufferedBytes;
-
-        while (!values.IsEmpty)
-        {
-            int count = Math.Min(values.Length, GroupDimension);
-            int maximumBytes = (((count * (codeLength + 31)) + 31) / 32) * sizeof(uint);
-
-            if (bufferedBytes > output.Length - maximumBytes)
-            {
-                this.outputStream.Write(output[..bufferedBytes]);
-                bufferedBytes = 0;
-            }
-
-            ReadOnlySpan<uint> batch = values[..count];
-
-            // The complete equal-length canonical table assigns prefix zero to symbol zero, which has no literals.
-            // The shared span search checks whole SIMD registers and handles scalar tails. An all-zero batch can
-            // therefore append its prefix bits together instead of splitting and emitting every residual separately.
-            if (!batch.ContainsAnyExcept(0U))
-            {
-                int totalBits = pendingBits + (count * codeLength);
-                int completeBytes = (totalBits / 32) * sizeof(uint);
-
-                if (completeBytes != 0)
-                {
-                    // Existing pending bits occupy only the first word. Subsequent complete words and the retained
-                    // partial word contain zeros. A short batch that emits no word must retain the existing bits.
-                    BinaryPrimitives.WriteUInt32LittleEndian(output[bufferedBytes..], (uint)bits);
-                    output.Slice(bufferedBytes + sizeof(uint), completeBytes - sizeof(uint)).Clear();
-                    bufferedBytes += completeBytes;
-                    bits = 0;
-                }
-
-                pendingBits = totalBits & 31;
-                values = values[count..];
-                continue;
-            }
-
-            foreach (uint value in batch)
-            {
-                JxlHybridUint.Zero.Encode(value, out uint token, out int extraBitCount, out uint extraBits);
-                uint field = prefixCodes[(int)token];
-                int fieldBits = codeLength + extraBitCount;
-
-                if (fieldBits > 32)
-                {
-                    // A wide residual can have 31 literal bits after its prefix. Drain the prefix first
-                    // when needed so the next field plus fewer than 32 pending bits fits one ulong.
-                    bits |= (ulong)field << pendingBits;
-                    pendingBits += codeLength;
-
-                    if (pendingBits >= 32)
-                    {
-                        BinaryPrimitives.WriteUInt32LittleEndian(output[bufferedBytes..], (uint)bits);
-                        bufferedBytes += sizeof(uint);
-                        bits >>= 32;
-                        pendingBits -= 32;
-                    }
-
-                    field = extraBits;
-                    fieldBits = extraBitCount;
-                }
-                else
-                {
-                    field |= extraBits << codeLength;
-                }
-
-                bits |= (ulong)field << pendingBits;
-                pendingBits += fieldBits;
-
-                if (pendingBits >= 32)
-                {
-                    // Byte-based writes support unaligned output on every target. No partial word is exposed.
-                    BinaryPrimitives.WriteUInt32LittleEndian(output[bufferedBytes..], (uint)bits);
-                    bufferedBytes += sizeof(uint);
-                    bits >>= 32;
-                    pendingBits -= 32;
-                }
-            }
-
-            values = values[count..];
-        }
-
-        // Header fields and section padding resume through WriteBits after the completed row.
-        this.bits = bits;
-        this.pendingBits = pendingBits;
-        this.bufferedBytes = bufferedBytes;
-    }
-
-    /// <summary>
-    /// Emits one unsigned value through hybrid integer configuration zero and prepared canonical prefix codes.
-    /// </summary>
-    /// <param name="value">The tree value or packed sample residual.</param>
-    /// <param name="codeLength">The common entropy-symbol width.</param>
-    /// <param name="prefixCodes">The prepared code for each symbol.</param>
+    /// <param name="layout">The group layout of the LF frame.</param>
+    /// <param name="sectionSizes">The byte lengths of the sections, in the order of the frame data.</param>
+    /// <param name="groupOrder">The center-first group order of the LF frame.</param>
     /// <param name="output">The retained output buffer.</param>
-    [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    private void WriteValue(uint value, int codeLength, ReadOnlySpan<uint> prefixCodes, Span<byte> output)
+    /// <remarks>
+    /// The frame is a modular frame of the LF type with LF level 1 (ISO/IEC 18181-1, FrameHeader). Its size is the image size divided by
+    /// 8, so it has no size fields. The decoder does not show it. It keeps the frame before the color transform as the DC of the next
+    /// frame. An LF frame has no feature flags, no crop, no blending and no animation fields, and it is never the last frame. It has the
+    /// progressive passes of the image. An image with an LF frame has XYB colors and no extra channels.
+    /// </remarks>
+    private void WriteLfFrameHeader(in FrameLayout layout, ReadOnlySpan<uint> sectionSizes, ReadOnlySpan<int> groupOrder, Span<byte> output)
     {
-        // The shared hybrid-integer owner supplies the same token layout used by decoding.
-        JxlHybridUint.Zero.Encode(value, out uint token, out int extraBitCount, out uint extraBits);
-        uint prefix = prefixCodes[(int)token];
-        int count = codeLength + extraBitCount;
+        this.WriteBits(1, 0, output); // Explicit frame fields.
+        this.WriteBits(2, 1, output); // LF frame.
+        this.WriteBits(1, 1, output); // Modular encoding.
+        this.WriteBits(2, 0, output); // U64 zero: no frame feature flags.
+        this.WriteBits(2, 0, output); // Full-resolution color.
+        this.WriteBits(2, (uint)layout.GroupSizeShift, output);
+        this.WritePasses(output);
+        this.WriteBits(2, 0, output); // LF level 1, coded as the level minus one.
+        this.WriteBits(2, 0, output); // Empty frame name.
 
-        // The prefix comes first in the least-significant-bit-first stream. Join fields that fit one uint
-        // to update the reservoir once. Wider carriers retain two writes so fewer than 32 pending bits plus
-        // the next field always fit the 64-bit reservoir, including a full-width signed residual.
-        if (count <= 32)
-        {
-            this.WriteBits(count, prefix | (extraBits << codeLength), output);
-        }
-        else
-        {
-            this.WriteBits(codeLength, prefix, output);
-            this.WriteBits(extraBitCount, extraBits, output);
-        }
+        // The LF frame has no Gaborish and no EPF iterations.
+        this.WriteFrameHeaderEnd(false, 0, sectionSizes, 2 + layout.DcGroupCount, groupOrder, output);
     }
 
     /// <summary>
@@ -3476,28 +3122,11 @@ internal sealed class JxlEncoderCore : IDisposable
     }
 
     /// <summary>
-    /// Borrows one row from the reusable scratch plane assigned to a logical component.
+    /// Borrows one row of the group plane of a component of a fast lossless frame.
     /// </summary>
     /// <param name="component">The validated component index.</param>
     /// <param name="y">The validated row coordinate within the group.</param>
-    /// <returns>The signed sample carriers for that component row.</returns>
+    /// <returns>The signed samples of that component row.</returns>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    private Span<int> GetComponentRow(int component, int y)
-    {
-        // Supplied logical components share the first extra plane. Derived black and alpha follow that plane
-        // without holes. Zero or one supplied channel keeps the original direct component-to-plane mapping.
-        if (this.suppliedScratchOffset != 0 && component >= this.colorComponents)
-        {
-            component = Math.Max(this.colorComponents, component - this.suppliedScratchOffset);
-        }
-
-        // VarDCT keeps colors in its float group and coefficient storage. This modular workspace
-        // therefore starts at the first extra channel instead of reserving unused color planes.
-        if (this.usesXyb)
-        {
-            component -= this.colorComponents;
-        }
-
-        return this.sampleRegion.DangerousGetRowSpan((component * this.groupHeight) + y);
-    }
+    private Span<int> GetComponentRow(int component, int y) => this.sampleRegion.DangerousGetRowSpan((component * this.groupHeight) + y);
 }

@@ -5,8 +5,6 @@ using System.Buffers;
 using System.Buffers.Binary;
 using SixLabors.ImageSharp.ColorProfiles;
 using SixLabors.ImageSharp.Formats.Webp.ColorConverters;
-using SixLabors.ImageSharp.Formats.Webp.Lossless;
-using SixLabors.ImageSharp.Formats.Webp.Lossy;
 using SixLabors.ImageSharp.IO;
 using SixLabors.ImageSharp.Memory;
 using SixLabors.ImageSharp.Metadata;
@@ -55,6 +53,9 @@ internal sealed class WebpDecoderCore : ImageDecoderCore, IDisposable
     /// </summary>
     private readonly BackgroundColorHandling backgroundColorHandling;
 
+    /// <summary>
+    /// The ICC profile of the containing format, or <see langword="null"/> to use the ICC profile of the WebP image.
+    /// </summary>
     private readonly IccProfile? sourceIccProfile;
 
     /// <summary>
@@ -95,7 +96,8 @@ internal sealed class WebpDecoderCore : ImageDecoderCore, IDisposable
         {
             // The containing format's profile takes precedence. ICCP parsing already skips a second profile while consuming its chunk.
             ImageMetadata metadata = new() { IccProfile = this.sourceIccProfile };
-            Span<byte> buffer = stackalloc byte[4];
+            InlineArray4<byte> bufferStorage = default;
+            Span<byte> buffer = bufferStorage;
 
             this.ReadImageHeader(stream, buffer);
 
@@ -103,7 +105,7 @@ internal sealed class WebpDecoderCore : ImageDecoderCore, IDisposable
             {
                 ColorProfileConverter? colorProfileConverter = WebpColorConverterBase.CreateIccConverter(this.configuration, metadata.IccProfile);
 
-                if (this.webImageInfo.Features is { Animation: true })
+                if (this.webImageInfo.Features?.Animation == true)
                 {
                     using WebpAnimationDecoder animationDecoder = new(
                         this.memoryAllocator,
@@ -111,8 +113,7 @@ internal sealed class WebpDecoderCore : ImageDecoderCore, IDisposable
                         this.maxFrames,
                         this.skipMetadata,
                         this.backgroundColorHandling,
-                        this.Options.SegmentIntegrityHandling != SegmentIntegrityHandling.Strict,
-                        this.ExecuteAncillarySegmentAction);
+                        this.Options.SegmentIntegrityHandling);
 
                     image = animationDecoder.Decode<TPixel>(
                         stream, metadata, this.webImageInfo.Features, this.webImageInfo.Width, this.webImageInfo.Height, this.riffEnd, colorProfileConverter);
@@ -127,33 +128,19 @@ internal sealed class WebpDecoderCore : ImageDecoderCore, IDisposable
                     WebpThrowHelper.ThrowInvalidImageContentException("Missing WebP image data.");
                 }
 
-                image = new Image<TPixel>(this.configuration, (int)this.webImageInfo.Width, (int)this.webImageInfo.Height, metadata);
-                Buffer2D<TPixel> pixels = image.GetRootFramePixelBuffer();
-                if (this.webImageInfo.IsLossless)
-                {
-                    WebpLosslessDecoder losslessDecoder = new(
-                        this.webImageInfo.Vp8LBitReader,
-                        this.memoryAllocator,
-                        this.configuration);
+                // The image does not exist yet, so the method throws for damaged headers in each mode.
+                _ = this.webImageInfo.TryReadImageHeaders(this.memoryAllocator, this.configuration, this.Options.SegmentIntegrityHandling, false);
 
-                    losslessDecoder.Decode(pixels, image.Width, image.Height, colorProfileConverter);
-                }
-                else
-                {
-                    WebpLossyDecoder lossyDecoder = new(
-                        this.webImageInfo.Vp8BitReader,
-                        this.memoryAllocator,
-                        this.configuration);
+                // ReadVp8Info read the metadata chunks after the image chunk too, so the metadata is complete here.
+                // WebpImageInfo.Decode writes each row, so the buffer is not clean. A clean allocation of a 1920 x 1080 Rgba32 image clears 8 MB that the
+                // decode then writes again.
+                Buffer2D<TPixel> pixels = this.memoryAllocator.Allocate2D<TPixel>(
+                    (int)this.webImageInfo.Width,
+                    (int)this.webImageInfo.Height,
+                    this.configuration.PreferContiguousImageBuffers);
 
-                    lossyDecoder.Decode(pixels, image.Width, image.Height, this.webImageInfo, this.alphaData, colorProfileConverter);
-                }
-
-                // There can be optional chunks after the image data, like EXIF and XMP.
-                if (this.webImageInfo.Features != null)
-                {
-                    this.ParseOptionalChunks(stream, metadata, this.webImageInfo.Features, buffer);
-                }
-
+                image = new Image<TPixel>(this.configuration, pixels, metadata);
+                this.webImageInfo.Decode(pixels.GetRegion(), this.alphaData, colorProfileConverter, this.Options.SegmentIntegrityHandling);
                 return image;
             }
         }
@@ -167,12 +154,13 @@ internal sealed class WebpDecoderCore : ImageDecoderCore, IDisposable
     /// <inheritdoc />
     protected override ImageInfo Identify(BufferedReadStream stream, CancellationToken cancellationToken)
     {
-        this.ReadImageHeader(stream, stackalloc byte[4]);
+        InlineArray4<byte> buffer = default;
+        this.ReadImageHeader(stream, buffer);
         ImageMetadata metadata = new();
 
         using (this.webImageInfo = this.ReadVp8Info(stream, metadata, true))
         {
-            if (this.webImageInfo.Features is { Animation: true })
+            if (this.webImageInfo.Features?.Animation == true)
             {
                 using WebpAnimationDecoder animationDecoder = new(
                     this.memoryAllocator,
@@ -180,8 +168,7 @@ internal sealed class WebpDecoderCore : ImageDecoderCore, IDisposable
                     this.maxFrames,
                     this.skipMetadata,
                     this.backgroundColorHandling,
-                    this.Options.SegmentIntegrityHandling != SegmentIntegrityHandling.Strict,
-                    this.ExecuteAncillarySegmentAction);
+                    this.Options.SegmentIntegrityHandling);
 
                 ImageInfo info = animationDecoder.Identify(
                     stream,
@@ -225,7 +212,7 @@ internal sealed class WebpDecoderCore : ImageDecoderCore, IDisposable
 
         // Read file size.
         // The size of the file in bytes starting at offset 8.
-        // The file size in the header is the total size of the chunks that follow plus 4 bytes for the ‘WEBP’ FourCC.
+        // The file size in the header is the total size of the chunks that follow plus 4 bytes for the 'WEBP' FourCC.
         if (stream.Read(buffer) != 4)
         {
             WebpThrowHelper.ThrowInvalidImageContentException("Not enough data to read the RIFF size.");
@@ -248,202 +235,124 @@ internal sealed class WebpDecoderCore : ImageDecoderCore, IDisposable
     }
 
     /// <summary>
-    /// Reads information present in the image header, about the image content and how to decode the image.
+    /// Reads the information in the image header. The information describes the image content and how to decode the image.
     /// </summary>
+    /// <remarks>
+    /// For an extended file, the method also reads the metadata chunks after the image chunk, to the end of the RIFF payload. The image chunk copies its
+    /// payload into its bit reader, so the stream is after it.
+    /// </remarks>
     /// <param name="stream">The stream to decode from.</param>
     /// <param name="metadata">The image metadata.</param>
-    /// <param name="ignoreAlpha">For identify, the alpha data should not be read.</param>
+    /// <param name="ignoreAlpha">If <see langword="true"/>, the method does not read the alpha data. Identify uses this value.</param>
     /// <returns>Information about the webp image.</returns>
     private WebpImageInfo ReadVp8Info(BufferedReadStream stream, ImageMetadata metadata, bool ignoreAlpha = false)
     {
         WebpMetadata webpMetadata = metadata.GetFormatMetadata(WebpFormat.Instance);
 
-        Span<byte> buffer = stackalloc byte[4];
+        InlineArray4<byte> bufferStorage = default;
+        Span<byte> buffer = bufferStorage;
         WebpChunkType chunkType = WebpChunkParsingUtils.ReadChunkType(stream, buffer);
-
-        WebpImageInfo? info = null;
         WebpFeatures features = new();
-        bool allowTruncatedPayload = this.Options.SegmentIntegrityHandling == SegmentIntegrityHandling.IgnoreImageData;
+        if (chunkType is WebpChunkType.Vp8 or WebpChunkType.Vp8L)
+        {
+            // The simple file format has one image chunk. As in libwebp, the decoder reads no chunk after it.
+            // The image does not exist yet, so the method throws for a damaged header in each mode.
+            _ = WebpChunkParsingUtils.TryReadImageChunk(
+                chunkType,
+                this.memoryAllocator,
+                stream,
+                buffer,
+                features,
+                this.riffEnd,
+                this.Options.SegmentIntegrityHandling,
+                false,
+                out WebpImageInfo? simpleInfo);
+
+            DebugGuard.NotNull(simpleInfo);
+            webpMetadata.FileFormat = simpleInfo.IsLossless ? WebpFileFormatType.Lossless : WebpFileFormatType.Lossy;
+            webpMetadata.ColorType = !simpleInfo.IsLossless ? WebpColorType.Yuv : features.Alpha ? WebpColorType.Rgba : WebpColorType.Rgb;
+            return simpleInfo;
+        }
+
+        if (chunkType != WebpChunkType.Vp8X)
+        {
+            WebpThrowHelper.ThrowInvalidImageContentException("Unrecognized VP8 header");
+        }
+
+        WebpImageInfo info = WebpChunkParsingUtils.ReadVp8XHeader(stream, buffer, features, this.riffEnd);
 
         // Retain local ownership until return. Metadata parsing can fail after a copied bitstream has been allocated.
+        SegmentIntegrityHandling handling = this.Options.SegmentIntegrityHandling;
         try
         {
-            switch (chunkType)
+            while (WebpChunkParsingUtils.TryReadNextChunkType(stream, buffer, metadata, this.skipMetadata, this.riffEnd, handling, out chunkType))
             {
-                case WebpChunkType.Vp8:
-                    info = WebpChunkParsingUtils.ReadVp8Header(this.memoryAllocator, stream, buffer, features, this.riffEnd, allowTruncatedPayload);
-                    webpMetadata.FileFormat = WebpFileFormatType.Lossy;
-                    webpMetadata.ColorType = WebpColorType.Yuv;
-                    return info;
-                case WebpChunkType.Vp8L:
-                    info = WebpChunkParsingUtils.ReadVp8LHeader(this.memoryAllocator, stream, buffer, features, this.riffEnd, allowTruncatedPayload);
-                    webpMetadata.FileFormat = WebpFileFormatType.Lossless;
-                    webpMetadata.ColorType = info.Features?.Alpha == true ? WebpColorType.Rgba : WebpColorType.Rgb;
-                    return info;
-                case WebpChunkType.Vp8X:
-                    info = WebpChunkParsingUtils.ReadVp8XHeader(stream, buffer, features, this.riffEnd);
-
-                    // Fewer bytes than a chunk header before the end of the RIFF payload cannot start another chunk.
-                    while (Math.Min(this.riffEnd, stream.Length) - stream.Position >= WebpConstants.ChunkHeaderSize)
+                switch (chunkType)
+                {
+                    case WebpChunkType.Vp8:
+                    case WebpChunkType.Vp8L:
                     {
-                        chunkType = WebpChunkParsingUtils.ReadChunkType(stream, buffer);
-                        if (chunkType == WebpChunkType.Vp8)
-                        {
-                            WebpImageInfo imageInfo = WebpChunkParsingUtils.ReadVp8Header(
-                                this.memoryAllocator,
-                                stream,
-                                buffer,
-                                features,
-                                this.riffEnd,
-                                allowTruncatedPayload);
+                        // libwebp uses the first image chunk.
+                        uint canvasWidth = info.Width;
+                        uint canvasHeight = info.Height;
 
-                            info.Dispose();
-                            info = imageInfo;
-                            webpMetadata.FileFormat = WebpFileFormatType.Lossy;
-                            webpMetadata.ColorType = info.Features?.Alpha == true ? WebpColorType.Rgba : WebpColorType.Rgb;
-                        }
-                        else if (chunkType == WebpChunkType.Vp8L)
-                        {
-                            WebpImageInfo imageInfo = WebpChunkParsingUtils.ReadVp8LHeader(
-                                this.memoryAllocator,
-                                stream,
-                                buffer,
-                                features,
-                                this.riffEnd,
-                                allowTruncatedPayload);
+                        // The image does not exist yet, so the method throws for a damaged header in each mode.
+                        _ = WebpChunkParsingUtils.TryReadImageChunk(
+                            chunkType,
+                            this.memoryAllocator,
+                            stream,
+                            buffer,
+                            features,
+                            this.riffEnd,
+                            handling,
+                            false,
+                            out WebpImageInfo? imageInfo);
 
-                            info.Dispose();
-                            info = imageInfo;
-                            webpMetadata.FileFormat = WebpFileFormatType.Lossless;
-                            webpMetadata.ColorType = info.Features?.Alpha == true ? WebpColorType.Rgba : WebpColorType.Rgb;
-                        }
-                        else if (WebpChunkParsingUtils.IsOptionalVp8XChunk(chunkType))
+                        DebugGuard.NotNull(imageInfo);
+                        info = imageInfo;
+
+                        // libwebp rejects a still image whose size is not the canvas size.
+                        if (info.Width != canvasWidth || info.Height != canvasHeight)
                         {
-                            // ANIM chunks appear before EXIF and XMP chunks.
-                            // Return after parsing an ANIM chunk - The animated decoder will handle the rest.
-                            bool isAnimationChunk = this.ParseOptionalExtendedChunks(stream, metadata, chunkType, features, ignoreAlpha, buffer);
-                            if (isAnimationChunk)
-                            {
-                                return info;
-                            }
+                            WebpThrowHelper.ThrowInvalidImageContentException("The WebP image size is not the VP8X canvas size.");
                         }
-                        else
+
+                        webpMetadata.FileFormat = info.IsLossless ? WebpFileFormatType.Lossless : WebpFileFormatType.Lossy;
+                        webpMetadata.ColorType = features.Alpha ? WebpColorType.Rgba : WebpColorType.Rgb;
+
+                        // The chunks after the image chunk hold only metadata, so the decoder skips each other chunk. As in libwebp, the decoder does not use
+                        // an ALPH chunk after the image chunk.
+                        while (WebpChunkParsingUtils.TryReadNextChunkType(stream, buffer, metadata, this.skipMetadata, this.riffEnd, handling, out _))
                         {
-                            // Unknown chunks do not change the pixels. Widen their padded size before skipping,
-                            // and stop at RIFF when the declaration exceeds the available container bytes.
                             WebpChunkParsingUtils.SkipChunk(stream, buffer, this.riffEnd);
                         }
+
+                        return info;
                     }
 
-                    return info;
-                default:
-                    WebpThrowHelper.ThrowImageFormatException("Unrecognized VP8 header");
-                    return
-                        new WebpImageInfo(); // this return will never be reached, because throw helper will throw an exception.
+                    case WebpChunkType.Alpha:
+                        this.ReadAlphaData(stream, features, ignoreAlpha, buffer);
+                        break;
+
+                    case WebpChunkType.AnimationParameter:
+                        // The ANIM chunk comes before the frames. The animated decoder reads the chunks after it.
+                        ReadAnimationParameters(stream, features, buffer, this.riffEnd);
+                        return info;
+
+                    default:
+                        // Chunks that the decoder does not know do not change the pixels. SkipChunk adds the padding byte to the size. When the declared size
+                        // is more than the bytes in the container, the skip stops at the end of the RIFF payload.
+                        WebpChunkParsingUtils.SkipChunk(stream, buffer, this.riffEnd);
+                        break;
+                }
             }
+
+            return info;
         }
         catch
         {
-            info?.Dispose();
+            info.Dispose();
             throw;
-        }
-    }
-
-    /// <summary>
-    /// Parses optional VP8X chunks, which can be ICCP, XMP, ANIM or ALPH chunks.
-    /// </summary>
-    /// <param name="stream">The stream to decode from.</param>
-    /// <param name="metadata">The image metadata.</param>
-    /// <param name="chunkType">The chunk type.</param>
-    /// <param name="features">The webp image features.</param>
-    /// <param name="ignoreAlpha">For identify, the alpha data should not be read.</param>
-    /// <param name="buffer">Temporary buffer.</param>
-    /// <returns>true, if its a alpha chunk.</returns>
-    private bool ParseOptionalExtendedChunks(
-        BufferedReadStream stream,
-        ImageMetadata metadata,
-        WebpChunkType chunkType,
-        WebpFeatures features,
-        bool ignoreAlpha,
-        Span<byte> buffer)
-    {
-        bool ignoreMetadata = this.skipMetadata;
-        switch (chunkType)
-        {
-            case WebpChunkType.Iccp:
-
-                // While ICC profiles are optional, an invalid ICC profile cannot be ignored because it must
-                // precede the image data, and we cannot safely skip it without successfully reading its size.
-                // ReadIccProfile therefore validates the complete chunk extent before invoking the ancillary
-                // handler. Only errors in the contents of a complete chunk follow that recovery policy.
-                WebpChunkParsingUtils.ReadIccProfile(
-                    stream,
-                    metadata,
-                    this.Options.SegmentIntegrityHandling != SegmentIntegrityHandling.Strict,
-                    this.ExecuteAncillarySegmentAction,
-                    this.riffEnd);
-                break;
-
-            case WebpChunkType.Exif:
-                this.ExecuteAncillarySegmentAction(() => WebpChunkParsingUtils.ReadExifProfile(stream, metadata, ignoreMetadata, this.riffEnd));
-                break;
-
-            case WebpChunkType.Xmp:
-                this.ExecuteAncillarySegmentAction(() => WebpChunkParsingUtils.ReadXmpProfile(stream, metadata, ignoreMetadata, this.riffEnd));
-                break;
-
-            case WebpChunkType.AnimationParameter:
-                ReadAnimationParameters(stream, features, buffer, this.riffEnd);
-                return true;
-
-            case WebpChunkType.Alpha:
-                this.ReadAlphaData(stream, features, ignoreAlpha, buffer);
-                break;
-            default:
-
-                // Specification explicitly states to ignore unknown chunks.
-                // We do not support writing these chunks at present.
-                break;
-        }
-
-        return false;
-    }
-
-    /// <summary>
-    /// Reads the optional metadata EXIF of XMP profiles, which can follow the image data.
-    /// </summary>
-    /// <param name="stream">The stream to decode from.</param>
-    /// <param name="metadata">The image metadata.</param>
-    /// <param name="features">The webp features.</param>
-    /// <param name="buffer">Temporary buffer.</param>
-    private void ParseOptionalChunks(BufferedReadStream stream, ImageMetadata metadata, WebpFeatures features, Span<byte> buffer)
-    {
-        bool ignoreMetadata = this.skipMetadata;
-
-        if (ignoreMetadata || (!features.ExifProfile && !features.XmpMetaData))
-        {
-            return;
-        }
-
-        // Fewer bytes than a chunk header before the end of the RIFF payload cannot start another chunk.
-        while (Math.Min(this.riffEnd, stream.Length) - stream.Position >= WebpConstants.ChunkHeaderSize)
-        {
-            // Read chunk header.
-            WebpChunkType chunkType = WebpChunkParsingUtils.ReadChunkType(stream, buffer);
-            if (chunkType == WebpChunkType.Exif)
-            {
-                this.ExecuteAncillarySegmentAction(() => WebpChunkParsingUtils.ReadExifProfile(stream, metadata, ignoreMetadata, this.riffEnd));
-            }
-            else if (chunkType == WebpChunkType.Xmp)
-            {
-                this.ExecuteAncillarySegmentAction(() => WebpChunkParsingUtils.ReadXmpProfile(stream, metadata, ignoreMetadata, this.riffEnd));
-            }
-            else
-            {
-                // Skip unknown chunks.
-                // A chunk extending past the RIFF payload ends the parsing instead of wrapping to a negative skip.
-                WebpChunkParsingUtils.SkipChunk(stream, buffer, this.riffEnd);
-            }
         }
     }
 
@@ -457,52 +366,53 @@ internal sealed class WebpDecoderCore : ImageDecoderCore, IDisposable
     private static void ReadAnimationParameters(BufferedReadStream stream, WebpFeatures features, Span<byte> buffer, long containerEnd)
     {
         features.Animation = true;
-        uint animationChunkSize = WebpChunkParsingUtils.ReadChunkSize(stream, buffer, containerEnd, 6, false);
+
+        // The ANIM chunk is not image data, and the image does not exist yet. Thus, the method throws in each mode for a chunk that does not fit. The size
+        // check keeps the 6-byte payload in the stream.
+        _ = WebpChunkParsingUtils.TryReadChunkSize(stream, buffer, containerEnd, 6, SegmentIntegrityHandling.Strict, false, out uint animationChunkSize);
         long chunkEnd = stream.Position + animationChunkSize + (animationChunkSize & 1);
         byte blue = (byte)stream.ReadByte();
         byte green = (byte)stream.ReadByte();
         byte red = (byte)stream.ReadByte();
         byte alpha = (byte)stream.ReadByte();
         features.AnimationBackgroundColor = Color.FromPixel(new Rgba32(red, green, blue, alpha));
-        int bytesRead = stream.Read(buffer, 0, 2);
-        if (bytesRead != 2)
-        {
-            WebpThrowHelper.ThrowInvalidImageContentException("Not enough data to read the animation loop count");
-        }
-
+        stream.Read(buffer, 0, 2);
         features.AnimationLoopCount = BinaryPrimitives.ReadUInt16LittleEndian(buffer);
         stream.Position = chunkEnd;
     }
 
     /// <summary>
-    /// Reads the alpha data chunk data from the stream.
+    /// Reads the data of the ALPH chunk from the stream. As in libwebp, the decoder uses the last ALPH chunk before the image chunk.
     /// </summary>
     /// <param name="stream">The stream to decode from.</param>
     /// <param name="features">The features.</param>
-    /// <param name="ignoreAlpha">if set to true, skips the chunk data.</param>
-    /// <param name="buffer">Temporary buffer.</param>
+    /// <param name="ignoreAlpha">If <see langword="true"/>, the method skips the chunk data.</param>
+    /// <param name="buffer">A temporary buffer.</param>
     private void ReadAlphaData(BufferedReadStream stream, WebpFeatures features, bool ignoreAlpha, Span<byte> buffer)
     {
-        uint alphaChunkSize = WebpChunkParsingUtils.ReadChunkSize(stream, buffer, this.riffEnd, 1, false);
-        long chunkEnd = stream.Position + alphaChunkSize + (alphaChunkSize & 1);
+        // The image does not exist yet. Thus each call throws in each mode for a chunk that does not fit.
         if (ignoreAlpha)
         {
-            stream.Position = chunkEnd;
+            // Identify does not use the alpha data. It checks the extent of the chunk and skips the payload. Alpha data is image data, so the image data
+            // integrity policy applies to an ALPH chunk that ends at EOF.
+            _ = WebpChunkParsingUtils.TryReadChunkSize(stream, buffer, this.riffEnd, 1, this.Options.SegmentIntegrityHandling, false, out uint alphaChunkSize);
+            stream.Position = Math.Min(stream.Position + alphaChunkSize + (alphaChunkSize & 1), stream.Length);
             return;
         }
 
-        features.AlphaChunkHeader = (byte)stream.ReadByte();
-        int alphaDataSize = (int)(alphaChunkSize - 1);
         this.alphaData?.Dispose();
-        this.alphaData = this.memoryAllocator.Allocate<byte>(alphaDataSize);
-        Span<byte> alphaData = this.alphaData.GetSpan();
-        int bytesRead = stream.Read(alphaData, 0, alphaDataSize);
-        if (bytesRead != alphaDataSize)
-        {
-            WebpThrowHelper.ThrowInvalidImageContentException("Not enough data to read the alpha data from the stream");
-        }
+        this.alphaData = null;
+        _ = WebpChunkParsingUtils.TryReadAlphaChunk(
+            stream,
+            buffer,
+            this.memoryAllocator,
+            this.riffEnd,
+            this.Options.SegmentIntegrityHandling,
+            false,
+            out this.alphaData,
+            out byte alphaChunkHeader);
 
-        stream.Position = chunkEnd;
+        features.AlphaChunkHeader = alphaChunkHeader;
     }
 
     /// <inheritdoc/>

@@ -7,6 +7,7 @@ using System.Runtime.InteropServices;
 using System.Runtime.Intrinsics;
 using SixLabors.ImageSharp.ColorProfiles;
 using SixLabors.ImageSharp.Common.Helpers;
+using SixLabors.ImageSharp.Formats.Jxl.Components.VarDct;
 using SixLabors.ImageSharp.Memory;
 
 namespace SixLabors.ImageSharp.Formats.Jxl.Components.Decoder;
@@ -20,7 +21,7 @@ namespace SixLabors.ImageSharp.Formats.Jxl.Components.Decoder;
 internal sealed partial class JxlUpsampler : IDisposable
 {
     /// <summary>
-    /// The two-source-pixel radius of each native frame-upsampling phase in stage_upsampling.cc.
+    /// The two-source-pixel radius of each native frame-upsampling phase.
     /// </summary>
     private const int UpsamplingRadius = 2;
 
@@ -103,31 +104,6 @@ internal sealed partial class JxlUpsampler : IDisposable
     public Size TargetSize { get; }
 
     /// <summary>
-    /// Mirrors a neighborhood coordinate about the half-sample image border, repeating the border sample.
-    /// </summary>
-    /// <param name="index">The possibly out-of-range neighborhood coordinate.</param>
-    /// <param name="length">The positive axis extent.</param>
-    /// <returns>The original physical sample index.</returns>
-    public static int MirrorIndex(long index, int length)
-    {
-        // This is the symmetric border used by libjxl's render pipeline and convolution's mirror rule.
-        // Widening the doubled period also handles an int-sized vertical extent without overflow.
-        if ((ulong)index < (uint)length)
-        {
-            return (int)index;
-        }
-
-        long period = 2L * length;
-        long position = index % period;
-        if (position < 0)
-        {
-            position += period;
-        }
-
-        return (int)(position < length ? position : period - 1 - position);
-    }
-
-    /// <summary>
     /// Expands one float plane in place with the selected factor. A factor of one leaves the plane unchanged.
     /// </summary>
     /// <param name="plane">The final-capacity plane, with original samples in its top-left source rectangle.</param>
@@ -183,7 +159,7 @@ internal sealed partial class JxlUpsampler : IDisposable
             cancellationToken.ThrowIfCancellationRequested();
             for (int offset = -UpsamplingRadius; offset <= UpsamplingRadius; offset++)
             {
-                int physical = MirrorIndex((long)y + offset, height);
+                int physical = JxlSymmetricConvolution.Mirror((long)y + offset, height);
                 rows[offset + UpsamplingRadius] = (physical % ringRows) * stride;
             }
 
@@ -235,10 +211,24 @@ internal sealed partial class JxlUpsampler : IDisposable
         plane.DangerousGetRowSpan(row)[..width].CopyTo(target.Slice(UpsamplingRadius, width));
         for (int border = 0; border < UpsamplingRadius; border++)
         {
-            target[border] = target[UpsamplingRadius + MirrorIndex(border - UpsamplingRadius, width)];
-            target[UpsamplingRadius + width + border] = target[UpsamplingRadius + MirrorIndex((long)width + border, width)];
+            target[border] = target[UpsamplingRadius + JxlSymmetricConvolution.Mirror(border - UpsamplingRadius, width)];
+            target[UpsamplingRadius + width + border] = target[UpsamplingRadius + JxlSymmetricConvolution.Mirror((long)width + border, width)];
         }
     }
+
+    /// <summary>
+    /// Expands the default weights of a factor into every phase kernel.
+    /// </summary>
+    /// <param name="factor">The twofold, fourfold or eightfold factor.</param>
+    /// <param name="kernels">
+    /// The destination, with factor * factor * 25 entries. The 5 x 5 kernel of output phase (y, x) starts at
+    /// ((y * factor) + x) * 25, and its taps are in row-major order.
+    /// </param>
+    /// <remarks>
+    /// The encoder uses these kernels to predict the decoder upsampling of a downsampled frame.
+    /// </remarks>
+    public static void PrepareDefaultKernels(int factor, Span<float> kernels)
+        => PrepareUpsamplingKernels(factor, GetDefaultUpsamplingWeights(factor), kernels);
 
     /// <summary>
     /// Expands the triangular weight representation into every reflected phase kernel.
@@ -602,8 +592,6 @@ internal sealed partial class JxlUpsampler : IDisposable
     /// <param name="factor">The twofold, fourfold or eightfold factor.</param>
     /// <returns>The original single-precision defaults in triangular order.</returns>
     /// <remarks>
-    /// These are the kWeights2, kWeights4 and kWeights8 defaults in CustomTransformData::VisitFields,
-    /// lib/jxl/image_metadata.cc, libjxl revision 91837342b24034078780b687f57f670a7def8153.
     /// Defaults retain their specified single-precision values. Explicit custom weights are stored as half-precision values in the codestream.
     /// </remarks>
     private static ReadOnlySpan<float> GetDefaultUpsamplingWeights(int factor) => factor switch

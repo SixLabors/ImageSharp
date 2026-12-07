@@ -18,11 +18,6 @@ namespace SixLabors.ImageSharp.Formats.Jxl.Components.Modular;
 internal sealed class JxlModularTree : IDisposable
 {
     /// <summary>
-    /// The six entropy contexts encode split values, properties, predictors, offsets and two multiplier fields.
-    /// </summary>
-    private const int TreeContextCount = 6;
-
-    /// <summary>
     /// The entropy context for signed split thresholds.
     /// </summary>
     private const int SplitValueContext = 0;
@@ -63,12 +58,12 @@ internal sealed class JxlModularTree : IDisposable
     private const int InitialCapacity = 64;
 
     /// <summary>
-    /// The interval lookup's first representable property value, as defined by jxl-rs LUT_MIN_SPLITVAL.
+    /// The interval lookup's first representable property value.
     /// </summary>
     private const int MinimumLookupValue = -1024;
 
     /// <summary>
-    /// The interval lookup's last representable property value, as defined by jxl-rs LUT_MAX_SPLITVAL.
+    /// The interval lookup's last representable property value.
     /// </summary>
     private const int MaximumLookupValue = 1023;
 
@@ -97,7 +92,14 @@ internal sealed class JxlModularTree : IDisposable
     /// </summary>
     private const int SmallChannelSampleCount = 64;
 
+    /// <summary>
+    /// The tree nodes.
+    /// </summary>
     private readonly IMemoryOwner<Node> nodes;
+
+    /// <summary>
+    /// The number of nodes in use.
+    /// </summary>
     private readonly int nodeCount;
 
     /// <summary>
@@ -175,7 +177,7 @@ internal sealed class JxlModularTree : IDisposable
             int leaves = 0;
             int propertyCount = 0;
             Span<Node> nodes = nodeOwner.Memory.Span;
-            using (JxlEntropyDecoder treeCodes = JxlEntropyDecoder.Read(ref reader, allocator, TreeContextCount, true))
+            using (JxlEntropyDecoder treeCodes = JxlEntropyDecoder.Read(ref reader, allocator, JxlConstants.TreeContextCount, true))
             {
                 // A leaf uses five values and a split uses two. This bounds the complete history before parsing begins.
                 // Tree distances are linear, unlike modular sample distances. Retain a ring only when LZ77 is enabled.
@@ -193,6 +195,9 @@ internal sealed class JxlModularTree : IDisposable
                 // Every split appends two adjacent children to that queue; each leaf receives the next sample context.
                 while (pending != 0)
                 {
+                    // Reads past the section end return zeros. The decoder checks the bounds before each node, so a tree read past
+                    // its complete section cannot grow from zero symbols.
+                    reader.ThrowIfReadPastSectionEnd();
                     if (count == nodes.Length)
                     {
                         int capacity = Math.Min(maximumNodes, nodes.Length * 2);
@@ -224,7 +229,7 @@ internal sealed class JxlModularTree : IDisposable
                         }
 
                         uint split = ReadValue(ref reader, ref symbols, SplitValueContext, history, ref decodedCount);
-                        int value = (int)(split >> 1) ^ -(int)(split & 1);
+                        int value = JxlSignedPacking.UnpackSigned(split);
                         nodes[count] = new Node((int)property - 1, value, count + pending + 1, 0, 1);
                         propertyCount = Math.Max(propertyCount, (int)property);
                         pending += 2;
@@ -243,7 +248,7 @@ internal sealed class JxlModularTree : IDisposable
                         // Signed residuals and offsets use the same zigzag mapping: 0, -1, 1, -2, ... .
                         // The residual multiplier must be positive and below 2^31.
                         // Widen before its construction so malformed fields cannot wrap during validation.
-                        int value = (int)(offset >> 1) ^ -(int)(offset & 1);
+                        int value = JxlSignedPacking.UnpackSigned(offset);
                         uint multiplier = (uint)(((ulong)bits + 1) << (int)logarithm);
                         nodes[count] = new Node(-1, value, leaves++, (byte)predictor, multiplier);
                     }
@@ -291,8 +296,7 @@ internal sealed class JxlModularTree : IDisposable
     /// <param name="workspace">The frame-owned table storage and temporary metadata scratch.</param>
     /// <returns>A borrowed lookup whose tables remain valid until the next channel is prepared, or an empty view.</returns>
     /// <remarks>
-    /// Eligibility follows jxl-rs specialized_trees/mod.rs and bitset_tree.rs at revision
-    /// d7a831fae15b903f1b56a76668030c19ac07bb6f. Small channels retain the ordinary walk to avoid table setup cost.
+    /// Small channels retain the ordinary walk to avoid table setup cost.
     /// At most 256 leaves, eight properties below 64 and thresholds from -1024 through 1022 can use this representation.
     /// Other trees retain their full property and threshold ranges through the existing walk.
     /// </remarks>
@@ -499,7 +503,6 @@ internal sealed class JxlModularTree : IDisposable
     /// <param name="workspace">The frame-owned storage reused between channels.</param>
     /// <returns>The completed flat tree, borrowed until the next channel is prepared.</returns>
     /// <remarks>
-    /// This follows jxl-rs flat_tree.rs at revision d7a831fae15b903f1b56a76668030c19ac07bb6f.
     /// Leaves retain their complete entropy and prediction fields inside the flat storage, without a second source-node lookup.
     /// </remarks>
     public static ReadOnlySpan<FlatNode> PrepareFlatTree(ReadOnlySpan<Node> nodes, JxlModularWorkspace workspace)
@@ -883,11 +886,34 @@ internal sealed class JxlModularTree : IDisposable
     /// </summary>
     public readonly ref struct Lookup
     {
+        /// <summary>
+        /// The selected property IDs in ascending order.
+        /// </summary>
         private readonly ReadOnlySpan<byte> properties;
+
+        /// <summary>
+        /// The 2048-entry interval or leaf lookup of each selected property.
+        /// </summary>
         private readonly ReadOnlySpan<byte> tables;
+
+        /// <summary>
+        /// The first mask word of the intervals of each property.
+        /// </summary>
         private readonly ReadOnlySpan<int> offsets;
+
+        /// <summary>
+        /// The candidate leaf masks, with one, two or four words for each interval.
+        /// </summary>
         private readonly ReadOnlySpan<ulong> masks;
+
+        /// <summary>
+        /// The reduced tree node index of each candidate leaf.
+        /// </summary>
         private readonly ReadOnlySpan<int> leaves;
+
+        /// <summary>
+        /// The number of mask words of each interval.
+        /// </summary>
         private readonly int bucketStride;
 
         /// <summary>
@@ -1063,7 +1089,7 @@ internal sealed class JxlModularTree : IDisposable
     private struct ValidationFrame
     {
         /// <summary>
-        /// The node examined by this traversal frame.
+        /// The node that this traversal frame checks.
         /// </summary>
         public int NodeIndex;
 

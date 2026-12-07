@@ -63,9 +63,9 @@ internal static partial class IccColorConverter
             // The fourth component passes through the RGB conversion unchanged.
             Vector4 sign = value & new Vector4(this.signMask, 0F);
             value ^= sign;
-            value.X = this.power0.Invoke(value.X < 0F ? 0F : value.X);
-            value.Y = this.power1.Invoke(value.Y < 0F ? 0F : value.Y);
-            value.Z = this.power2.Invoke(value.Z < 0F ? 0F : value.Z);
+            value.X = TensorPrimitives_.PowOperator.Invoke(value.X < 0F ? 0F : value.X, in this.power0);
+            value.Y = TensorPrimitives_.PowOperator.Invoke(value.Y < 0F ? 0F : value.Y, in this.power1);
+            value.Z = TensorPrimitives_.PowOperator.Invoke(value.Z < 0F ? 0F : value.Z, in this.power2);
             return value | sign;
         }
 

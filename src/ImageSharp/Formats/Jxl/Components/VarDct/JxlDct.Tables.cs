@@ -4,12 +4,12 @@
 namespace SixLabors.ImageSharp.Formats.Jxl.Components.VarDct;
 
 /// <content>
-/// Contains the fixed AFV basis, DCT butterfly multipliers and DC resampling scales used by libjxl.
+/// Contains the fixed AFV basis, DCT butterfly multipliers and DC resampling scales.
 /// </content>
 internal static partial class JxlDct
 {
     /// <summary>
-    /// The square-root-of-two coefficient in libjxl dct-inl.h B and BTranspose.
+    /// The square-root-of-two coefficient of the DCT butterfly stages.
     /// It normalizes the first odd term in each recursive DCT butterfly. Keep one float value for every fixed and recursive axis.
     /// </summary>
     private const float RootTwo = 1.4142135623730951F;
@@ -18,8 +18,7 @@ internal static partial class JxlDct
     /// Gets the AFV basis. Each coefficient has sixteen consecutive spatial weights.
     /// </summary>
     /// <remarks>
-    /// Source: libjxl revision 91837342b24034078780b687f57f670a7def8153,
-    /// lib/jxl/dec_transforms-inl.h, AFVIDCT4x4, k4x4AFVBasis[16][16].
+    /// Source: libjxl revision 91837342b24034078780b687f57f670a7def8153.
     /// These are the original float coefficients in the original coefficient-major order.
     /// Each group of 16 values maps one frequency coefficient to a row-major 4-by-4 spatial block.
     /// The inverse worker reads this fixed basis directly; it does not fit or regenerate the coefficients.
@@ -112,7 +111,7 @@ internal static partial class JxlDct
     /// Gets the 16-point butterfly multipliers shared by fixed inverse and general forward transforms.
     /// </summary>
     /// <remarks>
-    /// These are the existing <c>WcMultipliers&lt;16&gt;</c> float values from libjxl dct_scales.h.
+    /// These are the fixed float multipliers of the 16-point axis.
     /// Both paths read this one literal; no multiplier is recomputed or rounded during generation.
     /// </remarks>
     private static ReadOnlySpan<float> Multipliers16 =>
@@ -125,7 +124,7 @@ internal static partial class JxlDct
     /// Gets the 32-point butterfly multipliers shared by fixed inverse and general forward transforms.
     /// </summary>
     /// <remarks>
-    /// These are the existing <c>WcMultipliers&lt;32&gt;</c> float values from libjxl dct_scales.h.
+    /// These are the fixed float multipliers of the 32-point axis.
     /// Both paths read this one literal; no multiplier is recomputed or rounded during generation.
     /// </remarks>
     private static ReadOnlySpan<float> Multipliers32 =>
@@ -139,7 +138,7 @@ internal static partial class JxlDct
     /// Gets the 64-point butterfly multipliers shared by fixed inverse and general forward transforms.
     /// </summary>
     /// <remarks>
-    /// These are the existing <c>WcMultipliers&lt;64&gt;</c> float values from libjxl dct_scales.h.
+    /// These are the fixed float multipliers of the 64-point axis.
     /// Both paths read this one literal; no multiplier is recomputed or rounded during generation.
     /// </remarks>
     private static ReadOnlySpan<float> Multipliers64 =>
@@ -158,8 +157,7 @@ internal static partial class JxlDct
     /// <param name="length">The transform axis length.</param>
     /// <returns>The fixed multipliers in frequency order.</returns>
     /// <remarks>
-    /// Source: libjxl revision 91837342b24034078780b687f57f670a7def8153,
-    /// lib/jxl/dct_scales.h, WcMultipliers specializations for axis lengths 4 through 256.
+    /// Source: libjxl revision 91837342b24034078780b687f57f670a7def8153, for axis lengths 4 through 256.
     /// Entry i is 1 / (2 * cos((i + 0.5) * pi / length)). Retaining the source float constants
     /// preserves its butterfly coefficients and avoids trigonometric work during block reconstruction.
     /// </remarks>
@@ -218,8 +216,7 @@ internal static partial class JxlDct
     /// <param name="length">The DC-grid axis length.</param>
     /// <returns>The fixed multipliers in frequency order.</returns>
     /// <remarks>
-    /// Source: libjxl revision 91837342b24034078780b687f57f670a7def8153,
-    /// lib/jxl/dct_scales.h, DCTResampleScales specializations from length to 8 * length.
+    /// Source: libjxl revision 91837342b24034078780b687f57f670a7def8153, for the resampling from length to 8 * length.
     /// These inverse downsampling factors restore the low frequencies obtained from the separate DC grid.
     /// The worker applies one factor on each axis after the normalized forward transform of that grid.
     /// </remarks>
@@ -256,6 +253,53 @@ internal static partial class JxlDct
             1.158541237256391F, 1.1777765381970435F, 1.1984966740820495F, 1.2207956782315876F, 1.244777922949508F, 1.2705593687654873F,
             1.2982690107339132F, 1.3280505578213306F, 1.3600643892400104F, 1.3944898413647777F, 1.4315278911623237F, 1.4714043176061107F,
             1.5143734423314616F,
+        ],
+        _ => [],
+    };
+
+    /// <summary>
+    /// Gets the scales that move low frequencies of one transform axis to the DC grid.
+    /// </summary>
+    /// <param name="length">The DC-grid axis length.</param>
+    /// <returns>The fixed multipliers in frequency order.</returns>
+    /// <remarks>
+    /// These factors resample from 8 * length to length. Each factor is the reciprocal of the matching <see cref="GetResample"/> factor.
+    /// The table stores the reciprocals as separate single-precision constants, so a multiplication gives the encoder DC values
+    /// without a division.
+    /// </remarks>
+    private static ReadOnlySpan<float> GetDownsample(int length) => length switch
+    {
+        1 =>
+        [
+            1.000000000000000000F,
+        ],
+        2 =>
+        [
+            1.000000000000000000F, 0.901764195028874394F,
+        ],
+        4 =>
+        [
+            1.000000000000000000F, 0.974886821136879522F, 0.901764195028874394F, 0.787054918159101335F,
+        ],
+        8 =>
+        [
+            1.0000000000000000F, 0.9936866130906366F, 0.9748868211368796F, 0.9440180941651672F, 0.9017641950288744F, 0.8490574973847023F,
+            0.7870549181591013F, 0.7171081282466044F,
+        ],
+        16 =>
+        [
+            1.0F, 0.9984194528776054F, 0.9936866130906366F, 0.9858278282666936F, 0.9748868211368796F, 0.9609244059440204F, 0.9440180941651672F,
+            0.9242615922757944F, 0.9017641950288744F, 0.8766500784429904F, 0.8490574973847023F, 0.8191378932865928F, 0.7870549181591013F,
+            0.7529833816270532F, 0.7171081282466044F, 0.6796228528314651F,
+        ],
+        32 =>
+        [
+            1.0F, 0.9996047255830407F, 0.9984194528776054F, 0.9964458326264695F, 0.9936866130906366F, 0.9901456355893141F, 0.9858278282666936F,
+            0.9807391980963174F, 0.9748868211368796F, 0.9682788310563117F, 0.9609244059440204F, 0.9528337534340876F, 0.9440180941651672F,
+            0.9344896436056892F, 0.9242615922757944F, 0.913348084400198F, 0.9017641950288744F, 0.8895259056651056F, 0.8766500784429904F,
+            0.8631544288990163F, 0.8490574973847023F, 0.8343786191696513F, 0.8191378932865928F, 0.8033561501721485F, 0.7870549181591013F,
+            0.7702563888779096F, 0.7529833816270532F, 0.7352593067735488F, 0.7171081282466044F, 0.6985543251889097F, 0.6796228528314651F,
+            0.6603391026591464F,
         ],
         _ => [],
     };

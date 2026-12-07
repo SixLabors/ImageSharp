@@ -10,28 +10,28 @@ namespace SixLabors.ImageSharp.Formats.Jxl.Components.Decoder;
 internal sealed partial class JxlSplines
 {
     /// <summary>
-    /// The reference 1/(2*sqrt(2)) integration offset from libjxl splines.cc DrawSegment.
+    /// The reference 1/(2*sqrt(2)) integration offset.
     /// It sets the two pixel-integration endpoints before division by Gaussian width.
     /// </summary>
     private const float GaussianIntegralOffset = .353553391F;
 
     /// <summary>
-    /// The leading quartic coefficient of libjxl base/fast_math-inl.h FastErff's reciprocal polynomial.
+    /// The leading quartic coefficient of the error-function reciprocal polynomial.
     /// </summary>
     private const float ErfCoefficient0 = .0777394369F;
 
     /// <summary>
-    /// The cubic coefficient of the FastErff denominator polynomial in the absolute integration endpoint.
+    /// The cubic coefficient of the error-function denominator polynomial in the absolute integration endpoint.
     /// </summary>
     private const float ErfCoefficient1 = .000205260015F;
 
     /// <summary>
-    /// The quadratic coefficient of the FastErff denominator polynomial in the absolute integration endpoint.
+    /// The quadratic coefficient of the error-function denominator polynomial in the absolute integration endpoint.
     /// </summary>
     private const float ErfCoefficient2 = .232120216F;
 
     /// <summary>
-    /// The linear coefficient of the FastErff denominator polynomial. Its constant term is one.
+    /// The linear coefficient of the error-function denominator polynomial. Its constant term is one.
     /// </summary>
     private const float ErfCoefficient3 = .277820801F;
 
@@ -41,7 +41,7 @@ internal sealed partial class JxlSplines
     /// <param name="value">The signed normalized integration endpoint.</param>
     /// <returns>The approximate error function with the input sign.</returns>
     /// <remarks>
-    /// The four coefficients are the fitted FastErff values from libjxl base/fast_math-inl.h.
+    /// The four coefficients are fitted values.
     /// The reference documents an L1 approximation error of 7e-4. No pixel or alpha bounds apply here.
     /// </remarks>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
@@ -101,14 +101,14 @@ internal sealed partial class JxlSplines
     /// Evaluates the reference float cosine for the bounded continuous spline DCT arguments.
     /// </summary>
     /// <remarks>
-    /// Arguments range from zero through (31 * pi / 32) * 31.5 radians. This is the float-only
-    /// FastCosf algorithm in libjxl base/fast_math-inl.h and jxl-rs util/fast_math.rs.
+    /// Arguments range from zero through (31 * pi / 32) * 31.5 radians. The algorithm uses only float arithmetic.
     /// The runtime cosine widens float lanes to double; this kernel retains the reference float arithmetic.
+    /// The operation has no fields, so it uses the empty state.
     /// </remarks>
-    private readonly struct CosineOperator : TensorPrimitives_.IUnaryOperator
+    private readonly struct CosineOperator : TensorPrimitives_.IUnaryOperator<EmptyState>
     {
         /// <summary>
-        /// The 2*pi-radian period used by libjxl base/fast_math-inl.h FastCosf range reduction.
+        /// The 2*pi-radian period used by the range reduction.
         /// </summary>
         private const float Period = 2F * MathF.PI;
 
@@ -123,22 +123,22 @@ internal sealed partial class JxlSplines
         private const float HalfPi = MathF.PI / 2F;
 
         /// <summary>
-        /// The one-quarter angle scale used by FastCosf before its two angle-doubling steps.
+        /// The one-quarter angle scale used before the two angle-doubling steps.
         /// </summary>
         private const float QuarterAngle = .25F;
 
         /// <summary>
-        /// The reference fourth-degree coefficient of FastCosf's fitted polynomial on [0, pi/8].
+        /// The reference fourth-degree coefficient of the fitted cosine polynomial on [0, pi/8].
         /// </summary>
         private const float QuarticCoefficient = .06960438F;
 
         /// <summary>
-        /// The reference second-degree coefficient of FastCosf's fitted polynomial on [0, pi/8].
+        /// The reference second-degree coefficient of the fitted cosine polynomial on [0, pi/8].
         /// </summary>
         private const float QuadraticCoefficient = -.84087373F;
 
         /// <summary>
-        /// The reference constant term of FastCosf's fitted polynomial, scaled by 2^(3/4) for angle doubling.
+        /// The reference constant term of the fitted cosine polynomial, scaled by 2^(3/4) for angle doubling.
         /// </summary>
         private const float ConstantCoefficient = 1.68179268F;
 
@@ -146,9 +146,10 @@ internal sealed partial class JxlSplines
         /// Evaluates one bounded angle with range folding and two angle doublings.
         /// </summary>
         /// <param name="value">The nonnegative spline DCT angle.</param>
+        /// <param name="state">The empty state of the operation.</param>
         /// <returns>The reference cosine approximation.</returns>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        public float Invoke(float value)
+        public static float Invoke(float value, in EmptyState state)
         {
             float reduced = value - (MathF.Floor(value * InversePeriod) * Period);
             float folded = MathF.Min(reduced, Period - reduced);
@@ -166,9 +167,9 @@ internal sealed partial class JxlSplines
             return negative ? -result : result;
         }
 
-        /// <inheritdoc cref="Invoke(float)"/>
+        /// <inheritdoc cref="Invoke(float, in EmptyState)"/>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        public Vector128<float> Invoke(Vector128<float> value)
+        public static Vector128<float> Invoke(Vector128<float> value, in EmptyState state)
         {
             // Each lane is one frequency. Fold it to [0, pi/2], evaluate the fitted quartic at
             // one quarter of the angle, then double twice and restore the folded sign.
@@ -188,9 +189,9 @@ internal sealed partial class JxlSplines
             return Vector128.ConditionalSelect(negative, -result, result);
         }
 
-        /// <inheritdoc cref="Invoke(float)"/>
+        /// <inheritdoc cref="Invoke(float, in EmptyState)"/>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        public Vector256<float> Invoke(Vector256<float> value)
+        public static Vector256<float> Invoke(Vector256<float> value, in EmptyState state)
         {
             // Each lane is one frequency. Fold it to [0, pi/2], evaluate the fitted quartic at
             // one quarter of the angle, then double twice and restore the folded sign.
@@ -210,9 +211,9 @@ internal sealed partial class JxlSplines
             return Vector256.ConditionalSelect(negative, -result, result);
         }
 
-        /// <inheritdoc cref="Invoke(float)"/>
+        /// <inheritdoc cref="Invoke(float, in EmptyState)"/>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        public Vector512<float> Invoke(Vector512<float> value)
+        public static Vector512<float> Invoke(Vector512<float> value, in EmptyState state)
         {
             // Each lane is one frequency. Fold it to [0, pi/2], evaluate the fitted quartic at
             // one quarter of the angle, then double twice and restore the folded sign.
@@ -239,8 +240,9 @@ internal sealed partial class JxlSplines
     /// <remarks>
     /// The three color planes consume the same intensity register. Parameters are prepared once per
     /// painted row; no intermediate intensity row or separate tensor traversal is required.
+    /// The operator is its own state. The static members read the row parameters from the state.
     /// </remarks>
-    private readonly struct GaussianOperator : TensorPrimitives_.IUnaryOperator
+    private readonly struct GaussianOperator : TensorPrimitives_.IUnaryOperator<GaussianOperator>
     {
         private readonly float centerX;
         private readonly float dySquared;
@@ -264,80 +266,80 @@ internal sealed partial class JxlSplines
 
         /// <inheritdoc/>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        public float Invoke(float value)
+        public static float Invoke(float value, in GaussianOperator state)
         {
-            float dx = value - this.centerX;
-            float distance = MathF.Sqrt(float.MultiplyAddEstimate(dx, dx, this.dySquared));
-            float first = float.MultiplyAddEstimate(distance, .5F, GaussianIntegralOffset) * this.inverseSigma;
-            float second = float.MultiplyAddEstimate(distance, .5F, -GaussianIntegralOffset) * this.inverseSigma;
+            float dx = value - state.centerX;
+            float distance = MathF.Sqrt(float.MultiplyAddEstimate(dx, dx, state.dySquared));
+            float first = float.MultiplyAddEstimate(distance, .5F, GaussianIntegralOffset) * state.inverseSigma;
+            float second = float.MultiplyAddEstimate(distance, .5F, -GaussianIntegralOffset) * state.inverseSigma;
             float integral = Erf(first) - Erf(second);
-            return this.scaledIntensity * (integral * integral);
+            return state.scaledIntensity * (integral * integral);
         }
 
         /// <inheritdoc/>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        public Vector128<float> Invoke(Vector128<float> value)
+        public static Vector128<float> Invoke(Vector128<float> value, in GaussianOperator state)
         {
             // Lanes are consecutive pixels. Broadcast row parameters, evaluate the scalar integral
             // independently, and retain its intensity for all three color-plane updates.
-            Vector128<float> dx = value - Vector128.Create(this.centerX);
-            Vector128<float> distance = Vector128.Sqrt(Vector128.MultiplyAddEstimate(dx, dx, Vector128.Create(this.dySquared)));
+            Vector128<float> dx = value - Vector128.Create(state.centerX);
+            Vector128<float> distance = Vector128.Sqrt(Vector128.MultiplyAddEstimate(dx, dx, Vector128.Create(state.dySquared)));
             Vector128<float> first = Vector128.MultiplyAddEstimate(
                 distance,
                 Vector128.Create(.5F),
-                Vector128.Create(GaussianIntegralOffset)) * Vector128.Create(this.inverseSigma);
+                Vector128.Create(GaussianIntegralOffset)) * Vector128.Create(state.inverseSigma);
 
             Vector128<float> second = Vector128.MultiplyAddEstimate(
                 distance,
                 Vector128.Create(.5F),
-                Vector128.Create(-GaussianIntegralOffset)) * Vector128.Create(this.inverseSigma);
+                Vector128.Create(-GaussianIntegralOffset)) * Vector128.Create(state.inverseSigma);
 
             Vector128<float> integral = Erf(first) - Erf(second);
-            return Vector128.Create(this.scaledIntensity) * (integral * integral);
+            return Vector128.Create(state.scaledIntensity) * (integral * integral);
         }
 
         /// <inheritdoc/>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        public Vector256<float> Invoke(Vector256<float> value)
+        public static Vector256<float> Invoke(Vector256<float> value, in GaussianOperator state)
         {
             // Lanes are consecutive pixels. Broadcast row parameters, evaluate the scalar integral
             // independently, and retain its intensity for all three color-plane updates.
-            Vector256<float> dx = value - Vector256.Create(this.centerX);
-            Vector256<float> distance = Vector256.Sqrt(Vector256.MultiplyAddEstimate(dx, dx, Vector256.Create(this.dySquared)));
+            Vector256<float> dx = value - Vector256.Create(state.centerX);
+            Vector256<float> distance = Vector256.Sqrt(Vector256.MultiplyAddEstimate(dx, dx, Vector256.Create(state.dySquared)));
             Vector256<float> first = Vector256.MultiplyAddEstimate(
                 distance,
                 Vector256.Create(.5F),
-                Vector256.Create(GaussianIntegralOffset)) * Vector256.Create(this.inverseSigma);
+                Vector256.Create(GaussianIntegralOffset)) * Vector256.Create(state.inverseSigma);
 
             Vector256<float> second = Vector256.MultiplyAddEstimate(
                 distance,
                 Vector256.Create(.5F),
-                Vector256.Create(-GaussianIntegralOffset)) * Vector256.Create(this.inverseSigma);
+                Vector256.Create(-GaussianIntegralOffset)) * Vector256.Create(state.inverseSigma);
 
             Vector256<float> integral = Erf(first) - Erf(second);
-            return Vector256.Create(this.scaledIntensity) * (integral * integral);
+            return Vector256.Create(state.scaledIntensity) * (integral * integral);
         }
 
         /// <inheritdoc/>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        public Vector512<float> Invoke(Vector512<float> value)
+        public static Vector512<float> Invoke(Vector512<float> value, in GaussianOperator state)
         {
             // Lanes are consecutive pixels. Broadcast row parameters, evaluate the scalar integral
             // independently, and retain its intensity for all three color-plane updates.
-            Vector512<float> dx = value - Vector512.Create(this.centerX);
-            Vector512<float> distance = Vector512.Sqrt(Vector512.MultiplyAddEstimate(dx, dx, Vector512.Create(this.dySquared)));
+            Vector512<float> dx = value - Vector512.Create(state.centerX);
+            Vector512<float> distance = Vector512.Sqrt(Vector512.MultiplyAddEstimate(dx, dx, Vector512.Create(state.dySquared)));
             Vector512<float> first = Vector512.MultiplyAddEstimate(
                 distance,
                 Vector512.Create(.5F),
-                Vector512.Create(GaussianIntegralOffset)) * Vector512.Create(this.inverseSigma);
+                Vector512.Create(GaussianIntegralOffset)) * Vector512.Create(state.inverseSigma);
 
             Vector512<float> second = Vector512.MultiplyAddEstimate(
                 distance,
                 Vector512.Create(.5F),
-                Vector512.Create(-GaussianIntegralOffset)) * Vector512.Create(this.inverseSigma);
+                Vector512.Create(-GaussianIntegralOffset)) * Vector512.Create(state.inverseSigma);
 
             Vector512<float> integral = Erf(first) - Erf(second);
-            return Vector512.Create(this.scaledIntensity) * (integral * integral);
+            return Vector512.Create(state.scaledIntensity) * (integral * integral);
         }
     }
 }

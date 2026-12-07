@@ -667,7 +667,7 @@ internal static partial class IccColorConverter
         {
             // LittleCMS applies this lower bound to ICC gamma curves in both directions. A target matrix can produce
             // negative values outside the device gamut. Keep values above one; this is not SDR companding.
-            return this.power.Invoke(value < 0F ? 0F : value);
+            return TensorPrimitives_.PowOperator.Invoke(value < 0F ? 0F : value, in this.power);
         }
 
         /// <summary>
@@ -681,7 +681,7 @@ internal static partial class IccColorConverter
             value = Vector128.ConditionalSelect(Vector128.LessThan(value, Vector128<float>.Zero), Vector128<float>.Zero, value);
 
             // ICC bounds supply nonnegative bases; the shared power operator owns exponent classification and IEEE rules.
-            return this.power.Invoke(value);
+            return TensorPrimitives_.PowOperator.Invoke(value, in this.power);
         }
 
         /// <summary>
@@ -695,7 +695,7 @@ internal static partial class IccColorConverter
             value = Vector256.ConditionalSelect(Vector256.LessThan(value, Vector256<float>.Zero), Vector256<float>.Zero, value);
 
             // ICC bounds supply nonnegative bases; the shared power operator owns exponent classification and IEEE rules.
-            return this.power.Invoke(value);
+            return TensorPrimitives_.PowOperator.Invoke(value, in this.power);
         }
 
         /// <summary>
@@ -709,7 +709,7 @@ internal static partial class IccColorConverter
             value = Vector512.ConditionalSelect(Vector512.LessThan(value, Vector512<float>.Zero), Vector512<float>.Zero, value);
 
             // ICC bounds supply nonnegative bases; the shared power operator owns exponent classification and IEEE rules.
-            return this.power.Invoke(value);
+            return TensorPrimitives_.PowOperator.Invoke(value, in this.power);
         }
     }
 }

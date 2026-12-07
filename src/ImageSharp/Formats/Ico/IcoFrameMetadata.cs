@@ -13,6 +13,8 @@ namespace SixLabors.ImageSharp.Formats.Ico;
 /// </summary>
 public class IcoFrameMetadata : IFormatFrameMetadata<IcoFrameMetadata>
 {
+    private ReadOnlyMemory<Color>? colorTable;
+
     /// <summary>
     /// Initializes a new instance of the <see cref="IcoFrameMetadata"/> class.
     /// </summary>
@@ -30,6 +32,7 @@ public class IcoFrameMetadata : IFormatFrameMetadata<IcoFrameMetadata>
         this.EncodingWidth = other.EncodingWidth;
         this.EncodingHeight = other.EncodingHeight;
         this.BmpBitsPerPixel = other.BmpBitsPerPixel;
+        this.BmpColorType = other.BmpColorType;
 
         if (other.ColorTable?.Length > 0)
         {
@@ -61,10 +64,29 @@ public class IcoFrameMetadata : IFormatFrameMetadata<IcoFrameMetadata>
     public BmpBitsPerPixel BmpBitsPerPixel { get; set; } = BmpBitsPerPixel.Bit32;
 
     /// <summary>
+    /// Gets or sets the color type of the embedded bitmap.
+    /// </summary>
+    /// <remarks>
+    /// The decoder sets the color type of the decoded bitmap. The encoder does not read this value. The icon format
+    /// permits only BI_RGB. Thus the encoder writes a palette at 8 bits per pixel or fewer, 5-5-5 BGR at 16, BGR at 24,
+    /// and BGRA at 32.
+    /// </remarks>
+    public BmpColorType BmpColorType { get; set; } = BmpColorType.Bgra;
+
+    /// <summary>
     /// Gets or sets the color table, if any.
     /// The underlying pixel format is represented by <see cref="Bgr24"/>.
     /// </summary>
-    public ReadOnlyMemory<Color>? ColorTable { get; set; }
+    /// <exception cref="ArgumentOutOfRangeException">The color table has more than 256 entries.</exception>
+    public ReadOnlyMemory<Color>? ColorTable
+    {
+        get => this.colorTable;
+        set
+        {
+            IconDirEntry.GuardColorTable(value, nameof(value));
+            this.colorTable = value;
+        }
+    }
 
     /// <inheritdoc/>
     public static IcoFrameMetadata FromFormatConnectingFrameMetadata(FormatConnectingFrameMetadata metadata)
@@ -100,8 +122,8 @@ public class IcoFrameMetadata : IFormatFrameMetadata<IcoFrameMetadata>
         {
             BmpBitsPerPixel = bbpp,
             Compression = compression,
-            EncodingWidth = ClampEncodingDimension(metadata.EncodingWidth),
-            EncodingHeight = ClampEncodingDimension(metadata.EncodingHeight)
+            EncodingWidth = IconDirEntry.ClampEncodingDimension(metadata.EncodingWidth),
+            EncodingHeight = IconDirEntry.ClampEncodingDimension(metadata.EncodingHeight)
         };
     }
 
@@ -120,8 +142,8 @@ public class IcoFrameMetadata : IFormatFrameMetadata<IcoFrameMetadata>
     {
         float ratioX = destination.Width / (float)source.Width;
         float ratioY = destination.Height / (float)source.Height;
-        this.EncodingWidth = ScaleEncodingDimension(this.EncodingWidth, destination.Width, ratioX);
-        this.EncodingHeight = ScaleEncodingDimension(this.EncodingHeight, destination.Height, ratioY);
+        this.EncodingWidth = IconDirEntry.ScaleEncodingDimension(this.EncodingWidth, destination.Width, ratioX);
+        this.EncodingHeight = IconDirEntry.ScaleEncodingDimension(this.EncodingHeight, destination.Height, ratioY);
         this.ColorTable = null;
     }
 
@@ -154,8 +176,8 @@ public class IcoFrameMetadata : IFormatFrameMetadata<IcoFrameMetadata>
 
         return new IconDirEntry
         {
-            Width = ClampEncodingDimension(this.EncodingWidth ?? size.Width),
-            Height = ClampEncodingDimension(this.EncodingHeight ?? size.Height),
+            Width = IconDirEntry.ClampEncodingDimension(this.EncodingWidth ?? size.Width),
+            Height = IconDirEntry.ClampEncodingDimension(this.EncodingHeight ?? size.Height),
             Planes = 1,
             ColorCount = colorCount,
             BitCount = this.Compression switch
@@ -205,10 +227,10 @@ public class IcoFrameMetadata : IFormatFrameMetadata<IcoFrameMetadata>
                     color = PixelColorType.Indexed;
                     break;
 
-                // Could be 555 with padding but 565 is more common in newer bitmaps and offers
-                // greater accuracy due to extra green precision.
                 case BmpBitsPerPixel.Bit16:
-                    info = PixelComponentInfo.Create(3, bpp, 5, 6, 5);
+                    // The icon encoder writes BI_RGB bitmaps, and a 16-bit BI_RGB bitmap has the 5-5-5 layout.
+                    info = PixelComponentInfo.Create(3, bpp, 5, 5, 5);
+
                     color = PixelColorType.RGB;
                     break;
                 case BmpBitsPerPixel.Bit24:
@@ -230,37 +252,4 @@ public class IcoFrameMetadata : IFormatFrameMetadata<IcoFrameMetadata>
             ColorType = color
         };
     }
-
-    /// <summary>
-    /// Scales an encoded dimension after an image transform.
-    /// </summary>
-    /// <param name="value">The encoded source dimension.</param>
-    /// <param name="destination">The full destination dimension.</param>
-    /// <param name="ratio">The destination-to-source scale ratio.</param>
-    /// <returns>The encoded destination dimension.</returns>
-    private static byte ScaleEncodingDimension(byte? value, int destination, float ratio)
-    {
-        if (value is null)
-        {
-            return ClampEncodingDimension(destination);
-        }
-
-        // A stored zero represents 256 pixels, so scaling must expand it before applying the transform ratio.
-        int source = value.Value is 0 ? 256 : value.Value;
-        return ClampEncodingDimension(MathF.Ceiling(source * ratio));
-    }
-
-    /// <summary>
-    /// Converts a pixel dimension to the one-byte ICO representation.
-    /// </summary>
-    /// <param name="dimension">The pixel dimension.</param>
-    /// <returns>The encoded dimension.</returns>
-    private static byte ClampEncodingDimension(float? dimension)
-        => dimension switch
-        {
-            // Encoding dimensions can be between 0-256 where 0 means 256 or greater.
-            > 255 => 0,
-            <= 255 and >= 1 => (byte)dimension,
-            _ => 0
-        };
 }

@@ -13,6 +13,8 @@ namespace SixLabors.ImageSharp.Formats.Ani;
 /// </summary>
 public class AniFrameMetadata : IFormatFrameMetadata<AniFrameMetadata>
 {
+    private ReadOnlyMemory<Color>? colorTable;
+
     /// <summary>
     /// Initializes a new instance of the <see cref="AniFrameMetadata"/> class.
     /// </summary>
@@ -33,6 +35,7 @@ public class AniFrameMetadata : IFormatFrameMetadata<AniFrameMetadata>
         this.FrameFormat = other.FrameFormat;
         this.Compression = other.Compression;
         this.BmpBitsPerPixel = other.BmpBitsPerPixel;
+        this.BmpColorType = other.BmpColorType;
         this.HotspotX = other.HotspotX;
         this.HotspotY = other.HotspotY;
 
@@ -48,10 +51,16 @@ public class AniFrameMetadata : IFormatFrameMetadata<AniFrameMetadata>
     public uint FrameDelay { get; set; }
 
     /// <summary>
-    /// Gets or sets the animation sequence number.
-    /// Adjacent frames with the same positive value are grouped as resolution variants in one ANI frame resource.
-    /// A non-positive value encodes the frame as its own animation step.
+    /// Gets or sets the animation sequence number. Frames with the same positive value play one stored frame. Adjacent
+    /// frames with the same value are its resolution variants, and the encoder stores them once. An adjacent frame whose
+    /// size and depth are already in the step starts a new step, which plays the same stored frame. A non-positive value
+    /// encodes the frame as its own animation step.
     /// </summary>
+    /// <remarks>
+    /// The decoder gives each frame the number of the stored frame that it plays. Thus a frame that plays in two steps
+    /// has the same number in both. For each number, the encoder writes only the frames of the first step, and it
+    /// ignores the pixels of later steps. To change the pixels of one step only, give its frames a new number.
+    /// </remarks>
     public int SequenceNumber { get; set; }
 
     /// <summary>
@@ -82,10 +91,29 @@ public class AniFrameMetadata : IFormatFrameMetadata<AniFrameMetadata>
     public BmpBitsPerPixel BmpBitsPerPixel { get; set; } = BmpBitsPerPixel.Bit32;
 
     /// <summary>
+    /// Gets or sets the color type of the embedded bitmap.
+    /// </summary>
+    /// <remarks>
+    /// The decoder sets the color type of the decoded bitmap. The encoder does not read this value. The icon format
+    /// permits only BI_RGB. Thus the encoder writes a palette at 8 bits per pixel or fewer, 5-5-5 BGR at 16, BGR at 24,
+    /// and BGRA at 32.
+    /// </remarks>
+    public BmpColorType BmpColorType { get; set; } = BmpColorType.Bgra;
+
+    /// <summary>
     /// Gets or sets the embedded bitmap color table.
     /// The underlying pixel format is represented by <see cref="Bgr24"/>.
     /// </summary>
-    public ReadOnlyMemory<Color>? ColorTable { get; set; }
+    /// <exception cref="ArgumentOutOfRangeException">The color table has more than 256 entries.</exception>
+    public ReadOnlyMemory<Color>? ColorTable
+    {
+        get => this.colorTable;
+        set
+        {
+            IconDirEntry.GuardColorTable(value, nameof(value));
+            this.colorTable = value;
+        }
+    }
 
     /// <summary>
     /// Gets or sets the horizontal cursor hotspot in pixels from the left.
@@ -115,8 +143,8 @@ public class AniFrameMetadata : IFormatFrameMetadata<AniFrameMetadata>
         return new AniFrameMetadata
         {
             FrameDelay = (uint)Math.Round(metadata.Duration.TotalSeconds * 60),
-            EncodingWidth = ClampEncodingDimension(metadata.EncodingWidth),
-            EncodingHeight = ClampEncodingDimension(metadata.EncodingHeight),
+            EncodingWidth = IconDirEntry.ClampEncodingDimension(metadata.EncodingWidth),
+            EncodingHeight = IconDirEntry.ClampEncodingDimension(metadata.EncodingHeight),
             Compression = bmpBitsPerPixel is BmpBitsPerPixel.Bit32 ? IconFrameCompression.Png : IconFrameCompression.Bmp,
             BmpBitsPerPixel = bmpBitsPerPixel
         };
@@ -139,8 +167,8 @@ public class AniFrameMetadata : IFormatFrameMetadata<AniFrameMetadata>
         float ratioX = destination.Width / (float)source.Width;
         float ratioY = destination.Height / (float)source.Height;
 
-        this.EncodingWidth = ScaleEncodingDimension(this.EncodingWidth, destination.Width, ratioX);
-        this.EncodingHeight = ScaleEncodingDimension(this.EncodingHeight, destination.Height, ratioY);
+        this.EncodingWidth = IconDirEntry.ScaleEncodingDimension(this.EncodingWidth, destination.Width, ratioX);
+        this.EncodingHeight = IconDirEntry.ScaleEncodingDimension(this.EncodingHeight, destination.Height, ratioY);
         this.ColorTable = null;
     }
 
@@ -189,9 +217,10 @@ public class AniFrameMetadata : IFormatFrameMetadata<AniFrameMetadata>
                     colorType = PixelColorType.Indexed;
                     break;
 
-                // Windows bitmaps commonly use a 5-6-5 layout for 16-bit color.
                 case BmpBitsPerPixel.Bit16:
-                    componentInfo = PixelComponentInfo.Create(3, bitsPerPixel, 5, 6, 5);
+                    // The icon encoder writes BI_RGB bitmaps, and a 16-bit BI_RGB bitmap has the 5-5-5 layout.
+                    componentInfo = PixelComponentInfo.Create(3, bitsPerPixel, 5, 5, 5);
+
                     colorType = PixelColorType.RGB;
                     break;
                 case BmpBitsPerPixel.Bit24:
@@ -213,36 +242,4 @@ public class AniFrameMetadata : IFormatFrameMetadata<AniFrameMetadata>
             ColorType = colorType
         };
     }
-
-    /// <summary>
-    /// Scales an encoded dimension after an image transform.
-    /// </summary>
-    /// <param name="value">The encoded source dimension.</param>
-    /// <param name="destination">The full destination dimension.</param>
-    /// <param name="ratio">The destination-to-source scale ratio.</param>
-    /// <returns>The encoded destination dimension.</returns>
-    private static byte ScaleEncodingDimension(byte? value, int destination, float ratio)
-    {
-        if (value is null)
-        {
-            return ClampEncodingDimension(destination);
-        }
-
-        // ICO and CUR encode dimensions in one byte, where zero represents 256 pixels or greater.
-        int source = value.Value is 0 ? 256 : value.Value;
-        return ClampEncodingDimension(MathF.Ceiling(source * ratio));
-    }
-
-    /// <summary>
-    /// Converts a pixel dimension to the one-byte ICO/CUR representation.
-    /// </summary>
-    /// <param name="dimension">The pixel dimension.</param>
-    /// <returns>The encoded dimension.</returns>
-    private static byte ClampEncodingDimension(float? dimension)
-        => dimension switch
-        {
-            > 255 => 0,
-            >= 1 => (byte)dimension,
-            _ => 0
-        };
 }

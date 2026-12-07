@@ -68,7 +68,10 @@ internal abstract partial class JxlColorConverterBase
         {
             // Coding XYB reconstructs linear RGB with sRGB primaries and D65. Its embedded profile describes the suggested
             // original output space, not the components consumed by this inverse transform.
-            return new JxlColorConverter<XybOperator>(new XybOperator(header.XybTransform), KnownRgbWorkingSpaces.SRgb);
+            // The shared preparation transposes the serialized inverse matrix. Then it applies only the header intensity scale.
+            // It keeps the default sRGB coordinates.
+            Xyb.InverseOperator inverse = new(header.XybTransform, KnownRgbWorkingSpaces.SRgb, false);
+            return new JxlColorConverter<XybOperator, Xyb.InverseOperator>(in inverse, KnownRgbWorkingSpaces.SRgb);
         }
 
         if (!header.HasIccProfile && header.ProfileColorType == JxlColorType.Xyb)
@@ -77,8 +80,8 @@ internal abstract partial class JxlColorConverterBase
             // A completed coding inverse leaves those device samples in the retained planes.
             // Otherwise restore optional YCbCr coding before mapping the samples to linear RGB with sRGB primaries and D65.
             return frame.Header.YCbCr && restoreCodingTransform
-                ? new JxlColorConverter<XybDeviceOperator<YCbCrOperator>>(new XybDeviceOperator<YCbCrOperator>(new YCbCrOperator()), KnownRgbWorkingSpaces.SRgb)
-                : new JxlColorConverter<XybDeviceOperator<RgbOperator>>(new XybDeviceOperator<RgbOperator>(default), KnownRgbWorkingSpaces.SRgb);
+                ? new JxlColorConverter<XybDeviceOperator<YCbCrOperator>, EmptyState>(default, KnownRgbWorkingSpaces.SRgb)
+                : new JxlColorConverter<XybDeviceOperator<RgbOperator>, EmptyState>(default, KnownRgbWorkingSpaces.SRgb);
         }
 
         if (frame.BlackExtra >= 0)
@@ -86,8 +89,8 @@ internal abstract partial class JxlColorConverterBase
             // Frame initialization requires a black channel for a CMYK profile and excludes it for other models.
             // Restore the four device components here. The pixel converter owns the following ICC transform.
             return frame.Header.YCbCr && restoreCodingTransform
-                ? new JxlColorConverter<YccKOperator>(new YccKOperator())
-                : new JxlColorConverter<CmykOperator>(default);
+                ? new JxlColorConverter<YccKOperator, EmptyState>(default)
+                : new JxlColorConverter<CmykOperator, EmptyState>(default);
         }
 
         RgbWorkingSpace sourceSpace = frame.OriginalWorkingSpace
@@ -98,13 +101,13 @@ internal abstract partial class JxlColorConverterBase
             // A completed coding transform leaves original-device components. Only rows that still
             // contain coding YCbCr need that inverse before the final compact-space conversion.
             return frame.Header.YCbCr && restoreCodingTransform
-                ? new JxlColorConverter<YCbCrOperator>(new YCbCrOperator(), sourceSpace, KnownRgbWorkingSpaces.SRgb)
-                : new JxlColorConverter<RgbOperator>(default, sourceSpace, KnownRgbWorkingSpaces.SRgb);
+                ? new JxlColorConverter<YCbCrOperator, EmptyState>(default, sourceSpace, KnownRgbWorkingSpaces.SRgb)
+                : new JxlColorConverter<RgbOperator, EmptyState>(default, sourceSpace, KnownRgbWorkingSpaces.SRgb);
         }
 
         return frame.Header.YCbCr && restoreCodingTransform
-            ? new JxlColorConverter<YCbCrOperator>(new YCbCrOperator())
-            : new JxlColorConverter<RgbOperator>(default);
+            ? new JxlColorConverter<YCbCrOperator, EmptyState>(default)
+            : new JxlColorConverter<RgbOperator, EmptyState>(default);
     }
 
     /// <summary>
@@ -125,27 +128,33 @@ internal abstract partial class JxlColorConverterBase
     {
         if (hasBlack)
         {
-            return new JxlColorConverter<CmykOperator>(default);
+            return new JxlColorConverter<CmykOperator, EmptyState>(default);
         }
 
         if (usesCodingXyb)
         {
-            return new JxlColorConverter<XybForwardOperator>(
-                new XybForwardOperator(transform), KnownRgbWorkingSpaces.SRgb, colorType == JxlColorType.Luminance);
+            // The forward matrix maps linear sRGB to absorbance, and the input is linear sRGB. Thus the connection is the
+            // identity, and the products with it are exact. An RGB-to-XYZ-to-RGB round trip rounds the coefficients. The long
+            // and medium rows then do not cancel for equal red and green, and X gets rounding noise where it must be zero.
+            // The prepared matrix consumes [1,B,G,R]: the bias first, then blue, green and red, as in the ISO/IEC 18181-4
+            // reference software.
+            XybTransform prepared = transform.Prepare(Matrix4x4.Identity, Matrix4x4.Identity);
+            Xyb.ForwardOperator forward = new(prepared.Forward, prepared.CubeRootBiases);
+            return new JxlColorConverter<XybForwardOperator, Xyb.ForwardOperator>(in forward, KnownRgbWorkingSpaces.SRgb, colorType == JxlColorType.Luminance);
         }
 
         RgbWorkingSpace sourceWorkingSpace = KnownRgbWorkingSpaces.SRgb;
         if (!targetWorkingSpace.Equals(sourceWorkingSpace))
         {
             return colorType == JxlColorType.Luminance
-                ? new JxlColorConverter<LuminanceOperator>(default, sourceWorkingSpace, targetWorkingSpace)
-                : new JxlColorConverter<RgbOperator>(default, sourceWorkingSpace, targetWorkingSpace);
+                ? new JxlColorConverter<LuminanceOperator, EmptyState>(default, sourceWorkingSpace, targetWorkingSpace)
+                : new JxlColorConverter<RgbOperator, EmptyState>(default, sourceWorkingSpace, targetWorkingSpace);
         }
 
         return colorType switch
         {
-            JxlColorType.Luminance => new JxlColorConverter<LuminanceOperator>(default),
-            _ => new JxlColorConverter<RgbOperator>(default)
+            JxlColorType.Luminance => new JxlColorConverter<LuminanceOperator, EmptyState>(default),
+            _ => new JxlColorConverter<RgbOperator, EmptyState>(default)
         };
     }
 
@@ -247,7 +256,7 @@ internal abstract partial class JxlColorConverterBase
 
         if (frame.NeedsBlending)
         {
-            // libjxl stage_blending.cc requires the selected encoding to equal the original encoding.
+            // libjxl requires the selected encoding to equal the original encoding before blending.
             // This path restores compact RGB, D65 grayscale and profiles identified as sRGB above.
             // Other ICC profiles need parsed component fields to select a direct inverse. A paired
             // ICC round trip can map gamut before blending, so it cannot substitute for that inverse.
@@ -255,9 +264,9 @@ internal abstract partial class JxlColorConverterBase
             throw new InvalidImageContentException("JPEG XL frame composition cannot reconstruct the declared original color encoding.");
         }
 
-        // Native dec_xyb.cc falls back to linear-light RGB with sRGB primaries and D65 when no direct original inverse is available.
-        // dec_cache.cc can still save a full replacement in that selected encoding. A later frame
-        // that requires original-space composition fails above before consuming this reference.
+        // When no direct original inverse is available, this decoder uses linear-light RGB with sRGB primaries and D65, as libjxl does.
+        // A full replacement can still be saved in that selected encoding.
+        // A later frame that requires original-space composition fails above before it uses this reference.
         RgbWorkingSpace srgb = KnownRgbWorkingSpaces.SRgb;
         return new GammaWorkingSpace(1F, srgb.WhitePoint, srgb.ChromaticityCoordinates);
     }
@@ -268,20 +277,12 @@ internal abstract partial class JxlColorConverterBase
     /// <param name="header">The validated compact color description and coding XYB transform.</param>
     /// <param name="workingSpace">The original working space prepared once by the frame owner.</param>
     /// <returns>The coding inverse followed by the original transfer curve.</returns>
-    /// <exception cref="InvalidImageContentException">The original RGB primaries do not produce an invertible conversion matrix.</exception>
     public static JxlColorConverterBase CreateForOriginalColor(JxlHeader header, RgbWorkingSpace workingSpace)
     {
-        try
-        {
-            return new JxlColorConverter<XybOperator>(
-                new XybOperator(header.XybTransform, workingSpace, header.ProfileColorType == JxlColorType.Luminance), workingSpace);
-        }
-        catch (ArgumentException exception)
-        {
-            // Shared inverse preparation validates its target matrix. Translate only this setup
-            // failure at the codec boundary; row arithmetic does not catch or retry conversion errors.
-            throw new InvalidImageContentException("The JPEG XL original RGB primaries do not produce an invertible conversion matrix.", exception);
-        }
+        // Before the decoder allocates pixels, JxlHeader.Read rejects compact RGB primaries that do not give an invertible matrix. The other original working
+        // spaces use sRGB primaries. Thus the inverse always exists here.
+        Xyb.InverseOperator inverse = new(header.XybTransform, workingSpace, header.ProfileColorType == JxlColorType.Luminance);
+        return new JxlColorConverter<XybOperator, Xyb.InverseOperator>(in inverse, workingSpace);
     }
 
     /// <summary>
@@ -294,16 +295,17 @@ internal abstract partial class JxlColorConverterBase
     {
         if (header.UsesXybTransform && !frame.CodingColorTransformApplied)
         {
-            // Static spot colors follow the inverse coding transform in libjxl dec_cache.cc.
+            // Static spot colors follow the inverse coding transform.
             // Keep its linear output here; the final transfer curve follows the spot calculation.
-            return new JxlColorConverter<XybOperator>(new XybOperator(header.XybTransform));
+            Xyb.InverseOperator inverse = new(header.XybTransform, KnownRgbWorkingSpaces.SRgb, false);
+            return new JxlColorConverter<XybOperator, Xyb.InverseOperator>(in inverse);
         }
 
         // Inverse YCbCr restores the original device samples. CMYK remains in remaining-light units,
         // and declared device XYB keeps its sample encoding until after the spot calculation.
         return frame.Header.YCbCr && !frame.CodingColorTransformApplied
-            ? new JxlColorConverter<YCbCrOperator>(new YCbCrOperator())
-            : new JxlColorConverter<RgbOperator>(default);
+            ? new JxlColorConverter<YCbCrOperator, EmptyState>(default)
+            : new JxlColorConverter<RgbOperator, EmptyState>(default);
     }
 
     /// <summary>
@@ -328,23 +330,27 @@ internal abstract partial class JxlColorConverterBase
     /// Restores the factory-selected components to pixel-vector rows without applying the final output conversion.
     /// </summary>
     /// <typeparam name="TSample">The native integer carrier or restored float sample.</typeparam>
-    /// <typeparam name="TSampleOperator">The prepared sample-representation operator.</typeparam>
+    /// <typeparam name="TSampleOperator">The sample-representation operator.</typeparam>
+    /// <typeparam name="TSampleState">The type of the prepared state of <typeparamref name="TSampleOperator"/>.</typeparam>
     /// <param name="source">The source planes and separately normalized black and alpha rows.</param>
     /// <param name="destination">The restored color components and the fourth component selected by <paramref name="profileSpace"/>.</param>
     /// <param name="profileSpace">Gray repeats the first component in RGB. CMYK stores black in W. Other layouts store alpha in W.</param>
-    /// <param name="sampleOperator">The prepared integer or floating sample conversion.</param>
-    public abstract void ConvertComponents<TSample, TSampleOperator>(
+    /// <param name="sampleState">The prepared state of the integer or floating sample conversion, or the empty state.</param>
+    public abstract void ConvertComponents<TSample, TSampleOperator, TSampleState>(
         in ComponentValues<TSample> source,
         Span<Vector4> destination,
         IccColorSpaceType profileSpace,
-        in TSampleOperator sampleOperator)
+        in TSampleState sampleState)
         where TSample : unmanaged
-        where TSampleOperator : struct, JxlSampleConverter.IConversionOperator<TSample, float>;
+        where TSampleOperator : struct, JxlSampleConverter.IConversionOperator<TSample, float, TSampleState>;
 
     /// <summary>
     /// Converts a borrowed working sRGB row to native component planes and retains its alpha.
     /// </summary>
-    /// <param name="source">The mutable converted pixel row. Its alpha values remain unchanged.</param>
+    /// <param name="source">
+    /// The mutable converted pixel row. For the coding XYB color model, the row holds the linear sRGB input of the forward transform
+    /// on return. Its alpha values remain unchanged.
+    /// </param>
     /// <param name="component0">The first encoded component row, with source.Length elements.</param>
     /// <param name="component1">The second component row, or empty for luminance.</param>
     /// <param name="component2">The third component row, or empty for luminance.</param>

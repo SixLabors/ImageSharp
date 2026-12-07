@@ -7,6 +7,7 @@ using System.Numerics;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using SixLabors.ImageSharp.PixelFormats.Utils;
+
 namespace SixLabors.ImageSharp.PixelFormats;
 
 /// <content>
@@ -17,7 +18,7 @@ public partial struct Bgr24
     /// <summary>
     /// Provides optimized overrides for bulk operations.
     /// </summary>
-    internal partial class PixelOperations : RgbaCompatiblePixelOperations<Bgr24>
+    internal partial class PixelOperations : Rgba32CompatiblePixelOperations<Bgr24, ZYXWShuffle4>
     {
         /// <inheritdoc />
         public override void FromBgr24(Configuration configuration, ReadOnlySpan<Bgr24> source, Span<Bgr24> destination)
@@ -206,6 +207,48 @@ public partial struct Bgr24
         }
 
         /// <inheritdoc />
+        public override void ToBgr565(
+            Configuration configuration,
+            ReadOnlySpan<Bgr24> source,
+            Span<Bgr565> destination)
+        {
+            Guard.NotNull(configuration, nameof(configuration));
+            Guard.DestinationShouldNotBeTooShort(source, destination, nameof(destination));
+
+            ReadOnlySpan<byte> sourceBytes = MemoryMarshal.Cast<Bgr24, byte>(source);
+            Span<byte> destinationBytes = MemoryMarshal.Cast<Bgr565, byte>(destination);
+            PixelConverter.FromBgr24.ToBgr565(sourceBytes, destinationBytes);
+        }
+
+        /// <inheritdoc />
+        public override void FromBgr565(
+            Configuration configuration,
+            ReadOnlySpan<Bgr565> source,
+            Span<Bgr24> destination)
+        {
+            Guard.NotNull(configuration, nameof(configuration));
+            Guard.DestinationShouldNotBeTooShort(source, destination, nameof(destination));
+
+            ReadOnlySpan<byte> sourceBytes = MemoryMarshal.Cast<Bgr565, byte>(source);
+            Span<byte> destinationBytes = MemoryMarshal.Cast<Bgr24, byte>(destination);
+            PixelConverter.FromBgr565.ToBgr24(sourceBytes, destinationBytes);
+        }
+
+        /// <inheritdoc />
+        public override void ToRgba64(
+            Configuration configuration,
+            ReadOnlySpan<Bgr24> source,
+            Span<Rgba64> destination)
+            => PixelOperations<Rgba64>.Instance.FromBgr24(configuration, source, destination);
+
+        /// <inheritdoc />
+        public override void ToRgb48(
+            Configuration configuration,
+            ReadOnlySpan<Bgr24> source,
+            Span<Rgb48> destination)
+            => PixelOperations<Rgb48>.Instance.FromBgr24(configuration, source, destination);
+
+        /// <inheritdoc />
         public override void ToL8(
             Configuration configuration,
             ReadOnlySpan<Bgr24> source,
@@ -274,42 +317,6 @@ public partial struct Bgr24
             for (nuint i = 0; i < (uint)source.Length; i++)
             {
                 Unsafe.Add(ref destinationBase, i) = La32.FromBgr24(Unsafe.Add(ref sourceBase, i));
-            }
-        }
-
-        /// <inheritdoc />
-        public override void ToRgb48(
-            Configuration configuration,
-            ReadOnlySpan<Bgr24> source,
-            Span<Rgb48> destination)
-        {
-            Guard.NotNull(configuration, nameof(configuration));
-            Guard.DestinationShouldNotBeTooShort(source, destination, nameof(destination));
-
-            ref Bgr24 sourceBase = ref MemoryMarshal.GetReference(source);
-            ref Rgb48 destinationBase = ref MemoryMarshal.GetReference(destination);
-
-            for (nuint i = 0; i < (uint)source.Length; i++)
-            {
-                Unsafe.Add(ref destinationBase, i) = Rgb48.FromBgr24(Unsafe.Add(ref sourceBase, i));
-            }
-        }
-
-        /// <inheritdoc />
-        public override void ToRgba64(
-            Configuration configuration,
-            ReadOnlySpan<Bgr24> source,
-            Span<Rgba64> destination)
-        {
-            Guard.NotNull(configuration, nameof(configuration));
-            Guard.DestinationShouldNotBeTooShort(source, destination, nameof(destination));
-
-            ref Bgr24 sourceBase = ref MemoryMarshal.GetReference(source);
-            ref Rgba64 destinationBase = ref MemoryMarshal.GetReference(destination);
-
-            for (nuint i = 0; i < (uint)source.Length; i++)
-            {
-                Unsafe.Add(ref destinationBase, i) = Rgba64.FromBgr24(Unsafe.Add(ref sourceBase, i));
             }
         }
 

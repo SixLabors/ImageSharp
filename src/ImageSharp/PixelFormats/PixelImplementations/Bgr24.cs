@@ -5,6 +5,7 @@ using System.Numerics;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using System.Runtime.Intrinsics;
+using SixLabors.ImageSharp.Common.Helpers;
 
 namespace SixLabors.ImageSharp.PixelFormats;
 
@@ -36,8 +37,10 @@ public partial struct Bgr24 : IPixel<Bgr24>
     [FieldOffset(2)]
     public byte R;
 
+    /// <summary>
+    /// The maximum byte value.
+    /// </summary>
     private static readonly Vector4 MaxBytes = Vector128.Create(255f).AsVector4();
-    private static readonly Vector4 Half = Vector128.Create(.5f).AsVector4();
 
     /// <summary>
     /// Initializes a new instance of the <see cref="Bgr24"/> struct.
@@ -155,10 +158,10 @@ public partial struct Bgr24 : IPixel<Bgr24>
     public static Bgr24 FromVector4(Vector4 source)
     {
         source *= MaxBytes;
-        source += Half;
         source = ColorNumerics.ClampToFinite(source, Vector4.Zero, MaxBytes);
 
-        Vector128<byte> result = Vector128.ConvertToInt32(source.AsVector128()).AsByte();
+        // Round to the nearest integer, with ties to even, as the bulk byte packer does.
+        Vector128<byte> result = Vector128_.ConvertToInt32RoundToEven(source.AsVector128()).AsByte();
         return new Bgr24(result.GetElement(0), result.GetElement(4), result.GetElement(8));
     }
 
@@ -173,6 +176,10 @@ public partial struct Bgr24 : IPixel<Bgr24>
     /// <inheritdoc />
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public static Bgr24 FromBgra5551(Bgra5551 source) => FromRgba32(source.ToRgba32());
+
+    /// <inheritdoc />
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public static Bgr24 FromBgr565(Bgr565 source) => FromRgba32(source.ToRgba32());
 
     /// <inheritdoc/>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]

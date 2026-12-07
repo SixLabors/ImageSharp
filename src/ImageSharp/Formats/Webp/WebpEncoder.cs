@@ -14,7 +14,9 @@ public sealed class WebpEncoder : AnimatedImageEncoder
     public WebpEncoder()
 
         // Match the default behavior of the native reference encoder.
-        => this.TransparentColorMode = TransparentColorMode.Clear;
+        : base(TransparentColorMode.Clear)
+    {
+    }
 
     /// <summary>
     /// Gets the webp file format used. Either lossless or lossy.

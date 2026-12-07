@@ -17,10 +17,13 @@ internal abstract partial class JxlColorConverterBase
     /// Defines component arithmetic independently of row traversal and ICC transforms.
     /// </summary>
     /// <remarks>
-    /// Each overload applies the same equations to independent pixels. Prepared struct fields hold
-    /// coefficients selected before traversal. The constrained calls do not box the selected operator.
+    /// Each overload applies the same equations to independent pixels. The members are static, so traversal calls them
+    /// through the type argument. The converter holds the prepared state of the operation and passes it to every call.
+    /// An operation without prepared state uses <see cref="EmptyState"/>.
     /// </remarks>
-    public interface IJxlColorConverterOperator
+    /// <typeparam name="TState">The type of the prepared state of the operation.</typeparam>
+    public interface IJxlColorConverterOperator<TState>
+        where TState : struct
     {
         /// <summary>
         /// Gets the number of color components handled by the operation.
@@ -34,7 +37,13 @@ internal abstract partial class JxlColorConverterBase
         /// <param name="c1">The second color component, updated in place.</param>
         /// <param name="c2">The third color component, updated in place.</param>
         /// <param name="c3">The black component, replaced by ICC ink amount for CMYK. Three-component models leave it unused.</param>
-        public void Invoke(ref float c0, ref float c1, ref float c2, ref float c3);
+        /// <param name="state">The prepared state of the operation.</param>
+        public static abstract void Invoke(
+            ref float c0,
+            ref float c1,
+            ref float c2,
+            ref float c3,
+            in TState state);
 
         /// <summary>
         /// Applies the selected component operation for four pixels.
@@ -43,7 +52,13 @@ internal abstract partial class JxlColorConverterBase
         /// <param name="c1">The second color component, updated in place.</param>
         /// <param name="c2">The third color component, updated in place.</param>
         /// <param name="c3">The black component, replaced by ICC ink amount for CMYK. Three-component models leave it unused.</param>
-        public void Invoke(ref Vector128<float> c0, ref Vector128<float> c1, ref Vector128<float> c2, ref Vector128<float> c3);
+        /// <param name="state">The prepared state of the operation.</param>
+        public static abstract void Invoke(
+            ref Vector128<float> c0,
+            ref Vector128<float> c1,
+            ref Vector128<float> c2,
+            ref Vector128<float> c3,
+            in TState state);
 
         /// <summary>
         /// Applies the selected component operation for eight pixels.
@@ -52,7 +67,13 @@ internal abstract partial class JxlColorConverterBase
         /// <param name="c1">The second color component, updated in place.</param>
         /// <param name="c2">The third color component, updated in place.</param>
         /// <param name="c3">The black component, replaced by ICC ink amount for CMYK. Three-component models leave it unused.</param>
-        public void Invoke(ref Vector256<float> c0, ref Vector256<float> c1, ref Vector256<float> c2, ref Vector256<float> c3);
+        /// <param name="state">The prepared state of the operation.</param>
+        public static abstract void Invoke(
+            ref Vector256<float> c0,
+            ref Vector256<float> c1,
+            ref Vector256<float> c2,
+            ref Vector256<float> c3,
+            in TState state);
 
         /// <summary>
         /// Applies the selected component operation for sixteen pixels.
@@ -61,30 +82,45 @@ internal abstract partial class JxlColorConverterBase
         /// <param name="c1">The second color component, updated in place.</param>
         /// <param name="c2">The third color component, updated in place.</param>
         /// <param name="c3">The black component, replaced by ICC ink amount for CMYK. Three-component models leave it unused.</param>
-        public void Invoke(ref Vector512<float> c0, ref Vector512<float> c1, ref Vector512<float> c2, ref Vector512<float> c3);
+        /// <param name="state">The prepared state of the operation.</param>
+        public static abstract void Invoke(
+            ref Vector512<float> c0,
+            ref Vector512<float> c1,
+            ref Vector512<float> c2,
+            ref Vector512<float> c3,
+            in TState state);
     }
 
     /// <summary>
     /// Applies a three-component color operation to distinct component planes in place.
     /// </summary>
     /// <typeparam name="TOperator">The prepared three-component operation selected for the frame.</typeparam>
+    /// <typeparam name="TState">The type of the prepared state of the operation.</typeparam>
     /// <param name="component0">The first mutable component row.</param>
     /// <param name="component1">The second mutable component row, with the same validated length.</param>
     /// <param name="component2">The third mutable component row, with the same validated length.</param>
-    /// <param name="operation">The shared scalar and SIMD component equations.</param>
+    /// <param name="state">The prepared state of the operation, passed to the operator.</param>
     /// <remarks>
     /// Frame reconstruction owns these rows. This method changes only their three color components;
     /// it does not pack pixels, apply a transfer curve or process extra channels.
     /// Three-component operators leave their fourth argument unused.
     /// </remarks>
-    public static void ConvertInPlace<TOperator>(Span<float> component0, Span<float> component1, Span<float> component2, TOperator operation)
-        where TOperator : struct, IJxlColorConverterOperator
+    public static void ConvertInPlace<TOperator, TState>(
+        Span<float> component0,
+        Span<float> component1,
+        Span<float> component2,
+        in TState state)
+        where TOperator : struct, IJxlColorConverterOperator<TState>
+        where TState : struct
     {
         int count = component0.Length;
         ref float first = ref MemoryMarshal.GetReference(component0);
         ref float second = ref MemoryMarshal.GetReference(component1);
         ref float third = ref MemoryMarshal.GetReference(component2);
         int i = 0;
+
+        // Copy the prepared state of the operation once. Stores to the component rows then cannot force the JIT to reload it in each block.
+        TState prepared = state;
 
         // Each register holds one component from consecutive pixels. The owner supplies equally sized,
         // distinct rows. A complete-block count bounds every load and store within those rows.
@@ -100,7 +136,7 @@ internal abstract partial class JxlColorConverterBase
                 Vector512<float> z = Vector512.LoadUnsafe(ref third, (nuint)i);
                 Vector512<float> unused = default;
 
-                operation.Invoke(ref x, ref y, ref z, ref unused);
+                TOperator.Invoke(ref x, ref y, ref z, ref unused, in prepared);
 
                 x.StoreUnsafe(ref first, (nuint)i);
                 y.StoreUnsafe(ref second, (nuint)i);
@@ -120,7 +156,7 @@ internal abstract partial class JxlColorConverterBase
                 Vector256<float> z = Vector256.LoadUnsafe(ref third, (nuint)i);
                 Vector256<float> unused = default;
 
-                operation.Invoke(ref x, ref y, ref z, ref unused);
+                TOperator.Invoke(ref x, ref y, ref z, ref unused, in prepared);
 
                 x.StoreUnsafe(ref first, (nuint)i);
                 y.StoreUnsafe(ref second, (nuint)i);
@@ -140,7 +176,7 @@ internal abstract partial class JxlColorConverterBase
                 Vector128<float> z = Vector128.LoadUnsafe(ref third, (nuint)i);
                 Vector128<float> unused = default;
 
-                operation.Invoke(ref x, ref y, ref z, ref unused);
+                TOperator.Invoke(ref x, ref y, ref z, ref unused, in prepared);
 
                 x.StoreUnsafe(ref first, (nuint)i);
                 y.StoreUnsafe(ref second, (nuint)i);
@@ -157,7 +193,7 @@ internal abstract partial class JxlColorConverterBase
             float z = component2[i];
             float unused = 0F;
 
-            operation.Invoke(ref x, ref y, ref z, ref unused);
+            TOperator.Invoke(ref x, ref y, ref z, ref unused, in prepared);
 
             component0[i] = x;
             component1[i] = y;
@@ -169,53 +205,53 @@ internal abstract partial class JxlColorConverterBase
     /// Traverses source planes with one prepared component operator.
     /// </summary>
     /// <typeparam name="TOperator">The component operation selected for this frame.</typeparam>
-    private sealed partial class JxlColorConverter<TOperator> : JxlColorConverterBase
-        where TOperator : struct, IJxlColorConverterOperator
+    /// <typeparam name="TState">The type of the prepared state of the operation.</typeparam>
+    private sealed partial class JxlColorConverter<TOperator, TState> : JxlColorConverterBase
+        where TOperator : struct, IJxlColorConverterOperator<TState>
+        where TState : struct
     {
-        private readonly TOperator operation;
+        /// <summary>
+        /// The prepared state of the operation. An operation without prepared state keeps the empty value.
+        /// </summary>
+        private readonly TState state;
 
         /// <summary>
         /// The prepared grayscale input stage for coding XYB, or null when the original RGB components are retained.
         /// </summary>
-        private readonly JxlColorConverter<LuminanceOperator>? luminanceInput;
+        private readonly JxlColorConverter<LuminanceOperator, EmptyState>? luminanceInput;
 
         /// <summary>
-        /// Initializes a new instance of the <see cref="JxlColorConverter{TOperator}"/> class for direct or ICC component conversion.
+        /// Initializes a new instance of the <see cref="JxlColorConverter{TOperator, TState}"/> class for direct or ICC component conversion.
         /// </summary>
-        /// <param name="operation">The prepared component arithmetic, separate from the final output conversion.</param>
-        public JxlColorConverter(TOperator operation)
-        {
-            this.operation = operation;
-        }
+        /// <param name="state">The prepared state of the operation.</param>
+        public JxlColorConverter(in TState state) => this.state = state;
 
         /// <summary>
-        /// Initializes a new instance of the <see cref="JxlColorConverter{TOperator}"/> class for conversion between linear components and working RGB.
+        /// Initializes a new instance of the <see cref="JxlColorConverter{TOperator, TState}"/> class for conversion between linear components and working RGB.
         /// </summary>
-        /// <param name="operation">The prepared component arithmetic.</param>
+        /// <param name="state">The prepared state of the operation.</param>
         /// <param name="linearOutputWorkingSpace">The working space whose transfer curve connects encoded RGB and linear components.</param>
         /// <param name="luminanceInput">Whether encoding first replaces working RGB with its luminance component.</param>
-        public JxlColorConverter(TOperator operation, RgbWorkingSpace linearOutputWorkingSpace, bool luminanceInput = false)
+        public JxlColorConverter(in TState state, RgbWorkingSpace linearOutputWorkingSpace, bool luminanceInput = false)
             : base(linearOutputWorkingSpace)
         {
-            this.operation = operation;
+            this.state = state;
 
             if (luminanceInput)
             {
-                this.luminanceInput = new(default(LuminanceOperator));
+                this.luminanceInput = new JxlColorConverter<LuminanceOperator, EmptyState>(default);
             }
         }
 
         /// <summary>
-        /// Initializes a new instance of the <see cref="JxlColorConverter{TOperator}"/> class for compact RGB conversion.
+        /// Initializes a new instance of the <see cref="JxlColorConverter{TOperator, TState}"/> class for compact RGB conversion.
         /// </summary>
-        /// <param name="operation">The prepared component arithmetic.</param>
+        /// <param name="state">The prepared state of the operation.</param>
         /// <param name="sourceWorkingSpace">The source transfer curve, primaries and reference white.</param>
         /// <param name="targetWorkingSpace">The required output transfer curve, primaries and reference white.</param>
-        public JxlColorConverter(TOperator operation, RgbWorkingSpace sourceWorkingSpace, RgbWorkingSpace targetWorkingSpace)
+        public JxlColorConverter(in TState state, RgbWorkingSpace sourceWorkingSpace, RgbWorkingSpace targetWorkingSpace)
             : base(sourceWorkingSpace, targetWorkingSpace)
-        {
-            this.operation = operation;
-        }
+            => this.state = state;
 
         /// <inheritdoc/>
         public override void ConvertFromRgb(
@@ -260,7 +296,9 @@ internal abstract partial class JxlColorConverterBase
 
             // Coding XYB consumes linear sRGB. The existing working-space expansion retains the alpha lane.
             this.linearWorkingSpace?.Expand(source);
-            TOperator operation = this.operation;
+
+            // Copy the prepared state of the operation once. Stores to the component rows then cannot force the JIT to reload it in each block.
+            TState state = this.state;
             bool hasAlpha = !alpha.IsEmpty;
             ref float first = ref MemoryMarshal.GetReference(component0);
             ref float second = ref MemoryMarshal.GetReference(component1);
@@ -279,7 +317,7 @@ internal abstract partial class JxlColorConverterBase
                 {
                     SimdUtils.Deinterleave4(source, i, out Vector512<float> r, out Vector512<float> g, out Vector512<float> b, out Vector512<float> a);
                     Vector512<float> unused = default;
-                    operation.Invoke(ref r, ref g, ref b, ref unused);
+                    TOperator.Invoke(ref r, ref g, ref b, ref unused, in state);
                     r.StoreUnsafe(ref first, (nuint)i);
 
                     if (TOperator.ComponentCount != 1)
@@ -303,7 +341,7 @@ internal abstract partial class JxlColorConverterBase
                 {
                     SimdUtils.Deinterleave4(source, i, out Vector256<float> r, out Vector256<float> g, out Vector256<float> b, out Vector256<float> a);
                     Vector256<float> unused = default;
-                    operation.Invoke(ref r, ref g, ref b, ref unused);
+                    TOperator.Invoke(ref r, ref g, ref b, ref unused, in state);
                     r.StoreUnsafe(ref first, (nuint)i);
 
                     if (TOperator.ComponentCount != 1)
@@ -327,7 +365,7 @@ internal abstract partial class JxlColorConverterBase
                 {
                     SimdUtils.Deinterleave4(source, i, out Vector128<float> r, out Vector128<float> g, out Vector128<float> b, out Vector128<float> a);
                     Vector128<float> unused = default;
-                    operation.Invoke(ref r, ref g, ref b, ref unused);
+                    TOperator.Invoke(ref r, ref g, ref b, ref unused, in state);
                     r.StoreUnsafe(ref first, (nuint)i);
 
                     if (TOperator.ComponentCount != 1)
@@ -351,7 +389,7 @@ internal abstract partial class JxlColorConverterBase
                 float g = value.Y;
                 float b = value.Z;
                 float unused = 0F;
-                operation.Invoke(ref r, ref g, ref b, ref unused);
+                TOperator.Invoke(ref r, ref g, ref b, ref unused, in state);
                 component0[i] = r;
 
                 if (TOperator.ComponentCount != 1)
@@ -368,16 +406,15 @@ internal abstract partial class JxlColorConverterBase
         }
 
         /// <inheritdoc/>
-        public override void ConvertComponents<TSample, TSampleOperator>(
+        public override void ConvertComponents<TSample, TSampleOperator, TSampleState>(
             in ComponentValues<TSample> source,
             Span<Vector4> destination,
             IccColorSpaceType profileSpace,
-            in TSampleOperator sampleOperator)
+            in TSampleState sampleState)
         {
-            // Copy the prepared operation once. Calling a constrained instance method on its readonly
-            // field would copy the struct for every SIMD block, including its matrix and bias fields.
-            TOperator operation = this.operation;
-            TSampleOperator sampleOperation = sampleOperator;
+            // Copy the prepared states of the operations once. Stores to the destination row then cannot force the JIT to reload them in each block.
+            TState state = this.state;
+            TSampleState sample = sampleState;
 
             // Reconstructed planes stay fixed during conversion. Retain their spans locally so stores
             // and constrained calls cannot force the JIT to reload the borrowed descriptor in each block.
@@ -402,11 +439,11 @@ internal abstract partial class JxlColorConverterBase
                 nuint vectorCount = (count - i).Vector512Count<float>();
                 for (nuint block = 0; block < vectorCount; block++, i += Vector512<float>.Count)
                 {
-                    Vector512<float> x = sampleOperation.Invoke(JxlSampleConverter.Load512(component0, i));
-                    Vector512<float> y = sampleOperation.Invoke(JxlSampleConverter.Load512(component1, i));
-                    Vector512<float> z = sampleOperation.Invoke(JxlSampleConverter.Load512(component2, i));
+                    Vector512<float> x = TSampleOperator.Invoke(JxlSampleConverter.Load512(component0, i), in sample);
+                    Vector512<float> y = TSampleOperator.Invoke(JxlSampleConverter.Load512(component1, i), in sample);
+                    Vector512<float> z = TSampleOperator.Invoke(JxlSampleConverter.Load512(component2, i), in sample);
                     Vector512<float> k = TOperator.ComponentCount == 4 ? Vector512.LoadUnsafe(ref black, (nuint)i) : default;
-                    operation.Invoke(ref x, ref y, ref z, ref k);
+                    TOperator.Invoke(ref x, ref y, ref z, ref k, in state);
                     Vector512<float> w = writeBlack ? k : hasAlpha ? Vector512.LoadUnsafe(ref alpha, (nuint)i) : Vector512<float>.One;
                     SimdUtils.Interleave4(x, gray ? x : y, gray ? x : z, w, ref Unsafe.Add(ref target, (nuint)i * 4));
                 }
@@ -417,11 +454,11 @@ internal abstract partial class JxlColorConverterBase
                 nuint vectorCount = (count - i).Vector256Count<float>();
                 for (nuint block = 0; block < vectorCount; block++, i += Vector256<float>.Count)
                 {
-                    Vector256<float> x = sampleOperation.Invoke(JxlSampleConverter.Load256(component0, i));
-                    Vector256<float> y = sampleOperation.Invoke(JxlSampleConverter.Load256(component1, i));
-                    Vector256<float> z = sampleOperation.Invoke(JxlSampleConverter.Load256(component2, i));
+                    Vector256<float> x = TSampleOperator.Invoke(JxlSampleConverter.Load256(component0, i), in sample);
+                    Vector256<float> y = TSampleOperator.Invoke(JxlSampleConverter.Load256(component1, i), in sample);
+                    Vector256<float> z = TSampleOperator.Invoke(JxlSampleConverter.Load256(component2, i), in sample);
                     Vector256<float> k = TOperator.ComponentCount == 4 ? Vector256.LoadUnsafe(ref black, (nuint)i) : default;
-                    operation.Invoke(ref x, ref y, ref z, ref k);
+                    TOperator.Invoke(ref x, ref y, ref z, ref k, in state);
                     Vector256<float> w = writeBlack ? k : hasAlpha ? Vector256.LoadUnsafe(ref alpha, (nuint)i) : Vector256<float>.One;
                     SimdUtils.Interleave4(x, gray ? x : y, gray ? x : z, w, ref Unsafe.Add(ref target, (nuint)i * 4));
                 }
@@ -432,11 +469,11 @@ internal abstract partial class JxlColorConverterBase
                 nuint vectorCount = (count - i).Vector128Count<float>();
                 for (nuint block = 0; block < vectorCount; block++, i += Vector128<float>.Count)
                 {
-                    Vector128<float> x = sampleOperation.Invoke(JxlSampleConverter.Load128(component0, i));
-                    Vector128<float> y = sampleOperation.Invoke(JxlSampleConverter.Load128(component1, i));
-                    Vector128<float> z = sampleOperation.Invoke(JxlSampleConverter.Load128(component2, i));
+                    Vector128<float> x = TSampleOperator.Invoke(JxlSampleConverter.Load128(component0, i), in sample);
+                    Vector128<float> y = TSampleOperator.Invoke(JxlSampleConverter.Load128(component1, i), in sample);
+                    Vector128<float> z = TSampleOperator.Invoke(JxlSampleConverter.Load128(component2, i), in sample);
                     Vector128<float> k = TOperator.ComponentCount == 4 ? Vector128.LoadUnsafe(ref black, (nuint)i) : default;
-                    operation.Invoke(ref x, ref y, ref z, ref k);
+                    TOperator.Invoke(ref x, ref y, ref z, ref k, in state);
                     Vector128<float> w = writeBlack ? k : hasAlpha ? Vector128.LoadUnsafe(ref alpha, (nuint)i) : Vector128<float>.One;
                     SimdUtils.Interleave4(x, gray ? x : y, gray ? x : z, w, ref Unsafe.Add(ref target, (nuint)i * 4));
                 }
@@ -445,11 +482,11 @@ internal abstract partial class JxlColorConverterBase
             // The scalar remainder uses the same operator and sample normalization as every vector width.
             for (; i < count; i++)
             {
-                float x = sampleOperation.Invoke(component0[i]);
-                float y = sampleOperation.Invoke(component1[i]);
-                float z = sampleOperation.Invoke(component2[i]);
+                float x = TSampleOperator.Invoke(component0[i], in sample);
+                float y = TSampleOperator.Invoke(component1[i], in sample);
+                float z = TSampleOperator.Invoke(component2[i], in sample);
                 float k = TOperator.ComponentCount == 4 ? source.Black[i] : 0F;
-                operation.Invoke(ref x, ref y, ref z, ref k);
+                TOperator.Invoke(ref x, ref y, ref z, ref k, in state);
                 float w = writeBlack ? k : hasAlpha ? source.Alpha[i] : 1F;
                 destination[i] = new Vector4(x, gray ? x : y, gray ? x : z, w);
             }

@@ -2,7 +2,9 @@
 // Licensed under the Six Labors Split License.
 
 using System.Buffers;
+using System.Buffers.Binary;
 using System.Runtime.CompilerServices;
+using System.Runtime.InteropServices;
 using SixLabors.ImageSharp.Memory;
 
 namespace SixLabors.ImageSharp.Formats.Webp.BitReader;
@@ -10,53 +12,38 @@ namespace SixLabors.ImageSharp.Formats.Webp.BitReader;
 /// <summary>
 /// A bit reader for reading lossless webp streams.
 /// </summary>
+/// <remarks>
+/// The reader keeps the bits that it did not read in the low end of a 64-bit value, in least-significant-bit-first order. A refill loads 8 bytes with one
+/// read and keeps the whole bytes that fit, so each refill gives at least 56 bits. The decode loops copy the state to locals with
+/// <see cref="LoadState"/>, use the static members, and copy it back with <see cref="StoreState"/>. Thus the JIT can keep the state in registers.
+/// </remarks>
 internal class Vp8LBitReader : BitReaderBase
 {
     /// <summary>
-    /// Maximum number of bits (inclusive) the bit-reader can handle.
+    /// The number of bits that make sure that a refill is necessary. A Huffman symbol uses at most 15 bits and the extra bits of a length or a distance use at
+    /// most 18 bits. Thus, after a refill, two reads can follow before the next refill.
     /// </summary>
-    private const int Vp8LMaxNumBitRead = 24;
+    private const int RefillBits = 32;
 
     /// <summary>
-    /// Number of bits prefetched.
+    /// The length of the data, in bytes.
     /// </summary>
-    private const int Lbits = 64;
+    private readonly int length;
 
     /// <summary>
-    /// Minimum number of bytes ready after VP8LFillBitWindow.
-    /// </summary>
-    private const int Wbits = 32;
-
-    private static readonly uint[] BitMask =
-    [
-        0,
-        0x000001, 0x000003, 0x000007, 0x00000f,
-        0x00001f, 0x00003f, 0x00007f, 0x0000ff,
-        0x0001ff, 0x0003ff, 0x0007ff, 0x000fff,
-        0x001fff, 0x003fff, 0x007fff, 0x00ffff,
-        0x01ffff, 0x03ffff, 0x07ffff, 0x0fffff,
-        0x1fffff, 0x3fffff, 0x7fffff, 0xffffff
-    ];
-
-    /// <summary>
-    /// Pre-fetched bits.
+    /// The bits that are not read. The low <see cref="bitCount"/> bits are valid.
     /// </summary>
     private ulong value;
 
     /// <summary>
-    /// Buffer length.
+    /// The number of valid bits in <see cref="value"/>.
     /// </summary>
-    private readonly long len;
+    private int bitCount;
 
     /// <summary>
-    /// Byte position in buffer.
+    /// The position of the next byte to load. After the end of the data, the position continues to count the zero bytes that the refills add.
     /// </summary>
-    private long pos;
-
-    /// <summary>
-    /// Current bit-reading position in value.
-    /// </summary>
-    private int bitPos;
+    private int position;
 
     /// <summary>
     /// Initializes a new instance of the <see cref="Vp8LBitReader"/> class.
@@ -64,22 +51,7 @@ internal class Vp8LBitReader : BitReaderBase
     /// <param name="data">Lossless compressed image data.</param>
     public Vp8LBitReader(IMemoryOwner<byte> data)
         : base(data)
-    {
-        this.len = data.Memory.Length;
-        this.value = 0;
-        this.bitPos = 0;
-        this.Eos = false;
-
-        ulong currentValue = 0;
-        Span<byte> dataSpan = this.Data.Memory.Span;
-        for (int i = 0; i < 8; i++)
-        {
-            currentValue |= (ulong)dataSpan[i] << (8 * i);
-        }
-
-        this.value = currentValue;
-        this.pos = 8;
-    }
+        => this.length = data.Memory.Length;
 
     /// <summary>
     /// Initializes a new instance of the <see cref="Vp8LBitReader"/> class.
@@ -88,55 +60,34 @@ internal class Vp8LBitReader : BitReaderBase
     /// <param name="imageDataSize">The raw image data size in bytes.</param>
     /// <param name="memoryAllocator">Used for allocating memory during reading data from the stream.</param>
     public Vp8LBitReader(Stream inputStream, uint imageDataSize, MemoryAllocator memoryAllocator)
-        : base(inputStream, (int)imageDataSize, memoryAllocator)
+        : this(ReadImageDataFromStream(inputStream, (int)imageDataSize, memoryAllocator))
     {
-        long length = imageDataSize;
-
-        this.len = length;
-        this.value = 0;
-        this.bitPos = 0;
-        this.Eos = false;
-
-        if (length > sizeof(long))
-        {
-            length = sizeof(long);
-        }
-
-        ulong currentValue = 0;
-        Span<byte> dataSpan = this.Data.Memory.Span;
-        for (int i = 0; i < length; i++)
-        {
-            currentValue |= (ulong)dataSpan[i] << (8 * i);
-        }
-
-        this.value = currentValue;
-        this.pos = length;
     }
 
     /// <summary>
-    /// Gets or sets a value indicating whether a bit was read past the end of buffer.
+    /// Gets the length of the data, in bytes.
     /// </summary>
-    public bool Eos { get; set; }
+    public int Length => this.length;
 
     /// <summary>
-    /// Reads a unsigned short value from the buffer. The bits of each byte are read in least-significant-bit-first order.
+    /// Gets an upper bound of the number of bits that are not read: the bytes that are not loaded and the 64 bits of the window. libwebp uses the same bound
+    /// to reject a stream that is too short for its Huffman groups.
     /// </summary>
-    /// <param name="nBits">The number of bits to read (should not exceed 16).</param>
-    /// <returns>A ushort value.</returns>
+    public ulong MaxBitsLeft => ((ulong)Math.Max(this.length - this.position, 0) * 8) + 64;
+
+    /// <summary>
+    /// Reads a value of up to 24 bits. The bits of each byte are read in least-significant-bit-first order. After the end of the data, the bits are 0.
+    /// </summary>
+    /// <param name="nBits">The number of bits to read, from 1 to 24.</param>
+    /// <returns>The value.</returns>
     [MethodImpl(InliningOptions.ShortMethod)]
     public uint ReadValue(int nBits)
     {
-        DebugGuard.MustBeGreaterThan(nBits, 0, nameof(nBits));
+        DebugGuard.MustBeBetweenOrEqualTo(nBits, 1, 24, nameof(nBits));
 
-        if (!this.Eos && nBits <= Vp8LMaxNumBitRead)
-        {
-            ulong val = this.PrefetchBits() & BitMask[nBits];
-            this.bitPos += nBits;
-            this.ShiftBytes();
-            return (uint)val;
-        }
-
-        return 0;
+        ref byte data = ref MemoryMarshal.GetReference(this.Data.Memory.Span);
+        Refill(ref data, this.length, ref this.value, ref this.bitCount, ref this.position);
+        return ReadBits(nBits, ref this.value, ref this.bitCount);
     }
 
     /// <summary>
@@ -144,61 +95,123 @@ internal class Vp8LBitReader : BitReaderBase
     /// </summary>
     /// <returns>True if the bit read was 1, false otherwise.</returns>
     [MethodImpl(InliningOptions.ShortMethod)]
-    public bool ReadBit()
+    public bool ReadBit() => this.ReadValue(1) != 0;
+
+    /// <summary>
+    /// Returns a value that tells if a read used bits after the end of the data.
+    /// </summary>
+    /// <returns>True, if a read used bits after the end of the data.</returns>
+    [MethodImpl(InliningOptions.ShortMethod)]
+    public bool IsEndOfStream() => IsEndOfStream(this.length, this.bitCount, this.position);
+
+    /// <summary>
+    /// Copies the bit state to the locals of a decode loop.
+    /// </summary>
+    /// <param name="bits">The bits that are not read.</param>
+    /// <param name="count">The number of valid bits.</param>
+    /// <param name="next">The position of the next byte to load.</param>
+    public void LoadState(out ulong bits, out int count, out int next)
     {
-        uint bit = this.ReadValue(1);
-        return bit != 0;
+        bits = this.value;
+        count = this.bitCount;
+        next = this.position;
     }
 
     /// <summary>
-    /// For jumping over a number of bits in the bit stream when accessed with PrefetchBits and FillBitWindow.
+    /// Copies the bit state from the locals of a decode loop.
     /// </summary>
-    /// <param name="numberOfBits">The number of bits to advance the position.</param>
-    [MethodImpl(InliningOptions.ShortMethod)]
-    public void AdvanceBitPosition(int numberOfBits) => this.bitPos += numberOfBits;
-
-    /// <summary>
-    /// Return the pre-fetched bits, so they can be looked up.
-    /// </summary>
-    /// <returns>The pre-fetched bits.</returns>
-    [MethodImpl(InliningOptions.ShortMethod)]
-    public ulong PrefetchBits() => this.value >> (this.bitPos & (Lbits - 1));
-
-    /// <summary>
-    /// Advances the read buffer by 4 bytes to make room for reading next 32 bits.
-    /// </summary>
-    [MethodImpl(InliningOptions.ShortMethod)]
-    public void FillBitWindow()
+    /// <param name="bits">The bits that are not read.</param>
+    /// <param name="count">The number of valid bits.</param>
+    /// <param name="next">The position of the next byte to load.</param>
+    public void StoreState(ulong bits, int count, int next)
     {
-        if (this.bitPos >= Wbits)
-        {
-            this.DoFillBitWindow();
-        }
+        this.value = bits;
+        this.bitCount = count;
+        this.position = next;
     }
 
     /// <summary>
-    /// Returns true if there was an attempt at reading bit past the end of the buffer.
+    /// Makes sure that at least 32 bits are valid. A refill gives at least 56 bits.
     /// </summary>
-    /// <returns>True, if end of buffer was reached.</returns>
-    [MethodImpl(InliningOptions.ShortMethod)]
-    public bool IsEndOfStream() => this.Eos || (this.pos == this.len && this.bitPos > Lbits);
+    /// <param name="data">The first byte of the data.</param>
+    /// <param name="length">The length of the data, in bytes.</param>
+    /// <param name="bits">The bits that are not read.</param>
+    /// <param name="count">The number of valid bits.</param>
+    /// <param name="next">The position of the next byte to load.</param>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public static void Refill(ref byte data, int length, ref ulong bits, ref int count, ref int next)
+    {
+        if (count >= RefillBits)
+        {
+            return;
+        }
 
-    [MethodImpl(InliningOptions.ShortMethod)]
-    private void DoFillBitWindow() => this.ShiftBytes();
+        // One 8-byte load puts byte k at bit count + 8k. The bytes that fit in the 64 bits are whole when count + 8k <= 56, so the refill keeps
+        // (63 - count) / 8 bytes and the count becomes 56 + (count % 8), that is count | 56. The bits above the count hold the next bytes of the data. They
+        // are the same bits that the next load puts there, so the OR of the next load keeps them correct.
+        ulong loaded = next <= length - sizeof(ulong)
+            ? BinaryPrimitives.ReadUInt64LittleEndian(MemoryMarshal.CreateReadOnlySpan(ref Unsafe.Add(ref data, (uint)next), sizeof(ulong)))
+            : LoadTail(ref data, length, next);
+
+        bits |= loaded << count;
+        next += (63 - count) >> 3;
+        count |= 56;
+    }
 
     /// <summary>
-    /// If not at EOS, reload up to Vp8LLbits byte-by-byte.
+    /// Reads a value of up to 24 bits. At least that many bits must be valid.
     /// </summary>
-    [MethodImpl(InliningOptions.ShortMethod)]
-    private void ShiftBytes()
+    /// <param name="nBits">The number of bits to read.</param>
+    /// <param name="bits">The bits that are not read.</param>
+    /// <param name="count">The number of valid bits.</param>
+    /// <returns>The value.</returns>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public static uint ReadBits(int nBits, ref ulong bits, ref int count)
     {
-        Span<byte> dataSpan = this.Data!.Memory.Span;
-        while (this.bitPos >= 8 && this.pos < this.len)
+        uint result = (uint)bits & ((1u << nBits) - 1);
+        Skip(nBits, ref bits, ref count);
+        return result;
+    }
+
+    /// <summary>
+    /// Skips bits that the caller looked up in the low bits of <paramref name="bits"/>. At least that many bits must be valid.
+    /// </summary>
+    /// <param name="nBits">The number of bits to skip, from 0 to 63.</param>
+    /// <param name="bits">The bits that are not read.</param>
+    /// <param name="count">The number of valid bits.</param>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public static void Skip(int nBits, ref ulong bits, ref int count)
+    {
+        bits >>= nBits;
+        count -= nBits;
+    }
+
+    /// <summary>
+    /// Returns a value that tells if a read used bits after the end of the data. The bits that the reads used are the loaded bits minus the valid bits.
+    /// </summary>
+    /// <param name="length">The length of the data, in bytes.</param>
+    /// <param name="count">The number of valid bits.</param>
+    /// <param name="next">The position of the next byte to load.</param>
+    /// <returns>True, if a read used bits after the end of the data.</returns>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public static bool IsEndOfStream(int length, int count, int next) => ((long)next * 8) - count > (long)length * 8;
+
+    /// <summary>
+    /// Loads the bytes from <paramref name="next"/> to the end of the data. The bytes after the end are 0.
+    /// </summary>
+    /// <param name="data">The first byte of the data.</param>
+    /// <param name="length">The length of the data, in bytes.</param>
+    /// <param name="next">The position of the first byte to load.</param>
+    /// <returns>The loaded bytes, in little-endian order.</returns>
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private static ulong LoadTail(ref byte data, int length, int next)
+    {
+        ulong loaded = 0;
+        for (int i = next; i < length; i++)
         {
-            this.value >>= 8;
-            this.value |= (ulong)dataSpan[(int)this.pos] << (Lbits - 8);
-            ++this.pos;
-            this.bitPos -= 8;
+            loaded |= (ulong)Unsafe.Add(ref data, (uint)i) << ((i - next) * 8);
         }
+
+        return loaded;
     }
 }

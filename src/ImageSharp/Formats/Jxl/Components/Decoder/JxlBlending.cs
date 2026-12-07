@@ -14,7 +14,7 @@ namespace SixLabors.ImageSharp.Formats.Jxl.Components.Decoder;
 /// Applies one JPEG XL blend equation to native color or extra-channel samples.
 /// </summary>
 /// <remarks>
-/// Patch reconstruction and original-device frame composition share the equations from libjxl alpha.cc and blending.cc.
+/// Patch reconstruction and original-device frame composition share the same blend equations.
 /// The caller owns traversal and distinct input, output and scratch spans. This value owns no sample storage.
 /// Codec weights retain their encoded meaning. Pixel alpha bounds and destination packing apply separately at the pixel boundary.
 /// </remarks>
@@ -145,7 +145,7 @@ internal readonly struct JxlBlending
             return;
         }
 
-        // libjxl alpha.cc combines weights as 1 - (1 - top) * (1 - bottom).
+        // Combine the weights as 1 - (1 - top) * (1 - bottom).
         // Keep these separate operations so every component uses the same rounding order.
         TensorPrimitives.Subtract(1F, topWeight, complement);
         TensorPrimitives.Subtract(1F, bottomWeight, alpha);
@@ -154,7 +154,7 @@ internal readonly struct JxlBlending
 
         if (!associated && !selectedWeight)
         {
-            TensorPrimitives_.Invoke(alpha, reciprocal, default(PositiveReciprocalOperator));
+            TensorPrimitives_.Invoke<PositiveReciprocalOperator, EmptyState>(alpha, reciprocal, default);
         }
     }
 
@@ -217,8 +217,7 @@ internal readonly struct JxlBlending
             case BlendMode.AlphaWeightedAddBelow:
                 if (selectedWeight)
                 {
-                    // The weight is not weighted a second time. Above keeps the destination
-                    // weight; below takes the foreground weight, matching alpha.cc's alias rule.
+                    // The weight is not weighted a second time. Above keeps the destination weight; below takes the foreground weight.
                     (this.Mode == BlendMode.AlphaWeightedAddAbove ? background : foreground).CopyTo(destination);
                     return;
                 }
@@ -309,8 +308,8 @@ internal readonly struct JxlBlending
             PixelBlenders.Blend<AssociatedAlphaPixelBlenderOperators.NormalSrcOver>(background, foreground, background, 1F);
         }
 
-        // W is deliberately not published. libjxl alpha.cc computes the combined weight as
-        // 1 - (1 - topWeight) * (1 - bottomWeight), which can round differently from pixel source-over.
+        // W is deliberately not published. The combined weight is 1 - (1 - topWeight) * (1 - bottomWeight).
+        // This value can round differently from pixel source-over.
         // The caller retains that prepared result and, for straight output, its positive reciprocal.
         // Keeping these values separate also preserves JXL's zero multiplier for nonpositive weights.
     }
@@ -321,26 +320,27 @@ internal readonly struct JxlBlending
     /// <remarks>
     /// Each SIMD lane is an independent weight. Shared tensor traversal selects the width and
     /// applies the same scalar equation to remainders; the operation does not interpret pixel layout.
+    /// The operation has no fields, so it uses the empty state.
     /// </remarks>
-    private readonly struct PositiveReciprocalOperator : TensorPrimitives_.IUnaryOperator
+    private readonly struct PositiveReciprocalOperator : TensorPrimitives_.IUnaryOperator<EmptyState>
     {
         /// <inheritdoc/>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        public float Invoke(float value) => value > 0F ? 1F / value : 0F;
+        public static float Invoke(float value, in EmptyState state) => value > 0F ? 1F / value : 0F;
 
         /// <inheritdoc/>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        public Vector128<float> Invoke(Vector128<float> value)
+        public static Vector128<float> Invoke(Vector128<float> value, in EmptyState state)
             => Vector128.ConditionalSelect(Vector128.GreaterThan(value, Vector128<float>.Zero), Vector128<float>.One / value, Vector128<float>.Zero);
 
         /// <inheritdoc/>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        public Vector256<float> Invoke(Vector256<float> value)
+        public static Vector256<float> Invoke(Vector256<float> value, in EmptyState state)
             => Vector256.ConditionalSelect(Vector256.GreaterThan(value, Vector256<float>.Zero), Vector256<float>.One / value, Vector256<float>.Zero);
 
         /// <inheritdoc/>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        public Vector512<float> Invoke(Vector512<float> value)
+        public static Vector512<float> Invoke(Vector512<float> value, in EmptyState state)
             => Vector512.ConditionalSelect(Vector512.GreaterThan(value, Vector512<float>.Zero), Vector512<float>.One / value, Vector512<float>.Zero);
     }
 }

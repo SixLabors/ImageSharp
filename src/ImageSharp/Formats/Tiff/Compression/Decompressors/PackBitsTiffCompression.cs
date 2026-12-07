@@ -22,13 +22,14 @@ internal sealed class PackBitsTiffCompression : TiffBaseDecompressor
     /// <param name="memoryAllocator">The memoryAllocator to use for buffer allocations.</param>
     /// <param name="width">The width of the image.</param>
     /// <param name="bitsPerPixel">The number of bits per pixel.</param>
-    public PackBitsTiffCompression(MemoryAllocator memoryAllocator, int width, int bitsPerPixel)
-            : base(memoryAllocator, width, bitsPerPixel)
+    /// <param name="integrityHandling">The segment integrity mode of the decode.</param>
+    public PackBitsTiffCompression(MemoryAllocator memoryAllocator, int width, int bitsPerPixel, SegmentIntegrityHandling integrityHandling)
+            : base(memoryAllocator, width, bitsPerPixel, integrityHandling)
     {
     }
 
     /// <inheritdoc/>
-    protected override void Decompress<TPixel>(
+    protected override int Decompress<TPixel>(
         BufferedReadStream stream, int byteCount, int stripHeight, Span<byte> buffer, Buffer2DRegion<TPixel> pixels, CancellationToken cancellationToken)
     {
         if (this.compressedDataMemory == null)
@@ -41,29 +42,31 @@ internal sealed class PackBitsTiffCompression : TiffBaseDecompressor
             this.compressedDataMemory = this.Allocator.Allocate<byte>(byteCount);
         }
 
-        Span<byte> compressedData = this.compressedDataMemory.GetSpan();
-
-        stream.Read(compressedData, 0, byteCount);
+        // The stream has the bytes of the byte count. The decoder uses the same memory for each strip or tile. Thus only the first byteCount bytes are data.
+        Span<byte> compressedData = this.compressedDataMemory.GetSpan()[..byteCount];
+        stream.ReadExactly(compressedData);
         int compressedOffset = 0;
         int decompressedOffset = 0;
 
-        while (compressedOffset < byteCount)
+        // A run that is longer than the rest of the strip or tile writes the part that fits. The decode stops when the buffer is full. If the data of a run
+        // ends before all its bytes, the decode stops. Only missing output is damage. The caller reports it.
+        while (compressedOffset < byteCount && decompressedOffset < buffer.Length)
         {
             byte headerByte = compressedData[compressedOffset];
 
             if (headerByte <= 127)
             {
+                // A literal run of n + 1 bytes.
                 int literalOffset = compressedOffset + 1;
-                int literalLength = compressedData[compressedOffset] + 1;
-
-                if ((literalOffset + literalLength) > compressedData.Length)
+                int literalLength = Math.Min(headerByte + 1, buffer.Length - decompressedOffset);
+                if (literalOffset + literalLength > byteCount)
                 {
-                    TiffThrowHelper.ThrowImageFormatException("Tiff packbits compression error: not enough data.");
+                    break;
                 }
 
                 compressedData.Slice(literalOffset, literalLength).CopyTo(buffer[decompressedOffset..]);
 
-                compressedOffset += literalLength + 1;
+                compressedOffset = literalOffset + headerByte + 1;
                 decompressedOffset += literalLength;
             }
             else if (headerByte == 0x80)
@@ -72,15 +75,21 @@ internal sealed class PackBitsTiffCompression : TiffBaseDecompressor
             }
             else
             {
-                byte repeatData = compressedData[compressedOffset + 1];
-                int repeatLength = 257 - headerByte;
+                // A repeat run of 257 - n copies of the next byte.
+                int repeatLength = Math.Min(257 - headerByte, buffer.Length - decompressedOffset);
+                if (compressedOffset + 1 >= byteCount)
+                {
+                    break;
+                }
 
-                buffer.Slice(decompressedOffset, repeatLength).Fill(repeatData);
+                buffer.Slice(decompressedOffset, repeatLength).Fill(compressedData[compressedOffset + 1]);
 
                 compressedOffset += 2;
                 decompressedOffset += repeatLength;
             }
         }
+
+        return decompressedOffset;
     }
 
     /// <inheritdoc/>

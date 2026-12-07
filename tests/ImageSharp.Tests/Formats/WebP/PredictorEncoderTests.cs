@@ -2,6 +2,7 @@
 // Licensed under the Six Labors Split License.
 
 using SixLabors.ImageSharp.Formats.Webp.Lossless;
+using SixLabors.ImageSharp.Memory;
 using SixLabors.ImageSharp.PixelFormats;
 using SixLabors.ImageSharp.Tests.TestUtilities;
 
@@ -87,10 +88,20 @@ public class PredictorEncoderTests
         int transformWidth = LosslessUtils.SubSampleSize(image.Width, colorTransformBits);
         int transformHeight = LosslessUtils.SubSampleSize(image.Height, colorTransformBits);
         uint[] transformData = new uint[transformWidth * transformHeight];
-        int[] scratch = new int[256];
+        int[] histograms = new int[3 * 256];
 
         // act
-        PredictorEncoder.ColorSpaceTransform(image.Width, image.Height, colorTransformBits, 75, bgra, transformData, scratch);
+        using Buffer2D<uint> bgraPlane = Buffer2D<uint>.WrapMemory(bgra, image.Width, image.Height);
+        using Buffer2D<uint> transformPlane = Buffer2D<uint>.WrapMemory(transformData, transformWidth, transformHeight);
+        PredictorEncoder.ColorSpaceTransform(
+            Configuration.Default.MemoryAllocator,
+            image.Width,
+            image.Height,
+            colorTransformBits,
+            75,
+            bgraPlane,
+            transformPlane,
+            histograms);
 
         // assert
         Assert.Equal(expectedData, transformData);
@@ -117,10 +128,20 @@ public class PredictorEncoderTests
         int transformWidth = LosslessUtils.SubSampleSize(image.Width, colorTransformBits);
         int transformHeight = LosslessUtils.SubSampleSize(image.Height, colorTransformBits);
         uint[] transformData = new uint[transformWidth * transformHeight];
-        int[] scratch = new int[256];
+        int[] histograms = new int[3 * 256];
 
         // act
-        PredictorEncoder.ColorSpaceTransform(image.Width, image.Height, colorTransformBits, 75, bgra, transformData, scratch);
+        using Buffer2D<uint> bgraPlane = Buffer2D<uint>.WrapMemory(bgra, image.Width, image.Height);
+        using Buffer2D<uint> transformPlane = Buffer2D<uint>.WrapMemory(transformData, transformWidth, transformHeight);
+        PredictorEncoder.ColorSpaceTransform(
+            Configuration.Default.MemoryAllocator,
+            image.Width,
+            image.Height,
+            colorTransformBits,
+            75,
+            bgraPlane,
+            transformPlane,
+            histograms);
 
         // assert
         Assert.Equal(expectedData, transformData);

@@ -113,12 +113,26 @@ internal sealed class JxlRestorationFilter
     public float ModularSigma { get; private set; } = 1F;
 
     /// <summary>
-    /// Reads the filter group in the order defined by libjxl's loop_filter.cc.
+    /// Creates the filter parameters of a frame that selects only Gaborish and the EPF iteration count. All other fields have
+    /// their default values.
+    /// </summary>
+    /// <remarks>
+    /// The encoder writes these fields. It also uses this filter to apply the decoder restoration to its own reconstruction.
+    /// </remarks>
+    /// <param name="gaborish">Whether the frame uses the Gaborish filter.</param>
+    /// <param name="iterations">The EPF iteration count, from 0 through 3.</param>
+    /// <returns>The filter parameters.</returns>
+    public static JxlRestorationFilter Create(bool gaborish, int iterations) => new() { Gaborish = gaborish, Iterations = (byte)iterations };
+
+    /// <summary>
+    /// Reads the filter group in its encoded field order.
     /// </summary>
     /// <param name="reader">The frame bit reader.</param>
     /// <param name="modular">Whether the frame uses modular coding.</param>
-    /// <returns>The parsed parameters or the shared immutable defaults.</returns>
-    public static JxlRestorationFilter Read(ref JxlBitReader reader, bool modular)
+    /// <param name="handling">The policy for a damaged frame header after the image exists.</param>
+    /// <param name="imageExists">Whether the decoder created the image before this frame.</param>
+    /// <returns>The parsed parameters or the shared immutable defaults, or null if the mode ignores invalid parameters.</returns>
+    public static JxlRestorationFilter? Read(ref JxlBitReader reader, bool modular, SegmentIntegrityHandling handling, bool imageExists)
     {
         if (reader.ReadBoolean())
         {
@@ -146,7 +160,8 @@ internal sealed class JxlRestorationFilter
             if (MathF.Abs(denominator.X) < MinimumGaborishNormalization || MathF.Abs(denominator.Y) < MinimumGaborishNormalization
                 || MathF.Abs(denominator.Z) < MinimumGaborishNormalization)
             {
-                throw new InvalidImageContentException("The JPEG XL Gaborish weights have an invalid normalization divisor.");
+                handling.ThrowOrIgnoreImageDataError(imageExists, "The JPEG XL Gaborish weights have an invalid normalization divisor.");
+                return null;
             }
         }
 
@@ -193,7 +208,8 @@ internal sealed class JxlRestorationFilter
                 result.ModularSigma = reader.ReadHalf();
                 if (result.ModularSigma < MinimumModularSigma)
                 {
-                    throw new InvalidImageContentException("The JPEG XL modular filter sigma is too small.");
+                    handling.ThrowOrIgnoreImageDataError(imageExists, "The JPEG XL modular filter sigma is too small.");
+                    return null;
                 }
             }
         }

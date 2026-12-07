@@ -397,7 +397,7 @@ public partial class GifEncoderTests
 
     public static string[] Animated => TestImages.Gif.Animated;
 
-    [Theory]//(Skip = "Enable for visual animated testing")]
+    [Theory] // (Skip = "Enable for visual animated testing")]
     [WithFileCollection(nameof(Animated), PixelTypes.Rgba32)]
     public void Encode_Animated_VisualTest<TPixel>(TestImageProvider<TPixel> provider)
         where TPixel : unmanaged, IPixel<TPixel>
@@ -500,5 +500,58 @@ public partial class GifEncoderTests
         // From the unencoded image, we can see that the image is visually the same.
         static bool Predicate(int i, int _) => i % 8 == 0; // Image has many frames, only compare a selection of them.
         image.CompareDebugOutputToReferenceOutputMultiFrame(provider, ImageComparer.Exact, extension: "gif", predicate: Predicate);
+    }
+
+    /// <summary>
+    /// A palette from the metadata keeps the exact color of each pixel, also for two colors in one coarse cache bucket.
+    /// </summary>
+    /// <param name="colorTableMode">The color table mode.</param>
+    [Theory]
+    [InlineData(FrameColorTableMode.Global)]
+    [InlineData(FrameColorTableMode.Local)]
+    public void Encode_PaletteFromMetadata_KeepsExactColors(FrameColorTableMode colorTableMode)
+    {
+        using Image<Rgba32> image = NearColorPalette.CreateImage();
+        GifMetadata metadata = image.Metadata.GetGifMetadata();
+        GifFrameMetadata frameMetadata = image.Frames.RootFrame.Metadata.GetGifMetadata();
+        metadata.ColorTableMode = colorTableMode;
+        frameMetadata.ColorTableMode = colorTableMode;
+
+        if (colorTableMode == FrameColorTableMode.Global)
+        {
+            metadata.GlobalColorTable = NearColorPalette.Palette;
+        }
+        else
+        {
+            frameMetadata.LocalColorTable = NearColorPalette.Palette;
+        }
+
+        using MemoryStream stream = new();
+        image.Save(stream, new GifEncoder());
+        stream.Position = 0;
+        using Image<Rgba32> output = Image.Load<Rgba32>(stream);
+
+        ImageComparer.Exact.VerifySimilarity(image, output);
+    }
+
+    /// <summary>
+    /// The delay field of the graphic control extension has 16 bits, in units of 1/100 second. A delay outside the field is written as
+    /// the nearest delay that the field holds. A longer delay is 65535, and a negative delay is 0.
+    /// </summary>
+    [Fact]
+    public void Encode_FrameDelayOutsideField_IsSaturated()
+    {
+        using Image<Rgba32> image = new(8, 8);
+        image.Frames.AddFrame(image.Frames.RootFrame);
+        image.Frames.RootFrame.Metadata.GetGifMetadata().FrameDelay = 70000;
+        image.Frames[1].Metadata.GetGifMetadata().FrameDelay = -5;
+
+        using MemoryStream stream = new();
+        image.Save(stream, new GifEncoder());
+        stream.Position = 0;
+        using Image<Rgba32> decoded = Image.Load<Rgba32>(stream);
+
+        Assert.Equal(ushort.MaxValue, decoded.Frames.RootFrame.Metadata.GetGifMetadata().FrameDelay);
+        Assert.Equal(0, decoded.Frames[1].Metadata.GetGifMetadata().FrameDelay);
     }
 }

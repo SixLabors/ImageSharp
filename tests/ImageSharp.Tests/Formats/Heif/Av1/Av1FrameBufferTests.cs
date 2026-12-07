@@ -23,7 +23,8 @@ public class Av1FrameBufferTests
     [InlineData(4)]
     public void RestorationStageAllocationFailureAllowsRetry(int failureAllocationNumber)
     {
-        FailingTestMemoryAllocator allocator = new(failureAllocationNumber);
+        TestMemoryAllocator allocator = new() { FailAtAllocation = failureAllocationNumber };
+        allocator.EnableNonThreadSafeLogging();
         ObuSequenceHeader sequence = new()
         {
             MaxFrameWidth = 64,
@@ -107,44 +108,5 @@ public class Av1FrameBufferTests
             () => new Av1FrameBuffer<byte>(configuration, sequenceHeader, Av1ColorFormat.Yuv400, false));
 
         Assert.Empty(allocator.AllocationLog);
-    }
-
-    /// <summary>
-    /// Provides tracked plane owners until the configured allocation attempt fails.
-    /// </summary>
-    private sealed class FailingTestMemoryAllocator : TestMemoryAllocator
-    {
-        private readonly int failureAllocationNumber;
-        private int allocationAttemptCount;
-
-        /// <summary>
-        /// Initializes a new instance of the <see cref="FailingTestMemoryAllocator"/> class.
-        /// </summary>
-        /// <param name="failureAllocationNumber">The one-based allocation attempt that must fail.</param>
-        public FailingTestMemoryAllocator(int failureAllocationNumber)
-        {
-            this.failureAllocationNumber = failureAllocationNumber;
-            this.EnableNonThreadSafeLogging();
-        }
-
-        /// <summary>
-        /// Gets the number of backing-owner allocation attempts made through this allocator.
-        /// </summary>
-        public int AllocationAttemptCount => this.allocationAttemptCount;
-
-        /// <inheritdoc/>
-        protected override AllocationTrackedMemoryManager<T> AllocateCore<T>(int length, AllocationOptions options = AllocationOptions.None)
-        {
-            this.allocationAttemptCount++;
-
-            if (this.allocationAttemptCount == this.failureAllocationNumber)
-            {
-                // Fail before delegating so this attempt never creates or tracks an owner. Diagnostic counts then
-                // describe only the successfully published owners that the constructor is responsible for releasing.
-                throw new InvalidMemoryOperationException("The configured AV1 allocation failed.");
-            }
-
-            return base.AllocateCore<T>(length, options);
-        }
     }
 }

@@ -45,6 +45,11 @@ public sealed unsafe class LibJxlReferenceEncoder : ImageEncoder
     public bool Progressive { get; init; }
 
     /// <summary>
+    /// Gets the native effort, from 1 through 10. The default is one. Lossless binary32 samples ignore it.
+    /// </summary>
+    public int Effort { get; init; } = 1;
+
+    /// <summary>
     /// Gets the RGB or grayscale output profile. Null selects sRGB. Source pixels are converted from working sRGB before native encoding.
     /// </summary>
     public IccProfile IccProfile { get; init; }
@@ -54,10 +59,17 @@ public sealed unsafe class LibJxlReferenceEncoder : ImageEncoder
     /// </summary>
     public JxlExtraChannel ExtraChannel { get; init; }
 
+    /// <summary>
+    /// Gets a value indicating whether the native encoder keeps the color of fully transparent pixels.
+    /// The default is <see langword="true"/>. Set it to <see langword="false"/> to compare with encoders that change invisible pixels.
+    /// </summary>
+    public bool KeepInvisible { get; init; } = true;
+
     /// <inheritdoc/>
     protected override void Encode<TPixel>(Image<TPixel> image, Stream stream, CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();
+
         // ICC conversion uses full-precision RGB input. Libjxl applies the declared output precision after conversion.
         bool halfInput = this.IccProfile is null && this.Distance == 0 && this.BitDepth == new SampleBitDepth(16, 5);
         ColorProfileConverter profileConverter = this.IccProfile is null ? null : new(new ColorConversionOptions
@@ -165,28 +177,37 @@ public sealed unsafe class LibJxlReferenceEncoder : ImageEncoder
 
             // Lossless binary32 samples use signed integer carriers. Differences between carriers can exceed the signed range.
             // Effort four is the first native tier that honors the selected predictor instead of forcing a fixed tree.
-            Check(encoder, NativeJxl.JxlEncoderFrameSettingsSetOption(
-                settings,
-                JxlEncoderFrameSettingId.JXL_ENC_FRAME_SETTING_EFFORT,
-                this.Distance == 0 && binary32Samples ? 4 : 1));
+            // Other samples use the requested effort, so the frames can match the managed encoder at the same effort.
+            int effort = this.Distance == 0 && binary32Samples ? 4 : this.Effort;
+            Check(encoder, NativeJxl.JxlEncoderFrameSettingsSetOption(settings, JxlEncoderFrameSettingId.JXL_ENC_FRAME_SETTING_EFFORT, effort));
 
             if (this.Distance == 0 && binary32Samples)
             {
                 Check(encoder, NativeJxl.JxlEncoderFrameSettingsSetOption(settings, JxlEncoderFrameSettingId.JXL_ENC_FRAME_SETTING_MODULAR_PREDICTOR, 0));
             }
 
-            Check(encoder, NativeJxl.JxlEncoderFrameSettingsSetOption(settings, JxlEncoderFrameSettingId.JXL_ENC_FRAME_SETTING_KEEP_INVISIBLE, 1));
+            Check(encoder, NativeJxl.JxlEncoderFrameSettingsSetOption(
+                settings, JxlEncoderFrameSettingId.JXL_ENC_FRAME_SETTING_KEEP_INVISIBLE, this.KeepInvisible ? 1 : 0));
 
-            // Lossless output uses modular coding. Positive distance uses the native VarDCT path,
-            // with the same fast effort and spectral progression as the managed encoder.
+            // Lossless output uses modular coding. Positive distance uses the native VarDCT path, with the same effort and spectral
+            // progression as the managed encoder.
             Check(encoder, NativeJxl.JxlEncoderFrameSettingsSetOption(
                 settings, JxlEncoderFrameSettingId.JXL_ENC_FRAME_SETTING_MODULAR, this.Distance == 0 ? 1 : 0));
 
-            Check(encoder, NativeJxl.JxlEncoderFrameSettingsSetOption(settings, JxlEncoderFrameSettingId.JXL_ENC_FRAME_SETTING_RESPONSIVE, 0));
+            // The managed progressive option writes the groups center first and writes no patches. Lossless output uses Squeeze passes.
+            // Lossy output uses an LF frame, then spectral AC passes.
+            Check(encoder, NativeJxl.JxlEncoderFrameSettingsSetOption(
+                settings, JxlEncoderFrameSettingId.JXL_ENC_FRAME_SETTING_RESPONSIVE, this.Distance == 0 && this.Progressive ? 1 : 0));
 
-            if (this.Distance > 0 && this.Progressive)
+            if (this.Progressive)
             {
-                Check(encoder, NativeJxl.JxlEncoderFrameSettingsSetOption(settings, JxlEncoderFrameSettingId.JXL_ENC_FRAME_SETTING_PROGRESSIVE_AC, 1));
+                Check(encoder, NativeJxl.JxlEncoderFrameSettingsSetOption(settings, JxlEncoderFrameSettingId.JXL_ENC_FRAME_SETTING_GROUP_ORDER, 1));
+                Check(encoder, NativeJxl.JxlEncoderFrameSettingsSetOption(settings, JxlEncoderFrameSettingId.JXL_ENC_FRAME_SETTING_PATCHES, 0));
+                if (this.Distance > 0)
+                {
+                    Check(encoder, NativeJxl.JxlEncoderFrameSettingsSetOption(settings, JxlEncoderFrameSettingId.JXL_ENC_FRAME_SETTING_PROGRESSIVE_AC, 1));
+                    Check(encoder, NativeJxl.JxlEncoderFrameSettingsSetOption(settings, JxlEncoderFrameSettingId.JXL_ENC_FRAME_SETTING_PROGRESSIVE_DC, 1));
+                }
             }
 
             if (extra is not null)

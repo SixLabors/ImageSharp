@@ -97,8 +97,9 @@ internal static class MemoryGroupExtensions
         Guard.MustBeGreaterThanOrEqualTo(sourceStride, width, nameof(sourceStride));
         Guard.MustBeGreaterThanOrEqualTo(targetStride, width, nameof(targetStride));
 
-        long sourceRequired = height == 0 ? 0 : checked(((long)(height - 1) * sourceStride) + width);
-        long targetRequired = height == 0 ? 0 : checked(((long)(height - 1) * targetStride) + width);
+        // The product of two int values plus an int value always fits in long.
+        long sourceRequired = height == 0 ? 0 : ((long)(height - 1) * sourceStride) + width;
+        long targetRequired = height == 0 ? 0 : ((long)(height - 1) * targetStride) + width;
         Guard.MustBeGreaterThanOrEqualTo(source.TotalLength, sourceRequired, nameof(source));
         Guard.MustBeGreaterThanOrEqualTo(target.Length, targetRequired, nameof(target));
 
@@ -108,12 +109,21 @@ internal static class MemoryGroupExtensions
         }
 
         MemoryGroupCursor<T> sourceCursor = new(source);
+
+        // Packed rows on both sides form one contiguous run, so the copy moves whole segments, not one row at a time.
+        // The target length check above keeps the run length inside the int span length.
+        if (sourceStride == width && targetStride == width)
+        {
+            CopyFromCursorToSpan(ref sourceCursor, target[..(width * height)]);
+            return;
+        }
+
         int sourceSkip = sourceStride - width;
 
         for (int y = 0; y < height; y++)
         {
-            int rowStart = checked(y * targetStride);
-            Span<T> destinationRow = target.Slice(rowStart, width);
+            // The target length check above keeps every row start inside the int span length.
+            Span<T> destinationRow = target.Slice(y * targetStride, width);
             CopyFromCursorToSpan(ref sourceCursor, destinationRow);
 
             // Trailing padding after the last row is optional, so only skip between rows.
@@ -153,8 +163,9 @@ internal static class MemoryGroupExtensions
         Guard.MustBeGreaterThanOrEqualTo(sourceStride, width, nameof(sourceStride));
         Guard.MustBeGreaterThanOrEqualTo(targetStride, width, nameof(targetStride));
 
-        long sourceRequired = height == 0 ? 0 : checked(((long)(height - 1) * sourceStride) + width);
-        long targetRequired = height == 0 ? 0 : checked(((long)(height - 1) * targetStride) + width);
+        // The product of two int values plus an int value always fits in long.
+        long sourceRequired = height == 0 ? 0 : ((long)(height - 1) * sourceStride) + width;
+        long targetRequired = height == 0 ? 0 : ((long)(height - 1) * targetStride) + width;
         Guard.MustBeGreaterThanOrEqualTo(source.TotalLength, sourceRequired, nameof(source));
         Guard.MustBeGreaterThanOrEqualTo(target.TotalLength, targetRequired, nameof(target));
 
@@ -165,6 +176,22 @@ internal static class MemoryGroupExtensions
 
         MemoryGroupCursor<T> sourceCursor = new(source);
         MemoryGroupCursor<T> targetCursor = new(target);
+
+        // Packed rows on both sides form one contiguous run, so the copy moves whole segments, not one row at a time.
+        // A run can be longer than int.MaxValue elements, so it goes in int-sized parts.
+        if (sourceStride == width && targetStride == width)
+        {
+            long remaining = (long)width * height;
+            while (remaining > 0)
+            {
+                int count = (int)Math.Min(remaining, int.MaxValue);
+                CopyFromCursorToCursor(ref sourceCursor, ref targetCursor, count);
+                remaining -= count;
+            }
+
+            return;
+        }
+
         int sourceSkip = sourceStride - width;
         int targetSkip = targetStride - width;
 

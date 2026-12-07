@@ -5,6 +5,7 @@ using System.Numerics;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using System.Runtime.Intrinsics;
+using SixLabors.ImageSharp.Common.Helpers;
 
 namespace SixLabors.ImageSharp.PixelFormats;
 
@@ -46,11 +47,6 @@ public partial struct Abgr32 : IPixel<Abgr32>, IPackedVector<uint>
     /// The maximum byte value.
     /// </summary>
     private static readonly Vector4 MaxBytes = Vector128.Create(255f).AsVector4();
-
-    /// <summary>
-    /// The half vector value.
-    /// </summary>
-    private static readonly Vector4 Half = Vector128.Create(.5f).AsVector4();
 
     /// <summary>
     /// Initializes a new instance of the <see cref="Abgr32"/> struct.
@@ -263,6 +259,10 @@ public partial struct Abgr32 : IPixel<Abgr32>, IPackedVector<uint>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public static Abgr32 FromBgra5551(Bgra5551 source) => FromRgba32(source.ToRgba32());
 
+    /// <inheritdoc />
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public static Abgr32 FromBgr565(Bgr565 source) => FromRgba32(source.ToRgba32());
+
     /// <inheritdoc/>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public static Abgr32 FromBgr24(Bgr24 source) => new(source.R, source.G, source.B);
@@ -347,6 +347,7 @@ public partial struct Abgr32 : IPixel<Abgr32>, IPackedVector<uint>
     /// <param name="y">The y-component</param>
     /// <param name="z">The z-component</param>
     /// <param name="w">The w-component</param>
+    /// <returns>The color. The x, y, z and w values map to red, green, blue and alpha in the range 0 to 1. Values outside the range are clamped.</returns>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     private static Abgr32 Pack(float x, float y, float z, float w) => Pack(new Vector4(x, y, z, w));
 
@@ -354,6 +355,7 @@ public partial struct Abgr32 : IPixel<Abgr32>, IPackedVector<uint>
     /// Packs a <see cref="Vector3"/> into a uint.
     /// </summary>
     /// <param name="vector">The vector containing the values to pack.</param>
+    /// <returns>The color. X, Y and Z map to red, green and blue in the range 0 to 1. Values outside the range are clamped. Alpha is 255.</returns>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     private static Abgr32 Pack(Vector3 vector) => Pack(new Vector4(vector, 1));
 
@@ -361,14 +363,15 @@ public partial struct Abgr32 : IPixel<Abgr32>, IPackedVector<uint>
     /// Packs a <see cref="Vector4"/> into a color.
     /// </summary>
     /// <param name="vector">The vector containing the values to pack.</param>
+    /// <returns>The color. X, Y, Z and W map to red, green, blue and alpha in the range 0 to 1. Values outside the range are clamped.</returns>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     private static Abgr32 Pack(Vector4 vector)
     {
         vector *= MaxBytes;
-        vector += Half;
         vector = ColorNumerics.ClampToFinite(vector, Vector4.Zero, MaxBytes);
 
-        Vector128<byte> result = Vector128.ConvertToInt32(vector.AsVector128()).AsByte();
+        // Round to the nearest integer, with ties to even, as the bulk byte packer does.
+        Vector128<byte> result = Vector128_.ConvertToInt32RoundToEven(vector.AsVector128()).AsByte();
         return new Abgr32(result.GetElement(0), result.GetElement(4), result.GetElement(8), result.GetElement(12));
     }
 }

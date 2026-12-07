@@ -1,6 +1,5 @@
 <#@include file="_Common.ttinclude" #>
 <#@ output extension=".cs" #>
-
 namespace SixLabors.ImageSharp.PixelFormats;
 
 /// <content>
@@ -11,7 +10,7 @@ public partial struct Bgra32P
     /// <summary>
     /// Provides optimized overrides for bulk operations.
     /// </summary>
-    internal partial class PixelOperations : RgbaCompatiblePixelOperations<Bgra32P>
+    internal partial class PixelOperations : Rgba32CompatiblePixelOperations<Bgra32P>
     {
         <# GenerateAllAssociatedConversionMethods("Bgra32P"); #>
     }

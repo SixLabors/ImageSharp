@@ -519,6 +519,8 @@ public static class TestImages
         public const string Bit8Palette4 = "Bmp/pal8-0.bmp";
         public const string Os2v2Short = "Bmp/pal8os2v2-16.bmp";
         public const string Os2v2 = "Bmp/pal8os2v2.bmp";
+        public const string Os2v2Huffman1D = "Bmp/pal1huffmsb.bmp";
+        public const string Bit1WhiteBlack = "Bmp/pal1wb.bmp";
         public const string Os2BitmapArray = "Bmp/ba-bm.bmp";
         public const string Os2BitmapArray9s = "Bmp/9S.bmp";
         public const string Os2BitmapArrayDiamond = "Bmp/DIAMOND.bmp";
@@ -548,6 +550,10 @@ public static class TestImages
         public const string Rgba32bf56AdobeV3 = "Bmp/rgba32h56.bmp";
         public const string Rgb32h52AdobeV3 = "Bmp/rgb32h52.bmp";
         public const string Rgba321010102 = "Bmp/rgba32-1010102.bmp";
+        public const string Rgb16231 = "Bmp/rgb16-231.bmp";
+        public const string Rgb163103 = "Bmp/rgb16-3103.bmp";
+        public const string Rgba164444 = "Bmp/rgba16-4444.bmp";
+        public const string Rgba161924 = "Bmp/rgba16-1924.bmp";
         public const string RgbaAlphaBitfields = "Bmp/rgba32abf.bmp";
 
         public const string Issue2696 = "Bmp/issue-2696.bmp";
@@ -821,6 +827,12 @@ public static class TestImages
 
         public static class Lossless
         {
+            public const string CodeLengthsMaxSymbol = "Webp/lossless_code_lengths_max_symbol.webp";
+            public const string CodeLengthsRepeatOverflow = "Webp/lossless_code_lengths_repeat_overflow.webp";
+            public const string CodeLengthsIncomplete = "Webp/lossless_code_lengths_incomplete.webp";
+            public const string SparseHuffmanGroups = "Webp/lossless_sparse_huffman_groups.webp";
+            public const string HuffmanGroups256Truncated = "Webp/lossless_huffman_groups_256_truncated.webp";
+            public const string HuffmanGroups65536 = "Webp/lossless_huffman_groups_65536.webp";
             public const string Animated = "Webp/leo_animated_lossless.webp";
             public const string Earth = "Webp/earth_lossless.webp";
             public const string Alpha = "Webp/lossless_alpha_small.webp";
@@ -894,6 +906,17 @@ public static class TestImages
 
         public static class Lossy
         {
+            public const string NonSquareSource = "Webp/lossy_non_square.png";
+            public const string NonSquareLibwebp = "Webp/lossy_non_square_libwebp.webp";
+            public const string FlatBlocksSource = "Webp/lossy_flat_blocks.png";
+            public const string FlatBlocksLibwebp = "Webp/lossy_flat_blocks_libwebp.webp";
+            public const string AlphaFilterNone = "Webp/alpha_filter_none.png";
+            public const string AlphaFilterHorizontal = "Webp/alpha_filter_horizontal.png";
+            public const string AlphaFilterVertical = "Webp/alpha_filter_vertical.png";
+            public const string AlphaFilterGradient = "Webp/alpha_filter_gradient.png";
+            public const string SegmentMapWithoutData = "Webp/lossy_segment_map_without_data.webp";
+            public const string SegmentNoUpdate = "Webp/lossy_segment_no_update.webp";
+            public const string SegmentRelativeDelta = "Webp/lossy_segment_relative_delta.webp";
             public const string AnimatedLandscape = "Webp/landscape.webp";
             public const string Earth = "Webp/earth_lossy.webp";
             public const string WithExif = "Webp/exif_lossy.webp";

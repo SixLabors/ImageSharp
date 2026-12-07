@@ -1,13 +1,16 @@
 // Copyright (c) Six Labors.
 // Licensed under the Six Labors Split License.
 
+using System.Buffers.Binary;
 using System.Runtime.Intrinsics.X86;
+using Microsoft.DotNet.RemoteExecutor;
 using SixLabors.ImageSharp.Formats;
 using SixLabors.ImageSharp.Formats.Png;
 using SixLabors.ImageSharp.Formats.Webp;
 using SixLabors.ImageSharp.Metadata;
 using SixLabors.ImageSharp.Metadata.Profiles.Exif;
 using SixLabors.ImageSharp.PixelFormats;
+using SixLabors.ImageSharp.Tests.Memory;
 using SixLabors.ImageSharp.Tests.TestUtilities;
 using SixLabors.ImageSharp.Tests.TestUtilities.ImageComparison;
 using SixLabors.ImageSharp.Tests.TestUtilities.ReferenceCodecs;
@@ -186,12 +189,24 @@ public class WebpDecoderTests
         image.CompareToOriginal(provider, ReferenceDecoder);
     }
 
+    // https://github.com/SixLabors/ImageSharp/issues/2801
+    [Theory]
+    [WithFile(Lossy.Issue2801, PixelTypes.Rgba32)]
+    public void WebpDecoder_CanDecode_Issue2801<TPixel>(TestImageProvider<TPixel> provider)
+        where TPixel : unmanaged, IPixel<TPixel>
+    {
+        using Image<TPixel> image = provider.GetImage(WebpDecoder.Instance);
+        image.CompareToOriginal(provider, ImageComparer.Exact, ReferenceDecoder);
+    }
+
     /// <summary>
     /// Compares lossy decoding with uncompressed alpha against the reference decoder across hardware configurations.
+    /// The gradient filter has a scalar and a vector unfilter, so its image runs in each configuration too.
     /// </summary>
     /// <param name="provider">The source image provider.</param>
     [Theory]
     [WithFile(Lossy.AlphaNoCompression, PixelTypes.Rgba32)]
+    [WithFile(Lossy.AlphaNoCompressionGradientFilter, PixelTypes.Rgba32)]
     public void WebpDecoder_CanDecode_Lossy_WithUncompressedAlpha(TestImageProvider<Rgba32> provider)
         => FeatureTestRunner.RunWithHwIntrinsicsFeature(
             RunUncompressedAlphaDecode,
@@ -289,6 +304,35 @@ public class WebpDecoderTests
         image.CompareToOriginal(provider, ReferenceDecoder);
     }
 
+    // The decoded pixels are in pooled buffers of whole rows. A small buffer capacity makes many buffers, so backward references and color cache fills
+    // cross buffer boundaries.
+    [Theory]
+    [WithFile(Lossless.Earth, PixelTypes.Rgba32)]
+    [WithFile(Lossless.BikeThreeTransforms, PixelTypes.Rgba32)]
+    [WithFile(Lossless.ThreeTransforms1, PixelTypes.Rgba32)]
+    [WithFile(Lossless.TwoTransforms4, PixelTypes.Rgba32)]
+    [WithFile(Lossless.Alpha, PixelTypes.Rgba32)]
+    public void WebpDecoder_CanDecode_Lossless_WithLimitedAllocatorBufferCapacity(TestImageProvider<Rgba32> provider)
+    {
+        static void RunTest(string providerDump, string nonContiguousBuffersStr)
+        {
+            TestImageProvider<Rgba32> provider = BasicSerializer.Deserialize<TestImageProvider<Rgba32>>(providerDump);
+
+            provider.LimitAllocatorBufferCapacity().InPixelsSqrt(100);
+
+            using Image<Rgba32> image = provider.GetImage(WebpDecoder.Instance);
+            image.DebugSave(provider, testOutputDetails: nonContiguousBuffersStr);
+            image.CompareToOriginal(provider, ReferenceDecoder);
+        }
+
+        string providerDump = BasicSerializer.Serialize(provider);
+        RemoteExecutor.Invoke(
+                RunTest,
+                providerDump,
+                "Disco")
+            .Dispose();
+    }
+
     [Theory]
     [WithFile(Lossless.TwoTransforms1, PixelTypes.Rgba32)]
     [WithFile(Lossless.TwoTransforms2, PixelTypes.Rgba32)]
@@ -351,7 +395,11 @@ public class WebpDecoderTests
     {
         TestFile testFile = TestFile.Create(imagePath);
         using MemoryStream stream = new(testFile.Bytes, false);
+
+        // The only Identify overload that takes a CancellationToken is protected. https://github.com/xunit/xunit/issues/3673
+#pragma warning disable xUnit1051
         ImageInfo image = WebpDecoder.Instance.Identify(DecoderOptions.Default, stream);
+#pragma warning restore xUnit1051
         WebpMetadata webpMetaData = image.Metadata.GetWebpMetadata();
         WebpFrameMetadata frameMetaData = image.FrameMetadataCollection[0].GetWebpMetadata();
 
@@ -383,7 +431,11 @@ public class WebpDecoderTests
     {
         TestFile testFile = TestFile.Create(imagePath);
         using MemoryStream stream = new(testFile.Bytes, false);
+
+        // The only Identify overload that takes a CancellationToken is protected. https://github.com/xunit/xunit/issues/3673
+#pragma warning disable xUnit1051
         ImageInfo image = WebpDecoder.Instance.Identify(DecoderOptions.Default, stream);
+#pragma warning restore xUnit1051
         WebpMetadata webpMetaData = image.Metadata.GetWebpMetadata();
         WebpFrameMetadata frameMetaData = image.FrameMetadataCollection[0].GetWebpMetadata();
 
@@ -414,6 +466,7 @@ public class WebpDecoderTests
 {
             BackgroundColorHandling = BackgroundColorHandling.Ignore
 };
+
         using Image<TPixel> image = provider.GetImage(WebpDecoder.Instance, options);
         image.DebugSave(provider);
         image.CompareToOriginal(provider, ReferenceDecoder);
@@ -436,7 +489,7 @@ public class WebpDecoderTests
     public void WebpDecoder_CanDecode_Lossless_WithIssues<TPixel>(TestImageProvider<TPixel> provider)
         where TPixel : unmanaged, IPixel<TPixel>
     {
-        // These stored files end before their declared VP8L payload ends. Local libwebp reports NOT_ENOUGH_DATA.
+        // These stored files end before their declared VP8L payload ends. Local libwebp reports that the data is not complete.
         // Recovery belongs to IgnoreImageData; ignoring ancillary errors must not permit missing image bytes.
         DecoderOptions strict = new(Configuration.Default) { SegmentIntegrityHandling = SegmentIntegrityHandling.Strict };
         DecoderOptions ancillary = new(Configuration.Default) { SegmentIntegrityHandling = SegmentIntegrityHandling.IgnoreAncillary };
@@ -446,6 +499,60 @@ public class WebpDecoderTests
         DecoderOptions options = new(Configuration.Default) { SegmentIntegrityHandling = SegmentIntegrityHandling.IgnoreImageData };
         using Image<TPixel> image = provider.GetImage(WebpDecoder.Instance, options);
         image.DebugSave(provider);
+    }
+
+    /// <summary>
+    /// Sets a reserved bit or an undefined pre-processing value in the ALPH header byte. libwebp rejects the header, so the alpha data is damaged
+    /// image data. In the Strict and IgnoreAncillary modes, the decoder throws. In the IgnoreImageData mode, the decoder keeps the color pixels
+    /// and sets each alpha value to 0, the transparent fill of damaged data.
+    /// </summary>
+    /// <param name="imagePath">The lossy image with an ALPH chunk.</param>
+    /// <param name="headerBits">The bits to set in the ALPH header byte: reserved bit 6 or 7, or the undefined pre-processing value 2.</param>
+    [Theory]
+    [InlineData(Lossy.AlphaNoCompression, 0x40)]
+    [InlineData(Lossy.AlphaNoCompression, 0x80)]
+    [InlineData(Lossy.AlphaNoCompression, 0x20)]
+    [InlineData(Lossy.AlphaCompressedNoFilter, 0x40)]
+    [InlineData(Lossy.AlphaCompressedNoFilter, 0x80)]
+    [InlineData(Lossy.AlphaCompressedNoFilter, 0x20)]
+    public void WebpDecoder_Decode_AlphaHeaderWithReservedBit_FollowsIntegrityHandling(string imagePath, int headerBits)
+    {
+        byte[] bytes = TestFile.Create(imagePath).Bytes;
+        byte[] damaged = (byte[])bytes.Clone();
+
+        // RIFF chunks start after the 12-byte file header. Each chunk has a 4-byte type, a 4-byte size, and a payload with padding to an even length. The first
+        // payload byte of ALPH is the alpha header.
+        int offset = 12;
+        while (!damaged.AsSpan(offset, 4).SequenceEqual("ALPH"u8))
+        {
+            int size = BinaryPrimitives.ReadInt32LittleEndian(damaged.AsSpan(offset + 4));
+            offset += 8 + size + (size & 1);
+        }
+
+        damaged[offset + 8] |= (byte)headerBits;
+
+        DecoderOptions strict = new(Configuration.Default) { SegmentIntegrityHandling = SegmentIntegrityHandling.Strict };
+        DecoderOptions ancillary = new(Configuration.Default) { SegmentIntegrityHandling = SegmentIntegrityHandling.IgnoreAncillary };
+        Assert.Throws<InvalidImageContentException>(() => Image.Load<Rgba32>(strict, damaged));
+        Assert.Throws<InvalidImageContentException>(() => Image.Load<Rgba32>(ancillary, damaged));
+
+        DecoderOptions ignore = new(Configuration.Default) { SegmentIntegrityHandling = SegmentIntegrityHandling.IgnoreImageData };
+        using Image<Rgba32> expected = Image.Load<Rgba32>(strict, bytes);
+        using Image<Rgba32> actual = Image.Load<Rgba32>(ignore, damaged);
+        expected.ProcessPixelRows(actual, (expectedAccessor, actualAccessor) =>
+        {
+            for (int y = 0; y < expectedAccessor.Height; y++)
+            {
+                Span<Rgba32> expectedRow = expectedAccessor.GetRowSpan(y);
+                Span<Rgba32> actualRow = actualAccessor.GetRowSpan(y);
+                for (int x = 0; x < expectedRow.Length; x++)
+                {
+                    Rgba32 color = expectedRow[x];
+                    color.A = 0;
+                    Assert.Equal(color, actualRow[x]);
+                }
+            }
+        });
     }
 
     [Theory]
@@ -534,18 +641,386 @@ public class WebpDecoderTests
         image.DebugSave(provider, extension: "webp", encoder: new WebpEncoder());
     }
 
+    /// <summary>
+    /// A file with a backward reference that is not valid and a missing tail decodes with the default options.
+    /// The reference is in the main pixel data, at pixel 48789 of the 512 x 512 image. The transforms are valid.
+    /// Strict mode throws for the damaged image data.
+    /// </summary>
     [Theory]
     [WithFile(Lossless.LossLessCorruptImage3, PixelTypes.Rgba32)]
-    public void WebpDecoder_ThrowImageFormatException_OnInvalidImages<TPixel>(TestImageProvider<TPixel> provider)
-        where TPixel : unmanaged, IPixel<TPixel> =>
-        // Ignore the missing tail so this assertion still tests the invalid compressed color transform.
-        Assert.Throws<ImageFormatException>(
-            () =>
+    public void WebpDecoder_DamagedLosslessImageData_DecodesByDefaultAndThrowsWithStrict<TPixel>(TestImageProvider<TPixel> provider)
+        where TPixel : unmanaged, IPixel<TPixel>
+    {
+        DecoderOptions strict = new(Configuration.Default) { SegmentIntegrityHandling = SegmentIntegrityHandling.Strict };
+        Assert.Throws<InvalidImageContentException>(() => provider.GetImage(WebpDecoder.Instance, strict));
+
+        // The default mode is IgnoreImageData. It returns the pixels that it can decode and does not throw.
+        using Image<TPixel> image = provider.GetImage(WebpDecoder.Instance, new DecoderOptions(Configuration.Default));
+        image.DebugSave(provider);
+    }
+
+    /// <summary>
+    /// A still image whose image data ends early decodes with the default options. The rows before the end
+    /// match a full decode, and the rows after it stay cleared. Strict mode throws.
+    /// </summary>
+    /// <param name="fileFormat">The WebP bitstream to test.</param>
+    /// <param name="endsAtEof">
+    /// True when the file ends inside the image chunk. False when the image chunk is complete but its
+    /// bitstream ends early.
+    /// </param>
+    [Theory]
+    [InlineData(WebpFileFormatType.Lossy, true)]
+    [InlineData(WebpFileFormatType.Lossy, false)]
+    [InlineData(WebpFileFormatType.Lossless, true)]
+    [InlineData(WebpFileFormatType.Lossless, false)]
+    public void Decode_TruncatedImageData_KeepsDecodedRowsByDefaultAndThrowsWithStrict(WebpFileFormatType fileFormat, bool endsAtEof)
+    {
+        using Image<Rgb24> source = CreateNoiseImage(64, 64, 1);
+        using MemoryStream stream = new();
+        source.Save(stream, new WebpEncoder { FileFormat = fileFormat, Quality = 90 });
+        byte[] data = stream.ToArray();
+
+        string fourCc = fileFormat == WebpFileFormatType.Lossy ? "VP8 " : "VP8L";
+        int chunk = FindChunks(data, fourCc)[0];
+        int payloadSize = (int)BinaryPrimitives.ReadUInt32LittleEndian(data.AsSpan(chunk + 4));
+
+        // Keep the fixed VP8 header and the first partition, so that only the token data ends early.
+        // The 19-bit first partition size is in the 3-byte frame tag. See RFC 6386, section 9.1.
+        int keep = payloadSize / 2;
+        if (fileFormat == WebpFileFormatType.Lossy)
+        {
+            int frameTag = data[chunk + 8] | (data[chunk + 9] << 8) | (data[chunk + 10] << 16);
+            int firstPartitionSize = frameTag >> 5;
+            keep = 10 + firstPartitionSize + ((payloadSize - 10 - firstPartitionSize) / 2);
+        }
+
+        byte[] truncated = Truncate(data, chunk, keep & ~1, !endsAtEof);
+
+        // The decoder writes whole rows in row order. The rows after the end keep the cleared value.
+        using Image<Rgba32> full = Image.Load<Rgba32>(data);
+        using Image<Rgba32> actual = Image.Load<Rgba32>(truncated);
+        using Image<Rgba32> expected = PartialDecodeExpectation.Create(full.Frames.RootFrame, actual.Frames.RootFrame, actual.Width, false, _ => default);
+        ImageComparer.Exact.VerifySimilarity(expected, actual);
+
+        DecoderOptions strict = new(Configuration.Default) { SegmentIntegrityHandling = SegmentIntegrityHandling.Strict };
+        DecoderOptions ancillary = new(Configuration.Default) { SegmentIntegrityHandling = SegmentIntegrityHandling.IgnoreAncillary };
+        Assert.Throws<InvalidImageContentException>(() => Image.Load<Rgba32>(strict, truncated));
+        Assert.Throws<InvalidImageContentException>(() => Image.Load<Rgba32>(ancillary, truncated));
+    }
+
+    /// <summary>
+    /// An animated image whose last frame ends at EOF decodes with the default options. The first frame matches
+    /// a full decode, and the last frame keeps the rows that it can decode. Strict mode throws.
+    /// </summary>
+    [Fact]
+    public void Decode_TruncatedAnimationFrame_KeepsDecodedFramesByDefaultAndThrowsWithStrict()
+    {
+        using Image<Rgb24> source = CreateNoiseImage(64, 64, 1);
+        using (Image<Rgb24> second = CreateNoiseImage(64, 64, 2))
+        {
+            // Source blending copies the decoded frame to the canvas, so the rows that are not decoded stay cleared.
+            source.Frames.AddFrame(second.Frames.RootFrame).Metadata.GetWebpMetadata().BlendMode = FrameBlendMode.Source;
+        }
+
+        source.Frames.RootFrame.Metadata.GetWebpMetadata().BlendMode = FrameBlendMode.Source;
+
+        using MemoryStream stream = new();
+        source.Save(stream, new WebpEncoder { FileFormat = WebpFileFormatType.Lossless });
+        byte[] data = stream.ToArray();
+
+        // An ANMF payload starts with a 16-byte frame header. The frame image chunk follows it.
+        List<int> frames = FindChunks(data, "ANMF");
+        Assert.Equal(2, frames.Count);
+        int imageChunk = frames[1] + 8 + 16;
+        int imageSize = (int)BinaryPrimitives.ReadUInt32LittleEndian(data.AsSpan(imageChunk + 4));
+        byte[] truncated = data.AsSpan(0, imageChunk + 8 + (imageSize / 2)).ToArray();
+
+        // The first frame is complete. The last frame keeps its whole decoded rows, and its other rows keep the cleared value.
+        using Image<Rgba32> full = Image.Load<Rgba32>(data);
+        using Image<Rgba32> actual = Image.Load<Rgba32>(truncated);
+        using Image<Rgba32> expected = full.Frames.CloneFrame(0);
+        using (Image<Rgba32> lastFrame = PartialDecodeExpectation.Create(full.Frames[1], actual.Frames[1], actual.Width, false, _ => default))
+        {
+            expected.Frames.AddFrame(lastFrame.Frames.RootFrame);
+        }
+
+        ImageComparer.Exact.VerifySimilarity(expected, actual);
+
+        DecoderOptions strict = new(Configuration.Default) { SegmentIntegrityHandling = SegmentIntegrityHandling.Strict };
+        Assert.Throws<InvalidImageContentException>(() => Image.Load<Rgba32>(strict, truncated));
+    }
+
+    /// <summary>
+    /// The third frame of an animated image is damaged. In the Strict and IgnoreAncillary modes, the decoder throws. In the IgnoreImageData mode, the decoder
+    /// keeps the first two frames.
+    /// </summary>
+    /// <param name="damage">The damage to the third frame.</param>
+    [Theory]
+    [InlineData("FrameRegion")]
+    [InlineData("Vp8LVersion")]
+    public void Decode_DamagedLaterAnimationFrame_KeepsDecodedFrames(string damage)
+    {
+        using Image<Rgb24> source = CreateNoiseImage(32, 32, 3);
+        for (int i = 0; i < 2; i++)
+        {
+            using Image<Rgb24> frame = CreateNoiseImage(32, 32, 4 + i);
+            source.Frames.AddFrame(frame.Frames.RootFrame);
+        }
+
+        using MemoryStream stream = new();
+        source.Save(stream, new WebpEncoder { FileFormat = WebpFileFormatType.Lossless });
+        byte[] original = stream.ToArray();
+
+        byte[] data = [.. original];
+        List<int> frames = FindChunks(data, "ANMF");
+        Assert.Equal(3, frames.Count);
+        if (damage == "FrameRegion")
+        {
+            // An ANMF payload starts with the 3-byte X and Y offsets, then the 3-byte frame width minus one. A width of 2^24 puts the frame region outside the
+            // 32x32 canvas. See the WebP Container Specification, section "ANMF Chunk" (https://developers.google.com/speed/webp/docs/riff_container).
+            int widthField = frames[2] + 8 + 6;
+            data[widthField] = 0xFF;
+            data[widthField + 1] = 0xFF;
+            data[widthField + 2] = 0xFF;
+        }
+        else
+        {
+            // The VP8L chunk follows the 16-byte ANMF frame header. Its payload starts with the 0x2F signature byte, then a 32-bit little-endian field: 14 bits
+            // of width minus one, 14 bits of height minus one, 1 alpha bit and the 3-bit version in bits 29 to 31. A version other than 0 is not valid. See the
+            // WebP Lossless Bitstream Specification, section 3 "RIFF Header"
+            // (https://developers.google.com/speed/webp/docs/webp_lossless_bitstream_specification).
+            int imageChunk = frames[2] + 8 + 16;
+            Assert.Equal("VP8L", System.Text.Encoding.ASCII.GetString(data, imageChunk, 4));
+            Assert.Equal(0x2F, data[imageChunk + 8]);
+            data[imageChunk + 8 + 4] |= 0x20;
+        }
+
+        foreach (SegmentIntegrityHandling integrity in new[] { SegmentIntegrityHandling.Strict, SegmentIntegrityHandling.IgnoreAncillary })
+        {
+            DecoderOptions options = new(Configuration.Default) { SegmentIntegrityHandling = integrity };
+            Assert.Throws<InvalidImageContentException>(() => Image.Load<Rgba32>(options, data));
+        }
+
+        using Image<Rgba32> expected = Image.Load<Rgba32>(original);
+        expected.Frames.RemoveFrame(2);
+
+        DecoderOptions ignore = new(Configuration.Default) { SegmentIntegrityHandling = SegmentIntegrityHandling.IgnoreImageData };
+        using Image<Rgba32> actual = Image.Load<Rgba32>(ignore, data);
+        Assert.Equal(2, actual.Frames.Count);
+        ImageComparer.Exact.VerifySimilarity(expected, actual);
+    }
+
+    /// <summary>
+    /// A lossy image whose ALPH data ends early decodes with the default options. The color rows decode, the alpha
+    /// rows before the end match a full decode, and the alpha values after it are 0. Strict mode throws.
+    /// Compressed and raw alpha data both keep the complete rows.
+    /// </summary>
+    /// <param name="useAlphaCompression">Whether the ALPH data is compressed.</param>
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void Decode_TruncatedAlphaData_KeepsDecodedAlphaByDefaultAndThrowsWithStrict(bool useAlphaCompression)
+    {
+        using Image<Rgba32> source = Image.Load<Rgba32>(TestFile.Create(Lossless.Alpha).Bytes);
+        using MemoryStream stream = new();
+        source.Save(stream, new WebpEncoder { FileFormat = WebpFileFormatType.Lossy, UseAlphaCompression = useAlphaCompression });
+        byte[] data = stream.ToArray();
+
+        // Halve the ALPH payload and set the ALPH and RIFF sizes to the new length. The VP8 chunk follows unchanged,
+        // so only the alpha bitstream ends early.
+        int alpha = FindChunks(data, "ALPH")[0];
+        int alphaSize = (int)BinaryPrimitives.ReadUInt32LittleEndian(data.AsSpan(alpha + 4));
+        int alphaEnd = alpha + 8 + alphaSize + (alphaSize & 1);
+        int keep = (alphaSize / 2) & ~1;
+        byte[] truncated = [.. data.AsSpan(0, alpha + 8 + keep), .. data.AsSpan(alphaEnd)];
+        BinaryPrimitives.WriteUInt32LittleEndian(truncated.AsSpan(alpha + 4), (uint)keep);
+        BinaryPrimitives.WriteUInt32LittleEndian(truncated.AsSpan(4), (uint)(truncated.Length - 8));
+
+        // The color data is complete. The alpha decoder writes whole rows in row order, and the alpha values of the
+        // rows after the end are 0.
+        using Image<Rgba32> full = Image.Load<Rgba32>(data);
+        using Image<Rgba32> actual = Image.Load<Rgba32>(truncated);
+        using Image<Rgba32> expected = PartialDecodeExpectation.Create(
+            full.Frames.RootFrame,
+            actual.Frames.RootFrame,
+            actual.Width,
+            false,
+            pixel => new Rgba32(pixel.R, pixel.G, pixel.B, 0));
+
+        ImageComparer.Exact.VerifySimilarity(expected, actual);
+
+        DecoderOptions strict = new(Configuration.Default) { SegmentIntegrityHandling = SegmentIntegrityHandling.Strict };
+        Assert.Throws<InvalidImageContentException>(() => Image.Load<Rgba32>(strict, truncated));
+    }
+
+    /// <summary>
+    /// A VP8X file with the alpha flag and no ALPH chunk decodes as the opaque VP8 image. libwebp decodes alpha only from ALPH data.
+    /// </summary>
+    [Fact]
+    public void Decode_AlphaFlagWithoutAlphaChunk_DecodesOpaqueImage()
+    {
+        byte[] data = TestFile.Create(Lossy.AlphaNoCompression).Bytes;
+        int alpha = FindChunks(data, "ALPH")[0];
+        int vp8 = FindChunks(data, "VP8 ")[0];
+
+        // The test removes the ALPH chunk and sets the RIFF size. The VP8X chunk keeps its alpha flag.
+        byte[] withoutAlpha = [.. data.AsSpan(0, alpha), .. data.AsSpan(vp8)];
+        BinaryPrimitives.WriteUInt32LittleEndian(withoutAlpha.AsSpan(4), (uint)(withoutAlpha.Length - 8));
+
+        // The simple file format holds only the VP8 chunk. It is the opaque image of the same bitstream.
+        byte[] simple = [.. "RIFF"u8, 0, 0, 0, 0, .. "WEBP"u8, .. data.AsSpan(vp8)];
+        BinaryPrimitives.WriteUInt32LittleEndian(simple.AsSpan(4), (uint)(simple.Length - 8));
+
+        using Image<Rgba32> expected = Image.Load<Rgba32>(simple);
+        using Image<Rgba32> actual = Image.Load<Rgba32>(withoutAlpha);
+        ImageComparer.Exact.VerifySimilarity(expected, actual);
+    }
+
+    /// <summary>
+    /// A VP8L stream whose entropy image names more Huffman groups than the data can hold is not valid. Each group needs at least 20 bits,
+    /// and libwebp rejects the stream before it allocates the tables. The headers come before the image, so the decoder throws in each mode.
+    /// The first file names group 65535 with one entropy pixel. The second file uses each of 256 groups and ends before their codes, whose
+    /// tables need 256 * 2954 entries of 8 bytes.
+    /// </summary>
+    /// <param name="imagePath">The crafted file.</param>
+    [Theory]
+    [InlineData(Lossless.HuffmanGroups65536)]
+    [InlineData(Lossless.HuffmanGroups256Truncated)]
+    public void Decode_LosslessHuffmanGroupsLargerThanData_Throws(string imagePath)
+    {
+        byte[] data = TestFile.Create(imagePath).Bytes;
+        foreach (SegmentIntegrityHandling integrity in Enum.GetValues<SegmentIntegrityHandling>())
+        {
+            TestMemoryAllocator allocator = new();
+            allocator.EnableNonThreadSafeLogging();
+            Configuration configuration = Configuration.CreateDefaultInstance();
+            configuration.MemoryAllocator = allocator;
+            DecoderOptions options = new(configuration) { SegmentIntegrityHandling = integrity };
+
+            Assert.Throws<InvalidImageContentException>(() => Image.Load<Rgba32>(options, data));
+            Assert.True(allocator.PeakBufferBytes < 256L * 2954 * 8);
+        }
+    }
+
+    /// <summary>
+    /// libwebp rejects a VP8X still image whose canvas size is not the size of its image chunk. It also rejects a VP8X canvas area of 2^32 or more. The
+    /// decoder throws in each mode.
+    /// </summary>
+    /// <param name="fileName">The file to change.</param>
+    /// <param name="canvasWidthMinusOne">The canvas width minus one to write to the VP8X chunk.</param>
+    /// <param name="canvasHeightMinusOne">The canvas height minus one to write to the VP8X chunk.</param>
+    [Theory]
+    [InlineData(ContainerDirectory + "odd-metadata.webp", 2, 1)]
+    [InlineData(ContainerDirectory + "animation.webp", 0xFFFFFF, 0xFFFFFF)]
+    public void Decode_InvalidVp8XCanvas_Throws(string fileName, int canvasWidthMinusOne, int canvasHeightMinusOne)
+    {
+        byte[] data = [.. TestFile.Create(fileName).Bytes];
+
+        // The VP8X chunk follows the 12-byte RIFF header. Its payload has 4 bytes of flags, then the 24-bit canvas width minus one and the 24-bit canvas height
+        // minus one. See the WebP Container Specification, section "Extended File Format" (https://developers.google.com/speed/webp/docs/riff_container).
+        Assert.Equal("VP8X", System.Text.Encoding.ASCII.GetString(data, 12, 4));
+        for (int i = 0; i < 3; i++)
+        {
+            data[24 + i] = (byte)(canvasWidthMinusOne >> (8 * i));
+            data[27 + i] = (byte)(canvasHeightMinusOne >> (8 * i));
+        }
+
+        foreach (SegmentIntegrityHandling integrity in Enum.GetValues<SegmentIntegrityHandling>())
+        {
+            DecoderOptions options = new(Configuration.Default) { SegmentIntegrityHandling = integrity };
+            Assert.Throws<InvalidImageContentException>(() => Image.Load<Rgba32>(options, data));
+            Assert.Throws<InvalidImageContentException>(() => Image.Identify(options, data));
+        }
+    }
+
+    /// <summary>
+    /// A VP8 partition that starts with 0xFF is not valid. RFC 6386, section 7.2, keeps the value less than the range, and libwebp rejects the
+    /// partition. The frame headers come before the image, so the decoder throws in each mode.
+    /// </summary>
+    [Fact]
+    public void Decode_Vp8PartitionStartsWithValueLargerThanRange_Throws()
+    {
+        byte[] data = [.. TestFile.Create(Lossy.BikeSmall).Bytes];
+
+        // The first partition follows the 8-byte chunk header and the 10-byte VP8 frame header. See RFC 6386, section 9.1.
+        int vp8 = FindChunks(data, "VP8 ")[0];
+        data[vp8 + 8 + 10] = 0xFF;
+
+        foreach (SegmentIntegrityHandling integrity in Enum.GetValues<SegmentIntegrityHandling>())
+        {
+            DecoderOptions options = new(Configuration.Default) { SegmentIntegrityHandling = integrity };
+            Assert.Throws<InvalidImageContentException>(() => Image.Load<Rgba32>(options, data));
+        }
+    }
+
+    /// <summary>
+    /// Creates an image of fixed pseudo-random noise. Noise is hard to compress, so most of the encoded data is pixel data.
+    /// </summary>
+    /// <param name="width">The image width.</param>
+    /// <param name="height">The image height.</param>
+    /// <param name="seed">The seed of the noise.</param>
+    /// <returns>The image.</returns>
+    private static Image<Rgb24> CreateNoiseImage(int width, int height, int seed)
+    {
+        Random random = new(seed);
+        Image<Rgb24> image = new(width, height);
+        for (int y = 0; y < height; y++)
+        {
+            for (int x = 0; x < width; x++)
             {
-                using (provider.GetImage(WebpDecoder.Instance, new DecoderOptions(Configuration.Default) { SegmentIntegrityHandling = SegmentIntegrityHandling.IgnoreImageData }))
-                {
-                }
-            });
+                image[x, y] = new Rgb24((byte)random.Next(256), (byte)random.Next(256), (byte)random.Next(256));
+            }
+        }
+
+        return image;
+    }
+
+    /// <summary>
+    /// Gets the offsets of the top-level RIFF chunks with the given FourCC.
+    /// </summary>
+    /// <param name="data">The WebP file.</param>
+    /// <param name="fourCc">The chunk FourCC.</param>
+    /// <returns>The offsets of the chunk headers.</returns>
+    private static List<int> FindChunks(byte[] data, string fourCc)
+    {
+        List<int> offsets = [];
+
+        // The first chunk follows the 12-byte RIFF header. Each chunk has an 8-byte header and an even padded size.
+        int offset = 12;
+        while (offset + 8 <= data.Length)
+        {
+            int size = (int)BinaryPrimitives.ReadUInt32LittleEndian(data.AsSpan(offset + 4));
+            if (System.Text.Encoding.ASCII.GetString(data, offset, 4) == fourCc)
+            {
+                offsets.Add(offset);
+            }
+
+            offset += 8 + size + (size & 1);
+        }
+
+        return offsets;
+    }
+
+    /// <summary>
+    /// Cuts a chunk payload. The file can end inside the chunk. Or, the chunk and the RIFF sizes can be set to the new
+    /// length, so that only the bitstream ends early.
+    /// </summary>
+    /// <param name="data">The WebP file.</param>
+    /// <param name="chunk">The offset of the chunk header.</param>
+    /// <param name="payloadSize">The payload bytes to keep. It is even, so the chunk needs no padding byte.</param>
+    /// <param name="updateSizes">True to set the chunk and the RIFF sizes to the new length.</param>
+    /// <returns>The changed file.</returns>
+    private static byte[] Truncate(byte[] data, int chunk, int payloadSize, bool updateSizes)
+    {
+        byte[] result = data.AsSpan(0, chunk + 8 + payloadSize).ToArray();
+        if (updateSizes)
+        {
+            BinaryPrimitives.WriteUInt32LittleEndian(result.AsSpan(chunk + 4), (uint)payloadSize);
+            BinaryPrimitives.WriteUInt32LittleEndian(result.AsSpan(4), (uint)(result.Length - 8));
+        }
+
+        return result;
+    }
 
     private static void RunDecodeLossyWithHorizontalFilter()
     {
@@ -601,7 +1076,11 @@ public class WebpDecoderTests
     {
         TestFile testFile = TestFile.Create(imagePath);
         using MemoryStream stream = new(testFile.Bytes, false);
+
+        // The only Decode overload that takes a CancellationToken is protected. https://github.com/xunit/xunit/issues/3673
+#pragma warning disable xUnit1051
         using Image image = WebpDecoder.Instance.Decode(DecoderOptions.Default, stream);
+#pragma warning restore xUnit1051
         ImageMetadata meta = image.Metadata;
 
         Assert.Equal(37.8, meta.HorizontalResolution);
@@ -615,7 +1094,11 @@ public class WebpDecoderTests
     {
         TestFile testFile = TestFile.Create(imagePath);
         using MemoryStream stream = new(testFile.Bytes, false);
+
+        // The only Identify overload that takes a CancellationToken is protected. https://github.com/xunit/xunit/issues/3673
+#pragma warning disable xUnit1051
         ImageInfo image = WebpDecoder.Instance.Identify(DecoderOptions.Default, stream);
+#pragma warning restore xUnit1051
         ImageMetadata meta = image.Metadata;
 
         Assert.Equal(37.8, meta.HorizontalResolution);
@@ -793,5 +1276,63 @@ public class WebpDecoderTests
             DecoderOptions options = new(Configuration.Default) { SegmentIntegrityHandling = integrity };
             Assert.Throws<InvalidImageContentException>(() => Image.Load(options, data));
         }
+    }
+
+    /// <summary>
+    /// Decodes VP8 key frames with segment headers that encoders seldom write, and compares the result with libwebp.
+    /// See RFC 6386, section 9.3 "Segment-Based Adjustments": https://datatracker.ietf.org/doc/html/rfc6386#section-9.3.
+    /// </summary>
+    /// <param name="provider">The image provider.</param>
+    /// <typeparam name="TPixel">The pixel type.</typeparam>
+    [Theory]
+    [WithFile(Lossy.SegmentMapWithoutData, PixelTypes.Rgba32)]
+    [WithFile(Lossy.SegmentNoUpdate, PixelTypes.Rgba32)]
+    [WithFile(Lossy.SegmentRelativeDelta, PixelTypes.Rgba32)]
+    public void WebpDecoder_Decode_Vp8SegmentHeader_MatchesReference<TPixel>(TestImageProvider<TPixel> provider)
+        where TPixel : unmanaged, IPixel<TPixel>
+    {
+        using Image<TPixel> image = provider.GetImage(WebpDecoder.Instance);
+        image.CompareToOriginal(provider, ImageComparer.Exact, ReferenceDecoder);
+    }
+
+    /// <summary>
+    /// libwebp rejects VP8L code lengths that name more symbols than the alphabet has, that repeat a length past the alphabet, or that do
+    /// not give a complete prefix code. The codes come before the image, so the decoder throws in each mode. See the WebP Lossless Bitstream
+    /// Specification, section 3.7.2.1.2: https://developers.google.com/speed/webp/docs/webp_lossless_bitstream_specification.
+    /// </summary>
+    /// <param name="imagePath">The crafted file.</param>
+    [Theory]
+    [InlineData(Lossless.CodeLengthsMaxSymbol)]
+    [InlineData(Lossless.CodeLengthsRepeatOverflow)]
+    [InlineData(Lossless.CodeLengthsIncomplete)]
+    public void WebpDecoder_Decode_InvalidLosslessCodeLengths_Throws(string imagePath)
+    {
+        byte[] data = TestFile.Create(imagePath).Bytes;
+        foreach (SegmentIntegrityHandling integrity in Enum.GetValues<SegmentIntegrityHandling>())
+        {
+            DecoderOptions options = new(Configuration.Default) { SegmentIntegrityHandling = integrity };
+            Assert.Throws<InvalidImageContentException>(() => Image.Load<Rgba32>(options, data));
+        }
+    }
+
+    /// <summary>
+    /// The entropy image names group 4095, so the stream has the codes of 4096 groups, but the image uses one of them. As libwebp does, the
+    /// decoder keeps the tables of the used group only. The tables of all groups need 4096 * 2954 entries of 8 bytes.
+    /// See the WebP Lossless Bitstream Specification, section 6.2.2: https://developers.google.com/speed/webp/docs/webp_lossless_bitstream_specification.
+    /// </summary>
+    /// <param name="provider">The image provider.</param>
+    /// <typeparam name="TPixel">The pixel type.</typeparam>
+    [Theory]
+    [WithFile(Lossless.SparseHuffmanGroups, PixelTypes.Rgba32)]
+    public void WebpDecoder_Decode_LosslessSparseHuffmanGroups_KeepsOnlyUsedGroups<TPixel>(TestImageProvider<TPixel> provider)
+        where TPixel : unmanaged, IPixel<TPixel>
+    {
+        TestMemoryAllocator allocator = new();
+        allocator.EnableNonThreadSafeLogging();
+        provider.Configuration.MemoryAllocator = allocator;
+
+        using Image<TPixel> image = provider.GetImage(WebpDecoder.Instance);
+        image.CompareToOriginal(provider, ImageComparer.Exact, ReferenceDecoder);
+        Assert.True(allocator.PeakBufferBytes < 4096L * 2954 * 8);
     }
 }

@@ -27,7 +27,7 @@ namespace SixLabors.ImageSharp.Formats.Bmp;
 /// </para>
 /// </remarks>
 /// <typeparam name="TPixel">The pixel format.</typeparam>
-internal ref struct BmpRleWriter<TPixel>
+internal ref partial struct BmpRleWriter<TPixel>
     where TPixel : unmanaged, IPixel<TPixel>
 {
     private readonly Buffer2D<TPixel> pixels;
@@ -62,7 +62,7 @@ internal ref struct BmpRleWriter<TPixel>
     /// <summary>
     /// Gets a value indicating whether each pixel of the image is written.
     /// </summary>
-    public readonly bool IsComplete => this.y >= this.height || this.width == 0;
+    public readonly bool IsComplete => this.y >= this.height;
 
     /// <summary>
     /// Writes <paramref name="count"/> pixels of one color.
@@ -126,7 +126,7 @@ internal ref struct BmpRleWriter<TPixel>
         while (indices.Length > 0 && !this.IsComplete)
         {
             Span<TPixel> span = this.Take(indices.Length);
-            BmpPaletteExpander.Expand<TPixel, BmpPaletteExpander.Index8Operator>(indices[..span.Length], palette, span);
+            PaletteExpander.Expand<TPixel, PaletteExpander.Index8Operator>(indices[..span.Length], palette, span);
             indices = indices[span.Length..];
         }
     }
@@ -160,7 +160,7 @@ internal ref struct BmpRleWriter<TPixel>
             }
 
             // Pixel first + i is even, so it is the high nibble of byte (first + i) / 2.
-            BmpPaletteExpander.Expand<TPixel, BmpPaletteExpander.Index4Operator>(packed[((first + i) >> 1)..], palette, span[i..]);
+            PaletteExpander.Expand<TPixel, PaletteExpander.Index4Operator>(packed[((first + i) >> 1)..], palette, span[i..]);
             first += span.Length;
         }
     }
@@ -241,7 +241,7 @@ internal ref struct BmpRleWriter<TPixel>
     /// <returns>The image row, or an empty span when <paramref name="storedRow"/> is past the last row.</returns>
     private readonly Span<TPixel> RowOf(int storedRow)
     {
-        if (storedRow >= this.height || this.width == 0)
+        if (storedRow >= this.height)
         {
             return default;
         }

@@ -25,7 +25,7 @@ public partial class CompandingTests
 
     // PQ and HLG expose extended component conversion, but not the precision-selected SDR table APIs above.
     // Original libjxl v0.13.0, revision 91837342b24034078780b687f57f670a7def8153.
-    // TF_PQ_Base and TF_HLG_Base supply these independent fixed component equations and samples.
+    // Its PQ and HLG transfer functions supply these independent fixed component equations and samples.
     private static readonly Vector3[] NativeTransferInputs =
     [
         new(-0F, 0F, 9.999999747e-05F),
@@ -129,7 +129,7 @@ public partial class CompandingTests
                 actual[i] = samples[i % samples.Length];
             }
 
-            TensorPrimitives_.Invoke(actual, operation);
+            TensorPrimitives_.Invoke<TensorPrimitives_.PowOperator, TensorPrimitives_.PowOperator>(actual, actual, operation);
 
             for (int i = 0; i < actual.Length; i++)
             {
@@ -162,18 +162,27 @@ public partial class CompandingTests
             for (int i = 0; i < actual.Length; i++)
             {
                 // Exact squares test the traversal without introducing transfer-curve approximation error.
+                // The signed power curve keeps the sign of the negative component.
                 actual[i] = new Vector4(0.5F, 2F, -3F, alpha[i % alpha.Length]);
             }
 
-            CompandingUtilities.Compand(actual, operation, PixelColorRange.Extended);
+            CompandingUtilities.Expand<CompandingUtilities.SymmetricCurve<GammaCompanding.Curve, TensorPrimitives_.PowOperator>, TensorPrimitives_.PowOperator>(
+                actual,
+                operation,
+                PixelColorRange.Extended);
 
             for (int i = 0; i < actual.Length; i++)
             {
                 float inputAlpha = alpha[i % alpha.Length];
-                Vector4 single = CompandingUtilities.Compand(new Vector4(0.5F, 2F, -3F, inputAlpha), operation, PixelColorRange.Extended);
+                Vector4 single = CompandingUtilities.Expand<
+                    CompandingUtilities.SymmetricCurve<GammaCompanding.Curve, TensorPrimitives_.PowOperator>,
+                    TensorPrimitives_.PowOperator>(
+                        new Vector4(0.5F, 2F, -3F, inputAlpha),
+                        operation,
+                        PixelColorRange.Extended);
 
-                Assert.Equal(new Vector3(0.25F, 4F, 9F), new Vector3(actual[i].X, actual[i].Y, actual[i].Z));
-                Assert.Equal(new Vector3(0.25F, 4F, 9F), new Vector3(single.X, single.Y, single.Z));
+                Assert.Equal(new Vector3(0.25F, 4F, -9F), new Vector3(actual[i].X, actual[i].Y, actual[i].Z));
+                Assert.Equal(new Vector3(0.25F, 4F, -9F), new Vector3(single.X, single.Y, single.Z));
                 Assert.Equal(BitConverter.SingleToInt32Bits(inputAlpha), BitConverter.SingleToInt32Bits(actual[i].W));
                 Assert.Equal(BitConverter.SingleToInt32Bits(inputAlpha), BitConverter.SingleToInt32Bits(single.W));
             }

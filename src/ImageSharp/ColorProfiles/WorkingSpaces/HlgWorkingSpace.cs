@@ -6,7 +6,6 @@ using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using System.Runtime.Intrinsics;
 using SixLabors.ImageSharp.ColorProfiles.Companding;
-using SixLabors.ImageSharp.Common.Helpers;
 using SixLabors.ImageSharp.PixelFormats;
 
 namespace SixLabors.ImageSharp.ColorProfiles.WorkingSpaces;
@@ -127,9 +126,9 @@ public sealed partial class HlgWorkingSpace : RgbWorkingSpace
                 operation.Invoke(ref red, ref green, ref blue);
 
                 // Bound once, after both the component curve and the luminance adjustment. Alpha never enters either operation.
-                red = CompandingUtilities.Compand(red, default(TensorPrimitives_.IdentityOperator), PixelColorRange.Extended);
-                green = CompandingUtilities.Compand(green, default(TensorPrimitives_.IdentityOperator), PixelColorRange.Extended);
-                blue = CompandingUtilities.Compand(blue, default(TensorPrimitives_.IdentityOperator), PixelColorRange.Extended);
+                red = CompandingUtilities.Expand<CompandingUtilities.IdentityCurve>(red, PixelColorRange.Extended);
+                green = CompandingUtilities.Expand<CompandingUtilities.IdentityCurve>(green, PixelColorRange.Extended);
+                blue = CompandingUtilities.Expand<CompandingUtilities.IdentityCurve>(blue, PixelColorRange.Extended);
                 SimdUtils.Interleave4(red, green, blue, alpha, ref Unsafe.Add(ref target, (nuint)i * 4));
             }
         }
@@ -151,9 +150,9 @@ public sealed partial class HlgWorkingSpace : RgbWorkingSpace
                 operation.Invoke(ref red, ref green, ref blue);
 
                 // Bound once, after both the component curve and the luminance adjustment. Alpha never enters either operation.
-                red = CompandingUtilities.Compand(red, default(TensorPrimitives_.IdentityOperator), PixelColorRange.Extended);
-                green = CompandingUtilities.Compand(green, default(TensorPrimitives_.IdentityOperator), PixelColorRange.Extended);
-                blue = CompandingUtilities.Compand(blue, default(TensorPrimitives_.IdentityOperator), PixelColorRange.Extended);
+                red = CompandingUtilities.Expand<CompandingUtilities.IdentityCurve>(red, PixelColorRange.Extended);
+                green = CompandingUtilities.Expand<CompandingUtilities.IdentityCurve>(green, PixelColorRange.Extended);
+                blue = CompandingUtilities.Expand<CompandingUtilities.IdentityCurve>(blue, PixelColorRange.Extended);
                 SimdUtils.Interleave4(red, green, blue, alpha, ref Unsafe.Add(ref target, (nuint)i * 4));
             }
         }
@@ -175,9 +174,9 @@ public sealed partial class HlgWorkingSpace : RgbWorkingSpace
                 operation.Invoke(ref red, ref green, ref blue);
 
                 // Bound once, after both the component curve and the luminance adjustment. Alpha never enters either operation.
-                red = CompandingUtilities.Compand(red, default(TensorPrimitives_.IdentityOperator), PixelColorRange.Extended);
-                green = CompandingUtilities.Compand(green, default(TensorPrimitives_.IdentityOperator), PixelColorRange.Extended);
-                blue = CompandingUtilities.Compand(blue, default(TensorPrimitives_.IdentityOperator), PixelColorRange.Extended);
+                red = CompandingUtilities.Expand<CompandingUtilities.IdentityCurve>(red, PixelColorRange.Extended);
+                green = CompandingUtilities.Expand<CompandingUtilities.IdentityCurve>(green, PixelColorRange.Extended);
+                blue = CompandingUtilities.Expand<CompandingUtilities.IdentityCurve>(blue, PixelColorRange.Extended);
                 SimdUtils.Interleave4(red, green, blue, alpha, ref Unsafe.Add(ref target, (nuint)i * 4));
             }
         }
@@ -200,6 +199,6 @@ public sealed partial class HlgWorkingSpace : RgbWorkingSpace
         where TOperator : struct, IColorOperator
     {
         operation.Invoke(ref vector.X, ref vector.Y, ref vector.Z);
-        return CompandingUtilities.Compand(vector, default(TensorPrimitives_.IdentityOperator), PixelColorRange.Extended);
+        return CompandingUtilities.Expand<CompandingUtilities.IdentityCurve>(vector, PixelColorRange.Extended);
     }
 }

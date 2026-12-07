@@ -84,6 +84,7 @@ internal sealed class TiffLzwDecoder
     private int bitMask;
     private int maxString;
     private bool eofReached;
+    private int bytesLeft;
     private int nextData;
     private int nextBits;
 
@@ -92,12 +93,14 @@ internal sealed class TiffLzwDecoder
     /// and sets the stream, where the compressed data should be read from.
     /// </summary>
     /// <param name="stream">The stream to read from.</param>
+    /// <param name="byteCount">The byte count of the compressed data. The stream has these bytes.</param>
     /// <exception cref="ArgumentNullException"><paramref name="stream" /> is null.</exception>
-    public TiffLzwDecoder(Stream stream)
+    public TiffLzwDecoder(Stream stream, int byteCount)
     {
         Guard.NotNull(stream, nameof(stream));
 
         this.stream = stream;
+        this.bytesLeft = byteCount;
 
         // TODO: Investigate a manner by which we can avoid this allocation.
         this.table = new LzwString[TableSize];
@@ -123,7 +126,11 @@ internal sealed class TiffLzwDecoder
     /// Decodes and decompresses all pixel indices from the stream.
     /// </summary>
     /// <param name="pixels">The pixel array to decode to.</param>
-    public void DecodePixels(Span<byte> pixels)
+    /// <returns>
+    /// The count of the decoded bytes. If the decoder found a code that is not valid, or if the data ended early, the count is less than the length of
+    /// <paramref name="pixels"/>. The decoder does not change the bytes after that count.
+    /// </returns>
+    public int DecodePixels(Span<byte> pixels)
     {
         // Adapted from the pseudo-code example found in the TIFF 6.0 Specification, 1992.
         // See Section 13: "LZW Compression"/"LZW Decoding", page 61+
@@ -135,16 +142,24 @@ internal sealed class TiffLzwDecoder
             if (code == ClearCode)
             {
                 this.Init();
-                code = this.GetNextCode();
+
+                // A Clear code can follow a Clear code. The decoder skips these codes, as libtiff does.
+                do
+                {
+                    code = this.GetNextCode();
+                }
+                while (code == ClearCode);
 
                 if (code == EoiCode)
                 {
                     break;
                 }
 
-                if (this.table[code] == null)
+                // Init resets the table length but keeps the old entries. Thus a code after the clear code must be in the
+                // new table, not only have an entry. Codes 256 and 257 have no entry.
+                if (!this.IsInTable(code) || this.table[code] == null)
                 {
-                    TiffThrowHelper.ThrowImageFormatException($"Corrupted TIFF LZW: code {code} (table size: {this.tableLength})");
+                    return offset;
                 }
 
                 offset += this.table[code].WriteTo(pixels, offset);
@@ -153,21 +168,36 @@ internal sealed class TiffLzwDecoder
             {
                 if (this.table[this.oldCode] == null)
                 {
-                    TiffThrowHelper.ThrowImageFormatException($"Corrupted TIFF LZW: code {this.oldCode} (table size: {this.tableLength})");
+                    return offset;
                 }
 
+                bool added;
                 if (this.IsInTable(code))
                 {
                     offset += this.table[code].WriteTo(pixels, offset);
 
-                    this.AddStringToTable(this.table[this.oldCode].Concatenate(this.table[code].FirstChar));
+                    added = this.AddStringToTable(this.table[this.oldCode].Concatenate(this.table[code].FirstChar));
                 }
-                else
+                else if (code == this.tableLength)
                 {
+                    // The code is the next table entry, which the decoder does not have yet. It is the old string and
+                    // the first byte of the old string. See TIFF 6.0 specification, section 13, LZW Decoding, page 61:
+                    // https://www.itu.int/itudoc/itu-t/com16/tiff-fx/docs/tiff6.pdf
                     LzwString outString = this.table[this.oldCode].Concatenate(this.table[this.oldCode].FirstChar);
 
                     offset += outString.WriteTo(pixels, offset);
-                    this.AddStringToTable(outString);
+                    added = this.AddStringToTable(outString);
+                }
+                else
+                {
+                    // A code after the next table entry is not valid data.
+                    return offset;
+                }
+
+                // A full table and no clear code is not valid data. The pixels of this code stay.
+                if (!added)
+                {
+                    return offset;
                 }
             }
 
@@ -178,13 +208,21 @@ internal sealed class TiffLzwDecoder
                 break;
             }
         }
+
+        return offset;
     }
 
-    private void AddStringToTable(LzwString lzwString)
+    /// <summary>
+    /// Adds a string to the table.
+    /// </summary>
+    /// <param name="lzwString">The string.</param>
+    /// <returns><see langword="true"/> if the table has room for the string. Else <see langword="false"/>.</returns>
+    private bool AddStringToTable(LzwString lzwString)
     {
-        if (this.tableLength > this.table.Length)
+        // The table has TableSize entries, so a full table has no index for the next string.
+        if (this.tableLength >= this.table.Length)
         {
-            TiffThrowHelper.ThrowImageFormatException($"TIFF LZW with more than {MaxBits} bits per code encountered (table overflow)");
+            return false;
         }
 
         this.table[this.tableLength++] = lzwString;
@@ -207,6 +245,8 @@ internal sealed class TiffLzwDecoder
         {
             this.maxString = lzwString.Length;
         }
+
+        return true;
     }
 
     private int GetNextCode()
@@ -216,26 +256,28 @@ internal sealed class TiffLzwDecoder
             return EoiCode;
         }
 
-        int read = this.stream.ReadByte();
-        if (read < 0)
+        // The data ends at the byte count. libtiff ends the data in the same way, at the count of the bits that remain. The stream has these bytes. Thus each
+        // read gives a byte.
+        if (this.bytesLeft == 0)
         {
             this.eofReached = true;
             return EoiCode;
         }
 
-        this.nextData = (this.nextData << 8) | read;
+        this.bytesLeft--;
+        this.nextData = (this.nextData << 8) | this.stream.ReadByte();
         this.nextBits += 8;
 
         if (this.nextBits < this.bitsPerCode)
         {
-            read = this.stream.ReadByte();
-            if (read < 0)
+            if (this.bytesLeft == 0)
             {
                 this.eofReached = true;
                 return EoiCode;
             }
 
-            this.nextData = (this.nextData << 8) | read;
+            this.bytesLeft--;
+            this.nextData = (this.nextData << 8) | this.stream.ReadByte();
             this.nextBits += 8;
         }
 

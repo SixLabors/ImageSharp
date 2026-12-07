@@ -5,6 +5,7 @@ using System.Numerics;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using System.Runtime.Intrinsics;
+using SixLabors.ImageSharp.Common.Helpers;
 
 namespace SixLabors.ImageSharp.PixelFormats;
 
@@ -21,11 +22,6 @@ public partial struct La16 : IPixel<La16>, IPackedVector<ushort>
     /// The maximum byte value.
     /// </summary>
     private static readonly Vector4 MaxBytes = Vector128.Create(255f).AsVector4();
-
-    /// <summary>
-    /// The half vector value.
-    /// </summary>
-    private static readonly Vector4 Half = Vector128.Create(.5f).AsVector4();
 
     /// <summary>
     /// Gets or sets the luminance component.
@@ -187,6 +183,10 @@ public partial struct La16 : IPixel<La16>, IPackedVector<ushort>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public static La16 FromBgra5551(Bgra5551 source) => FromScaledVector4(source.ToScaledVector4());
 
+    /// <inheritdoc />
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public static La16 FromBgr565(Bgr565 source) => FromScaledVector4(source.ToScaledVector4());
+
     /// <inheritdoc/>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public static La16 FromBgr24(Bgr24 source) => new(ColorNumerics.Get8BitBT709Luminance(source.R, source.G, source.B), byte.MaxValue);
@@ -239,14 +239,20 @@ public partial struct La16 : IPixel<La16>, IPackedVector<ushort>
     /// <inheritdoc />
     public override readonly int GetHashCode() => this.PackedValue.GetHashCode();
 
+    /// <summary>
+    /// Packs a <see cref="Vector4"/> into a color. The X, Y and Z components give the 8-bit BT.709 luminance. The W component gives alpha.
+    /// Each component scales from [0, 1] to [0, 255], clamps, and rounds to the nearest integer, with ties to even, before the luminance calculation.
+    /// </summary>
+    /// <param name="vector">The vector containing the values to pack.</param>
+    /// <returns>The packed color.</returns>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     private static La16 Pack(Vector4 vector)
     {
         vector *= MaxBytes;
-        vector += Half;
         vector = ColorNumerics.ClampToFinite(vector, Vector4.Zero, MaxBytes);
 
-        Vector128<byte> result = Vector128.ConvertToInt32(vector.AsVector128()).AsByte();
+        // Round to the nearest integer, with ties to even, as the bulk byte packer does.
+        Vector128<byte> result = Vector128_.ConvertToInt32RoundToEven(vector.AsVector128()).AsByte();
         byte l = ColorNumerics.Get8BitBT709Luminance(result.GetElement(0), result.GetElement(4), result.GetElement(8));
         byte a = result.GetElement(12);
 

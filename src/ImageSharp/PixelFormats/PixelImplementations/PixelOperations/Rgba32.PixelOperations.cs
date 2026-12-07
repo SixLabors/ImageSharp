@@ -14,7 +14,7 @@ public partial struct Rgba32
     /// <summary>
     /// <see cref="PixelOperations{TPixel}"/> implementation optimized for <see cref="Rgba32"/>.
     /// </summary>
-    internal partial class PixelOperations : RgbaCompatiblePixelOperations<Rgba32>
+    internal partial class PixelOperations : Rgba32CompatiblePixelOperations<Rgba32, XYZWShuffle4>
     {
         /// <inheritdoc />
         public override void ToUnassociatedVector4(Configuration configuration, ReadOnlySpan<Rgba32> source, Span<Vector4> destination)
@@ -56,6 +56,21 @@ public partial struct Rgba32
             GuardPackFromRgbPlanes(greenChannel, blueChannel, destination, count);
 
             SimdUtils.PackFromRgbPlanes(redChannel, greenChannel, blueChannel, destination);
+        }
+
+        /// <inheritdoc />
+        internal override void PackFromRgbaPlanes(
+            Configuration configuration,
+            ReadOnlySpan<byte> redChannel,
+            ReadOnlySpan<byte> greenChannel,
+            ReadOnlySpan<byte> blueChannel,
+            ReadOnlySpan<byte> alphaChannel,
+            Span<Rgba32> destination)
+        {
+            int count = redChannel.Length;
+            GuardPackFromRgbaPlanes(greenChannel, blueChannel, alphaChannel, destination, count);
+
+            SimdUtils.PackFromRgbaPlanes(redChannel, greenChannel, blueChannel, alphaChannel, destination);
         }
     }
 }

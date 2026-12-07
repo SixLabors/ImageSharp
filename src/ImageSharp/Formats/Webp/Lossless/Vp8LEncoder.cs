@@ -6,7 +6,9 @@ using System.Buffers;
 using System.Numerics;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
+using System.Runtime.Intrinsics;
 using SixLabors.ImageSharp.ColorProfiles;
+using SixLabors.ImageSharp.Compression;
 using SixLabors.ImageSharp.Formats.Webp.BitWriter;
 using SixLabors.ImageSharp.Formats.Webp.Chunks;
 using SixLabors.ImageSharp.Formats.Webp.ColorConverters;
@@ -25,13 +27,19 @@ namespace SixLabors.ImageSharp.Formats.Webp.Lossless;
 internal class Vp8LEncoder : IDisposable
 {
     /// <summary>
-    /// Scratch buffer to reduce allocations.
+    /// The code lengths of the Huffman code that stores the code lengths of a full Huffman code.
     /// </summary>
-    private InlineArray256<int> scratch; // mutable struct, don't make readonly
+    private readonly byte[] codeLengthBitDepth = new byte[WebpConstants.CodeLengthCodes];
 
-    private readonly int[][] histoArgb = [new int[256], new int[256], new int[256], new int[256]];
+    /// <summary>
+    /// The codes of the Huffman code that stores the code lengths of a full Huffman code.
+    /// </summary>
+    private readonly short[] codeLengthBitDepthSymbols = new short[WebpConstants.CodeLengthCodes];
 
-    private readonly int[][] bestHisto = [new int[256], new int[256], new int[256], new int[256]];
+    /// <summary>
+    /// The histogram of the code length tokens of a full Huffman code.
+    /// </summary>
+    private readonly uint[] codeLengthHistogram = new uint[WebpConstants.CodeLengthCodes + 1];
 
     /// <summary>
     /// The <see cref="MemoryAllocator"/> to use for buffer allocations.
@@ -44,9 +52,10 @@ internal class Vp8LEncoder : IDisposable
     private readonly Configuration configuration;
 
     /// <summary>
-    /// Maximum number of reference blocks the image will be segmented into.
+    /// The working copy of the input. A config that maps the palette, applies the near-lossless step, or is one of several configs
+    /// writes its working image here, because the input must stay unchanged for the next config.
     /// </summary>
-    private const int MaxRefsBlockPerImage = 16;
+    private Buffer2D<uint> workingCopy;
 
     /// <summary>
     /// A bit writer for writing lossless webp streams.
@@ -64,8 +73,8 @@ internal class Vp8LEncoder : IDisposable
     private readonly WebpEncodingMethod method;
 
     /// <summary>
-    /// Flag indicating whether to preserve the exact RGB values under transparent area. Otherwise, discard this invisible
-    /// RGB information for better compression.
+    /// The mode for the RGB values of transparent pixels. <see cref="TransparentColorMode.Clear"/> sets all components
+    /// of each source pixel with zero alpha to zero before the encode.
     /// </summary>
     private readonly TransparentColorMode transparentColorMode;
 
@@ -84,10 +93,19 @@ internal class Vp8LEncoder : IDisposable
     /// </summary>
     private readonly int nearLosslessQuality;
 
+    /// <summary>
+    /// A palette with fewer colors than this value maps the pixels with a linear search. A larger palette uses a hash table.
+    /// </summary>
     private const int ApplyPaletteGreedyMax = 4;
 
+    /// <summary>
+    /// The log2 of the number of entries in the hash table that maps a color to its palette index.
+    /// </summary>
     private const int PaletteInvSizeBits = 11;
 
+    /// <summary>
+    /// The number of entries in the hash table that maps a color to its palette index.
+    /// </summary>
     private const int PaletteInvSize = 1 << PaletteInvSizeBits;
 
     /// <summary>
@@ -100,8 +118,7 @@ internal class Vp8LEncoder : IDisposable
     /// <param name="quality">The encoding quality.</param>
     /// <param name="skipMetadata">Whether to skip metadata encoding.</param>
     /// <param name="method">Quality/speed trade-off (0=fast, 6=slower-better).</param>
-    /// <param name="transparentColorMode">Flag indicating whether to preserve the exact RGB values under transparent area.
-    /// Otherwise, discard this invisible RGB information for better compression.</param>
+    /// <param name="transparentColorMode">The mode for the RGB values of transparent pixels.</param>
     /// <param name="nearLossless">Indicating whether near lossless mode should be used.</param>
     /// <param name="nearLosslessQuality">The near lossless quality. The range is 0 (maximum preprocessing) to 100 (no preprocessing, the default).</param>
     public Vp8LEncoder(
@@ -117,7 +134,6 @@ internal class Vp8LEncoder : IDisposable
         int nearLosslessQuality)
     {
         int pixelCount = width * height;
-        int initialSize = pixelCount * 2;
 
         this.memoryAllocator = memoryAllocator;
         this.configuration = configuration;
@@ -127,37 +143,67 @@ internal class Vp8LEncoder : IDisposable
         this.transparentColorMode = transparentColorMode;
         this.nearLossless = nearLossless;
         this.nearLosslessQuality = Math.Clamp(nearLosslessQuality, 0, 100);
-        this.bitWriter = new Vp8LBitWriter(initialSize);
-        this.Bgra = memoryAllocator.Allocate<uint>(pixelCount);
-        this.EncodedData = memoryAllocator.Allocate<uint>(pixelCount);
+
+        // The image planes come from the pool in buffers of whole rows, so a large image causes no unpooled memory.
+        this.Bgra = memoryAllocator.Allocate2D<uint>(width, height);
+        this.EncodedData = this.Bgra;
         this.Palette = memoryAllocator.Allocate<uint>(WebpConstants.MaxPaletteSize);
-        this.Refs = new Vp8LBackwardRefs[3];
-        this.HashChain = new Vp8LHashChain(memoryAllocator, pixelCount);
+        this.Refs = new Vp8LBackwardReferences[4];
+        this.HashChain = new Vp8LHashChain(memoryAllocator, width, height);
 
         for (int i = 0; i < this.Refs.Length; i++)
         {
-            this.Refs[i] = new Vp8LBackwardRefs(memoryAllocator, pixelCount);
+            this.Refs[i] = new Vp8LBackwardReferences(memoryAllocator, pixelCount);
         }
     }
 
-    // RFC 1951 will calm you down if you are worried about this funny sequence.
-    // This sequence is tuned from that, but more weighted for lower symbol count,
-    // and more spiking histograms.
-    // This uses C#'s compiler optimization to refer to assembly's static data directly.
+    /// <summary>
+    /// Defines a hash of a palette color for the table that maps a color to its palette index.
+    /// </summary>
+    private interface IPaletteHashOperator
+    {
+        /// <summary>
+        /// Hashes a color.
+        /// </summary>
+        /// <param name="color">The ARGB color.</param>
+        /// <returns>The hash, less than <see cref="PaletteInvSize"/>.</returns>
+        public static abstract uint Hash(uint color);
+    }
+
+    /// <summary>
+    /// Gets the order in which the code lengths of the code length code are stored.
+    /// </summary>
+    /// <remarks>
+    /// The order starts from the code length code order of RFC 1951. It gives more weight to low symbol counts and to histograms with peaks.
+    /// </remarks>
     private static ReadOnlySpan<byte> StorageOrder => [17, 18, 0, 1, 2, 3, 4, 5, 16, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15];
 
-    // This uses C#'s compiler optimization to refer to assembly's static data directly.
-    private static ReadOnlySpan<byte> Order => [1, 2, 0, 3];
+    /// <summary>
+    /// Gets the histogram indices of the red and blue histograms of each entropy mode, from <see cref="EntropyIndex.Direct"/> to
+    /// <see cref="EntropyIndex.Palette"/>. Entry 2 * k is the red histogram of mode k, and entry 2 * k + 1 its blue histogram.
+    /// </summary>
+    /// <remarks>
+    /// The data comes from the static data of the assembly, so the property allocates no memory.
+    /// </remarks>
+    private static ReadOnlySpan<byte> RedAndBlueHistogramPairs =>
+    [
+        (byte)HistogramIndex.HistoRed, (byte)HistogramIndex.HistoBlue,
+        (byte)HistogramIndex.HistoRedPred, (byte)HistogramIndex.HistoBluePred,
+        (byte)HistogramIndex.HistoRedSubGreen, (byte)HistogramIndex.HistoBlueSubGreen,
+        (byte)HistogramIndex.HistoRedPredSubGreen, (byte)HistogramIndex.HistoBluePredSubGreen,
+        (byte)HistogramIndex.HistoRed, (byte)HistogramIndex.HistoBlue
+    ];
 
     /// <summary>
-    /// Gets the memory for the image data as packed bgra values.
+    /// Gets the input image as packed bgra values. The plane has the size of the current image.
     /// </summary>
-    public IMemoryOwner<uint> Bgra { get; }
+    public Buffer2D<uint> Bgra { get; private set; }
 
     /// <summary>
-    /// Gets the memory for the encoded output image data.
+    /// Gets the working image that the transforms change and the entropy coding reads. It has the current width.
+    /// It is <see cref="Bgra"/> when the transforms can change the input in place. Otherwise it is <see cref="workingCopy"/>.
     /// </summary>
-    public IMemoryOwner<uint> EncodedData { get; }
+    public Buffer2D<uint> EncodedData { get; private set; }
 
     /// <summary>
     /// Gets or sets the scratch memory for bgra rows used for predictions.
@@ -180,9 +226,9 @@ internal class Vp8LEncoder : IDisposable
     public int TransformBits { get; set; }
 
     /// <summary>
-    /// Gets or sets the transform data.
+    /// Gets or sets the transform image of the predictor or the cross color transform. It has the size of the transform image.
     /// </summary>
-    public IMemoryOwner<uint> TransformData { get; set; }
+    public Buffer2D<uint> TransformData { get; set; }
 
     /// <summary>
     /// Gets or sets the cache bits. If equal to 0, don't use color cache.
@@ -220,9 +266,10 @@ internal class Vp8LEncoder : IDisposable
     public IMemoryOwner<uint> Palette { get; }
 
     /// <summary>
-    /// Gets the backward references.
+    /// Gets the four backward reference buffers. <see cref="EncodeImage"/> uses slot 0 for the references with a color cache, slot 1 for the
+    /// references without one, and slots 2 and 3 as working buffers and for the histogram image.
     /// </summary>
-    public Vp8LBackwardRefs[] Refs { get; }
+    public Vp8LBackwardReferences[] Refs { get; }
 
     /// <summary>
     /// Gets the hash chain.
@@ -267,6 +314,16 @@ internal class Vp8LEncoder : IDisposable
         return vp8x;
     }
 
+    /// <summary>
+    /// Writes the chunks after the image data: the EXIF and XMP metadata, unless metadata is skipped. When the image has alpha and a VP8X header
+    /// was written, the method updates the alpha flag of that header.
+    /// </summary>
+    /// <typeparam name="TPixel">The pixel format.</typeparam>
+    /// <param name="image">The image that holds the metadata.</param>
+    /// <param name="vp8x">The VP8X header that was written, or the default value when no VP8X header was written.</param>
+    /// <param name="hasAlpha">Whether the encoded image has alpha.</param>
+    /// <param name="stream">The output stream.</param>
+    /// <param name="initialPosition">The stream position before the encode started.</param>
     public void EncodeFooter<TPixel>(Image<TPixel> image, in WebpVp8X vp8x, bool hasAlpha, Stream stream, long initialPosition)
         where TPixel : unmanaged, IPixel<TPixel>
     {
@@ -292,7 +349,6 @@ internal class Vp8LEncoder : IDisposable
     /// <param name="hasAnimation">Flag indicating, if an animation parameter is present.</param>
     /// <param name="converter">The return transform from sRGB to the encoded profile, or null.</param>
     /// <param name="vectors">Reusable straight RGBA row scratch.</param>
-    /// <param name="rgb">Reusable RGB transform scratch.</param>
     /// <returns>A <see cref="bool"/> indicating whether the frame contains an alpha channel.</returns>
     public bool Encode<TPixel>(
         ImageFrame<TPixel> frame,
@@ -301,12 +357,16 @@ internal class Vp8LEncoder : IDisposable
         Stream stream,
         bool hasAnimation,
         ColorProfileConverter converter,
-        Span<Vector4> vectors,
-        Span<Rgb> rgb)
+        Span<Vector4> vectors)
         where TPixel : unmanaged, IPixel<TPixel>
     {
         // Convert image pixels to bgra array.
-        bool hasAlpha = this.ConvertPixelsToBgra(frame.PixelBuffer.GetRegion(bounds), converter, vectors, rgb);
+        bool hasAlpha = this.ConvertPixelsToBgra(frame.PixelBuffer.GetRegion(bounds), converter, vectors);
+
+        // Start with room for 16 bits for each pixel, so most images need no growth. An animation encodes each frame with the same encoder,
+        // so the writer of the previous frame goes back to the pool first.
+        this.bitWriter?.Dispose();
+        this.bitWriter = new Vp8LBitWriter(this.memoryAllocator, bounds.Width * bounds.Height * 2);
 
         // Write the image size.
         this.WriteImageSize(bounds.Width, bounds.Height);
@@ -348,35 +408,40 @@ internal class Vp8LEncoder : IDisposable
     /// <summary>
     /// Encodes the alpha image data using the webp lossless compression.
     /// </summary>
-    /// <typeparam name="TPixel">The type of the pixel.</typeparam>
-    /// <param name="frame">The alpha-pixel data to encode from.</param>
-    /// <param name="alphaData">The destination buffer to write the encoded alpha data to.</param>
-    /// <returns>The size of the compressed data in bytes.
-    /// If the size of the data is the same as the pixel count, the compression would not yield in smaller data and is left uncompressed.
+    /// <remarks>
+    /// The caller fills <see cref="Bgra"/> with one packed pixel for each alpha value before the call.
+    /// Each pixel holds the alpha value in the green channel, and the other channels are zero.
+    /// ALPH stores coverage only, so no RGB profile applies to these pixels.
+    /// </remarks>
+    /// <param name="width">The image width.</param>
+    /// <param name="height">The image height.</param>
+    /// <param name="size">Receives the size of the compressed data in bytes, or 0 when the method returns null.</param>
+    /// <returns>
+    /// The compressed data, or null when the compressed data is larger than the pixel count. The caller owns and disposes the data.
     /// </returns>
-    public int EncodeAlphaImageData<TPixel>(Buffer2DRegion<TPixel> frame, IMemoryOwner<byte> alphaData)
-        where TPixel : unmanaged, IPixel<TPixel>
+    public IMemoryOwner<byte> EncodeAlphaImageData(int width, int height, out int size)
     {
-        int width = frame.Width;
-        int height = frame.Height;
         int pixelCount = width * height;
 
-        // Convert image pixels to bgra array.
-        // ALPH stores coverage only; its lossless compression must not apply the image's RGB profile.
-        this.ConvertPixelsToBgra(frame, null, [], []);
+        // Start with room for 1 bit for each alpha value. Alpha planes usually compress well, and the writer grows when necessary.
+        // A writer of an earlier encode goes back to the pool first.
+        this.bitWriter?.Dispose();
+        this.bitWriter = new Vp8LBitWriter(this.memoryAllocator, pixelCount >> 3);
 
         // The image-stream will NOT contain any headers describing the image dimension, the dimension is already known.
         this.EncodeStream(width, height);
         this.bitWriter.Finish();
-        int size = this.bitWriter.NumBytes;
-        if (size >= pixelCount)
+        size = this.bitWriter.NumBytes;
+        if (size > pixelCount)
         {
-            // Compressing would not yield in smaller data -> leave the data uncompressed.
-            return pixelCount;
+            // The compressed data is larger than the plane, so the plane stays uncompressed. Data of equal size stays compressed, as in libwebp.
+            size = 0;
+            return null;
         }
 
-        this.bitWriter.WriteToBuffer(alphaData.GetSpan());
-        return size;
+        IMemoryOwner<byte> data = this.memoryAllocator.Allocate<byte>(size);
+        this.bitWriter.WriteToBuffer(data.GetSpan());
+        return data;
     }
 
     /// <summary>
@@ -410,107 +475,137 @@ internal class Vp8LEncoder : IDisposable
     /// <param name="height">The image frame height.</param>
     private void EncodeStream(int width, int height)
     {
-        Span<uint> bgra = this.Bgra.GetSpan();
-        Span<uint> encodedData = this.EncodedData.GetSpan();
+        Buffer2D<uint> bgra = this.Bgra;
         bool lowEffort = this.method == 0;
 
         // Analyze image (entropy, numPalettes etc).
-        CrunchConfig[] crunchConfigs = this.EncoderAnalyze(bgra, width, height, out bool redAndBlueAlwaysZero);
+        CrunchConfiguration[] crunchConfigs = this.EncoderAnalyze(bgra, width, height, out bool redAndBlueAlwaysZero);
 
         int bestSize = 0;
-        Vp8LBitWriter bitWriterInit = this.bitWriter;
-        Vp8LBitWriter bitWriterBest = this.bitWriter.Clone();
-        bool isFirstConfig = true;
-        foreach (CrunchConfig crunchConfig in crunchConfigs)
+
+        // Each config restarts at the same write position. A clone has the same bytes before that position, so the position is valid for both writers.
+        (ulong Bits, int Used, int Cur) bitWriterInit = this.bitWriter.Position;
+
+        // A second writer keeps the best result only when more than one config is encoded.
+        // With one config, the result stays in the current writer, so no clone is necessary.
+        bool multipleConfigs = crunchConfigs.Length > 1;
+        Vp8LBitWriter bitWriterBest = multipleConfigs ? this.bitWriter.Clone() : null;
+
+        // The encoder disposes its current writer. The second writer is released here, also when an encode throws.
+        try
         {
-            bgra.CopyTo(encodedData);
-            const bool useCache = true;
-            this.UsePalette = crunchConfig.EntropyIdx is EntropyIx.Palette or EntropyIx.PaletteAndSpatial;
-            this.UseSubtractGreenTransform = crunchConfig.EntropyIdx is EntropyIx.SubGreen or EntropyIx.SpatialSubGreen;
-            this.UsePredictorTransform = crunchConfig.EntropyIdx is EntropyIx.Spatial or EntropyIx.SpatialSubGreen;
-            if (lowEffort)
+            bool isFirstConfig = true;
+            foreach (CrunchConfiguration crunchConfig in crunchConfigs)
             {
-                this.UseCrossColorTransform = false;
-            }
-            else
-            {
-                this.UseCrossColorTransform = !redAndBlueAlwaysZero && this.UsePredictorTransform;
-            }
+                const bool useCache = true;
+                this.UsePalette = crunchConfig.EntropyIdx is EntropyIndex.Palette or EntropyIndex.PaletteAndSpatial;
+                this.UseSubtractGreenTransform = crunchConfig.EntropyIdx is EntropyIndex.SubGreen or EntropyIndex.SpatialSubGreen;
+                this.UsePredictorTransform = crunchConfig.EntropyIdx is EntropyIndex.Spatial or EntropyIndex.SpatialSubGreen;
+                if (lowEffort)
+                {
+                    this.UseCrossColorTransform = false;
+                }
+                else
+                {
+                    this.UseCrossColorTransform = !redAndBlueAlwaysZero && this.UsePredictorTransform;
+                }
 
-            this.AllocateTransformBuffer(width, height);
+                this.AllocateTransformBuffer(width, height);
 
-            // Reset any parameter in the encoder that is set in the previous iteration.
-            this.CacheBits = 0;
-            this.ClearRefs();
+                // Reset any parameter in the encoder that is set in the previous iteration.
+                this.CacheBits = 0;
+                this.ClearRefs();
 
-            if (this.nearLossless)
-            {
                 // Apply near-lossless preprocessing.
-                bool useNearLossless = this.nearLosslessQuality < 100 && !this.UsePalette && !this.UsePredictorTransform;
+                bool useNearLossless = this.nearLossless && this.nearLosslessQuality < 100 && !this.UsePalette && !this.UsePredictorTransform;
                 if (useNearLossless)
                 {
-                    this.AllocateTransformBuffer(width, height);
-                    NearLosslessEnc.ApplyNearLossless(width, height, this.nearLosslessQuality, bgra, bgra, width);
+                    // The encoder reads the working copy, so the adjusted pixels go there.
+                    this.EncodedData = this.GetWorkingCopy(width, height);
+                    NearLosslessEncoder.ApplyNearLossless(this.memoryAllocator, width, height, this.nearLosslessQuality, bgra, this.EncodedData);
                 }
-            }
 
-            // Encode palette.
-            if (this.UsePalette)
-            {
-                this.EncodePalette(lowEffort);
-                this.MapImageFromPalette(width, height);
-
-                // If using a color cache, do not have it bigger than the number of colors.
-                if (useCache && this.PaletteSize < 1 << WebpConstants.MaxColorCacheBits)
+                // Encode palette.
+                if (this.UsePalette)
                 {
-                    this.CacheBits = BitOperations.Log2((uint)this.PaletteSize) + 1;
+                    this.EncodePalette(lowEffort);
+                    this.MapImageFromPalette(width, height);
+
+                    // If using a color cache, do not have it bigger than the number of colors.
+                    if (useCache && this.PaletteSize < 1 << WebpConstants.MaxColorCacheBits)
+                    {
+                        this.CacheBits = BitOperations.Log2((uint)this.PaletteSize) + 1;
+                    }
                 }
+                else if (!useNearLossless)
+                {
+                    // The transforms change the working image in place. With several configs, each config starts from a copy of the input.
+                    // With one config, no later step reads the input, so the transforms change the input itself and no copy is necessary.
+                    // The palette mapping and the near-lossless step read the input and write each pixel of the working copy, so they need no copy.
+                    if (multipleConfigs)
+                    {
+                        this.EncodedData = this.GetWorkingCopy(width, height);
+                        bgra.FastMemoryGroup.CopyTo(width, this.EncodedData.FastMemoryGroup, width, width, height);
+                    }
+                    else
+                    {
+                        this.EncodedData = bgra;
+                    }
+                }
+
+                // Apply transforms and write transform data.
+                if (this.UseSubtractGreenTransform)
+                {
+                    this.ApplySubtractGreen();
+                }
+
+                if (this.UsePredictorTransform)
+                {
+                    this.ApplyPredictFilter(this.CurrentWidth, height, lowEffort);
+                }
+
+                if (this.UseCrossColorTransform)
+                {
+                    this.ApplyCrossColorFilter(this.CurrentWidth, height, lowEffort);
+                }
+
+                this.bitWriter.PutBits(0, 1); // No more transforms.
+
+                // Encode and write the transformed image.
+                this.EncodeImage(
+                    this.CurrentWidth,
+                    height,
+                    useCache,
+                    crunchConfig,
+                    this.CacheBits,
+                    lowEffort);
+
+                if (multipleConfigs)
+                {
+                    // If we are better than what we already have.
+                    if (isFirstConfig || this.bitWriter.NumBytes < bestSize)
+                    {
+                        bestSize = this.bitWriter.NumBytes;
+                        BitWriterSwap(ref this.bitWriter, ref bitWriterBest);
+                    }
+
+                    // Reset the bit writer for the following iteration.
+                    this.bitWriter.Reset(bitWriterInit);
+                }
+
+                isFirstConfig = false;
             }
 
-            // Apply transforms and write transform data.
-            if (this.UseSubtractGreenTransform)
+            if (multipleConfigs)
             {
-                this.ApplySubtractGreen();
+                // Keep the best result. The finally block releases the other writer.
+                BitWriterSwap(ref bitWriterBest, ref this.bitWriter);
             }
-
-            if (this.UsePredictorTransform)
-            {
-                this.ApplyPredictFilter(this.CurrentWidth, height, lowEffort);
-            }
-
-            if (this.UseCrossColorTransform)
-            {
-                this.ApplyCrossColorFilter(this.CurrentWidth, height, lowEffort);
-            }
-
-            this.bitWriter.PutBits(0, 1); // No more transforms.
-
-            // Encode and write the transformed image.
-            this.EncodeImage(
-                this.CurrentWidth,
-                height,
-                useCache,
-                crunchConfig,
-                this.CacheBits,
-                lowEffort);
-
-            // If we are better than what we already have.
-            if (isFirstConfig || this.bitWriter.NumBytes < bestSize)
-            {
-                bestSize = this.bitWriter.NumBytes;
-                BitWriterSwap(ref this.bitWriter, ref bitWriterBest);
-            }
-
-            // Reset the bit writer for the following iteration if any.
-            if (crunchConfigs.Length > 1)
-            {
-                this.bitWriter.Reset(bitWriterInit);
-            }
-
-            isFirstConfig = false;
         }
-
-        BitWriterSwap(ref bitWriterBest, ref this.bitWriter);
+        finally
+        {
+            bitWriterBest?.Dispose();
+        }
     }
 
     /// <summary>
@@ -519,36 +614,23 @@ internal class Vp8LEncoder : IDisposable
     /// <typeparam name="TPixel">The type of the pixels.</typeparam>
     /// <param name="pixels">The frame pixel buffer to convert.</param>
     /// <param name="converter">The return transform from sRGB to the encoded profile, or null.</param>
-    /// <param name="vectors">Reusable straight RGBA row scratch.</param>
-    /// <param name="rgb">Reusable RGB transform scratch.</param>
+    /// <param name="vectors">
+    /// Reusable straight RGBA row scratch. It is not empty when a profile transform or the clear of transparent pixels is required.
+    /// </param>
     /// <returns>true, if the image is non opaque.</returns>
-    public bool ConvertPixelsToBgra<TPixel>(Buffer2DRegion<TPixel> pixels, ColorProfileConverter converter, Span<Vector4> vectors, Span<Rgb> rgb)
+    public bool ConvertPixelsToBgra<TPixel>(Buffer2DRegion<TPixel> pixels, ColorProfileConverter converter, Span<Vector4> vectors)
         where TPixel : unmanaged, IPixel<TPixel>
     {
         bool nonOpaque = false;
-        Span<uint> bgra = this.Bgra.GetSpan();
-        Span<byte> bgraBytes = MemoryMarshal.Cast<uint, byte>(bgra);
-        int widthBytes = pixels.Width * 4;
-        WebpColorConverterBase colorConverter = converter is null ? null : WebpColorConverterBase.GetConverter(WebpColorType.Rgba);
+        bool clearTransparentPixels = EncodingUtilities.ShouldReplaceTransparentPixels<TPixel>(this.transparentColorMode);
+        this.SetImageSize(pixels.Width, pixels.Height);
 
         for (int y = 0; y < pixels.Height; y++)
         {
-            Span<TPixel> rowSpan = pixels.DangerousGetRowSpan(y);
-            Span<byte> rowBytes = bgraBytes.Slice(y * widthBytes, widthBytes);
-            if (converter is null)
-            {
-                // Keep the direct byte conversion when no profile transform is required.
-                PixelOperations<TPixel>.Instance.ToBgra32Bytes(this.configuration, rowSpan, rowBytes, pixels.Width);
-            }
-            else
-            {
-                // Transform the source precision before final BGRA byte packing; alpha uses the pixel API.
-                colorConverter.ConvertRgbRow<TPixel, Bgra32>(this.configuration, rowSpan, converter, vectors, rgb, MemoryMarshal.Cast<byte, Bgra32>(rowBytes));
-            }
-
+            Span<Bgra32> rowBgra = MemoryMarshal.Cast<uint, Bgra32>(this.Bgra.DangerousGetRowSpan(y));
+            WebpColorConverterBase.ConvertSourceToBgra(this.configuration, pixels.DangerousGetRowSpan(y), converter, clearTransparentPixels, vectors, rowBgra);
             if (!nonOpaque)
             {
-                Span<Bgra32> rowBgra = MemoryMarshal.Cast<byte, Bgra32>(rowBytes);
                 nonOpaque = WebpCommonUtils.CheckNonOpaque(rowBgra);
             }
         }
@@ -563,7 +645,8 @@ internal class Vp8LEncoder : IDisposable
     /// <param name="width">The image width.</param>
     /// <param name="height">The image height.</param>
     /// <param name="redAndBlueAlwaysZero">Indicates if red and blue are always zero.</param>
-    private CrunchConfig[] EncoderAnalyze(ReadOnlySpan<uint> bgra, int width, int height, out bool redAndBlueAlwaysZero)
+    /// <returns>The configurations to try, each with its backward reference settings.</returns>
+    private CrunchConfiguration[] EncoderAnalyze(Buffer2D<uint> bgra, int width, int height, out bool redAndBlueAlwaysZero)
     {
         // Check if we only deal with a small number of colors and should use a palette.
         bool usePalette = this.AnalyzeAndCreatePalette(bgra, width, height);
@@ -574,48 +657,48 @@ internal class Vp8LEncoder : IDisposable
 
         // Try out multiple LZ77 on images with few colors.
         int nlz77s = this.PaletteSize is > 0 and <= 16 ? 2 : 1;
-        EntropyIx entropyIdx = this.AnalyzeEntropy(bgra, width, height, usePalette, this.PaletteSize, this.TransformBits, out redAndBlueAlwaysZero);
+        EntropyIndex entropyIdx = this.AnalyzeEntropy(bgra, width, height, usePalette, this.PaletteSize, this.TransformBits, out redAndBlueAlwaysZero);
 
         bool doNotCache = false;
-        List<CrunchConfig> crunchConfigs = [];
+        List<CrunchConfiguration> crunchConfigs = [];
 
         if (this.method == WebpEncodingMethod.BestQuality && this.quality == 100)
         {
             doNotCache = true;
 
             // Go brute force on all transforms.
-            foreach (EntropyIx entropyIx in Enum.GetValues<EntropyIx>())
+            for (EntropyIndex entropyIx = EntropyIndex.Direct; entropyIx < EntropyIndex.NumEntropyIx; entropyIx++)
             {
                 // We can only apply kPalette or kPaletteAndSpatial if we can indeed use a palette.
-                if ((entropyIx != EntropyIx.Palette && entropyIx != EntropyIx.PaletteAndSpatial) || usePalette)
+                if ((entropyIx != EntropyIndex.Palette && entropyIx != EntropyIndex.PaletteAndSpatial) || usePalette)
                 {
-                    crunchConfigs.Add(new CrunchConfig { EntropyIdx = entropyIx });
+                    crunchConfigs.Add(new CrunchConfiguration { EntropyIdx = entropyIx });
                 }
             }
         }
         else
         {
             // Only choose the guessed best transform.
-            crunchConfigs.Add(new CrunchConfig { EntropyIdx = entropyIdx });
+            crunchConfigs.Add(new CrunchConfiguration { EntropyIdx = entropyIdx });
             if (this.quality >= 75 && this.method == WebpEncodingMethod.Level5)
             {
                 // Test with and without color cache.
                 doNotCache = true;
 
                 // If we have a palette, also check in combination with spatial.
-                if (entropyIdx == EntropyIx.Palette)
+                if (entropyIdx == EntropyIndex.Palette)
                 {
-                    crunchConfigs.Add(new CrunchConfig { EntropyIdx = EntropyIx.PaletteAndSpatial });
+                    crunchConfigs.Add(new CrunchConfiguration { EntropyIdx = EntropyIndex.PaletteAndSpatial });
                 }
             }
         }
 
         // Fill in the different LZ77s.
-        foreach (CrunchConfig crunchConfig in crunchConfigs)
+        foreach (CrunchConfiguration crunchConfig in crunchConfigs)
         {
             for (int j = 0; j < nlz77s; j++)
             {
-                crunchConfig.SubConfigs.Add(new CrunchSubConfig
+                crunchConfig.SubConfigs.Add(new CrunchSubConfiguration
                 {
                     Lz77 = j == 0 ? (int)Vp8LLz77Type.Lz77Standard | (int)Vp8LLz77Type.Lz77Rle : (int)Vp8LLz77Type.Lz77Box,
                     DoNotCache = doNotCache
@@ -626,13 +709,25 @@ internal class Vp8LEncoder : IDisposable
         return [.. crunchConfigs];
     }
 
-    private void EncodeImage(int width, int height, bool useCache, CrunchConfig config, int cacheBits, bool lowEffort)
+    /// <summary>
+    /// Encodes the transformed pixels with entropy coding: the color cache, the entropy image, the Huffman codes and the coded pixels.
+    /// When the configuration has more than one backward reference setting, the method keeps the smallest result.
+    /// </summary>
+    /// <param name="width">The image width.</param>
+    /// <param name="height">The image height.</param>
+    /// <param name="useCache">Whether a color cache can be used.</param>
+    /// <param name="config">The configuration with the backward reference settings to try.</param>
+    /// <param name="cacheBits">The maximum number of color cache bits. 0 selects the largest cache size.</param>
+    /// <param name="lowEffort">Whether to use the fast, low effort search.</param>
+    private void EncodeImage(int width, int height, bool useCache, CrunchConfiguration config, int cacheBits, bool lowEffort)
     {
         // bgra data with transformations applied.
-        Span<uint> bgra = this.EncodedData.GetSpan();
+        Buffer2D<uint> bgra = this.EncodedData;
         int histogramImageXySize = LosslessUtils.SubSampleSize(width, this.HistoBits) * LosslessUtils.SubSampleSize(height, this.HistoBits);
-        Span<ushort> histogramSymbols = histogramImageXySize <= 64 ? stackalloc ushort[histogramImageXySize] : new ushort[histogramImageXySize];
-        Span<HuffmanTree> huffTree = stackalloc HuffmanTree[3 * WebpConstants.CodeLengthCodes];
+
+        // No clear: the histogram analysis writes the symbol of each histogram tile before any read.
+        using IMemoryOwner<ushort> histogramSymbolsBuffer = this.memoryAllocator.Allocate<ushort>(histogramImageXySize);
+        Span<ushort> histogramSymbols = histogramSymbolsBuffer.GetSpan();
 
         if (useCache)
         {
@@ -649,140 +744,189 @@ internal class Vp8LEncoder : IDisposable
         // Calculate backward references from BGRA image.
         this.HashChain.Fill(bgra, this.quality, width, height, lowEffort);
 
-        Vp8LBitWriter bitWriterBest = config.SubConfigs.Count > 1 ? this.bitWriter.Clone() : this.bitWriter;
-        Vp8LBitWriter bwInit = this.bitWriter;
-        bool isFirstIteration = true;
-        foreach (CrunchSubConfig subConfig in config.SubConfigs)
+        // The histogram image has its own hash chain, so the hash chain of the image stays valid for the next settings.
+        int histogramWidth = LosslessUtils.SubSampleSize(width, this.HistoBits);
+        int histogramHeight = LosslessUtils.SubSampleSize(height, this.HistoBits);
+        using Vp8LHashChain histogramHashChain = new(this.memoryAllocator, histogramWidth, histogramHeight);
+
+        // Several results are compared when there are several settings, or when a setting also tries no color cache.
+        bool multipleResults = config.SubConfigs.Count > 1 || config.SubConfigs[0].DoNotCache;
+        Vp8LBitWriter bitWriterBest = multipleResults ? this.bitWriter.Clone() : this.bitWriter;
+        (ulong Bits, int Used, int Cur) bwInit = this.bitWriter.Position;
+
+        // With several results, the two writers are different objects. The encoder disposes its current writer, so the second writer is
+        // released here when an encode throws.
+        try
         {
-            Vp8LBackwardRefs refsBest = BackwardReferenceEncoder.GetBackwardReferences(
-                width,
-                height,
-                bgra,
-                this.quality,
-                subConfig.Lz77,
-                ref cacheBits,
-                this.memoryAllocator,
-                this.HashChain,
-                this.Refs[0],
-                this.Refs[1]);
-
-            // Keep the best references aside and use the other element from the first
-            // two as a temporary for later usage.
-            Vp8LBackwardRefs refsTmp = this.Refs[refsBest.Equals(this.Refs[0]) ? 1 : 0];
-
-            this.bitWriter.Reset(bwInit);
-            using OwnedVp8LHistogram tmpHisto = OwnedVp8LHistogram.Create(this.memoryAllocator, cacheBits);
-            using Vp8LHistogramSet histogramImage = new(this.memoryAllocator, histogramImageXySize, cacheBits);
-
-            // Build histogram image and symbols from backward references.
-            HistogramEncoder.GetHistoImageSymbols(
-                this.memoryAllocator,
-                width,
-                height,
-                refsBest,
-                this.quality,
-                this.HistoBits,
-                cacheBits,
-                histogramImage,
-                tmpHisto,
-                histogramSymbols);
-
-            // Create Huffman bit lengths and codes for each histogram image.
-            int histogramImageSize = histogramImage.Count;
-            int bitArraySize = 5 * histogramImageSize;
-            HuffmanTreeCode[] huffmanCodes = new HuffmanTreeCode[bitArraySize];
-
-            GetHuffBitLengthsAndCodes(histogramImage, huffmanCodes);
-
-            // Color Cache parameters.
-            if (cacheBits > 0)
+            bool isFirstIteration = true;
+            foreach (CrunchSubConfiguration subConfig in config.SubConfigs)
             {
-                this.bitWriter.PutBits(1, 1);
-                this.bitWriter.PutBits((uint)cacheBits, 4);
-            }
-            else
-            {
-                this.bitWriter.PutBits(0, 1);
-            }
-
-            // Huffman image + meta huffman.
-            bool writeHistogramImage = histogramImageSize > 1;
-            this.bitWriter.PutBits((uint)(writeHistogramImage ? 1 : 0), 1);
-            if (writeHistogramImage)
-            {
-                using IMemoryOwner<uint> histogramBgraBuffer = this.memoryAllocator.Allocate<uint>(histogramImageXySize);
-                Span<uint> histogramBgra = histogramBgraBuffer.GetSpan();
-                int maxIndex = 0;
-                for (int i = 0; i < histogramImageXySize; i++)
-                {
-                    int symbolIndex = histogramSymbols[i] & 0xffff;
-                    histogramBgra[i] = (uint)(symbolIndex << 8);
-                    if (symbolIndex >= maxIndex)
-                    {
-                        maxIndex = symbolIndex + 1;
-                    }
-                }
-
-                histogramImageSize = maxIndex;
-
-                this.bitWriter.PutBits((uint)(this.HistoBits - 2), 3);
-                this.EncodeImageNoHuffman(
-                    histogramBgra,
-                    this.HashChain,
-                    refsTmp,
-                    this.Refs[2],
-                    LosslessUtils.SubSampleSize(width, this.HistoBits),
-                    LosslessUtils.SubSampleSize(height, this.HistoBits),
+                // Each setting starts from the same maximum cache size. Slot 0 gets the references with the best color cache, and slot 1 the
+                // references without a color cache.
+                BackwardReferenceEncoder.GetBackwardReferences(
+                    width,
+                    height,
+                    bgra,
                     this.quality,
-                    lowEffort);
-            }
+                    subConfig.Lz77,
+                    cacheBits,
+                    subConfig.DoNotCache,
+                    this.memoryAllocator,
+                    this.HashChain,
+                    this.Refs,
+                    out int cacheBitsBest);
 
-            // Store Huffman codes.
-            // Find maximum number of symbols for the huffman tree-set.
-            int maxTokens = 0;
-            for (int i = 0; i < 5 * histogramImageSize; i++)
-            {
-                HuffmanTreeCode codes = huffmanCodes[i];
-                if (maxTokens < codes.NumSymbols)
+                for (int iCache = 0; iCache < (subConfig.DoNotCache ? 2 : 1); iCache++)
                 {
-                    maxTokens = codes.NumSymbols;
+                    // When the best cache size is 0, the first pass already encoded the references without a color cache.
+                    if (iCache == 1 && cacheBitsBest == 0)
+                    {
+                        break;
+                    }
+
+                    int cacheBitsTmp = iCache == 0 ? cacheBitsBest : 0;
+                    Vp8LBackwardReferences refsBest = this.Refs[iCache];
+
+                    this.bitWriter.Reset(bwInit);
+                    using OwnedVp8LHistogram tmpHisto = OwnedVp8LHistogram.Create(this.memoryAllocator, cacheBitsTmp);
+                    using Vp8LHistogramSet histogramImage = new(this.memoryAllocator, histogramImageXySize, cacheBitsTmp, AllocationOptions.None, false);
+
+                    // Build histogram image and symbols from backward references.
+                    HistogramEncoder.GetHistoImageSymbols(
+                        this.memoryAllocator,
+                        width,
+                        height,
+                        refsBest,
+                        this.quality,
+                        this.HistoBits,
+                        cacheBitsTmp,
+                        histogramImage,
+                        tmpHisto,
+                        histogramSymbols);
+
+                    // Create Huffman bit lengths and codes for each histogram image.
+                    // The histogram image is written while these codes are in use. The sub-image encode creates its own code set.
+                    int histogramImageSize = histogramImage.Count;
+                    int codeCount = 5 * histogramImageSize;
+                    using IMemoryOwner<int> codeOffsetsBuffer = this.memoryAllocator.Allocate<int>(codeCount + 1);
+                    Span<int> codeOffsets = codeOffsetsBuffer.GetSpan()[..(codeCount + 1)];
+                    int symbolCount = GetHuffmanCodeOffsets(histogramImage, codeOffsets, out int maxNumSymbols);
+
+                    // The tree creation leaves the code length of an unused symbol unchanged, so the code lengths start at zero.
+                    // No clear for the codes: the tree creation writes the code of each symbol.
+                    using IMemoryOwner<byte> codeLengthsBuffer = this.memoryAllocator.Allocate<byte>(symbolCount, AllocationOptions.Clean);
+                    using IMemoryOwner<short> codesBuffer = this.memoryAllocator.Allocate<short>(symbolCount);
+                    Span<byte> codeLengths = codeLengthsBuffer.GetSpan()[..symbolCount];
+                    Span<short> codes = codesBuffer.GetSpan()[..symbolCount];
+
+                    // The tree creation scratch serves the image codes and the code length codes. A code never has more tokens than symbols.
+                    // No clear: the tree creation clears the RLE flags it uses and writes each tree node and token before it reads it.
+                    using IMemoryOwner<bool> bufRleBuffer = this.memoryAllocator.Allocate<bool>(maxNumSymbols);
+                    using IMemoryOwner<HuffmanTree> huffTreeBuffer = this.memoryAllocator.Allocate<HuffmanTree>(3 * maxNumSymbols);
+                    using IMemoryOwner<HuffmanTreeToken> tokensBuffer = this.memoryAllocator.Allocate<HuffmanTreeToken>(maxNumSymbols);
+                    Span<bool> bufRle = bufRleBuffer.GetSpan();
+                    Span<HuffmanTree> huffTree = huffTreeBuffer.GetSpan();
+                    Span<HuffmanTreeToken> tokens = tokensBuffer.GetSpan();
+
+                    GetHuffBitLengthsAndCodes(histogramImage, codeOffsets, codeLengths, codes, bufRle, huffTree);
+
+                    // Color Cache parameters.
+                    if (cacheBitsTmp > 0)
+                    {
+                        this.bitWriter.PutBits(1, 1);
+                        this.bitWriter.PutBits((uint)cacheBitsTmp, 4);
+                    }
+                    else
+                    {
+                        this.bitWriter.PutBits(0, 1);
+                    }
+
+                    // Huffman image + meta huffman.
+                    bool writeHistogramImage = histogramImageSize > 1;
+                    this.bitWriter.PutBits((uint)(writeHistogramImage ? 1 : 0), 1);
+                    if (writeHistogramImage)
+                    {
+                        using Buffer2D<uint> histogramBgra = this.memoryAllocator.Allocate2D<uint>(histogramWidth, histogramHeight);
+                        int maxIndex = 0;
+                        for (int y = 0; y < histogramHeight; y++)
+                        {
+                            Span<uint> histogramRow = histogramBgra.DangerousGetRowSpan(y);
+                            ReadOnlySpan<ushort> symbolRow = histogramSymbols.Slice(y * histogramWidth, histogramWidth);
+                            for (int x = 0; x < histogramWidth; x++)
+                            {
+                                int symbolIndex = symbolRow[x] & 0xffff;
+                                histogramRow[x] = (uint)(symbolIndex << 8);
+                                if (symbolIndex >= maxIndex)
+                                {
+                                    maxIndex = symbolIndex + 1;
+                                }
+                            }
+                        }
+
+                        histogramImageSize = maxIndex;
+
+                        this.bitWriter.PutBits((uint)(this.HistoBits - 2), 3);
+                        this.EncodeImageNoHuffman(
+                            histogramBgra,
+                            histogramHashChain,
+                            this.Refs.AsSpan(2, 2),
+                            histogramWidth,
+                            histogramHeight,
+                            this.quality,
+                            lowEffort);
+                    }
+
+                    // Store Huffman codes.
+                    for (int i = 0; i < 5 * histogramImageSize; i++)
+                    {
+                        int start = codeOffsets[i];
+                        int length = codeOffsets[i + 1] - start;
+                        Span<byte> codeLengthsOfCode = codeLengths.Slice(start, length);
+                        this.StoreHuffmanCode(huffTree, bufRle, tokens, codeLengthsOfCode);
+                        ClearHuffmanTreeIfOnlyOneSymbol(codeLengthsOfCode, codes.Slice(start, length));
+                    }
+
+                    // Store actual literals.
+                    this.StoreImageToBitMask(width, this.HistoBits, refsBest, histogramSymbols, codeOffsets, codeLengths, codes);
+
+                    // Keep track of the smallest image so far.
+                    if (isFirstIteration || (bitWriterBest != null && this.bitWriter.NumBytes < bitWriterBest.NumBytes))
+                    {
+                        (bitWriterBest, this.bitWriter) = (this.bitWriter, bitWriterBest);
+                    }
+
+                    isFirstIteration = false;
                 }
             }
-
-            HuffmanTreeToken[] tokens = new HuffmanTreeToken[maxTokens];
-            for (int i = 0; i < tokens.Length; i++)
+        }
+        catch
+        {
+            if (multipleResults)
             {
-                tokens[i] = new HuffmanTreeToken();
+                bitWriterBest.Dispose();
             }
 
-            for (int i = 0; i < 5 * histogramImageSize; i++)
-            {
-                HuffmanTreeCode codes = huffmanCodes[i];
-                this.StoreHuffmanCode(huffTree, tokens, codes);
-                ClearHuffmanTreeIfOnlyOneSymbol(codes);
-            }
+            throw;
+        }
 
-            // Store actual literals.
-            this.StoreImageToBitMask(width, this.HistoBits, refsBest, histogramSymbols, huffmanCodes);
-
-            // Keep track of the smallest image so far.
-            if (isFirstIteration || (bitWriterBest != null && this.bitWriter.NumBytes < bitWriterBest.NumBytes))
-            {
-                (bitWriterBest, this.bitWriter) = (this.bitWriter, bitWriterBest);
-            }
-
-            isFirstIteration = false;
+        if (multipleResults)
+        {
+            // The writers are different objects here. Release the writer that does not hold the best result.
+            this.bitWriter.Dispose();
         }
 
         this.bitWriter = bitWriterBest;
     }
 
     /// <summary>
-    /// Save the palette to the bitstream.
+    /// Writes the palette to the bitstream as a sub-image of the differences between consecutive palette entries.
     /// </summary>
+    /// <param name="lowEffort">Whether to use the fast, low effort search.</param>
     private void EncodePalette(bool lowEffort)
     {
-        Span<uint> tmpPalette = stackalloc uint[WebpConstants.MaxPaletteSize];
+        // The differences of up to 256 colors take 1 KB, so they come from the allocator. The clear keeps the entries after the palette at zero.
+        using IMemoryOwner<uint> tmpPaletteBuffer = this.memoryAllocator.Allocate<uint>(WebpConstants.MaxPaletteSize, AllocationOptions.Clean);
+        Span<uint> tmpPalette = tmpPaletteBuffer.GetSpan();
         int paletteSize = this.PaletteSize;
         Span<uint> palette = this.Palette.Memory.Span;
         this.bitWriter.PutBits(WebpConstants.TransformPresent, 1);
@@ -794,7 +938,10 @@ internal class Vp8LEncoder : IDisposable
         }
 
         tmpPalette[0] = palette[0];
-        this.EncodeImageNoHuffman(tmpPalette, this.HashChain, this.Refs[0], this.Refs[1], width: paletteSize, height: 1, quality: 20, lowEffort);
+
+        // The palette sub-image is one row of paletteSize pixels, encoded with quality 20. The plane wraps the pooled row.
+        using Buffer2D<uint> paletteImage = Buffer2D<uint>.WrapMemory(tmpPaletteBuffer.Memory[..paletteSize], paletteSize, 1);
+        this.EncodeImageNoHuffman(paletteImage, this.HashChain, this.Refs.AsSpan(0, 2), paletteSize, 1, 20, lowEffort);
     }
 
     /// <summary>
@@ -804,9 +951,22 @@ internal class Vp8LEncoder : IDisposable
     {
         this.bitWriter.PutBits(WebpConstants.TransformPresent, 1);
         this.bitWriter.PutBits((uint)Vp8LTransformType.SubtractGreen, 2);
-        LosslessUtils.SubtractGreenFromBlueAndRed(this.EncodedData.GetSpan());
+
+        // The transform changes each pixel on its own, so each buffer of the plane is one call. The plane has the image size.
+        MemoryGroup<uint> group = this.EncodedData.FastMemoryGroup;
+        for (int i = 0; i < group.Count; i++)
+        {
+            LosslessUtils.SubtractGreenFromBlueAndRed(group[i].Span);
+        }
     }
 
+    /// <summary>
+    /// Applies the predictor transform to the pixel data and writes the transform with its predictor image to the bitstream.
+    /// Near lossless quantization of the residuals is disabled when a palette is used.
+    /// </summary>
+    /// <param name="width">The image width.</param>
+    /// <param name="height">The image height.</param>
+    /// <param name="lowEffort">Whether to use one fixed predictor for all tiles.</param>
     private void ApplyPredictFilter(int width, int height, bool lowEffort)
     {
         // We disable near-lossless quantization if palette is used.
@@ -814,16 +974,20 @@ internal class Vp8LEncoder : IDisposable
         int predBits = this.TransformBits;
         int transformWidth = LosslessUtils.SubSampleSize(width, predBits);
         int transformHeight = LosslessUtils.SubSampleSize(height, predBits);
+        this.SetTransformImageSize(transformWidth, transformHeight);
+
+        // Three groups of alpha, red, green and blue histograms: the accumulated counts, which start at zero, the counts of the current mode
+        // and the counts of the best mode.
+        using IMemoryOwner<int> histogramsBuffer = this.memoryAllocator.Allocate<int>(3 * PredictorEncoder.HistogramGroupSize, AllocationOptions.Clean);
 
         PredictorEncoder.ResidualImage(
             width,
             height,
             predBits,
-            this.EncodedData.GetSpan(),
+            this.EncodedData,
             this.BgraScratch.GetSpan(),
-            this.TransformData.GetSpan(),
-            this.histoArgb,
-            this.bestHisto,
+            this.TransformData,
+            histogramsBuffer.GetSpan(),
             this.nearLossless,
             nearLosslessStrength,
             this.transparentColorMode,
@@ -835,127 +999,159 @@ internal class Vp8LEncoder : IDisposable
         this.bitWriter.PutBits((uint)(predBits - 2), 3);
 
         this.EncodeImageNoHuffman(
-            this.TransformData.GetSpan(),
+            this.TransformData,
             this.HashChain,
-            this.Refs[0],
-            this.Refs[1],
+            this.Refs.AsSpan(0, 2),
             transformWidth,
             transformHeight,
             this.quality,
             lowEffort);
     }
 
+    /// <summary>
+    /// Applies the color transform to the pixel data and writes the transform with its multiplier image to the bitstream.
+    /// </summary>
+    /// <param name="width">The image width.</param>
+    /// <param name="height">The image height.</param>
+    /// <param name="lowEffort">Whether to use the fast, low effort search for the multiplier image.</param>
     private void ApplyCrossColorFilter(int width, int height, bool lowEffort)
     {
         int colorTransformBits = this.TransformBits;
         int transformWidth = LosslessUtils.SubSampleSize(width, colorTransformBits);
         int transformHeight = LosslessUtils.SubSampleSize(height, colorTransformBits);
+        this.SetTransformImageSize(transformWidth, transformHeight);
+
+        // The accumulated red and blue histograms, which start at zero, and the histogram of the tile that is evaluated.
+        using IMemoryOwner<int> histogramsBuffer = this.memoryAllocator.Allocate<int>(3 * 256, AllocationOptions.Clean);
 
         PredictorEncoder.ColorSpaceTransform(
+            this.memoryAllocator,
             width,
             height,
             colorTransformBits,
             this.quality,
-            this.EncodedData.GetSpan(),
-            this.TransformData.GetSpan(),
-            this.scratch);
+            this.EncodedData,
+            this.TransformData,
+            histogramsBuffer.GetSpan());
 
         this.bitWriter.PutBits(WebpConstants.TransformPresent, 1);
         this.bitWriter.PutBits((uint)Vp8LTransformType.CrossColorTransform, 2);
         this.bitWriter.PutBits((uint)(colorTransformBits - 2), 3);
 
         this.EncodeImageNoHuffman(
-            this.TransformData.GetSpan(),
+            this.TransformData,
             this.HashChain,
-            this.Refs[0],
-            this.Refs[1],
+            this.Refs.AsSpan(0, 2),
             transformWidth,
             transformHeight,
             this.quality,
             lowEffort);
     }
 
+    /// <summary>
+    /// Encodes a sub-image, such as a transform image or the entropy image, with one set of Huffman codes, no color cache and no entropy image.
+    /// </summary>
+    /// <param name="bgra">The pixels of the sub-image.</param>
+    /// <param name="hashChain">The hash chain to fill for the sub-image.</param>
+    /// <param name="refs">Two backward reference buffers. Slot 0 gets the references of the sub-image.</param>
+    /// <param name="width">The sub-image width.</param>
+    /// <param name="height">The sub-image height.</param>
+    /// <param name="quality">The encoding quality, from 0 to 100.</param>
+    /// <param name="lowEffort">Whether to use the fast, low effort search.</param>
     private void EncodeImageNoHuffman(
-        ReadOnlySpan<uint> bgra,
+        Buffer2D<uint> bgra,
         Vp8LHashChain hashChain,
-        Vp8LBackwardRefs refsTmp1,
-        Vp8LBackwardRefs refsTmp2,
+        Span<Vp8LBackwardReferences> refs,
         int width,
         int height,
         uint quality,
         bool lowEffort)
     {
         int cacheBits = 0;
-        ushort[] histogramSymbols = new ushort[1]; // Only one tree, one symbol.
-
-        HuffmanTreeCode[] huffmanCodes = new HuffmanTreeCode[5];
-        Span<HuffmanTree> huffTree = stackalloc HuffmanTree[3 * WebpConstants.CodeLengthCodes];
+        ReadOnlySpan<ushort> histogramSymbols = [0]; // Only one tree, one symbol.
 
         // Calculate backward references from the image pixels.
         hashChain.Fill(bgra, quality, width, height, lowEffort);
 
-        Vp8LBackwardRefs refs = BackwardReferenceEncoder.GetBackwardReferences(
+        BackwardReferenceEncoder.GetBackwardReferences(
             width,
             height,
             bgra,
             quality,
             (int)Vp8LLz77Type.Lz77Standard | (int)Vp8LLz77Type.Lz77Rle,
-            ref cacheBits,
+            cacheBits,
+            false,
             this.memoryAllocator,
             hashChain,
-            refsTmp1,
-            refsTmp2);
+            refs,
+            out cacheBits);
 
         // Build histogram image and symbols from backward references.
-        using Vp8LHistogramSet histogramImage = new(this.memoryAllocator, refs, 1, cacheBits);
+        using Vp8LHistogramSet histogramImage = new(this.memoryAllocator, refs[0], 1, cacheBits);
 
-        // Create Huffman bit lengths and codes for each histogram image.
-        GetHuffBitLengthsAndCodes(histogramImage, huffmanCodes);
+        // Create Huffman bit lengths and codes for each histogram image. The sub-image has its own codes, so the histogram image can be
+        // written while the codes of the main image are in use.
+        int codeCount = 5 * histogramImage.Count;
+        using IMemoryOwner<int> codeOffsetsBuffer = this.memoryAllocator.Allocate<int>(codeCount + 1);
+        Span<int> codeOffsets = codeOffsetsBuffer.GetSpan()[..(codeCount + 1)];
+        int symbolCount = GetHuffmanCodeOffsets(histogramImage, codeOffsets, out int maxNumSymbols);
+
+        // The tree creation leaves the code length of an unused symbol unchanged, so the code lengths start at zero.
+        // No clear for the codes: the tree creation writes the code of each symbol.
+        using IMemoryOwner<byte> codeLengthsBuffer = this.memoryAllocator.Allocate<byte>(symbolCount, AllocationOptions.Clean);
+        using IMemoryOwner<short> codesBuffer = this.memoryAllocator.Allocate<short>(symbolCount);
+        Span<byte> codeLengths = codeLengthsBuffer.GetSpan()[..symbolCount];
+        Span<short> codes = codesBuffer.GetSpan()[..symbolCount];
+
+        // The tree creation scratch serves the image codes and the code length codes. A code never has more tokens than symbols.
+        // No clear: the tree creation clears the RLE flags it uses and writes each tree node and token before it reads it.
+        using IMemoryOwner<bool> bufRleBuffer = this.memoryAllocator.Allocate<bool>(maxNumSymbols);
+        using IMemoryOwner<HuffmanTree> huffTreeBuffer = this.memoryAllocator.Allocate<HuffmanTree>(3 * maxNumSymbols);
+        using IMemoryOwner<HuffmanTreeToken> tokensBuffer = this.memoryAllocator.Allocate<HuffmanTreeToken>(maxNumSymbols);
+        Span<bool> bufRle = bufRleBuffer.GetSpan();
+        Span<HuffmanTree> huffTree = huffTreeBuffer.GetSpan();
+        Span<HuffmanTreeToken> tokens = tokensBuffer.GetSpan();
+
+        GetHuffBitLengthsAndCodes(histogramImage, codeOffsets, codeLengths, codes, bufRle, huffTree);
 
         // No color cache, no Huffman image.
         this.bitWriter.PutBits(0, 1);
 
-        // Find maximum number of symbols for the huffman tree-set.
-        int maxTokens = 0;
-        for (int i = 0; i < 5; i++)
-        {
-            HuffmanTreeCode codes = huffmanCodes[i];
-            if (maxTokens < codes.NumSymbols)
-            {
-                maxTokens = codes.NumSymbols;
-            }
-        }
-
-        HuffmanTreeToken[] tokens = new HuffmanTreeToken[maxTokens];
-        for (int i = 0; i < tokens.Length; i++)
-        {
-            tokens[i] = new HuffmanTreeToken();
-        }
-
         // Store Huffman codes.
-        for (int i = 0; i < 5; i++)
+        for (int i = 0; i < codeCount; i++)
         {
-            HuffmanTreeCode codes = huffmanCodes[i];
-            this.StoreHuffmanCode(huffTree, tokens, codes);
-            ClearHuffmanTreeIfOnlyOneSymbol(codes);
+            int start = codeOffsets[i];
+            int length = codeOffsets[i + 1] - start;
+            Span<byte> codeLengthsOfCode = codeLengths.Slice(start, length);
+            this.StoreHuffmanCode(huffTree, bufRle, tokens, codeLengthsOfCode);
+            ClearHuffmanTreeIfOnlyOneSymbol(codeLengthsOfCode, codes.Slice(start, length));
         }
 
         // Store actual literals.
-        this.StoreImageToBitMask(width, 0, refs, histogramSymbols, huffmanCodes);
+        this.StoreImageToBitMask(width, 0, refs[0], histogramSymbols, codeOffsets, codeLengths, codes);
     }
 
-    private void StoreHuffmanCode(Span<HuffmanTree> huffTree, HuffmanTreeToken[] tokens, HuffmanTreeCode huffmanCode)
+    /// <summary>
+    /// Writes one Huffman code to the bitstream. A code with at most two used symbols, each less than 256, uses the simple code form.
+    /// Other codes use the normal code form.
+    /// </summary>
+    /// <param name="huffTree">A scratch buffer for the tree nodes of the code length code, with at least 57 entries.</param>
+    /// <param name="bufRle">A scratch buffer for the RLE flags of the code length code, with at least 19 entries.</param>
+    /// <param name="tokens">A scratch buffer for the code length tokens, with at least one entry for each symbol of the code.</param>
+    /// <param name="codeLengths">The code lengths of the Huffman code to write. The decoder makes the codes from the code lengths.</param>
+    private void StoreHuffmanCode(Span<HuffmanTree> huffTree, Span<bool> bufRle, Span<HuffmanTreeToken> tokens, ReadOnlySpan<byte> codeLengths)
     {
+        // The first two used symbols. The simple code form needs only those. A new local is zero.
         int count = 0;
-        Span<int> symbols = this.scratch[..2];
-        symbols.Clear();
+        InlineArray2<int> symbolsBuffer = default;
+        Span<int> symbols = symbolsBuffer;
         const int maxBits = 8;
         const int maxSymbol = 1 << maxBits;
 
         // Check whether it's a small tree.
-        for (int i = 0; i < huffmanCode.NumSymbols && count < 3; i++)
+        for (int i = 0; i < codeLengths.Length && count < 3; i++)
         {
-            if (huffmanCode.CodeLengths[i] != 0)
+            if (codeLengths[i] != 0)
             {
                 if (count < 2)
                 {
@@ -994,35 +1190,39 @@ internal class Vp8LEncoder : IDisposable
         }
         else
         {
-            this.StoreFullHuffmanCode(huffTree, tokens, huffmanCode);
+            this.StoreFullHuffmanCode(huffTree, bufRle, tokens, codeLengths);
         }
     }
 
-    private void StoreFullHuffmanCode(Span<HuffmanTree> huffTree, HuffmanTreeToken[] tokens, HuffmanTreeCode tree)
+    /// <summary>
+    /// Writes one Huffman code in the normal code form. The code lengths become tokens, and the tokens are coded with a code length code.
+    /// When the trailing zero tokens cost more than 12 bits, the method writes the token count and omits them.
+    /// </summary>
+    /// <param name="huffTree">A scratch buffer for the tree nodes of the code length code, with at least 57 entries.</param>
+    /// <param name="bufRle">A scratch buffer for the RLE flags of the code length code, with at least 19 entries.</param>
+    /// <param name="tokens">A scratch buffer for the code length tokens, with at least one entry for each symbol of the code.</param>
+    /// <param name="codeLengths">The code lengths of the Huffman code to write.</param>
+    private void StoreFullHuffmanCode(Span<HuffmanTree> huffTree, Span<bool> bufRle, Span<HuffmanTreeToken> tokens, ReadOnlySpan<byte> codeLengths)
     {
-        // TODO: Allocations. This method is called in a loop.
+        // The scratch arrays are reused for each code. The tree creation reads zero code lengths for unused symbols,
+        // and the histogram counts from zero, so both are cleared first. The tree creation clears the RLE flags and writes all codes.
         int i;
-        byte[] codeLengthBitDepth = new byte[WebpConstants.CodeLengthCodes];
-        short[] codeLengthBitDepthSymbols = new short[WebpConstants.CodeLengthCodes];
-        HuffmanTreeCode huffmanCode = new()
-        {
-            NumSymbols = WebpConstants.CodeLengthCodes,
-            CodeLengths = codeLengthBitDepth,
-            Codes = codeLengthBitDepthSymbols
-        };
+        byte[] codeLengthBitDepth = this.codeLengthBitDepth;
+        uint[] histogram = this.codeLengthHistogram;
+        Array.Clear(codeLengthBitDepth);
+        Array.Clear(histogram);
+        short[] codeLengthBitDepthSymbols = this.codeLengthBitDepthSymbols;
 
         this.bitWriter.PutBits(0, 1);
-        int numTokens = HuffmanUtils.CreateCompressedHuffmanTree(tree, tokens);
-        uint[] histogram = new uint[WebpConstants.CodeLengthCodes + 1];
-        bool[] bufRle = new bool[WebpConstants.CodeLengthCodes + 1];
+        int numTokens = HuffmanUtils.CreateCompressedHuffmanTree(codeLengths, tokens);
         for (i = 0; i < numTokens; i++)
         {
             histogram[tokens[i].Code]++;
         }
 
-        HuffmanUtils.CreateHuffmanTree(histogram, 7, bufRle, huffTree, huffmanCode);
+        HuffmanUtils.CreateHuffmanTree(histogram, 7, bufRle, huffTree, codeLengthBitDepth, codeLengthBitDepthSymbols);
         this.StoreHuffmanTreeOfHuffmanTreeToBitMask(codeLengthBitDepth);
-        ClearHuffmanTreeIfOnlyOneSymbol(huffmanCode);
+        ClearHuffmanTreeIfOnlyOneSymbol(codeLengthBitDepth, codeLengthBitDepthSymbols);
 
         int trailingZeroBits = 0;
         int trimmedLength = numTokens;
@@ -1067,16 +1267,23 @@ internal class Vp8LEncoder : IDisposable
             }
         }
 
-        this.StoreHuffmanTreeToBitMask(tokens, length, huffmanCode);
+        this.StoreHuffmanTreeToBitMask(tokens, length, codeLengthBitDepth, codeLengthBitDepthSymbols);
     }
 
-    private void StoreHuffmanTreeToBitMask(HuffmanTreeToken[] tokens, int numTokens, HuffmanTreeCode huffmanCode)
+    /// <summary>
+    /// Writes the code length tokens with the code length code. Codes 16, 17 and 18 are followed by 2, 3 and 7 extra bits.
+    /// </summary>
+    /// <param name="tokens">The code length tokens.</param>
+    /// <param name="numTokens">The number of tokens to write.</param>
+    /// <param name="codeLengths">The code lengths of the code length code.</param>
+    /// <param name="codes">The bit-reversed codes of the code length code.</param>
+    private void StoreHuffmanTreeToBitMask(ReadOnlySpan<HuffmanTreeToken> tokens, int numTokens, ReadOnlySpan<byte> codeLengths, ReadOnlySpan<short> codes)
     {
         for (int i = 0; i < numTokens; i++)
         {
             int ix = tokens[i].Code;
             int extraBits = tokens[i].ExtraBits;
-            this.bitWriter.PutBits((uint)huffmanCode.Codes[ix], huffmanCode.CodeLengths[ix]);
+            this.bitWriter.PutBits((uint)codes[ix], codeLengths[ix]);
             switch (ix)
             {
                 case 16:
@@ -1092,6 +1299,11 @@ internal class Vp8LEncoder : IDisposable
         }
     }
 
+    /// <summary>
+    /// Writes the code lengths of the code length code in <see cref="StorageOrder"/>, with 3 bits each. Trailing zero lengths are omitted,
+    /// but at least 4 lengths are written.
+    /// </summary>
+    /// <param name="codeLengthBitDepth">The code lengths of the code length code.</param>
     private void StoreHuffmanTreeOfHuffmanTreeToBitMask(byte[] codeLengthBitDepth)
     {
         // Throw away trailing zeros:
@@ -1111,12 +1323,26 @@ internal class Vp8LEncoder : IDisposable
         }
     }
 
+    /// <summary>
+    /// Writes the backward references with the Huffman codes of the tile of each token.
+    /// </summary>
+    /// <param name="width">The image width.</param>
+    /// <param name="histoBits">The log2 of the entropy image tile size. 0 means that the image has one set of Huffman codes.</param>
+    /// <param name="backwardRefs">The backward references to write.</param>
+    /// <param name="histogramSymbols">The Huffman code set index of each tile.</param>
+    /// <param name="codeOffsets">
+    /// The first symbol of each Huffman code, five codes for each set: green, red, blue, alpha and distance. The next offset ends the code.
+    /// </param>
+    /// <param name="codeLengths">The code lengths of all codes.</param>
+    /// <param name="codes">The bit-reversed codes of all codes.</param>
     private void StoreImageToBitMask(
         int width,
         int histoBits,
-        Vp8LBackwardRefs backwardRefs,
+        Vp8LBackwardReferences backwardRefs,
         ReadOnlySpan<ushort> histogramSymbols,
-        HuffmanTreeCode[] huffmanCodes)
+        ReadOnlySpan<int> codeOffsets,
+        ReadOnlySpan<byte> codeLengths,
+        ReadOnlySpan<short> codes)
     {
         int histoXSize = histoBits > 0 ? LosslessUtils.SubSampleSize(width, histoBits) : 1;
         int tileMask = histoBits == 0 ? 0 : -(1 << histoBits);
@@ -1127,53 +1353,68 @@ internal class Vp8LEncoder : IDisposable
         int tileX = x & tileMask;
         int tileY = y & tileMask;
         int histogramIx = histogramSymbols[0];
-        Span<HuffmanTreeCode> codes = huffmanCodes.AsSpan(5 * histogramIx);
 
-        foreach (PixOrCopy v in backwardRefs)
+        // The first symbol of each of the five codes of the current tile. They change only at a tile change, not for each token. A write
+        // indexes the spans of all codes at the first symbol of its code plus the symbol.
+        int greenStart = codeOffsets[5 * histogramIx];
+        int redStart = codeOffsets[(5 * histogramIx) + 1];
+        int blueStart = codeOffsets[(5 * histogramIx) + 2];
+        int alphaStart = codeOffsets[(5 * histogramIx) + 3];
+        int distanceStart = codeOffsets[(5 * histogramIx) + 4];
+
+        int blockCount = backwardRefs.BlockCount;
+        for (int block = 0; block < blockCount; block++)
         {
-            if (tileX != (x & tileMask) || tileY != (y & tileMask))
+            foreach (PixelOrCopy v in backwardRefs.GetBlock(block))
             {
-                tileX = x & tileMask;
-                tileY = y & tileMask;
-                histogramIx = histogramSymbols[((y >> histoBits) * histoXSize) + (x >> histoBits)];
-                codes = huffmanCodes.AsSpan(5 * histogramIx);
-            }
-
-            if (v.IsLiteral())
-            {
-                for (int k = 0; k < 4; k++)
+                if (tileX != (x & tileMask) || tileY != (y & tileMask))
                 {
-                    int code = v.Literal(Order[k]);
-                    this.bitWriter.WriteHuffmanCode(codes[k], code);
+                    tileX = x & tileMask;
+                    tileY = y & tileMask;
+                    histogramIx = histogramSymbols[((y >> histoBits) * histoXSize) + (x >> histoBits)];
+                    greenStart = codeOffsets[5 * histogramIx];
+                    redStart = codeOffsets[(5 * histogramIx) + 1];
+                    blueStart = codeOffsets[(5 * histogramIx) + 2];
+                    alphaStart = codeOffsets[(5 * histogramIx) + 3];
+                    distanceStart = codeOffsets[(5 * histogramIx) + 4];
                 }
-            }
-            else if (v.IsCacheIdx())
-            {
-                int code = (int)v.CacheIdx();
-                int literalIx = 256 + WebpConstants.NumLengthCodes + code;
-                this.bitWriter.WriteHuffmanCode(codes[0], literalIx);
-            }
-            else
-            {
-                int bits = 0;
-                int nBits = 0;
-                int distance = (int)v.Distance();
-                int code = LosslessUtils.PrefixEncode(v.Len, ref nBits, ref bits);
-                this.bitWriter.WriteHuffmanCodeWithExtraBits(codes[0], 256 + code, bits, nBits);
 
-                // Don't write the distance with the extra bits code since
-                // the distance can be up to 18 bits of extra bits, and the prefix
-                // 15 bits, totaling to 33, and our PutBits only supports up to 32 bits.
-                code = LosslessUtils.PrefixEncode(distance, ref nBits, ref bits);
-                this.bitWriter.WriteHuffmanCode(codes[4], code);
-                this.bitWriter.PutBits((uint)bits, nBits);
-            }
+                if (v.IsLiteral())
+                {
+                    // The stream order is green, red, blue, then alpha. Literal(n) gives blue for 0, green for 1, red for 2 and alpha for 3.
+                    this.bitWriter.WriteHuffmanCode(codeLengths, codes, greenStart + v.Literal(1));
+                    this.bitWriter.WriteHuffmanCode(codeLengths, codes, redStart + v.Literal(2));
+                    this.bitWriter.WriteHuffmanCode(codeLengths, codes, blueStart + v.Literal(0));
+                    this.bitWriter.WriteHuffmanCode(codeLengths, codes, alphaStart + v.Literal(3));
+                }
+                else if (v.IsCacheIdx())
+                {
+                    int code = (int)v.CacheIdx();
+                    int literalIx = 256 + WebpConstants.NumLengthCodes + code;
+                    this.bitWriter.WriteHuffmanCode(codeLengths, codes, greenStart + literalIx);
+                }
+                else
+                {
+                    int bits = 0;
+                    int nBits = 0;
+                    int distance = (int)v.Distance();
+                    int code = LosslessUtils.PrefixEncode(v.Len, ref nBits, ref bits);
+                    this.bitWriter.WriteHuffmanCodeWithExtraBits(codeLengths, codes, greenStart + 256 + code, bits, nBits);
 
-            x += v.Length();
-            while (x >= width)
-            {
-                x -= width;
-                y++;
+                    // Don't write the distance with the extra bits code since
+                    // the distance can be up to 18 bits of extra bits, and the prefix
+                    // 15 bits, totaling to 33, and our PutBits only supports up to 32 bits.
+                    code = LosslessUtils.PrefixEncode(distance, ref nBits, ref bits);
+                    this.bitWriter.WriteHuffmanCode(codeLengths, codes, distanceStart + code);
+                    this.bitWriter.PutBits((uint)bits, nBits);
+                }
+
+                x += v.Length();
+                while (x >= width)
+                {
+                    x -= width;
+                    y++;
+                }
             }
         }
     }
@@ -1189,8 +1430,8 @@ internal class Vp8LEncoder : IDisposable
     /// <param name="transformBits">The transformation bits.</param>
     /// <param name="redAndBlueAlwaysZero">Indicates if red and blue are always zero.</param>
     /// <returns>The entropy mode to use.</returns>
-    private EntropyIx AnalyzeEntropy(
-        ReadOnlySpan<uint> bgra,
+    private EntropyIndex AnalyzeEntropy(
+        Buffer2D<uint> bgra,
         int width,
         int height,
         bool usePalette,
@@ -1203,154 +1444,276 @@ internal class Vp8LEncoder : IDisposable
             // In the case of small palettes, we pack 2, 4 or 8 pixels together. In
             // practice, small palettes are better than any other transform.
             redAndBlueAlwaysZero = true;
-            return EntropyIx.Palette;
+            return EntropyIndex.Palette;
         }
 
-        using IMemoryOwner<uint> histoBuffer = this.memoryAllocator.Allocate<uint>((int)HistoIx.HistoTotal * 256, AllocationOptions.Clean);
+        using IMemoryOwner<uint> histoBuffer = this.memoryAllocator.Allocate<uint>((int)HistogramIndex.HistoTotal * 256, AllocationOptions.Clean);
         Span<uint> histo = histoBuffer.Memory.Span;
-        uint pixPrev = bgra[0]; // Skip the first pixel.
-        ReadOnlySpan<uint> prevRow = null;
-        for (int y = 0; y < height; y++)
+
+        // The left neighbor of each pixel is the pixel before it at its flat position, also at the start of a row. Each buffer of the
+        // plane holds whole rows, so inside a buffer the scan reads the flat run of the buffer. The first row of a buffer reads the last
+        // row of the buffer before it, so the two rows go to a scratch run first. The counts do not depend on the order of the pixels.
+        // The first pixel differs from itself by zero, so the scan skips it. The pixels of the first row have no top neighbor.
+        using IMemoryOwner<uint> seamBuffer = this.memoryAllocator.Allocate<uint>(2 * width);
+        Span<uint> seam = seamBuffer.GetSpan()[..(2 * width)];
+        MemoryGroup<uint> group = bgra.FastMemoryGroup;
+        int rowsPerBuffer = group.BufferLength / width;
+        for (int i = 0; i < group.Count; i++)
         {
-            ReadOnlySpan<uint> currentRow = bgra.Slice(y * width, width);
-            for (int x = 0; x < width; x++)
+            Span<uint> rows = group[i].Span;
+            int firstRow = i * rowsPerBuffer;
+            int rowCount = Math.Min(rowsPerBuffer, height - firstRow);
+            if (i == 0)
             {
-                uint pix = currentRow[x];
-                uint pixDiff = LosslessUtils.SubPixels(pix, pixPrev);
-                pixPrev = pix;
-                if (pixDiff == 0 || (prevRow.Length > 0 && pix == prevRow[x]))
-                {
-                    continue;
-                }
-
-                AddSingle(
-                    pix,
-                    histo[..],
-                    histo[((int)HistoIx.HistoRed * 256)..],
-                    histo[((int)HistoIx.HistoGreen * 256)..],
-                    histo[((int)HistoIx.HistoBlue * 256)..]);
-                AddSingle(
-                    pixDiff,
-                    histo[((int)HistoIx.HistoAlphaPred * 256)..],
-                    histo[((int)HistoIx.HistoRedPred * 256)..],
-                    histo[((int)HistoIx.HistoGreenPred * 256)..],
-                    histo[((int)HistoIx.HistoBluePred * 256)..]);
-                AddSingleSubGreen(
-                    pix,
-                    histo[((int)HistoIx.HistoRedSubGreen * 256)..],
-                    histo[((int)HistoIx.HistoBlueSubGreen * 256)..]);
-                AddSingleSubGreen(
-                    pixDiff,
-                    histo[((int)HistoIx.HistoRedPredSubGreen * 256)..],
-                    histo[((int)HistoIx.HistoBluePredSubGreen * 256)..]);
-
-                // Approximate the palette by the entropy of the multiplicative hash.
-                uint hash = HashPix(pix);
-                histo[((int)HistoIx.HistoPalette * 256) + (int)hash]++;
+                CollectEntropyHistograms(rows, 1, width, width, false, histo);
+            }
+            else
+            {
+                bgra.DangerousGetRowSpan(firstRow - 1).CopyTo(seam);
+                rows[..width].CopyTo(seam[width..]);
+                CollectEntropyHistograms(seam, width, 2 * width, width, true, histo);
             }
 
-            prevRow = currentRow;
+            CollectEntropyHistograms(rows, width, rowCount * width, width, true, histo);
         }
 
-        Span<double> entropyComp = stackalloc double[(int)HistoIx.HistoTotal];
-        Span<double> entropy = stackalloc double[(int)EntropyIx.NumEntropyIx];
-        int lastModeToAnalyze = usePalette ? (int)EntropyIx.Palette : (int)EntropyIx.SpatialSubGreen;
+        // HistoTotal is 13 and NumEntropyIx is 6.
+        InlineArray13<double> entropyCompStorage = default;
+        InlineArray6<double> entropyStorage = default;
+        Span<double> entropyComp = entropyCompStorage;
+        Span<double> entropy = entropyStorage;
+        int lastModeToAnalyze = usePalette ? (int)EntropyIndex.Palette : (int)EntropyIndex.SpatialSubGreen;
 
         // Let's add one zero to the predicted histograms. The zeros are removed
         // too efficiently by the pixDiff == 0 comparison, at least one of the
         // zeros is likely to exist.
-        histo[(int)HistoIx.HistoRedPredSubGreen * 256]++;
-        histo[(int)HistoIx.HistoBluePredSubGreen * 256]++;
-        histo[(int)HistoIx.HistoRedPred * 256]++;
-        histo[(int)HistoIx.HistoGreenPred * 256]++;
-        histo[(int)HistoIx.HistoBluePred * 256]++;
-        histo[(int)HistoIx.HistoAlphaPred * 256]++;
+        histo[(int)HistogramIndex.HistoRedPredSubGreen * 256]++;
+        histo[(int)HistogramIndex.HistoBluePredSubGreen * 256]++;
+        histo[(int)HistogramIndex.HistoRedPred * 256]++;
+        histo[(int)HistogramIndex.HistoGreenPred * 256]++;
+        histo[(int)HistogramIndex.HistoBluePred * 256]++;
+        histo[(int)HistogramIndex.HistoAlphaPred * 256]++;
 
-        Vp8LBitEntropy bitEntropy = new();
-        for (int j = 0; j < (int)HistoIx.HistoTotal; j++)
+        // The entropy method sets its own start state for each histogram.
+        Vp8LBitEntropy bitEntropy = default;
+        for (int j = 0; j < (int)HistogramIndex.HistoTotal; j++)
         {
-            bitEntropy.Init();
             Span<uint> curHisto = histo.Slice(j * 256, 256);
             bitEntropy.BitsEntropyUnrefined(curHisto, 256);
             entropyComp[j] = bitEntropy.BitsEntropyRefine();
         }
 
-        entropy[(int)EntropyIx.Direct] =
-            entropyComp[(int)HistoIx.HistoAlpha] +
-            entropyComp[(int)HistoIx.HistoRed] +
-            entropyComp[(int)HistoIx.HistoGreen] +
-            entropyComp[(int)HistoIx.HistoBlue];
-        entropy[(int)EntropyIx.Spatial] =
-            entropyComp[(int)HistoIx.HistoAlphaPred] +
-            entropyComp[(int)HistoIx.HistoRedPred] +
-            entropyComp[(int)HistoIx.HistoGreenPred] +
-            entropyComp[(int)HistoIx.HistoBluePred];
-        entropy[(int)EntropyIx.SubGreen] =
-            entropyComp[(int)HistoIx.HistoAlpha] +
-            entropyComp[(int)HistoIx.HistoRedSubGreen] +
-            entropyComp[(int)HistoIx.HistoGreen] +
-            entropyComp[(int)HistoIx.HistoBlueSubGreen];
-        entropy[(int)EntropyIx.SpatialSubGreen] =
-            entropyComp[(int)HistoIx.HistoAlphaPred] +
-            entropyComp[(int)HistoIx.HistoRedPredSubGreen] +
-            entropyComp[(int)HistoIx.HistoGreenPred] +
-            entropyComp[(int)HistoIx.HistoBluePredSubGreen];
-        entropy[(int)EntropyIx.Palette] = entropyComp[(int)HistoIx.HistoPalette];
+        entropy[(int)EntropyIndex.Direct] =
+            entropyComp[(int)HistogramIndex.HistoAlpha] +
+            entropyComp[(int)HistogramIndex.HistoRed] +
+            entropyComp[(int)HistogramIndex.HistoGreen] +
+            entropyComp[(int)HistogramIndex.HistoBlue];
+
+        entropy[(int)EntropyIndex.Spatial] =
+            entropyComp[(int)HistogramIndex.HistoAlphaPred] +
+            entropyComp[(int)HistogramIndex.HistoRedPred] +
+            entropyComp[(int)HistogramIndex.HistoGreenPred] +
+            entropyComp[(int)HistogramIndex.HistoBluePred];
+
+        entropy[(int)EntropyIndex.SubGreen] =
+            entropyComp[(int)HistogramIndex.HistoAlpha] +
+            entropyComp[(int)HistogramIndex.HistoRedSubGreen] +
+            entropyComp[(int)HistogramIndex.HistoGreen] +
+            entropyComp[(int)HistogramIndex.HistoBlueSubGreen];
+
+        entropy[(int)EntropyIndex.SpatialSubGreen] =
+            entropyComp[(int)HistogramIndex.HistoAlphaPred] +
+            entropyComp[(int)HistogramIndex.HistoRedPredSubGreen] +
+            entropyComp[(int)HistogramIndex.HistoGreenPred] +
+            entropyComp[(int)HistogramIndex.HistoBluePredSubGreen];
+
+        entropy[(int)EntropyIndex.Palette] = entropyComp[(int)HistogramIndex.HistoPalette];
 
         // When including transforms, there is an overhead in bits from
         // storing them. This overhead is small but matters for small images.
         // For spatial, there are 14 transformations.
-        entropy[(int)EntropyIx.Spatial] +=
+        entropy[(int)EntropyIndex.Spatial] +=
             LosslessUtils.SubSampleSize(width, transformBits) *
             LosslessUtils.SubSampleSize(height, transformBits) *
-            LosslessUtils.FastLog2(14);
+            EntropyEstimates.FastLog2(14);
 
         // For color transforms: 24 as only 3 channels are considered in a ColorTransformElement.
-        entropy[(int)EntropyIx.SpatialSubGreen] +=
+        entropy[(int)EntropyIndex.SpatialSubGreen] +=
             LosslessUtils.SubSampleSize(width, transformBits) *
             LosslessUtils.SubSampleSize(height, transformBits) *
-            LosslessUtils.FastLog2(24);
+            EntropyEstimates.FastLog2(24);
 
         // For palettes, add the cost of storing the palette.
         // We empirically estimate the cost of a compressed entry as 8 bits.
         // The palette is differential-coded when compressed hence a much
         // lower cost than sizeof(uint32_t)*8.
-        entropy[(int)EntropyIx.Palette] += paletteSize * 8;
+        entropy[(int)EntropyIndex.Palette] += paletteSize * 8;
 
-        EntropyIx minEntropyIx = EntropyIx.Direct;
-        for (int k = (int)EntropyIx.Direct + 1; k <= lastModeToAnalyze; k++)
+        EntropyIndex minEntropyIx = EntropyIndex.Direct;
+        for (int k = (int)EntropyIndex.Direct + 1; k <= lastModeToAnalyze; k++)
         {
             if (entropy[(int)minEntropyIx] > entropy[k])
             {
-                minEntropyIx = (EntropyIx)k;
+                minEntropyIx = (EntropyIndex)k;
             }
         }
-
-        redAndBlueAlwaysZero = true;
 
         // Let's check if the histogram of the chosen entropy mode has
         // non-zero red and blue values. If all are zero, we can later skip
-        // the cross color optimization.
-        byte[][] histoPairs =
-        [
-            [(byte)HistoIx.HistoRed, (byte)HistoIx.HistoBlue],
-            [(byte)HistoIx.HistoRedPred, (byte)HistoIx.HistoBluePred],
-            [(byte)HistoIx.HistoRedSubGreen, (byte)HistoIx.HistoBlueSubGreen],
-            [(byte)HistoIx.HistoRedPredSubGreen, (byte)HistoIx.HistoBluePredSubGreen],
-            [(byte)HistoIx.HistoRed, (byte)HistoIx.HistoBlue]
-        ];
-        Span<uint> redHisto = histo[(256 * histoPairs[(int)minEntropyIx][0])..];
-        Span<uint> blueHisto = histo[(256 * histoPairs[(int)minEntropyIx][1])..];
-        for (int i = 1; i < 256; i++)
-        {
-            if ((redHisto[i] | blueHisto[i]) != 0)
-            {
-                redAndBlueAlwaysZero = false;
-                break;
-            }
-        }
+        // the cross color optimization. The count of value 0 does not matter.
+        ReadOnlySpan<byte> histoPairs = RedAndBlueHistogramPairs;
+        ReadOnlySpan<uint> redHisto = histo.Slice((256 * histoPairs[2 * (int)minEntropyIx]) + 1, 255);
+        ReadOnlySpan<uint> blueHisto = histo.Slice((256 * histoPairs[(2 * (int)minEntropyIx) + 1]) + 1, 255);
+        redAndBlueAlwaysZero = !redHisto.ContainsAnyExcept(0u) && !blueHisto.ContainsAnyExcept(0u);
 
         return minEntropyIx;
+    }
+
+    /// <summary>
+    /// Adds the pixels of a run to the entropy analysis histograms. A pixel that equals its left neighbor, or its top neighbor when
+    /// <paramref name="hasTop"/> is set, is skipped, because backward references code such pixels.
+    /// </summary>
+    /// <remarks>
+    /// <para>
+    /// The vector forms hold one ARGB pixel in each 32-bit lane. The difference to the left neighbor subtracts byte by byte, so each
+    /// channel wraps mod 256, as in <see cref="LosslessUtils.SubPixels(uint, uint)"/>. The skip test compares whole lanes.
+    /// </para>
+    /// <para>
+    /// The bin increments are scalar, so a vector block stores its pixels, differences and hashes in inline arrays first. A bit mask of the
+    /// kept lanes then drives the increments. The bins count each pixel once, in any order, so the vector width does not change the counts.
+    /// The single pixel form fills the first entry of each inline array, so all forms share the increments.
+    /// </para>
+    /// </remarks>
+    /// <param name="bgra">The image pixels, without row padding.</param>
+    /// <param name="start">The index of the first pixel of the run. It is at least 1.</param>
+    /// <param name="end">The index after the last pixel of the run.</param>
+    /// <param name="width">The image width.</param>
+    /// <param name="hasTop">Whether the pixels of the run have a top neighbor. Then <paramref name="start"/> is at least <paramref name="width"/>.</param>
+    /// <param name="histo">The <see cref="HistogramIndex.HistoTotal"/> histograms of 256 counts, at 256 times their index.</param>
+    private static void CollectEntropyHistograms(ReadOnlySpan<uint> bgra, int start, int end, int width, bool hasTop, Span<uint> histo)
+    {
+        // The staging buffers hold one block of the widest vector, 16 lanes.
+        InlineArray16<uint> pixelsStorage = default;
+        InlineArray16<uint> diffsStorage = default;
+        InlineArray16<uint> hashesStorage = default;
+        ref uint pixels = ref pixelsStorage[0];
+        ref uint diffs = ref diffsStorage[0];
+        ref uint hashes = ref hashesStorage[0];
+
+        // Each channel index is less than 256, so each increment stays in its histogram.
+        ref uint histoBase = ref MemoryMarshal.GetReference(histo);
+        ref uint alpha = ref Unsafe.Add(ref histoBase, (uint)HistogramIndex.HistoAlpha * 256);
+        ref uint red = ref Unsafe.Add(ref histoBase, (uint)HistogramIndex.HistoRed * 256);
+        ref uint green = ref Unsafe.Add(ref histoBase, (uint)HistogramIndex.HistoGreen * 256);
+        ref uint blue = ref Unsafe.Add(ref histoBase, (uint)HistogramIndex.HistoBlue * 256);
+        ref uint alphaPred = ref Unsafe.Add(ref histoBase, (uint)HistogramIndex.HistoAlphaPred * 256);
+        ref uint redPred = ref Unsafe.Add(ref histoBase, (uint)HistogramIndex.HistoRedPred * 256);
+        ref uint greenPred = ref Unsafe.Add(ref histoBase, (uint)HistogramIndex.HistoGreenPred * 256);
+        ref uint bluePred = ref Unsafe.Add(ref histoBase, (uint)HistogramIndex.HistoBluePred * 256);
+        ref uint redSubGreen = ref Unsafe.Add(ref histoBase, (uint)HistogramIndex.HistoRedSubGreen * 256);
+        ref uint blueSubGreen = ref Unsafe.Add(ref histoBase, (uint)HistogramIndex.HistoBlueSubGreen * 256);
+        ref uint redPredSubGreen = ref Unsafe.Add(ref histoBase, (uint)HistogramIndex.HistoRedPredSubGreen * 256);
+        ref uint bluePredSubGreen = ref Unsafe.Add(ref histoBase, (uint)HistogramIndex.HistoBluePredSubGreen * 256);
+        ref uint palette = ref Unsafe.Add(ref histoBase, (uint)HistogramIndex.HistoPalette * 256);
+
+        ref uint bgraBase = ref MemoryMarshal.GetReference(bgra);
+        nuint top = (uint)width;
+        nuint i = (uint)start;
+        nuint n = (uint)end;
+        while (i < n)
+        {
+            // Bit k of keep is set when lane k is not skipped.
+            uint keep;
+            nuint count;
+            if (Vector512.IsHardwareAccelerated && i + (uint)Vector512<uint>.Count <= n)
+            {
+                Vector512<uint> pix = Vector512.LoadUnsafe(ref bgraBase, i);
+                Vector512<uint> diff = (pix.AsByte() - Vector512.LoadUnsafe(ref bgraBase, i - 1).AsByte()).AsUInt32();
+                Vector512<uint> skip = Vector512.Equals(diff, Vector512<uint>.Zero);
+                if (hasTop)
+                {
+                    skip |= Vector512.Equals(pix, Vector512.LoadUnsafe(ref bgraBase, i - top));
+                }
+
+                keep = ~(uint)skip.ExtractMostSignificantBits() & 0xffffu;
+                if (keep != 0)
+                {
+                    pix.StoreUnsafe(ref pixels);
+                    diff.StoreUnsafe(ref diffs);
+                    HashPix(pix).StoreUnsafe(ref hashes);
+                }
+
+                count = (uint)Vector512<uint>.Count;
+            }
+            else if (Vector256.IsHardwareAccelerated && i + (uint)Vector256<uint>.Count <= n)
+            {
+                Vector256<uint> pix = Vector256.LoadUnsafe(ref bgraBase, i);
+                Vector256<uint> diff = (pix.AsByte() - Vector256.LoadUnsafe(ref bgraBase, i - 1).AsByte()).AsUInt32();
+                Vector256<uint> skip = Vector256.Equals(diff, Vector256<uint>.Zero);
+                if (hasTop)
+                {
+                    skip |= Vector256.Equals(pix, Vector256.LoadUnsafe(ref bgraBase, i - top));
+                }
+
+                keep = ~skip.ExtractMostSignificantBits() & 0xffu;
+                if (keep != 0)
+                {
+                    pix.StoreUnsafe(ref pixels);
+                    diff.StoreUnsafe(ref diffs);
+                    HashPix(pix).StoreUnsafe(ref hashes);
+                }
+
+                count = (uint)Vector256<uint>.Count;
+            }
+            else if (Vector128.IsHardwareAccelerated && i + (uint)Vector128<uint>.Count <= n)
+            {
+                Vector128<uint> pix = Vector128.LoadUnsafe(ref bgraBase, i);
+                Vector128<uint> diff = (pix.AsByte() - Vector128.LoadUnsafe(ref bgraBase, i - 1).AsByte()).AsUInt32();
+                Vector128<uint> skip = Vector128.Equals(diff, Vector128<uint>.Zero);
+                if (hasTop)
+                {
+                    skip |= Vector128.Equals(pix, Vector128.LoadUnsafe(ref bgraBase, i - top));
+                }
+
+                keep = ~skip.ExtractMostSignificantBits() & 0xfu;
+                if (keep != 0)
+                {
+                    pix.StoreUnsafe(ref pixels);
+                    diff.StoreUnsafe(ref diffs);
+                    HashPix(pix).StoreUnsafe(ref hashes);
+                }
+
+                count = (uint)Vector128<uint>.Count;
+            }
+            else
+            {
+                uint pix = Unsafe.Add(ref bgraBase, i);
+                uint diff = LosslessUtils.SubPixels(pix, Unsafe.Add(ref bgraBase, i - 1));
+                bool skip = diff == 0 || (hasTop && pix == Unsafe.Add(ref bgraBase, i - top));
+                keep = skip ? 0u : 1u;
+                pixels = pix;
+                diffs = diff;
+                hashes = HashPix(pix);
+                count = 1;
+            }
+
+            while (keep != 0)
+            {
+                nuint k = (uint)BitOperations.TrailingZeroCount(keep);
+                keep &= keep - 1;
+                uint pix = Unsafe.Add(ref pixels, k);
+                uint diff = Unsafe.Add(ref diffs, k);
+                PredictorEncoder.UpdateHisto(ref alpha, ref red, ref green, ref blue, pix);
+                PredictorEncoder.UpdateHisto(ref alphaPred, ref redPred, ref greenPred, ref bluePred, diff);
+                AddSingleSubGreen(pix, ref redSubGreen, ref blueSubGreen);
+                AddSingleSubGreen(diff, ref redPredSubGreen, ref bluePredSubGreen);
+
+                // Approximate the palette by the entropy of the multiplicative hash.
+                Unsafe.Add(ref palette, Unsafe.Add(ref hashes, k))++;
+            }
+
+            i += count;
+        }
     }
 
     /// <summary>
@@ -1361,10 +1724,10 @@ internal class Vp8LEncoder : IDisposable
     /// <param name="width">The image width.</param>
     /// <param name="height">The image height.</param>
     /// <returns>true, if a palette should be used.</returns>
-    private bool AnalyzeAndCreatePalette(ReadOnlySpan<uint> bgra, int width, int height)
+    private bool AnalyzeAndCreatePalette(Buffer2D<uint> bgra, int width, int height)
     {
         Span<uint> palette = this.Palette.Memory.Span;
-        this.PaletteSize = GetColorPalette(bgra, width, height, palette);
+        this.PaletteSize = this.GetColorPalette(bgra, palette);
         if (this.PaletteSize > WebpConstants.MaxPaletteSize)
         {
             this.PaletteSize = 0;
@@ -1385,44 +1748,100 @@ internal class Vp8LEncoder : IDisposable
     /// <summary>
     /// Gets the color palette.
     /// </summary>
-    /// <param name="bgra">The image to get the palette from as packed bgra values.</param>
-    /// <param name="width">The image width.</param>
-    /// <param name="height">The image height.</param>
+    /// <remarks>
+    /// The colors go into a hash table with 4 slots for each possible palette entry and linear probing.
+    /// A run of equal pixels needs only one table lookup, because the scan skips each pixel that is equal to the pixel before it.
+    /// The caller sorts the palette, so the order of the colors here has no effect on the output.
+    /// </remarks>
+    /// <param name="bgra">The image to get the palette from as packed bgra values, without row padding.</param>
     /// <param name="palette">The span to store the palette into.</param>
-    /// <returns>The number of palette entries.</returns>
-    private static int GetColorPalette(ReadOnlySpan<uint> bgra, int width, int height, Span<uint> palette)
+    /// <returns>The number of palette entries, or <see cref="WebpConstants.MaxPaletteSize"/> + 1 if the image has more colors.</returns>
+    private int GetColorPalette(Buffer2D<uint> bgra, Span<uint> palette)
     {
-        HashSet<uint> colors = [];
-        for (int y = 0; y < height; y++)
+        const int colorHashSize = WebpConstants.MaxPaletteSize * 4;
+
+        // The hash uses the top 10 bits of the product, which index the 1024 slots: 32 - log2(1024) = 22.
+        const int colorHashRightShift = 22;
+
+        // The first half holds the colors. The second half holds 1 for each slot in use, so only that half needs a clear.
+        using IMemoryOwner<uint> hashBuffer = this.memoryAllocator.Allocate<uint>(colorHashSize * 2);
+        Span<uint> colors = hashBuffer.GetSpan()[..colorHashSize];
+        Span<uint> inUse = hashBuffer.GetSpan().Slice(colorHashSize, colorHashSize);
+        inUse.Clear();
+
+        int numColors = 0;
+
+        // The scan reads each buffer of the plane as one run. The plane has the image size, and the last pixel of a buffer is the pixel
+        // before the first pixel of the next buffer, so the runs give the same scan as one run of the image.
+        MemoryGroup<uint> group = bgra.FastMemoryGroup;
+        uint lastPix = ~group[0].Span[0]; // Not equal to the first pixel, so the scan adds the first pixel.
+        for (int i = 0; i < group.Count; i++)
         {
-            ReadOnlySpan<uint> bgraRow = bgra.Slice(y * width, width);
-            for (int x = 0; x < width; x++)
+            ReadOnlySpan<uint> run = group[i].Span;
+            int x = 0;
+            while (true)
             {
-                colors.Add(bgraRow[x]);
-                if (colors.Count > WebpConstants.MaxPaletteSize)
+                // Find the next pixel that is not equal to the pixel before it.
+                int skip = run[x..].IndexOfAnyExcept(lastPix);
+                if (skip < 0)
                 {
-                    // Exact count is not needed, because a palette will not be used then anyway.
-                    return WebpConstants.MaxPaletteSize + 1;
+                    break;
+                }
+
+                x += skip;
+                lastPix = run[x++];
+                int key = ColorCache.HashPix(lastPix, colorHashRightShift);
+                while (true)
+                {
+                    if (inUse[key] == 0)
+                    {
+                        colors[key] = lastPix;
+                        inUse[key] = 1;
+                        if (++numColors > WebpConstants.MaxPaletteSize)
+                        {
+                            // Exact count is not needed, because a palette will not be used then anyway.
+                            return WebpConstants.MaxPaletteSize + 1;
+                        }
+
+                        break;
+                    }
+
+                    if (colors[key] == lastPix)
+                    {
+                        // The color is already in the table.
+                        break;
+                    }
+
+                    // Another color uses this slot, so try the next slot.
+                    key = (key + 1) & (colorHashSize - 1);
                 }
             }
         }
 
         // Fill the colors into the palette.
-        using HashSet<uint>.Enumerator colorEnumerator = colors.GetEnumerator();
         int idx = 0;
-        while (colorEnumerator.MoveNext())
+        for (int i = 0; i < colorHashSize; i++)
         {
-            palette[idx++] = colorEnumerator.Current;
+            if (inUse[i] != 0)
+            {
+                palette[idx++] = colors[i];
+            }
         }
 
-        return colors.Count;
+        return numColors;
     }
 
+    /// <summary>
+    /// Replaces each input pixel with its palette index and packs the indices into the working pixel data.
+    /// A palette of at most 2, 4 or 16 colors packs 8, 4 or 2 indices into each pixel. The current width becomes the packed width.
+    /// </summary>
+    /// <param name="width">The image width.</param>
+    /// <param name="height">The image height.</param>
     private void MapImageFromPalette(int width, int height)
     {
-        Span<uint> src = this.EncodedData.GetSpan();
-        int srcStride = this.CurrentWidth;
-        Span<uint> dst = this.EncodedData.GetSpan(); // Applying the palette will be done in place.
+        // The mapping reads the input pixels and writes the packed indices to the working copy.
+        // Thus the working copy needs no copy of the input first.
+        Buffer2D<uint> src = this.Bgra;
         Span<uint> palette = this.Palette.GetSpan();
         int paletteSize = this.PaletteSize;
         int xBits;
@@ -1439,21 +1858,25 @@ internal class Vp8LEncoder : IDisposable
         }
 
         this.CurrentWidth = LosslessUtils.SubSampleSize(width, xBits);
-        this.ApplyPalette(src, srcStride, dst, this.CurrentWidth, palette, paletteSize, width, height, xBits);
+        this.EncodedData = this.GetWorkingCopy(this.CurrentWidth, height);
+        this.ApplyPalette(src, this.EncodedData, palette, paletteSize, width, height, xBits);
     }
 
     /// <summary>
-    /// Remap bgra values in src[] to packed palettes entries in dst[]
-    /// using 'row' as a temporary buffer of size 'width'.
-    /// We assume that all src[] values have a corresponding entry in the palette.
-    /// Note: src[] can be the same as dst[]
+    /// Replaces each pixel with its palette index and packs the indices, 1 &lt;&lt; <paramref name="xBits"/> indices in each pixel.
+    /// Each pixel of the source has an entry in the palette.
     /// </summary>
+    /// <param name="src">The source pixels.</param>
+    /// <param name="dst">The destination pixels. A row has the packed width.</param>
+    /// <param name="palette">The palette.</param>
+    /// <param name="paletteSize">The number of palette entries.</param>
+    /// <param name="width">The image width.</param>
+    /// <param name="height">The image height.</param>
+    /// <param name="xBits">The base 2 logarithm of the number of indices in each packed pixel.</param>
     private void ApplyPalette(
-        Span<uint> src,
-        int srcStride,
-        Span<uint> dst,
-        int dstStride,
-        Span<uint> palette,
+        Buffer2D<uint> src,
+        Buffer2D<uint> dst,
+        ReadOnlySpan<uint> palette,
         int paletteSize,
         int width,
         int height,
@@ -1468,9 +1891,10 @@ internal class Vp8LEncoder : IDisposable
             uint prevIdx = 0;
             for (int y = 0; y < height; y++)
             {
+                Span<uint> srcRow = src.DangerousGetRowSpan(y);
                 for (int x = 0; x < width; x++)
                 {
-                    uint pix = src[x];
+                    uint pix = srcRow[x];
                     if (pix != prevPix)
                     {
                         prevIdx = SearchColorGreedy(palette, pix);
@@ -1480,139 +1904,147 @@ internal class Vp8LEncoder : IDisposable
                     tmpRow[x] = (byte)prevIdx;
                 }
 
-                BundleColorMap(tmpRow, width, xBits, dst);
-                src = src[srcStride..];
-                dst = dst[dstStride..];
+                LosslessUtils.BundleColorMap(tmpRow, width, xBits, dst.DangerousGetRowSpan(y));
             }
         }
         else
         {
-            uint[] buffer = new uint[PaletteInvSize];
+            // No clear: each hash attempt fills the full table first.
+            using IMemoryOwner<uint> bufferOwner = this.memoryAllocator.Allocate<uint>(PaletteInvSize);
+            Span<uint> buffer = bufferOwner.GetSpan();
 
             // Try to find a perfect hash function able to go from a color to an index
             // within 1 << PaletteInvSize in order to build a hash map to go from color to index in palette.
-            int i;
-            for (i = 0; i < 3; i++)
+            // The hash is chosen once here, so the pixel loop has no switch.
+            if (TryCreatePaletteHashTable<PaletteHashGreen>(palette, paletteSize, buffer))
             {
-                bool useLut = true;
-
-                // Set each element in buffer to max value.
-                buffer.AsSpan().Fill(uint.MaxValue);
-
-                for (int j = 0; j < paletteSize; j++)
-                {
-                    uint ind = 0;
-                    switch (i)
-                    {
-                        case 0:
-                            ind = ApplyPaletteHash0(palette[j]);
-                            break;
-                        case 1:
-                            ind = ApplyPaletteHash1(palette[j]);
-                            break;
-                        case 2:
-                            ind = ApplyPaletteHash2(palette[j]);
-                            break;
-                    }
-
-                    if (buffer[ind] != uint.MaxValue)
-                    {
-                        useLut = false;
-                        break;
-                    }
-
-                    buffer[ind] = (uint)j;
-                }
-
-                if (useLut)
-                {
-                    break;
-                }
+                ApplyPaletteFor<PaletteHashGreen>(width, height, palette, src, dst, tmpRow, buffer, xBits);
             }
-
-            if (i is 0 or 1 or 2)
+            else if (TryCreatePaletteHashTable<PaletteHashRgb>(palette, paletteSize, buffer))
             {
-                ApplyPaletteFor(width, height, palette, i, src, srcStride, dst, dstStride, tmpRow, buffer, xBits);
+                ApplyPaletteFor<PaletteHashRgb>(width, height, palette, src, dst, tmpRow, buffer, xBits);
+            }
+            else if (TryCreatePaletteHashTable<PaletteHashRgbMersenne>(palette, paletteSize, buffer))
+            {
+                ApplyPaletteFor<PaletteHashRgbMersenne>(width, height, palette, src, dst, tmpRow, buffer, xBits);
             }
             else
             {
-                uint[] idxMap = new uint[paletteSize];
-                uint[] paletteSorted = new uint[paletteSize];
+                // The sorted palette and the map from a sorted entry to its palette index. No clear: the preparation writes each entry.
+                using IMemoryOwner<uint> mapBuffer = this.memoryAllocator.Allocate<uint>(2 * paletteSize);
+                Span<uint> paletteSorted = mapBuffer.GetSpan()[..paletteSize];
+                Span<uint> idxMap = mapBuffer.GetSpan().Slice(paletteSize, paletteSize);
                 PrepareMapToPalette(palette, paletteSize, paletteSorted, idxMap);
-                ApplyPaletteForWithIdxMap(width, height, palette, src, srcStride, dst, dstStride, tmpRow, idxMap, xBits, paletteSorted, paletteSize);
+                ApplyPaletteForWithIdxMap(width, height, palette, src, dst, tmpRow, idxMap, xBits, paletteSorted, paletteSize);
             }
         }
     }
 
-    private static void ApplyPaletteFor(
+    /// <summary>
+    /// Fills a hash table that maps each palette color to its palette index, when the hash maps each color to its own entry.
+    /// </summary>
+    /// <typeparam name="THash">The hash of the table.</typeparam>
+    /// <param name="palette">The palette.</param>
+    /// <param name="paletteSize">The number of palette colors.</param>
+    /// <param name="buffer">The hash table with <see cref="PaletteInvSize"/> entries. On return, the entries of the palette colors.</param>
+    /// <returns><see langword="true"/> if no two colors have the same hash; otherwise, <see langword="false"/>.</returns>
+    private static bool TryCreatePaletteHashTable<THash>(ReadOnlySpan<uint> palette, int paletteSize, Span<uint> buffer)
+        where THash : struct, IPaletteHashOperator
+    {
+        // Set each element in buffer to max value.
+        buffer.Fill(uint.MaxValue);
+
+        for (int j = 0; j < paletteSize; j++)
+        {
+            int ind = (int)THash.Hash(palette[j]);
+            if (buffer[ind] != uint.MaxValue)
+            {
+                return false;
+            }
+
+            buffer[ind] = (uint)j;
+        }
+
+        return true;
+    }
+
+    /// <summary>
+    /// Maps each pixel to its palette index with a perfect hash table and packs the indices of each row.
+    /// </summary>
+    /// <typeparam name="THash">The hash that the table uses.</typeparam>
+    /// <param name="width">The image width.</param>
+    /// <param name="height">The image height.</param>
+    /// <param name="palette">The palette.</param>
+    /// <param name="src">The input pixels.</param>
+    /// <param name="dst">Receives the packed indices. A row has the packed width.</param>
+    /// <param name="tmpRow">A scratch buffer for the indices of one row.</param>
+    /// <param name="buffer">The hash table. Each entry holds the palette index of the color with that hash.</param>
+    /// <param name="xBits">The log2 of the number of indices in each packed pixel.</param>
+    private static void ApplyPaletteFor<THash>(
         int width,
         int height,
         ReadOnlySpan<uint> palette,
-        int hashIdx,
-        Span<uint> src,
-        int srcStride,
-        Span<uint> dst,
-        int dstStride,
+        Buffer2D<uint> src,
+        Buffer2D<uint> dst,
         Span<byte> tmpRow,
-        uint[] buffer,
+        ReadOnlySpan<uint> buffer,
         int xBits)
+        where THash : struct, IPaletteHashOperator
     {
         uint prevPix = palette[0];
         uint prevIdx = 0;
         for (int y = 0; y < height; y++)
         {
+            Span<uint> srcRow = src.DangerousGetRowSpan(y);
             for (int x = 0; x < width; x++)
             {
-                uint pix = src[x];
+                uint pix = srcRow[x];
                 if (pix != prevPix)
                 {
-                    switch (hashIdx)
-                    {
-                        case 0:
-                            prevIdx = buffer[ApplyPaletteHash0(pix)];
-                            break;
-                        case 1:
-                            prevIdx = buffer[ApplyPaletteHash1(pix)];
-                            break;
-                        case 2:
-                            prevIdx = buffer[ApplyPaletteHash2(pix)];
-                            break;
-                    }
-
+                    prevIdx = buffer[(int)THash.Hash(pix)];
                     prevPix = pix;
                 }
 
                 tmpRow[x] = (byte)prevIdx;
             }
 
-            LosslessUtils.BundleColorMap(tmpRow, width, xBits, dst);
-
-            src = src[srcStride..];
-            dst = dst[dstStride..];
+            LosslessUtils.BundleColorMap(tmpRow, width, xBits, dst.DangerousGetRowSpan(y));
         }
     }
 
+    /// <summary>
+    /// Maps each pixel to its palette index with a binary search in the sorted palette and packs the indices of each row.
+    /// </summary>
+    /// <param name="width">The image width.</param>
+    /// <param name="height">The image height.</param>
+    /// <param name="palette">The palette.</param>
+    /// <param name="src">The input pixels.</param>
+    /// <param name="dst">Receives the packed indices. A row has the packed width.</param>
+    /// <param name="tmpRow">A scratch buffer for the indices of one row.</param>
+    /// <param name="idxMap">The palette index of each entry of the sorted palette.</param>
+    /// <param name="xBits">The log2 of the number of indices in each packed pixel.</param>
+    /// <param name="paletteSorted">The palette in increasing order.</param>
+    /// <param name="paletteSize">The number of palette colors.</param>
     private static void ApplyPaletteForWithIdxMap(
         int width,
         int height,
         ReadOnlySpan<uint> palette,
-        Span<uint> src,
-        int srcStride,
-        Span<uint> dst,
-        int dstStride,
+        Buffer2D<uint> src,
+        Buffer2D<uint> dst,
         Span<byte> tmpRow,
-        uint[] idxMap,
+        ReadOnlySpan<uint> idxMap,
         int xBits,
-        uint[] paletteSorted,
+        ReadOnlySpan<uint> paletteSorted,
         int paletteSize)
     {
         uint prevPix = palette[0];
         uint prevIdx = 0;
         for (int y = 0; y < height; y++)
         {
+            Span<uint> srcRow = src.DangerousGetRowSpan(y);
             for (int x = 0; x < width; x++)
             {
-                uint pix = src[x];
+                uint pix = srcRow[x];
                 if (pix != prevPix)
                 {
                     prevIdx = idxMap[SearchColorNoIdx(paletteSorted, pix, paletteSize)];
@@ -1622,27 +2054,36 @@ internal class Vp8LEncoder : IDisposable
                 tmpRow[x] = (byte)prevIdx;
             }
 
-            LosslessUtils.BundleColorMap(tmpRow, width, xBits, dst);
-
-            src = src[srcStride..];
-            dst = dst[dstStride..];
+            LosslessUtils.BundleColorMap(tmpRow, width, xBits, dst.DangerousGetRowSpan(y));
         }
     }
 
     /// <summary>
-    /// Sort palette in increasing order and prepare an inverse mapping array.
+    /// Sorts the palette in increasing order and makes the map from each sorted entry to its palette index.
     /// </summary>
-    private static void PrepareMapToPalette(Span<uint> palette, int numColors, uint[] sorted, uint[] idxMap)
+    /// <param name="palette">The palette.</param>
+    /// <param name="numColors">The number of palette entries.</param>
+    /// <param name="sorted">Gets the sorted palette entries. It has <paramref name="numColors"/> entries.</param>
+    /// <param name="idxMap">Gets the palette index of each sorted entry.</param>
+    private static void PrepareMapToPalette(ReadOnlySpan<uint> palette, int numColors, Span<uint> sorted, Span<uint> idxMap)
     {
+        // The palette colors are unique, so the ascending order is the only sorted order of the colors.
         palette[..numColors].CopyTo(sorted);
-        Array.Sort(sorted, PaletteCompareColorsForSort);
+        sorted[..numColors].Sort();
         for (int i = 0; i < numColors; i++)
         {
             idxMap[SearchColorNoIdx(sorted, palette[i], numColors)] = (uint)i;
         }
     }
 
-    private static int SearchColorNoIdx(uint[] sorted, uint color, int hi)
+    /// <summary>
+    /// Finds a color in a sorted palette with a binary search. The palette must contain the color.
+    /// </summary>
+    /// <param name="sorted">The palette in increasing order.</param>
+    /// <param name="color">The color to find.</param>
+    /// <param name="hi">The number of palette colors.</param>
+    /// <returns>The index of the color in the sorted palette.</returns>
+    private static int SearchColorNoIdx(ReadOnlySpan<uint> sorted, uint color, int hi)
     {
         int low = 0;
         if (sorted[low] == color)
@@ -1669,26 +2110,22 @@ internal class Vp8LEncoder : IDisposable
         }
     }
 
-    private static void ClearHuffmanTreeIfOnlyOneSymbol(HuffmanTreeCode huffmanCode)
+    /// <summary>
+    /// Sets all code lengths and codes to zero when the code has at most one used symbol. Such a symbol then takes no bits in the coded pixels.
+    /// </summary>
+    /// <param name="codeLengths">The code lengths of the Huffman code.</param>
+    /// <param name="codes">The bit-reversed codes of the Huffman code.</param>
+    private static void ClearHuffmanTreeIfOnlyOneSymbol(Span<byte> codeLengths, Span<short> codes)
     {
-        int count = 0;
-        for (int k = 0; k < huffmanCode.NumSymbols; k++)
+        // Find the first used symbol, then look for a second one after it. Both searches are vectorized.
+        int first = codeLengths.IndexOfAnyExcept((byte)0);
+        if (first >= 0 && codeLengths[(first + 1)..].ContainsAnyExcept((byte)0))
         {
-            if (huffmanCode.CodeLengths[k] != 0)
-            {
-                count++;
-                if (count > 1)
-                {
-                    return;
-                }
-            }
+            return;
         }
 
-        for (int k = 0; k < huffmanCode.NumSymbols; k++)
-        {
-            huffmanCode.CodeLengths[k] = 0;
-            huffmanCode.Codes[k] = 0;
-        }
+        codeLengths.Clear();
+        codes.Clear();
     }
 
     /// <summary>
@@ -1760,62 +2197,73 @@ internal class Vp8LEncoder : IDisposable
     }
 #pragma warning restore CA1517
 
-    private static void GetHuffBitLengthsAndCodes(Vp8LHistogramSet histogramImage, HuffmanTreeCode[] huffmanCodes)
+    /// <summary>
+    /// Sets the first symbol of each Huffman code of a set of histograms. Each histogram has five codes, in this order: the green and length
+    /// prefix code (with the color cache codes), the red code, the blue code, the alpha code and the distance code.
+    /// </summary>
+    /// <remarks>
+    /// The codes are stored one after the other in one code length span and one code span. The next offset ends a code, so the table has one
+    /// more entry than codes.
+    /// </remarks>
+    /// <param name="histograms">The histograms. The literal code of a histogram has the number of literal codes of its palette code bits.</param>
+    /// <param name="offsets">Receives the offsets: 5 entries for each histogram, and one more entry with the total number of symbols.</param>
+    /// <param name="maxNumSymbols">Receives the largest number of symbols of a code.</param>
+    /// <returns>The total number of symbols of all codes.</returns>
+    private static int GetHuffmanCodeOffsets(Vp8LHistogramSet histograms, Span<int> offsets, out int maxNumSymbols)
     {
-        int maxNumSymbols = 0;
-
-        // Iterate over all histograms and get the aggregate number of codes used.
-        for (int i = 0; i < histogramImage.Count; i++)
+        int total = 0;
+        int maxLiteralSymbols = 0;
+        for (int i = 0; i < histograms.Count; i++)
         {
-            Vp8LHistogram histo = histogramImage[i];
-            int startIdx = 5 * i;
-            for (int k = 0; k < 5; k++)
-            {
-                int numSymbols;
-                if (k == 0)
-                {
-                    numSymbols = histo.NumCodes();
-                }
-                else if (k == 4)
-                {
-                    numSymbols = WebpConstants.NumDistanceCodes;
-                }
-                else
-                {
-                    numSymbols = 256;
-                }
-
-                huffmanCodes[startIdx + k].NumSymbols = numSymbols;
-            }
+            // The literal code size is the only size that changes from one histogram to the next.
+            // The red, blue and alpha codes have 256 symbols each, and the distance code 40.
+            int literalSymbols = histograms[i].NumCodes();
+            Span<int> histogramOffsets = offsets.Slice(5 * i, 5);
+            histogramOffsets[0] = total;
+            histogramOffsets[1] = total + literalSymbols;
+            histogramOffsets[2] = histogramOffsets[1] + WebpConstants.NumLiteralCodes;
+            histogramOffsets[3] = histogramOffsets[2] + WebpConstants.NumLiteralCodes;
+            histogramOffsets[4] = histogramOffsets[3] + WebpConstants.NumLiteralCodes;
+            total = histogramOffsets[4] + WebpConstants.NumDistanceCodes;
+            maxLiteralSymbols = Math.Max(maxLiteralSymbols, literalSymbols);
         }
 
-        // TODO: Allocations.
-        int end = 5 * histogramImage.Count;
-        for (int i = 0; i < end; i++)
-        {
-            int bitLength = huffmanCodes[i].NumSymbols;
-            huffmanCodes[i].Codes = new short[bitLength];
-            huffmanCodes[i].CodeLengths = new byte[bitLength];
-            if (maxNumSymbols < bitLength)
-            {
-                maxNumSymbols = bitLength;
-            }
-        }
+        offsets[5 * histograms.Count] = total;
+        maxNumSymbols = Math.Max(maxLiteralSymbols, WebpConstants.NumLiteralCodes);
+        return total;
+    }
 
-        // Create Huffman trees.
-        // TODO: Allocations.
-        bool[] bufRle = new bool[maxNumSymbols];
-        HuffmanTree[] huffTree = new HuffmanTree[3 * maxNumSymbols];
-
+    /// <summary>
+    /// Creates the Huffman code lengths and codes of each histogram.
+    /// </summary>
+    /// <remarks>
+    /// The offsets give each code its number of symbols. The code lengths start at zero. The tree creation leaves the code length of an
+    /// unused symbol unchanged and writes all codes.
+    /// </remarks>
+    /// <param name="histogramImage">The histograms. The method changes the counts.</param>
+    /// <param name="codeOffsets">The first symbol of each code, 5 codes for each histogram, from <see cref="GetHuffmanCodeOffsets"/>.</param>
+    /// <param name="codeLengths">Receives the code lengths of all codes. The values must be zero.</param>
+    /// <param name="codes">Receives the bit-reversed codes of all codes.</param>
+    /// <param name="bufRle">A scratch buffer with at least one entry for each symbol of the largest code.</param>
+    /// <param name="huffTree">A scratch buffer with at least three entries for each symbol of the largest code.</param>
+    private static void GetHuffBitLengthsAndCodes(
+        Vp8LHistogramSet histogramImage,
+        ReadOnlySpan<int> codeOffsets,
+        Span<byte> codeLengths,
+        Span<short> codes,
+        Span<bool> bufRle,
+        Span<HuffmanTree> huffTree)
+    {
         for (int i = 0; i < histogramImage.Count; i++)
         {
-            int codesStartIdx = 5 * i;
+            // Code k of the histogram is the symbols from offsets[k] to offsets[k + 1] of the spans of all codes.
+            ReadOnlySpan<int> offsets = codeOffsets.Slice(5 * i, 6);
             Vp8LHistogram histo = histogramImage[i];
-            HuffmanUtils.CreateHuffmanTree(histo.Literal, 15, bufRle, huffTree, huffmanCodes[codesStartIdx]);
-            HuffmanUtils.CreateHuffmanTree(histo.Red, 15, bufRle, huffTree, huffmanCodes[codesStartIdx + 1]);
-            HuffmanUtils.CreateHuffmanTree(histo.Blue, 15, bufRle, huffTree, huffmanCodes[codesStartIdx + 2]);
-            HuffmanUtils.CreateHuffmanTree(histo.Alpha, 15, bufRle, huffTree, huffmanCodes[codesStartIdx + 3]);
-            HuffmanUtils.CreateHuffmanTree(histo.Distance, 15, bufRle, huffTree, huffmanCodes[codesStartIdx + 4]);
+            HuffmanUtils.CreateHuffmanTree(histo.Literal, 15, bufRle, huffTree, codeLengths[offsets[0]..offsets[1]], codes[offsets[0]..offsets[1]]);
+            HuffmanUtils.CreateHuffmanTree(histo.Red, 15, bufRle, huffTree, codeLengths[offsets[1]..offsets[2]], codes[offsets[1]..offsets[2]]);
+            HuffmanUtils.CreateHuffmanTree(histo.Blue, 15, bufRle, huffTree, codeLengths[offsets[2]..offsets[3]], codes[offsets[2]..offsets[3]]);
+            HuffmanUtils.CreateHuffmanTree(histo.Alpha, 15, bufRle, huffTree, codeLengths[offsets[3]..offsets[4]], codes[offsets[3]..offsets[4]]);
+            HuffmanUtils.CreateHuffmanTree(histo.Distance, 15, bufRle, huffTree, codeLengths[offsets[4]..offsets[5]], codes[offsets[4]..offsets[5]]);
         }
     }
 
@@ -1840,8 +2288,13 @@ internal class Vp8LEncoder : IDisposable
     }
 
     /// <summary>
-    /// Calculates the huffman image bits.
+    /// Gets the base 2 logarithm of the tile size of the entropy image.
     /// </summary>
+    /// <param name="method">The encoding method. A slower method gives smaller tiles.</param>
+    /// <param name="usePalette">Whether the image uses a palette, which gives larger tiles.</param>
+    /// <param name="width">The image width.</param>
+    /// <param name="height">The image height.</param>
+    /// <returns>The number of tile bits, limited so that the entropy image stays small.</returns>
     private static int GetHistoBits(WebpEncodingMethod method, bool usePalette, int width, int height)
     {
         // Make tile size a function of encoding method (Range: 0 to 6).
@@ -1872,44 +2325,20 @@ internal class Vp8LEncoder : IDisposable
     }
 
     /// <summary>
-    /// Bundles multiple (1, 2, 4 or 8) pixels into a single pixel.
+    /// Swaps two bit writers.
     /// </summary>
-    private static void BundleColorMap(ReadOnlySpan<byte> row, int width, int xBits, Span<uint> dst)
-    {
-        int x;
-        if (xBits > 0)
-        {
-            int bitDepth = 1 << (3 - xBits);
-            int mask = (1 << xBits) - 1;
-            uint code = 0xff000000;
-            for (x = 0; x < width; x++)
-            {
-                int xSub = x & mask;
-                if (xSub == 0)
-                {
-                    code = 0xff000000;
-                }
-
-                code |= (uint)(row[x] << (8 + (bitDepth * xSub)));
-                dst[x >> xBits] = code;
-            }
-        }
-        else
-        {
-            for (x = 0; x < width; x++)
-            {
-                dst[x] = (uint)(0xff000000 | (row[x] << 8));
-            }
-        }
-    }
-
+    /// <param name="src">The first bit writer. On return, the second bit writer.</param>
+    /// <param name="dst">The second bit writer. On return, the first bit writer.</param>
     [MethodImpl(InliningOptions.ShortMethod)]
     private static void BitWriterSwap(ref Vp8LBitWriter src, ref Vp8LBitWriter dst)
         => (dst, src) = (src, dst);
 
     /// <summary>
-    /// Calculates the bits used for the transformation.
+    /// Gets the base 2 logarithm of the tile size of the predictor and color transforms.
     /// </summary>
+    /// <param name="method">The encoding method. A slower method allows smaller tiles.</param>
+    /// <param name="histoBits">The tile bits of the entropy image.</param>
+    /// <returns>The number of tile bits of the transforms.</returns>
     [MethodImpl(InliningOptions.ShortMethod)]
     private static int GetTransformBits(WebpEncodingMethod method, int histoBits)
     {
@@ -1930,23 +2359,27 @@ internal class Vp8LEncoder : IDisposable
         return histoBits > maxTransformBits ? maxTransformBits : histoBits;
     }
 
+    /// <summary>
+    /// Adds the red and blue channels of a pixel after the subtract green transform to the red and blue histograms.
+    /// </summary>
+    /// <param name="p">The ARGB pixel.</param>
+    /// <param name="r">The first count of the histogram of red minus green, mod 256. It has 256 counts.</param>
+    /// <param name="b">The first count of the histogram of blue minus green, mod 256. It has 256 counts.</param>
     [MethodImpl(InliningOptions.ShortMethod)]
-    private static void AddSingle(uint p, Span<uint> a, Span<uint> r, Span<uint> g, Span<uint> b)
+    private static void AddSingleSubGreen(uint p, ref uint r, ref uint b)
     {
-        a[(int)(p >> 24) & 0xff]++;
-        r[(int)(p >> 16) & 0xff]++;
-        g[(int)(p >> 8) & 0xff]++;
-        b[(int)(p >> 0) & 0xff]++;
+        // The differences wrap mod 2^32. The mask keeps the low 8 bits, so each index is the channel difference mod 256.
+        uint green = p >> 8;
+        Unsafe.Add(ref r, ((p >> 16) - green) & 0xff)++;
+        Unsafe.Add(ref b, (p - green) & 0xff)++;
     }
 
-    [MethodImpl(InliningOptions.ShortMethod)]
-    private static void AddSingleSubGreen(uint p, Span<uint> r, Span<uint> b)
-    {
-        int green = (int)p >> 8;  // The upper bits are masked away later.
-        r[(int)((p >> 16) - green) & 0xff]++;
-        b[(int)((p >> 0) - green) & 0xff]++;
-    }
-
+    /// <summary>
+    /// Finds the index of a color in a palette of at most 4 colors with a linear search. The palette must contain the color.
+    /// </summary>
+    /// <param name="palette">The palette.</param>
+    /// <param name="color">The color to find.</param>
+    /// <returns>The palette index. A color that is not one of the first three entries gets index 3.</returns>
     [MethodImpl(InliningOptions.ShortMethod)]
     private static uint SearchColorGreedy(ReadOnlySpan<uint> palette, uint color)
     {
@@ -1968,38 +2401,119 @@ internal class Vp8LEncoder : IDisposable
         return 3;
     }
 
-    [MethodImpl(InliningOptions.ShortMethod)]
-    private static uint ApplyPaletteHash0(uint color) => (color >> 8) & 0xff; // Focus on the green color.
-
-    [MethodImpl(InliningOptions.ShortMethod)]
-    private static uint ApplyPaletteHash1(uint color) => (uint)((color & 0x00ffffffu) * 4222244071ul) >> (32 - PaletteInvSizeBits); // Forget about alpha.
-
-    [MethodImpl(InliningOptions.ShortMethod)]
-    private static uint ApplyPaletteHash2(uint color) => (uint)((color & 0x00ffffffu) * ((1ul << 31) - 1)) >> (32 - PaletteInvSizeBits); // Forget about alpha.
-
-    // Note that masking with 0xffffffffu is for preventing an
-    // 'unsigned int overflow' warning. Doesn't impact the compiled code.
+    /// <summary>
+    /// Hashes a pixel to 8 bits. The entropy of a histogram of these hashes approximates the cost of a palette.
+    /// </summary>
+    /// <param name="pix">The ARGB pixel.</param>
+    /// <returns>The hash, from 0 to 255.</returns>
     [MethodImpl(InliningOptions.ShortMethod)]
     private static uint HashPix(uint pix) => (uint)((((long)pix + (pix >> 19)) * 0x39c5fba7L) & 0xffffffffu) >> 24;
 
+    /// <summary>
+    /// Hashes four pixels to 8 bits each, as <see cref="HashPix(uint)"/> does.
+    /// </summary>
+    /// <remarks>
+    /// The scalar form keeps the low 32 bits of the product. These bits depend only on the low 32 bits of the factors, so the sum and
+    /// the product can wrap in each 32-bit lane, and the lanes give the same hashes.
+    /// </remarks>
+    /// <param name="pix">The ARGB pixels, one in each lane.</param>
+    /// <returns>The hashes, from 0 to 255, one in each lane.</returns>
     [MethodImpl(InliningOptions.ShortMethod)]
-    private static int PaletteCompareColorsForSort(uint p1, uint p2) => p1 < p2 ? -1 : 1;
+    private static Vector128<uint> HashPix(Vector128<uint> pix) => ((pix + (pix >>> 19)) * Vector128.Create(0x39c5fba7u)) >>> 24;
 
+    /// <summary>
+    /// Hashes eight pixels to 8 bits each, as <see cref="HashPix(uint)"/> does. The lanes wrap as in the 128-bit form.
+    /// </summary>
+    /// <param name="pix">The ARGB pixels, one in each lane.</param>
+    /// <returns>The hashes, from 0 to 255, one in each lane.</returns>
+    [MethodImpl(InliningOptions.ShortMethod)]
+    private static Vector256<uint> HashPix(Vector256<uint> pix) => ((pix + (pix >>> 19)) * Vector256.Create(0x39c5fba7u)) >>> 24;
+
+    /// <summary>
+    /// Hashes sixteen pixels to 8 bits each, as <see cref="HashPix(uint)"/> does. The lanes wrap as in the 128-bit form.
+    /// </summary>
+    /// <param name="pix">The ARGB pixels, one in each lane.</param>
+    /// <returns>The hashes, from 0 to 255, one in each lane.</returns>
+    [MethodImpl(InliningOptions.ShortMethod)]
+    private static Vector512<uint> HashPix(Vector512<uint> pix) => ((pix + (pix >>> 19)) * Vector512.Create(0x39c5fba7u)) >>> 24;
+
+    /// <summary>
+    /// Gets the distance of a component difference from zero, mod 256.
+    /// </summary>
+    /// <param name="v">The component difference, from 0 to 255.</param>
+    /// <returns>The distance, from 0 to 128.</returns>
     [MethodImpl(InliningOptions.ShortMethod)]
     private static uint PaletteComponentDistance(uint v) => (v <= 128) ? v : (256 - v);
 
+    /// <summary>
+    /// Makes sure that the scratch buffer of the predictor transform is large enough for the current transforms. The buffer is allocated
+    /// again only when it is too small. The current width is set to the image width.
+    /// </summary>
+    /// <param name="width">The image width.</param>
+    /// <param name="height">The image height.</param>
     public void AllocateTransformBuffer(int width, int height)
     {
-        // VP8LResidualImage needs room for 2 scanlines of uint32 pixels with an extra
-        // pixel in each, plus 2 regular scanlines of bytes.
-        int bgraScratchSize = this.UsePredictorTransform ? ((width + 1) * 2) + (((width * 2) + 4 - 1) / 4) : 0;
-        int transformDataSize = this.UsePredictorTransform || this.UseCrossColorTransform
-            ? LosslessUtils.SubSampleSize(width, this.TransformBits) * LosslessUtils.SubSampleSize(height, this.TransformBits)
-            : 0;
+        // The predictor transform owns the layout of its scratch buffer.
+        int bgraScratchSize = this.UsePredictorTransform ? PredictorEncoder.GetScratchSize(width) : 0;
 
-        this.BgraScratch = this.memoryAllocator.Allocate<uint>(bgraScratchSize);
-        this.TransformData = this.memoryAllocator.Allocate<uint>(transformDataSize);
+        // Keep a buffer that is large enough for this config. The users take only the part that the config needs,
+        // so a larger buffer from an earlier config is correct. Replace a buffer only when it is too small.
+        if (this.BgraScratch is null || this.BgraScratch.Memory.Length < bgraScratchSize)
+        {
+            this.BgraScratch?.Dispose();
+            this.BgraScratch = this.memoryAllocator.Allocate<uint>(bgraScratchSize);
+        }
+
         this.CurrentWidth = width;
+    }
+
+    /// <summary>
+    /// Makes sure that <see cref="TransformData"/> has the size of the transform image of the current transform. The transforms read the
+    /// plane by rows, so it has the exact size: the palette mapping can make the working image narrower than the input image.
+    /// The plane is allocated again only when its size changes.
+    /// </summary>
+    /// <param name="transformWidth">The width of the transform image.</param>
+    /// <param name="transformHeight">The height of the transform image.</param>
+    private void SetTransformImageSize(int transformWidth, int transformHeight)
+    {
+        if (this.TransformData is null || this.TransformData.Width != transformWidth || this.TransformData.Height != transformHeight)
+        {
+            this.TransformData?.Dispose();
+            this.TransformData = this.memoryAllocator.Allocate2D<uint>(transformWidth, transformHeight);
+        }
+    }
+
+    /// <summary>
+    /// Sets the size of the input image. The input plane is allocated again only when its size changes, as for the frames of an animation.
+    /// </summary>
+    /// <param name="width">The image width.</param>
+    /// <param name="height">The image height.</param>
+    public void SetImageSize(int width, int height)
+    {
+        if (this.Bgra.Width != width || this.Bgra.Height != height)
+        {
+            this.Bgra.Dispose();
+            this.Bgra = this.memoryAllocator.Allocate2D<uint>(width, height);
+        }
+
+        this.EncodedData = this.Bgra;
+    }
+
+    /// <summary>
+    /// Gets the working copy with a size. The plane is allocated again only when its size changes. No clear: the caller writes each pixel.
+    /// </summary>
+    /// <param name="width">The width of the working image.</param>
+    /// <param name="height">The height of the working image.</param>
+    /// <returns>The working copy.</returns>
+    private Buffer2D<uint> GetWorkingCopy(int width, int height)
+    {
+        if (this.workingCopy is null || this.workingCopy.Width != width || this.workingCopy.Height != height)
+        {
+            this.workingCopy?.Dispose();
+            this.workingCopy = this.memoryAllocator.Allocate2D<uint>(width, height);
+        }
+
+        return this.workingCopy;
     }
 
     /// <summary>
@@ -2007,7 +2521,7 @@ internal class Vp8LEncoder : IDisposable
     /// </summary>
     public void ClearRefs()
     {
-        foreach (Vp8LBackwardRefs refs in this.Refs)
+        foreach (Vp8LBackwardReferences refs in this.Refs)
         {
             refs.Clear();
         }
@@ -2016,17 +2530,50 @@ internal class Vp8LEncoder : IDisposable
     /// <inheritdoc/>
     public void Dispose()
     {
+        this.bitWriter?.Dispose();
         this.Bgra.Dispose();
-        this.EncodedData.Dispose();
+        this.workingCopy?.Dispose();
         this.BgraScratch?.Dispose();
         this.Palette.Dispose();
         this.TransformData?.Dispose();
 
-        foreach (Vp8LBackwardRefs refs in this.Refs)
+        foreach (Vp8LBackwardReferences refs in this.Refs)
         {
             refs.Dispose();
         }
 
         this.HashChain.Dispose();
+    }
+
+    /// <summary>
+    /// Hashes a color to its green channel.
+    /// </summary>
+    private readonly struct PaletteHashGreen : IPaletteHashOperator
+    {
+        /// <inheritdoc/>
+        [MethodImpl(InliningOptions.ShortMethod)]
+        public static uint Hash(uint color) => (color >> 8) & 0xff; // Focus on the green color.
+    }
+
+    /// <summary>
+    /// Hashes the RGB channels of a color with a multiplicative hash.
+    /// The hash is the top <see cref="PaletteInvSizeBits"/> bits of the low 32 bits of the product.
+    /// </summary>
+    private readonly struct PaletteHashRgb : IPaletteHashOperator
+    {
+        /// <inheritdoc/>
+        [MethodImpl(InliningOptions.ShortMethod)]
+        public static uint Hash(uint color) => (uint)((color & 0x00ffffffu) * 4222244071ul) >> (32 - PaletteInvSizeBits); // Forget about alpha.
+    }
+
+    /// <summary>
+    /// Hashes the RGB channels of a color with a second multiplicative hash, with the multiplier 2^31 - 1.
+    /// The hash is the top <see cref="PaletteInvSizeBits"/> bits of the low 32 bits of the product.
+    /// </summary>
+    private readonly struct PaletteHashRgbMersenne : IPaletteHashOperator
+    {
+        /// <inheritdoc/>
+        [MethodImpl(InliningOptions.ShortMethod)]
+        public static uint Hash(uint color) => (uint)((color & 0x00ffffffu) * ((1ul << 31) - 1)) >> (32 - PaletteInvSizeBits); // Forget about alpha.
     }
 }

@@ -51,10 +51,11 @@ public partial class JxlHeaderTests
     {
         using MemoryStream frameInput = new(TestFile.Create(TestImages.Jxl.LossyRgb3x3).Bytes, false);
         using BufferedReadStream frameBuffered = new(Configuration.Default, frameInput);
-        JxlBitReader frameReader = new(new JxlCodestreamReader(frameBuffered));
+        JxlBitReader frameReader = new(new JxlCodestreamReader(frameBuffered, SegmentIntegrityHandling.Strict));
         JxlHeader header = JxlHeader.Read(ref frameReader, Configuration.Default.MemoryAllocator, SegmentIntegrityHandling.Strict, CancellationToken.None);
-        JxlFrameHeader frame = JxlFrameHeader.Read(ref frameReader, header, false, SegmentIntegrityHandling.Strict);
-        using JxlFrameSections sections = JxlFrameSections.Read(ref frameReader, Configuration.Default.MemoryAllocator, frame.SectionCount, default);
+        JxlFrameHeader frame = JxlFrameHeader.Read(ref frameReader, header, false, SegmentIntegrityHandling.Strict, false)!;
+        using JxlFrameSections sections = JxlFrameSections.Read(
+            ref frameReader, Configuration.Default.MemoryAllocator, frame.SectionCount, SegmentIntegrityHandling.Strict, false, default)!;
         frameReader.BeginSection(sections.Sizes.Span[0]);
         Vector3 factors = JxlDecoderCore.ReadDcQuantization(ref frameReader);
         using JxlVarDctDecoder varDct = JxlVarDctDecoder.ReadGlobal(ref frameReader, header, frame, Configuration.Default.MemoryAllocator, factors, []);
@@ -65,20 +66,20 @@ public partial class JxlHeaderTests
         // The owner and shared modular tree come from an unchanged reference image; selectors use its one-block geometry.
         if (selection is null)
         {
-            varDct.ReadAcMetadata(ref frameReader, modular, 0, default);
+            varDct.ReadAcMetadata(ref frameReader, modular, 0, SegmentIntegrityHandling.Strict, false, default);
         }
         else
         {
             using MemoryStream selectionInput = new(TestFile.Create(selection).Bytes, false);
             using BufferedReadStream selectionBuffered = new(Configuration.Default, selectionInput);
-            JxlBitReader selectionReader = new(new JxlCodestreamReader(selectionBuffered));
+            JxlBitReader selectionReader = new(new JxlCodestreamReader(selectionBuffered, SegmentIntegrityHandling.Strict));
             Assert.Equal(0x0AFFU, selectionReader.ReadBits(16));
-            varDct.ReadAcMetadata(ref selectionReader, modular, 0, default);
+            varDct.ReadAcMetadata(ref selectionReader, modular, 0, SegmentIntegrityHandling.Strict, false, default);
         }
 
         using MemoryStream input = new(TestFile.Create(matrices).Bytes, false);
         using BufferedReadStream buffered = new(Configuration.Default, input);
-        JxlBitReader reader = new(new JxlCodestreamReader(buffered));
+        JxlBitReader reader = new(new JxlCodestreamReader(buffered, SegmentIntegrityHandling.Strict));
         Assert.Equal(0x0AFFU, reader.ReadBits(16));
 
         // The rectangular case includes an unused RAW family with three 8-by-32 integer planes. It must consume
@@ -137,9 +138,9 @@ public partial class JxlHeaderTests
     {
         using MemoryStream ownerInput = new(TestFile.Create(TestImages.Jxl.VarDctRectangularOwner).Bytes, false);
         using BufferedReadStream ownerBuffered = new(Configuration.Default, ownerInput);
-        JxlBitReader ownerReader = new(new JxlCodestreamReader(ownerBuffered));
+        JxlBitReader ownerReader = new(new JxlCodestreamReader(ownerBuffered, SegmentIntegrityHandling.Strict));
         JxlHeader header = JxlHeader.Read(ref ownerReader, Configuration.Default.MemoryAllocator, SegmentIntegrityHandling.Strict, CancellationToken.None);
-        JxlFrameHeader frame = JxlFrameHeader.Read(ref ownerReader, header, false, SegmentIntegrityHandling.Strict);
+        JxlFrameHeader frame = JxlFrameHeader.Read(ref ownerReader, header, false, SegmentIntegrityHandling.Strict, false)!;
         Assert.Equal(new Size(8, 32), header.Size);
         Assert.Equal(110, ownerReader.Position);
 
@@ -153,15 +154,15 @@ public partial class JxlHeaderTests
 
         using MemoryStream selectionInput = new(TestFile.Create(selection).Bytes, false);
         using BufferedReadStream selectionBuffered = new(Configuration.Default, selectionInput);
-        JxlBitReader selectionReader = new(new JxlCodestreamReader(selectionBuffered));
+        JxlBitReader selectionReader = new(new JxlCodestreamReader(selectionBuffered, SegmentIntegrityHandling.Strict));
         Assert.Equal(0x0AFFU, selectionReader.ReadBits(16));
-        varDct.ReadAcMetadata(ref selectionReader, modular, 0, default);
+        varDct.ReadAcMetadata(ref selectionReader, modular, 0, SegmentIntegrityHandling.Strict, false, default);
         Assert.Equal(16 + selectionBits, selectionReader.Position);
         Assert.Equal(1U << strategy, varDct.UsedStrategies);
 
         using MemoryStream input = new(TestFile.Create(TestImages.Jxl.VarDctRectangularMatrices).Bytes, false);
         using BufferedReadStream buffered = new(Configuration.Default, input);
-        JxlBitReader reader = new(new JxlCodestreamReader(buffered));
+        JxlBitReader reader = new(new JxlCodestreamReader(buffered, SegmentIntegrityHandling.Strict));
         Assert.Equal(0x0AFFU, reader.ReadBits(16));
         varDct.ReadQuantizationMatrices(ref reader, modular, Configuration.Default.MemoryAllocator, default);
         Assert.Equal(16 + 753, reader.Position);
@@ -310,7 +311,7 @@ public partial class JxlHeaderTests
     }
 
     /// <summary>
-    /// Gets selected coefficient bits from original libjxl Decode and EnsureComputed for the stored matrix descriptions.
+    /// Gets selected coefficient bits from libjxl for the stored matrix descriptions.
     /// </summary>
     /// <param name="strategy">The custom strategy, or one hundred for the default DCT8 description.</param>
     /// <returns>Three component groups in the control-point order used by the parser test.</returns>
@@ -401,7 +402,7 @@ public partial class JxlHeaderTests
     };
 
     /// <summary>
-    /// Gets the same coefficient points independently generated by original jxl-rs DequantMatrices.
+    /// Gets the same coefficient points independently generated by jxl-rs.
     /// </summary>
     /// <param name="strategy">The custom strategy, or one hundred for the default DCT8 description.</param>
     /// <returns>Three component groups in the control-point order used by the parser test.</returns>

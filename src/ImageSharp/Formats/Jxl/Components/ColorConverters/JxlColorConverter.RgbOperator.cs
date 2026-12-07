@@ -12,35 +12,50 @@ internal abstract partial class JxlColorConverterBase
     /// <summary>
     /// Retains normalized RGB components without color arithmetic.
     /// </summary>
-    internal readonly struct RgbOperator : IJxlColorConverterOperator
+    internal readonly struct RgbOperator : IJxlColorConverterOperator<EmptyState>
     {
         /// <inheritdoc/>
         public static int ComponentCount => 3;
 
         /// <inheritdoc/>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        public void Invoke(ref float c0, ref float c1, ref float c2, ref float c3)
+        public static void Invoke(ref float c0, ref float c1, ref float c2, ref float c3, in EmptyState state)
         {
             // Sample normalization already supplied RGB in the required component units.
         }
 
         /// <inheritdoc/>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        public void Invoke(ref Vector128<float> c0, ref Vector128<float> c1, ref Vector128<float> c2, ref Vector128<float> c3)
+        public static void Invoke(
+            ref Vector128<float> c0,
+            ref Vector128<float> c1,
+            ref Vector128<float> c2,
+            ref Vector128<float> c3,
+            in EmptyState state)
         {
             // Sample normalization already supplied RGB in the required component units.
         }
 
         /// <inheritdoc/>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        public void Invoke(ref Vector256<float> c0, ref Vector256<float> c1, ref Vector256<float> c2, ref Vector256<float> c3)
+        public static void Invoke(
+            ref Vector256<float> c0,
+            ref Vector256<float> c1,
+            ref Vector256<float> c2,
+            ref Vector256<float> c3,
+            in EmptyState state)
         {
             // Sample normalization already supplied RGB in the required component units.
         }
 
         /// <inheritdoc/>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        public void Invoke(ref Vector512<float> c0, ref Vector512<float> c1, ref Vector512<float> c2, ref Vector512<float> c3)
+        public static void Invoke(
+            ref Vector512<float> c0,
+            ref Vector512<float> c1,
+            ref Vector512<float> c2,
+            ref Vector512<float> c3,
+            in EmptyState state)
         {
             // Sample normalization already supplied RGB in the required component units.
         }
@@ -49,19 +64,24 @@ internal abstract partial class JxlColorConverterBase
     /// <summary>
     /// Converts working RGB to one BT.709 luminance component before sample packing.
     /// </summary>
-    internal readonly struct LuminanceOperator : IJxlColorConverterOperator
+    internal readonly struct LuminanceOperator : IJxlColorConverterOperator<EmptyState>
     {
         /// <inheritdoc/>
         public static int ComponentCount => 1;
 
         /// <inheritdoc/>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        public void Invoke(ref float c0, ref float c1, ref float c2, ref float c3)
+        public static void Invoke(ref float c0, ref float c1, ref float c2, ref float c3, in EmptyState state)
             => c0 = ColorNumerics.GetBT709Luminance(new Vector4(c0, c1, c2, 0F));
 
         /// <inheritdoc/>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        public void Invoke(ref Vector128<float> c0, ref Vector128<float> c1, ref Vector128<float> c2, ref Vector128<float> c3)
+        public static void Invoke(
+            ref Vector128<float> c0,
+            ref Vector128<float> c1,
+            ref Vector128<float> c2,
+            ref Vector128<float> c3,
+            in EmptyState state)
         {
             // Registers contain separate red, green and blue planes. Use the shared BT.709 weights;
             // keep the weighted products separate from the two float additions.
@@ -71,7 +91,12 @@ internal abstract partial class JxlColorConverterBase
 
         /// <inheritdoc/>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        public void Invoke(ref Vector256<float> c0, ref Vector256<float> c1, ref Vector256<float> c2, ref Vector256<float> c3)
+        public static void Invoke(
+            ref Vector256<float> c0,
+            ref Vector256<float> c1,
+            ref Vector256<float> c2,
+            ref Vector256<float> c3,
+            in EmptyState state)
         {
             // Registers contain separate red, green and blue planes. Use the shared BT.709 weights;
             // keep the weighted products separate from the two float additions.
@@ -81,7 +106,12 @@ internal abstract partial class JxlColorConverterBase
 
         /// <inheritdoc/>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        public void Invoke(ref Vector512<float> c0, ref Vector512<float> c1, ref Vector512<float> c2, ref Vector512<float> c3)
+        public static void Invoke(
+            ref Vector512<float> c0,
+            ref Vector512<float> c1,
+            ref Vector512<float> c2,
+            ref Vector512<float> c3,
+            in EmptyState state)
         {
             // Registers contain separate red, green and blue planes. Use the shared BT.709 weights;
             // keep the weighted products separate from the two float additions.

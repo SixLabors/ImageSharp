@@ -14,16 +14,6 @@ namespace SixLabors.ImageSharp.Formats.Tiff.Compression.Decompressors;
 /// </summary>
 internal sealed class LzwTiffCompression : TiffBaseDecompressor
 {
-    private readonly bool isBigEndian;
-
-    private readonly TiffColorType colorType;
-
-    private readonly bool isTiled;
-
-    private readonly int tileWidth;
-
-    private readonly int tileHeight;
-
     /// <summary>
     /// Initializes a new instance of the <see cref="LzwTiffCompression" /> class.
     /// </summary>
@@ -36,6 +26,7 @@ internal sealed class LzwTiffCompression : TiffBaseDecompressor
     /// <param name="isTiled">Flag indicates, if the image is a tiled image.</param>
     /// <param name="tileWidth">Number of pixels in a tile row.</param>
     /// <param name="tileHeight">Number of rows in a tile.</param>
+    /// <param name="integrityHandling">The segment integrity mode of the decode.</param>
     public LzwTiffCompression(
         MemoryAllocator memoryAllocator,
         int width,
@@ -45,35 +36,19 @@ internal sealed class LzwTiffCompression : TiffBaseDecompressor
         bool isBigEndian,
         bool isTiled,
         int tileWidth,
-        int tileHeight)
-        : base(memoryAllocator, width, bitsPerPixel, predictor)
+        int tileHeight,
+        SegmentIntegrityHandling integrityHandling)
+        : base(memoryAllocator, width, bitsPerPixel, integrityHandling, predictor, colorType, isBigEndian, isTiled, tileWidth, tileHeight)
     {
-        this.colorType = colorType;
-        this.isBigEndian = isBigEndian;
-        this.isTiled = isTiled;
-        this.tileWidth = tileWidth;
-        this.tileHeight = tileHeight;
     }
 
     /// <inheritdoc/>
-    protected override void Decompress<TPixel>(
+    protected override int Decompress<TPixel>(
         BufferedReadStream stream, int byteCount, int stripHeight, Span<byte> buffer, Buffer2DRegion<TPixel> pixels, CancellationToken cancellationToken)
     {
-        TiffLzwDecoder decoder = new(stream);
-        decoder.DecodePixels(buffer);
-
-        if (this.Predictor == TiffPredictor.Horizontal)
-        {
-            if (this.isTiled)
-            {
-                // When the image is tiled, undoing the horizontal predictor will be done for each tile row.
-                HorizontalPredictor.UndoTile(buffer, this.tileWidth, this.tileHeight, this.colorType, this.isBigEndian);
-            }
-            else
-            {
-                HorizontalPredictor.Undo(buffer, this.Width, this.colorType, this.isBigEndian);
-            }
-        }
+        // The decoder stops before a code that is not valid, or at the end of the data. The base class reports the samples after that point.
+        TiffLzwDecoder decoder = new(stream, byteCount);
+        return decoder.DecodePixels(buffer);
     }
 
     /// <inheritdoc/>

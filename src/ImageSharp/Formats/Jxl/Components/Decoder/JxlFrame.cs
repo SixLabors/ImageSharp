@@ -149,13 +149,9 @@ internal sealed class JxlFrame : IDisposable
 
         if (header.Type != JxlFrameHeader.FrameType.LowFrequency)
         {
-            // Black is an ICC device component. An alpha extra channel must never substitute for missing black.
+            // Black is an ICC device component. JxlHeader.Read rejects a CMYK profile without a black extra channel.
             bool cmyk = !image.UsesXybTransform && image.IccProfile?.Header.DataColorSpace == IccColorSpaceType.Cmyk;
-            if (cmyk && this.BlackExtra < 0)
-            {
-                throw new InvalidImageContentException("The JPEG XL CMYK profile requires a black extra channel.");
-            }
-
+            DebugGuard.IsTrue(!cmyk || this.BlackExtra >= 0, "The JPEG XL image header guarantees a black extra channel for CMYK.");
             if (!cmyk)
             {
                 this.BlackExtra = -1;
@@ -435,7 +431,7 @@ internal sealed class JxlFrame : IDisposable
 
         // Noise uses final-resolution native components. Applying it before upsampling changes its spatial
         // spectrum; applying it after color conversion changes its channel correlation and strength lookup.
-        // The generator uses frame counters and output-space group origins, as native Random3Planes does.
+        // The generator uses frame counters and output-space group origins.
         Vector2 noiseCorrelation = varDct is null ? Vector2.UnitY : new Vector2(varDct.BaseCorrelationX, varDct.BaseCorrelationB);
         this.noise.Apply(
             this.reconstructedColors,
@@ -473,15 +469,14 @@ internal sealed class JxlFrame : IDisposable
 
             // Modular channel setup and VarDCT reconstruction both provide three distinct coding
             // planes for YCbCr, even when the declared output model is grayscale.
-            JxlColorConverterBase.YCbCrOperator operation = new();
             for (int y = 0; y < this.Size.Height; y++)
             {
                 cancellationToken.ThrowIfCancellationRequested();
-                JxlColorConverterBase.ConvertInPlace(
+                JxlColorConverterBase.ConvertInPlace<JxlColorConverterBase.YCbCrOperator, EmptyState>(
                     this.reconstructedColors[0].DangerousGetRowSpan(y),
                     this.reconstructedColors[1].DangerousGetRowSpan(y),
                     this.reconstructedColors[2].DangerousGetRowSpan(y),
-                    operation);
+                    default);
             }
 
             // YCbCr reconstructs encoded device components directly. Do not apply another transfer curve.
@@ -492,15 +487,14 @@ internal sealed class JxlFrame : IDisposable
             // Declared XYB is not RGB. The reference rescales the existing coding planes into
             // XYB device units before composition, without an opsin inverse or a transfer curve.
             // Shared in-place traversal changes all three components before storing each SIMD block.
-            JxlColorConverterBase.XybEncodingOperator operation = default;
             for (int y = 0; y < this.Size.Height; y++)
             {
                 cancellationToken.ThrowIfCancellationRequested();
-                JxlColorConverterBase.ConvertInPlace(
+                JxlColorConverterBase.ConvertInPlace<JxlColorConverterBase.XybEncodingOperator, EmptyState>(
                     this.reconstructedColors[0].DangerousGetRowSpan(y),
                     this.reconstructedColors[1].DangerousGetRowSpan(y),
                     this.reconstructedColors[2].DangerousGetRowSpan(y),
-                    operation);
+                    default);
             }
 
             this.CodingColorTransformApplied = true;
@@ -508,7 +502,6 @@ internal sealed class JxlFrame : IDisposable
         else if (this.image.UsesXybTransform && this.OriginalWorkingSpace is RgbWorkingSpace workingSpace)
         {
             JxlColorConverterBase converter = JxlColorConverterBase.CreateForOriginalColor(this.image, workingSpace);
-            JxlSampleConverter.IdentityOperator sampleOperation = default;
 
             // Every retained color plane already has final dimensions. One row holds Width Vector4
             // values (16 bytes per sample) in [R G B 1] layout. The existing working-space compander
@@ -523,7 +516,7 @@ internal sealed class JxlFrame : IDisposable
                 Span<float> green = this.reconstructedColors[1].DangerousGetRowSpan(y);
                 Span<float> blue = this.reconstructedColors[2].DangerousGetRowSpan(y);
                 JxlColorConverterBase.ComponentValues<float> source = new(red, green, blue, [], []);
-                converter.ConvertComponents(in source, row, IccColorSpaceType.Rgb, in sampleOperation);
+                converter.ConvertComponents<float, JxlSampleConverter.IdentityOperator, EmptyState>(in source, row, IccColorSpaceType.Rgb, default);
                 converter.ApplyOutputConversion(row);
                 SimdUtils.DeinterleaveFloatPlanes(row, red, green, blue, []);
             }
@@ -535,16 +528,16 @@ internal sealed class JxlFrame : IDisposable
     }
 
     /// <summary>
-    /// Composes completed original-device components onto the image canvas using the selected reference backgrounds.
+    /// Composes the completed original-device components on the image canvas with the selected reference backgrounds.
     /// </summary>
-    /// <param name="references">The four ordinary reference slots, retained for the complete composition call.</param>
+    /// <param name="references">The four ordinary reference slots. They stay valid for the complete composition call.</param>
     /// <param name="canvasSize">The image canvas dimensions.</param>
-    /// <param name="allocator">The tracked allocator for the canvas planes and bounded block scratch.</param>
-    /// <param name="cancellationToken">The token checked between component rows.</param>
+    /// <param name="allocator">The tracked allocator for the canvas planes and the bounded block scratch.</param>
+    /// <param name="cancellationToken">The token that the method checks between component rows.</param>
     /// <remarks>
-    /// The caller restores coding color transforms before this call. Backgrounds must contain original-device samples.
-    /// Each extra channel selects its own reference source, including extra channels used as blend weights.
-    /// New canvas owners publish only after every row succeeds. Failure leaves the foreground owners unchanged.
+    /// The caller restores the coding color transforms before this call. The backgrounds must contain original-device samples. The decoder checks each selected
+    /// background before the frame payload. An absent slot is an all-zero background. Each extra channel selects its own reference source, also if the extra
+    /// channel is a blend weight. The method publishes the new canvas owners only after each row succeeds, so a failure does not change the foreground owners.
     /// </remarks>
     public void Compose(ReadOnlySpan<JxlReferenceFrame?> references, Size canvasSize, MemoryAllocator allocator, CancellationToken cancellationToken)
     {
@@ -555,7 +548,6 @@ internal sealed class JxlFrame : IDisposable
         // Retained YCbCr planes were restored before this call. Only raw modular YCbCr can
         // still need its inverse, which runs in the normalization scratch below.
         bool deferredYcbcr = frame.YCbCr && !this.CodingColorTransformApplied;
-        JxlColorConverterBase.YCbCrOperator yCbCrOperation = deferredYcbcr ? new() : default;
         JxlFrameHeader.BlendingInfo colorInfo = frame.Blending;
         JxlBlending colorOperation = CreateFrameBlending(colorInfo);
         bool hasAlpha = this.AlphaExtra >= 0;
@@ -571,26 +563,6 @@ internal sealed class JxlFrame : IDisposable
             };
 
             colorOperation = new JxlBlending(opaqueMode, colorInfo.AlphaChannel, colorInfo.Clamp);
-        }
-
-        uint usedSources = 1U << frame.Blending.Source;
-        foreach (JxlFrameHeader.BlendingInfo extra in frame.ExtraChannelBlending)
-        {
-            usedSources |= 1U << extra.Source;
-        }
-
-        // An absent slot is an all-zero background. Every populated source must cover the canvas
-        // at its origin. Only the color source must follow the coding color transform: extra samples
-        // are unchanged by that transform and can also come from a pre-transform reference.
-        for (int slot = 0; slot < references.Length; slot++)
-        {
-            JxlReferenceFrame? reference = references[slot];
-            if ((usedSources & (1U << slot)) != 0 && reference is not null
-                && ((slot == frame.Blending.Source && reference.SavedBeforeColorTransform) || reference.Origin != Point.Empty
-                    || reference.Size.Width < canvasSize.Width || reference.Size.Height < canvasSize.Height))
-            {
-                throw new InvalidImageContentException("The JPEG XL composition background is not a complete original-color canvas.");
-            }
         }
 
         // Origins are signed. Widen before adding dimensions and intersecting the crop with the
@@ -839,11 +811,11 @@ internal sealed class JxlFrame : IDisposable
                         {
                             // Raw modular colors already use these three bounded normalization ranges.
                             // Restore each block here instead of allocating full foreground float planes.
-                            JxlColorConverterBase.ConvertInPlace(
+                            JxlColorConverterBase.ConvertInPlace<JxlColorConverterBase.YCbCrOperator, EmptyState>(
                                 workspace[..count],
                                 workspace.Slice(blockLength, count),
                                 workspace.Slice(2 * blockLength, count),
-                                yCbCrOperation);
+                                default);
                         }
                     }
 
@@ -1009,7 +981,7 @@ internal sealed class JxlFrame : IDisposable
         Span<float> mix = workspace.Slice(width, width);
         Span<float> contribution = workspace.Slice(2 * width, width);
 
-        // Native stage_spot and Rust SpotColorStage apply encoded spots in order. For each channel,
+        // Apply the encoded spots in order. For each channel,
         // mix = opacity * sample and result = mix * spotColor + (1 - mix) * currentColor.
         // Keep the same device-space boundary and leave alpha and all other extra channels unchanged.
         foreach ((int channel, JxlExtraChannelMetadata metadata, Buffer2D<float>? plane) in this.spotColors)
@@ -1332,7 +1304,13 @@ internal sealed class JxlFrame : IDisposable
             // Modular coding signals one physical sigma instead of VarDCT's quantizer/sharpness map.
             // Only that setup differs. Both coding modes share the same float row rings and SIMD kernels.
             JxlRestoration.ModularSigmaSource sigma = new(frame.CodingSize.Width, filter.ModularSigma);
-            JxlRestoration.Apply(colors, frame.CodingSize, filter, sigma, allocator, cancellationToken);
+            Rectangle bounds = new(Point.Empty, frame.CodingSize);
+            JxlRestoration.Apply(
+                [colors[0].GetRegion(bounds), colors[1].GetRegion(bounds), colors[2].GetRegion(bounds)],
+                filter,
+                sigma,
+                allocator,
+                cancellationToken);
         }
     }
 

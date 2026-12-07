@@ -1,6 +1,7 @@
 // Copyright (c) Six Labors.
 // Licensed under the Six Labors Split License.
 
+using System.Buffers.Binary;
 using System.Runtime.Intrinsics.X86;
 using Microsoft.DotNet.RemoteExecutor;
 using SixLabors.ImageSharp.Formats;
@@ -843,6 +844,267 @@ public class TgaDecoderTests
         provider.LimitAllocatorBufferCapacity().InPixelsSqrt(10);
         InvalidImageContentException ex = Assert.Throws<InvalidImageContentException>(() => provider.GetImage(TgaDecoder.Instance));
         Assert.IsType<InvalidMemoryOperationException>(ex.InnerException);
+    }
+
+    /// <summary>
+    /// Verifies that a file that ends in the middle of the pixel data decodes with the default options. The complete
+    /// rows match the decode of the full file, and the rows that are not read keep the fill value. In strict mode the
+    /// decoder throws.
+    /// </summary>
+    /// <param name="imagePath">The test image to truncate.</param>
+    [Theory]
+    [InlineData(Bit24BottomLeft)]
+    [InlineData(Bit32TopLeft)]
+    [InlineData(Gray8BitTopRight)]
+    [InlineData(Bit24RleTopLeft)]
+    [InlineData(Bit24PalTopLeft)]
+    [InlineData(Bit24PalRleTopLeft)]
+    public void TgaDecoder_TruncatedPixelData_KeepsDecodedRows(string imagePath)
+    {
+        byte[] full = TestFile.Create(imagePath).Bytes;
+
+        // Each file stores its header and color map in the first half, and its pixel data ends in the second half.
+        byte[] truncated = full[..(full.Length / 2)];
+
+        DecoderOptions strict = new(Configuration.Default) { SegmentIntegrityHandling = SegmentIntegrityHandling.Strict };
+        Assert.Throws<InvalidImageContentException>(() => Image.Load<Rgba32>(strict, truncated));
+
+        // The decoder keeps each complete pixel in stream order. A partial pixel and the pixels after it keep the cleared value.
+        using Image<Rgba32> expected = Image.Load<Rgba32>(full);
+        ClearPixelsAfterStreamEnd(expected, truncated);
+
+        using Image<Rgba32> actual = Image.Load<Rgba32>(truncated);
+        ImageComparer.Exact.VerifySimilarity(expected, actual);
+    }
+
+    /// <summary>
+    /// Clears the pixels that TGA data that ends early does not hold.
+    /// </summary>
+    /// <remarks>
+    /// <para>
+    /// The header is 18 bytes. The image ID and the color map follow it, then the pixel data. The image descriptor at
+    /// byte 17 gives the order of the stored pixels. If bit 4 is set, each row goes from right to left. If bit 5 is
+    /// clear, the rows go from the bottom up.
+    /// </para>
+    /// <para>
+    /// An RLE packet starts with a repetition count byte. Its low 7 bits store the pixel count minus 1. A run-length
+    /// packet has bit 7 set and one pixel value. A raw packet has one pixel value for each pixel.
+    /// </para>
+    /// <para>
+    /// See the Truevision TGA File Format Specification, Version 2.0, fields 1, 4 and 5, and section "Run-Length
+    /// Encoding of Images" (src/ImageSharp/Formats/Tga/TGA_Specification.pdf).
+    /// </para>
+    /// </remarks>
+    /// <param name="image">The complete decode. The pixels that the data does not hold are cleared.</param>
+    /// <param name="data">The TGA file. It can end inside the pixel data.</param>
+    private static void ClearPixelsAfterStreamEnd(Image<Rgba32> image, byte[] data)
+    {
+        int colorMapLength = BinaryPrimitives.ReadUInt16LittleEndian(data.AsSpan(5));
+        int colorMapEntryBytes = (data[7] + 7) / 8;
+        int pixelBytes = (data[16] + 7) / 8;
+        int offset = 18 + data[0] + (colorMapLength * colorMapEntryBytes);
+        int pixelCount = image.Width * image.Height;
+
+        // Image types 9, 10 and 11 are RLE.
+        int storedPixels = 0;
+        if (data[2] < 9)
+        {
+            storedPixels = Math.Min(pixelCount, (data.Length - offset) / pixelBytes);
+        }
+        else
+        {
+            while (storedPixels < pixelCount && offset < data.Length)
+            {
+                byte header = data[offset++];
+                int packetPixels = (header & 127) + 1;
+                if ((header & 128) != 0)
+                {
+                    if (offset + pixelBytes > data.Length)
+                    {
+                        break;
+                    }
+
+                    offset += pixelBytes;
+                    storedPixels += packetPixels;
+                }
+                else
+                {
+                    int available = Math.Min(packetPixels, (data.Length - offset) / pixelBytes);
+                    offset += available * pixelBytes;
+                    storedPixels += available;
+                    if (available < packetPixels)
+                    {
+                        break;
+                    }
+                }
+            }
+
+            storedPixels = Math.Min(storedPixels, pixelCount);
+        }
+
+        bool rightToLeft = (data[17] & 0x10) != 0;
+        bool bottomUp = (data[17] & 0x20) == 0;
+        for (int i = storedPixels; i < pixelCount; i++)
+        {
+            int row = i / image.Width;
+            int column = i % image.Width;
+            int x = rightToLeft ? image.Width - 1 - column : column;
+            int y = bottomUp ? image.Height - 1 - row : row;
+            image[x, y] = default;
+        }
+    }
+
+    /// <summary>
+    /// Verifies that a run length packet that writes past the last pixel is damaged image data. In strict mode the
+    /// decoder throws. With the default options the decoder keeps the pixels of the packet that fit in the image.
+    /// </summary>
+    [Fact]
+    public void TgaDecoder_RunLengthPacketPastImageEnd_KeepsPixelsThatFit()
+    {
+        // A 2x1 24-bit RLE image with one run packet that repeats a red BGR pixel 3 times.
+        byte[] data = [0, 0, 10, 0, 0, 0, 0, 0, 0, 0, 0, 0, 2, 0, 1, 0, 24, 0x20, 0x82, 0, 0, 255];
+
+        DecoderOptions strict = new(Configuration.Default) { SegmentIntegrityHandling = SegmentIntegrityHandling.Strict };
+        using MemoryStream strictStream = new(data, false);
+        Assert.Throws<InvalidImageContentException>(() => TgaDecoder.Instance.Decode<Rgba32>(strict, strictStream));
+
+        // The packet fills both pixels of the image with red. The third pixel does not fit, so the decoder drops it.
+        Rgba32[] pixels = [new(255, 0, 0, 255), new(255, 0, 0, 255)];
+        using Image<Rgba32> expected = Image.LoadPixelData<Rgba32>(pixels, 2, 1);
+        using MemoryStream defaultStream = new(data, false);
+        using Image<Rgba32> image = TgaDecoder.Instance.Decode<Rgba32>(DecoderOptions.Default, defaultStream);
+        ImageComparer.Exact.VerifySimilarity(expected, image);
+    }
+
+    /// <summary>
+    /// The decoder rejects a pixel depth or a color map that it cannot use before it allocates the pixel buffer. The 4096x4096 image needs 64 MB of pixels,
+    /// which is more than the 1 MB allocation limit. Thus an allocation before the check fails with a memory error, not with the structural error.
+    /// </summary>
+    /// <param name="colorMapType">The color map type at header byte 1.</param>
+    /// <param name="imageType">The image type at header byte 2.</param>
+    /// <param name="colorMapDepth">The color map entry depth at header byte 7.</param>
+    /// <param name="pixelDepth">The pixel depth at header byte 16.</param>
+    [Theory]
+    [InlineData(0, 2, 0, 7)]
+    [InlineData(1, 1, 12, 8)]
+    [InlineData(1, 1, 24, 24)]
+    public void TgaDecoder_UnsupportedLayout_ThrowsBeforePixelAllocation(byte colorMapType, byte imageType, byte colorMapDepth, byte pixelDepth)
+    {
+        // The header declares one color map entry and a 4096x4096 image with top-left origin.
+        byte[] data = [0, colorMapType, imageType, 0, 0, 1, 0, colorMapDepth, 0, 0, 0, 0, 0, 16, 0, 16, pixelDepth, 0x20, 0, 0, 0, 0];
+
+        Configuration configuration = Configuration.Default.Clone();
+        configuration.MemoryAllocator = MemoryAllocator.Create(new MemoryAllocatorOptions { AllocationLimitMegabytes = 1 });
+
+        foreach (SegmentIntegrityHandling handling in Enum.GetValues<SegmentIntegrityHandling>())
+        {
+            DecoderOptions options = new(configuration) { SegmentIntegrityHandling = handling };
+            using MemoryStream stream = new(data, false);
+            Assert.Throws<NotSupportedException>(() => TgaDecoder.Instance.Decode<Rgba32>(options, stream));
+        }
+    }
+
+    /// <summary>
+    /// A color mapped image without color map entries is a structural error. The decoder reports it before it allocates the 4096x4096 pixel buffer, which is
+    /// more than the 1 MB allocation limit.
+    /// </summary>
+    [Fact]
+    public void TgaDecoder_MissingColorMap_ThrowsBeforePixelAllocation()
+    {
+        byte[] data = [0, 1, 1, 0, 0, 0, 0, 24, 0, 0, 0, 0, 0, 16, 0, 16, 8, 0x20, 0, 0, 0, 0];
+
+        Configuration configuration = Configuration.Default.Clone();
+        configuration.MemoryAllocator = MemoryAllocator.Create(new MemoryAllocatorOptions { AllocationLimitMegabytes = 1 });
+        DecoderOptions options = new(configuration);
+
+        using MemoryStream stream = new(data, false);
+        InvalidImageContentException ex = Assert.Throws<InvalidImageContentException>(() => TgaDecoder.Instance.Decode<Rgba32>(options, stream));
+        Assert.Null(ex.InnerException);
+    }
+
+    /// <summary>
+    /// A file that is shorter than the 18-byte header is a structural error. Identify also throws.
+    /// </summary>
+    /// <returns>A task that completes when the test completes.</returns>
+    [Fact]
+    public async Task TgaDecoder_TruncatedHeader_Throws()
+    {
+        // A valid 1x1 24-bit header without its last byte, the image descriptor.
+        byte[] data = [0, 0, 2, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 1, 0, 24];
+
+        using MemoryStream stream = new(data, false);
+        await Assert.ThrowsAsync<InvalidImageContentException>(
+            () => TgaDecoder.Instance.IdentifyAsync(DecoderOptions.Default, stream, TestContext.Current.CancellationToken));
+    }
+
+    /// <summary>
+    /// Image type 0, no image data, is a structural error in each mode. See TGA 2.0, field 3.
+    /// </summary>
+    [Fact]
+    public void TgaDecoder_NoImageDataType_Throws()
+    {
+        byte[] data = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 1, 0, 24, 0x20, 0, 0, 255];
+
+        foreach (SegmentIntegrityHandling handling in Enum.GetValues<SegmentIntegrityHandling>())
+        {
+            DecoderOptions options = new(Configuration.Default) { SegmentIntegrityHandling = handling };
+            Assert.Throws<InvalidImageContentException>(() => Image.Load<Rgba32>(options, data));
+        }
+    }
+
+    /// <summary>
+    /// A true-color image with a color map decodes 16-bit and 24-bit pixels as true color and skips the color map. See TGA 2.0, field 2, page 6. An 8-bit pixel
+    /// is a color map index, so the colors of the color map stay in the image.
+    /// </summary>
+    /// <param name="pixelDepth">The pixel depth at header byte 16.</param>
+    /// <param name="pixel">The stored pixel.</param>
+    /// <param name="red">The expected red component.</param>
+    /// <param name="blue">The expected blue component.</param>
+    [Theory]
+    [InlineData(24, new byte[] { 0, 0, 255 }, 255, 0)]
+    [InlineData(16, new byte[] { 0x00, 0x7C }, 255, 0)]
+    [InlineData(8, new byte[] { 0 }, 0, 255)]
+    public void TgaDecoder_TrueColorWithColorMap_UsesColorMapOnlyFor8Bit(byte pixelDepth, byte[] pixel, byte red, byte blue)
+    {
+        // A 1x1 true-color image with one 24-bit color map entry (blue), then one stored pixel. The 16-bit and 24-bit pixels are red.
+        byte[] data = [0, 1, 2, 0, 0, 1, 0, 24, 0, 0, 0, 0, 1, 0, 1, 0, pixelDepth, 0x20, 255, 0, 0, .. pixel];
+
+        DecoderOptions options = new(Configuration.Default) { SegmentIntegrityHandling = SegmentIntegrityHandling.Strict };
+        using Image<Rgba32> image = Image.Load<Rgba32>(options, data);
+        Assert.Equal(new Rgba32(red, 0, blue, 255), image[0, 0]);
+    }
+
+    /// <summary>
+    /// Verifies that a 16-bit black and white image with 0 alpha bits decodes as opaque. Without alpha bits, the second byte of a pixel is not alpha.
+    /// </summary>
+    [Fact]
+    public void TgaDecoder_BlackAndWhite16BitWithoutAlphaBits_DecodesOpaque()
+    {
+        // A 1x1 image of type 3 (black and white) with 16 bits per pixel. The image descriptor 0x20 has 0 alpha bits. The pixel has the gray value 0x40, and
+        // its second byte is 0.
+        byte[] data = [0, 0, 3, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 1, 0, 16, 0x20, 0x40, 0x00];
+
+        using Image<Rgba32> image = Image.Load<Rgba32>(data);
+        Assert.Equal(new Rgba32(0x40, 0x40, 0x40, 255), image[0, 0]);
+    }
+
+    /// <summary>
+    /// A color map index outside the stored color map is damaged image data. In strict mode, the decoder throws. With the default options, the decoder keeps
+    /// the pixels before the index, and the other pixels keep the fill value.
+    /// </summary>
+    [Fact]
+    public void TgaDecoder_IndexOutsideColorMap_KeepsPixelsBeforeIndex()
+    {
+        // A 3x1 8-bit color mapped image with one 24-bit color map entry (red). The third index is outside the map.
+        byte[] data = [0, 1, 1, 0, 0, 1, 0, 24, 0, 0, 0, 0, 3, 0, 1, 0, 8, 0x20, 0, 0, 255, 0, 0, 5];
+
+        DecoderOptions strict = new(Configuration.Default) { SegmentIntegrityHandling = SegmentIntegrityHandling.Strict };
+        Assert.Throws<InvalidImageContentException>(() => Image.Load<Rgba32>(strict, data));
+
+        Rgba32[] pixels = [new(255, 0, 0, 255), new(255, 0, 0, 255), default];
+        using Image<Rgba32> expected = Image.LoadPixelData<Rgba32>(pixels, 3, 1);
+        using Image<Rgba32> image = Image.Load<Rgba32>(data);
+        ImageComparer.Exact.VerifySimilarity(expected, image);
     }
 
     [Theory]

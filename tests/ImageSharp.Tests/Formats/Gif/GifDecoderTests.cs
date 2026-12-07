@@ -633,6 +633,294 @@ public class GifDecoderTests
     }
 
     /// <summary>
+    /// Keeps the decoded rows by default when the LZW data of a frame ends early.
+    /// Throws when the integrity mode does not ignore image data errors.
+    /// </summary>
+    [Fact]
+    public void Decode_TruncatedFrameData_RespectsIntegrityHandling()
+    {
+        byte[] complete = TestFile.Create(TestImages.Gif.Rings).Bytes;
+
+        // The stored file has one frame. Half of the file ends inside its LZW data.
+        byte[] data = complete.AsSpan(0, complete.Length / 2).ToArray();
+
+        foreach (SegmentIntegrityHandling integrity in new[] { SegmentIntegrityHandling.Strict, SegmentIntegrityHandling.IgnoreAncillary })
+        {
+            DecoderOptions options = new(Configuration.Default) { SegmentIntegrityHandling = integrity };
+            Assert.Throws<InvalidImageContentException>(() => Image.Identify(options, data));
+            Assert.Throws<InvalidImageContentException>(() =>
+            {
+                using Image<Rgba32> image = Image.Load<Rgba32>(options, data);
+            });
+        }
+
+        // The default options ignore image data errors. The frame has no interlace, so the decoder writes its pixels in
+        // row order. The indices after the end of the LZW data are 0. The frame has no transparent index, so those
+        // pixels get color 0 of the global color table. That table follows the 13-byte header and screen descriptor.
+        Rgba32 fill = new(complete[13], complete[14], complete[15], byte.MaxValue);
+        using Image<Rgba32> full = Image.Load<Rgba32>(complete);
+        using Image<Rgba32> actual = Image.Load<Rgba32>(data);
+        using Image<Rgba32> expected = PartialDecodeExpectation.Create(full.Frames.RootFrame, actual.Frames.RootFrame, 1, false, _ => fill);
+        ImageComparer.Exact.VerifySimilarity(expected, actual);
+    }
+
+    /// <summary>
+    /// Decodes a file that has complete frames but no trailer in every integrity mode.
+    /// A missing trailer is not damaged image data.
+    /// </summary>
+    [Fact]
+    public void Decode_MissingTrailer_IsNotImageDataError()
+    {
+        byte[] complete = TestFile.Create(TestImages.Gif.Rings).Bytes;
+
+        // The last byte of the stored file is the trailer.
+        byte[] data = complete.AsSpan(0, complete.Length - 1).ToArray();
+        using Image<Rgba32> expected = Image.Load<Rgba32>(complete);
+
+        foreach (SegmentIntegrityHandling integrity in Enum.GetValues<SegmentIntegrityHandling>())
+        {
+            DecoderOptions options = new(Configuration.Default) { SegmentIntegrityHandling = integrity };
+            using Image<Rgba32> actual = Image.Load<Rgba32>(options, data);
+            ImageComparer.Exact.VerifySimilarity(expected, actual);
+        }
+    }
+
+    /// <summary>
+    /// The data sub-blocks of a frame end before its last index. By default, the decoder keeps the decoded rows of the
+    /// frame and decodes the next frame. Throws when the integrity mode does not ignore image data errors.
+    /// </summary>
+    [Fact]
+    public void Decode_FrameDataEndsBeforeLastIndex_DecodesNextFrame()
+    {
+        // GIF89a, sections 18 to 22 and Appendix F. https://www.w3.org/Graphics/GIF/spec-gif89a.txt
+        // The 4 x 4 screen has a global color table with 4 colors: black, red, green and blue.
+        // Each frame covers the screen and has LZW minimum code size 2. Thus, the clear code is 4, the end code is 5,
+        // and each code has 3 bits. The codes repeat clear, index, index, so the code size does not increase.
+        // The single sub-block of frame 1 holds the codes of 8 red pixels and a clear code. The block terminator
+        // follows, so the data ends before the last 8 indices. Frame 2 holds the codes of 16 green pixels and the end code.
+        byte[] data =
+        [
+            (byte)'G', (byte)'I', (byte)'F', (byte)'8', (byte)'9', (byte)'a',
+            0x04, 0x00, 0x04, 0x00, 0x81, 0x00, 0x00,
+            0x00, 0x00, 0x00, 0xFF, 0x00, 0x00, 0x00, 0xFF, 0x00, 0x00, 0x00, 0xFF,
+            0x2C, 0x00, 0x00, 0x00, 0x00, 0x04, 0x00, 0x04, 0x00, 0x00,
+            0x02, 0x05, 0x4C, 0x98, 0x30, 0x61, 0x42, 0x00,
+            0x2C, 0x00, 0x00, 0x00, 0x00, 0x04, 0x00, 0x04, 0x00, 0x00,
+            0x02, 0x0A, 0x94, 0x28, 0x51, 0xA2, 0x44, 0x89, 0x12, 0x25, 0x4A, 0x05, 0x00,
+            0x3B
+        ];
+
+        foreach (SegmentIntegrityHandling integrity in new[] { SegmentIntegrityHandling.Strict, SegmentIntegrityHandling.IgnoreAncillary })
+        {
+            DecoderOptions options = new(Configuration.Default) { SegmentIntegrityHandling = integrity };
+            Assert.Throws<InvalidImageContentException>(() => Image.Identify(options, data));
+            Assert.Throws<InvalidImageContentException>(() =>
+            {
+                using Image<Rgba32> image = Image.Load<Rgba32>(options, data);
+            });
+        }
+
+        // The default options ignore image data errors. The two decoded rows of frame 1 are red. The indices after the
+        // end of the data are 0. The frames have no transparent index, so the last two rows get color 0, black.
+        // Frame 2 loses no bytes to frame 1, so it is completely green.
+        Rgba32 black = new(0, 0, 0);
+        Rgba32 red = new(255, 0, 0);
+        Rgba32[] firstFrame = [.. Enumerable.Repeat(red, 8), .. Enumerable.Repeat(black, 8)];
+        using Image<Rgba32> expected = Image.LoadPixelData<Rgba32>(firstFrame, 4, 4);
+        using (Image<Rgba32> secondFrame = new(4, 4, new Rgba32(0, 255, 0)))
+        {
+            expected.Frames.AddFrame(secondFrame.Frames.RootFrame);
+        }
+
+        ImageInfo info = Image.Identify(data);
+        Assert.Equal(2, info.FrameMetadataCollection.Count);
+
+        using Image<Rgba32> actual = Image.Load<Rgba32>(data);
+        ImageComparer.Exact.VerifySimilarity(expected, actual);
+    }
+
+    /// <summary>
+    /// A complete green frame comes before a damaged block. The damaged block is image data, because it controls a later frame. In the Strict and
+    /// IgnoreAncillary modes, the decoder throws. In the IgnoreImageData mode, the decoder keeps the green frame and each complete frame after a frame without
+    /// pixels.
+    /// </summary>
+    /// <param name="damage">The damaged block after the green frame.</param>
+    /// <param name="frameCount">The frame count that the IgnoreImageData mode keeps.</param>
+    [Theory]
+    [InlineData("TruncatedGraphicControlExtension", 1)]
+    [InlineData("TruncatedImageDescriptor", 1)]
+    [InlineData("TruncatedLocalColorTable", 1)]
+    [InlineData("ZeroSizeImageDescriptor", 2)]
+    public void Decode_DamagedBlockAfterFrame_KeepsDecodedFrames(string damage, int frameCount)
+    {
+        // GIF89a, sections 18 to 23. https://www.w3.org/Graphics/GIF/spec-gif89a.txt
+        // The 4 x 4 screen has a global color table with 4 colors: black, red, green and blue.
+        byte[] header =
+        [
+            (byte)'G', (byte)'I', (byte)'F', (byte)'8', (byte)'9', (byte)'a',
+            0x04, 0x00, 0x04, 0x00, 0x81, 0x00, 0x00,
+            0x00, 0x00, 0x00, 0xFF, 0x00, 0x00, 0x00, 0xFF, 0x00, 0x00, 0x00, 0xFF,
+        ];
+
+        // A frame that covers the screen. Its LZW data holds the codes of 16 green pixels and the end code.
+        byte[] greenFrame =
+        [
+            0x2C, 0x00, 0x00, 0x00, 0x00, 0x04, 0x00, 0x04, 0x00, 0x00,
+            0x02, 0x0A, 0x94, 0x28, 0x51, 0xA2, 0x44, 0x89, 0x12, 0x25, 0x4A, 0x05, 0x00,
+        ];
+
+        byte[] damaged = damage switch
+        {
+            // The data ends after 2 of the 6 bytes of the extension.
+            "TruncatedGraphicControlExtension" => [0x21, 0xF9, 0x04, 0x00],
+
+            // The data ends after 3 of the 9 bytes of the descriptor.
+            "TruncatedImageDescriptor" => [0x2C, 0x00, 0x00],
+
+            // The descriptor declares a local color table with 4 entries, but the data ends after 5 of its 12 bytes.
+            "TruncatedLocalColorTable" => [0x2C, 0x00, 0x00, 0x00, 0x00, 0x04, 0x00, 0x04, 0x00, 0x81, 0x00, 0x00, 0x00, 0xFF, 0x00],
+
+            // The descriptor has a width of 0. The minimum code size and an empty sub-block list follow it, then a second green frame and the trailer.
+            _ => [0x2C, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x04, 0x00, 0x00, 0x02, 0x00, .. greenFrame, 0x3B],
+        };
+
+        byte[] data = [.. header, .. greenFrame, .. damaged];
+
+        foreach (SegmentIntegrityHandling integrity in new[] { SegmentIntegrityHandling.Strict, SegmentIntegrityHandling.IgnoreAncillary })
+        {
+            DecoderOptions options = new(Configuration.Default) { SegmentIntegrityHandling = integrity };
+            Assert.Throws<InvalidImageContentException>(() => Image.Identify(options, data));
+            Assert.Throws<InvalidImageContentException>(() =>
+            {
+                using Image<Rgba32> image = Image.Load<Rgba32>(options, data);
+            });
+        }
+
+        using Image<Rgba32> expected = new(4, 4, new Rgba32(0, 255, 0));
+        for (int i = 1; i < frameCount; i++)
+        {
+            expected.Frames.AddFrame(expected.Frames.RootFrame);
+        }
+
+        DecoderOptions ignore = new(Configuration.Default) { SegmentIntegrityHandling = SegmentIntegrityHandling.IgnoreImageData };
+        ImageInfo info = Image.Identify(ignore, data);
+        Assert.Equal(frameCount, info.FrameMetadataCollection.Count);
+
+        using Image<Rgba32> actual = Image.Load<Rgba32>(ignore, data);
+        Assert.Equal(frameCount, actual.Frames.Count);
+        ImageComparer.Exact.VerifySimilarity(expected, actual);
+    }
+
+    /// <summary>
+    /// An extension with an unknown label comes before the frame. The decoder skips its data sub-blocks, as GIF89a section 12 requires, and decodes the frame
+    /// in each integrity mode.
+    /// </summary>
+    [Fact]
+    public void Decode_UnknownExtensionLabel_SkipsExtension()
+    {
+        // GIF89a, sections 12, 15 and 18 to 22. https://www.w3.org/Graphics/GIF/spec-gif89a.txt
+        // The 4 x 4 screen has a global color table with 4 colors: black, red, green and blue. The extension with label 0x99 holds one sub-block with an image
+        // separator and two zero bytes. If the decoder reads the sub-block size as a block label, it reads that separator as the start of a frame. That frame
+        // has a width of 0. The real frame covers the screen. Its LZW data holds the codes of 16 green pixels and the end code.
+        byte[] data =
+        [
+            (byte)'G', (byte)'I', (byte)'F', (byte)'8', (byte)'9', (byte)'a',
+            0x04, 0x00, 0x04, 0x00, 0x81, 0x00, 0x00,
+            0x00, 0x00, 0x00, 0xFF, 0x00, 0x00, 0x00, 0xFF, 0x00, 0x00, 0x00, 0xFF,
+            0x21, 0x99, 0x03, 0x2C, 0x00, 0x00, 0x00,
+            0x2C, 0x00, 0x00, 0x00, 0x00, 0x04, 0x00, 0x04, 0x00, 0x00,
+            0x02, 0x0A, 0x94, 0x28, 0x51, 0xA2, 0x44, 0x89, 0x12, 0x25, 0x4A, 0x05, 0x00,
+            0x3B
+        ];
+
+        using Image<Rgba32> expected = new(4, 4, new Rgba32(0, 255, 0));
+
+        foreach (SegmentIntegrityHandling integrity in Enum.GetValues<SegmentIntegrityHandling>())
+        {
+            DecoderOptions options = new(Configuration.Default) { SegmentIntegrityHandling = integrity };
+            ImageInfo info = Image.Identify(options, data);
+            Assert.Single(info.FrameMetadataCollection);
+
+            using Image<Rgba32> actual = Image.Load<Rgba32>(options, data);
+            Assert.Single(actual.Frames);
+            ImageComparer.Exact.VerifySimilarity(expected, actual);
+        }
+    }
+
+    /// <summary>
+    /// The first frame has no color table. The decoder reads its LZW minimum code size and skips its data sub-blocks, so it decodes the second frame in each
+    /// integrity mode.
+    /// </summary>
+    [Fact]
+    public void Decode_FrameWithoutColorTable_DecodesNextFrame()
+    {
+        // GIF89a, sections 18 to 22. https://www.w3.org/Graphics/GIF/spec-gif89a.txt
+        // The 4 x 4 screen has no global color table. Each frame covers the screen and holds the LZW codes of 16 pixels with index 2 and the end code. The
+        // first frame has no local color table, so it has no colors and keeps its transparent pixels. The second frame has a local color table with 4 colors:
+        // black, red, green and blue. If the decoder reads the minimum code size as a sub-block size, it loses the block alignment.
+        byte[] data =
+        [
+            (byte)'G', (byte)'I', (byte)'F', (byte)'8', (byte)'9', (byte)'a',
+            0x04, 0x00, 0x04, 0x00, 0x00, 0x00, 0x00,
+            0x2C, 0x00, 0x00, 0x00, 0x00, 0x04, 0x00, 0x04, 0x00, 0x00,
+            0x02, 0x0A, 0x94, 0x28, 0x51, 0xA2, 0x44, 0x89, 0x12, 0x25, 0x4A, 0x05, 0x00,
+            0x2C, 0x00, 0x00, 0x00, 0x00, 0x04, 0x00, 0x04, 0x00, 0x81,
+            0x00, 0x00, 0x00, 0xFF, 0x00, 0x00, 0x00, 0xFF, 0x00, 0x00, 0x00, 0xFF,
+            0x02, 0x0A, 0x94, 0x28, 0x51, 0xA2, 0x44, 0x89, 0x12, 0x25, 0x4A, 0x05, 0x00,
+            0x3B
+        ];
+
+        // The second frame starts from a copy of the first frame, and its green pixels cover the screen.
+        using Image<Rgba32> expected = new(4, 4);
+        using (Image<Rgba32> secondFrame = new(4, 4, new Rgba32(0, 255, 0)))
+        {
+            expected.Frames.AddFrame(secondFrame.Frames.RootFrame);
+        }
+
+        foreach (SegmentIntegrityHandling integrity in Enum.GetValues<SegmentIntegrityHandling>())
+        {
+            DecoderOptions options = new(Configuration.Default) { SegmentIntegrityHandling = integrity };
+            ImageInfo info = Image.Identify(options, data);
+            Assert.Equal(2, info.FrameMetadataCollection.Count);
+
+            using Image<Rgba32> actual = Image.Load<Rgba32>(options, data);
+            Assert.Equal(2, actual.Frames.Count);
+            ImageComparer.Exact.VerifySimilarity(expected, actual);
+        }
+    }
+
+    /// <summary>
+    /// Verifies that the decoder returns one frame when MaxFrames is 1 and the first frame uses the RestoreToPrevious disposal method.
+    /// </summary>
+    [Fact]
+    public void Decode_MaxFramesAfterRestoreToPreviousFrame_ReturnsMaxFrames()
+    {
+        // GIF89a, sections 18 to 23. https://www.w3.org/Graphics/GIF/spec-gif89a.txt
+        // The 4 x 4 screen has a global color table with 4 colors: black, red, green and blue. The graphic control extension of the first frame has the
+        // packed value 0x0C. Bits 2 to 4 hold the disposal method 3, Restore to Previous. Each frame covers the screen. Its LZW data holds the codes of 16
+        // green pixels and the end code.
+        byte[] data =
+        [
+            (byte)'G', (byte)'I', (byte)'F', (byte)'8', (byte)'9', (byte)'a',
+            0x04, 0x00, 0x04, 0x00, 0x81, 0x00, 0x00,
+            0x00, 0x00, 0x00, 0xFF, 0x00, 0x00, 0x00, 0xFF, 0x00, 0x00, 0x00, 0xFF,
+            0x21, 0xF9, 0x04, 0x0C, 0x00, 0x00, 0x00, 0x00,
+            0x2C, 0x00, 0x00, 0x00, 0x00, 0x04, 0x00, 0x04, 0x00, 0x00,
+            0x02, 0x0A, 0x94, 0x28, 0x51, 0xA2, 0x44, 0x89, 0x12, 0x25, 0x4A, 0x05, 0x00,
+            0x2C, 0x00, 0x00, 0x00, 0x00, 0x04, 0x00, 0x04, 0x00, 0x00,
+            0x02, 0x0A, 0x94, 0x28, 0x51, 0xA2, 0x44, 0x89, 0x12, 0x25, 0x4A, 0x05, 0x00,
+            0x3B
+        ];
+
+        DecoderOptions options = new(Configuration.Default) { MaxFrames = 1 };
+        using Image<Rgba32> expected = new(4, 4, new Rgba32(0, 255, 0));
+        using Image<Rgba32> actual = Image.Load<Rgba32>(options, data);
+
+        Assert.Single(actual.Frames);
+        ImageComparer.Exact.VerifySimilarity(expected, actual);
+    }
+
+    /// <summary>
     /// Clips stored frame rows to the logical screen without changing interlace order or later frame parsing.
     /// </summary>
     /// <param name="path">The stored GIF with a four-color row pattern and a second frame containing one white pixel.</param>
@@ -693,5 +981,50 @@ public class GifDecoderTests
             0x02, 0x02, 0x44, 0x01, 0x00,
             0x3B
         ];
+    }
+
+    /// <summary>
+    /// Verifies that a RestoreToPrevious frame after a RestoreToBackground frame restores the cleared canvas. GIF89a section 23
+    /// requires the decoder to restore the area to its state before the frame. That state is the canvas after the clear.
+    /// </summary>
+    [Fact]
+    public void Decode_RestoreToPreviousAfterRestoreToBackground_RestoresClearedCanvas()
+    {
+        Rgba32 red = new(255, 0, 0);
+        Rgba32 blue = new(0, 0, 255);
+        Rgba32 green = new(0, 255, 0);
+
+        // The first frame is red and clears its area after display.
+        using Image<Rgba32> image = new(4, 4, red);
+        image.Frames.RootFrame.Metadata.GetGifMetadata().DisposalMode = FrameDisposalMode.RestoreToBackground;
+
+        // The second frame draws blue on the left half of the cleared canvas, and the decoder restores the canvas after display.
+        ImageFrame<Rgba32> second = image.Frames.CreateFrame();
+        second.Metadata.GetGifMetadata().DisposalMode = FrameDisposalMode.RestoreToPrevious;
+
+        // The third frame draws green on the top row of the cleared canvas.
+        ImageFrame<Rgba32> third = image.Frames.CreateFrame();
+        third.Metadata.GetGifMetadata().DisposalMode = FrameDisposalMode.DoNotDispose;
+
+        for (int i = 0; i < 4; i++)
+        {
+            second[0, i] = blue;
+            second[1, i] = blue;
+            third[i, 0] = green;
+        }
+
+        using MemoryStream stream = new();
+        image.Save(stream, new GifEncoder());
+        stream.Position = 0;
+
+        using Image<Rgba32> output = Image.Load<Rgba32>(stream);
+        Assert.Equal(3, output.Frames.Count);
+        Assert.Equal(blue, output.Frames[1][0, 3]);
+        Assert.Equal(0, output.Frames[1][3, 3].A);
+
+        // Only the top row of the third frame is visible. The restored canvas under the other rows is clear.
+        Assert.Equal(green, output.Frames[2][3, 0]);
+        Assert.Equal(0, output.Frames[2][0, 3].A);
+        Assert.Equal(0, output.Frames[2][3, 3].A);
     }
 }

@@ -19,16 +19,6 @@ namespace SixLabors.ImageSharp.Formats.Tiff.Compression.Decompressors;
 /// </remarks>
 internal sealed class DeflateTiffCompression : TiffBaseDecompressor
 {
-    private readonly bool isBigEndian;
-
-    private readonly TiffColorType colorType;
-
-    private readonly bool isTiled;
-
-    private readonly int tileWidth;
-
-    private readonly int tileHeight;
-
     /// <summary>
     /// Initializes a new instance of the <see cref="DeflateTiffCompression" /> class.
     /// </summary>
@@ -41,6 +31,7 @@ internal sealed class DeflateTiffCompression : TiffBaseDecompressor
     /// <param name="isTiled">Flag indicates, if the image is a tiled image.</param>
     /// <param name="tileWidth">Number of pixels in a tile row.</param>
     /// <param name="tileHeight">Number of rows in a tile.</param>
+    /// <param name="integrityHandling">The segment integrity mode of the decode.</param>
     public DeflateTiffCompression(
         MemoryAllocator memoryAllocator,
         int width,
@@ -50,34 +41,28 @@ internal sealed class DeflateTiffCompression : TiffBaseDecompressor
         bool isBigEndian,
         bool isTiled,
         int tileWidth,
-        int tileHeight)
-        : base(memoryAllocator, width, bitsPerPixel, predictor)
+        int tileHeight,
+        SegmentIntegrityHandling integrityHandling)
+        : base(memoryAllocator, width, bitsPerPixel, integrityHandling, predictor, colorType, isBigEndian, isTiled, tileWidth, tileHeight)
     {
-        this.colorType = colorType;
-        this.isBigEndian = isBigEndian;
-        this.isTiled = isTiled;
-        this.tileWidth = tileWidth;
-        this.tileHeight = tileHeight;
     }
 
     /// <inheritdoc/>
-    protected override void Decompress<TPixel>(
+    protected override int Decompress<TPixel>(
         BufferedReadStream stream, int byteCount, int stripHeight, Span<byte> buffer, Buffer2DRegion<TPixel> pixels, CancellationToken cancellationToken)
     {
-        long pos = stream.Position;
-        using (ZlibInflateReader deframeStream = new(
-            stream,
-            () =>
-            {
-                int left = (int)(byteCount - (stream.Position - pos));
-                return left > 0 ? left : 0;
-            }))
-        {
-            if (deframeStream.AllocateNewBytes(byteCount, true))
-            {
-                DeflateStream? dataStream = deframeStream.CompressedStream;
+        int totalRead = 0;
 
-                int totalRead = 0;
+        // The strip or tile is one segment of byteCount bytes. Thus no data follows it.
+        using ZlibInflateReader deframeStream = new(stream);
+
+        // The header check does not throw. A bad header gives no data. The base class reports the missing samples.
+        if (deframeStream.AllocateNewBytes(byteCount))
+        {
+            DeflateStream? dataStream = deframeStream.CompressedStream;
+
+            try
+            {
                 while (totalRead < buffer.Length)
                 {
                     int bytesRead = dataStream.Read(buffer[totalRead..]);
@@ -89,20 +74,14 @@ internal sealed class DeflateTiffCompression : TiffBaseDecompressor
                     totalRead += bytesRead;
                 }
             }
+            catch (InvalidDataException)
+            {
+                // The inflater throws for deflate data that is not valid. The inflate stops here. The bytes before the error are the decoded samples. The base
+                // class reports the missing samples.
+            }
         }
 
-        if (this.Predictor == TiffPredictor.Horizontal)
-        {
-            if (this.isTiled)
-            {
-                // When the image is tiled, undoing the horizontal predictor will be done for each tile row.
-                HorizontalPredictor.UndoTile(buffer, this.tileWidth, this.tileHeight, this.colorType, this.isBigEndian);
-            }
-            else
-            {
-                HorizontalPredictor.Undo(buffer, this.Width, this.colorType, this.isBigEndian);
-            }
-        }
+        return totalRead;
     }
 
     /// <inheritdoc/>

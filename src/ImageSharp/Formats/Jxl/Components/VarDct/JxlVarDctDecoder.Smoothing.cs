@@ -19,48 +19,66 @@ internal sealed partial class JxlVarDctDecoder
     /// <param name="cancellationToken">The token checked between DC rows.</param>
     public void SmoothDc(MemoryAllocator allocator, CancellationToken cancellationToken)
     {
-        // The native AdaptiveDCSmoothing boundary uses the sampling-padded DC dimensions. A dimension of two or less has no interior.
         // The caller has already selected VarDCT frames without SkipAdaptiveDCSmoothing or UseDcFrame.
+        if (this.is444)
+        {
+            SmoothDc444(this.GetDcChannel(0), this.GetDcChannel(1), this.GetDcChannel(2), this.DcMultipliers, allocator, cancellationToken);
+            return;
+        }
+
+        // The smoothing boundary uses the sampling-padded DC dimensions. A dimension of two or less has no interior.
         if (this.dcSize.Width <= 2 || this.dcSize.Height <= 2)
         {
             return;
         }
 
-        // One allocator-owned buffer holds three original rows per coupled component. Subsampled components are independent,
-        // so they reuse a single three-row ring. Buffer2D retains the allocator's segmented-buffer support for wide images.
-        using Buffer2D<float> storage = allocator.Allocate2D<float>(this.dcSize.Width, this.is444 ? 9 : 3);
-        if (this.is444)
-        {
-            this.SmoothDc444(storage, cancellationToken);
-        }
-        else
-        {
-            this.SmoothDcSubsampled(storage, cancellationToken);
-        }
+        // Subsampled components are independent, so they reuse a single ring of three original rows.
+        // Buffer2D keeps the segmented-buffer support of the allocator for wide images.
+        using Buffer2D<float> storage = allocator.Allocate2D<float>(this.dcSize.Width, 3);
+        this.SmoothDcSubsampled(storage, cancellationToken);
     }
 
     /// <summary>
-    /// Smooths equal-resolution X, Y and B planes with one strength shared by all three components at each position.
+    /// Smooths equal-resolution X, Y and B DC planes in place with one strength shared by all three components at each position.
     /// </summary>
-    /// <param name="storage">Nine reusable DC-width rows.</param>
+    /// <remarks>
+    /// The encoder also calls this method, so its DC reconstruction is the decoder result.
+    /// </remarks>
+    /// <param name="x">The dequantized X DC plane.</param>
+    /// <param name="y">The dequantized Y DC plane, with the same size.</param>
+    /// <param name="b">The dequantized B DC plane, with the same size.</param>
+    /// <param name="dcMultipliers">The X, Y and B DC factors multiplied by the inverse global scale and divided by the DC quantizer.</param>
+    /// <param name="allocator">The allocator of the ring of original rows.</param>
     /// <param name="cancellationToken">The token checked between rows.</param>
-    private void SmoothDc444(Buffer2D<float> storage, CancellationToken cancellationToken)
+    public static void SmoothDc444(
+        Buffer2DRegion<float> x,
+        Buffer2DRegion<float> y,
+        Buffer2DRegion<float> b,
+        Vector3 dcMultipliers,
+        MemoryAllocator allocator,
+        CancellationToken cancellationToken)
     {
-        Buffer2DRegion<float> x = this.GetDcChannel(0);
-        Buffer2DRegion<float> y = this.GetDcChannel(1);
-        Buffer2DRegion<float> b = this.GetDcChannel(2);
+        // A dimension of two or less has no interior.
+        int height = x.Height;
+        if (x.Width <= 2 || height <= 2)
+        {
+            return;
+        }
+
+        // One allocator-owned buffer holds three original rows for each coupled component.
+        using Buffer2D<float> storage = allocator.Allocate2D<float>(x.Width, 9);
         DcRowRing rowsX = new(storage, 0, x);
         DcRowRing rowsY = new(storage, 3, y);
         DcRowRing rowsB = new(storage, 6, b);
-        DcSmoothingOperator operation = new(this.DcMultipliers);
-        for (int row = 1; row < this.dcSize.Height - 1; row++)
+        DcSmoothingOperator operation = new(dcMultipliers);
+        for (int row = 1; row < height - 1; row++)
         {
             cancellationToken.ThrowIfCancellationRequested();
             SmoothDcRow(in rowsX, in rowsY, in rowsB, x.DangerousGetRowSpan(row), y.DangerousGetRowSpan(row), b.DangerousGetRowSpan(row), operation);
 
             // The next entering row has not been written. Rotate span references, then copy only that original row into the released slot.
             // The row just written remains available in its ring, so later pixels never use already-smoothed neighbors.
-            if (row + 2 < this.dcSize.Height)
+            if (row + 2 < height)
             {
                 rowsX.Advance(x.DangerousGetRowSpan(row + 2));
                 rowsY.Advance(y.DangerousGetRowSpan(row + 2));
@@ -277,7 +295,7 @@ internal sealed partial class JxlVarDctDecoder
     /// </summary>
     private readonly struct DcSmoothingOperator
     {
-        // libjxl compressed_dc.cc, AdaptiveDCSmoothing, defines these axial and diagonal weights.
+        // These are the axial and diagonal weights of adaptive DC smoothing.
         // Four neighbors use each weight. The remaining center weight makes a constant field unchanged.
         private const float SideWeight = 0.20345139757231578F;
         private const float CornerWeight = 0.0334829185968739F;

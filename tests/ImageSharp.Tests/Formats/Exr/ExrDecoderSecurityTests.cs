@@ -4,7 +4,9 @@
 using System.Buffers.Binary;
 using SixLabors.ImageSharp.Formats;
 using SixLabors.ImageSharp.Formats.Exr;
+using SixLabors.ImageSharp.Memory;
 using SixLabors.ImageSharp.PixelFormats;
+using SixLabors.ImageSharp.Tests.TestUtilities.ImageComparison;
 
 namespace SixLabors.ImageSharp.Tests.Formats.Exr;
 
@@ -20,17 +22,8 @@ public class ExrDecoderSecurityTests
     /// <summary>
     /// EXR-1 — EXR DataWindow Integer Overflow Produces Negative Image Dimensions (DoS)
     ///
-    /// Width and Height are computed from attacker-controlled DataWindow attributes
-    /// using unchecked int subtraction:
-    ///   this.Width = XMax - XMin + 1  // overflows to -2147483647
-    ///
-    /// The negative Width is then passed to the Image&lt;TPixel&gt; constructor, which calls
-    /// Guard.MustBeGreaterThan(width, 0) → ArgumentOutOfRangeException.
-    ///
-    /// After a fix this should throw InvalidImageContentException instead.
-    ///
-    /// Affected file:
-    ///   src/ImageSharp/Formats/Exr/ExrDecoderCore.cs lines 600–601
+    /// The decoder computes Width and Height from the DataWindow attribute as XMax - XMin + 1. A data window wider than
+    /// int.MaxValue pixels is damaged image content, so the decoder throws InvalidImageContentException.
     /// </summary>
     [Fact]
     public void Decode_DataWindowOverflow_NegativeWidth_Throws()
@@ -47,21 +40,12 @@ public class ExrDecoderSecurityTests
     /// <summary>
     /// EXR-2 — EXR Row Offset Table Unvalidated Seek (DoS)
     ///
-    /// Row offsets are read from the file and used unconditionally to seek the stream:
-    ///   ulong rowOffset = this.ReadUnsignedLong(stream);
-    ///   stream.Position = (long)rowOffset;   // no bounds check
-    ///
-    /// A crafted offset of 0xFFFFFFFFFFFFFFFF casts to −1 as long, causing
-    /// an ArgumentOutOfRangeException when setting stream.Position.
-    ///
-    /// After a fix this should throw InvalidImageContentException instead.
-    ///
-    /// Affected file:
-    ///   src/ImageSharp/Formats/Exr/ExrDecoderCore.cs lines 170–175 (scanline)
-    ///                                                   lines 243–248 (tile)
+    /// A chunk offset outside the stream is damaged image data. In the Strict and IgnoreAncillary modes, the decoder
+    /// throws InvalidImageContentException. With the default options, the decoder skips the chunk without a seek.
+    /// The rows of the chunk keep the fill value.
     /// </summary>
     [Fact]
-    public void Decode_CraftedRowOffsets_OutOfBounds_Throws()
+    public void Decode_CraftedRowOffsets_OutOfBounds_RespectsIntegrityHandling()
     {
         // Valid 2×2 image (XMin=0,YMin=0,XMax=1,YMax=1 → Width=2,Height=2).
         // Row offset table immediately follows the header null byte:
@@ -74,13 +58,15 @@ public class ExrDecoderSecurityTests
             xMin: 0, yMin: 0, xMax: 1, yMax: 1,
             rowOffsetTableAppend: invalidOffsets);
 
-        using MemoryStream stream = new(data);
-        Assert.Throws<InvalidImageContentException>(
-            () => ExrDecoder.Instance.Decode<Rgba32>(DecoderOptions.Default, stream));
+        AssertDamagedChunksRespectIntegrityHandling(data);
     }
 
+    /// <summary>
+    /// A chunk offset that points into the file header is damaged image data. The decoder must not read the
+    /// header as pixel data. In the Strict and IgnoreAncillary modes, it throws. With the default options, it skips the chunks.
+    /// </summary>
     [Fact]
-    public void Decode_CraftedRowOffsets_IntoHeader_Throws()
+    public void Decode_CraftedRowOffsets_IntoHeader_RespectsIntegrityHandling()
     {
         // Offset 0 points back into the EXR file header and must be rejected
         // before the decoder seeks to attacker-controlled non-pixel data.
@@ -90,13 +76,15 @@ public class ExrDecoderSecurityTests
             xMin: 0, yMin: 0, xMax: 1, yMax: 1,
             rowOffsetTableAppend: headerOffsets);
 
-        using MemoryStream stream = new(data);
-        Assert.Throws<InvalidImageContentException>(
-            () => ExrDecoder.Instance.Decode<Rgba32>(DecoderOptions.Default, stream));
+        AssertDamagedChunksRespectIntegrityHandling(data);
     }
 
+    /// <summary>
+    /// A chunk offset that points into the offset table is damaged image data. The decoder must not read the
+    /// table as pixel data. In the Strict and IgnoreAncillary modes, it throws. With the default options, it skips the chunks.
+    /// </summary>
     [Fact]
-    public void Decode_CraftedRowOffsets_IntoOffsetTable_Throws()
+    public void Decode_CraftedRowOffsets_IntoOffsetTable_RespectsIntegrityHandling()
     {
         byte[] data = BuildMinimalExr(
             xMin: 0, yMin: 0, xMax: 1, yMax: 1,
@@ -105,21 +93,34 @@ public class ExrDecoderSecurityTests
         // Point the first row offset at the second row offset entry.
         BinaryPrimitives.WriteUInt64LittleEndian(data.AsSpan(data.Length - 16), (ulong)(data.Length - 8));
 
-        using MemoryStream stream = new(data);
-        Assert.Throws<InvalidImageContentException>(
-            () => ExrDecoder.Instance.Decode<Rgba32>(DecoderOptions.Default, stream));
+        AssertDamagedChunksRespectIntegrityHandling(data);
+    }
+
+    /// <summary>
+    /// Asserts that a 2x2 image whose chunk offsets are all damaged throws in the Strict and IgnoreAncillary modes.
+    /// With the default options, the image decodes with every pixel at the fill value.
+    /// </summary>
+    /// <param name="data">The encoded image.</param>
+    private static void AssertDamagedChunksRespectIntegrityHandling(byte[] data)
+    {
+        foreach (SegmentIntegrityHandling integrity in new[] { SegmentIntegrityHandling.Strict, SegmentIntegrityHandling.IgnoreAncillary })
+        {
+            DecoderOptions options = new(Configuration.Default) { SegmentIntegrityHandling = integrity };
+            using MemoryStream stream = new(data);
+            Assert.Throws<InvalidImageContentException>(() => ExrDecoder.Instance.Decode<Rgba32>(options, stream));
+        }
+
+        using MemoryStream defaultStream = new(data);
+        using Image<Rgba32> image = ExrDecoder.Instance.Decode<Rgba32>(DecoderOptions.Default, defaultStream);
+        using Image<Rgba32> cleared = new(2, 2);
+        ImageComparer.Exact.VerifySimilarity(cleared, image);
     }
 
     /// <summary>
     /// EXR-3 — Oversized EXR RGBA row sizing is rejected as invalid image content.
     ///
-    /// With 4 RGBA HALF channels and Width = 2^29, the decoded row staging and
-    /// bytes-per-row arithmetic both exceed the supported buffer sizing limits.
-    /// The decoder must reject this as InvalidImageContentException before any allocation.
-    ///
-    /// Affected file:
-    ///   src/ImageSharp/Formats/Exr/ExrDecoderCore.cs lines 142–150, 215–223
-    ///   src/ImageSharp/Formats/Exr/ExrUtils.cs CalculateBytesPerRow
+    /// With 4 RGBA HALF channels and a width of 2^29, the row buffers and the bytes per row are larger than the
+    /// supported buffer size. The decoder throws InvalidImageContentException before it allocates a buffer.
     /// </summary>
     [Fact]
     public void Decode_RgbaRowSizingExceedsBufferLimits_Throws()
@@ -143,6 +144,27 @@ public class ExrDecoderSecurityTests
         using MemoryStream stream = new(data);
         Assert.Throws<InvalidImageContentException>(
             () => ExrDecoder.Instance.Decode<Rgba32>(DecoderOptions.Default, stream));
+    }
+
+    /// <summary>
+    /// OpenEXR defines only the pixel types 0 (UINT), 1 (HALF) and 2 (FLOAT). Another pixel type is not valid image content. The decoder reports this error
+    /// in the header, before it allocates the 4096x4096 image. This image needs more than the 1 MB allocation limit.
+    /// </summary>
+    [Fact]
+    public void Decode_InvalidPixelType_ThrowsBeforeImageAllocation()
+    {
+        // One "R" channel with pixel type 7. OpenEXR defines only the types 0 (UINT), 1 (HALF) and 2 (FLOAT).
+        byte[] channelData = [0x52, 0x00, 0x07, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x00];
+
+        // The offset table holds one 8-byte entry for each of the 4096 rows.
+        byte[] data = BuildExrWithChannels(0, 0, 4095, 4095, channelData, new byte[4096 * sizeof(ulong)]);
+
+        Configuration configuration = Configuration.Default.Clone();
+        configuration.MemoryAllocator = MemoryAllocator.Create(new MemoryAllocatorOptions { AllocationLimitMegabytes = 1 });
+        DecoderOptions options = new(configuration);
+
+        using MemoryStream stream = new(data);
+        Assert.Throws<InvalidImageContentException>(() => ExrDecoder.Instance.Decode<Rgba32>(options, stream));
     }
 
     [Fact]

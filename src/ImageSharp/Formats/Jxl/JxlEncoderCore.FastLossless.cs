@@ -95,32 +95,12 @@ internal sealed partial class JxlEncoderCore
     private static ReadOnlySpan<byte> FastMaximumLengths8 => [7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 10];
 
     /// <summary>
-    /// Gets the shortest code lengths of the literal symbols and the copy symbol of samples of 9 to 13 bits: no limit.
-    /// </summary>
-    private static ReadOnlySpan<byte> FastMinimumLengths13 => [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
-
-    /// <summary>
-    /// Gets the longest code lengths of the literal symbols and the copy symbol of samples of 9 to 13 bits.
-    /// </summary>
-    private static ReadOnlySpan<byte> FastMaximumLengths13 => [8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 10];
-
-    /// <summary>
-    /// Gets the shortest code lengths of the literal symbols and the copy symbol of samples of 14 bits.
-    /// </summary>
-    private static ReadOnlySpan<byte> FastMinimumLengths14 => [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 8, 8, 7];
-
-    /// <summary>
-    /// Gets the longest code lengths of the literal symbols and the copy symbol of samples of 14 bits.
-    /// </summary>
-    private static ReadOnlySpan<byte> FastMaximumLengths14 => [7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 8, 8, 10];
-
-    /// <summary>
-    /// Gets the shortest code lengths of the literal symbols and the copy symbol of samples of 15 and 16 bits.
+    /// Gets the shortest code lengths of the literal symbols and the copy symbol of 16-bit samples.
     /// </summary>
     private static ReadOnlySpan<byte> FastMinimumLengths16 => [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 8, 8, 8, 8, 8, 8, 7];
 
     /// <summary>
-    /// Gets the longest code lengths of the literal symbols and the copy symbol of samples of 15 and 16 bits.
+    /// Gets the longest code lengths of the literal symbols and the copy symbol of 16-bit samples.
     /// </summary>
     private static ReadOnlySpan<byte> FastMaximumLengths16 => [7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 8, 8, 8, 8, 8, 8, 10];
 
@@ -151,9 +131,13 @@ internal sealed partial class JxlEncoderCore
     /// </remarks>
     /// <typeparam name="TPixel">The source pixel type.</typeparam>
     /// <typeparam name="TColor">The closed color packing operator.</typeparam>
+    /// <typeparam name="TColorState">The type of the prepared state of <typeparamref name="TColor"/>.</typeparam>
     /// <typeparam name="TAlpha">The closed alpha packing operator.</typeparam>
+    /// <typeparam name="TAlphaState">The type of the prepared state of <typeparamref name="TAlpha"/>.</typeparam>
     /// <typeparam name="TBlack">The closed black packing operator.</typeparam>
+    /// <typeparam name="TBlackState">The type of the prepared state of <typeparamref name="TBlack"/>.</typeparam>
     /// <typeparam name="TAlphaDecode">The closed alpha reconstruction operator.</typeparam>
+    /// <typeparam name="TAlphaDecodeState">The type of the prepared state of <typeparamref name="TAlphaDecode"/>.</typeparam>
     /// <param name="image">The source frame.</param>
     /// <param name="combined">Whether the frame has one section, which holds the global data and the only group.</param>
     /// <param name="clearTransparent">Whether conversion clears hidden transparent colors.</param>
@@ -161,12 +145,12 @@ internal sealed partial class JxlEncoderCore
     /// <param name="floatRows">The reusable conversion rows.</param>
     /// <param name="sectionSizes">The retained section lengths.</param>
     /// <param name="output">The retained output buffer.</param>
-    /// <param name="colorOperation">The selected color sample operation.</param>
-    /// <param name="alphaOperation">The selected alpha sample operation.</param>
-    /// <param name="blackOperation">The selected black sample operation.</param>
-    /// <param name="alphaDecodeOperation">The selected alpha reconstruction.</param>
+    /// <param name="colorState">The prepared state of the selected color sample operation.</param>
+    /// <param name="alphaState">The prepared state of the selected alpha sample operation.</param>
+    /// <param name="blackState">The prepared state of the selected black sample operation.</param>
+    /// <param name="alphaDecodeState">The prepared state of the selected alpha reconstruction.</param>
     /// <param name="cancellationToken">The token checked between groups and rows.</param>
-    private void WriteFastLosslessFrame<TPixel, TColor, TAlpha, TBlack, TAlphaDecode>(
+    private void WriteFastLosslessFrame<TPixel, TColor, TColorState, TAlpha, TAlphaState, TBlack, TBlackState, TAlphaDecode, TAlphaDecodeState>(
         ImageFrame<TPixel> image,
         bool combined,
         bool clearTransparent,
@@ -174,16 +158,16 @@ internal sealed partial class JxlEncoderCore
         Span<float> floatRows,
         Span<uint> sectionSizes,
         Span<byte> output,
-        TColor colorOperation,
-        TAlpha alphaOperation,
-        TBlack blackOperation,
-        TAlphaDecode alphaDecodeOperation,
+        in TColorState colorState,
+        in TAlphaState alphaState,
+        in TBlackState blackState,
+        in TAlphaDecodeState alphaDecodeState,
         CancellationToken cancellationToken)
         where TPixel : unmanaged, IPixel<TPixel>
-        where TColor : struct, JxlSampleConverter.IConversionOperator<float, int>
-        where TAlpha : struct, JxlSampleConverter.IConversionOperator<float, int>
-        where TBlack : struct, JxlSampleConverter.IConversionOperator<float, int>
-        where TAlphaDecode : struct, JxlSampleConverter.IConversionOperator<int, float>
+        where TColor : struct, JxlSampleConverter.IConversionOperator<float, int, TColorState>
+        where TAlpha : struct, JxlSampleConverter.IConversionOperator<float, int, TAlphaState>
+        where TBlack : struct, JxlSampleConverter.IConversionOperator<float, int, TBlackState>
+        where TAlphaDecode : struct, JxlSampleConverter.IConversionOperator<int, float, TAlphaDecodeState>
     {
         // Only 8-bit integer samples can use a palette. The color hash table holds each color at the hash of its packed components, and
         // the lookup table holds the palette index at the same hash.
@@ -204,7 +188,8 @@ internal sealed partial class JxlEncoderCore
         int paletteColors = 0;
         if (paletteDepth)
         {
-            paletteColors = this.DetectFastLosslessPalette(
+            paletteColors = this.DetectFastLosslessPalette<TPixel, TColor, TColorState, TAlpha, TAlphaState, TBlack, TBlackState, TAlphaDecode,
+                TAlphaDecodeState>(
                 image,
                 clearTransparent,
                 pixelRow,
@@ -212,10 +197,10 @@ internal sealed partial class JxlEncoderCore
                 palette,
                 lookup,
                 residuals,
-                colorOperation,
-                alphaOperation,
-                blackOperation,
-                alphaDecodeOperation,
+                in colorState,
+                in alphaState,
+                in blackState,
+                in alphaDecodeState,
                 cancellationToken);
         }
 
@@ -232,7 +217,7 @@ internal sealed partial class JxlEncoderCore
 
         // The sampling reads 4 rows of each full group: the rows in the center of the group, after one row that only gives the
         // predictions. It reads complete chunks of each row only.
-        for (int index = 0; index < this.groupCount; index++)
+        for (int index = 0; index < this.layout.GroupCount; index++)
         {
             cancellationToken.ThrowIfCancellationRequested();
             Rectangle bounds = this.GetGroupBounds(image, index);
@@ -246,16 +231,16 @@ internal sealed partial class JxlEncoderCore
             }
 
             Rectangle sampleBounds = new(bounds.X, bounds.Y + sampleStart, sampleWidth, sampleCount + 1);
-            this.ConvertRows(
+            this.ConvertRows<TPixel, TColor, TColorState, TAlpha, TAlphaState, TBlack, TBlackState, TAlphaDecode, TAlphaDecodeState>(
                 image,
                 sampleBounds,
                 clearTransparent,
                 pixelRow,
                 floatRows,
-                colorOperation,
-                alphaOperation,
-                blackOperation,
-                alphaDecodeOperation,
+                in colorState,
+                in alphaState,
+                in blackState,
+                in alphaDecodeState,
                 cancellationToken);
 
             if (paletteColors != 0)
@@ -284,8 +269,8 @@ internal sealed partial class JxlEncoderCore
         }
 
         // The literal symbols above the largest token of the samples get no base count. YCoCg adds one bit to the chroma channels, and
-        // the gradient residual adds one more bit. A palette index has at most 9 bits.
-        int symbolCount = depth <= 13 ? depth + (this.colorComponents == 3 || paletteColors != 0 ? 3 : 2) : depth == 14 ? 17 : 19;
+        // the gradient residual adds one more bit. A palette index has at most 9 bits. The mode takes only 8-bit and 16-bit samples.
+        int symbolCount = depth == 8 ? depth + (this.colorComponents == 3 || paletteColors != 0 ? 3 : 2) : 19;
         for (int c = 0; c < 4; c++)
         {
             Span<ulong> raw = rawCounts.Slice(c * FastRawSymbolCount, FastRawSymbolCount);
@@ -317,11 +302,8 @@ internal sealed partial class JxlEncoderCore
             }
         }
 
-        ReadOnlySpan<byte> minimum = depth <= 8 ? FastMinimumLengths8
-            : depth <= 13 ? FastMinimumLengths13 : depth == 14 ? FastMinimumLengths14 : FastMinimumLengths16;
-
-        ReadOnlySpan<byte> maximum = depth <= 8 ? FastMaximumLengths8
-            : depth <= 13 ? FastMaximumLengths13 : depth == 14 ? FastMaximumLengths14 : FastMaximumLengths16;
+        ReadOnlySpan<byte> minimum = depth == 8 ? FastMinimumLengths8 : FastMinimumLengths16;
+        ReadOnlySpan<byte> maximum = depth == 8 ? FastMaximumLengths8 : FastMaximumLengths16;
 
         for (int c = 0; c < 4; c++)
         {
@@ -334,7 +316,7 @@ internal sealed partial class JxlEncoderCore
         }
 
         // A literal of a sample of at most 8 bits has at most 16 bits, so four literals fit one field.
-        bool narrow = depth <= 8;
+        bool narrow = depth == 8;
         this.WriteFastLosslessGlobal(codes, paletteColors, output);
         if (paletteColors != 0)
         {
@@ -349,13 +331,22 @@ internal sealed partial class JxlEncoderCore
             sectionSizes[0] = GetSectionSize(this.payload.Position);
         }
 
-        for (int index = 0; index < this.groupCount; index++)
+        for (int index = 0; index < this.layout.GroupCount; index++)
         {
             cancellationToken.ThrowIfCancellationRequested();
             Rectangle bounds = this.GetGroupBounds(image, index);
             long sectionStart = combined ? 0 : this.payload.Position;
-            this.ConvertRows(
-                image, bounds, clearTransparent, pixelRow, floatRows, colorOperation, alphaOperation, blackOperation, alphaDecodeOperation, cancellationToken);
+            this.ConvertRows<TPixel, TColor, TColorState, TAlpha, TAlphaState, TBlack, TBlackState, TAlphaDecode, TAlphaDecodeState>(
+                image,
+                bounds,
+                clearTransparent,
+                pixelRow,
+                floatRows,
+                in colorState,
+                in alphaState,
+                in blackState,
+                in alphaDecodeState,
+                cancellationToken);
 
             if (!combined)
             {
@@ -382,7 +373,7 @@ internal sealed partial class JxlEncoderCore
             }
 
             this.FlushBits(output);
-            sectionSizes[combined ? 0 : 2 + this.dcGroupCount + index] = GetSectionSize(this.payload.Position - sectionStart);
+            sectionSizes[combined ? 0 : 2 + this.layout.DcGroupCount + index] = GetSectionSize(this.payload.Position - sectionStart);
         }
     }
 
@@ -397,9 +388,13 @@ internal sealed partial class JxlEncoderCore
     /// </remarks>
     /// <typeparam name="TPixel">The source pixel type.</typeparam>
     /// <typeparam name="TColor">The closed color packing operator.</typeparam>
+    /// <typeparam name="TColorState">The type of the prepared state of <typeparamref name="TColor"/>.</typeparam>
     /// <typeparam name="TAlpha">The closed alpha packing operator.</typeparam>
+    /// <typeparam name="TAlphaState">The type of the prepared state of <typeparamref name="TAlpha"/>.</typeparam>
     /// <typeparam name="TBlack">The closed black packing operator.</typeparam>
+    /// <typeparam name="TBlackState">The type of the prepared state of <typeparamref name="TBlack"/>.</typeparam>
     /// <typeparam name="TAlphaDecode">The closed alpha reconstruction operator.</typeparam>
+    /// <typeparam name="TAlphaDecodeState">The type of the prepared state of <typeparamref name="TAlphaDecode"/>.</typeparam>
     /// <param name="image">The source frame.</param>
     /// <param name="clearTransparent">Whether conversion clears hidden transparent colors.</param>
     /// <param name="pixelRow">The reusable working pixel row.</param>
@@ -407,13 +402,13 @@ internal sealed partial class JxlEncoderCore
     /// <param name="palette">The cleared color hash table. It receives the palette colors without the color 0, in index order.</param>
     /// <param name="lookup">The cleared lookup table. It receives the index of each palette color at the hash of the color.</param>
     /// <param name="colors">The scratch for the packed colors of one row, at least one group row long.</param>
-    /// <param name="colorOperation">The selected color sample operation.</param>
-    /// <param name="alphaOperation">The selected alpha sample operation.</param>
-    /// <param name="blackOperation">The selected black sample operation.</param>
-    /// <param name="alphaDecodeOperation">The selected alpha reconstruction.</param>
+    /// <param name="colorState">The prepared state of the selected color sample operation.</param>
+    /// <param name="alphaState">The prepared state of the selected alpha sample operation.</param>
+    /// <param name="blackState">The prepared state of the selected black sample operation.</param>
+    /// <param name="alphaDecodeState">The prepared state of the selected alpha reconstruction.</param>
     /// <param name="cancellationToken">The token checked before each row.</param>
     /// <returns>The number of palette colors with the color 0, or 0 when the frame has no palette.</returns>
-    private int DetectFastLosslessPalette<TPixel, TColor, TAlpha, TBlack, TAlphaDecode>(
+    private int DetectFastLosslessPalette<TPixel, TColor, TColorState, TAlpha, TAlphaState, TBlack, TBlackState, TAlphaDecode, TAlphaDecodeState>(
         ImageFrame<TPixel> image,
         bool clearTransparent,
         Span<Vector4> pixelRow,
@@ -421,35 +416,35 @@ internal sealed partial class JxlEncoderCore
         Span<uint> palette,
         Span<short> lookup,
         Span<uint> colors,
-        TColor colorOperation,
-        TAlpha alphaOperation,
-        TBlack blackOperation,
-        TAlphaDecode alphaDecodeOperation,
+        in TColorState colorState,
+        in TAlphaState alphaState,
+        in TBlackState blackState,
+        in TAlphaDecodeState alphaDecodeState,
         CancellationToken cancellationToken)
         where TPixel : unmanaged, IPixel<TPixel>
-        where TColor : struct, JxlSampleConverter.IConversionOperator<float, int>
-        where TAlpha : struct, JxlSampleConverter.IConversionOperator<float, int>
-        where TBlack : struct, JxlSampleConverter.IConversionOperator<float, int>
-        where TAlphaDecode : struct, JxlSampleConverter.IConversionOperator<int, float>
+        where TColor : struct, JxlSampleConverter.IConversionOperator<float, int, TColorState>
+        where TAlpha : struct, JxlSampleConverter.IConversionOperator<float, int, TAlphaState>
+        where TBlack : struct, JxlSampleConverter.IConversionOperator<float, int, TBlackState>
+        where TAlphaDecode : struct, JxlSampleConverter.IConversionOperator<int, float, TAlphaDecodeState>
     {
         // The rows are converted one at a time, so the detection stops at the first row with a collision. The first color is never
         // equal to the previous color, because a packed color has at most 32 bits and the previous color starts above them.
         ulong previous = ulong.MaxValue;
-        for (int index = 0; index < this.groupCount; index++)
+        for (int index = 0; index < this.layout.GroupCount; index++)
         {
             Rectangle bounds = this.GetGroupBounds(image, index);
             for (int y = 0; y < bounds.Height; y++)
             {
-                this.ConvertRows(
+                this.ConvertRows<TPixel, TColor, TColorState, TAlpha, TAlphaState, TBlack, TBlackState, TAlphaDecode, TAlphaDecodeState>(
                     image,
                     new Rectangle(bounds.X, bounds.Y + y, bounds.Width, 1),
                     clearTransparent,
                     pixelRow,
                     floatRows,
-                    colorOperation,
-                    alphaOperation,
-                    blackOperation,
-                    alphaDecodeOperation,
+                    in colorState,
+                    in alphaState,
+                    in blackState,
+                    in alphaDecodeState,
                     cancellationToken);
 
                 // A color equal to the color before it finds its own slot with itself, so it changes nothing and is skipped.
@@ -664,10 +659,10 @@ internal sealed partial class JxlEncoderCore
 
         for (int y = 0; y < size.Height; y++)
         {
-            JxlModularColorTransform.ApplyRgbToYCoCg(
-                this.GetComponentRow(0, y)[..size.Width],
-                this.GetComponentRow(1, y)[..size.Width],
-                this.GetComponentRow(2, y)[..size.Width]);
+            Span<int> red = this.GetComponentRow(0, y)[..size.Width];
+            Span<int> green = this.GetComponentRow(1, y)[..size.Width];
+            Span<int> blue = this.GetComponentRow(2, y)[..size.Width];
+            JxlModularColorTransform.ApplyForward(6, red, green, blue, red, green, blue);
         }
     }
 
@@ -692,6 +687,7 @@ internal sealed partial class JxlEncoderCore
         for (int y = 1; y < size.Height; y++)
         {
             JxlModularPredictor.PackGradientResiduals(
+                0,
                 channel.DangerousGetRowSpan(y)[..size.Width],
                 channel.DangerousGetRowSpan(y - 1)[..size.Width],
                 residuals[..size.Width]);
@@ -802,6 +798,7 @@ internal sealed partial class JxlEncoderCore
             }
 
             JxlModularPredictor.PackGradientResiduals(
+                0,
                 channel.DangerousGetRowSpan(y)[..size.Width],
                 y == 0 ? [] : channel.DangerousGetRowSpan(y - 1)[..size.Width],
                 residuals[..size.Width]);
@@ -1207,8 +1204,10 @@ internal sealed partial class JxlEncoderCore
         this.BuildBoundedCodeLengths(copyCounts[..copyCount], copyMinimumStorage[..copyCount], copyMaximum, copyLengths);
 
         // The codes are canonical over the symbol order of the stream: the literal symbols, then the copy-length symbols from 224.
+        // The table builder takes twice the symbol count of work entries.
         InlineArray64<byte> lengthStorage = default;
         InlineArray64<uint> bitStorage = default;
+        InlineArray128<int> workStorage = default;
         Span<byte> lengths = lengthStorage[..(FastRawSymbolCount + FastCopySymbolCount)];
         Span<uint> codeBits = bitStorage[..(FastRawSymbolCount + FastCopySymbolCount)];
         levelLengths[..rawCount].CopyTo(lengths);
@@ -1217,7 +1216,7 @@ internal sealed partial class JxlEncoderCore
             lengths[FastRawSymbolCount + i] = copyLengths[i] == 0 ? (byte)0 : (byte)(levelLengths[rawCount] + copyLengths[i]);
         }
 
-        BuildCodes(lengths, codeBits);
+        BuildCodes(lengths, codeBits, workStorage);
         for (int i = 0; i < FastRawSymbolCount; i++)
         {
             code.Raw[i] = (int)(codeBits[i] | ((uint)lengths[i] << 16));
@@ -1555,12 +1554,15 @@ internal sealed partial class JxlEncoderCore
         InlineArray18<byte> maximumStorage = default;
         InlineArray18<byte> lengthStorage = default;
         InlineArray18<uint> codeStorage = default;
+
+        // The table builder takes twice the symbol count of work entries.
+        InlineArray36<int> workStorage = default;
         Span<byte> maximum = maximumStorage;
         Span<byte> lengths = lengthStorage;
         Span<uint> codes = codeStorage;
         maximum.Fill(5);
         this.BuildBoundedCodeLengths(counts, minimumStorage, maximum, lengths);
-        BuildCodes(lengths, codes);
+        BuildCodes(lengths, codes, workStorage);
 
         // No skipped lengths. The trailing unused lengths in the storage order are not stored.
         ReadOnlySpan<byte> order = CodeLengthCodeOrder;

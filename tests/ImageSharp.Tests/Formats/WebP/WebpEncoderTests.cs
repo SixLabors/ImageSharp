@@ -108,6 +108,45 @@ public partial class WebpEncoderTests
         image.VerifyEncoder(provider, "webp", string.Empty, encoder);
     }
 
+    /// <summary>
+    /// Verifies that a lossless animated encode of decoded WebP animation frames decodes to the same frames, blend modes and disposal
+    /// modes.
+    /// </summary>
+    /// <typeparam name="TPixel">The pixel format.</typeparam>
+    /// <param name="provider">The animation fixture.</param>
+    [Theory]
+    [WithFile(Lossless.Animated, PixelTypes.Rgba32)]
+    [WithFile(Lossy.Animated, PixelTypes.Rgba32)]
+    public void Encode_AnimatedLossless_RoundTripsFrames<TPixel>(TestImageProvider<TPixel> provider)
+        where TPixel : unmanaged, IPixel<TPixel>
+    {
+        using Image<TPixel> image = provider.GetImage(WebpDecoder.Instance);
+
+        // The lossless format stores each Rgba32 sample. Preserve keeps the color of transparent pixels for the exact compare.
+        WebpEncoder encoder = new()
+        {
+            FileFormat = WebpFileFormatType.Lossless,
+            Quality = 100,
+            TransparentColorMode = TransparentColorMode.Preserve
+        };
+
+        using MemoryStream stream = new();
+        image.Save(stream, encoder);
+        stream.Position = 0;
+
+        using Image<TPixel> output = Image.Load<TPixel>(stream);
+        Assert.Equal(image.Frames.Count, output.Frames.Count);
+        ImageComparer.Exact.VerifySimilarity(image, output);
+
+        for (int i = 0; i < image.Frames.Count; i++)
+        {
+            WebpFrameMetadata expected = image.Frames[i].Metadata.GetWebpMetadata();
+            WebpFrameMetadata actual = output.Frames[i].Metadata.GetWebpMetadata();
+            Assert.Equal(expected.BlendMode, actual.BlendMode);
+            Assert.Equal(expected.DisposalMode, actual.DisposalMode);
+        }
+    }
+
     [Theory]
     [WithFile(Lossy.Animated, PixelTypes.Rgba32)]
     [WithFile(Lossy.AnimatedLandscape, PixelTypes.Rgba32)]

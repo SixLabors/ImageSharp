@@ -151,10 +151,7 @@ internal abstract class IconEncoderCore
 
                     encodingImage = new Image<TPixel>(image.Configuration, width, height, copiedMetadata);
 
-                    for (int y = 0; y < height; y++)
-                    {
-                        frame.PixelBuffer.DangerousGetRowSpan(y)[..width].CopyTo(encodingImage.GetRootFramePixelBuffer().DangerousGetRowSpan(y));
-                    }
+                    frame.PixelBuffer.GetRegion(0, 0, width, height).CopyTo(encodingImage.GetRootFramePixelBuffer().GetRegion());
 
                     if (!this.encoder.SkipMetadata && encodingMetadata.Compression is IconFrameCompression.Png)
                     {

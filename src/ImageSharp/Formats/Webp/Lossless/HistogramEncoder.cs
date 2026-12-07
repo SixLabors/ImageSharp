@@ -4,6 +4,7 @@
 
 using System.Buffers;
 using System.Runtime.CompilerServices;
+using SixLabors.ImageSharp.Compression;
 using SixLabors.ImageSharp.Memory;
 
 namespace SixLabors.ImageSharp.Formats.Webp.Lossless;
@@ -110,7 +111,12 @@ internal static class HistogramEncoder
         if (doGreedy)
         {
             RemoveEmptyHistograms(imageHisto);
-            HistogramCombineGreedy(memoryAllocator, imageHisto);
+
+            // The merge needs one cluster entry for each histogram. mapTmp is free after the entropy bin step, and it has one entry for
+            // each tile histogram, so it has room for each histogram of the set. The merge sets each merged histogram to null, so the
+            // cluster numbers are not used.
+            HistogramCostOperator costOperator = new(imageHisto);
+            _ = HistogramPairMerger.MergeBestPairs(memoryAllocator, ref costOperator, mapTmp[..imageHisto.Count]);
         }
 
         // Find the optimal map from original histograms to the final ones.
@@ -439,6 +445,8 @@ internal static class HistogramEncoder
         Span<HistogramPair> histoPriorityList = ((Span<HistogramPair>)histoPriorityListStorage)[..maxSize];
         int histoPriorityListSize = 0;
 
+        HistogramCostOperator costOperator = new(histograms);
+
         // Fill the initial mapping. The mapping holds the index of each used histogram, in increasing order.
         // No clear: only the first numUsed entries are read, and the loop below writes each of them first.
         using IMemoryOwner<int> mappingsBuffer = memoryAllocator.Allocate<int>(histograms.Count);
@@ -456,7 +464,7 @@ internal static class HistogramEncoder
         // Collapse similar histograms.
         for (int i = 0; i < outerIters && numUsed >= minClusterSize && ++triesWithNoSuccess < numTriesNoSuccess; i++)
         {
-            double bestCost = histoPriorityListSize == 0 ? 0D : histoPriorityList[0].CostDiff;
+            double bestCost = histoPriorityListSize == 0 ? 0D : histoPriorityList[0].CostDifference;
             int numTries = (int)((uint)numUsed / 2);
             uint randRange = (uint)((numUsed - 1) * numUsed);
 
@@ -476,7 +484,7 @@ internal static class HistogramEncoder
                 idx2 = mappings[idx2];
 
                 // Calculate cost reduction on combination.
-                double currCost = HistoPriorityListPush(histoPriorityList, ref histoPriorityListSize, histograms, idx1, idx2, bestCost);
+                double currCost = HistogramPairMerger.AddPair(ref costOperator, histoPriorityList, ref histoPriorityListSize, idx1, idx2, bestCost);
 
                 // Found a better pair?
                 if (currCost < 0)
@@ -496,8 +504,8 @@ internal static class HistogramEncoder
             }
 
             // Get the best histograms.
-            int bestIdx1 = histoPriorityList[0].Idx1;
-            int bestIdx2 = histoPriorityList[0].Idx2;
+            int bestIdx1 = histoPriorityList[0].Index1;
+            int bestIdx2 = histoPriorityList[0].Index2;
 
             int mappingIndex = mappings[..numUsed].IndexOf(bestIdx2);
             Span<int> src = mappings.Slice(mappingIndex + 1, numUsed - mappingIndex - 1);
@@ -505,17 +513,15 @@ internal static class HistogramEncoder
             src.CopyTo(dst);
 
             // Merge the histograms and remove bestIdx2 from the list.
-            histograms[bestIdx2].Add(histograms[bestIdx1], histograms[bestIdx1]);
-            histograms[bestIdx1].BitCost = histoPriorityList[0].CostCombo;
-            histograms[bestIdx2] = null;
+            costOperator.Merge(bestIdx1, bestIdx2, histoPriorityList[0].MergedCost);
             numUsed--;
 
             for (int j = 0; j < histoPriorityListSize;)
             {
                 // The pair is updated in place in the list.
                 ref HistogramPair p = ref histoPriorityList[j];
-                bool isIdx1Best = p.Idx1 == bestIdx1 || p.Idx1 == bestIdx2;
-                bool isIdx2Best = p.Idx2 == bestIdx1 || p.Idx2 == bestIdx2;
+                bool isIdx1Best = p.Index1 == bestIdx1 || p.Index1 == bestIdx2;
+                bool isIdx2Best = p.Index2 == bestIdx1 || p.Index2 == bestIdx2;
                 bool doEval = false;
 
                 // The front pair could have been duplicated by a random pick so
@@ -531,34 +537,34 @@ internal static class HistogramEncoder
                 // bestIdx1. Its cost should also be updated.
                 if (isIdx1Best)
                 {
-                    p.Idx1 = bestIdx1;
+                    p.Index1 = bestIdx1;
                     doEval = true;
                 }
                 else if (isIdx2Best)
                 {
-                    p.Idx2 = bestIdx1;
+                    p.Index2 = bestIdx1;
                     doEval = true;
                 }
 
                 // Make sure the index order is respected.
-                if (p.Idx1 > p.Idx2)
+                if (p.Index1 > p.Index2)
                 {
-                    (p.Idx1, p.Idx2) = (p.Idx2, p.Idx1);
+                    (p.Index1, p.Index2) = (p.Index2, p.Index1);
                 }
 
                 if (doEval)
                 {
                     // Re-evaluate the cost of an updated pair.
-                    HistoListUpdatePair(histograms[p.Idx1], histograms[p.Idx2], 0D, ref p);
+                    HistogramPairMerger.UpdatePair(ref costOperator, ref p, 0D);
 
-                    if (p.CostDiff >= 0D)
+                    if (p.CostDifference >= 0D)
                     {
                         p = histoPriorityList[--histoPriorityListSize];
                         continue;
                     }
                 }
 
-                HistoListUpdateHead(histoPriorityList, j);
+                HistogramPairMerger.UpdateHead(histoPriorityList, j);
                 j++;
             }
 
@@ -585,79 +591,6 @@ internal static class HistogramEncoder
         }
 
         return used;
-    }
-
-    /// <summary>
-    /// Merges histogram pairs, best pair first, until no merge reduces the total cost.
-    /// A merged histogram is set to null.
-    /// </summary>
-    /// <param name="memoryAllocator">The memory allocator.</param>
-    /// <param name="histograms">The histograms. On entry, the set must have no null histograms.</param>
-    private static void HistogramCombineGreedy(MemoryAllocator memoryAllocator, Vp8LHistogramSet histograms)
-    {
-        int histoSize = CountUsed(histograms);
-
-        // Priority list of histogram pairs. It can hold a pair for each two histograms.
-        // No clear: only the first histoPriorityListSize pairs are read, and each of them is written first.
-        using IMemoryOwner<HistogramPair> histoPriorityListBuffer = memoryAllocator.Allocate<HistogramPair>(histoSize * histoSize);
-        Span<HistogramPair> histoPriorityList = histoPriorityListBuffer.GetSpan();
-        int histoPriorityListSize = 0;
-
-        for (int i = 0; i < histoSize; i++)
-        {
-            if (histograms[i] == null)
-            {
-                continue;
-            }
-
-            for (int j = i + 1; j < histoSize; j++)
-            {
-                if (histograms[j] == null)
-                {
-                    continue;
-                }
-
-                HistoPriorityListPush(histoPriorityList, ref histoPriorityListSize, histograms, i, j, 0.0d);
-            }
-        }
-
-        while (histoPriorityListSize > 0)
-        {
-            int idx1 = histoPriorityList[0].Idx1;
-            int idx2 = histoPriorityList[0].Idx2;
-            histograms[idx2].Add(histograms[idx1], histograms[idx1]);
-            histograms[idx1].BitCost = histoPriorityList[0].CostCombo;
-
-            // Remove merged histogram.
-            histograms[idx2] = null;
-
-            // Remove pairs intersecting the just combined best pair.
-            for (int i = 0; i < histoPriorityListSize;)
-            {
-                ref HistogramPair p = ref histoPriorityList[i];
-                if (p.Idx1 == idx1 || p.Idx2 == idx1 || p.Idx1 == idx2 || p.Idx2 == idx2)
-                {
-                    // Replace item at pos i with the last one and shrinking the list.
-                    p = histoPriorityList[--histoPriorityListSize];
-                }
-                else
-                {
-                    HistoListUpdateHead(histoPriorityList, i);
-                    i++;
-                }
-            }
-
-            // Push new pairs formed with combined histogram to the list.
-            for (int i = 0; i < histoSize; i++)
-            {
-                if (i == idx1 || histograms[i] == null)
-                {
-                    continue;
-                }
-
-                HistoPriorityListPush(histoPriorityList, ref histoPriorityListSize, histograms, idx1, i, 0.0d);
-            }
-        }
     }
 
     /// <summary>
@@ -729,86 +662,6 @@ internal static class HistogramEncoder
     }
 
     /// <summary>
-    /// Create a pair from indices "idx1" and "idx2" provided its cost is inferior to "threshold", a negative entropy.
-    /// </summary>
-    /// <param name="histoList">The priority list. Its length is the maximum number of pairs.</param>
-    /// <param name="histoListSize">The number of pairs in the list.</param>
-    /// <param name="histograms">The histograms.</param>
-    /// <param name="idx1">The index of the first histogram.</param>
-    /// <param name="idx2">The index of the second histogram.</param>
-    /// <param name="threshold">The cost difference that the pair must be less than.</param>
-    /// <returns>The cost of the pair, or 0 if it superior to threshold.</returns>
-    private static double HistoPriorityListPush(
-        Span<HistogramPair> histoList,
-        ref int histoListSize,
-        Vp8LHistogramSet histograms,
-        int idx1,
-        int idx2,
-        double threshold)
-    {
-        if (histoListSize == histoList.Length)
-        {
-            return 0D;
-        }
-
-        if (idx1 > idx2)
-        {
-            (idx1, idx2) = (idx2, idx1);
-        }
-
-        HistogramPair pair = default;
-        pair.Idx1 = idx1;
-        pair.Idx2 = idx2;
-        Vp8LHistogram h1 = histograms[idx1];
-        Vp8LHistogram h2 = histograms[idx2];
-
-        HistoListUpdatePair(h1, h2, threshold, ref pair);
-
-        // Do not even consider the pair if it does not improve the entropy.
-        if (pair.CostDiff >= threshold)
-        {
-            return 0.0d;
-        }
-
-        histoList[histoListSize] = pair;
-        HistoListUpdateHead(histoList, histoListSize);
-        histoListSize++;
-
-        return pair.CostDiff;
-    }
-
-    /// <summary>
-    /// Update the cost diff and combo of a pair of histograms. This needs to be called when the histograms have been
-    /// merged with a third one.
-    /// </summary>
-    /// <param name="h1">The first histogram of the pair.</param>
-    /// <param name="h2">The second histogram of the pair.</param>
-    /// <param name="threshold">The cost difference above which the entropy estimate can stop early.</param>
-    /// <param name="pair">The pair to update. Receives the combined cost and the cost difference.</param>
-    private static void HistoListUpdatePair(Vp8LHistogram h1, Vp8LHistogram h2, double threshold, ref HistogramPair pair)
-    {
-        double sumCost = h1.BitCost + h2.BitCost;
-        pair.CostCombo = 0.0d;
-        h1.GetCombinedHistogramEntropy(h2, sumCost + threshold, pair.CostCombo, out double cost);
-        pair.CostCombo = cost;
-        pair.CostDiff = pair.CostCombo - sumCost;
-    }
-
-    /// <summary>
-    /// Check whether a pair in the list should be updated as head or not.
-    /// If its cost difference is less than the cost difference of the head, the two pairs change places.
-    /// </summary>
-    /// <param name="histoList">The priority list.</param>
-    /// <param name="idx">The index of the pair to check.</param>
-    private static void HistoListUpdateHead(Span<HistogramPair> histoList, int idx)
-    {
-        if (histoList[idx].CostDiff < histoList[0].CostDiff)
-        {
-            (histoList[idx], histoList[0]) = (histoList[0], histoList[idx]);
-        }
-    }
-
-    /// <summary>
     /// Gets the share of the histogram cost that an entropy bin merge must save.
     /// Below quality 90, the factor gets smaller for many histograms and for low quality, so fewer merges occur.
     /// </summary>
@@ -857,5 +710,48 @@ internal static class HistogramEncoder
     {
         seed = (uint)(((ulong)seed * 48271u) % 2147483647u);
         return seed;
+    }
+
+    /// <summary>
+    /// Gives the bit costs of the histograms of a set to <see cref="HistogramPairMerger"/>, and merges two histograms of the set.
+    /// </summary>
+    /// <remarks>
+    /// The cost of a histogram is its <see cref="Vp8LHistogram.BitCost"/>. A merge sets the merged-away histogram to null, as the other
+    /// combine steps do, so the later steps skip it.
+    /// </remarks>
+    private readonly struct HistogramCostOperator : IHistogramCostOperator
+    {
+        /// <summary>
+        /// The histograms that the merge reads and changes.
+        /// </summary>
+        private readonly Vp8LHistogramSet histograms;
+
+        /// <summary>
+        /// Initializes a new instance of the <see cref="HistogramCostOperator"/> struct.
+        /// </summary>
+        /// <param name="histograms">The histograms to merge. The merge reads and changes the histograms of this set.</param>
+        public HistogramCostOperator(Vp8LHistogramSet histograms) => this.histograms = histograms;
+
+        /// <inheritdoc/>
+        [MethodImpl(InliningOptions.ShortMethod)]
+        public double GetCost(int index) => this.histograms[index].BitCost;
+
+        /// <inheritdoc/>
+        public double GetMergedCost(int index1, int index2, double costThreshold)
+        {
+            // The estimate does not compute the sum. It stops when the cost is more than the threshold, and then the cost is a partial
+            // cost above the threshold, as the contract allows.
+            this.histograms[index1].GetCombinedHistogramEntropy(this.histograms[index2], costThreshold, 0D, out double cost);
+            return cost;
+        }
+
+        /// <inheritdoc/>
+        public void Merge(int index1, int index2, double mergedCost)
+        {
+            Vp8LHistogram histogram1 = this.histograms[index1];
+            this.histograms[index2].Add(histogram1, histogram1);
+            histogram1.BitCost = mergedCost;
+            this.histograms[index2] = null;
+        }
     }
 }

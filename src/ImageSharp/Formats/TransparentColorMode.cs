@@ -16,7 +16,8 @@ public enum TransparentColorMode
     /// <summary>
     /// Converts transparent pixels with non-zero color components
     /// to fully transparent pixels (all components set to zero),
-    /// which may improve compression.
+    /// which may improve compression. An encoder can document a different
+    /// color that compresses better for its format, for example a lossy encoder.
     /// </summary>
     Clear = 1
 }

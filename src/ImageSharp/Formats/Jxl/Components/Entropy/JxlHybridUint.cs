@@ -45,10 +45,15 @@ internal readonly struct JxlHybridUint
     /// <summary>
     /// Initializes a new instance of the <see cref="JxlHybridUint"/> struct from validated field widths.
     /// </summary>
-    /// <param name="splitExponent">The threshold exponent.</param>
+    /// <remarks>
+    /// The decoder gives widths that <see cref="Read"/> validated. The encoder gives the widths of a configuration that it can write:
+    /// the split exponent is at most the alphabet width, so at most 15, and the leading and trailing widths add up to at most the split
+    /// exponent (ISO/IEC 18181-1, annex C, the hybrid integer configuration).
+    /// </remarks>
+    /// <param name="splitExponent">The threshold exponent, from 0 to 15.</param>
     /// <param name="highBits">The leading bits retained in the token.</param>
     /// <param name="lowBits">The trailing bits retained in the token.</param>
-    private JxlHybridUint(int splitExponent, int highBits, int lowBits)
+    public JxlHybridUint(int splitExponent, int highBits, int lowBits)
     {
         this.splitToken = 1U << splitExponent;
         this.splitExponent = (byte)splitExponent;
@@ -66,6 +71,27 @@ internal readonly struct JxlHybridUint
     /// in the token: the configuration 4/0/0.
     /// </summary>
     public static JxlHybridUint Split400 { get; } = new(4, 0, 0);
+
+    /// <summary>
+    /// Gets the configuration that stores the values below 16 directly and keeps two leading value bits in the token, with no trailing
+    /// value bits: the configuration 4/2/0. It is the libjxl default.
+    /// </summary>
+    public static JxlHybridUint Split420 { get; } = new(4, 2, 0);
+
+    /// <summary>
+    /// Gets the threshold exponent. A value below 2 to this power is its own token.
+    /// </summary>
+    public int SplitExponent => this.splitExponent;
+
+    /// <summary>
+    /// Gets the number of leading value bits below the leading one that the token keeps.
+    /// </summary>
+    public int HighBits => this.highBits;
+
+    /// <summary>
+    /// Gets the number of trailing value bits that the token keeps.
+    /// </summary>
+    public int LowBits => this.lowBits;
 
     /// <summary>
     /// Gets a value indicating whether this configuration uses a four-bit split, two leading token bits and no trailing token bits.
@@ -265,6 +291,20 @@ internal readonly struct JxlHybridUint
     }
 
     /// <summary>
+    /// Gets the number of literal bits that follow a token. It is the bit count that <see cref="Encode(uint, out uint, out int, out uint)"/>
+    /// gives for every value of that token.
+    /// </summary>
+    /// <param name="token">The entropy-coded token.</param>
+    /// <returns>0 for a direct token, else the position of the leading one less the leading and trailing token bits.</returns>
+    public int GetExtraBitCount(uint token)
+    {
+        // A token from the split stores the leading-one position e as the split exponent plus the token offset shifted down by the
+        // retained bits. The literal bits are the e bits below the leading one less the retained bits.
+        int tokenBits = this.highBits + this.lowBits;
+        return token < this.splitToken ? 0 : this.splitExponent - tokenBits + (int)((token - this.splitToken) >> tokenBits);
+    }
+
+    /// <summary>
     /// Reads and validates one hybrid integer configuration.
     /// </summary>
     /// <param name="reader">The bounded bit reader.</param>
@@ -298,6 +338,34 @@ internal readonly struct JxlHybridUint
         }
 
         return new JxlHybridUint(split, high, low);
+    }
+
+    /// <summary>
+    /// Gets the stored fields of this configuration as one bit field, in the order that <see cref="Read"/> reads them.
+    /// </summary>
+    /// <remarks>
+    /// The fields are the split exponent with the bits of the alphabet width, then the leading width with the bits of the split
+    /// exponent, then the trailing width with the bits of the split exponent less the leading width. A split equal to the alphabet width
+    /// has no leading and trailing widths (ISO/IEC 18181-1, annex C, the hybrid integer configuration). Each field has at most 4 bits, so
+    /// the whole configuration has at most 12 bits. The stream is least-significant bit first, so each field goes above the fields before
+    /// it, and one write of the result gives the same bits as three writes of the fields.
+    /// </remarks>
+    /// <param name="alphabetBits">The entropy alphabet's maximum bit width: 15 for prefix codes, 5 to 8 for ANS.</param>
+    /// <param name="bitCount">The number of bits of the configuration.</param>
+    /// <returns>The fields, the first field in the least-significant bits.</returns>
+    public uint GetConfigurationBits(int alphabetBits, out int bitCount)
+    {
+        bitCount = 32 - BitOperations.LeadingZeroCount((uint)alphabetBits);
+        uint bits = this.splitExponent;
+        if (this.splitExponent != alphabetBits)
+        {
+            bits |= (uint)this.highBits << bitCount;
+            bitCount += 32 - BitOperations.LeadingZeroCount((uint)this.splitExponent);
+            bits |= (uint)this.lowBits << bitCount;
+            bitCount += 32 - BitOperations.LeadingZeroCount((uint)(this.splitExponent - this.highBits));
+        }
+
+        return bits;
     }
 
     /// <summary>
@@ -342,6 +410,114 @@ internal readonly struct JxlHybridUint
 
         bitCount = exponent - this.highBits - this.lowBits;
         extraBits = (value >> this.lowBits) & ((1U << bitCount) - 1);
+    }
+
+    /// <summary>
+    /// Splits four values with this configuration, one value in each lane. Each lane gives the same result as the scalar overload.
+    /// </summary>
+    /// <param name="value">The unsigned values to encode.</param>
+    /// <param name="token">The entropy-coded tokens.</param>
+    /// <param name="bitCount">The numbers of following literal bits.</param>
+    /// <param name="extraBits">The literal middle bits, with all higher bits clear.</param>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public void Encode(Vector128<uint> value, out Vector128<uint> token, out Vector128<uint> bitCount, out Vector128<uint> extraBits)
+    {
+        // A zero split has zero leading and trailing widths, so it is the configuration 0/0/0. That form also handles the value 0,
+        // which has no leading one.
+        if (this.splitExponent == 0)
+        {
+            Encode000(value, out token, out bitCount, out extraBits);
+            return;
+        }
+
+        // The float conversion gives the position e of the leading one and the bits below it without a lane-wise bit scan, as in
+        // Encode420. Half of the value fits a signed lane. A positive int below 2^24 converts exactly. From 2^24, half has its leading
+        // one at bit 24 to 30, so clearing the low 7 bits leaves at most 24 significant bits, and the conversion is exact. The cleared
+        // bits are value bits 1 to 7. They are below the retained leading bits, because e is at least 25 there, and the split exponent
+        // and so the leading width are at most 15.
+        Vector128<int> half = (value >>> 1).AsInt32();
+        Vector128<int> exact = Vector128.AndNot(half, Vector128.GreaterThan(half, Vector128.Create(0xFFFFFF)) & Vector128.Create(0x7F));
+        Vector128<uint> floatBits = Vector128.ConvertToSingle(exact).AsUInt32();
+
+        // A value below 2^split is its own token. Half is below 2^(split - 1) exactly then, and the signed compare is native.
+        Vector128<uint> small = Vector128.LessThan(half, Vector128.Create(1 << (this.splitExponent - 1))).AsUInt32();
+
+        // For a value of 2^split or more, the float of half has the biased exponent e - 1 + 127 and its mantissa starts with the value
+        // bits below the leading one. So floatBits >> (23 - h) is (e + 126) * 2^h plus the h leading bits below the leading one, and
+        // minus (126 + split) * 2^h it is (e - split) * 2^h plus those bits: the token field above the trailing bits.
+        Vector128<uint> high = (floatBits >>> (23 - this.highBits)) - Vector128.Create((uint)(126 + this.splitExponent) << this.highBits);
+
+        // Half has no bit 0 of the value. The leading bits reach bit 0 only when e equals h. That needs h equal to the split, and then
+        // the value is below 2^(h + 1), so half is below 2^h. For other lanes the compare is false, or the lane is a direct token.
+        high += value & Vector128.LessThan(half, Vector128.Create(1 << this.highBits)).AsUInt32() & Vector128<uint>.One;
+
+        // The token is 2^split, plus the field above the trailing bits shifted over them, plus the trailing bits. The literal bit count
+        // is e less the h leading and the l trailing bits: the biased exponent minus 126 + h + l.
+        Vector128<uint> lowMask = Vector128.Create((1U << this.lowBits) - 1);
+        token = Vector128.ConditionalSelect(small, value, Vector128.Create(this.splitToken) + (high << this.lowBits) + (value & lowMask));
+        bitCount = Vector128.AndNot((floatBits >>> 23) - Vector128.Create((uint)(126 + this.highBits + this.lowBits)), small);
+
+        // The literal bits are the value bits above the trailing bits, below the leading bits. The bit count is at most 31, so the
+        // variable shift gives a valid mask. A direct token has a zero bit count, so its mask and its literal bits are 0.
+        extraBits = (value >>> this.lowBits) & (Vector128_.ShiftLeftLogicalVariable(Vector128<uint>.One, bitCount) - Vector128<uint>.One);
+    }
+
+    /// <summary>
+    /// Splits eight values with this configuration, one value in each lane. Each lane gives the same result as the scalar overload.
+    /// </summary>
+    /// <param name="value">The unsigned values to encode.</param>
+    /// <param name="token">The entropy-coded tokens.</param>
+    /// <param name="bitCount">The numbers of following literal bits.</param>
+    /// <param name="extraBits">The literal middle bits, with all higher bits clear.</param>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public void Encode(Vector256<uint> value, out Vector256<uint> token, out Vector256<uint> bitCount, out Vector256<uint> extraBits)
+    {
+        // The steps are the same as in the 128-bit overload.
+        if (this.splitExponent == 0)
+        {
+            Encode000(value, out token, out bitCount, out extraBits);
+            return;
+        }
+
+        Vector256<int> half = (value >>> 1).AsInt32();
+        Vector256<int> exact = Vector256.AndNot(half, Vector256.GreaterThan(half, Vector256.Create(0xFFFFFF)) & Vector256.Create(0x7F));
+        Vector256<uint> floatBits = Vector256.ConvertToSingle(exact).AsUInt32();
+        Vector256<uint> small = Vector256.LessThan(half, Vector256.Create(1 << (this.splitExponent - 1))).AsUInt32();
+        Vector256<uint> high = (floatBits >>> (23 - this.highBits)) - Vector256.Create((uint)(126 + this.splitExponent) << this.highBits);
+        high += value & Vector256.LessThan(half, Vector256.Create(1 << this.highBits)).AsUInt32() & Vector256<uint>.One;
+        Vector256<uint> lowMask = Vector256.Create((1U << this.lowBits) - 1);
+        token = Vector256.ConditionalSelect(small, value, Vector256.Create(this.splitToken) + (high << this.lowBits) + (value & lowMask));
+        bitCount = Vector256.AndNot((floatBits >>> 23) - Vector256.Create((uint)(126 + this.highBits + this.lowBits)), small);
+        extraBits = (value >>> this.lowBits) & (Vector256_.ShiftLeftLogicalVariable(Vector256<uint>.One, bitCount) - Vector256<uint>.One);
+    }
+
+    /// <summary>
+    /// Splits sixteen values with this configuration, one value in each lane. Each lane gives the same result as the scalar overload.
+    /// </summary>
+    /// <param name="value">The unsigned values to encode.</param>
+    /// <param name="token">The entropy-coded tokens.</param>
+    /// <param name="bitCount">The numbers of following literal bits.</param>
+    /// <param name="extraBits">The literal middle bits, with all higher bits clear.</param>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public void Encode(Vector512<uint> value, out Vector512<uint> token, out Vector512<uint> bitCount, out Vector512<uint> extraBits)
+    {
+        // The steps are the same as in the 128-bit overload.
+        if (this.splitExponent == 0)
+        {
+            Encode000(value, out token, out bitCount, out extraBits);
+            return;
+        }
+
+        Vector512<int> half = (value >>> 1).AsInt32();
+        Vector512<int> exact = Vector512.AndNot(half, Vector512.GreaterThan(half, Vector512.Create(0xFFFFFF)) & Vector512.Create(0x7F));
+        Vector512<uint> floatBits = Vector512.ConvertToSingle(exact).AsUInt32();
+        Vector512<uint> small = Vector512.LessThan(half, Vector512.Create(1 << (this.splitExponent - 1))).AsUInt32();
+        Vector512<uint> high = (floatBits >>> (23 - this.highBits)) - Vector512.Create((uint)(126 + this.splitExponent) << this.highBits);
+        high += value & Vector512.LessThan(half, Vector512.Create(1 << this.highBits)).AsUInt32() & Vector512<uint>.One;
+        Vector512<uint> lowMask = Vector512.Create((1U << this.lowBits) - 1);
+        token = Vector512.ConditionalSelect(small, value, Vector512.Create(this.splitToken) + (high << this.lowBits) + (value & lowMask));
+        bitCount = Vector512.AndNot((floatBits >>> 23) - Vector512.Create((uint)(126 + this.highBits + this.lowBits)), small);
+        extraBits = (value >>> this.lowBits) & (Vector512_.ShiftLeftLogicalVariable(Vector512<uint>.One, bitCount) - Vector512<uint>.One);
     }
 
     /// <summary>

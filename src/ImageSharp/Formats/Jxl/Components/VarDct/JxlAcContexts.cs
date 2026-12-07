@@ -28,7 +28,10 @@ internal static class JxlAcContexts
     /// <summary>
     /// Gets the format's frequency-position buckets, already multiplied by two for the previous-symbol context bit.
     /// </summary>
-    public static ReadOnlySpan<byte> CoefficientFrequencyContexts =>
+    /// <remarks>
+    /// The entries are 32-bit, so the vector AC tokenizer reads them with 32-bit gathers.
+    /// </remarks>
+    public static ReadOnlySpan<int> CoefficientFrequencyContexts =>
     [
 
         // These are the coefficient-frequency context buckets. Index zero is unused: AC scanning starts after the LLF prefix.
@@ -41,7 +44,10 @@ internal static class JxlAcContexts
     /// <summary>
     /// Gets the format's remaining-nonzero buckets, already multiplied by two for the previous-symbol context bit.
     /// </summary>
-    public static ReadOnlySpan<ushort> CoefficientNonzeroContexts =>
+    /// <remarks>
+    /// The entries are 32-bit, so the vector AC tokenizer reads them with 32-bit gathers.
+    /// </remarks>
+    public static ReadOnlySpan<int> CoefficientNonzeroContexts =>
     [
         0, 0, 62, 124, 124, 186, 186, 186, 186, 246, 246, 246, 246, 304, 304, 304,
         304, 304, 304, 304, 304, 360, 360, 360, 360, 360, 360, 360, 360, 360, 360, 360,

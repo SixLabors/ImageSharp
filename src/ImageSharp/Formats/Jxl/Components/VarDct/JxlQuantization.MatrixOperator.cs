@@ -10,18 +10,6 @@ namespace SixLabors.ImageSharp.Formats.Jxl.Components.VarDct;
 
 internal static partial class JxlQuantization
 {
-    // The bounded base-two interpolation uses the native 3/3 rational approximation on [0,1).
-    // Keep one coefficient set so scalar and SIMD evaluation cannot diverge during maintenance.
-    private const int MatrixExponentBias = 127;
-    private const int MatrixMantissaBits = 23;
-    private const float MatrixExpNumerator0 = 98.5506591F;
-    private const float MatrixExpNumerator1 = 48.8687798F;
-    private const float MatrixExpNumerator2 = 10.1749063F;
-    private const float MatrixExpDenominator0 = 98.5506633F;
-    private const float MatrixExpDenominator1 = -19.4414990F;
-    private const float MatrixExpDenominator2 = -0.0222328856F;
-    private const float MatrixExpDenominator3 = 0.210242958F;
-
     /// <summary>
     /// Converts positive RAW table integers to relative weights. The conversion keeps the reciprocal arithmetic of the format.
     /// </summary>
@@ -180,90 +168,6 @@ internal static partial class JxlQuantization
     }
 
     /// <summary>
-    /// Computes the base-two exponential needed by a positive quantization-band interpolation.
-    /// </summary>
-    /// <param name="value">The prepared adjacent-band logarithm multiplied by a fraction in [0,1).</param>
-    /// <returns>The positive interpolation multiplier.</returns>
-    /// <remarks>
-    /// The 3/3 rational coefficients come from libjxl.
-    /// Encoded half-precision deltas bound adjacent factors between 1/65505 and 65505, so the exponent stays within (-16,16).
-    /// Range reduction leaves a fraction in [0,1), then the IEEE exponent restores the integral power of two.
-    /// This matrix operation uses single precision throughout and does not apply pixel component limits.
-    /// </remarks>
-    [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    private static float MatrixExp2(float value)
-    {
-        float integral = MathF.Floor(value);
-        float scale = BitConverter.Int32BitsToSingle(((int)integral + MatrixExponentBias) << MatrixMantissaBits);
-        float fraction = value - integral;
-        float numerator = fraction + MatrixExpNumerator2;
-        numerator = float.MultiplyAddEstimate(numerator, fraction, MatrixExpNumerator1);
-        numerator = float.MultiplyAddEstimate(numerator, fraction, MatrixExpNumerator0);
-        numerator *= scale;
-        float denominator = float.MultiplyAddEstimate(fraction, MatrixExpDenominator3, MatrixExpDenominator2);
-        denominator = float.MultiplyAddEstimate(denominator, fraction, MatrixExpDenominator1);
-        denominator = float.MultiplyAddEstimate(denominator, fraction, MatrixExpDenominator0);
-        return numerator / denominator;
-    }
-
-    /// <inheritdoc cref="MatrixExp2(float)" />
-    [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    private static Vector128<float> MatrixExp2(Vector128<float> value)
-    {
-        Vector128<float> integral = Vector128.Floor(value);
-        Vector128<float> scale = ((Vector128.ConvertToInt32(integral) + Vector128.Create(MatrixExponentBias)) << MatrixMantissaBits).AsSingle();
-        Vector128<float> fraction = value - integral;
-        Vector128<float> numerator = fraction + Vector128.Create(MatrixExpNumerator2);
-        numerator = Vector128.MultiplyAddEstimate(numerator, fraction, Vector128.Create(MatrixExpNumerator1));
-        numerator = Vector128.MultiplyAddEstimate(numerator, fraction, Vector128.Create(MatrixExpNumerator0));
-        numerator *= scale;
-        Vector128<float> denominator = Vector128.MultiplyAddEstimate(
-            fraction, Vector128.Create(MatrixExpDenominator3), Vector128.Create(MatrixExpDenominator2));
-
-        denominator = Vector128.MultiplyAddEstimate(denominator, fraction, Vector128.Create(MatrixExpDenominator1));
-        denominator = Vector128.MultiplyAddEstimate(denominator, fraction, Vector128.Create(MatrixExpDenominator0));
-        return numerator / denominator;
-    }
-
-    /// <inheritdoc cref="MatrixExp2(float)" />
-    [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    private static Vector256<float> MatrixExp2(Vector256<float> value)
-    {
-        Vector256<float> integral = Vector256.Floor(value);
-        Vector256<float> scale = ((Vector256.ConvertToInt32(integral) + Vector256.Create(MatrixExponentBias)) << MatrixMantissaBits).AsSingle();
-        Vector256<float> fraction = value - integral;
-        Vector256<float> numerator = fraction + Vector256.Create(MatrixExpNumerator2);
-        numerator = Vector256.MultiplyAddEstimate(numerator, fraction, Vector256.Create(MatrixExpNumerator1));
-        numerator = Vector256.MultiplyAddEstimate(numerator, fraction, Vector256.Create(MatrixExpNumerator0));
-        numerator *= scale;
-        Vector256<float> denominator = Vector256.MultiplyAddEstimate(
-            fraction, Vector256.Create(MatrixExpDenominator3), Vector256.Create(MatrixExpDenominator2));
-
-        denominator = Vector256.MultiplyAddEstimate(denominator, fraction, Vector256.Create(MatrixExpDenominator1));
-        denominator = Vector256.MultiplyAddEstimate(denominator, fraction, Vector256.Create(MatrixExpDenominator0));
-        return numerator / denominator;
-    }
-
-    /// <inheritdoc cref="MatrixExp2(float)" />
-    [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    private static Vector512<float> MatrixExp2(Vector512<float> value)
-    {
-        Vector512<float> integral = Vector512.Floor(value);
-        Vector512<float> scale = ((Vector512.ConvertToInt32(integral) + Vector512.Create(MatrixExponentBias)) << MatrixMantissaBits).AsSingle();
-        Vector512<float> fraction = value - integral;
-        Vector512<float> numerator = fraction + Vector512.Create(MatrixExpNumerator2);
-        numerator = Vector512.MultiplyAddEstimate(numerator, fraction, Vector512.Create(MatrixExpNumerator1));
-        numerator = Vector512.MultiplyAddEstimate(numerator, fraction, Vector512.Create(MatrixExpNumerator0));
-        numerator *= scale;
-        Vector512<float> denominator = Vector512.MultiplyAddEstimate(
-            fraction, Vector512.Create(MatrixExpDenominator3), Vector512.Create(MatrixExpDenominator2));
-
-        denominator = Vector512.MultiplyAddEstimate(denominator, fraction, Vector512.Create(MatrixExpDenominator1));
-        denominator = Vector512.MultiplyAddEstimate(denominator, fraction, Vector512.Create(MatrixExpDenominator0));
-        return numerator / denominator;
-    }
-
-    /// <summary>
     /// Interpolates independent radial frequencies using prepared adjacent-band logarithms.
     /// </summary>
     private readonly ref struct RadialQuantizationOperator
@@ -308,7 +212,7 @@ internal static partial class JxlQuantization
         {
             int index = (int)position;
             float exponent = this.logarithms[index] * (position - index);
-            return this.bands[index] * MatrixExp2(exponent);
+            return this.bands[index] * Numerics.Exp2(exponent);
         }
 
         /// <summary>
@@ -331,7 +235,7 @@ internal static partial class JxlQuantization
             Vector128<float> seeds = Vector128_.Gather(ref bandBits, indices).AsSingle();
             Vector128<float> ratios = Vector128_.Gather(ref logarithmBits, indices).AsSingle();
             Vector128<float> fractions = distance - Vector128.ConvertToSingle(indices);
-            return seeds * MatrixExp2(ratios * fractions);
+            return seeds * Vector128_.Exp2(ratios * fractions);
         }
 
         /// <summary>
@@ -354,7 +258,7 @@ internal static partial class JxlQuantization
             Vector256<float> seeds = Vector256_.Gather(ref bandBits, indices).AsSingle();
             Vector256<float> ratios = Vector256_.Gather(ref logarithmBits, indices).AsSingle();
             Vector256<float> fractions = distance - Vector256.ConvertToSingle(indices);
-            return seeds * MatrixExp2(ratios * fractions);
+            return seeds * Vector256_.Exp2(ratios * fractions);
         }
 
         /// <summary>
@@ -377,7 +281,7 @@ internal static partial class JxlQuantization
             Vector512<float> seeds = Vector512_.Gather(ref bandBits, indices).AsSingle();
             Vector512<float> ratios = Vector512_.Gather(ref logarithmBits, indices).AsSingle();
             Vector512<float> fractions = distance - Vector512.ConvertToSingle(indices);
-            return seeds * MatrixExp2(ratios * fractions);
+            return seeds * Vector512_.Exp2(ratios * fractions);
         }
     }
 

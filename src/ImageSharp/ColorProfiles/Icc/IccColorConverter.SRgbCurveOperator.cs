@@ -12,7 +12,10 @@ internal static partial class IccColorConverter
     /// <summary>
     /// Evaluates a normalized ICC sRGB-form curve with a positive finite exponent selected during setup.
     /// </summary>
-    internal readonly struct SRgbCurveOperator : TensorPrimitives_.IUnaryOperator
+    /// <remarks>
+    /// The operator is its own state. The static members read the coefficients and the power from the state.
+    /// </remarks>
+    internal readonly struct SRgbCurveOperator : TensorPrimitives_.IUnaryOperator<SRgbCurveOperator>
     {
         private readonly float a;
         private readonly float b;
@@ -58,11 +61,11 @@ internal static partial class IccColorConverter
         }
 
         /// <inheritdoc/>
-        public float Invoke(float value)
+        public static float Invoke(float value, in SRgbCurveOperator state)
         {
             int bits = BitConverter.SingleToInt32Bits(value);
-            int sign = bits & BitConverter.SingleToInt32Bits(this.signMask);
-            float result = this.InvokeCore(BitConverter.Int32BitsToSingle(bits ^ sign));
+            int sign = bits & BitConverter.SingleToInt32Bits(state.signMask);
+            float result = state.InvokeCore(BitConverter.Int32BitsToSingle(bits ^ sign));
             return BitConverter.Int32BitsToSingle(BitConverter.SingleToInt32Bits(result) | sign);
         }
 
@@ -81,23 +84,24 @@ internal static partial class IccColorConverter
 
             // ICC curves bound the power base at zero. Values above one remain available to HDR destinations.
             float input = (this.a * value) + this.b;
-            return this.power.Invoke(input < 0F ? 0F : input) + this.e;
+            return TensorPrimitives_.PowOperator.Invoke(input < 0F ? 0F : input, in this.power) + this.e;
         }
 
         /// <summary>
         /// Applies the selected formula with one independent color component in each lane.
         /// </summary>
         /// <param name="value">The input components, including values above one.</param>
+        /// <param name="state">The coefficients and the power of the curve.</param>
         /// <returns>The converted components in the same lane order.</returns>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        public Vector128<float> Invoke(Vector128<float> value)
+        public static Vector128<float> Invoke(Vector128<float> value, in SRgbCurveOperator state)
         {
             // Each lane holds one component. A zero mask keeps the original input.
-            Vector128<float> sign = value & Vector128.Create(this.signMask);
+            Vector128<float> sign = value & Vector128.Create(state.signMask);
             value ^= sign;
             Vector128<float> zero = Vector128.Create(0F);
-            Vector128<float> active = Vector128.LessThanOrEqual(Vector128.Create(this.d), value);
-            Vector128<float> input = Vector128.Add(Vector128.Multiply(Vector128.Create(this.a), value), Vector128.Create(this.b));
+            Vector128<float> active = Vector128.LessThanOrEqual(Vector128.Create(state.d), value);
+            Vector128<float> input = Vector128.Add(Vector128.Multiply(Vector128.Create(state.a), value), Vector128.Create(state.b));
 
             // Inactive lanes use one as a safe power base. The final selection keeps their linear result.
             input = Vector128.ConditionalSelect(active, input, Vector128.Create(1F));
@@ -105,10 +109,10 @@ internal static partial class IccColorConverter
 
             // Use the classified power for exact square/cube arithmetic and the general finite kernel.
             // The clamp above gives the power operator the bases that it requires: zero or more.
-            Vector128<float> power = this.power.Invoke(input);
+            Vector128<float> power = TensorPrimitives_.PowOperator.Invoke(input, in state.power);
 
-            Vector128<float> nonlinear = Vector128.Add(power, Vector128.Create(this.e));
-            Vector128<float> linear = Vector128.Multiply(Vector128.Create(this.c), value);
+            Vector128<float> nonlinear = Vector128.Add(power, Vector128.Create(state.e));
+            Vector128<float> linear = Vector128.Multiply(Vector128.Create(state.c), value);
             return Vector128.ConditionalSelect(active, nonlinear, linear) | sign;
         }
 
@@ -116,16 +120,17 @@ internal static partial class IccColorConverter
         /// Applies the selected formula with one independent color component in each lane.
         /// </summary>
         /// <param name="value">The input components, including values above one.</param>
+        /// <param name="state">The coefficients and the power of the curve.</param>
         /// <returns>The converted components in the same lane order.</returns>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        public Vector256<float> Invoke(Vector256<float> value)
+        public static Vector256<float> Invoke(Vector256<float> value, in SRgbCurveOperator state)
         {
             // Each lane holds one component. A zero mask keeps the original input.
-            Vector256<float> sign = value & Vector256.Create(this.signMask);
+            Vector256<float> sign = value & Vector256.Create(state.signMask);
             value ^= sign;
             Vector256<float> zero = Vector256.Create(0F);
-            Vector256<float> active = Vector256.LessThanOrEqual(Vector256.Create(this.d), value);
-            Vector256<float> input = Vector256.Add(Vector256.Multiply(Vector256.Create(this.a), value), Vector256.Create(this.b));
+            Vector256<float> active = Vector256.LessThanOrEqual(Vector256.Create(state.d), value);
+            Vector256<float> input = Vector256.Add(Vector256.Multiply(Vector256.Create(state.a), value), Vector256.Create(state.b));
 
             // Inactive lanes use one as a safe power base. The final selection keeps their linear result.
             input = Vector256.ConditionalSelect(active, input, Vector256.Create(1F));
@@ -133,10 +138,10 @@ internal static partial class IccColorConverter
 
             // Use the classified power for exact square/cube arithmetic and the general finite kernel.
             // The clamp above gives the power operator the bases that it requires: zero or more.
-            Vector256<float> power = this.power.Invoke(input);
+            Vector256<float> power = TensorPrimitives_.PowOperator.Invoke(input, in state.power);
 
-            Vector256<float> nonlinear = Vector256.Add(power, Vector256.Create(this.e));
-            Vector256<float> linear = Vector256.Multiply(Vector256.Create(this.c), value);
+            Vector256<float> nonlinear = Vector256.Add(power, Vector256.Create(state.e));
+            Vector256<float> linear = Vector256.Multiply(Vector256.Create(state.c), value);
             return Vector256.ConditionalSelect(active, nonlinear, linear) | sign;
         }
 
@@ -144,16 +149,17 @@ internal static partial class IccColorConverter
         /// Applies the selected formula with one independent color component in each lane.
         /// </summary>
         /// <param name="value">The input components, including values above one.</param>
+        /// <param name="state">The coefficients and the power of the curve.</param>
         /// <returns>The converted components in the same lane order.</returns>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        public Vector512<float> Invoke(Vector512<float> value)
+        public static Vector512<float> Invoke(Vector512<float> value, in SRgbCurveOperator state)
         {
             // Each lane holds one component. A zero mask keeps the original input.
-            Vector512<float> sign = value & Vector512.Create(this.signMask);
+            Vector512<float> sign = value & Vector512.Create(state.signMask);
             value ^= sign;
             Vector512<float> zero = Vector512.Create(0F);
-            Vector512<float> active = Vector512.LessThanOrEqual(Vector512.Create(this.d), value);
-            Vector512<float> input = Vector512.Add(Vector512.Multiply(Vector512.Create(this.a), value), Vector512.Create(this.b));
+            Vector512<float> active = Vector512.LessThanOrEqual(Vector512.Create(state.d), value);
+            Vector512<float> input = Vector512.Add(Vector512.Multiply(Vector512.Create(state.a), value), Vector512.Create(state.b));
 
             // Inactive lanes use one as a safe power base. The final selection keeps their linear result.
             input = Vector512.ConditionalSelect(active, input, Vector512.Create(1F));
@@ -161,10 +167,10 @@ internal static partial class IccColorConverter
 
             // Use the classified power for exact square/cube arithmetic and the general finite kernel.
             // The clamp above gives the power operator the bases that it requires: zero or more.
-            Vector512<float> power = this.power.Invoke(input);
+            Vector512<float> power = TensorPrimitives_.PowOperator.Invoke(input, in state.power);
 
-            Vector512<float> nonlinear = Vector512.Add(power, Vector512.Create(this.e));
-            Vector512<float> linear = Vector512.Multiply(Vector512.Create(this.c), value);
+            Vector512<float> nonlinear = Vector512.Add(power, Vector512.Create(state.e));
+            Vector512<float> linear = Vector512.Multiply(Vector512.Create(state.c), value);
             return Vector512.ConditionalSelect(active, nonlinear, linear) | sign;
         }
     }

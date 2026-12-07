@@ -111,21 +111,22 @@ public class EncodeWebp
         this.webp.Save(this.outputStream, encoder);
     }
 
-    /* Results 01.12.2026
+    /* Results 01.12.2026. The Lossless rows are from 03.12.2026.
     BenchmarkDotNet v0.15.8, Windows 11 (10.0.26300.10075)
     AMD RYZEN AI MAX+ 395 w/ Radeon 8060S 3.00GHz, 1 CPU, 32 logical and 16 physical cores
     .NET SDK 11.0.100
     [Host]     : .NET 10.0.15 (10.0.15, 10.0.1526.53008), X64 RyuJIT x86-64-v4
-    Toolchain=InProcessEmitToolchain  IterationCount=10  IterationTime=100ms
-    WarmupCount=10  DOTNET_GCHighMemPercent=0x63
+    Job-RCQXAA : .NET 10.0.15 (10.0.15, 10.0.1526.53008), X64 RyuJIT x86-64-v4
+    Arguments=/p:DebugType=portable  IterationCount=3  LaunchCount=1
+    WarmupCount=3
 
-    | Method            | Layout      |       Mean |    Error |  StdDev | Ratio |      Gen0 |      Gen1 |      Gen2 | Allocated | Alloc Ratio |
-    |-------------------|-------------|-----------:|---------:|--------:|------:|----------:|----------:|----------:|----------:|------------:|
-    | 'Magick Webp'     | Lossless    | 2,178.8 ms | 12.10 ms | 6.33 ms |  1.00 |         - |         - |         - |  21.08 KB |        1.00 |
-    | 'ImageSharp Webp' | Lossless    | 1,180.2 ms | 12.38 ms | 8.19 ms |  0.54 | 1000.0000 | 1000.0000 | 1000.0000 |  186.6 KB |        8.85 |
-    | 'Magick Webp'     | LossyAlpha  |   434.3 ms |  3.67 ms | 2.43 ms |  1.00 |         - |         - |         - |  15.25 KB |        1.00 |
-    | 'ImageSharp Webp' | LossyAlpha  |   410.6 ms |  6.60 ms | 3.45 ms |  0.95 |         - |         - |         - | 163.19 KB |       10.70 |
-    | 'Magick Webp'     | LossyOpaque |   182.5 ms |  1.75 ms | 1.04 ms |  1.00 |         - |         - |         - |  21.72 KB |        1.00 |
-    | 'ImageSharp Webp' | LossyOpaque |   166.5 ms |  4.50 ms | 2.68 ms |  0.91 |         - |         - |         - |  56.77 KB |        2.61 |
+    | Method            | Layout      | Mean       | Error     | StdDev   | Ratio | RatioSD | Gen0      | Gen1      | Gen2      | Allocated | Alloc Ratio |
+    |------------------ |------------ |-----------:|----------:|---------:|------:|--------:|----------:|----------:|----------:|----------:|------------:|
+    | 'Magick Webp'     | Lossless    | 2,125.0 ms |  195.1 ms |  10.7 ms |  1.00 |       - |         - |         - |         - |  14.61 KB |        1.00 |
+    | 'ImageSharp Webp' | Lossless    | 1,167.0 ms |  238.0 ms |  13.0 ms |  0.55 |       - | 4000.0000 | 4000.0000 | 4000.0000 | 4038.73 KB |     276.45 |
+    | 'Magick Webp'     | LossyAlpha  |   425.4 ms |  53.59 ms |  2.94 ms |  1.00 |    0.01 |         - |         - |         - |  15.58 KB |        1.00 |
+    | 'ImageSharp Webp' | LossyAlpha  |   401.9 ms | 147.98 ms |  8.11 ms |  0.94 |    0.02 |         - |         - |         - | 157.42 KB |       10.11 |
+    | 'Magick Webp'     | LossyOpaque |   178.3 ms |  12.54 ms |  0.69 ms |  1.00 |    0.00 |         - |         - |         - |   6.72 KB |        1.00 |
+    | 'ImageSharp Webp' | LossyOpaque |   161.6 ms |  54.70 ms |  3.00 ms |  0.91 |    0.01 |         - |         - |         - |  49.27 KB |        7.33 |
     */
 }

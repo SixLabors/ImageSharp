@@ -618,6 +618,7 @@ internal sealed class JxlDecoderCore : ImageDecoderCore
                 }
 
                 JxlFrameMetadata frameMetadata = destination.Metadata.GetFormatMetadata(JxlFormat.Instance);
+                SetFrameModes(frame, frameMetadata);
                 if (header.TicksPerSecond is Rational rate)
                 {
                     // Seconds = duration ticks * timebase denominator / timebase numerator.
@@ -919,6 +920,7 @@ internal sealed class JxlDecoderCore : ImageDecoderCore
             if (frame.IsDisplayed)
             {
                 JxlFrameMetadata frameMetadata = new();
+                SetFrameModes(frame, frameMetadata);
                 if (header.TicksPerSecond is Rational rate)
                 {
                     // Seconds = native ticks * rate denominator / rate numerator. The encoded
@@ -942,5 +944,24 @@ internal sealed class JxlDecoderCore : ImageDecoderCore
         while (!frame.IsLast && (uint)frames.Count < this.Options.MaxFrames);
 
         return frames;
+    }
+
+    /// <summary>
+    /// Sets the blend and disposal modes of a displayed frame from its frame header.
+    /// </summary>
+    /// <param name="frame">The header of the displayed frame.</param>
+    /// <param name="metadata">The frame metadata to fill.</param>
+    /// <remarks>
+    /// The decoder output holds coalesced frames, so these modes only describe how the file built each frame. The alpha blend mode
+    /// maps to <see cref="FrameBlendMode.Over"/>. The other modes have no shared equivalent and map to <see cref="FrameBlendMode.Source"/>.
+    /// A frame that later frames can use as a reference keeps the canvas, so it maps to <see cref="FrameDisposalMode.DoNotDispose"/>.
+    /// A frame that is not saved leaves the earlier reference in place for the next frame, so it maps to
+    /// <see cref="FrameDisposalMode.RestoreToPrevious"/>. The last frame keeps the canvas.
+    /// </remarks>
+    private static void SetFrameModes(JxlFrameHeader frame, JxlFrameMetadata metadata)
+    {
+        // Blend mode 2 is the alpha blend (ISO/IEC 18181-1, BlendingInfo).
+        metadata.BlendMode = frame.Blending.Mode == 2 ? FrameBlendMode.Over : FrameBlendMode.Source;
+        metadata.DisposalMode = frame.IsLast || frame.CanBeReferenced ? FrameDisposalMode.DoNotDispose : FrameDisposalMode.RestoreToPrevious;
     }
 }

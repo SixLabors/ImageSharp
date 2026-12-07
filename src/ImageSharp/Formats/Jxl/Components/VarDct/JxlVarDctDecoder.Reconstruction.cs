@@ -20,7 +20,7 @@ internal sealed partial class JxlVarDctDecoder
     private Buffer2DRegion<float> reconstructedGroupRegion;
 
     // Restoration retains only its filter neighborhoods. The row processor borrows this memory once
-    // before group traversal; the decoder releases it with the other reconstruction storage.
+    // before group traversal. The decoder disposes it with the other reconstruction storage.
     private IMemoryOwner<float>? restorationWorkspace;
     private Memory<float> restorationMemory;
     private int reconstructedGroupTop;
@@ -107,8 +107,8 @@ internal sealed partial class JxlVarDctDecoder
             return;
         }
 
-        // Publish all three owners together. Allocation failure releases only completed entries;
-        // the decoder still owns the reconstruction workspace allocated before this retained path.
+        // This method publishes all three owners together. If an allocation fails, the catch block disposes only the
+        // completed entries. The decoder still owns the reconstruction workspace that it allocated before this retained path.
         Buffer2D<float>[] channels = new Buffer2D<float>[3];
         int allocated = 0;
         try
@@ -178,6 +178,31 @@ internal sealed partial class JxlVarDctDecoder
     }
 
     /// <summary>
+    /// Gets the components of a transform whose reconstruction is one constant DC value.
+    /// </summary>
+    /// <remarks>
+    /// Only a single-block transform can be constant. A component is constant when it has no AC in any progressive pass. When Y has
+    /// AC and the correlation ratio of X or B is not zero, that component also gets AC from Y. The encoder reconstruction uses the
+    /// same rule.
+    /// </remarks>
+    /// <param name="area">The coefficient count of the transform.</param>
+    /// <param name="hasAc">A bit for each component that has AC in any pass: 1 for X, 2 for Y, 4 for B.</param>
+    /// <param name="correlation">The Y-to-X and Y-to-B ratios of the color tile of the transform.</param>
+    /// <returns>A bit for each constant component, in the layout of <paramref name="hasAc"/>.</returns>
+    public static int GetDcOnlyComponents(int area, int hasAc, Vector2 correlation)
+    {
+        if (area != CoefficientBlockArea)
+        {
+            return 0;
+        }
+
+        int dcOnly = (hasAc & 2) == 0 ? 2 : 0;
+        dcOnly |= (hasAc & 1) == 0 && ((hasAc & 2) == 0 || correlation.X == 0F) ? 1 : 0;
+        dcOnly |= (hasAc & 4) == 0 && ((hasAc & 2) == 0 || correlation.Y == 0F) ? 4 : 0;
+        return dcOnly;
+    }
+
+    /// <summary>
     /// Reconstructs one fully accumulated transform block before the entropy traversal advances to the next block.
     /// </summary>
     /// <typeparam name="TCoefficient">The frame-selected short or int coefficient storage.</typeparam>
@@ -216,16 +241,7 @@ internal sealed partial class JxlVarDctDecoder
         Span<float> coefficients = workspace[..(3 * area)];
         Span<float> spatial = workspace.Slice(3 * this.reconstructionBlockArea, this.reconstructionBlockArea);
         Span<float> scratch = workspace.Slice(4 * this.reconstructionBlockArea, this.inverseScratchLength);
-        int dcOnly = 0;
-        if (area == CoefficientBlockArea)
-        {
-            // A single-block transform without AC produces one constant DC value. AC presence includes
-            // every progressive pass. Y correlation can supply AC to X or B even without its own residual.
-            dcOnly = (hasAc & 2) == 0 ? 2 : 0;
-            dcOnly |= (hasAc & 1) == 0 && ((hasAc & 2) == 0 || correlation.X == 0F) ? 1 : 0;
-            dcOnly |= (hasAc & 4) == 0 && ((hasAc & 2) == 0 || correlation.Y == 0F) ? 4 : 0;
-        }
-
+        int dcOnly = GetDcOnlyComponents(area, hasAc, correlation);
         if ((dcOnly & active) != active)
         {
             DequantizeAcBlock(
@@ -308,7 +324,7 @@ internal sealed partial class JxlVarDctDecoder
     }
 
     /// <summary>
-    /// Releases the reconstructed component planes and the frame's reusable transform workspace.
+    /// Disposes the reconstructed component planes and the reusable transform workspace of the frame.
     /// </summary>
     private void DisposeReconstruction()
     {

@@ -490,8 +490,8 @@ internal sealed partial class JxlVarDctDecoder
     {
         int size = block.Length;
         int previous = remaining > size / 16 ? 0 : 1;
-        ref byte frequencyContexts = ref MemoryMarshal.GetReference(JxlAcContexts.CoefficientFrequencyContexts);
-        ref ushort nonzeroContexts = ref MemoryMarshal.GetReference(JxlAcContexts.CoefficientNonzeroContexts);
+        ref int frequencyContexts = ref MemoryMarshal.GetReference(JxlAcContexts.CoefficientFrequencyContexts);
+        ref int nonzeroContexts = ref MemoryMarshal.GetReference(JxlAcContexts.CoefficientNonzeroContexts);
         ref uint firstOrder = ref MemoryMarshal.GetReference(order);
         ref TCoefficient firstCoefficient = ref MemoryMarshal.GetReference(block);
 

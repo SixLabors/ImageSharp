@@ -1,6 +1,8 @@
 // Copyright (c) Six Labors.
 // Licensed under the Six Labors Split License.
 
+using SixLabors.ImageSharp.Formats.Jxl.Components.Entropy;
+
 namespace SixLabors.ImageSharp.Formats.Jxl.Components.Decoder;
 
 /// <summary>
@@ -450,7 +452,7 @@ internal sealed class JxlFrameHeader
                     // Zigzag coding maps unsigned values to 0, -1, 1, -2, ... . Reference-only origins remain zero.
                     uint x = ReadCropField(ref reader);
                     uint y = ReadCropField(ref reader);
-                    frame.Origin = new Point((int)(x >> 1) ^ -(int)(x & 1), (int)(y >> 1) ^ -(int)(y & 1));
+                    frame.Origin = new Point(JxlSignedPacking.UnpackSigned(x), JxlSignedPacking.UnpackSigned(y));
                 }
 
                 uint width = ReadCropField(ref reader);

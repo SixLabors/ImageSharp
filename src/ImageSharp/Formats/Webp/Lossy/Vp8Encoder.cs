@@ -783,13 +783,13 @@ internal class Vp8Encoder : IDisposable
     /// <returns>The samples.</returns>
     private static Span<byte> GetPlaneRows(Buffer2D<byte> plane, int start, int length, Span<byte> scratch)
     {
-        if (LosslessUtils.TryGetPlaneRun(plane, start, length, out Span<byte> rows))
+        if (Buffer2DExtensions.TryGetPlaneRun(plane, start, length, out Span<byte> rows))
         {
             return rows;
         }
 
         Span<byte> copy = scratch[..length];
-        LosslessUtils.CopyPlaneRun(plane, start, copy);
+        Buffer2DExtensions.CopyPlaneRun(plane, start, copy);
         return copy;
     }
 

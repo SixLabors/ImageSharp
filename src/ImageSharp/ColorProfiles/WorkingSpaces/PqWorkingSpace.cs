@@ -19,8 +19,9 @@ namespace SixLabors.ImageSharp.ColorProfiles.WorkingSpaces;
 /// </remarks>
 public sealed class PqWorkingSpace : RgbWorkingSpace
 {
-    private readonly PqCompanding.ExpandOperator expand;
-    private readonly PqCompanding.CompressOperator compress;
+    // The normalization factors of the PQ curve. The constructor calculates them one time from the validated peak luminance.
+    private readonly float expandScale;
+    private readonly float compressScale;
 
     /// <summary>
     /// Initializes a new instance of the <see cref="PqWorkingSpace"/> class.
@@ -32,8 +33,8 @@ public sealed class PqWorkingSpace : RgbWorkingSpace
         : base(referenceWhite, chromaticityCoordinates)
     {
         PqCompanding.ValidatePeakLuminance(peakLuminance);
-        this.expand = new(PqCompanding.ReferenceLuminance / peakLuminance);
-        this.compress = new(peakLuminance * (1F / PqCompanding.ReferenceLuminance));
+        this.expandScale = PqCompanding.ReferenceLuminance / peakLuminance;
+        this.compressScale = peakLuminance * (1F / PqCompanding.ReferenceLuminance);
         this.PeakLuminance = peakLuminance;
     }
 
@@ -44,19 +45,28 @@ public sealed class PqWorkingSpace : RgbWorkingSpace
 
     /// <inheritdoc/>
     public override void Expand(Span<Vector4> vectors)
-        => CompandingUtilities.Compand(vectors, this.expand, PixelColorRange.Extended);
+        => CompandingUtilities.Expand<CompandingUtilities.SymmetricCurve<PqCompanding.Curve, float>, float>(
+            vectors,
+            this.expandScale,
+            PixelColorRange.Extended);
 
     /// <inheritdoc/>
     public override Vector4 Expand(Vector4 vector)
-        => CompandingUtilities.Compand(vector, this.expand, PixelColorRange.Extended);
+        => CompandingUtilities.Expand<CompandingUtilities.SymmetricCurve<PqCompanding.Curve, float>, float>(vector, this.expandScale, PixelColorRange.Extended);
 
     /// <inheritdoc/>
     public override void Compress(Span<Vector4> vectors)
-        => CompandingUtilities.Compand(vectors, this.compress, PixelColorRange.Extended);
+        => CompandingUtilities.Compress<CompandingUtilities.SymmetricCurve<PqCompanding.Curve, float>, float>(
+            vectors,
+            this.compressScale,
+            PixelColorRange.Extended);
 
     /// <inheritdoc/>
     public override Vector4 Compress(Vector4 vector)
-        => CompandingUtilities.Compand(vector, this.compress, PixelColorRange.Extended);
+        => CompandingUtilities.Compress<CompandingUtilities.SymmetricCurve<PqCompanding.Curve, float>, float>(
+            vector,
+            this.compressScale,
+            PixelColorRange.Extended);
 
     /// <inheritdoc/>
     public override bool Equals(object? obj)

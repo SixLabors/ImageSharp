@@ -109,6 +109,15 @@ internal static class MemoryGroupExtensions
         }
 
         MemoryGroupCursor<T> sourceCursor = new(source);
+
+        // Packed rows on both sides form one contiguous run, so the copy moves whole segments, not one row at a time.
+        // The target length check above keeps the run length inside the int span length.
+        if (sourceStride == width && targetStride == width)
+        {
+            CopyFromCursorToSpan(ref sourceCursor, target[..(width * height)]);
+            return;
+        }
+
         int sourceSkip = sourceStride - width;
 
         for (int y = 0; y < height; y++)
@@ -167,6 +176,22 @@ internal static class MemoryGroupExtensions
 
         MemoryGroupCursor<T> sourceCursor = new(source);
         MemoryGroupCursor<T> targetCursor = new(target);
+
+        // Packed rows on both sides form one contiguous run, so the copy moves whole segments, not one row at a time.
+        // A run can be longer than int.MaxValue elements, so it goes in int-sized parts.
+        if (sourceStride == width && targetStride == width)
+        {
+            long remaining = (long)width * height;
+            while (remaining > 0)
+            {
+                int count = (int)Math.Min(remaining, int.MaxValue);
+                CopyFromCursorToCursor(ref sourceCursor, ref targetCursor, count);
+                remaining -= count;
+            }
+
+            return;
+        }
+
         int sourceSkip = sourceStride - width;
         int targetSkip = targetStride - width;
 

@@ -96,6 +96,11 @@ internal static class JxlConstants
     public const uint LevelBox = 0x6A786C6CU;
 
     /// <summary>
+    /// The frame index box type, "jxli".
+    /// </summary>
+    public const uint FrameIndexBox = 0x6A786C69U;
+
+    /// <summary>
     /// The MIME types used by JPEG XL images.
     /// </summary>
     public static readonly IEnumerable<string> MimeTypes = ["image/jxl"];

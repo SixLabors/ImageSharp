@@ -4,6 +4,7 @@
 using System.Numerics;
 using SixLabors.ImageSharp.ColorProfiles;
 using SixLabors.ImageSharp.Formats.Jxl.Components.ColorConverters;
+using SixLabors.ImageSharp.Formats.Jxl.Components.Entropy;
 using SixLabors.ImageSharp.Formats.Jxl.Components.VarDct;
 using SixLabors.ImageSharp.Memory;
 using SixLabors.ImageSharp.Metadata.Profiles.Cicp;
@@ -546,8 +547,8 @@ internal sealed class JxlHeader
 
         // Zigzag coding alternates nonnegative and negative integers: 0, -1, 1, -2, ... .
         // The encoded coordinate has at most 22 bits, so the signed values and subtraction fit in int.
-        int signedX = (int)(x >> 1) ^ -(int)(x & 1);
-        int signedY = (int)(y >> 1) ^ -(int)(y & 1);
+        int signedX = JxlSignedPacking.UnpackSigned(x);
+        int signedY = JxlSignedPacking.UnpackSigned(y);
         return new CieXyChromaticityCoordinates(signedX * 1E-6F, signedY * 1E-6F);
     }
 

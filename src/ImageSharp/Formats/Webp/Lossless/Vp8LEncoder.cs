@@ -1535,13 +1535,13 @@ internal class Vp8LEncoder : IDisposable
         entropy[(int)EntropyIndex.Spatial] +=
             LosslessUtils.SubSampleSize(width, transformBits) *
             LosslessUtils.SubSampleSize(height, transformBits) *
-            LosslessUtils.FastLog2(14);
+            EntropyEstimates.FastLog2(14);
 
         // For color transforms: 24 as only 3 channels are considered in a ColorTransformElement.
         entropy[(int)EntropyIndex.SpatialSubGreen] +=
             LosslessUtils.SubSampleSize(width, transformBits) *
             LosslessUtils.SubSampleSize(height, transformBits) *
-            LosslessUtils.FastLog2(24);
+            EntropyEstimates.FastLog2(24);
 
         // For palettes, add the cost of storing the palette.
         // We empirically estimate the cost of a compressed entry as 8 bits.

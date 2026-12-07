@@ -15,8 +15,8 @@ public class HistogramEqualizationOptions
 
     /// <summary>
     /// Gets or sets the number of luminance bins for SDR pixel formats. Typical values are 256 for 8-bit samples
-    /// or 65536 for 16-bit samples. Extended-range pixel formats use bins based on sample magnitude instead.
-    /// Defaults to 256.
+    /// or 65536 for 16-bit samples. The value must be in the range 1 to 65536.
+    /// Extended-range pixel formats use bins based on sample magnitude instead. Defaults to 256.
     /// </summary>
     public int LuminanceLevels { get; set; } = 256;
 

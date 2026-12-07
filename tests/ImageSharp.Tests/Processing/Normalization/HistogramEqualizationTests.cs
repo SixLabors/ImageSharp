@@ -136,6 +136,19 @@ public class HistogramEqualizationTests
     }
 
     [Theory]
+    [InlineData(HistogramEqualizationMethod.Global, 0)]
+    [InlineData(HistogramEqualizationMethod.AdaptiveTileInterpolation, 65537)]
+    [InlineData(HistogramEqualizationMethod.AdaptiveSlidingWindow, 65537)]
+    [InlineData(HistogramEqualizationMethod.AutoLevel, 65537)]
+    public void HistogramEqualization_LuminanceLevelsOutOfRange_Throws(HistogramEqualizationMethod method, int luminanceLevels)
+    {
+        // Every method accepts 1 to 65536 luminance levels.
+        HistogramEqualizationOptions options = new() { Method = method, LuminanceLevels = luminanceLevels };
+
+        Assert.Throws<ArgumentOutOfRangeException>(() => HistogramEqualizationProcessor.FromOptions(options));
+    }
+
+    [Theory]
     [InlineData(256)]
     [InlineData(65536)]
     public void GlobalHistogramEqualization_WithDifferentLuminanceLevels(int luminanceLevels)

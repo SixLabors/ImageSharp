@@ -2,6 +2,7 @@
 // Licensed under the Six Labors Split License.
 
 using SixLabors.ImageSharp.PixelFormats;
+using SixLabors.ImageSharp.Processing.Processors.Histograms;
 
 namespace SixLabors.ImageSharp.Processing.Processors.Normalization;
 
@@ -14,11 +15,14 @@ public abstract class HistogramEqualizationProcessor : IImageProcessor
     /// Initializes a new instance of the <see cref="HistogramEqualizationProcessor"/> class.
     /// </summary>
     /// <param name="luminanceLevels">The number of different luminance levels. Typical values are 256 for 8-bit grayscale images
-    /// or 65536 for 16-bit grayscale images.</param>
+    /// or 65536 for 16-bit grayscale images. The value must be in the range 1 to 65536.</param>
     /// <param name="clipHistogram">Indicates, if histogram bins should be clipped.</param>
     /// <param name="clipLimit">The histogram clip limit. Histogram bins which exceed this limit, will be capped at this value.</param>
+    /// <exception cref="ArgumentOutOfRangeException"><paramref name="luminanceLevels"/> is less than 1 or greater than 65536.</exception>
     protected HistogramEqualizationProcessor(int luminanceLevels, bool clipHistogram, int clipLimit)
     {
+        Guard.MustBeBetweenOrEqualTo(luminanceLevels, 1, Histogram.MaximumLevels, nameof(luminanceLevels));
+
         this.LuminanceLevels = luminanceLevels;
         this.ClipHistogram = clipHistogram;
         this.ClipLimit = clipLimit;

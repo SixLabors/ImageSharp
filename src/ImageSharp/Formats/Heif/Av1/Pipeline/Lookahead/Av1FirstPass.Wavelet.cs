@@ -24,12 +24,6 @@ internal sealed partial class Av1FirstPass<TSample, TOperator>
     private const int WaveletBufferLaneCount = 2 * 8;
 
     /// <summary>
-    /// Gets the number of 32-bit words of wavelet scratch. The scratch holds the coefficient and buffer lanes of the widest
-    /// lane type, <see cref="Vector512{T}"/>. That is too large for the stack.
-    /// </summary>
-    public static int WaveletScratchLength => (WaveletCoefficientLaneCount + WaveletBufferLaneCount) * Vector512<int>.Count;
-
-    /// <summary>
     /// Applies the lifting arithmetic of the 5/3 wavelet to one lane type. Each lane carries the same coefficient
     /// of a different 8x8 block, so every operation is element-wise and the transform needs no shuffles.
     /// </summary>
@@ -96,6 +90,12 @@ internal sealed partial class Av1FirstPass<TSample, TOperator>
         /// <param name="destination">Receives the lanes.</param>
         public static abstract void Store(TLanes value, Span<int> destination);
     }
+
+    /// <summary>
+    /// Gets the number of 32-bit words of wavelet scratch. The scratch holds the coefficient and buffer lanes of the widest
+    /// lane type, <see cref="Vector512{T}"/>. That is too large for the stack.
+    /// </summary>
+    public static int WaveletScratchLength => (WaveletCoefficientLaneCount + WaveletBufferLaneCount) * Vector512<int>.Count;
 
     /// <summary>
     /// Measures the wavelet AC energy of horizontally adjacent 8x8 blocks. Each step uses the widest register that the remaining blocks fill.

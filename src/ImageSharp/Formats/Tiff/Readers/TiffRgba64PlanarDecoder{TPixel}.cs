@@ -38,8 +38,9 @@ internal sealed class TiffRgba64PlanarDecoder<TPixel> : TiffBasePlanarColorDecod
     public override void Decode(IMemoryOwner<byte>[] data, Buffer2D<TPixel> pixels, int left, int top, int width, int height)
     {
         // Each plane supplies one 16-bit value per pixel. Thirty-two pixels fill one 512-bit register per plane.
+        // The 128-pixel sample buffer (1 KiB) holds four of those groups, so each bulk conversion call covers several groups.
         // Both branches convert the stored words directly with PixelOperations, so only ICC needs a vector row.
-        InlineArray32<Rgba64> sampleBuffer = default;
+        InlineArray128<Rgba64> sampleBuffer = default;
         Span<Rgba64> samples = sampleBuffer;
         Span<Vector4> vectors = this.GetColorBuffer(this.configuration, width, []);
         ReadOnlySpan<byte> red = data[0].GetSpan();

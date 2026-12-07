@@ -2,6 +2,7 @@
 // Licensed under the Six Labors Split License.
 
 using System.Runtime.CompilerServices;
+using System.Runtime.InteropServices;
 using System.Runtime.Intrinsics;
 using SixLabors.ImageSharp.Formats.Heif.Av1.Transform;
 
@@ -12,6 +13,22 @@ namespace SixLabors.ImageSharp.Formats.Heif.Av1.Pipeline.Lookahead;
 /// </content>
 internal sealed partial class Av1FirstPass<TSample, TOperator>
 {
+    /// <summary>
+    /// The number of lanes that hold the coefficients of the 8x8 block.
+    /// </summary>
+    private const int WaveletCoefficientLaneCount = 8 * 8;
+
+    /// <summary>
+    /// The number of lanes that hold the input and output of one row or column pass. A column pass uses both 8-lane halves.
+    /// </summary>
+    private const int WaveletBufferLaneCount = 2 * 8;
+
+    /// <summary>
+    /// Gets the number of 32-bit words of wavelet scratch. The scratch holds the coefficient and buffer lanes of the widest
+    /// lane type, <see cref="Vector512{T}"/>. That is too large for the stack.
+    /// </summary>
+    public static int WaveletScratchLength => (WaveletCoefficientLaneCount + WaveletBufferLaneCount) * Vector512<int>.Count;
+
     /// <summary>
     /// Applies the lifting arithmetic of the 5/3 wavelet to one lane type. Each lane carries the same coefficient
     /// of a different 8x8 block, so every operation is element-wise and the transform needs no shuffles.
@@ -88,7 +105,8 @@ internal sealed partial class Av1FirstPass<TSample, TOperator>
     /// <param name="index">The source index of the first block origin.</param>
     /// <param name="stride">The source row stride.</param>
     /// <param name="energies">Receives the energy of each block.</param>
-    internal static void GetWaveletEnergies(ReadOnlySpan<TSample> source, int index, int stride, Span<int> energies)
+    /// <param name="scratch">The reusable transform storage, at least <see cref="WaveletScratchLength"/> words.</param>
+    public static void GetWaveletEnergies(ReadOnlySpan<TSample> source, int index, int stride, Span<int> energies, Span<int> scratch)
     {
         int count = energies.Length;
         int block = 0;
@@ -96,7 +114,7 @@ internal sealed partial class Av1FirstPass<TSample, TOperator>
         {
             for (; block <= count - Vector512WaveletOperator.Count; block += Vector512WaveletOperator.Count)
             {
-                GetHaarAcSad<Vector512<int>, Vector512WaveletOperator>(source, index + (block * 8), stride, energies[block..]);
+                GetHaarAcSad<Vector512<int>, Vector512WaveletOperator>(source, index + (block * 8), stride, energies[block..], scratch);
             }
         }
 
@@ -104,7 +122,7 @@ internal sealed partial class Av1FirstPass<TSample, TOperator>
         {
             for (; block <= count - Vector256WaveletOperator.Count; block += Vector256WaveletOperator.Count)
             {
-                GetHaarAcSad<Vector256<int>, Vector256WaveletOperator>(source, index + (block * 8), stride, energies[block..]);
+                GetHaarAcSad<Vector256<int>, Vector256WaveletOperator>(source, index + (block * 8), stride, energies[block..], scratch);
             }
         }
 
@@ -112,13 +130,13 @@ internal sealed partial class Av1FirstPass<TSample, TOperator>
         {
             for (; block <= count - Vector128WaveletOperator.Count; block += Vector128WaveletOperator.Count)
             {
-                GetHaarAcSad<Vector128<int>, Vector128WaveletOperator>(source, index + (block * 8), stride, energies[block..]);
+                GetHaarAcSad<Vector128<int>, Vector128WaveletOperator>(source, index + (block * 8), stride, energies[block..], scratch);
             }
         }
 
         for (; block < count; block++)
         {
-            GetHaarAcSad<int, ScalarWaveletOperator>(source, index + (block * 8), stride, energies[block..]);
+            GetHaarAcSad<int, ScalarWaveletOperator>(source, index + (block * 8), stride, energies[block..], scratch);
         }
     }
 
@@ -132,12 +150,16 @@ internal sealed partial class Av1FirstPass<TSample, TOperator>
     /// <param name="index">The source index of the first block origin.</param>
     /// <param name="stride">The source row stride.</param>
     /// <param name="energies">Receives the energy of each block, one per lane.</param>
-    private static void GetHaarAcSad<TLanes, TWaveletOperator>(ReadOnlySpan<TSample> source, int index, int stride, Span<int> energies)
+    /// <param name="scratch">The reusable transform storage, at least <see cref="WaveletScratchLength"/> words.</param>
+    private static void GetHaarAcSad<TLanes, TWaveletOperator>(ReadOnlySpan<TSample> source, int index, int stride, Span<int> energies, Span<int> scratch)
         where TLanes : unmanaged
         where TWaveletOperator : struct, IWaveletOperator<TLanes>
     {
-        Span<TLanes> coefficients = stackalloc TLanes[64];
-        Span<TLanes> buffer = stackalloc TLanes[16];
+        // The lanes are views of the caller's word scratch: the coefficient lanes first, then the buffer lanes.
+        // Every lane is written before it is read, so earlier contents do not matter.
+        Span<TLanes> lanes = MemoryMarshal.Cast<int, TLanes>(scratch);
+        Span<TLanes> coefficients = lanes[..WaveletCoefficientLaneCount];
+        Span<TLanes> buffer = lanes.Slice(WaveletCoefficientLaneCount, WaveletBufferLaneCount);
         for (int row = 0; row < 8; row++)
         {
             TWaveletOperator.LoadRow(source, index + (row * stride), coefficients.Slice(row * 8, 8));
@@ -293,7 +315,7 @@ internal sealed partial class Av1FirstPass<TSample, TOperator>
         Span<int> energies = this.waveletEnergies.AsSpan(0, unitCount * blocksPerSide);
         for (int blockRow = 0; blockRow < blocksPerSide; blockRow++)
         {
-            GetWaveletEnergies(frame.Source, unitIndex + (blockRow * 8 * frame.SourceStride), frame.SourceStride, energies);
+            GetWaveletEnergies(frame.Source, unitIndex + (blockRow * 8 * frame.SourceStride), frame.SourceStride, energies, this.waveletScratch);
             for (int block = 0; block < energies.Length; block++)
             {
                 records[block / blocksPerSide].FrameAverageWaveletEnergy += energies[block];

@@ -253,23 +253,23 @@ AMD RYZEN AI MAX+ 395 w/ Radeon 8060S 3.00GHz, 1 CPU, 32 logical and 16 physical
 Arguments=/p:DebugType=portable  IterationCount=3  LaunchCount=1
 WarmupCount=3
 
-| Method               | Categories       | IsBigEndian | Mean       | Error       | StdDev    | Ratio | RatioSD | Allocated | Alloc Ratio |
-|--------------------- |----------------- |------------ |-----------:|------------:|----------:|------:|--------:|----------:|------------:|
-| RgbScalar            | RGB16            | False       | 1,665.7 ns |   419.81 ns |  23.01 ns |  1.00 |    0.02 |         - |          NA |
-| RgbBulk              | RGB16            | False       |   689.0 ns | 1,315.45 ns |  72.10 ns |  0.41 |    0.04 |         - |          NA |
-|                      |                  |             |            |             |           |       |         |           |             |
-| RgbScalar            | RGB16            | True        | 1,656.4 ns |   100.31 ns |   5.50 ns |  1.00 |    0.00 |         - |          NA |
-| RgbBulk              | RGB16            | True        |   563.8 ns |    49.05 ns |   2.69 ns |  0.34 |    0.00 |         - |          NA |
-|                      |                  |             |            |             |           |       |         |           |             |
-| RgbaScalar           | RGBA16           | False       | 1,192.5 ns | 2,444.61 ns | 134.00 ns |  1.01 |    0.13 |         - |          NA |
-| RgbaBulk             | RGBA16           | False       |   579.0 ns | 1,480.84 ns |  81.17 ns |  0.49 |    0.07 |         - |          NA |
-|                      |                  |             |            |             |           |       |         |           |             |
-| RgbaScalar           | RGBA16           | True        | 1,255.9 ns |   447.90 ns |  24.55 ns |  1.00 |    0.02 |         - |          NA |
-| RgbaBulk             | RGBA16           | True        |   658.4 ns |   953.85 ns |  52.28 ns |  0.52 |    0.04 |         - |          NA |
-|                      |                  |             |            |             |           |       |         |           |             |
-| RgbaAssociatedScalar | RGBA16Associated | False       | 2,160.3 ns |   198.84 ns |  10.90 ns |  1.00 |    0.01 |         - |          NA |
-| RgbaAssociatedBulk   | RGBA16Associated | False       | 1,049.8 ns |   234.99 ns |  12.88 ns |  0.49 |    0.01 |         - |          NA |
-|                      |                  |             |            |             |           |       |         |           |             |
-| RgbaAssociatedScalar | RGBA16Associated | True        | 2,199.4 ns |   299.26 ns |  16.40 ns |  1.00 |    0.01 |         - |          NA |
-| RgbaAssociatedBulk   | RGBA16Associated | True        |   997.1 ns |   525.41 ns |  28.80 ns |  0.45 |    0.01 |         - |          NA |
+| Method               | Categories       | IsBigEndian | Mean       | Error     | StdDev   | Ratio | RatioSD | Allocated | Alloc Ratio |
+|--------------------- |----------------- |------------ |-----------:|----------:|---------:|------:|--------:|----------:|------------:|
+| RgbScalar            | RGB16            | False       | 1,656.1 ns | 475.65 ns | 26.07 ns |  1.00 |    0.02 |         - |          NA |
+| RgbBulk              | RGB16            | False       |   640.5 ns |   7.29 ns |  0.40 ns |  0.39 |    0.01 |         - |          NA |
+|                      |                  |             |            |           |          |       |         |           |             |
+| RgbScalar            | RGB16            | True        | 1,651.0 ns |  74.65 ns |  4.09 ns |  1.00 |    0.00 |         - |          NA |
+| RgbBulk              | RGB16            | True        |   566.1 ns |  77.58 ns |  4.25 ns |  0.34 |    0.00 |         - |          NA |
+|                      |                  |             |            |           |          |       |         |           |             |
+| RgbaScalar           | RGBA16           | False       | 1,108.1 ns | 558.00 ns | 30.59 ns |  1.00 |    0.03 |         - |          NA |
+| RgbaBulk             | RGBA16           | False       |   247.9 ns |  39.77 ns |  2.18 ns |  0.22 |    0.01 |         - |          NA |
+|                      |                  |             |            |           |          |       |         |           |             |
+| RgbaScalar           | RGBA16           | True        | 1,225.6 ns | 272.52 ns | 14.94 ns |  1.00 |    0.01 |         - |          NA |
+| RgbaBulk             | RGBA16           | True        |   261.1 ns |   5.65 ns |  0.31 ns |  0.21 |    0.00 |         - |          NA |
+|                      |                  |             |            |           |          |       |         |           |             |
+| RgbaAssociatedScalar | RGBA16Associated | False       | 2,172.2 ns | 513.32 ns | 28.14 ns |  1.00 |    0.02 |         - |          NA |
+| RgbaAssociatedBulk   | RGBA16Associated | False       |   372.2 ns |  11.08 ns |  0.61 ns |  0.17 |    0.00 |         - |          NA |
+|                      |                  |             |            |           |          |       |         |           |             |
+| RgbaAssociatedScalar | RGBA16Associated | True        | 2,179.9 ns |  14.70 ns |  0.81 ns |  1.00 |    0.00 |         - |          NA |
+| RgbaAssociatedBulk   | RGBA16Associated | True        |   367.9 ns |  85.38 ns |  4.68 ns |  0.17 |    0.00 |         - |          NA |
 */

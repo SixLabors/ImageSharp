@@ -48,9 +48,10 @@ internal readonly struct TiffRgba64AssociatedOperator : ITiffColorOperator<ushor
     /// <inheritdoc/>
     public void Convert(ref Vector512<ushort> c0, ref Vector512<ushort> c1, ref Vector512<ushort> c2, ref Vector512<ushort> c3)
     {
-        Vector256<ushort> lower = Vector256.Create((ushort)3, 3, 3, 3, 7, 7, 7, 7, 11, 11, 11, 11, 15, 15, 15, 15);
-        Vector256<ushort> upper = Vector256.Create((ushort)19, 19, 19, 19, 23, 23, 23, 23, 27, 27, 27, 27, 31, 31, 31, 31);
-        Vector512<ushort> alphaIndices = Vector512.Create(lower, upper);
+        // Setting the two low bits of each lane index gives the alpha word index of its pixel: 3, 3, 3, 3, 7, 7, 7, 7, ..., 31.
+        // Both operands are constants, so the JIT folds the result into one constant vector.
+        Vector512<ushort> alphaIndices = Vector512<ushort>.Indices | Vector512.Create((ushort)3);
+
         c0 = Clear(c0, alphaIndices);
         c1 = Clear(c1, alphaIndices);
         c2 = Clear(c2, alphaIndices);

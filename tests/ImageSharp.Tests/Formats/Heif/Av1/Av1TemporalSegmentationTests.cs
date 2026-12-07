@@ -82,15 +82,17 @@ public class Av1TemporalSegmentationTests
         Point blockPosition = new(2, 2);
         Av1BlockModeInfo modeInfo = new(Av1BlockSize.Block16x16, blockPosition);
         Av1SuperblockInfo superblockInfo = new(tileReader.FrameInfo, Point.Empty);
+        tileReader.FrameInfo.UpdateModeInfo(CreateModeInfo(predicted: true, new Point(blockPosition.X, blockPosition.Y - 1)), superblockInfo);
+        tileReader.FrameInfo.UpdateModeInfo(CreateModeInfo(predicted: false, new Point(blockPosition.X - 1, blockPosition.Y)), superblockInfo);
         Av1PartitionInfo partitionInfo = new(modeInfo, superblockInfo, false, Av1PartitionType.None)
         {
             ColumnIndex = blockPosition.X,
             RowIndex = blockPosition.Y,
             AvailableAbove = true,
-            AvailableLeft = true,
-            AboveModeInfo = CreateModeInfo(predicted: true),
-            LeftModeInfo = CreateModeInfo(predicted: false)
+            AvailableLeft = true
         };
+
+        partitionInfo.PopulateModeInfoNeighbors(sequenceHeader.ColorConfig);
 
         const int predictionContext = 1;
         using Av1SymbolWriter writer = new(Configuration.Default, updateCdf: true);
@@ -187,9 +189,10 @@ public class Av1TemporalSegmentationTests
     /// Creates block mode state with the requested temporal segment-prediction flag.
     /// </summary>
     /// <param name="predicted">Whether the block selected its segment identifier from the retained map.</param>
+    /// <param name="position">The 4x4 block position in the first superblock.</param>
     /// <returns>The initialized block mode state.</returns>
-    private static Av1BlockModeInfo CreateModeInfo(bool predicted)
-        => new(Av1BlockSize.Block4x4, Point.Empty) { SegmentIdPredicted = predicted };
+    private static Av1BlockModeInfo CreateModeInfo(bool predicted, Point position)
+        => new(Av1BlockSize.Block4x4, position) { SegmentIdPredicted = predicted };
 
     /// <summary>
     /// Creates the fixed 64x64-superblock sequence geometry used by segmentation-map tests.

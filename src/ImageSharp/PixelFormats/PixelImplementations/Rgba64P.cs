@@ -167,8 +167,12 @@ public partial struct Rgba64P : IPixel<Rgba64P>, IPackedVector<ulong>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public readonly Vector4 ToUnassociatedScaledVector4()
     {
-        // Normalize the stored words first, then divide by alpha. The bulk conversion uses the same order in one pass.
-        return PixelFormats.PixelOperations.UnassociateOperator.Apply(this.ToScaledVector4().AsVector128()).AsVector4();
+        // Divide the stored words by the alpha word in one division, as Rgba32P does for bytes. Each lane rounds once, not twice
+        // as a normalization before the division would. Alpha, and RGB at zero alpha, divide by the maximum.
+        // Invalid data with RGB above alpha can give up to 65535, so bound RGB to the pixel range of unassociated vectors.
+        // Words are not negative, and alpha is at most one, so the upper bound is the only bound that can apply.
+        Vector128<float> straight = Numerics.UnPremultiply(Vector128.Create(this.R, this.G, this.B, (float)this.A), ushort.MaxValue);
+        return Vector128.Min(straight, Vector128.Create(ColorNumerics.MaxColorValue)).AsVector4();
     }
 
     /// <inheritdoc />

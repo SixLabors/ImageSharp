@@ -1970,11 +1970,14 @@ internal static partial class Av1IntraSuperblockEncoder
             modeInfo.Block.MotionMode = Av1MotionMode.SimpleTranslation;
             Av1MacroBlockModeInfo initialModeInfo = modeInfo;
             Av1EncoderBlockStruct initialBlock = block;
-            InlineArray8<Av1ReferenceMotionVectors> singleReferenceVectorsStorage = default;
             InlineArray8<int> interIntraModesStorage = default;
             InlineArray8<long> bestSingleCostsStorage = default;
             InlineArray8<Av1PredictionMode> bestSingleModesStorage = default;
-            Span<Av1ReferenceMotionVectors> singleReferenceVectors = singleReferenceVectorsStorage;
+
+            // The block workspace holds the eight reference-vector stacks, because they are too large for the stack. This search does not
+            // run again inside itself, so one set serves each search. Clear them, as a new local would be.
+            Span<Av1ReferenceMotionVectors> singleReferenceVectors = this.state.BlockWorkspace.SingleReferenceVectors;
+            singleReferenceVectors.Clear();
             Span<int> interIntraModes = interIntraModesStorage;
             Span<long> bestSingleCosts = bestSingleCostsStorage;
             Span<Av1PredictionMode> bestSingleModes = bestSingleModesStorage;
@@ -5271,9 +5274,10 @@ internal static partial class Av1IntraSuperblockEncoder
                 {
                     // The luma refinement writes each improving trial into the luma winner context, which shares storage with this winner.
                     // A copy of the grid of the winner lets a rejected refinement leave the grid as the mode search chose it.
-                    InlineArray256<Av1EncoderTransformBlockState> keptLumaStates = default;
+                    // The block workspace holds the copy, because its 256-state capacity is too large for the stack. The copy writes every state
+                    // that a rejected refinement restores, so the storage needs no clear.
                     Span<Av1EncoderTransformBlockState> winnerLuma = winner.GetTransformStates(Av1Plane.Y);
-                    Span<Av1EncoderTransformBlockState> keptLuma = keptLumaStates[..winnerLuma.Length];
+                    Span<Av1EncoderTransformBlockState> keptLuma = this.state.BlockWorkspace.KeptLumaStates[..winnerLuma.Length];
                     winnerLuma.CopyTo(keptLuma);
                     bool refinementAccepted = false;
 
@@ -5962,7 +5966,12 @@ internal static partial class Av1IntraSuperblockEncoder
 
             bool isSwitchable = frameHeader.InterpolationFilter == Av1InterpolationFilter.Switchable;
             Av1InterpolationFilter defaultFilter = isSwitchable ? Av1InterpolationFilter.Regular : frameHeader.InterpolationFilter;
-            SingleReferenceSearchState search = new(defaultFilter);
+
+            // The block workspace holds the transform decisions of the winner and the saved winner. This search does not run again
+            // inside itself, so one set of slots serves each search.
+            Span<Av1EncoderTransformBlockState> winnerStates = this.state.BlockWorkspace.SingleReferenceWinnerStates;
+            Span<Av1TransformSize> winnerSizes = this.state.BlockWorkspace.SingleReferenceWinnerSizes;
+            SingleReferenceSearchState search = new(defaultFilter, winnerStates, winnerSizes);
             SingleReferenceMotionSearch motionSearch = this.CreateSingleReferenceSearch(
                 writer,
                 in tables,
@@ -6159,7 +6168,7 @@ internal static partial class Av1IntraSuperblockEncoder
                             Span<int> discardedRedCoefficients = selectedRedCoefficients;
                             selectedRedCoefficients = spareRedCoefficients;
                             spareRedCoefficients = discardedRedCoefficients;
-                            search.RestoreWinner();
+                            search.RestoreWinner(winnerStates, winnerSizes);
                         }
                     }
 
@@ -6428,7 +6437,7 @@ internal static partial class Av1IntraSuperblockEncoder
                 lastTrialVerticalFilter = verticalFilter;
                 if (entryPending)
                 {
-                    search.SaveWinner();
+                    search.SaveWinner(winnerStates, winnerSizes);
                 }
 
                 int simplePredictionRate = commonPredictionRate + filterRate +
@@ -6563,7 +6572,9 @@ internal static partial class Av1IntraSuperblockEncoder
                         in candidateLumaStatesStorage,
                         in candidateLumaSizesStorage,
                         in candidateBlueStateStorage,
-                        in candidateRedStateStorage);
+                        in candidateRedStateStorage,
+                        winnerStates,
+                        winnerSizes);
 
                     // The first winner of a new-motion entry keeps the earlier winner in the spare buffers until the final vector test of the
                     // entry.
@@ -6709,7 +6720,9 @@ internal static partial class Av1IntraSuperblockEncoder
                             in motionLumaStates,
                             in motionLumaSizes,
                             in motionBlueState,
-                            in motionRedState);
+                            in motionRedState,
+                            winnerStates,
+                            winnerSizes);
 
                         // The first winner of a new-motion entry keeps the earlier winner in the spare buffers until the entry's
                         // final vector test.
@@ -6951,7 +6964,9 @@ internal static partial class Av1IntraSuperblockEncoder
                     in interIntraLumaStates,
                     in interIntraLumaSizes,
                     in interIntraBlueState,
-                    in interIntraRedState);
+                    in interIntraRedState,
+                    winnerStates,
+                    winnerSizes);
 
                 // The first winner of a new-motion entry keeps the earlier winner in the spare buffers until the entry's
                 // final vector test.
@@ -6979,7 +6994,7 @@ internal static partial class Av1IntraSuperblockEncoder
                 }
             }
 
-            search.Winner.WriteDecisions(ref modeInfo, ref block, selectedStates);
+            search.Winner.WriteDecisions(ref modeInfo, ref block, selectedStates, winnerStates, winnerSizes);
             selectedVector = search.Winner.Vector;
             return search.Winner.Statistics;
         }

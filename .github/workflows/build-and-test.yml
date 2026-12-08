@@ -239,6 +239,16 @@ jobs:
         env:
           SIXLABORS_TESTING_PREVIEW: True
 
+      # Record the memory, swap and CPU load of the macOS runner every 15 seconds while the tests run.
+      # The sampler keeps running after this step. The runner stops it when the job ends.
+      - name: Start macOS Resource Sampler
+        if: ${{ runner.os == 'macOS' }}
+        shell: bash
+        run: |
+          mkdir -p tests/TestTimings
+          sysctl hw.memsize hw.ncpu hw.perflevel0.physicalcpu hw.perflevel1.physicalcpu > tests/TestTimings/macos_resources.txt 2>&1 || true
+          nohup bash -c 'while true; do echo "=== $(date -u +%H:%M:%S)"; sysctl vm.swapusage; memory_pressure -Q; vm_stat | head -8; uptime; sleep 15; done' >> tests/TestTimings/macos_resources.txt 2>&1 &
+
       - name: DotNet Test
         if: ${{ matrix.options.sdk-preview != true }}
         shell: pwsh

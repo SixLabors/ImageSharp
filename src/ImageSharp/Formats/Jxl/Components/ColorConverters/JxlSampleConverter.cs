@@ -1146,39 +1146,68 @@ internal static class JxlSampleConverter
     }
 
     /// <summary>
-    /// Normalizes integer samples with single-precision multiplication when the main image has fewer than 23 bits per sample.
+    /// Normalizes integer samples by the largest code when the main image has fewer than 23 bits per sample.
     /// </summary>
+    /// <remarks>
+    /// Each sample converts to float first. The scalar form then divides by the largest code as a float. The vector forms use the
+    /// two-part reciprocal of the same float. For every channel depth from 1 through 31 bits, both forms give the same float.
+    /// </remarks>
     public readonly struct IntegerOperator : IConversionOperator<int, float, IntegerOperator>
     {
         /// <summary>
-        /// The single-precision reciprocal of the largest unsigned sample code at the declared precision.
+        /// The largest unsigned sample code at the declared precision.
         /// </summary>
-        private readonly float factor;
+        private readonly float maximum;
+
+        /// <summary>
+        /// The high part of the reciprocal of <see cref="maximum"/>.
+        /// </summary>
+        private readonly float high;
+
+        /// <summary>
+        /// The low part of the reciprocal of <see cref="maximum"/>.
+        /// </summary>
+        private readonly float low;
 
         /// <summary>
         /// Initializes a new instance of the <see cref="IntegerOperator"/> struct.
         /// </summary>
         /// <param name="bitsPerSample">The channel's validated integer precision from 1 through 31 bits.</param>
-        public IntegerOperator(int bitsPerSample) => this.factor = (float)(1D / ((1U << bitsPerSample) - 1U));
+        public IntegerOperator(int bitsPerSample)
+        {
+            this.maximum = (1 << bitsPerSample) - 1;
+            Numerics.GetReciprocalParts(this.maximum, out this.high, out this.low);
+        }
 
         /// <inheritdoc />
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        public static float Invoke(int value, in IntegerOperator state) => value * state.factor;
+        public static float Invoke(int value, in IntegerOperator state) => value / state.maximum;
 
         /// <inheritdoc />
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public static Vector128<float> Invoke(Vector128<int> value, in IntegerOperator state)
-            => Vector128.ConvertToSingle(value) * Vector128.Create(state.factor);
+            => Vector128_.DivideByReciprocalParts(
+                Vector128.ConvertToSingle(value),
+                Vector128.Create(state.maximum),
+                Vector128.Create(state.high),
+                Vector128.Create(state.low));
 
         /// <inheritdoc />
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public static Vector256<float> Invoke(Vector256<int> value, in IntegerOperator state)
-            => Vector256.ConvertToSingle(value) * Vector256.Create(state.factor);
+            => Vector256_.DivideByReciprocalParts(
+                Vector256.ConvertToSingle(value),
+                Vector256.Create(state.maximum),
+                Vector256.Create(state.high),
+                Vector256.Create(state.low));
 
         /// <inheritdoc />
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public static Vector512<float> Invoke(Vector512<int> value, in IntegerOperator state)
-            => Vector512.ConvertToSingle(value) * Vector512.Create(state.factor);
+            => Vector512_.DivideByReciprocalParts(
+                Vector512.ConvertToSingle(value),
+                Vector512.Create(state.high),
+                Vector512.Create(state.low));
     }
 
     /// <summary>

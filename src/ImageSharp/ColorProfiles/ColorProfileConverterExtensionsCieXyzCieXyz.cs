@@ -73,10 +73,10 @@ public static class ColorProfileConverterExtensionsCieXyzCieXyz
         Guard.DestinationShouldNotBeTooShort(source, destination, nameof(destination));
         ColorConversionOptions options = converter.Options;
 
-        // Reuse one 3 KiB XYZ block for the complete span. Row callers need no allocator rental.
-        // Each block contains sixteen complete Vector512 component batches, or smaller SIMD batches.
+        // Reuse one 768-byte XYZ block for the complete span. Row callers need no allocator rental.
+        // Each block contains four complete Vector512 component batches, or smaller SIMD batches.
         // The source conversion writes every component before adaptation or destination conversion reads it.
-        Unsafe.SkipInit(out InlineArray256<CieXyz> storage);
+        Unsafe.SkipInit(out InlineArray64<CieXyz> storage);
         Span<CieXyz> connection = storage;
         (CieXyz From, CieXyz To) whitePoints = converter.GetChromaticAdaptionWhitePoints<TFrom, TTo>();
 

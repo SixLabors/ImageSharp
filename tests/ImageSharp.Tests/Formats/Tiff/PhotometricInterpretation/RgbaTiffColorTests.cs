@@ -74,7 +74,8 @@ public class RgbaTiffColorTests : PhotometricInterpretationTestBase
 
         // Every code is an eight-bit value times 257, giving exact expected target bytes.
         // The three-sample period crosses complete 32-pixel ushort groups and the final scalar tail.
-        ReadOnlySpan<ushort> samplePixels = [16448, 8224, 4112, 32896, 0, 0, 0, 0, 51400, 25700, 12850, 65535];
+        // The second pixel has RGB under zero alpha. TIFF gives associated samples with zero alpha no color.
+        ReadOnlySpan<ushort> samplePixels = [16448, 8224, 4112, 32896, 4112, 8224, 16448, 0, 51400, 25700, 12850, 65535];
         ushort[] samples = new ushort[width * 4];
 
         for (int x = 0; x < width; x++)
@@ -95,6 +96,8 @@ public class RgbaTiffColorTests : PhotometricInterpretationTestBase
         using Image<Rgba32> bigRgba32 = new(width, 1);
         using Image<Rgba32P> littleRgba32P = new(width, 1);
         using Image<Rgba32P> bigRgba32P = new(width, 1);
+        using Image<Rgba64P> littleRgba64P = new(width, 1);
+        using Image<Rgba64P> bigRgba64P = new(width, 1);
 
         using TiffRgba64LittleEndianDecoder<Rgba32> littleDecoder = new(Configuration.Default, associated);
         littleDecoder.Decode(littleEndian, littleRgba32.Frames.RootFrame.PixelBuffer, 0, 0, width, 1);
@@ -110,12 +113,19 @@ public class RgbaTiffColorTests : PhotometricInterpretationTestBase
             Configuration.Default,
             extraSamplesType == TiffExtraSampleType.AssociatedAlphaData).Decode(bigEndian, bigRgba32P.Frames.RootFrame.PixelBuffer, 0, 0, width, 1);
 
+        using TiffRgba64LittleEndianDecoder<Rgba64P> littleWordDecoder = new(Configuration.Default, associated);
+        littleWordDecoder.Decode(littleEndian, littleRgba64P.Frames.RootFrame.PixelBuffer, 0, 0, width, 1);
+
+        new TiffRgba64BigEndianDecoder<Rgba64P>(
+            Configuration.Default,
+            extraSamplesType == TiffExtraSampleType.AssociatedAlphaData).Decode(bigEndian, bigRgba64P.Frames.RootFrame.PixelBuffer, 0, 0, width, 1);
+
         for (int x = 0; x < width; x++)
         {
             Rgba32 expected = (x % 3) switch
             {
                 0 => associated ? new Rgba32(128, 64, 32, 128) : new Rgba32(64, 32, 16, 128),
-                1 => new Rgba32(0, 0, 0, 0),
+                1 => associated ? new Rgba32(0, 0, 0, 0) : new Rgba32(16, 32, 64, 0),
                 _ => new Rgba32(200, 100, 50, 255)
             };
 
@@ -126,10 +136,21 @@ public class RgbaTiffColorTests : PhotometricInterpretationTestBase
                 _ => new Rgba32P(200, 100, 50, 255)
             };
 
+            // Associated words are stored unchanged, except that zero alpha clears RGB.
+            // Straight words are multiplied by alpha and rounded to the nearest word.
+            Rgba64P expectedWords = (x % 3) switch
+            {
+                0 => associated ? new Rgba64P(16448, 8224, 4112, 32896) : new Rgba64P(8256, 4128, 2064, 32896),
+                1 => new Rgba64P(0, 0, 0, 0),
+                _ => new Rgba64P(51400, 25700, 12850, 65535)
+            };
+
             Assert.Equal(expected, littleRgba32[x, 0]);
             Assert.Equal(expected, bigRgba32[x, 0]);
             Assert.Equal(expectedAssociated, littleRgba32P[x, 0]);
             Assert.Equal(expectedAssociated, bigRgba32P[x, 0]);
+            Assert.Equal(expectedWords, littleRgba64P[x, 0]);
+            Assert.Equal(expectedWords, bigRgba64P[x, 0]);
         }
     }
 }

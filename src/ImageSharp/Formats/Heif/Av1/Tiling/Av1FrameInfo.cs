@@ -605,9 +605,9 @@ internal sealed partial class Av1FrameInfo : IDisposable
     /// Gets the mode information record covering the specified frame-relative mode information position.
     /// </summary>
     /// <param name="modeInfoPosition">The frame-relative position in 4x4 mode-information units.</param>
-    /// <returns>The mode information covering the position.</returns>
-    public Av1BlockModeInfo GetModeInfoAt(Point modeInfoPosition)
-        => this.GetModeInfoByStorageIndex(this.modeInfoMap[modeInfoPosition]);
+    /// <returns>A read-only reference to the stored mode information covering the position.</returns>
+    public ref readonly Av1BlockModeInfo GetModeInfoAt(Point modeInfoPosition)
+        => ref this.GetModeInfoByStorageIndex(this.modeInfoMap[modeInfoPosition]);
 
     /// <summary>
     /// Gets the mode information records parsed for the specified superblock in bitstream order.

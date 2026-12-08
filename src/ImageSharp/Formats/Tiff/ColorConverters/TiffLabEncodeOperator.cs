@@ -17,7 +17,9 @@ internal readonly struct TiffLabEncodeOperator : ITiffColorOperator<float>
     private readonly float chromaMinimum;
     private readonly float chromaMaximum;
     private readonly int codeMask;
-    private readonly float codeScale;
+    private readonly float codeMaximum;
+    private readonly float codeHigh;
+    private readonly float codeLow;
 
     /// <summary>
     /// Initializes a new instance of the <see cref="TiffLabEncodeOperator"/> struct.
@@ -30,7 +32,11 @@ internal readonly struct TiffLabEncodeOperator : ITiffColorOperator<float>
         this.chromaMinimum = sixteenBit ? short.MinValue : sbyte.MinValue;
         this.chromaMaximum = sixteenBit ? short.MaxValue : sbyte.MaxValue;
         this.codeMask = sixteenBit ? ushort.MaxValue : byte.MaxValue;
-        this.codeScale = 1F / this.codeMask;
+        this.codeMaximum = this.codeMask;
+
+        // The vector forms divide the stored codes by the largest code with the two-part reciprocal. For these integer codes,
+        // this gives the same float as the scalar division.
+        Numerics.GetReciprocalParts(this.codeMaximum, out this.codeHigh, out this.codeLow);
     }
 
     /// <inheritdoc />
@@ -43,12 +49,12 @@ internal readonly struct TiffLabEncodeOperator : ITiffColorOperator<float>
         c0 *= 1F / 100F;
 
         // Round chroma in signed sample units, then keep the low eight or sixteen two's-complement bits.
-        // The shared integer packer expects normalized unsigned values, so apply the reciprocal unsigned maximum last.
+        // The shared integer packer expects normalized unsigned values, so the code divides by the unsigned maximum last.
         c1 = ((int)MathF.Round(ColorNumerics.ClampToFinite(c1 * this.chromaScale, this.chromaMinimum, this.chromaMaximum)) & this.codeMask)
-            * this.codeScale;
+            / this.codeMaximum;
 
         c2 = ((int)MathF.Round(ColorNumerics.ClampToFinite(c2 * this.chromaScale, this.chromaMinimum, this.chromaMaximum)) & this.codeMask)
-            * this.codeScale;
+            / this.codeMaximum;
     }
 
     /// <inheritdoc />
@@ -60,7 +66,9 @@ internal readonly struct TiffLabEncodeOperator : ITiffColorOperator<float>
         Vector128<float> minimum = Vector128.Create(this.chromaMinimum);
         Vector128<float> maximum = Vector128.Create(this.chromaMaximum);
         Vector128<int> mask = Vector128.Create(this.codeMask);
-        Vector128<float> codeScale = Vector128.Create(this.codeScale);
+        Vector128<float> codeMaximum = Vector128.Create(this.codeMaximum);
+        Vector128<float> codeHigh = Vector128.Create(this.codeHigh);
+        Vector128<float> codeLow = Vector128.Create(this.codeLow);
 
         c0 *= Vector128.Create(1F / 100F);
 
@@ -69,8 +77,8 @@ internal readonly struct TiffLabEncodeOperator : ITiffColorOperator<float>
         Vector128<int> b = Vector128_.ConvertToInt32RoundToEven(ColorNumerics.ClampToFinite(c2 * scale, minimum, maximum));
 
         // Normalize the unsigned codes for the same final packer used by the scalar path.
-        c1 = Vector128.ConvertToSingle(a & mask) * codeScale;
-        c2 = Vector128.ConvertToSingle(b & mask) * codeScale;
+        c1 = Vector128_.DivideByReciprocalParts(Vector128.ConvertToSingle(a & mask), codeMaximum, codeHigh, codeLow);
+        c2 = Vector128_.DivideByReciprocalParts(Vector128.ConvertToSingle(b & mask), codeMaximum, codeHigh, codeLow);
     }
 
     /// <inheritdoc />
@@ -82,7 +90,9 @@ internal readonly struct TiffLabEncodeOperator : ITiffColorOperator<float>
         Vector256<float> minimum = Vector256.Create(this.chromaMinimum);
         Vector256<float> maximum = Vector256.Create(this.chromaMaximum);
         Vector256<int> mask = Vector256.Create(this.codeMask);
-        Vector256<float> codeScale = Vector256.Create(this.codeScale);
+        Vector256<float> codeMaximum = Vector256.Create(this.codeMaximum);
+        Vector256<float> codeHigh = Vector256.Create(this.codeHigh);
+        Vector256<float> codeLow = Vector256.Create(this.codeLow);
 
         c0 *= Vector256.Create(1F / 100F);
 
@@ -91,8 +101,8 @@ internal readonly struct TiffLabEncodeOperator : ITiffColorOperator<float>
         Vector256<int> b = Vector256_.ConvertToInt32RoundToEven(ColorNumerics.ClampToFinite(c2 * scale, minimum, maximum));
 
         // Normalize the unsigned codes for the same final packer used by the scalar path.
-        c1 = Vector256.ConvertToSingle(a & mask) * codeScale;
-        c2 = Vector256.ConvertToSingle(b & mask) * codeScale;
+        c1 = Vector256_.DivideByReciprocalParts(Vector256.ConvertToSingle(a & mask), codeMaximum, codeHigh, codeLow);
+        c2 = Vector256_.DivideByReciprocalParts(Vector256.ConvertToSingle(b & mask), codeMaximum, codeHigh, codeLow);
     }
 
     /// <inheritdoc />
@@ -104,7 +114,8 @@ internal readonly struct TiffLabEncodeOperator : ITiffColorOperator<float>
         Vector512<float> minimum = Vector512.Create(this.chromaMinimum);
         Vector512<float> maximum = Vector512.Create(this.chromaMaximum);
         Vector512<int> mask = Vector512.Create(this.codeMask);
-        Vector512<float> codeScale = Vector512.Create(this.codeScale);
+        Vector512<float> codeHigh = Vector512.Create(this.codeHigh);
+        Vector512<float> codeLow = Vector512.Create(this.codeLow);
 
         c0 *= Vector512.Create(1F / 100F);
 
@@ -113,7 +124,7 @@ internal readonly struct TiffLabEncodeOperator : ITiffColorOperator<float>
         Vector512<int> b = Vector512_.ConvertToInt32RoundToEven(ColorNumerics.ClampToFinite(c2 * scale, minimum, maximum));
 
         // Normalize the unsigned codes for the same final packer used by the scalar path.
-        c1 = Vector512.ConvertToSingle(a & mask) * codeScale;
-        c2 = Vector512.ConvertToSingle(b & mask) * codeScale;
+        c1 = Vector512_.DivideByReciprocalParts(Vector512.ConvertToSingle(a & mask), codeHigh, codeLow);
+        c2 = Vector512_.DivideByReciprocalParts(Vector512.ConvertToSingle(b & mask), codeHigh, codeLow);
     }
 }

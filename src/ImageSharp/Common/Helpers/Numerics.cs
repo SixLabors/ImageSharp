@@ -28,6 +28,64 @@ internal static class Numerics
     private const int ShuffleAlphaControl = 0b_11_11_11_11;
 
     /// <summary>
+    /// The largest byte value as a float: the divisor that <see cref="ByteReciprocalHigh"/> and <see cref="ByteReciprocalLow"/>
+    /// replace in the vector <c>DivideByReciprocalParts</c> methods.
+    /// </summary>
+    public const float ByteMaximum = byte.MaxValue;
+
+    /// <summary>
+    /// The high part of 1 / 255: the double reciprocal rounded to float.
+    /// </summary>
+    /// <remarks>
+    /// <c>FusedMultiplyAdd(x, ByteReciprocalHigh, x * ByteReciprocalLow)</c> gives the same float as <c>x / 255F</c> for each
+    /// integer x from 0 to 255. A multiply by the high part alone can differ in the last bit.
+    /// </remarks>
+    public const float ByteReciprocalHigh = (float)(1D / ByteMaximum);
+
+    /// <summary>
+    /// The low part of 1 / 255: the double reciprocal minus <see cref="ByteReciprocalHigh"/>, rounded to float.
+    /// </summary>
+    public const float ByteReciprocalLow = (float)((1D / ByteMaximum) - ByteReciprocalHigh);
+
+    /// <summary>
+    /// The largest 16-bit unsigned value as a float: the divisor that <see cref="UInt16ReciprocalHigh"/> and
+    /// <see cref="UInt16ReciprocalLow"/> replace in the vector <c>DivideByReciprocalParts</c> methods.
+    /// </summary>
+    public const float UInt16Maximum = ushort.MaxValue;
+
+    /// <summary>
+    /// The high part of 1 / 65535: the double reciprocal rounded to float.
+    /// </summary>
+    /// <remarks>
+    /// <c>FusedMultiplyAdd(x, UInt16ReciprocalHigh, x * UInt16ReciprocalLow)</c> gives the same float as <c>x / 65535F</c> for
+    /// each integer x from 0 to 65535. A multiply by the high part alone can differ in the last bit.
+    /// </remarks>
+    public const float UInt16ReciprocalHigh = (float)(1D / UInt16Maximum);
+
+    /// <summary>
+    /// The low part of 1 / 65535: the double reciprocal minus <see cref="UInt16ReciprocalHigh"/>, rounded to float.
+    /// </summary>
+    public const float UInt16ReciprocalLow = (float)((1D / UInt16Maximum) - UInt16ReciprocalHigh);
+
+    /// <summary>
+    /// Gets the reciprocal of a divisor in two float parts for the vector <c>DivideByReciprocalParts</c> methods.
+    /// </summary>
+    /// <remarks>
+    /// The high part is the double reciprocal rounded to float. The low part is the rest of the double reciprocal, rounded to float.
+    /// Their sum is the reciprocal with about 48 significant bits. <see cref="ByteReciprocalHigh"/> and
+    /// <see cref="UInt16ReciprocalHigh"/> hold the same parts for 255 and 65535 as constants.
+    /// </remarks>
+    /// <param name="divisor">The divisor.</param>
+    /// <param name="high">The high part of the reciprocal.</param>
+    /// <param name="low">The low part of the reciprocal.</param>
+    public static void GetReciprocalParts(float divisor, out float high, out float low)
+    {
+        double reciprocal = 1D / divisor;
+        high = (float)reciprocal;
+        low = (float)(reciprocal - high);
+    }
+
+    /// <summary>
     /// Determine the Greatest CommonDivisor (GCD) of two numbers.
     /// </summary>
     /// <param name="a">The first value.</param>

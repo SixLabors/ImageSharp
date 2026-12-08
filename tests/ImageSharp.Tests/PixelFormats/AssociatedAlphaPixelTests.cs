@@ -64,6 +64,21 @@ public class Rgba32PTests : AssociatedAlphaPixelTests<Rgba32P>
 }
 
 /// <summary>
+/// Tests the <see cref="Rgba64P"/> pixel format.
+/// </summary>
+public class Rgba64PTests : AssociatedAlphaPixelTests<Rgba64P>
+{
+    [Fact]
+    public void WordLayoutAndPackedValue()
+    {
+        Rgba64P[] pixels = [new((ushort)0x0201, 0x0403, 0x0605, 0x0807)];
+
+        Assert.Equal(new ushort[] { 0x0201, 0x0403, 0x0605, 0x0807 }, MemoryMarshal.Cast<Rgba64P, ushort>(pixels.AsSpan()).ToArray());
+        Assert.Equal(0x0807_0605_0403_0201UL, pixels[0].PackedValue);
+    }
+}
+
+/// <summary>
 /// Tests the <see cref="Bgra32P"/> pixel format.
 /// </summary>
 public class Bgra32PTests : AssociatedAlphaPixelTests<Bgra32P>

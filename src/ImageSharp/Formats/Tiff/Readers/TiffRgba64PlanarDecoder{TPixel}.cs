@@ -38,10 +38,11 @@ internal sealed class TiffRgba64PlanarDecoder<TPixel> : TiffBasePlanarColorDecod
     public override void Decode(IMemoryOwner<byte>[] data, Buffer2D<TPixel> pixels, int left, int top, int width, int height)
     {
         // Each plane supplies one 16-bit value per pixel. Thirty-two pixels fill one 512-bit register per plane.
-        InlineArray32<Rgba64> sampleBuffer = default;
-        InlineArray32<Vector4> vectorBuffer = default;
+        // The 128-pixel sample buffer (1 KiB) holds four of those groups, so each bulk conversion call covers several groups.
+        // Both branches convert the stored words directly with PixelOperations, so only ICC needs a vector row.
+        InlineArray128<Rgba64> sampleBuffer = default;
         Span<Rgba64> samples = sampleBuffer;
-        Span<Vector4> vectors = this.GetColorBuffer(this.configuration, width, vectorBuffer);
+        Span<Vector4> vectors = this.GetColorBuffer(this.configuration, width, []);
         ReadOnlySpan<byte> red = data[0].GetSpan();
         ReadOnlySpan<byte> green = data[1].GetSpan();
         ReadOnlySpan<byte> blue = data[2].GetSpan();
@@ -50,7 +51,6 @@ internal sealed class TiffRgba64PlanarDecoder<TPixel> : TiffBasePlanarColorDecod
         TiffRgba64Store store = default;
         TiffRgba64PlanarOperator colorOperator = default;
         int rowOffset = 0;
-        PixelAlphaRepresentation alphaRepresentation = this.associated ? PixelAlphaRepresentation.Associated : PixelAlphaRepresentation.Unassociated;
 
         for (int y = top; y < top + height; y++)
         {
@@ -76,10 +76,14 @@ internal sealed class TiffRgba64PlanarDecoder<TPixel> : TiffBasePlanarColorDecod
                         colorOperator,
                         store);
 
-                    Span<Vector4> vectorBlock = this.GetColorBlock(vectors, x, count);
-                    PixelOperations<Rgba64>.Instance.ToUnassociatedScaledVector4(this.configuration, sampleBlock, vectorBlock);
+                    // The words are associated RGBA in Rgba64P layout. Each destination format converts them in one bulk call.
+                    // ICC stages them as straight vectors instead, so the completed row is unassociated in both branches.
+                    ReadOnlySpan<Rgba64P> associatedBlock = MemoryMarshal.Cast<ushort, Rgba64P>(nativeBlock);
 
-                    this.StoreColorVectors(this.configuration, vectorBlock, pixelRow.Slice(x, count), alphaRepresentation);
+                    if (!this.TryStoreColorPixels(this.configuration, associatedBlock, vectors, x))
+                    {
+                        PixelOperations<TPixel>.Instance.FromRgba64P(this.configuration, associatedBlock, pixelRow.Slice(x, count));
+                    }
                 }
                 else
                 {
@@ -100,7 +104,7 @@ internal sealed class TiffRgba64PlanarDecoder<TPixel> : TiffBasePlanarColorDecod
                 }
             }
 
-            this.CompleteColorRow(this.configuration, vectors, pixelRow, alphaRepresentation);
+            this.CompleteColorRow(this.configuration, vectors, pixelRow, PixelAlphaRepresentation.Unassociated);
 
             rowOffset += width * sizeof(ushort);
         }

@@ -54,6 +54,11 @@ public partial class PixelOperationsTests
         AssertRgbaVectorFrom<Rgba32P>(
             RgbaVector.FromRgba32P,
             (s, d) => PixelOperations<RgbaVector>.Instance.FromRgba32P(Configuration.Default, s, d.GetSpan()));
+
+        // RgbaVector stores straight alpha, so the single-pixel form is the straight scaled vector of the source.
+        AssertRgbaVectorFrom<Rgba64P>(
+            source => RgbaVector.FromUnassociatedScaledVector4(source.ToUnassociatedScaledVector4()),
+            (s, d) => PixelOperations<RgbaVector>.Instance.FromRgba64P(Configuration.Default, s, d.GetSpan()));
     }
 
     /// <summary>

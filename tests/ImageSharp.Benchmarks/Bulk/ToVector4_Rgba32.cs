@@ -168,4 +168,36 @@ public class ToVector4_Rgba32 : ToVector4<Rgba32>
     | HwIntrinsics                | 2048  |   361.42 ns |  35.576 ns |  1.950 ns |         - |
     | PixelOperations_Specialized | 2048  |   374.82 ns |  33.371 ns |  1.829 ns |         - |
     */
+
+    /* Results 08.12.2026
+BenchmarkDotNet v0.15.8, Windows 11 (10.0.26300.10075)
+AMD RYZEN AI MAX+ 395 w/ Radeon 8060S 3.00GHz, 1 CPU, 32 logical and 16 physical cores
+.NET SDK 11.0.100
+  [Host]     : .NET 10.0.15 (10.0.15, 10.0.1526.53008), X64 RyuJIT x86-64-v4
+  Job-RCQXAA : .NET 10.0.15 (10.0.15, 10.0.1526.53008), X64 RyuJIT x86-64-v4
+
+Arguments=/p:DebugType=portable  IterationCount=3  LaunchCount=1
+WarmupCount=3
+
+| Method                      | Count | Mean         | Error       | StdDev     | Gen0   | Allocated |
+|---------------------------- |------ |-------------:|------------:|-----------:|-------:|----------:|
+| PixelOperations_Base        | 7     |    14.050 ns |   1.3084 ns |  0.0717 ns | 0.0014 |      24 B |
+| HwIntrinsics                | 7     |     7.896 ns |   1.5085 ns |  0.0827 ns |      - |         - |
+| PixelOperations_Specialized | 7     |    14.101 ns |  11.6223 ns |  0.6371 ns |      - |         - |
+| PixelOperations_Base        | 16    |    24.116 ns |  70.9826 ns |  3.8908 ns | 0.0014 |      24 B |
+| HwIntrinsics                | 16    |     7.084 ns |   2.8818 ns |  0.1580 ns |      - |         - |
+| PixelOperations_Specialized | 16    |    15.034 ns |   0.3429 ns |  0.0188 ns |      - |         - |
+| PixelOperations_Base        | 64    |    57.514 ns |   8.1221 ns |  0.4452 ns | 0.0014 |      24 B |
+| HwIntrinsics                | 64    |    12.131 ns |   2.6929 ns |  0.1476 ns |      - |         - |
+| PixelOperations_Specialized | 64    |    17.144 ns |   1.6972 ns |  0.0930 ns |      - |         - |
+| PixelOperations_Base        | 67    |    59.549 ns |   6.0900 ns |  0.3338 ns | 0.0014 |      24 B |
+| HwIntrinsics                | 67    |    13.341 ns |   0.5664 ns |  0.0310 ns |      - |         - |
+| PixelOperations_Specialized | 67    |    17.971 ns |   2.3909 ns |  0.1311 ns |      - |         - |
+| PixelOperations_Base        | 256   |   218.609 ns |  45.3175 ns |  2.4840 ns | 0.0014 |      24 B |
+| HwIntrinsics                | 256   |    27.841 ns |   2.6400 ns |  0.1447 ns |      - |         - |
+| PixelOperations_Specialized | 256   |    31.934 ns |   3.3825 ns |  0.1854 ns |      - |         - |
+| PixelOperations_Base        | 2048  | 1,649.322 ns | 337.9792 ns | 18.5258 ns |      - |      24 B |
+| HwIntrinsics                | 2048  |   156.720 ns |  11.4408 ns |  0.6271 ns |      - |         - |
+| PixelOperations_Specialized | 2048  |   164.420 ns |  29.7959 ns |  1.6332 ns |      - |         - |
+*/
 }

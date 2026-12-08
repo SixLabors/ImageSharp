@@ -74,8 +74,9 @@ public class Av1MotionModeInfoTests
             ColumnIndex = 0,
             RowIndex = 2,
             AvailableAbove = true,
-            AboveModeInfo = aboveModeInfo,
         };
+
+        partitionInfo.PopulateModeInfoNeighbors(sequenceHeader.ColorConfig);
 
         using Av1SymbolWriter writer = new(Configuration.Default, updateCdf: true);
         Span<byte> output = writer.GetTileBuffer();

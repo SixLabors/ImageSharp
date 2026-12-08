@@ -4,6 +4,7 @@
 using System.Runtime.CompilerServices;
 using System.Runtime.Intrinsics;
 using SixLabors.ImageSharp.ColorProfiles;
+using SixLabors.ImageSharp.Common.Helpers;
 using SixLabors.ImageSharp.Metadata.Profiles.Icc;
 
 namespace SixLabors.ImageSharp.Formats.Jpeg.Components;
@@ -86,6 +87,8 @@ internal abstract partial class JpegColorConverterBase
             ref Vector128<float> c2,
             ref Vector128<float> c3,
             Vector128<float> maximumValue,
+            Vector128<float> high,
+            Vector128<float> low,
             Vector128<float> halfValue,
             IccColorSpaceType profileSpace)
         {
@@ -93,9 +96,9 @@ internal abstract partial class JpegColorConverterBase
             // Center chroma on the integer JPEG midpoint before normalization: 128/255 is not the model's 0.5.
             if (profileSpace == IccColorSpaceType.YCbCr)
             {
-                c0 /= maximumValue;
-                c1 /= maximumValue;
-                c2 /= maximumValue;
+                c0 = Vector128_.DivideByReciprocalParts(c0, maximumValue, high, low);
+                c1 = Vector128_.DivideByReciprocalParts(c1, maximumValue, high, low);
+                c2 = Vector128_.DivideByReciprocalParts(c2, maximumValue, high, low);
             }
             else
             {
@@ -103,9 +106,9 @@ internal abstract partial class JpegColorConverterBase
 
                 // The matrix can overshoot the integer JPEG device range. Bound RGB before ICC curves,
                 // but retain its fractional precision until the destination pixel is packed.
-                c0 = ColorNumerics.ClampToFinite(c0 / maximumValue, Vector128<float>.Zero, Vector128<float>.One);
-                c1 = ColorNumerics.ClampToFinite(c1 / maximumValue, Vector128<float>.Zero, Vector128<float>.One);
-                c2 = ColorNumerics.ClampToFinite(c2 / maximumValue, Vector128<float>.Zero, Vector128<float>.One);
+                c0 = ColorNumerics.ClampToFinite(Vector128_.DivideByReciprocalParts(c0, maximumValue, high, low), Vector128<float>.Zero, Vector128<float>.One);
+                c1 = ColorNumerics.ClampToFinite(Vector128_.DivideByReciprocalParts(c1, maximumValue, high, low), Vector128<float>.Zero, Vector128<float>.One);
+                c2 = ColorNumerics.ClampToFinite(Vector128_.DivideByReciprocalParts(c2, maximumValue, high, low), Vector128<float>.Zero, Vector128<float>.One);
             }
         }
 
@@ -117,6 +120,8 @@ internal abstract partial class JpegColorConverterBase
             ref Vector256<float> c2,
             ref Vector256<float> c3,
             Vector256<float> maximumValue,
+            Vector256<float> high,
+            Vector256<float> low,
             Vector256<float> halfValue,
             IccColorSpaceType profileSpace)
         {
@@ -124,9 +129,9 @@ internal abstract partial class JpegColorConverterBase
             // Center chroma on the integer JPEG midpoint before normalization: 128/255 is not the model's 0.5.
             if (profileSpace == IccColorSpaceType.YCbCr)
             {
-                c0 /= maximumValue;
-                c1 /= maximumValue;
-                c2 /= maximumValue;
+                c0 = Vector256_.DivideByReciprocalParts(c0, maximumValue, high, low);
+                c1 = Vector256_.DivideByReciprocalParts(c1, maximumValue, high, low);
+                c2 = Vector256_.DivideByReciprocalParts(c2, maximumValue, high, low);
             }
             else
             {
@@ -134,9 +139,9 @@ internal abstract partial class JpegColorConverterBase
 
                 // The matrix can overshoot the integer JPEG device range. Bound RGB before ICC curves,
                 // but retain its fractional precision until the destination pixel is packed.
-                c0 = ColorNumerics.ClampToFinite(c0 / maximumValue, Vector256<float>.Zero, Vector256<float>.One);
-                c1 = ColorNumerics.ClampToFinite(c1 / maximumValue, Vector256<float>.Zero, Vector256<float>.One);
-                c2 = ColorNumerics.ClampToFinite(c2 / maximumValue, Vector256<float>.Zero, Vector256<float>.One);
+                c0 = ColorNumerics.ClampToFinite(Vector256_.DivideByReciprocalParts(c0, maximumValue, high, low), Vector256<float>.Zero, Vector256<float>.One);
+                c1 = ColorNumerics.ClampToFinite(Vector256_.DivideByReciprocalParts(c1, maximumValue, high, low), Vector256<float>.Zero, Vector256<float>.One);
+                c2 = ColorNumerics.ClampToFinite(Vector256_.DivideByReciprocalParts(c2, maximumValue, high, low), Vector256<float>.Zero, Vector256<float>.One);
             }
         }
 
@@ -148,6 +153,8 @@ internal abstract partial class JpegColorConverterBase
             ref Vector512<float> c2,
             ref Vector512<float> c3,
             Vector512<float> maximumValue,
+            Vector512<float> high,
+            Vector512<float> low,
             Vector512<float> halfValue,
             IccColorSpaceType profileSpace)
         {
@@ -155,9 +162,9 @@ internal abstract partial class JpegColorConverterBase
             // Center chroma on the integer JPEG midpoint before normalization: 128/255 is not the model's 0.5.
             if (profileSpace == IccColorSpaceType.YCbCr)
             {
-                c0 /= maximumValue;
-                c1 /= maximumValue;
-                c2 /= maximumValue;
+                c0 = Vector512_.DivideByReciprocalParts(c0, high, low);
+                c1 = Vector512_.DivideByReciprocalParts(c1, high, low);
+                c2 = Vector512_.DivideByReciprocalParts(c2, high, low);
             }
             else
             {
@@ -165,9 +172,9 @@ internal abstract partial class JpegColorConverterBase
 
                 // The matrix can overshoot the integer JPEG device range. Bound RGB before ICC curves,
                 // but retain its fractional precision until the destination pixel is packed.
-                c0 = ColorNumerics.ClampToFinite(c0 / maximumValue, Vector512<float>.Zero, Vector512<float>.One);
-                c1 = ColorNumerics.ClampToFinite(c1 / maximumValue, Vector512<float>.Zero, Vector512<float>.One);
-                c2 = ColorNumerics.ClampToFinite(c2 / maximumValue, Vector512<float>.Zero, Vector512<float>.One);
+                c0 = ColorNumerics.ClampToFinite(Vector512_.DivideByReciprocalParts(c0, high, low), Vector512<float>.Zero, Vector512<float>.One);
+                c1 = ColorNumerics.ClampToFinite(Vector512_.DivideByReciprocalParts(c1, high, low), Vector512<float>.Zero, Vector512<float>.One);
+                c2 = ColorNumerics.ClampToFinite(Vector512_.DivideByReciprocalParts(c2, high, low), Vector512<float>.Zero, Vector512<float>.One);
             }
         }
 

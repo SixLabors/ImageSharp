@@ -31,6 +31,7 @@ public partial class PixelOperationsTests
     private static void AssertUnsigned16VectorConversions()
     {
         AssertUnsigned16PixelConversions<Rgba64>();
+        AssertUnsigned16PixelConversions<Rgba64P>();
         AssertUnsigned16PixelConversions<Rgb48>();
         AssertUnsigned16PixelConversions<L16>();
         AssertUnsigned16PixelConversions<La32>();
@@ -63,12 +64,15 @@ public partial class PixelOperationsTests
             }
 
             Vector4 sentinel = new(2F, 3F, 4F, 5F);
-            Vector4[] straight = Enumerable.Repeat(sentinel, count + 1).ToArray();
-            Vector4[] associated = straight.ToArray();
+            Vector4[] stored = Enumerable.Repeat(sentinel, count + 1).ToArray();
+            Vector4[] straight = stored.ToArray();
+            Vector4[] associated = stored.ToArray();
             RgbaVector[] floating = new RgbaVector[count];
 
+            // The native and scaled vectors keep the stored alpha representation. Unsigned normalized storage has equal ranges.
             for (int i = 0; i < count; i++)
             {
+                stored[i] = source[i].ToScaledVector4();
                 straight[i] = source[i].ToUnassociatedVector4();
                 associated[i] = source[i].ToAssociatedVector4();
                 floating[i] = RgbaVector.FromUnassociatedScaledVector4(straight[i]);
@@ -78,8 +82,8 @@ public partial class PixelOperationsTests
 
             // TestOperation uses a tolerance for Vector4. These conversions must match the single-pixel arithmetic exactly.
             // Check the source and final destination element too, since neither may change.
-            AssertUnsigned16Extraction(source, straight, (s, d) => operations.ToVector4(Configuration.Default, s, d));
-            AssertUnsigned16Extraction(source, straight, (s, d) => operations.ToScaledVector4(Configuration.Default, s, d));
+            AssertUnsigned16Extraction(source, stored, (s, d) => operations.ToVector4(Configuration.Default, s, d));
+            AssertUnsigned16Extraction(source, stored, (s, d) => operations.ToScaledVector4(Configuration.Default, s, d));
             AssertUnsigned16Extraction(source, straight, (s, d) => operations.ToUnassociatedVector4(Configuration.Default, s, d));
             AssertUnsigned16Extraction(source, straight, (s, d) => operations.ToUnassociatedScaledVector4(Configuration.Default, s, d));
 
@@ -114,7 +118,7 @@ public partial class PixelOperationsTests
     }
 
     /// <summary>
-    /// Checks RGB48 and RGBA64 packing, rounding, and destination bounds with every SIMD width and the scalar fallback.
+    /// Checks RGB48, RGBA64 and associated RGBA64 packing, rounding, and destination bounds with every SIMD width and the scalar fallback.
     /// </summary>
     [Fact]
     public void Unsigned16VectorPackingMatchesSinglePixels() => FeatureTestRunner.RunWithHwIntrinsicsFeature(
@@ -122,12 +126,13 @@ public partial class PixelOperationsTests
         HwIntrinsics.AllowAll | HwIntrinsics.DisableAVX512F | HwIntrinsics.DisableAVX | HwIntrinsics.DisableHWIntrinsic);
 
     /// <summary>
-    /// Checks both layouts that share unsigned 16-bit RGB packing.
+    /// Checks the layouts that share unsigned 16-bit RGB packing.
     /// </summary>
     private static void AssertUnsigned16VectorPacking()
     {
         AssertUnsigned16PixelPacking<Rgb48>();
         AssertUnsigned16PixelPacking<Rgba64>();
+        AssertUnsigned16PixelPacking<Rgba64P>();
     }
 
     /// <summary>
@@ -505,6 +510,64 @@ public abstract class PixelOperationsTests<TPixel> : MeasureFixture
         }
 
         TestOperation(source, expected, (s, d) => this.Operations.ToRgba32PBytes(this.Configuration, s, d.GetSpan(), count));
+    }
+
+    /// <summary>
+    /// Checks packed Rgba64P input against the vector form that matches the alpha representation of the destination.
+    /// </summary>
+    /// <param name="count">The number of pixels.</param>
+    [Theory]
+    [MemberData(nameof(ArraySizesData))]
+    public void FromRgba64PBytes(int count)
+    {
+        byte[] source = CreateByteTestData(count * 8);
+        ReadOnlySpan<Rgba64P> pixels = MemoryMarshal.Cast<byte, Rgba64P>(source);
+        TPixel[] expected = new TPixel[count];
+        bool associatedDestination = TPixel.GetPixelTypeInfo().AlphaRepresentation == PixelAlphaRepresentation.Associated;
+
+        // An associated destination receives the stored associated vector. A straight destination receives the straight vector.
+        // Random bytes include color above alpha, so the test also covers inputs that are not valid associated colors.
+        // A conversion to the same pixel format is a copy, so an Rgba64P destination keeps every stored word.
+        for (int i = 0; i < count; i++)
+        {
+            if (typeof(TPixel) == typeof(Rgba64P))
+            {
+                expected[i] = Unsafe.As<Rgba64P, TPixel>(ref Unsafe.AsRef(in pixels[i]));
+                continue;
+            }
+
+            expected[i] = associatedDestination
+                ? TPixel.FromAssociatedScaledVector4(pixels[i].ToAssociatedScaledVector4())
+                : TPixel.FromUnassociatedScaledVector4(pixels[i].ToUnassociatedScaledVector4());
+        }
+
+        TestOperation(source, expected, (s, d) => this.Operations.FromRgba64PBytes(this.Configuration, s, d.GetSpan(), count));
+    }
+
+    /// <summary>
+    /// Checks packed Rgba64P output against the vector form that matches the alpha representation of the source.
+    /// </summary>
+    /// <param name="count">The number of pixels.</param>
+    [Theory]
+    [MemberData(nameof(ArraySizesData))]
+    public void ToRgba64PBytes(int count)
+    {
+        TPixel[] source = CreatePixelTestData(count);
+        byte[] expected = new byte[count * 8];
+        bool associatedSource = TPixel.GetPixelTypeInfo().AlphaRepresentation == PixelAlphaRepresentation.Associated;
+
+        // A conversion to the same pixel format is a copy, so an Rgba64P source keeps every stored word.
+        for (int i = 0; i < count; i++)
+        {
+            Rgba64P pixel = typeof(TPixel) == typeof(Rgba64P)
+                ? Unsafe.As<TPixel, Rgba64P>(ref source[i])
+                : associatedSource
+                    ? Rgba64P.FromAssociatedScaledVector4(source[i].ToAssociatedScaledVector4())
+                    : Rgba64P.FromUnassociatedScaledVector4(source[i].ToUnassociatedScaledVector4());
+            MemoryMarshal.Write(expected.AsSpan(i * 8), in pixel);
+        }
+
+        TestOperation(source, expected, (s, d) => this.Operations.ToRgba64PBytes(this.Configuration, s, d.GetSpan(), count));
     }
 
     protected Configuration Configuration => Configuration.Default;

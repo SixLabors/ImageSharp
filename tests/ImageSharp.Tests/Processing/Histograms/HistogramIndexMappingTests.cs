@@ -56,8 +56,8 @@ public class HistogramIndexMappingTests
         HistogramIndexMapping mapping = new(0, 7);
         Configuration configuration = Configuration.Default;
         using Histogram<Histogram.CountBin> histogram = new(configuration, mapping, source.Length);
-        Histogram<Histogram.CountBin>.Data buffer = histogram.GetData();
-        ReadOnlySpan<int> indices = buffer.Map(source, new Vector3(1F / 3F));
+        Histogram<Histogram.CountBin>.Samples samples = histogram.GetSamples();
+        ReadOnlySpan<int> indices = samples.Map(source, new Vector3(1F / 3F));
 
         Assert.Equal(ReferenceIndex(float.MaxValue), indices[0]);
         Assert.Equal(ReferenceIndex(float.MinValue), indices[1]);

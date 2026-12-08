@@ -96,11 +96,11 @@ internal static class ColorProfileConverterExtensionsIcc
 
         // Model loading and packing depend on TFrom and TTo; the ICC loop depends only on the configured operator.
         // Keep them separate so Native AOT retains one bulk transform implementation for each operator.
-        // One 4 KiB stack block holds sixteen full Vector512 blocks or sixty-four full Vector128 blocks.
+        // One 1 KiB stack block holds four full Vector512 blocks or sixteen full Vector128 blocks.
         // Reuse it for the whole span, with several SIMD blocks per transform call and no row-sized allocation.
         // The model loader writes every component in the selected block before the transform reads it.
         // Do not clear the scratch storage again before that write.
-        Unsafe.SkipInit(out InlineArray256<Vector4> storage);
+        Unsafe.SkipInit(out InlineArray64<Vector4> storage);
         Span<Vector4> vectors = storage;
 
         while (!source.IsEmpty)

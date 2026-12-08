@@ -144,6 +144,7 @@ internal sealed partial class Av1FirstPass<TSample, TOperator> : IDisposable
     private readonly FrameStatistics[] unitStatistics;
     private readonly int[] rawMotionErrors;
     private readonly int[] waveletEnergies;
+    private readonly int[] waveletScratch = new int[WaveletScratchLength];
     private readonly short[] residual = new short[MacroblockArea];
     private readonly int[] transformed = new int[16];
     private readonly int[] quantized = new int[16];

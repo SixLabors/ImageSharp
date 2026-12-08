@@ -271,7 +271,9 @@ internal abstract partial class WebpColorConverterBase
             Vector128<int> c0,
             Vector128<int> c1,
             Vector128<int> c2,
-            Vector128<float> maximum,
+            Vector128<float> divisor,
+            Vector128<float> high,
+            Vector128<float> low,
             IccColorSpaceType profileSpace,
             out Vector128<float> p0,
             out Vector128<float> p1,
@@ -291,9 +293,9 @@ internal abstract partial class WebpColorConverterBase
                 c2 = Vector128.WidenLower(s2).AsInt32();
             }
 
-            p0 = Vector128.ConvertToSingle(c0) / maximum;
-            p1 = Vector128.ConvertToSingle(c1) / maximum;
-            p2 = Vector128.ConvertToSingle(c2) / maximum;
+            p0 = Vector128_.DivideByReciprocalParts(Vector128.ConvertToSingle(c0), divisor, high, low);
+            p1 = Vector128_.DivideByReciprocalParts(Vector128.ConvertToSingle(c1), divisor, high, low);
+            p2 = Vector128_.DivideByReciprocalParts(Vector128.ConvertToSingle(c2), divisor, high, low);
         }
 
         /// <inheritdoc />
@@ -302,7 +304,9 @@ internal abstract partial class WebpColorConverterBase
             Vector256<int> c0,
             Vector256<int> c1,
             Vector256<int> c2,
-            Vector256<float> maximum,
+            Vector256<float> divisor,
+            Vector256<float> high,
+            Vector256<float> low,
             IccColorSpaceType profileSpace,
             out Vector256<float> p0,
             out Vector256<float> p1,
@@ -322,9 +326,9 @@ internal abstract partial class WebpColorConverterBase
                 c2 = Vector256.Create(Vector128.WidenLower(s2), Vector128.WidenUpper(s2)).AsInt32();
             }
 
-            p0 = Vector256.ConvertToSingle(c0) / maximum;
-            p1 = Vector256.ConvertToSingle(c1) / maximum;
-            p2 = Vector256.ConvertToSingle(c2) / maximum;
+            p0 = Vector256_.DivideByReciprocalParts(Vector256.ConvertToSingle(c0), divisor, high, low);
+            p1 = Vector256_.DivideByReciprocalParts(Vector256.ConvertToSingle(c1), divisor, high, low);
+            p2 = Vector256_.DivideByReciprocalParts(Vector256.ConvertToSingle(c2), divisor, high, low);
         }
 
         /// <inheritdoc />
@@ -333,7 +337,8 @@ internal abstract partial class WebpColorConverterBase
             Vector512<int> c0,
             Vector512<int> c1,
             Vector512<int> c2,
-            Vector512<float> maximum,
+            Vector512<float> high,
+            Vector512<float> low,
             IccColorSpaceType profileSpace,
             out Vector512<float> p0,
             out Vector512<float> p1,
@@ -353,9 +358,9 @@ internal abstract partial class WebpColorConverterBase
                 c2 = Vector512.Create(Vector256.WidenLower(s2), Vector256.WidenUpper(s2)).AsInt32();
             }
 
-            p0 = Vector512.ConvertToSingle(c0) / maximum;
-            p1 = Vector512.ConvertToSingle(c1) / maximum;
-            p2 = Vector512.ConvertToSingle(c2) / maximum;
+            p0 = Vector512_.DivideByReciprocalParts(Vector512.ConvertToSingle(c0), high, low);
+            p1 = Vector512_.DivideByReciprocalParts(Vector512.ConvertToSingle(c1), high, low);
+            p2 = Vector512_.DivideByReciprocalParts(Vector512.ConvertToSingle(c2), high, low);
         }
 
         /// <inheritdoc />

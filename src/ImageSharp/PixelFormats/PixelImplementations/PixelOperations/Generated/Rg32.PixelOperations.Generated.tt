@@ -1,6 +1,7 @@
 <#@include file="_Common.ttinclude" #>
 <#@ output extension=".cs" #>
 using System.Runtime.Intrinsics;
+using SixLabors.ImageSharp.Common.Helpers;
 
 namespace SixLabors.ImageSharp.PixelFormats;
 

@@ -651,6 +651,46 @@ internal static class Vector128_
     }
 
     /// <summary>
+    /// Divides each lane by the divisor with the reciprocal in two parts: <c>FusedMultiplyAdd(value, high, value * low)</c>.
+    /// </summary>
+    /// <remarks>
+    /// <para>
+    /// The parts come from <see cref="Numerics.GetReciprocalParts(float, out float, out float)"/>. Their sum has about 48 significant
+    /// bits, and the FMA rounds once. Thus, the result is the same value as <c>value / divisor</c>, except when the exact quotient is
+    /// very near the midpoint between two floats. A zero result can have the other sign.
+    /// </para>
+    /// <para>
+    /// For each integer value, the quotient is never that near when the divisor is 2^n - 1 with n from 1 to 31. The same is true
+    /// when the divisor is 219 or 224 times a power of two. For each float from 2^-64 to 2^16 in magnitude, the quotient is never
+    /// that near when the divisor is 255 or 4095.
+    /// Each value must be finite. For an infinite value, the result is NaN when the low part is zero or negative.
+    /// </para>
+    /// <para>
+    /// The multiply and the FMA cost less than a vector division. Without a hardware FMA, the vector FMA runs one lane at a time
+    /// in software. Thus, the method then divides.
+    /// </para>
+    /// </remarks>
+    /// <param name="value">The values to divide.</param>
+    /// <param name="divisor">The divisor in each lane.</param>
+    /// <param name="high">The high part of the reciprocal of the divisor, in each lane.</param>
+    /// <param name="low">The low part of the reciprocal of the divisor, in each lane.</param>
+    /// <returns>The values divided by the divisor.</returns>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public static Vector128<float> DivideByReciprocalParts(
+        Vector128<float> value,
+        Vector128<float> divisor,
+        Vector128<float> high,
+        Vector128<float> low)
+    {
+        if (Fma.IsSupported || AdvSimd.IsSupported)
+        {
+            return Vector128.FusedMultiplyAdd(value, high, value * low);
+        }
+
+        return value / divisor;
+    }
+
+    /// <summary>
     /// Performs a conversion from a 128-bit vector of 4 single-precision floating-point values to a 128-bit vector of 4 signed 32-bit integer values.
     /// Rounding is equivalent to <see cref="MidpointRounding.ToEven"/>.
     /// </summary>

@@ -20,18 +20,36 @@ public class ToVector4_Bgra32 : ToVector4<Bgra32>
             this.Destination.GetSpan());
     }
 
-    // BenchmarkDotNet v0.15.8, Windows 11 (10.0.26200.8737/25H2/2025Update/HudsonValley2)
-    // AMD RYZEN AI MAX+ 395 w/ Radeon 8060S 3.00GHz, 1 CPU, 32 logical and 16 physical cores
-    // .NET 8.0.28, X64 RyuJIT x86-64-v4
-    //
-    // | Method                      | Count | Mean        | Error       | StdDev    | Ratio | RatioSD | Allocated |
-    // |---------------------------- |------ |------------:|------------:|----------:|------:|--------:|----------:|
-    // | PixelOperations_Base        | 64    |    58.30 ns |    20.13 ns |  1.103 ns |  1.00 |    0.02 |         - |
-    // | PixelOperations_Specialized | 64    |    58.95 ns |    23.68 ns |  1.298 ns |  1.01 |    0.03 |         - |
-    // | PixelOperations_Base        | 256   |   226.95 ns |    84.03 ns |  4.606 ns |  1.00 |    0.02 |         - |
-    // | PixelOperations_Specialized | 256   |   229.70 ns |    40.00 ns |  2.192 ns |  1.01 |    0.02 |         - |
-    // | PixelOperations_Base        | 2048  | 1,795.42 ns | 1,465.95 ns | 80.354 ns |  1.00 |    0.05 |         - |
-    // | PixelOperations_Specialized | 2048  |   291.89 ns |   109.98 ns |  6.028 ns |  0.16 |    0.01 |         - |
+    /* Results 08.12.2026
+BenchmarkDotNet v0.15.8, Windows 11 (10.0.26300.10075)
+AMD RYZEN AI MAX+ 395 w/ Radeon 8060S 3.00GHz, 1 CPU, 32 logical and 16 physical cores
+.NET SDK 11.0.100
+  [Host]     : .NET 10.0.15 (10.0.15, 10.0.1526.53008), X64 RyuJIT x86-64-v4
+  Job-RCQXAA : .NET 10.0.15 (10.0.15, 10.0.1526.53008), X64 RyuJIT x86-64-v4
+
+Arguments=/p:DebugType=portable  IterationCount=3  LaunchCount=1
+WarmupCount=3
+
+| Method                      | Count | Mean        | Error      | StdDev    | Ratio | RatioSD | Gen0   | Allocated | Alloc Ratio |
+|---------------------------- |------ |------------:|-----------:|----------:|------:|--------:|-------:|----------:|------------:|
+| PixelOperations_Base        | 7     |    15.77 ns |  41.874 ns |  2.295 ns |  1.01 |    0.17 | 0.0014 |      24 B |        1.00 |
+| PixelOperations_Specialized | 7     |    16.89 ns |   3.524 ns |  0.193 ns |  1.09 |    0.13 |      - |         - |        0.00 |
+|                             |       |             |            |           |       |         |        |           |             |
+| PixelOperations_Base        | 16    |    20.11 ns |   3.200 ns |  0.175 ns |  1.00 |    0.01 | 0.0014 |      24 B |        1.00 |
+| PixelOperations_Specialized | 16    |    23.12 ns |   2.399 ns |  0.131 ns |  1.15 |    0.01 |      - |         - |        0.00 |
+|                             |       |             |            |           |       |         |        |           |             |
+| PixelOperations_Base        | 64    |    57.12 ns |   4.433 ns |  0.243 ns |  1.00 |    0.01 | 0.0014 |      24 B |        1.00 |
+| PixelOperations_Specialized | 64    |    27.33 ns |   5.732 ns |  0.314 ns |  0.48 |    0.01 |      - |         - |        0.00 |
+|                             |       |             |            |           |       |         |        |           |             |
+| PixelOperations_Base        | 67    |    59.89 ns |  12.587 ns |  0.690 ns |  1.00 |    0.01 | 0.0014 |      24 B |        1.00 |
+| PixelOperations_Specialized | 67    |    27.12 ns |  18.076 ns |  0.991 ns |  0.45 |    0.02 |      - |         - |        0.00 |
+|                             |       |             |            |           |       |         |        |           |             |
+| PixelOperations_Base        | 256   |   216.20 ns |  31.482 ns |  1.726 ns |  1.00 |    0.01 | 0.0014 |      24 B |        1.00 |
+| PixelOperations_Specialized | 256   |    43.52 ns |   5.286 ns |  0.290 ns |  0.20 |    0.00 |      - |         - |        0.00 |
+|                             |       |             |            |           |       |         |        |           |             |
+| PixelOperations_Base        | 2048  | 1,644.22 ns | 187.145 ns | 10.258 ns |  1.00 |    0.01 |      - |      24 B |        1.00 |
+| PixelOperations_Specialized | 2048  |   225.38 ns |   8.606 ns |  0.472 ns |  0.14 |    0.00 |      - |         - |        0.00 |
+*/
 }
 
 /// <summary>

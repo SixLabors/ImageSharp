@@ -49,7 +49,7 @@ public class Av1InterFrameModeInfoTests
         frameHeader.SkipModeParameters.SkipModeFlag = true;
         using Av1TileReader tileReader = new(Configuration.Default, sequenceHeader, frameHeader);
         Av1BlockModeInfo aboveModeInfo = new(Av1BlockSize.Block8x8, Point.Empty) { SkipMode = true };
-        Av1BlockModeInfo modeInfo = new(Av1BlockSize.Block8x8, Point.Empty);
+        Av1BlockModeInfo modeInfo = new(Av1BlockSize.Block8x8, new Point(0, 2));
 
         Av1Distribution skipMode = Av1DefaultDistributions.SkipMode[1];
         using Av1SymbolWriter writer = new(Configuration.Default, updateCdf: true);
@@ -228,7 +228,7 @@ public class Av1InterFrameModeInfoTests
     /// <param name="tileReader">The tile reader.</param>
     /// <param name="encoded">The range-coded block-prefix symbols.</param>
     /// <param name="modeInfo">The current coding block.</param>
-    /// <param name="aboveModeInfo">The available above block supplying skip-mode context.</param>
+    /// <param name="aboveModeInfo">The above block supplying skip-mode context. The helper publishes it to the frame map.</param>
     /// <returns>The decoded block mode information.</returns>
     private static Av1BlockModeInfo ReadInterFrameModeInfo(
         Av1TileReader tileReader,
@@ -237,11 +237,15 @@ public class Av1InterFrameModeInfoTests
         Av1BlockModeInfo aboveModeInfo)
     {
         Av1SuperblockInfo superblockInfo = new(tileReader.FrameInfo, Point.Empty);
+        tileReader.FrameInfo.UpdateModeInfo(aboveModeInfo, superblockInfo);
         Av1PartitionInfo partitionInfo = new(modeInfo, superblockInfo, false, Av1PartitionType.None)
         {
+            ColumnIndex = modeInfo.PositionInSuperblock.X,
+            RowIndex = modeInfo.PositionInSuperblock.Y,
             AvailableAbove = true,
-            AboveModeInfo = aboveModeInfo,
         };
+
+        partitionInfo.PopulateModeInfoNeighbors(tileReader.SequenceHeader.ColorConfig);
 
         Av1SymbolDecoder decoder = new(Configuration.Default, encoded.Span, 0, updateCdf: true);
         tileReader.ReadInterFrameModeInfo(ref decoder, ref partitionInfo, new Av1TileInfo(0, 0, tileReader.FrameHeader));

@@ -41,6 +41,7 @@ using Xunit;
         "HalfVector4P",
         "NormalizedByte4P",
         "Rgba32P",
+        "Rgba64P",
         "RgbaHalfP"
             ];
 
@@ -78,6 +79,7 @@ using Xunit;
         "Rgba32",
         "Rgba32P",
         "Rgba64",
+        "Rgba64P",
         "RgbaHalf",
         "RgbaHalfP",
         "RgbaVector",

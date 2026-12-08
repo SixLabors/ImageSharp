@@ -93,6 +93,11 @@ public enum PixelTypes : long
     /// </summary>
     NormalizedByte4P = 1L << 33,
 
+    /// <summary>
+    /// Selects associated RGBA 16-bit pixels.
+    /// </summary>
+    Rgba64P = 1L << 34,
+
     // TODO: Add multi-flag entries by rules defined in PackedPixelConverterHelper
 
     // "All" is handled as a separate, individual case instead of using bitwise OR

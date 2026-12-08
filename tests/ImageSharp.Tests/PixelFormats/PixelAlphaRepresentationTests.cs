@@ -780,6 +780,10 @@ public class Rgba64AlphaRepresentationTests : PixelAlphaRepresentationTests<Rgba
 {
 }
 
+public class Rgba64PAlphaRepresentationTests : PixelAlphaRepresentationTests<Rgba64P>
+{
+}
+
 public class RgbaVectorAlphaRepresentationTests : PixelAlphaRepresentationTests<RgbaVector>
 {
 }

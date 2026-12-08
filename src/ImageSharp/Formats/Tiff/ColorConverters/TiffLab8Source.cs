@@ -13,7 +13,6 @@ namespace SixLabors.ImageSharp.Formats.Tiff.ColorConverters;
 /// </summary>
 internal readonly struct TiffLab8Source : ITiffColorSource<float>
 {
-    private const float Inv255 = 1F / 255F;
     private readonly bool planar;
 
     /// <summary>
@@ -42,7 +41,7 @@ internal readonly struct TiffLab8Source : ITiffColorSource<float>
         out float c3)
     {
         int offset = index * this.BytesPerPixel;
-        c0 = source0[offset] * 100F * Inv255;
+        c0 = source0[offset] * 100F / 255F;
         c1 = (sbyte)(this.planar ? source1[offset] : source0[offset + 1]);
         c2 = (sbyte)(this.planar ? source2[offset] : source0[offset + 2]);
         c3 = 0F;
@@ -89,7 +88,12 @@ internal readonly struct TiffLab8Source : ITiffColorSource<float>
         }
 
         // The TIFF chroma byte is two's-complement signed; widen it as sbyte before float conversion.
-        c0 = Vector128.ConvertToSingle(Vector128.WidenLower(Vector128.WidenLower(lightness)).AsUInt32()) * Vector128.Create(100F) * Vector128.Create(Inv255);
+        // Lightness is code * 100 / 255. The two-part reciprocal gives the same float as the division in the scalar path.
+        c0 = Vector128_.DivideByReciprocalParts(
+            Vector128.ConvertToSingle(Vector128.WidenLower(Vector128.WidenLower(lightness)).AsUInt32()) * Vector128.Create(100F),
+            Vector128.Create(Numerics.ByteMaximum),
+            Vector128.Create(Numerics.ByteReciprocalHigh),
+            Vector128.Create(Numerics.ByteReciprocalLow));
         c1 = Vector128.ConvertToSingle(Vector128.WidenLower(Vector128.WidenLower(chromaA.AsSByte())).AsInt32());
         c2 = Vector128.ConvertToSingle(Vector128.WidenLower(Vector128.WidenLower(chromaB.AsSByte())).AsInt32());
         c3 = Vector128<float>.Zero;
@@ -124,8 +128,13 @@ internal readonly struct TiffLab8Source : ITiffColorSource<float>
             SimdUtils.Deinterleave3(source0, index, out first, out second, out third);
         }
 
-        // Preserve signed chroma and the established lightness multiplication order.
-        c0 = Vector256.ConvertToSingle(Vector256_.Widen(first)) * Vector256.Create(100F) * Vector256.Create(Inv255);
+        // The chroma codes are signed, so they widen as sbyte values.
+        // Lightness is code * 100 / 255. The two-part reciprocal gives the same float as the division in the scalar path.
+        c0 = Vector256_.DivideByReciprocalParts(
+            Vector256.ConvertToSingle(Vector256_.Widen(first)) * Vector256.Create(100F),
+            Vector256.Create(Numerics.ByteMaximum),
+            Vector256.Create(Numerics.ByteReciprocalHigh),
+            Vector256.Create(Numerics.ByteReciprocalLow));
         c1 = Vector256.ConvertToSingle(Vector256_.Widen(second.AsSByte()));
         c2 = Vector256.ConvertToSingle(Vector256_.Widen(third.AsSByte()));
         c3 = Vector256<float>.Zero;
@@ -162,7 +171,10 @@ internal readonly struct TiffLab8Source : ITiffColorSource<float>
         }
 
         // Lab lightness is unsigned; chroma bytes are signed. Preserve the established scaling order.
-        c0 = Vector512.ConvertToSingle(Vector512_.Widen(first)) * Vector512.Create(100F) * Vector512.Create(Inv255);
+        c0 = Vector512_.DivideByReciprocalParts(
+            Vector512.ConvertToSingle(Vector512_.Widen(first)) * Vector512.Create(100F),
+            Vector512.Create(Numerics.ByteReciprocalHigh),
+            Vector512.Create(Numerics.ByteReciprocalLow));
         c1 = Vector512.ConvertToSingle(Vector512_.Widen(second.AsSByte()));
         c2 = Vector512.ConvertToSingle(Vector512_.Widen(third.AsSByte()));
         c3 = Vector512<float>.Zero;

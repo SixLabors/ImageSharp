@@ -931,24 +931,26 @@ internal static class AnimationUtilities
         // Each 16-byte quarter widens to four whole pixels in one float vector.
         Vector512<byte> referenceBytes = reference.AsByte();
         Vector512<byte> valueBytes = value.AsByte();
-        Vector512<float> scale = Vector512.Create((float)byte.MaxValue);
+        Vector512<float> scale = Vector512.Create(Numerics.ByteMaximum);
+        Vector512<float> high = Vector512.Create(Numerics.ByteReciprocalHigh);
+        Vector512<float> low = Vector512.Create(Numerics.ByteReciprocalLow);
         Vector512<float> one = Vector512<float>.One;
 
         Vector512<float> pixels0 = Unblend<TAssociate, TUnassociate>(
-            Vector512.ConvertToSingle(Vector512_.Widen(referenceBytes.GetLower().GetLower())) / scale,
-            Vector512.ConvertToSingle(Vector512_.Widen(valueBytes.GetLower().GetLower())) / scale);
+            Vector512_.DivideByReciprocalParts(Vector512.ConvertToSingle(Vector512_.Widen(referenceBytes.GetLower().GetLower())), high, low),
+            Vector512_.DivideByReciprocalParts(Vector512.ConvertToSingle(Vector512_.Widen(valueBytes.GetLower().GetLower())), high, low));
 
         Vector512<float> pixels1 = Unblend<TAssociate, TUnassociate>(
-            Vector512.ConvertToSingle(Vector512_.Widen(referenceBytes.GetLower().GetUpper())) / scale,
-            Vector512.ConvertToSingle(Vector512_.Widen(valueBytes.GetLower().GetUpper())) / scale);
+            Vector512_.DivideByReciprocalParts(Vector512.ConvertToSingle(Vector512_.Widen(referenceBytes.GetLower().GetUpper())), high, low),
+            Vector512_.DivideByReciprocalParts(Vector512.ConvertToSingle(Vector512_.Widen(valueBytes.GetLower().GetUpper())), high, low));
 
         Vector512<float> pixels2 = Unblend<TAssociate, TUnassociate>(
-            Vector512.ConvertToSingle(Vector512_.Widen(referenceBytes.GetUpper().GetLower())) / scale,
-            Vector512.ConvertToSingle(Vector512_.Widen(valueBytes.GetUpper().GetLower())) / scale);
+            Vector512_.DivideByReciprocalParts(Vector512.ConvertToSingle(Vector512_.Widen(referenceBytes.GetUpper().GetLower())), high, low),
+            Vector512_.DivideByReciprocalParts(Vector512.ConvertToSingle(Vector512_.Widen(valueBytes.GetUpper().GetLower())), high, low));
 
         Vector512<float> pixels3 = Unblend<TAssociate, TUnassociate>(
-            Vector512.ConvertToSingle(Vector512_.Widen(referenceBytes.GetUpper().GetUpper())) / scale,
-            Vector512.ConvertToSingle(Vector512_.Widen(valueBytes.GetUpper().GetUpper())) / scale);
+            Vector512_.DivideByReciprocalParts(Vector512.ConvertToSingle(Vector512_.Widen(referenceBytes.GetUpper().GetUpper())), high, low),
+            Vector512_.DivideByReciprocalParts(Vector512.ConvertToSingle(Vector512_.Widen(valueBytes.GetUpper().GetUpper())), high, low));
 
         // The clamp to [0, 1] makes each value finite before the conversion, as the bulk byte packers do.
         return SimdUtils.HwIntrinsics.FloatToByteSaturate(
@@ -970,24 +972,26 @@ internal static class AnimationUtilities
         // Each 8-byte quarter widens to two whole pixels in one float vector.
         Vector256<byte> referenceBytes = reference.AsByte();
         Vector256<byte> valueBytes = value.AsByte();
-        Vector256<float> scale = Vector256.Create((float)byte.MaxValue);
+        Vector256<float> scale = Vector256.Create(Numerics.ByteMaximum);
+        Vector256<float> high = Vector256.Create(Numerics.ByteReciprocalHigh);
+        Vector256<float> low = Vector256.Create(Numerics.ByteReciprocalLow);
         Vector256<float> one = Vector256<float>.One;
 
         Vector256<float> pixels0 = Unblend<TAssociate, TUnassociate>(
-            Vector256.ConvertToSingle(Vector256_.Widen(referenceBytes.GetLower().GetLower())) / scale,
-            Vector256.ConvertToSingle(Vector256_.Widen(valueBytes.GetLower().GetLower())) / scale);
+            Vector256_.DivideByReciprocalParts(Vector256.ConvertToSingle(Vector256_.Widen(referenceBytes.GetLower().GetLower())), scale, high, low),
+            Vector256_.DivideByReciprocalParts(Vector256.ConvertToSingle(Vector256_.Widen(valueBytes.GetLower().GetLower())), scale, high, low));
 
         Vector256<float> pixels1 = Unblend<TAssociate, TUnassociate>(
-            Vector256.ConvertToSingle(Vector256_.Widen(referenceBytes.GetLower().GetUpper())) / scale,
-            Vector256.ConvertToSingle(Vector256_.Widen(valueBytes.GetLower().GetUpper())) / scale);
+            Vector256_.DivideByReciprocalParts(Vector256.ConvertToSingle(Vector256_.Widen(referenceBytes.GetLower().GetUpper())), scale, high, low),
+            Vector256_.DivideByReciprocalParts(Vector256.ConvertToSingle(Vector256_.Widen(valueBytes.GetLower().GetUpper())), scale, high, low));
 
         Vector256<float> pixels2 = Unblend<TAssociate, TUnassociate>(
-            Vector256.ConvertToSingle(Vector256_.Widen(referenceBytes.GetUpper().GetLower())) / scale,
-            Vector256.ConvertToSingle(Vector256_.Widen(valueBytes.GetUpper().GetLower())) / scale);
+            Vector256_.DivideByReciprocalParts(Vector256.ConvertToSingle(Vector256_.Widen(referenceBytes.GetUpper().GetLower())), scale, high, low),
+            Vector256_.DivideByReciprocalParts(Vector256.ConvertToSingle(Vector256_.Widen(valueBytes.GetUpper().GetLower())), scale, high, low));
 
         Vector256<float> pixels3 = Unblend<TAssociate, TUnassociate>(
-            Vector256.ConvertToSingle(Vector256_.Widen(referenceBytes.GetUpper().GetUpper())) / scale,
-            Vector256.ConvertToSingle(Vector256_.Widen(valueBytes.GetUpper().GetUpper())) / scale);
+            Vector256_.DivideByReciprocalParts(Vector256.ConvertToSingle(Vector256_.Widen(referenceBytes.GetUpper().GetUpper())), scale, high, low),
+            Vector256_.DivideByReciprocalParts(Vector256.ConvertToSingle(Vector256_.Widen(valueBytes.GetUpper().GetUpper())), scale, high, low));
 
         // The clamp to [0, 1] makes each value finite before the conversion, as the bulk byte packers do.
         return SimdUtils.HwIntrinsics.FloatToByteSaturate(
@@ -1011,13 +1015,23 @@ internal static class AnimationUtilities
             reference.AsByte(), out Vector128<int> reference0, out Vector128<int> reference1, out Vector128<int> reference2, out Vector128<int> reference3);
 
         Vector128_.Widen(value.AsByte(), out Vector128<int> value0, out Vector128<int> value1, out Vector128<int> value2, out Vector128<int> value3);
-        Vector128<float> scale = Vector128.Create((float)byte.MaxValue);
+        Vector128<float> scale = Vector128.Create(Numerics.ByteMaximum);
+        Vector128<float> high = Vector128.Create(Numerics.ByteReciprocalHigh);
+        Vector128<float> low = Vector128.Create(Numerics.ByteReciprocalLow);
         Vector128<float> one = Vector128<float>.One;
 
-        Vector128<float> pixel0 = Unblend<TAssociate, TUnassociate>(Vector128.ConvertToSingle(reference0) / scale, Vector128.ConvertToSingle(value0) / scale);
-        Vector128<float> pixel1 = Unblend<TAssociate, TUnassociate>(Vector128.ConvertToSingle(reference1) / scale, Vector128.ConvertToSingle(value1) / scale);
-        Vector128<float> pixel2 = Unblend<TAssociate, TUnassociate>(Vector128.ConvertToSingle(reference2) / scale, Vector128.ConvertToSingle(value2) / scale);
-        Vector128<float> pixel3 = Unblend<TAssociate, TUnassociate>(Vector128.ConvertToSingle(reference3) / scale, Vector128.ConvertToSingle(value3) / scale);
+        Vector128<float> pixel0 = Unblend<TAssociate, TUnassociate>(
+            Vector128_.DivideByReciprocalParts(Vector128.ConvertToSingle(reference0), scale, high, low),
+            Vector128_.DivideByReciprocalParts(Vector128.ConvertToSingle(value0), scale, high, low));
+        Vector128<float> pixel1 = Unblend<TAssociate, TUnassociate>(
+            Vector128_.DivideByReciprocalParts(Vector128.ConvertToSingle(reference1), scale, high, low),
+            Vector128_.DivideByReciprocalParts(Vector128.ConvertToSingle(value1), scale, high, low));
+        Vector128<float> pixel2 = Unblend<TAssociate, TUnassociate>(
+            Vector128_.DivideByReciprocalParts(Vector128.ConvertToSingle(reference2), scale, high, low),
+            Vector128_.DivideByReciprocalParts(Vector128.ConvertToSingle(value2), scale, high, low));
+        Vector128<float> pixel3 = Unblend<TAssociate, TUnassociate>(
+            Vector128_.DivideByReciprocalParts(Vector128.ConvertToSingle(reference3), scale, high, low),
+            Vector128_.DivideByReciprocalParts(Vector128.ConvertToSingle(value3), scale, high, low));
 
         // The clamp to [0, 1] makes each value finite before the conversion, as the bulk byte packers do.
         return SimdUtils.HwIntrinsics.FloatToByteSaturate(

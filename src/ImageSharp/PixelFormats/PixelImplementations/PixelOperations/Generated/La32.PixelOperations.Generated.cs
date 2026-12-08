@@ -9,6 +9,7 @@ using System.Runtime.InteropServices;
 using SixLabors.ImageSharp.PixelFormats.Utils;
 
 using System.Runtime.Intrinsics;
+using SixLabors.ImageSharp.Common.Helpers;
 
 namespace SixLabors.ImageSharp.PixelFormats;
 
@@ -88,16 +89,18 @@ public partial struct La32
             {
                 nuint groups = (source.Length - i).Vector512Count<uint>();
                 Vector512<uint> mask = Vector512.Create((uint)ushort.MaxValue);
-                Vector512<float> maximum = Vector512.Create((float)ushort.MaxValue);
+                Vector512<float> high = Vector512.Create(Numerics.UInt16ReciprocalHigh);
+                Vector512<float> low = Vector512.Create(Numerics.UInt16ReciprocalLow);
 
                 // One register contains 16 pixels. Masking and shifting separate the two word components.
                 // Both values fit signed int, so conversion avoids the extra work needed for the full uint range.
-                // Divide by 65535 as the single-pixel API does. Multiplying by a rounded reciprocal can change the final float.
+                // The two-part reciprocal gives the same float as the single-pixel division by 65535. A single rounded
+                // reciprocal can change the last bit.
                 for (nuint group = 0; group < groups; group++, i += Vector512<uint>.Count)
                 {
                     Vector512<uint> packed = Vector512.LoadUnsafe(ref input, (uint)i);
-                    Vector512<float> first = Vector512.ConvertToSingle((packed & mask).AsInt32()) / maximum;
-                    Vector512<float> second = Vector512.ConvertToSingle((packed >>> 16).AsInt32()) / maximum;
+                    Vector512<float> first = Vector512_.DivideByReciprocalParts(Vector512.ConvertToSingle((packed & mask).AsInt32()), high, low);
+                    Vector512<float> second = Vector512_.DivideByReciprocalParts(Vector512.ConvertToSingle((packed >>> 16).AsInt32()), high, low);
 
                     // Replicate luminance into RGB and retain the pixel's independent alpha. Each output vector is [L, L, L, A].
                     SimdUtils.Interleave4<TAlpha>(first, first, first, second, ref Unsafe.Add(ref output, (nuint)(uint)i * 4));
@@ -108,16 +111,19 @@ public partial struct La32
             {
                 nuint groups = (source.Length - i).Vector256Count<uint>();
                 Vector256<uint> mask = Vector256.Create((uint)ushort.MaxValue);
-                Vector256<float> maximum = Vector256.Create((float)ushort.MaxValue);
+                Vector256<float> divisor = Vector256.Create(Numerics.UInt16Maximum);
+                Vector256<float> high = Vector256.Create(Numerics.UInt16ReciprocalHigh);
+                Vector256<float> low = Vector256.Create(Numerics.UInt16ReciprocalLow);
 
                 // One register contains 8 pixels. Masking and shifting separate the two word components.
                 // Both values fit signed int, so conversion avoids the extra work needed for the full uint range.
-                // Divide by 65535 as the single-pixel API does. Multiplying by a rounded reciprocal can change the final float.
+                // The two-part reciprocal gives the same float as the single-pixel division by 65535. A single rounded
+                // reciprocal can change the last bit.
                 for (nuint group = 0; group < groups; group++, i += Vector256<uint>.Count)
                 {
                     Vector256<uint> packed = Vector256.LoadUnsafe(ref input, (uint)i);
-                    Vector256<float> first = Vector256.ConvertToSingle((packed & mask).AsInt32()) / maximum;
-                    Vector256<float> second = Vector256.ConvertToSingle((packed >>> 16).AsInt32()) / maximum;
+                    Vector256<float> first = Vector256_.DivideByReciprocalParts(Vector256.ConvertToSingle((packed & mask).AsInt32()), divisor, high, low);
+                    Vector256<float> second = Vector256_.DivideByReciprocalParts(Vector256.ConvertToSingle((packed >>> 16).AsInt32()), divisor, high, low);
 
                     // Replicate luminance into RGB and retain the pixel's independent alpha. Each output vector is [L, L, L, A].
                     SimdUtils.Interleave4<TAlpha>(first, first, first, second, ref Unsafe.Add(ref output, (nuint)(uint)i * 4));
@@ -128,16 +134,19 @@ public partial struct La32
             {
                 nuint groups = (source.Length - i).Vector128Count<uint>();
                 Vector128<uint> mask = Vector128.Create((uint)ushort.MaxValue);
-                Vector128<float> maximum = Vector128.Create((float)ushort.MaxValue);
+                Vector128<float> divisor = Vector128.Create(Numerics.UInt16Maximum);
+                Vector128<float> high = Vector128.Create(Numerics.UInt16ReciprocalHigh);
+                Vector128<float> low = Vector128.Create(Numerics.UInt16ReciprocalLow);
 
                 // One register contains 4 pixels. Masking and shifting separate the two word components.
                 // Both values fit signed int, so conversion avoids the extra work needed for the full uint range.
-                // Divide by 65535 as the single-pixel API does. Multiplying by a rounded reciprocal can change the final float.
+                // The two-part reciprocal gives the same float as the single-pixel division by 65535. A single rounded
+                // reciprocal can change the last bit.
                 for (nuint group = 0; group < groups; group++, i += Vector128<uint>.Count)
                 {
                     Vector128<uint> packed = Vector128.LoadUnsafe(ref input, (uint)i);
-                    Vector128<float> first = Vector128.ConvertToSingle((packed & mask).AsInt32()) / maximum;
-                    Vector128<float> second = Vector128.ConvertToSingle((packed >>> 16).AsInt32()) / maximum;
+                    Vector128<float> first = Vector128_.DivideByReciprocalParts(Vector128.ConvertToSingle((packed & mask).AsInt32()), divisor, high, low);
+                    Vector128<float> second = Vector128_.DivideByReciprocalParts(Vector128.ConvertToSingle((packed >>> 16).AsInt32()), divisor, high, low);
 
                     // Replicate luminance into RGB and retain the pixel's independent alpha. Each output vector is [L, L, L, A].
                     SimdUtils.Interleave4<TAlpha>(first, first, first, second, ref Unsafe.Add(ref output, (nuint)(uint)i * 4));

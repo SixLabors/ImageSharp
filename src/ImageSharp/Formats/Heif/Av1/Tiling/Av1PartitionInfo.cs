@@ -2,6 +2,7 @@
 // Licensed under the Six Labors Split License.
 
 using System.Diagnostics.CodeAnalysis;
+using System.Runtime.CompilerServices;
 using SixLabors.ImageSharp.Formats.Heif.Av1.OpenBitstreamUnit;
 using SixLabors.ImageSharp.Formats.Heif.Av1.Prediction.ChromaFromLuma;
 using SixLabors.ImageSharp.Formats.Heif.Av1.Transform;
@@ -37,6 +38,30 @@ internal ref struct Av1PartitionInfo
     /// The shared chroma block height in samples.
     /// </summary>
     private int chromaHeightInPixels;
+
+    // The neighbor records stay in the frame mode-information storage. This value lives on the stack, and a reference is much
+    // smaller than a copy of a record. Earlier blocks own these records, and the frame does not change them while it decodes
+    // this block. A null reference marks a neighbor that is not available.
+
+    /// <summary>
+    /// The stored mode information of the above luma neighbor, or a null reference.
+    /// </summary>
+    private ref readonly Av1BlockModeInfo aboveModeInfo;
+
+    /// <summary>
+    /// The stored mode information of the left luma neighbor, or a null reference.
+    /// </summary>
+    private ref readonly Av1BlockModeInfo leftModeInfo;
+
+    /// <summary>
+    /// The stored mode information of the above chroma neighbor, or a null reference.
+    /// </summary>
+    private ref readonly Av1BlockModeInfo aboveModeInfoForChroma;
+
+    /// <summary>
+    /// The stored mode information of the left chroma neighbor, or a null reference.
+    /// </summary>
+    private ref readonly Av1BlockModeInfo leftModeInfoForChroma;
 
     /// <summary>
     /// Initializes a new instance of the <see cref="Av1PartitionInfo"/> structure.
@@ -105,24 +130,24 @@ internal ref struct Av1PartitionInfo
     public int RowIndex { get; set; }
 
     /// <summary>
-    /// Gets or sets the mode information covering the immediately above luma neighbor.
+    /// Gets the mode information covering the immediately above luma neighbor, or <see langword="null"/> when the neighbor is not available.
     /// </summary>
-    public Av1BlockModeInfo? AboveModeInfo { get; set; }
+    public readonly Av1BlockModeInfo? AboveModeInfo => Unsafe.IsNullRef(in this.aboveModeInfo) ? null : this.aboveModeInfo;
 
     /// <summary>
-    /// Gets or sets the mode information covering the immediately left luma neighbor.
+    /// Gets the mode information covering the immediately left luma neighbor, or <see langword="null"/> when the neighbor is not available.
     /// </summary>
-    public Av1BlockModeInfo? LeftModeInfo { get; set; }
+    public readonly Av1BlockModeInfo? LeftModeInfo => Unsafe.IsNullRef(in this.leftModeInfo) ? null : this.leftModeInfo;
 
     /// <summary>
-    /// Gets or sets the mode information covering the above chroma neighbor.
+    /// Gets the mode information covering the above chroma neighbor, or <see langword="null"/> when the neighbor is not available.
     /// </summary>
-    public Av1BlockModeInfo? AboveModeInfoForChroma { get; set; }
+    public readonly Av1BlockModeInfo? AboveModeInfoForChroma => Unsafe.IsNullRef(in this.aboveModeInfoForChroma) ? null : this.aboveModeInfoForChroma;
 
     /// <summary>
-    /// Gets or sets the mode information covering the left chroma neighbor.
+    /// Gets the mode information covering the left chroma neighbor, or <see langword="null"/> when the neighbor is not available.
     /// </summary>
-    public Av1BlockModeInfo? LeftModeInfoForChroma { get; set; }
+    public readonly Av1BlockModeInfo? LeftModeInfoForChroma => Unsafe.IsNullRef(in this.leftModeInfoForChroma) ? null : this.leftModeInfoForChroma;
 
     /// <summary>
     /// Gets the reference-frame types selected for the block.
@@ -209,12 +234,12 @@ internal ref struct Av1PartitionInfo
     {
         if (this.AvailableAbove)
         {
-            this.AboveModeInfo = this.SuperblockInfo.GetModeInfoAt(new Point(this.ColumnIndex, this.RowIndex - 1));
+            this.aboveModeInfo = ref this.SuperblockInfo.GetModeInfoAt(new Point(this.ColumnIndex, this.RowIndex - 1));
         }
 
         if (this.AvailableLeft)
         {
-            this.LeftModeInfo = this.SuperblockInfo.GetModeInfoAt(new Point(this.ColumnIndex - 1, this.RowIndex));
+            this.leftModeInfo = ref this.SuperblockInfo.GetModeInfoAt(new Point(this.ColumnIndex - 1, this.RowIndex));
         }
 
         if (!this.IsChroma)
@@ -230,12 +255,12 @@ internal ref struct Av1PartitionInfo
         // Chroma neighbors refer to the bottom-right luma mode covered by each adjacent chroma block.
         if (this.AvailableAboveForChroma)
         {
-            this.AboveModeInfoForChroma = this.SuperblockInfo.GetModeInfoAt(new Point(chromaBaseColumn + subX, chromaBaseRow - 1));
+            this.aboveModeInfoForChroma = ref this.SuperblockInfo.GetModeInfoAt(new Point(chromaBaseColumn + subX, chromaBaseRow - 1));
         }
 
         if (this.AvailableLeftForChroma)
         {
-            this.LeftModeInfoForChroma = this.SuperblockInfo.GetModeInfoAt(new Point(chromaBaseColumn - 1, chromaBaseRow + subY));
+            this.leftModeInfoForChroma = ref this.SuperblockInfo.GetModeInfoAt(new Point(chromaBaseColumn - 1, chromaBaseRow + subY));
         }
     }
 

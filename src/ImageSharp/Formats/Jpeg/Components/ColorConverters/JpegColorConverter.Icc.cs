@@ -47,9 +47,14 @@ internal abstract partial class JpegColorConverterBase
             // ComponentCount is constant for each closed converter. The JIT removes unused channel branches.
             // Empty component spans are never read. Each vector lane carries one pixel throughout the operator call.
             // The fourth register is K for four components. For other component counts, it is 1, the opaque alpha.
+            // The vector operators divide by the maximum with the two-part reciprocal and one FMA. For each operator input,
+            // this method gives the same float as the division in the scalar operator. On rows of 1024 pixels or more, it takes less time.
+            // Vector512 always has a hardware FMA. Without one, the Vector256 and Vector128 operators divide.
             if (Vector512.IsHardwareAccelerated)
             {
                 Vector512<float> maximum = Vector512.Create(this.MaximumValue);
+                Vector512<float> high = Vector512.Create(this.ReciprocalHigh);
+                Vector512<float> low = Vector512.Create(this.ReciprocalLow);
                 Vector512<float> half = Vector512.Create(halfValue);
                 nuint vectorCount = source.Component0[i..].Vector512Count<float>();
 
@@ -59,7 +64,7 @@ internal abstract partial class JpegColorConverterBase
                     Vector512<float> y = channels >= 3 ? Vector512.LoadUnsafe(ref c1, (nuint)i) : default;
                     Vector512<float> z = channels >= 3 ? Vector512.LoadUnsafe(ref c2, (nuint)i) : default;
                     Vector512<float> k = channels == 4 ? Vector512.LoadUnsafe(ref c3, (nuint)i) : default;
-                    TOperator.ConvertToProfile(ref x, ref y, ref z, ref k, maximum, half, profileSpace);
+                    TOperator.ConvertToProfile(ref x, ref y, ref z, ref k, maximum, high, low, half, profileSpace);
 
                     if (channels == 1)
                     {
@@ -74,6 +79,8 @@ internal abstract partial class JpegColorConverterBase
             if (Vector256.IsHardwareAccelerated)
             {
                 Vector256<float> maximum = Vector256.Create(this.MaximumValue);
+                Vector256<float> high = Vector256.Create(this.ReciprocalHigh);
+                Vector256<float> low = Vector256.Create(this.ReciprocalLow);
                 Vector256<float> half = Vector256.Create(halfValue);
                 nuint vectorCount = source.Component0[i..].Vector256Count<float>();
 
@@ -83,7 +90,7 @@ internal abstract partial class JpegColorConverterBase
                     Vector256<float> y = channels >= 3 ? Vector256.LoadUnsafe(ref c1, (nuint)i) : default;
                     Vector256<float> z = channels >= 3 ? Vector256.LoadUnsafe(ref c2, (nuint)i) : default;
                     Vector256<float> k = channels == 4 ? Vector256.LoadUnsafe(ref c3, (nuint)i) : default;
-                    TOperator.ConvertToProfile(ref x, ref y, ref z, ref k, maximum, half, profileSpace);
+                    TOperator.ConvertToProfile(ref x, ref y, ref z, ref k, maximum, high, low, half, profileSpace);
 
                     if (channels == 1)
                     {
@@ -98,6 +105,8 @@ internal abstract partial class JpegColorConverterBase
             if (Vector128.IsHardwareAccelerated)
             {
                 Vector128<float> maximum = Vector128.Create(this.MaximumValue);
+                Vector128<float> high = Vector128.Create(this.ReciprocalHigh);
+                Vector128<float> low = Vector128.Create(this.ReciprocalLow);
                 Vector128<float> half = Vector128.Create(halfValue);
                 nuint vectorCount = source.Component0[i..].Vector128Count<float>();
 
@@ -107,7 +116,7 @@ internal abstract partial class JpegColorConverterBase
                     Vector128<float> y = channels >= 3 ? Vector128.LoadUnsafe(ref c1, (nuint)i) : default;
                     Vector128<float> z = channels >= 3 ? Vector128.LoadUnsafe(ref c2, (nuint)i) : default;
                     Vector128<float> k = channels == 4 ? Vector128.LoadUnsafe(ref c3, (nuint)i) : default;
-                    TOperator.ConvertToProfile(ref x, ref y, ref z, ref k, maximum, half, profileSpace);
+                    TOperator.ConvertToProfile(ref x, ref y, ref z, ref k, maximum, high, low, half, profileSpace);
 
                     if (channels == 1)
                     {

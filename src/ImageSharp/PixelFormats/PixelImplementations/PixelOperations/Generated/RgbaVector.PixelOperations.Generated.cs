@@ -92,5 +92,9 @@ public partial struct RgbaVector
         /// <inheritdoc />
         public override void FromBgra32P(Configuration configuration, ReadOnlySpan<Bgra32P> source, Span<RgbaVector> destination)
             => this.From(configuration, source, destination);
+
+        /// <inheritdoc />
+        public override void FromRgba64P(Configuration configuration, ReadOnlySpan<Rgba64P> source, Span<RgbaVector> destination)
+            => this.From(configuration, source, destination);
     }
 }

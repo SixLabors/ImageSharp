@@ -147,13 +147,21 @@ public class TiffLabColorConversion
     }
 }
 
-/* Measured 2026-10-18
+/* Results 08.12.2026
+BenchmarkDotNet v0.15.8, Windows 11 (10.0.26300.10075)
+AMD RYZEN AI MAX+ 395 w/ Radeon 8060S 3.00GHz, 1 CPU, 32 logical and 16 physical cores
+.NET SDK 11.0.100
+  [Host]     : .NET 10.0.15 (10.0.15, 10.0.1526.53008), X64 RyuJIT x86-64-v4
+  Job-RCQXAA : .NET 10.0.15 (10.0.15, 10.0.1526.53008), X64 RyuJIT x86-64-v4
 
-| Method         | Categories  |      Mean |     Error |    StdDev | Ratio |   Gen0 | Allocated | Alloc Ratio |
-| -------------- | ----------- | --------: | --------: | --------: | ----: | -----: | --------: | ----------: |
-| ScalarPacked16 | PackedLab16 | 52.473 μs | 0.1220 μs | 0.0726 μs |  1.00 |      - |       1 B |        1.00 |
-| BulkPacked16   | PackedLab16 |  4.000 μs | 0.1186 μs | 0.0706 μs |  0.08 | 0.0153 |     288 B |      288.00 |
-|                |             |           |           |           |       |        |           |             |
-| ScalarPacked8  | PackedLab8  | 52.020 μs | 0.4323 μs | 0.2860 μs |  1.00 |      - |       1 B |        1.00 |
-| BulkPacked8    | PackedLab8  |  4.051 μs | 0.3375 μs | 0.2232 μs |  0.08 | 0.0153 |     288 B |      288.00 |
+Arguments=/p:DebugType=portable  IterationCount=3  LaunchCount=1
+WarmupCount=3
+
+| Method         | Categories  | Mean      | Error     | StdDev    | Ratio | Allocated | Alloc Ratio |
+|--------------- |------------ |----------:|----------:|----------:|------:|----------:|------------:|
+| ScalarPacked16 | PackedLab16 | 48.865 μs | 3.1531 μs | 0.1728 μs |  1.00 |         - |          NA |
+| BulkPacked16   | PackedLab16 |  3.433 μs | 0.6106 μs | 0.0335 μs |  0.07 |         - |          NA |
+|                |             |           |           |           |       |           |             |
+| ScalarPacked8  | PackedLab8  | 48.314 μs | 1.7851 μs | 0.0978 μs |  1.00 |         - |          NA |
+| BulkPacked8    | PackedLab8  |  3.720 μs | 0.8636 μs | 0.0473 μs |  0.08 |         - |          NA |
 */

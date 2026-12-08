@@ -45,10 +45,11 @@ internal sealed class Histogram<TBin> : IDisposable
     private readonly int capacity;
     private readonly IMemoryOwner<byte> memory;
 
-    // An int bin count needs at most 2^24 pages of 128 bins. Blocks hold 1, 2, 4, ... pages;
-    // blocks 0 through 23 hold 2^24 - 1 pages, so block 24 covers the last possible page.
-    // These entries retain buffer ownership. Bin storage is allocated only when a block is first used.
-    private InlineArray25<Block> blocks;
+    // The public processors limit SDR mappings to Histogram.MaximumLevels bins, or 512 pages of 128 bins.
+    // The extended mapping has 70,913 bins, or 555 pages. Blocks hold 1, 2, 4, ... pages; blocks 0 through 8
+    // hold 511 pages, so block 9 covers the last possible page. These entries retain buffer ownership.
+    // Bin storage is allocated only when a block is first used.
+    private InlineArray10<Block> blocks;
 
     private int blockCount;
     private bool cumulative;
@@ -84,10 +85,16 @@ internal sealed class Histogram<TBin> : IDisposable
     public object SyncRoot => this;
 
     /// <summary>
-    /// Borrows sample and bin spans before processing starts.
+    /// Borrows bin and bookkeeping spans before processing starts.
     /// </summary>
     /// <returns>The borrowed data, valid until this owner is disposed.</returns>
-    public Data GetData() => new(this, this.memory.Memory.Span);
+    public Data GetData() => new(this, this.memory.Memory.Span[Histogram.GetSampleByteLength(this.capacity)..]);
+
+    /// <summary>
+    /// Borrows the reusable sample conversion spans before processing starts.
+    /// </summary>
+    /// <returns>The borrowed sample storage, valid until this owner is disposed.</returns>
+    public Samples GetSamples() => new(this, this.memory.Memory.Span);
 
     /// <summary>
     /// Returns every allocated block and the working buffer to the configured allocator.
@@ -139,17 +146,27 @@ internal sealed class Histogram<TBin> : IDisposable
     /// <summary>
     /// Supplies histogram queries to the consumer's calculations. It owns no buffers.
     /// </summary>
+    /// <remarks>
+    /// A window query uses <see cref="Current"/> and, when clipping is enabled, the clipped copy in the second slot.
+    /// A tile query uses all four slots. One query never uses both modes, so the modes share the slots.
+    /// </remarks>
     public ref struct Query
     {
         /// <summary>
         /// The current histogram and its retained spans. Window updates modify this same view.
+        /// Tile queries use it as the top-left tile.
         /// </summary>
         public Data Current;
 
-        private Data right;
-        private Data bottom;
-        private Data diagonal;
-        private Data clipped;
+        // The clipped window copy, or the top-right tile.
+        private Data second;
+
+        // The bottom-left tile. Window queries do not use it.
+        private Data third;
+
+        // The bottom-right tile. Window queries do not use it.
+        private Data fourth;
+
         private bool useClipped;
 
         /// <summary>
@@ -173,9 +190,9 @@ internal sealed class Histogram<TBin> : IDisposable
         {
             this = default;
             this.Current = current;
-            this.right = right;
-            this.bottom = bottom;
-            this.diagonal = diagonal;
+            this.second = right;
+            this.third = bottom;
+            this.fourth = diagonal;
         }
 
         /// <summary>
@@ -199,7 +216,7 @@ internal sealed class Histogram<TBin> : IDisposable
         /// <param name="data">The independently owned scratch histogram.</param>
         public void SetClippedStorage(Data data)
         {
-            this.clipped = data;
+            this.second = data;
             this.useClipped = true;
         }
 
@@ -213,8 +230,8 @@ internal sealed class Histogram<TBin> : IDisposable
             {
                 // Clipping redistributes counts. Apply it to the reusable copy so the moving window
                 // can still subtract the original departing samples from Current.
-                this.clipped.CopyFrom(ref this.Current);
-                this.clipped.Clip(limit);
+                this.second.CopyFrom(ref this.Current);
+                this.second.Clip(limit);
             }
         }
 
@@ -230,7 +247,7 @@ internal sealed class Histogram<TBin> : IDisposable
         /// </summary>
         /// <param name="index">The mapped measurement.</param>
         /// <returns>The cumulative query result.</returns>
-        public Histogram.Cdf GetCdf(int index) => this.useClipped ? this.clipped.GetCdf(index) : this.Current.GetCdf(index);
+        public Histogram.Cdf GetCdf(int index) => this.useClipped ? this.second.GetCdf(index) : this.Current.GetCdf(index);
 
         /// <summary>
         /// Gets cumulative counts from the top-left, top-right, bottom-left and bottom-right tiles.
@@ -243,9 +260,9 @@ internal sealed class Histogram<TBin> : IDisposable
         public void GetTileCdfs(int index, out Histogram.Cdf topLeft, out Histogram.Cdf topRight, out Histogram.Cdf bottomLeft, out Histogram.Cdf bottomRight)
         {
             topLeft = this.Current.GetCdf(index);
-            topRight = this.right.GetCdf(index);
-            bottomLeft = this.bottom.GetCdf(index);
-            bottomRight = this.diagonal.GetCdf(index);
+            topRight = this.second.GetCdf(index);
+            bottomLeft = this.third.GetCdf(index);
+            bottomRight = this.fourth.GetCdf(index);
         }
 
         /// <summary>
@@ -256,7 +273,69 @@ internal sealed class Histogram<TBin> : IDisposable
     }
 
     /// <summary>
-    /// Holds borrowed spans for sample conversion, bin arithmetic and queries.
+    /// Holds borrowed spans for sample conversion. Only the mapping step uses them, so bin queries do not copy them.
+    /// </summary>
+    public readonly ref struct Samples
+    {
+        private readonly Histogram<TBin> owner;
+
+        /// <summary>
+        /// Initializes a new instance of the <see cref="Samples"/> struct.
+        /// </summary>
+        /// <param name="owner">The histogram that retains all storage.</param>
+        /// <param name="memory">The working span borrowed once by the owner.</param>
+        public Samples(Histogram<TBin> owner, Span<byte> memory)
+        {
+            this.owner = owner;
+
+            // The vectors occupy the first bytes; their mapped integer indices follow them.
+            // GetSampleByteLength includes padding before the page directory.
+            int vectorBytes = owner.capacity * Unsafe.SizeOf<Vector4>();
+            this.Vectors = MemoryMarshal.Cast<byte, Vector4>(memory[..vectorBytes]);
+            this.Indices = MemoryMarshal.Cast<byte, int>(memory.Slice(vectorBytes, owner.capacity * sizeof(int)));
+        }
+
+        /// <summary>
+        /// Gets the reusable straight color samples.
+        /// </summary>
+        public Span<Vector4> Vectors { get; }
+
+        /// <summary>
+        /// Gets the reusable mapped indices.
+        /// </summary>
+        public Span<int> Indices { get; }
+
+        /// <summary>
+        /// Converts source pixels and maps their measurements without changing source storage.
+        /// </summary>
+        /// <typeparam name="TPixel">The source pixel format.</typeparam>
+        /// <param name="source">The unchanged pixels.</param>
+        /// <param name="weights">The RGB measurement coefficients.</param>
+        /// <returns>The mapped indices, retained until the next mapping operation.</returns>
+        public Span<int> Map<TPixel>(ReadOnlySpan<TPixel> source, Vector3 weights)
+            where TPixel : unmanaged, IPixel<TPixel>
+        {
+            Span<Vector4> colors = this.Vectors[..source.Length];
+            PixelOperations<TPixel>.Instance.ToUnassociatedScaledVector4(this.owner.configuration, source, colors);
+            return this.Map(colors, weights);
+        }
+
+        /// <summary>
+        /// Maps source colors without modifying them.
+        /// </summary>
+        /// <param name="source">The unchanged straight colors.</param>
+        /// <param name="weights">The RGB measurement coefficients.</param>
+        /// <returns>The reusable mapped indices.</returns>
+        public Span<int> Map(ReadOnlySpan<Vector4> source, Vector3 weights)
+        {
+            Span<int> destination = this.Indices[..source.Length];
+            this.owner.mapping.Invoke(source, weights, destination);
+            return destination;
+        }
+    }
+
+    /// <summary>
+    /// Holds borrowed spans for bin arithmetic and queries.
     /// </summary>
     public ref struct Data
     {
@@ -266,13 +345,15 @@ internal sealed class Histogram<TBin> : IDisposable
         public const int PageLength = 1 << PageShift;
         private const int PageMask = PageLength - 1;
 
-        private readonly Span<int> activePages;
-        private readonly Span<int> pageSlots;
-        private readonly Span<int> pageOffsets;
+        // Page entries come first: entry 2p holds page p's block index plus one, or zero for an inactive page,
+        // and entry 2p + 1 holds the page's element offset within that block. The active-page list follows:
+        // entry 2 * PageCount holds the active-page count, and the next entries list active logical pages for reset.
+        // One span keeps this view small; the hot path indexes it without slicing.
+        private readonly Span<int> directory;
 
         // Retain each block's span so bin access does not repeatedly call Memory.Span.
         // Span<TBin> cannot be an array element, so each span needs its own field in this ref struct.
-        // The 25 fields cover the owner's maximum block count, derived above. Unallocated blocks have empty spans.
+        // The 10 fields cover the owner's maximum block count, derived above. Unallocated blocks have empty spans.
         private Span<TBin> block0;
         private Span<TBin> block1;
         private Span<TBin> block2;
@@ -283,25 +364,8 @@ internal sealed class Histogram<TBin> : IDisposable
         private Span<TBin> block7;
         private Span<TBin> block8;
         private Span<TBin> block9;
-        private Span<TBin> block10;
-        private Span<TBin> block11;
-        private Span<TBin> block12;
-        private Span<TBin> block13;
-        private Span<TBin> block14;
-        private Span<TBin> block15;
-        private Span<TBin> block16;
-        private Span<TBin> block17;
-        private Span<TBin> block18;
-        private Span<TBin> block19;
-        private Span<TBin> block20;
-        private Span<TBin> block21;
-        private Span<TBin> block22;
-        private Span<TBin> block23;
-        private Span<TBin> block24;
 
         private readonly Histogram<TBin> owner;
-        private readonly Span<Vector4> vectors;
-        private readonly Span<int> indices;
         private readonly Span<int> pageTotals;
         private int selectedIndex;
         private int maximum;
@@ -311,30 +375,16 @@ internal sealed class Histogram<TBin> : IDisposable
         /// Initializes a new instance of the <see cref="Data"/> struct before sample traversal.
         /// </summary>
         /// <param name="owner">The histogram that retains all storage.</param>
-        /// <param name="memory">The working span borrowed once by the owner.</param>
+        /// <param name="memory">The working span after the sample storage, borrowed once by the owner.</param>
         public Data(Histogram<TBin> owner, Span<byte> memory)
         {
             this = default;
             this.owner = owner;
-
-            // The vectors occupy the first bytes; their mapped integer indices follow them.
-            // GetSampleByteLength includes padding before the page directory.
-            int vectorBytes = owner.capacity * Unsafe.SizeOf<Vector4>();
-            this.vectors = MemoryMarshal.Cast<byte, Vector4>(memory[..vectorBytes]);
-            this.indices = MemoryMarshal.Cast<byte, int>(memory.Slice(vectorBytes, owner.capacity * sizeof(int)));
-            int sampleBytes = Histogram.GetSampleByteLength(owner.capacity);
             int directoryBytes = Data.GetRequiredBufferLength(owner.mapping.BinCount);
             this.PageCount = GetPageCount(owner.mapping.BinCount);
 
             // Borrow typed bookkeeping spans once. Inner loops access these spans directly.
-            Span<int> directory = MemoryMarshal.Cast<byte, int>(memory.Slice(sampleBytes, directoryBytes));
-
-            // activePages[0] is the active-page count. Remaining entries list logical page numbers
-            // for reset. pageSlots and pageOffsets locate each active page in the rented bin blocks.
-            int activeLength = this.PageCount + 1;
-            this.activePages = directory[..activeLength];
-            this.pageSlots = directory.Slice(activeLength, this.PageCount);
-            this.pageOffsets = directory.Slice(activeLength + this.PageCount, this.PageCount);
+            this.directory = MemoryMarshal.Cast<byte, int>(memory[..directoryBytes]);
 
             // Retain each existing block span before entering a pixel loop.
             // A new block is borrowed on its first write and retained until this view ends.
@@ -343,21 +393,11 @@ internal sealed class Histogram<TBin> : IDisposable
                 this.GetBlockSpan(i) = owner.GetBlockMemory(i).Span;
             }
 
-            this.pageTotals = MemoryMarshal.Cast<byte, int>(memory[(sampleBytes + directoryBytes)..]);
+            this.pageTotals = MemoryMarshal.Cast<byte, int>(memory[directoryBytes..]);
             this.selectedIndex = 0;
             this.maximum = 0;
             this.selectionDirty = false;
         }
-
-        /// <summary>
-        /// Gets the reusable straight color samples.
-        /// </summary>
-        public Span<Vector4> Vectors => this.vectors;
-
-        /// <summary>
-        /// Gets the reusable mapped indices.
-        /// </summary>
-        public Span<int> Indices => this.indices;
 
         /// <summary>
         /// Gets the logical bin count.
@@ -380,34 +420,6 @@ internal sealed class Histogram<TBin> : IDisposable
         /// <param name="value">The measurement.</param>
         /// <returns>The logical bin index.</returns>
         public int GetIndex(float value) => this.owner.mapping.Invoke(value);
-
-        /// <summary>
-        /// Converts source pixels and maps their measurements without changing source storage.
-        /// </summary>
-        /// <typeparam name="TPixel">The source pixel format.</typeparam>
-        /// <param name="source">The unchanged pixels.</param>
-        /// <param name="weights">The RGB measurement coefficients.</param>
-        /// <returns>The mapped indices, retained until the next mapping operation.</returns>
-        public Span<int> Map<TPixel>(ReadOnlySpan<TPixel> source, Vector3 weights)
-            where TPixel : unmanaged, IPixel<TPixel>
-        {
-            Span<Vector4> colors = this.vectors[..source.Length];
-            PixelOperations<TPixel>.Instance.ToUnassociatedScaledVector4(this.owner.configuration, source, colors);
-            return this.Map(colors, weights);
-        }
-
-        /// <summary>
-        /// Maps source colors without modifying them.
-        /// </summary>
-        /// <param name="source">The unchanged straight colors.</param>
-        /// <param name="weights">The RGB measurement coefficients.</param>
-        /// <returns>The reusable mapped indices.</returns>
-        public Span<int> Map(ReadOnlySpan<Vector4> source, Vector3 weights)
-        {
-            Span<int> destination = this.indices[..source.Length];
-            this.owner.mapping.Invoke(source, weights, destination);
-            return destination;
-        }
 
         /// <summary>
         /// Adds or removes one sample through the consumer's bin arithmetic.
@@ -690,7 +702,7 @@ internal sealed class Histogram<TBin> : IDisposable
         }
 
         /// <summary>
-        /// Gets the storage required for page slots and the reset list.
+        /// Gets the storage required for the page entries and the active-page list.
         /// </summary>
         /// <param name="length">The logical bin count.</param>
         /// <returns>The backing-buffer size in bytes.</returns>
@@ -727,15 +739,16 @@ internal sealed class Histogram<TBin> : IDisposable
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public Span<TBin> GetWritablePage(int pageIndex)
         {
-            Span<int> slots = this.pageSlots;
-            int storedSlot = slots[pageIndex];
+            Span<int> directory = this.directory;
+            int entry = pageIndex * 2;
+            int storedSlot = directory[entry];
             Span<TBin> page;
             if (storedSlot == 0)
             {
                 // Assign consecutive physical slots only to used virtual pages. Reset reuses these
                 // slots across neighborhoods instead of accumulating every page seen in the image.
-                Span<int> active = this.activePages;
-                int count = active[0];
+                int active = this.PageCount * 2;
+                int count = directory[active];
                 Memory<TBin> memory = this.owner.GetWritableBlock(count, out int blockIndex, out int pageOffset);
                 ref Span<TBin> block = ref this.GetBlockSpan(blockIndex);
                 if (block.IsEmpty)
@@ -749,17 +762,17 @@ internal sealed class Histogram<TBin> : IDisposable
 
                 // Zero marks an inactive page, so store the block index plus one. The offset identifies
                 // the page within that block. Later reads use these two values without searching the blocks.
-                slots[pageIndex] = blockIndex + 1;
-                this.pageOffsets[pageIndex] = pageOffset;
+                directory[entry] = blockIndex + 1;
+                directory[entry + 1] = pageOffset;
 
                 // Retain only active logical page numbers for reset. The next neighborhood can assign
                 // these same physical slots to different logical pages without growing the storage.
-                active[count + 1] = pageIndex;
-                active[0] = count + 1;
+                directory[active + count + 1] = pageIndex;
+                directory[active] = count + 1;
             }
             else
             {
-                page = this.GetBlockSpan(storedSlot - 1).Slice(this.pageOffsets[pageIndex], PageLength);
+                page = this.GetBlockSpan(storedSlot - 1).Slice(directory[entry + 1], PageLength);
             }
 
             // The last physical page can contain padding bins. Exclude them from queries and clipping.
@@ -773,13 +786,15 @@ internal sealed class Histogram<TBin> : IDisposable
         /// <returns>The active page, or an empty span when it has no active slot.</returns>
         public Span<TBin> GetPage(int pageIndex)
         {
-            int storedSlot = this.pageSlots[pageIndex];
+            Span<int> directory = this.directory;
+            int entry = pageIndex * 2;
+            int storedSlot = directory[entry];
             if (storedSlot == 0)
             {
                 return Span<TBin>.Empty;
             }
 
-            Span<TBin> page = this.GetBlockSpan(storedSlot - 1).Slice(this.pageOffsets[pageIndex], PageLength);
+            Span<TBin> page = this.GetBlockSpan(storedSlot - 1).Slice(directory[entry + 1], PageLength);
 
             // The last physical page can contain padding bins. Exclude them from queries and clipping.
             return page[..Math.Min(PageLength, this.Length - (pageIndex << PageShift))];
@@ -804,14 +819,15 @@ internal sealed class Histogram<TBin> : IDisposable
         {
             // Inactive pages read as zero. Defer clearing their values until the next write,
             // so a later neighborhood does not clear pages that it never uses.
-            Span<int> active = this.activePages;
-            Span<int> slots = this.pageSlots;
-            for (int i = 1; i <= active[0]; i++)
+            Span<int> directory = this.directory;
+            int active = this.PageCount * 2;
+            int count = directory[active];
+            for (int i = 1; i <= count; i++)
             {
-                slots[active[i]] = 0;
+                directory[directory[active + i] * 2] = 0;
             }
 
-            active[0] = 0;
+            directory[active] = 0;
         }
 
         /// <summary>
@@ -823,8 +839,8 @@ internal sealed class Histogram<TBin> : IDisposable
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         private ref Span<TBin> GetBlockSpan(int index)
         {
-            // The owner assigns page slots consecutively. Its page-count limit bounds block indices to 0 through 24.
-            // The final arm selects block 24; callers cannot supply an index outside the owner's block table.
+            // The owner assigns page slots consecutively. Its page-count limit bounds block indices to 0 through 9.
+            // The final arm selects block 9; callers cannot supply an index outside the owner's block table.
             switch (index)
             {
                 case 0: return ref this.block0;
@@ -836,22 +852,7 @@ internal sealed class Histogram<TBin> : IDisposable
                 case 6: return ref this.block6;
                 case 7: return ref this.block7;
                 case 8: return ref this.block8;
-                case 9: return ref this.block9;
-                case 10: return ref this.block10;
-                case 11: return ref this.block11;
-                case 12: return ref this.block12;
-                case 13: return ref this.block13;
-                case 14: return ref this.block14;
-                case 15: return ref this.block15;
-                case 16: return ref this.block16;
-                case 17: return ref this.block17;
-                case 18: return ref this.block18;
-                case 19: return ref this.block19;
-                case 20: return ref this.block20;
-                case 21: return ref this.block21;
-                case 22: return ref this.block22;
-                case 23: return ref this.block23;
-                default: return ref this.block24;
+                default: return ref this.block9;
             }
         }
     }

@@ -48,4 +48,10 @@ public class OilPaintTest : BaseImageOperationsExtensionTest
         Assert.Equal(54, processor.Levels);
         Assert.Equal(43, processor.BrushSize);
     }
+
+    [Theory]
+    [InlineData(0)]
+    [InlineData(65537)]
+    public void OilPaint_LevelsOutOfRange_Throws(int levels)
+        => Assert.Throws<ArgumentOutOfRangeException>(() => new OilPaintingProcessor(levels, 15));
 }

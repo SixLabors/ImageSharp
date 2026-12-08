@@ -14,7 +14,7 @@ namespace SixLabors.ImageSharp.PixelFormats;
 /// Shares bulk conversion for consecutive unsigned 16-bit RGB and RGBA storage.
 /// </summary>
 /// <remarks>
-/// Components divide by 65535 in the same order as the scalar pixel API. RGB storage supplies opaque alpha.
+/// Components give the same floats as the scalar pixel API, which divides by 65535. RGB storage supplies opaque alpha.
 /// Packing uses the shared finite bounds and midpoint-to-even rounding. RGB storage discards the input alpha after any required unassociation.
 /// </remarks>
 /// <typeparam name="TPixel">The RGB48- or RGBA64-compatible pixel format.</typeparam>
@@ -358,15 +358,22 @@ internal abstract class Rgba64CompatiblePixelOperations<TPixel> : PixelOperation
         if (Vector512.IsHardwareAccelerated)
         {
             nuint groups = (source.Length - i).Vector512Count<float>();
-            Vector512<float> maximum = Vector512.Create((float)ushort.MaxValue);
+            Vector512<float> high = Vector512.Create(Numerics.UInt16ReciprocalHigh);
+            Vector512<float> low = Vector512.Create(Numerics.UInt16ReciprocalLow);
 
-            // Each register holds one component from 16 pixels. Divide before adding opaque alpha, then pack complete pixel vectors.
+            // Each register holds one component from 16 pixels. The code scales them before it adds opaque alpha. Then it packs complete pixel vectors.
             for (nuint group = 0; group < groups; group++, i += Vector512<float>.Count)
             {
                 SimdUtils.Deinterleave3(packed, i, out Vector256<ushort> r, out Vector256<ushort> g, out Vector256<ushort> b);
-                Vector512<float> red = Vector512.ConvertToSingle(Vector512.WidenLower(r.ToVector512()).AsInt32()) / maximum;
-                Vector512<float> green = Vector512.ConvertToSingle(Vector512.WidenLower(g.ToVector512()).AsInt32()) / maximum;
-                Vector512<float> blue = Vector512.ConvertToSingle(Vector512.WidenLower(b.ToVector512()).AsInt32()) / maximum;
+                Vector512<float> red = Vector512_.DivideByReciprocalParts(
+                    Vector512.ConvertToSingle(Vector512.WidenLower(r.ToVector512()).AsInt32()), high, low);
+
+                Vector512<float> green = Vector512_.DivideByReciprocalParts(
+                    Vector512.ConvertToSingle(Vector512.WidenLower(g.ToVector512()).AsInt32()), high, low);
+
+                Vector512<float> blue = Vector512_.DivideByReciprocalParts(
+                    Vector512.ConvertToSingle(Vector512.WidenLower(b.ToVector512()).AsInt32()), high, low);
+
                 SimdUtils.Interleave4(red, green, blue, Vector512.Create(1F), ref Unsafe.Add(ref output, (uint)i * 4));
             }
         }
@@ -374,15 +381,23 @@ internal abstract class Rgba64CompatiblePixelOperations<TPixel> : PixelOperation
         if (Vector256.IsHardwareAccelerated)
         {
             nuint groups = (source.Length - i).Vector256Count<float>();
-            Vector256<float> maximum = Vector256.Create((float)ushort.MaxValue);
+            Vector256<float> divisor = Vector256.Create(Numerics.UInt16Maximum);
+            Vector256<float> high = Vector256.Create(Numerics.UInt16ReciprocalHigh);
+            Vector256<float> low = Vector256.Create(Numerics.UInt16ReciprocalLow);
 
-            // Each register holds one component from 8 pixels. Divide before adding opaque alpha, then pack complete pixel vectors.
+            // Each register holds one component from 8 pixels. The code scales them before it adds opaque alpha. Then it packs complete pixel vectors.
             for (nuint group = 0; group < groups; group++, i += Vector256<float>.Count)
             {
                 SimdUtils.Deinterleave3(packed, i, out Vector128<ushort> r, out Vector128<ushort> g, out Vector128<ushort> b);
-                Vector256<float> red = Vector256.ConvertToSingle(Vector256.WidenLower(r.ToVector256()).AsInt32()) / maximum;
-                Vector256<float> green = Vector256.ConvertToSingle(Vector256.WidenLower(g.ToVector256()).AsInt32()) / maximum;
-                Vector256<float> blue = Vector256.ConvertToSingle(Vector256.WidenLower(b.ToVector256()).AsInt32()) / maximum;
+                Vector256<float> red = Vector256_.DivideByReciprocalParts(
+                    Vector256.ConvertToSingle(Vector256.WidenLower(r.ToVector256()).AsInt32()), divisor, high, low);
+
+                Vector256<float> green = Vector256_.DivideByReciprocalParts(
+                    Vector256.ConvertToSingle(Vector256.WidenLower(g.ToVector256()).AsInt32()), divisor, high, low);
+
+                Vector256<float> blue = Vector256_.DivideByReciprocalParts(
+                    Vector256.ConvertToSingle(Vector256.WidenLower(b.ToVector256()).AsInt32()), divisor, high, low);
+
                 SimdUtils.Interleave4(red, green, blue, Vector256.Create(1F), ref Unsafe.Add(ref output, (uint)i * 4));
             }
         }
@@ -390,15 +405,23 @@ internal abstract class Rgba64CompatiblePixelOperations<TPixel> : PixelOperation
         if (Vector128.IsHardwareAccelerated)
         {
             nuint groups = (source.Length - i).Vector128Count<float>();
-            Vector128<float> maximum = Vector128.Create((float)ushort.MaxValue);
+            Vector128<float> divisor = Vector128.Create(Numerics.UInt16Maximum);
+            Vector128<float> high = Vector128.Create(Numerics.UInt16ReciprocalHigh);
+            Vector128<float> low = Vector128.Create(Numerics.UInt16ReciprocalLow);
 
-            // Each register holds one component from 4 pixels. Divide before adding opaque alpha, then pack complete pixel vectors.
+            // Each register holds one component from 4 pixels. The code scales them before it adds opaque alpha. Then it packs complete pixel vectors.
             for (nuint group = 0; group < groups; group++, i += Vector128<float>.Count)
             {
                 SimdUtils.Deinterleave3(packed, i, out Vector64<ushort> r, out Vector64<ushort> g, out Vector64<ushort> b);
-                Vector128<float> red = Vector128.ConvertToSingle(Vector128.WidenLower(r.ToVector128()).AsInt32()) / maximum;
-                Vector128<float> green = Vector128.ConvertToSingle(Vector128.WidenLower(g.ToVector128()).AsInt32()) / maximum;
-                Vector128<float> blue = Vector128.ConvertToSingle(Vector128.WidenLower(b.ToVector128()).AsInt32()) / maximum;
+                Vector128<float> red = Vector128_.DivideByReciprocalParts(
+                    Vector128.ConvertToSingle(Vector128.WidenLower(r.ToVector128()).AsInt32()), divisor, high, low);
+
+                Vector128<float> green = Vector128_.DivideByReciprocalParts(
+                    Vector128.ConvertToSingle(Vector128.WidenLower(g.ToVector128()).AsInt32()), divisor, high, low);
+
+                Vector128<float> blue = Vector128_.DivideByReciprocalParts(
+                    Vector128.ConvertToSingle(Vector128.WidenLower(b.ToVector128()).AsInt32()), divisor, high, low);
+
                 SimdUtils.Interleave4(red, green, blue, Vector128.Create(1F), ref Unsafe.Add(ref output, (uint)i * 4));
             }
         }

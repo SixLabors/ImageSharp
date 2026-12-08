@@ -20,7 +20,8 @@ public abstract class ToVector4<TPixel>
 
     protected Configuration Configuration => Configuration.Default;
 
-    [Params(64, 256, 2048)] // 512, 1024
+    // 7 and 67 end in the 4-element steps and the scalar remainder after the vector loops. 7 and 16 are short rows.
+    [Params(7, 16, 64, 67, 256, 2048)] // 512, 1024
     public int Count { get; set; }
 
     [GlobalSetup]

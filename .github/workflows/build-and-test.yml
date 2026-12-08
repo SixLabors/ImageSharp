@@ -279,6 +279,13 @@ jobs:
             tests/ImageSharp.Tests/TestResults/
             ${{ runner.temp }}/imagesharp-*
 
+      - name: Export Test Timings
+        uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: test_timings_${{ runner.os }}_${{ runner.arch }}_${{ matrix.options.framework }}${{ matrix.options.runtime }}
+          path: tests/TestTimings/
+
   Publish:
     needs: [Build]
     runs-on: ubuntu-latest

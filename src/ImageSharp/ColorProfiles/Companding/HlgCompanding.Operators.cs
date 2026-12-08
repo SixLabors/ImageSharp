@@ -94,7 +94,7 @@ public static partial class HlgCompanding
             // A * ln(x) is A * ln(2) * log2(x). Numerics.Log2 gives the same result as each lane of the SIMD overloads.
             // Thus a remainder pixel does not depend on the row length.
             // Numerics.Log2 accepts only finite values. NaN and infinity keep their value, as in the SIMD overloads.
-            if (!(value < float.PositiveInfinity))
+            if (float.IsNaN(value) || float.IsPositiveInfinity(value))
             {
                 return value;
             }

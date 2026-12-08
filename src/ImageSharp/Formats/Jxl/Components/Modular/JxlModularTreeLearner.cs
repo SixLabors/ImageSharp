@@ -758,7 +758,10 @@ internal sealed partial class JxlModularTreeLearner : IDisposable
         }
 
         float fraction = GetCollectionFraction(in options);
-        float inverseLog = (float)(1.0 / MathF.Log(1F - fraction));
+
+        // The ratio of two logarithms does not depend on their base. Thus the shared base-two logarithm can replace the
+        // natural logarithm in the geometric distribution.
+        float inverseLog = 1F / Numerics.Log2(1F - fraction);
 
         // Channels of width 1 have no left neighbor and are skipped. The counts use wrapping 32-bit sums.
         int channelIdCount = 0;
@@ -1025,12 +1028,12 @@ internal sealed partial class JxlModularTreeLearner : IDisposable
     /// Gets the next value of a geometric distribution: the number of failed trials before the first success.
     /// </summary>
     /// <param name="random">The generator.</param>
-    /// <param name="inverseLog">One divided by the natural logarithm of one minus the success probability.</param>
+    /// <param name="inverseLog">One divided by the base-two logarithm of one minus the success probability.</param>
     /// <returns>The number of failed trials.</returns>
     private static uint NextGeometric(ref JxlXorShift128Plus random, float inverseLog)
     {
         // The top 23 bits are the mantissa of a float in [1, 2). Minus one, this is a uniform float in [0, 1).
         float uniform = BitConverter.UInt32BitsToSingle((uint)(random.Next() >> 41) | 0x3F800000U) - 1F;
-        return (uint)(MathF.Log(1F - uniform) * inverseLog);
+        return (uint)(Numerics.Log2(1F - uniform) * inverseLog);
     }
 }

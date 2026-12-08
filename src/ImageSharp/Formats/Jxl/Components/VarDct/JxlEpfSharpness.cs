@@ -334,7 +334,7 @@ internal static partial class JxlEpfSharpness
         const float zeroBase = 0.98017198824148288F;
         const float zeroClamp = 0.85970338919928291F;
         float clampedDistance = MathF.Min(5F, distance);
-        float power = MathF.Pow(zeroBase, clampedDistance);
+        float power = Numerics.Pow(zeroBase, clampedDistance);
         float zeroMultiplier = power > zeroClamp ? power : zeroClamp;
 
         // Candidate zero gets the smoothing penalty. Every other candidate has a multiplier of exactly one.

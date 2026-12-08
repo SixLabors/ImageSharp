@@ -224,7 +224,7 @@ internal static class JxlNoiseEncoder
         const float readNoise = 3F;
         const float sensorArea = 36000F * 24000;
         float bias = -KnownXybTransforms.Iso18181.Biases.Y;
-        float biasCubeRoot = MathF.Cbrt(bias);
+        float biasCubeRoot = Numerics.Cbrt(bias);
 
         // The ISO value gives the exposure of 18% gray: H = 10 lux seconds / ISO.
         float exposure18 = 10 / iso;
@@ -241,7 +241,7 @@ internal static class JxlNoiseEncoder
             float scaledResponse = responseNonuniformity * electrons;
             float noise = MathF.Sqrt((readNoise * readNoise) + electrons + (scaledResponse * scaledResponse));
             float linearNoise = noise * (.18F / electrons18);
-            float cubeRoot = MathF.Cbrt(linear + bias);
+            float cubeRoot = Numerics.Cbrt(linear + bias);
             float opsinDerivative = (1F / 3) / (cubeRoot * cubeRoot);
             strengths[i] = Math.Clamp(linearNoise * opsinDerivative / normalization, 0F, MaximumStrength);
         }

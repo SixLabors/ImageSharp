@@ -1866,7 +1866,7 @@ internal static partial class Av1IntraSuperblockEncoder
             sum = (sum + ((1 << sampleShift) >> 1)) >> sampleShift;
             squares = (squares + ((1L << squareShift) >> 1)) >> squareShift;
             long variance = Math.Max(0, squares - (((long)sum * sum) >> 4));
-            return double.LogP1(variance / 16D);
+            return Numerics.Log1P(variance / 16D);
         }
 
         /// <summary>
@@ -1917,7 +1917,7 @@ internal static partial class Av1IntraSuperblockEncoder
             sum = (sum + ((1 << sampleShift) >> 1)) >> sampleShift;
             squares = (squares + ((1L << squareShift) >> 1)) >> squareShift;
             long variance = Math.Max(0, squares - (((long)sum * sum) >> 4));
-            return double.LogP1(variance / 16D);
+            return Numerics.Log1P(variance / 16D);
         }
 
         /// <summary>

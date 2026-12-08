@@ -98,7 +98,9 @@ public readonly struct CieLuv : IColorProfile<CieLuv, CieXyz>
     /// <inheritdoc/>
     public static CieLuv FromProfileConnectingSpace(ColorConversionOptions options, in CieXyz source)
     {
-        // Use doubles here for accuracy.
+        // The conversion uses doubles for accuracy, except for the cube root. The cube root uses the shared float
+        // Numerics.Pow approximation and the exponent of CieLab. Thus CieLuv and CieLab give the same cube root for the
+        // same relative luminance.
         // Conversion algorithm described here:
         // http://www.brucelindbloom.com/index.html?Eqn_XYZ_to_Luv.html
         CieXyz whitePoint = options.TargetWhitePoint;
@@ -111,9 +113,8 @@ public readonly struct CieLuv : IColorProfile<CieLuv, CieXyz>
         double upr = ComputeU(in whitePoint);
         double vpr = ComputeV(in whitePoint);
 
-        const double e = 1 / 3d;
         double l = yr > CieConstants.Epsilon
-            ? ((116 * Math.Pow(yr, e)) - 16d)
+            ? ((116 * Numerics.Pow((float)yr, 0.3333333F)) - 16d)
             : (CieConstants.Kappa * yr);
 
         if (double.IsNaN(l) || l == -0d)

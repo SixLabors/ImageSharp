@@ -370,7 +370,7 @@ internal static class Av1RateDistortion
         // before taking the logarithmic feature, so the same fitted curves serve eight-, ten-, and twelve-bit input.
         int quantizerStep = Math.Max(acQuantizer >> (bitDepth.GetBitCount() - 5), 1);
         double normalizedError = (double)squaredError / sampleCount;
-        double feature = Math.Log2(normalizedError / ((double)quantizerStep * quantizerStep));
+        double feature = Numerics.Log2((float)(normalizedError / ((double)quantizerStep * quantizerStep)));
         double lastCurvePosition = CurveStart + ((ModelCurveLength - 1) * CurveStep);
         feature = Math.Clamp(feature, CurveStart + CurveStep + EndpointMargin, lastCurvePosition - CurveStep - EndpointMargin);
         double position = (feature - CurveStart) / CurveStep;

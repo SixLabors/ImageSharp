@@ -646,7 +646,7 @@ internal sealed partial class Av1SecondPass
 
         int index = qIndex >> 5;
         double powerTerm = powerTerms[index] + ((powerTerms[index + 1] - powerTerms[index]) * (qIndex % 32) / 32.0);
-        return Math.Clamp(Math.Pow(errorTerm, powerTerm), 0.05, 5.0);
+        return Math.Clamp(Numerics.Pow((float)errorTerm, (float)powerTerm), 0.05, 5.0);
     }
 
     /// <summary>
@@ -1006,7 +1006,7 @@ internal sealed partial class Av1SecondPass
         correctionFactor = Math.Max(correctionFactor, 0.25);
 
         // A small error moves the factor a quarter of the way, a large one up to five eighths.
-        double adjustmentLimit = 0.25 + ((this.screenContentType ? 0.5 : 0.75) * Math.Min(0.5, Math.Abs(Math.Log10(correctionFactor))));
+        double adjustmentLimit = 0.25 + ((this.screenContentType ? 0.5 : 0.75) * Math.Min(0.5, MathF.Abs(Numerics.Log10((float)correctionFactor))));
         if (correctionFactor > 1.01)
         {
             correctionFactor = 1.0 + ((correctionFactor - 1.0) * adjustmentLimit);

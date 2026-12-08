@@ -2178,7 +2178,7 @@ internal static partial class Av1IntraSuperblockEncoder
                 float sum = 0F;
                 for (int index = 0; index < scores.Length; index++)
                 {
-                    scores[index] = MathF.Exp(Math.Max(scores[index] - maximum, -10F));
+                    scores[index] = Numerics.Exp(Math.Max(scores[index] - maximum, -10F));
                     sum += scores[index];
                 }
 

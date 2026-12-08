@@ -331,13 +331,21 @@ internal static class CompandingUtilities
     /// Transforms RGB in place and retains each color's alpha.
     /// </summary>
     /// <remarks>
+    /// <para>
     /// This traversal treats each vector as RGBA. The component operator has no knowledge of that layout.
     /// Alpha remains unchanged because transfer curves apply to RGB, not opacity.
+    /// </para>
+    /// <para>
+    /// Each loop inlines a full curve. Dynamic PGO can inline this method into a hot caller. Then the inline budget of the
+    /// caller can end before the 512-bit curve. The JIT then calls the curve helpers for each block and spills the vector
+    /// registers around each call. NoInlining keeps this method as the root of its own inline budget.
+    /// </para>
     /// </remarks>
     /// <typeparam name="TOperator">The transfer curve in one direction.</typeparam>
     /// <typeparam name="TState">The type of the prepared state of <typeparamref name="TOperator"/>.</typeparam>
     /// <param name="values">The normalized RGB colors to transform. Each vector stores RGB in X, Y, Z and alpha in W.</param>
     /// <param name="state">The color range limits, with the prepared value of the curve when the curve has one.</param>
+    [MethodImpl(MethodImplOptions.NoInlining)]
     private static void Apply<TOperator, TState>(Span<Vector4> values, in TState state)
         where TOperator : struct, TensorPrimitives_.IUnaryOperator<TState>
         where TState : struct

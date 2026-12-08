@@ -35,9 +35,9 @@ public abstract class CompandingComparison
     public bool Compress { get; set; }
 
     /// <summary>
-    /// Gets whether the input includes negative RGB and RGB above reference white.
+    /// Gets the color range passed to the companding call. Extended input includes negative RGB and RGB above reference white.
     /// </summary>
-    protected abstract bool HasHdrValues { get; }
+    protected abstract PixelColorRange ColorRange { get; }
 
     /// <summary>
     /// Creates repeatable inputs, warms the existing tables and checks the SIMD candidate before timing it.
@@ -51,7 +51,7 @@ public abstract class CompandingComparison
         this.source = random.GenerateRandomVectorArray(this.Count, 0F, 1F);
         this.destination = new Vector4[this.Count];
 
-        if (this.HasHdrValues)
+        if (this.ColorRange == PixelColorRange.Extended)
         {
             for (int i = 0; i < this.source.Length; i++)
             {
@@ -92,11 +92,11 @@ public abstract class CompandingComparison
         this.CopySource();
         if (this.Compress)
         {
-            SRgbCompanding.Compress(this.destination);
+            SRgbCompanding.Compress(this.destination, this.ColorRange);
         }
         else
         {
-            SRgbCompanding.Expand(this.destination);
+            SRgbCompanding.Expand(this.destination, this.ColorRange);
         }
     }
 
@@ -130,44 +130,44 @@ public abstract class CompandingComparison
     }
 
     /// <summary>
-    /// Measures direct SIMD on normalized input.
+    /// Measures direct SIMD on normalized input with the SDR color range.
     /// </summary>
     public class Sdr : CompandingComparison
     {
         /// <inheritdoc/>
-        protected override bool HasHdrValues => false;
+        protected override PixelColorRange ColorRange => PixelColorRange.Sdr;
     }
 
-    // Measured 03.12.2026. AMD RYZEN AI MAX+ 395, .NET 10.0.15, X64 RyuJIT x86-64-v4.
-    // Arguments=/p:DebugType=portable  IterationCount=3  LaunchCount=1  WarmupCount=3
+    // Measured 08.12.2026. AMD RYZEN AI MAX+ 395, .NET 10.0.15, X64 RyuJIT x86-64-v4.
+    // Arguments=/p:DebugType=portable  IterationCount=3  LaunchCount=3  WarmupCount=3
     //
     // Sdr
-    // | Method | Count | Compress | Mean        | Error       | StdDev    | Allocated |
-    // |------- |------ |--------- |------------:|------------:|----------:|----------:|
-    // | Simd   | 256   | False    |    178.9 ns |     7.85 ns |   0.43 ns |         - |
-    // | Simd   | 256   | True     |    197.0 ns |     4.55 ns |   0.25 ns |         - |
-    // | Simd   | 65536 | False    | 52,967.9 ns | 3,500.86 ns | 191.89 ns |         - |
-    // | Simd   | 65536 | True     | 57,218.1 ns | 2,602.70 ns | 142.66 ns |         - |
+    // | Method | Count | Compress | Mean        | Error     | StdDev    | Allocated |
+    // |------- |------ |--------- |------------:|----------:|----------:|----------:|
+    // | Simd   | 256   | False    |    155.1 ns |   4.24 ns |   2.52 ns |         - |
+    // | Simd   | 256   | True     |    172.1 ns |   1.17 ns |   0.70 ns |         - |
+    // | Simd   | 65536 | False    | 47,325.9 ns | 138.50 ns |  82.42 ns |         - |
+    // | Simd   | 65536 | True     | 51,100.0 ns | 497.88 ns | 296.28 ns |         - |
     //
     // Hdr
-    // | Method | Count | Compress | Mean           | Error        | StdDev      | Ratio | Allocated | Alloc Ratio |
-    // |------- |------ |--------- |---------------:|-------------:|------------:|------:|----------:|------------:|
-    // | Simd   | 256   | False    |       566.4 ns |      0.63 ns |     0.03 ns |  0.13 |         - |          NA |
-    // | Scalar | 256   | False    |     4,278.0 ns |    440.69 ns |    24.16 ns |  1.00 |         - |          NA |
-    // | Simd   | 256   | True     |       580.0 ns |      5.46 ns |     0.30 ns |  0.15 |         - |          NA |
-    // | Scalar | 256   | True     |     3,903.4 ns |     18.18 ns |     1.00 ns |  1.00 |         - |          NA |
-    // | Simd   | 65536 | False    |   150,045.3 ns |  3,792.21 ns |   207.86 ns |  0.13 |         - |          NA |
-    // | Scalar | 65536 | False    | 1,155,665.0 ns |  9,218.93 ns |   505.32 ns |  1.00 |         - |          NA |
-    // | Simd   | 65536 | True     |   154,622.0 ns |  6,106.90 ns |   334.74 ns |  0.15 |         - |          NA |
-    // | Scalar | 65536 | True     | 1,049,229.5 ns | 79,612.15 ns | 4,363.81 ns |  1.00 |         - |          NA |
+    // | Method | Count | Compress | Mean           | Error        | StdDev       | Ratio | RatioSD | Allocated | Alloc Ratio |
+    // |------- |------ |--------- |---------------:|-------------:|-------------:|------:|--------:|----------:|------------:|
+    // | Simd   | 256   | False    |       314.5 ns |      0.47 ns |      0.28 ns |  0.07 |    0.00 |         - |          NA |
+    // | Scalar | 256   | False    |     4,231.7 ns |      7.18 ns |      4.27 ns |  1.00 |    0.00 |         - |          NA |
+    // | Simd   | 256   | True     |       275.1 ns |      1.25 ns |      0.75 ns |  0.07 |    0.00 |         - |          NA |
+    // | Scalar | 256   | True     |     3,910.5 ns |     20.80 ns |     12.38 ns |  1.00 |    0.00 |         - |          NA |
+    // | Simd   | 65536 | False    |    86,260.0 ns |    186.01 ns |    110.69 ns |  0.07 |    0.00 |         - |          NA |
+    // | Scalar | 65536 | False    | 1,168,970.0 ns | 34,628.71 ns | 20,606.99 ns |  1.00 |    0.02 |         - |          NA |
+    // | Simd   | 65536 | True     |    76,308.2 ns |    320.46 ns |    190.70 ns |  0.07 |    0.00 |         - |          NA |
+    // | Scalar | 65536 | True     | 1,043,034.7 ns |  6,645.70 ns |  3,954.75 ns |  1.00 |    0.01 |         - |          NA |
 
     /// <summary>
-    /// Compares scalar and SIMD companding on signed HDR input.
+    /// Compares scalar and SIMD companding on signed HDR input with the extended color range.
     /// </summary>
     public class Hdr : CompandingComparison
     {
         /// <inheritdoc/>
-        protected override bool HasHdrValues => true;
+        protected override PixelColorRange ColorRange => PixelColorRange.Extended;
 
         /// <summary>
         /// Applies the scalar formula without clamping RGB or changing alpha.

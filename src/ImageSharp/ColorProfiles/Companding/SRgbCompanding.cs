@@ -27,7 +27,7 @@ public static partial class SRgbCompanding
     /// </summary>
     /// <param name="vectors">The normalized linear RGB colors. Each vector contains RGB in X, Y, Z and unchanged alpha in W.</param>
     public static void Compress(Span<Vector4> vectors)
-        => CompandingUtilities.Compress<CompandingUtilities.SymmetricCurve<Curve>>(vectors, PixelColorRange.Extended);
+        => CompandingUtilities.Compress<CompandingUtilities.SymmetricCurve<PowerCurve<Coefficients>>>(vectors, PixelColorRange.Extended);
 
     /// <summary>
     /// Compresses linear RGB in the requested color range. Alpha does not change.
@@ -36,7 +36,14 @@ public static partial class SRgbCompanding
     /// <param name="colorRange">The expected normalized RGB input range and the result limits: [0,1] for SDR or [-65504,65504] for extended RGB.</param>
     public static void Compress(Span<Vector4> vectors, PixelColorRange colorRange)
     {
-        CompandingUtilities.Compress<CompandingUtilities.SymmetricCurve<Curve>>(vectors, colorRange);
+        // SDR results are limited to one, so SDR uses the faster rational curve.
+        if (colorRange == PixelColorRange.Sdr)
+        {
+            CompandingUtilities.Compress<CompandingUtilities.SymmetricCurve<SdrCurve>>(vectors, colorRange);
+            return;
+        }
+
+        CompandingUtilities.Compress<CompandingUtilities.SymmetricCurve<PowerCurve<Coefficients>>>(vectors, colorRange);
     }
 
     /// <summary>
@@ -44,7 +51,7 @@ public static partial class SRgbCompanding
     /// </summary>
     /// <param name="vectors">The normalized nonlinear RGB colors. Each vector contains RGB in X, Y, Z and unchanged alpha in W.</param>
     public static void Expand(Span<Vector4> vectors)
-        => CompandingUtilities.Expand<CompandingUtilities.SymmetricCurve<Curve>>(vectors, PixelColorRange.Extended);
+        => CompandingUtilities.Expand<CompandingUtilities.SymmetricCurve<PowerCurve<Coefficients>>>(vectors, PixelColorRange.Extended);
 
     /// <summary>
     /// Expands nonlinear RGB in the requested color range. Alpha does not change.
@@ -53,7 +60,14 @@ public static partial class SRgbCompanding
     /// <param name="colorRange">The expected normalized RGB input range and the result limits: [0,1] for SDR or [-65504,65504] for extended RGB.</param>
     public static void Expand(Span<Vector4> vectors, PixelColorRange colorRange)
     {
-        CompandingUtilities.Expand<CompandingUtilities.SymmetricCurve<Curve>>(vectors, colorRange);
+        // SDR results are limited to one, so SDR uses the faster rational curve.
+        if (colorRange == PixelColorRange.Sdr)
+        {
+            CompandingUtilities.Expand<CompandingUtilities.SymmetricCurve<SdrCurve>>(vectors, colorRange);
+            return;
+        }
+
+        CompandingUtilities.Expand<CompandingUtilities.SymmetricCurve<PowerCurve<Coefficients>>>(vectors, colorRange);
     }
 
     /// <summary>
@@ -62,7 +76,7 @@ public static partial class SRgbCompanding
     /// <param name="vector">The normalized linear RGB color. X, Y, Z contain RGB; W contains unchanged alpha.</param>
     /// <returns>The <see cref="Vector4"/>.</returns>
     public static Vector4 Compress(Vector4 vector)
-        => CompandingUtilities.Compress<CompandingUtilities.SymmetricCurve<Curve>>(vector, PixelColorRange.Extended);
+        => CompandingUtilities.Compress<CompandingUtilities.SymmetricCurve<PowerCurve<Coefficients>>>(vector, PixelColorRange.Extended);
 
     /// <summary>
     /// Compresses linear RGB in the requested color range. Alpha does not change.
@@ -72,7 +86,10 @@ public static partial class SRgbCompanding
     /// <returns>The converted color with unchanged alpha.</returns>
     public static Vector4 Compress(Vector4 vector, PixelColorRange colorRange)
     {
-        return CompandingUtilities.Compress<CompandingUtilities.SymmetricCurve<Curve>>(vector, colorRange);
+        // SDR results are limited to one, so SDR uses the faster rational curve.
+        return colorRange == PixelColorRange.Sdr
+            ? CompandingUtilities.Compress<CompandingUtilities.SymmetricCurve<SdrCurve>>(vector, colorRange)
+            : CompandingUtilities.Compress<CompandingUtilities.SymmetricCurve<PowerCurve<Coefficients>>>(vector, colorRange);
     }
 
     /// <summary>
@@ -81,7 +98,7 @@ public static partial class SRgbCompanding
     /// <param name="vector">The normalized nonlinear RGB color. X, Y, Z contain RGB; W contains unchanged alpha.</param>
     /// <returns>The <see cref="Vector4"/>.</returns>
     public static Vector4 Expand(Vector4 vector)
-        => CompandingUtilities.Expand<CompandingUtilities.SymmetricCurve<Curve>>(vector, PixelColorRange.Extended);
+        => CompandingUtilities.Expand<CompandingUtilities.SymmetricCurve<PowerCurve<Coefficients>>>(vector, PixelColorRange.Extended);
 
     /// <summary>
     /// Expands nonlinear RGB in the requested color range. Alpha does not change.
@@ -91,6 +108,9 @@ public static partial class SRgbCompanding
     /// <returns>The converted color with unchanged alpha.</returns>
     public static Vector4 Expand(Vector4 vector, PixelColorRange colorRange)
     {
-        return CompandingUtilities.Expand<CompandingUtilities.SymmetricCurve<Curve>>(vector, colorRange);
+        // SDR results are limited to one, so SDR uses the faster rational curve.
+        return colorRange == PixelColorRange.Sdr
+            ? CompandingUtilities.Expand<CompandingUtilities.SymmetricCurve<SdrCurve>>(vector, colorRange)
+            : CompandingUtilities.Expand<CompandingUtilities.SymmetricCurve<PowerCurve<Coefficients>>>(vector, colorRange);
     }
 }

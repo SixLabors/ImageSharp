@@ -593,17 +593,17 @@ internal sealed partial class Av1TplModel<TSample, TSearchOperator, TSampleOpera
 
         const int Shift = Av1TplModelConstants.DependencyCostScaleLog2 + Av1TplModelConstants.ProbabilityCostShift;
         double deltaRatePerSample = (double)(deltaRate >> Shift) / pixelCount;
-        double logDenominator = (Math.Log(beta) / Math.Log(2.0)) + (2.0 * deltaRatePerSample);
-        if (logDenominator > Math.Log(10.0) / Math.Log(2.0))
+        double logDenominator = Numerics.Log2((float)beta) + (2.0 * deltaRatePerSample);
+        if (logDenominator > Numerics.Log2(10F))
         {
-            rateCost = (long)(Math.Log(1.0 / beta) * pixelCount / Math.Log(2.0) / 2.0);
+            rateCost = (long)(Numerics.Log2((float)(1.0 / beta)) * pixelCount / 2.0);
             rateCost <<= Shift;
             return rateCost;
         }
 
-        double numerator = Math.Pow(2.0, logDenominator);
+        double numerator = Numerics.Exp2((float)logDenominator);
         double denominator = (numerator * beta) + ((1 - beta) * beta);
-        rateCost = (long)(pixelCount * Math.Log(numerator / denominator) / Math.Log(2.0) / 2.0);
+        rateCost = (long)(pixelCount * Numerics.Log2((float)(numerator / denominator)) / 2.0);
         rateCost <<= Shift;
         return rateCost;
     }

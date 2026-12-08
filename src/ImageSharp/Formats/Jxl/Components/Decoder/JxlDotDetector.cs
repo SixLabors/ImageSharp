@@ -825,7 +825,7 @@ internal static class JxlDotDetector
         double rotatedX = (cosine * dx) + (sine * dy);
         double rotatedY = (-sine * dx) + (cosine * dy);
         double distance = (rotatedX * rotatedX / sigmaX) + (rotatedY * rotatedY / sigmaY);
-        return intensity * Math.Exp(-.5 * distance);
+        return intensity * Numerics.Exp((float)(-.5 * distance));
     }
 
     /// <summary>

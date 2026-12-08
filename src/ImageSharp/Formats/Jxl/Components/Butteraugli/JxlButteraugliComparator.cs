@@ -208,7 +208,7 @@ internal sealed partial class JxlButteraugliComparator : IDisposable
         if (score < 1D)
         {
             // The value goes from [1, 2] to [0, 1], then to [scaler, 2].
-            value = maximum / (1D + Math.Exp((score - 1D) * fuzzyWidthDown));
+            value = maximum / (1D + Numerics.Exp((float)((score - 1D) * fuzzyWidthDown)));
             value -= 1D;
             value *= 2D - scaler;
             value += scaler;
@@ -216,7 +216,7 @@ internal sealed partial class JxlButteraugliComparator : IDisposable
         else
         {
             // The value goes to [0, scaler].
-            value = maximum / (1D + Math.Exp((score - 1D) * fuzzyWidthUp));
+            value = maximum / (1D + Numerics.Exp((float)((score - 1D) * fuzzyWidthUp)));
             value *= scaler;
         }
 

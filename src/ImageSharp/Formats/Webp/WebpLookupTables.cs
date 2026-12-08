@@ -1353,12 +1353,12 @@ internal static class WebpLookupTables
         double norm = 1.0d / 255.0d;
         for (int v = 0; v < 256; ++v)
         {
-            GammaToLinearTab[v] = (ushort)((Math.Pow(norm * v, WebpConstants.Gamma) * WebpConstants.GammaScale) + .5);
+            GammaToLinearTab[v] = (ushort)((Numerics.Pow((float)(norm * v), (float)WebpConstants.Gamma) * WebpConstants.GammaScale) + .5);
         }
 
         for (int v = 0; v <= WebpConstants.GammaTabSize; ++v)
         {
-            LinearToGammaTab[v] = (int)((255.0d * Math.Pow(scale * v, 1.0d / WebpConstants.Gamma)) + .5);
+            LinearToGammaTab[v] = (int)((255.0d * Numerics.Pow((float)(scale * v), (float)(1.0d / WebpConstants.Gamma))) + .5);
         }
     }
 

@@ -1623,7 +1623,7 @@ internal sealed class JxlVarDctEncoder : IDisposable
         float colorScale = 1F / JxlChromaFromLumaSearch.ColorFactor;
 
         // Each matrix scale code more than two multiplies the weights of its channel by 1.25.
-        Vector2 matrixMultipliers = new(MathF.Pow(1.25F, this.XQuantizationScale - 2F), MathF.Pow(1.25F, this.BQuantizationScale - 2F));
+        Vector2 matrixMultipliers = new(Numerics.Pow(1.25F, this.XQuantizationScale - 2F), Numerics.Pow(1.25F, this.BQuantizationScale - 2F));
 
         // Two adjacent DCT8 varblocks use one transform call, as in the JPEG encoder. The second varblock keeps its coefficients
         // in the second slot, and the next column quantizes them.
@@ -1852,7 +1852,7 @@ internal sealed class JxlVarDctEncoder : IDisposable
         }
 
         // Each matrix scale code more than two divides the dequantization of its channel by 1.25, as in the decoder.
-        Vector3 matrixScale = new(MathF.Pow(.8F, this.XQuantizationScale - 2), 1F, MathF.Pow(.8F, this.BQuantizationScale - 2));
+        Vector3 matrixScale = new(Numerics.Pow(.8F, this.XQuantizationScale - 2), 1F, Numerics.Pow(.8F, this.BQuantizationScale - 2));
         Vector4 bias = JxlQuantization.DefaultBias;
         for (int blockY = 0; blockY < blockRows; blockY++)
         {

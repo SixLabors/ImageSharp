@@ -15,9 +15,9 @@ namespace SixLabors.ImageSharp.ColorProfiles.Companding;
 internal static partial class CicpCompanding
 {
     /// <summary>
-    /// Converts base-ten logarithms and powers to natural logarithms and exponentials.
+    /// Converts base-ten logarithms and powers to base-two logarithms and powers: log2(10).
     /// </summary>
-    private const float NaturalLogOfTen = 2.302585092994046F;
+    private const float LogTwoOfTen = 3.321928094887362F;
 
     /// <summary>
     /// Converts nonlinear signal values to their H.273 linear-domain values using the selected SIMD width.
@@ -874,10 +874,10 @@ internal static partial class CicpCompanding
         public static float Expand(float value)
         {
             // Zero represents the linear interval [0,0.01]. Its midpoint minimizes the largest round-trip error.
-            // 10^(2(x-1)) is e^(2 ln(10) (x-1)). The SIMD exponential gives the same result as the SIMD overloads.
+            // 10^(2(x-1)) is 2^(2 log2(10) (x-1)). Numerics.Exp2 gives the same result as each lane of the SIMD overloads.
             return value <= 0F
                 ? ZeroCodeValue
-                : Vector128.Exp(Vector128.CreateScalarUnsafe((MathF.Min(value, 1F) - 1F) * (2F * NaturalLogOfTen))).ToScalar();
+                : Numerics.Exp2((MathF.Min(value, 1F) - 1F) * (2F * LogTwoOfTen));
         }
 
         /// <inheritdoc/>
@@ -888,8 +888,8 @@ internal static partial class CicpCompanding
 
             // H.273 assigns an interval to zero for logarithmic curves. The scalar midpoint convention is
             // selected lane-wise after evaluating the positive branch, which keeps the hot path branchless.
-            Vector128<float> exponent = Vector128.Multiply(Vector128.Subtract(Vector128.Min(value, one), one), Vector128.Create(2F * NaturalLogOfTen));
-            Vector128<float> positive = Vector128.Exp(exponent);
+            Vector128<float> exponent = Vector128.Multiply(Vector128.Subtract(Vector128.Min(value, one), one), Vector128.Create(2F * LogTwoOfTen));
+            Vector128<float> positive = Vector128_.Exp2(exponent);
             return Vector128.ConditionalSelect(Vector128.LessThanOrEqual(value, zero), Vector128.Create(ZeroCodeValue), positive);
         }
 
@@ -901,8 +901,8 @@ internal static partial class CicpCompanding
 
             // H.273 assigns an interval to zero for logarithmic curves. The scalar midpoint convention is
             // selected lane-wise after evaluating the positive branch, which keeps the hot path branchless.
-            Vector256<float> exponent = Vector256.Multiply(Vector256.Subtract(Vector256.Min(value, one), one), Vector256.Create(2F * NaturalLogOfTen));
-            Vector256<float> positive = Vector256.Exp(exponent);
+            Vector256<float> exponent = Vector256.Multiply(Vector256.Subtract(Vector256.Min(value, one), one), Vector256.Create(2F * LogTwoOfTen));
+            Vector256<float> positive = Vector256_.Exp2(exponent);
             return Vector256.ConditionalSelect(Vector256.LessThanOrEqual(value, zero), Vector256.Create(ZeroCodeValue), positive);
         }
 
@@ -914,18 +914,24 @@ internal static partial class CicpCompanding
 
             // H.273 assigns an interval to zero for logarithmic curves. The scalar midpoint convention is
             // selected lane-wise after evaluating the positive branch, which keeps the hot path branchless.
-            Vector512<float> exponent = Vector512.Multiply(Vector512.Subtract(Vector512.Min(value, one), one), Vector512.Create(2F * NaturalLogOfTen));
-            Vector512<float> positive = Vector512.Exp(exponent);
+            Vector512<float> exponent = Vector512.Multiply(Vector512.Subtract(Vector512.Min(value, one), one), Vector512.Create(2F * LogTwoOfTen));
+            Vector512<float> positive = Vector512_.Exp2(exponent);
             return Vector512.ConditionalSelect(Vector512.LessThanOrEqual(value, zero), Vector512.Create(ZeroCodeValue), positive);
         }
 
         /// <inheritdoc/>
         public static float Compress(float value)
         {
-            // log10(x) / 2 is ln(x) / (2 ln(10)). The SIMD logarithm gives the same result as the SIMD overloads.
+            // log10(x) / 2 is log2(x) / (2 log2(10)). Numerics.Log2 gives the same result as each lane of the SIMD overloads.
+            // Numerics.Log2 does not accept NaN. NaN keeps its value, as in the SIMD overloads.
+            if (float.IsNaN(value))
+            {
+                return value;
+            }
+
             return value <= LinearCutoff
                 ? 0F
-                : 1F + (Vector128.Log(Vector128.CreateScalarUnsafe(MathF.Min(value, 1F))).ToScalar() / (2F * NaturalLogOfTen));
+                : 1F + (Numerics.Log2(MathF.Min(value, 1F)) / (2F * LogTwoOfTen));
         }
 
         /// <inheritdoc/>
@@ -937,7 +943,10 @@ internal static partial class CicpCompanding
             // ConditionalSelect evaluates both branches. Bound the unused logarithm input so negative values do not produce NaN in that branch.
             Vector128<float> threshold = Vector128.Create(LinearCutoff);
             Vector128<float> bounded = Vector128.Min(Vector128.Max(value, threshold), one);
-            Vector128<float> positive = Vector128.Add(one, Vector128.Divide(Vector128.Log(bounded), Vector128.Create(2F * NaturalLogOfTen)));
+            Vector128<float> positive = Vector128.Add(one, Vector128.Divide(Vector128_.Log2(bounded), Vector128.Create(2F * LogTwoOfTen)));
+
+            // Log2 does not accept NaN. NaN lanes keep their value, as in the scalar method.
+            positive = Vector128.ConditionalSelect(Vector128.Equals(value, value), positive, value);
             return Vector128.ConditionalSelect(Vector128.LessThanOrEqual(value, threshold), zero, positive);
         }
 
@@ -950,7 +959,10 @@ internal static partial class CicpCompanding
             // ConditionalSelect evaluates both branches. Bound the unused logarithm input so negative values do not produce NaN in that branch.
             Vector256<float> threshold = Vector256.Create(LinearCutoff);
             Vector256<float> bounded = Vector256.Min(Vector256.Max(value, threshold), one);
-            Vector256<float> positive = Vector256.Add(one, Vector256.Divide(Vector256.Log(bounded), Vector256.Create(2F * NaturalLogOfTen)));
+            Vector256<float> positive = Vector256.Add(one, Vector256.Divide(Vector256_.Log2(bounded), Vector256.Create(2F * LogTwoOfTen)));
+
+            // Log2 does not accept NaN. NaN lanes keep their value, as in the scalar method.
+            positive = Vector256.ConditionalSelect(Vector256.Equals(value, value), positive, value);
             return Vector256.ConditionalSelect(Vector256.LessThanOrEqual(value, threshold), zero, positive);
         }
 
@@ -963,7 +975,10 @@ internal static partial class CicpCompanding
             // ConditionalSelect evaluates both branches. Bound the unused logarithm input so negative values do not produce NaN in that branch.
             Vector512<float> threshold = Vector512.Create(LinearCutoff);
             Vector512<float> bounded = Vector512.Min(Vector512.Max(value, threshold), one);
-            Vector512<float> positive = Vector512.Add(one, Vector512.Divide(Vector512.Log(bounded), Vector512.Create(2F * NaturalLogOfTen)));
+            Vector512<float> positive = Vector512.Add(one, Vector512.Divide(Vector512_.Log2(bounded), Vector512.Create(2F * LogTwoOfTen)));
+
+            // Log2 does not accept NaN. NaN lanes keep their value, as in the scalar method.
+            positive = Vector512.ConditionalSelect(Vector512.Equals(value, value), positive, value);
             return Vector512.ConditionalSelect(Vector512.LessThanOrEqual(value, threshold), zero, positive);
         }
     }
@@ -987,10 +1002,10 @@ internal static partial class CicpCompanding
         public static float Expand(float value)
         {
             // Use the midpoint of this logarithmic curve's interval for zero, as for Log100.
-            // 10^(2.5(x-1)) is e^(2.5 ln(10) (x-1)). The SIMD exponential gives the same result as the SIMD overloads.
+            // 10^(2.5(x-1)) is 2^(2.5 log2(10) (x-1)). Numerics.Exp2 gives the same result as each lane of the SIMD overloads.
             return value <= 0F
                 ? ZeroCodeValue
-                : Vector128.Exp(Vector128.CreateScalarUnsafe((MathF.Min(value, 1F) - 1F) * (2.5F * NaturalLogOfTen))).ToScalar();
+                : Numerics.Exp2((MathF.Min(value, 1F) - 1F) * (2.5F * LogTwoOfTen));
         }
 
         /// <inheritdoc/>
@@ -999,8 +1014,8 @@ internal static partial class CicpCompanding
             Vector128<float> zero = Vector128.Create(0F);
             Vector128<float> one = Vector128.Create(1F);
 
-            Vector128<float> exponent = Vector128.Multiply(Vector128.Subtract(Vector128.Min(value, one), one), Vector128.Create(2.5F * NaturalLogOfTen));
-            Vector128<float> positive = Vector128.Exp(exponent);
+            Vector128<float> exponent = Vector128.Multiply(Vector128.Subtract(Vector128.Min(value, one), one), Vector128.Create(2.5F * LogTwoOfTen));
+            Vector128<float> positive = Vector128_.Exp2(exponent);
             return Vector128.ConditionalSelect(Vector128.LessThanOrEqual(value, zero), Vector128.Create(ZeroCodeValue), positive);
         }
 
@@ -1010,8 +1025,8 @@ internal static partial class CicpCompanding
             Vector256<float> zero = Vector256.Create(0F);
             Vector256<float> one = Vector256.Create(1F);
 
-            Vector256<float> exponent = Vector256.Multiply(Vector256.Subtract(Vector256.Min(value, one), one), Vector256.Create(2.5F * NaturalLogOfTen));
-            Vector256<float> positive = Vector256.Exp(exponent);
+            Vector256<float> exponent = Vector256.Multiply(Vector256.Subtract(Vector256.Min(value, one), one), Vector256.Create(2.5F * LogTwoOfTen));
+            Vector256<float> positive = Vector256_.Exp2(exponent);
             return Vector256.ConditionalSelect(Vector256.LessThanOrEqual(value, zero), Vector256.Create(ZeroCodeValue), positive);
         }
 
@@ -1021,18 +1036,24 @@ internal static partial class CicpCompanding
             Vector512<float> zero = Vector512.Create(0F);
             Vector512<float> one = Vector512.Create(1F);
 
-            Vector512<float> exponent = Vector512.Multiply(Vector512.Subtract(Vector512.Min(value, one), one), Vector512.Create(2.5F * NaturalLogOfTen));
-            Vector512<float> positive = Vector512.Exp(exponent);
+            Vector512<float> exponent = Vector512.Multiply(Vector512.Subtract(Vector512.Min(value, one), one), Vector512.Create(2.5F * LogTwoOfTen));
+            Vector512<float> positive = Vector512_.Exp2(exponent);
             return Vector512.ConditionalSelect(Vector512.LessThanOrEqual(value, zero), Vector512.Create(ZeroCodeValue), positive);
         }
 
         /// <inheritdoc/>
         public static float Compress(float value)
         {
-            // log10(x) / 2.5 is ln(x) / (2.5 ln(10)). The SIMD logarithm gives the same result as the SIMD overloads.
+            // log10(x) / 2.5 is log2(x) / (2.5 log2(10)). Numerics.Log2 gives the same result as each lane of the SIMD overloads.
+            // Numerics.Log2 does not accept NaN. NaN keeps its value, as in the SIMD overloads.
+            if (float.IsNaN(value))
+            {
+                return value;
+            }
+
             return value <= LinearCutoff
                 ? 0F
-                : 1F + (Vector128.Log(Vector128.CreateScalarUnsafe(MathF.Min(value, 1F))).ToScalar() / (2.5F * NaturalLogOfTen));
+                : 1F + (Numerics.Log2(MathF.Min(value, 1F)) / (2.5F * LogTwoOfTen));
         }
 
         /// <inheritdoc/>
@@ -1044,7 +1065,10 @@ internal static partial class CicpCompanding
             // ConditionalSelect evaluates both branches. Bound the unused logarithm input so negative values do not produce NaN in that branch.
             Vector128<float> threshold = Vector128.Create(LinearCutoff);
             Vector128<float> bounded = Vector128.Min(Vector128.Max(value, threshold), one);
-            Vector128<float> positive = Vector128.Add(one, Vector128.Divide(Vector128.Log(bounded), Vector128.Create(2.5F * NaturalLogOfTen)));
+            Vector128<float> positive = Vector128.Add(one, Vector128.Divide(Vector128_.Log2(bounded), Vector128.Create(2.5F * LogTwoOfTen)));
+
+            // Log2 does not accept NaN. NaN lanes keep their value, as in the scalar method.
+            positive = Vector128.ConditionalSelect(Vector128.Equals(value, value), positive, value);
             return Vector128.ConditionalSelect(Vector128.LessThanOrEqual(value, threshold), zero, positive);
         }
 
@@ -1057,7 +1081,10 @@ internal static partial class CicpCompanding
             // ConditionalSelect evaluates both branches. Bound the unused logarithm input so negative values do not produce NaN in that branch.
             Vector256<float> threshold = Vector256.Create(LinearCutoff);
             Vector256<float> bounded = Vector256.Min(Vector256.Max(value, threshold), one);
-            Vector256<float> positive = Vector256.Add(one, Vector256.Divide(Vector256.Log(bounded), Vector256.Create(2.5F * NaturalLogOfTen)));
+            Vector256<float> positive = Vector256.Add(one, Vector256.Divide(Vector256_.Log2(bounded), Vector256.Create(2.5F * LogTwoOfTen)));
+
+            // Log2 does not accept NaN. NaN lanes keep their value, as in the scalar method.
+            positive = Vector256.ConditionalSelect(Vector256.Equals(value, value), positive, value);
             return Vector256.ConditionalSelect(Vector256.LessThanOrEqual(value, threshold), zero, positive);
         }
 
@@ -1070,7 +1097,10 @@ internal static partial class CicpCompanding
             // ConditionalSelect evaluates both branches. Bound the unused logarithm input so negative values do not produce NaN in that branch.
             Vector512<float> threshold = Vector512.Create(LinearCutoff);
             Vector512<float> bounded = Vector512.Min(Vector512.Max(value, threshold), one);
-            Vector512<float> positive = Vector512.Add(one, Vector512.Divide(Vector512.Log(bounded), Vector512.Create(2.5F * NaturalLogOfTen)));
+            Vector512<float> positive = Vector512.Add(one, Vector512.Divide(Vector512_.Log2(bounded), Vector512.Create(2.5F * LogTwoOfTen)));
+
+            // Log2 does not accept NaN. NaN lanes keep their value, as in the scalar method.
+            positive = Vector512.ConditionalSelect(Vector512.Equals(value, value), positive, value);
             return Vector512.ConditionalSelect(Vector512.LessThanOrEqual(value, threshold), zero, positive);
         }
     }

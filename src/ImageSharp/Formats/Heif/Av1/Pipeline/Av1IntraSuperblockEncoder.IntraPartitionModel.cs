@@ -1576,7 +1576,7 @@ internal static partial class Av1IntraSuperblockEncoder
                 // Normalize the DC step to 8-bit units before squaring. Each supported depth has a maximum of 1336,
                 // so the square is at most 1,784,896. Float multiplication preserves this exact result without an integer product.
                 int dcStep = Av1QuantizationLookup.GetDcQuant(this.State.BlockQIndex, 0, this.State.BitDepth) >> (this.State.BitDepth.GetBitCount() - 8);
-                this.State.IntraPartitionLogQuantizer = (float.LogP1(((float)dcStep * dcStep) / 256F) - IntraPartitionMean[0]) / IntraPartitionStd[0];
+                this.State.IntraPartitionLogQuantizer = (Numerics.Log1P(((float)dcStep * dcStep) / 256F) - IntraPartitionMean[0]) / IntraPartitionStd[0];
                 this.State.IntraPartitionFeaturesValid = true;
             }
 

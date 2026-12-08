@@ -51,13 +51,13 @@ internal static class Av1TplDecisions
                 long dependencyDelta = Av1TplModelConstants.GetCost(frame.BaseRateMultiplier, block.DependencyRate, block.DependencyDistortion);
                 double scaledDistortion = block.ReconstructedReferenceDistortion << Av1TplModelConstants.RateDistortionDivisorBits;
                 scaledDistortion = Math.Max(scaledDistortion, 1);
-                intraCostBase += Math.Log(scaledDistortion) * weight;
-                dependencyCostBase += Math.Log(scaledDistortion + dependencyDelta) * weight;
+                intraCostBase += Numerics.Log((float)scaledDistortion) * weight;
+                dependencyCostBase += Numerics.Log((float)(scaledDistortion + dependencyDelta)) * weight;
                 weightBase += weight;
             }
         }
 
-        return Math.Exp((dependencyCostBase - intraCostBase) / weightBase);
+        return Numerics.Exp((float)((dependencyCostBase - intraCostBase) / weightBase));
     }
 
     /// <summary>
@@ -102,8 +102,11 @@ internal static class Av1TplDecisions
                 double weight = block.SourceReferenceDistortion;
                 long dependencyDelta = Av1TplModelConstants.GetCost(frame.BaseRateMultiplier, block.DependencyRate, block.DependencyDistortion);
                 double scaledDistortion = block.ReconstructedReferenceDistortion << Av1TplModelConstants.RateDistortionDivisorBits;
-                intraCostBase += Math.Log(scaledDistortion) * weight;
-                dependencyCostBase += Math.Log(scaledDistortion + dependencyDelta) * weight;
+
+                // A block with zero distortion has no logarithm. The clamp keeps the cost finite, as in GetFrameImportance.
+                scaledDistortion = Math.Max(scaledDistortion, 1);
+                intraCostBase += Numerics.Log((float)scaledDistortion) * weight;
+                dependencyCostBase += Numerics.Log((float)(scaledDistortion + dependencyDelta)) * weight;
                 weightBase += weight;
             }
         }
@@ -114,7 +117,7 @@ internal static class Av1TplDecisions
             return;
         }
 
-        r0 = Math.Exp((intraCostBase - dependencyCostBase) / weightBase);
+        r0 = Numerics.Exp((float)((intraCostBase - dependencyCostBase) / weightBase));
         if (tplEligible)
         {
             double minimumBoostFactor = Math.Sqrt(baselineGoldenInterval);
@@ -222,9 +225,12 @@ internal static class Av1TplDecisions
                 double weight = block.SourceReferenceDistortion;
                 long dependencyDelta = Av1TplModelConstants.GetCost(frame.BaseRateMultiplier, block.DependencyRate, block.DependencyDistortion);
                 double scaledDistortion = block.ReconstructedReferenceDistortion << Av1TplModelConstants.RateDistortionDivisorBits;
-                intraCost += Math.Log(scaledDistortion) * weight;
-                dependencyCost += Math.Log(scaledDistortion + dependencyDelta) * weight;
-                dependencyRegularized += Math.Log((3 * scaledDistortion) + dependencyDelta) * weight;
+
+                // A block with zero distortion has no logarithm. The clamp keeps the cost finite, as in GetFrameImportance.
+                scaledDistortion = Math.Max(scaledDistortion, 1);
+                intraCost += Numerics.Log((float)scaledDistortion) * weight;
+                dependencyCost += Numerics.Log((float)(scaledDistortion + dependencyDelta)) * weight;
+                dependencyRegularized += Numerics.Log((float)((3 * scaledDistortion) + dependencyDelta)) * weight;
                 sourceDistortion += block.SourceReferenceDistortion << Av1TplModelConstants.RateDistortionDivisorBits;
                 sourceSse += block.SourceReferenceSse << Av1TplModelConstants.RateDistortionDivisorBits;
                 sourceRate += block.SourceReferenceRate << Av1TplModelConstants.DependencyCostScaleLog2;
@@ -237,8 +243,8 @@ internal static class Av1TplDecisions
             return baseQIndex;
         }
 
-        double importance = Math.Exp((intraCost - dependencyCost) / weightBase);
-        regularizedImportance = Math.Exp((intraCost - dependencyRegularized) / weightBase);
+        double importance = Numerics.Exp((float)((intraCost - dependencyCost) / weightBase));
+        regularizedImportance = Numerics.Exp((float)((intraCost - dependencyRegularized) / weightBase));
         double beta = r0 / importance;
         int offset = GetDeltaQOffset(bitDepth, baseQIndex, beta);
         offset = Math.Min(offset, (ObjectiveDeltaQResolution * 9) - 1);
@@ -253,7 +259,8 @@ internal static class Av1TplDecisions
             // inversely with the step. A nonzero delta costs four bits.
             int frameStep = Av1QuantizationLookup.GetDcQuant(baseQIndex, 0, bitDepth);
             int superblockStep = Av1QuantizationLookup.GetDcQuant(baseQIndex, offset, bitDepth);
-            double superblockDistortion = sourceDistortion * Math.Pow((double)superblockStep / frameStep, 2.0);
+            double stepRatio = (double)superblockStep / frameStep;
+            double superblockDistortion = sourceDistortion * stepRatio * stepRatio;
             double superblockRate = sourceRate * ((double)frameStep / superblockStep);
             superblockDistortion = Math.Min(superblockDistortion, sourceSse);
             deltaDistortion = (long)((superblockDistortion - sourceDistortion) / importance);
@@ -393,8 +400,11 @@ internal static class Av1TplDecisions
                 double weight = block.SourceReferenceDistortion;
                 long dependencyDelta = Av1TplModelConstants.GetCost(frame.BaseRateMultiplier, block.DependencyRate, block.DependencyDistortion);
                 double scaledDistortion = block.ReconstructedReferenceDistortion << Av1TplModelConstants.RateDistortionDivisorBits;
-                intraCostBase += Math.Log(scaledDistortion) * weight;
-                dependencyCostBase += Math.Log((3 * scaledDistortion) + dependencyDelta) * weight;
+
+                // A block with zero distortion has no logarithm. The clamp keeps the cost finite, as in GetFrameImportance.
+                scaledDistortion = Math.Max(scaledDistortion, 1);
+                intraCostBase += Numerics.Log((float)scaledDistortion) * weight;
+                dependencyCostBase += Numerics.Log((float)((3 * scaledDistortion) + dependencyDelta)) * weight;
                 weightBase += weight;
             }
         }
@@ -404,7 +414,7 @@ internal static class Av1TplDecisions
             return deltaQRateMultiplier;
         }
 
-        double importance = Math.Exp((intraCostBase - dependencyCostBase) / weightBase);
+        double importance = Numerics.Exp((float)((intraCostBase - dependencyCostBase) / weightBase));
         int rateMultiplier = (int)(deltaQRateMultiplier * (importance / regularizedImportance));
         return Math.Max(rateMultiplier, 1);
     }

@@ -15,7 +15,7 @@ internal sealed class JpegFrame : IDisposable
         this.Progressive = sofMarker.Marker is JpegConstants.Markers.SOF2 or JpegConstants.Markers.SOF10;
 
         this.Precision = precision;
-        this.MaxColorChannelValue = MathF.Pow(2, precision) - 1;
+        this.MaxColorChannelValue = Numerics.Exp2(precision) - 1;
 
         this.PixelWidth = width;
         this.PixelHeight = height;

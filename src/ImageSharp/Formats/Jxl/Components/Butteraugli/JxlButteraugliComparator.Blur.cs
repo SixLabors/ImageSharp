@@ -567,7 +567,7 @@ internal sealed partial class JxlButteraugliComparator
             this.weights = new float[(2 * radius) + 1];
             for (int i = -radius; i <= radius; i++)
             {
-                this.weights[i + radius] = (float)Math.Exp(scaler * i * i);
+                this.weights[i + radius] = Numerics.Exp((float)(scaler * i * i));
             }
 
             float total = 0F;

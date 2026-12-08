@@ -300,9 +300,9 @@ internal sealed class JxlAcStrategySearch : IDisposable
         // The distance scales the weights of both parts.
         const float bias = 0.13731742964354549F;
         float ratio = (distance + bias) / (1F + bias);
-        this.infoLossMultiplier = 1.2F * MathF.Pow(ratio, 0.33677806662454718F);
-        this.zerosMultiplier = 9.3089059022677905F * MathF.Pow(ratio, 0.50990926717963703F);
-        this.costDelta = 10.833273317067883F * MathF.Pow(ratio, 0.36702940662370243F);
+        this.infoLossMultiplier = 1.2F * Numerics.Pow(ratio, 0.33677806662454718F);
+        this.zerosMultiplier = 9.3089059022677905F * Numerics.Pow(ratio, 0.50990926717963703F);
+        this.costDelta = 10.833273317067883F * Numerics.Pow(ratio, 0.36702940662370243F);
         this.multiplier8X8 = 1F + (-0.4F / (distance + 1.4F));
 
         // The distance adjustments of the eight-by-eight candidates do not depend on the block. Compute them once.
@@ -317,7 +317,8 @@ internal sealed class JxlAcStrategySearch : IDisposable
             // Favor DCT2X2 and IDENTITY at high quality.
             if ((strategy == Dct2X2 || strategy == Identity) && distance < 5F)
             {
-                float weight = MathF.Pow((5F - distance) / 5F, 2F);
+                float qualityRatio = (5F - distance) / 5F;
+                float weight = qualityRatio * qualityRatio;
                 multiplier -= 0.4F * weight;
             }
 
@@ -1224,7 +1225,7 @@ internal sealed class JxlAcStrategySearch : IDisposable
             }
         }
 
-        float lossScalar = MathF.Pow(loss / size, 1F / 8F) * size / quantNorm;
+        float lossScalar = Numerics.Pow(loss / size, 1F / 8F) * size / quantNorm;
         entropy *= entropyMultiplier;
         entropy += this.infoLossMultiplier * lossScalar;
         return entropy;

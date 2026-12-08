@@ -51,7 +51,7 @@ internal sealed partial class JxlSplines
     /// <summary>
     /// The natural-log cutoff for tails below the native high-precision threshold of 10^-5.
     /// </summary>
-    private static readonly float LogGaussianCutoff = MathF.Log(.1F) * GaussianCutoffExponent;
+    private static readonly float LogGaussianCutoff = Numerics.Log(.1F) * GaussianCutoffExponent;
 
     /// <summary>
     /// Gets the channel weights in X, Y, B and Gaussian-width order.
@@ -398,7 +398,11 @@ internal sealed partial class JxlSplines
         float maximumColor = MathF.Max(.01F, MathF.Abs(color.X * intensity));
         maximumColor = MathF.Max(maximumColor, MathF.Abs(color.Y * intensity));
         maximumColor = MathF.Max(maximumColor, MathF.Abs(color.Z * intensity));
-        float maximumDistance = MathF.Sqrt(-2F * sigma * sigma * (LogGaussianCutoff - MathF.Log(maximumColor)));
+
+        // An overflowed color product gives infinity, and a NaN color gives NaN. Numerics.Log accepts only finite values.
+        // libjxl takes std::log of these values, which keeps infinity and NaN. Thus the same distance comes from the same input.
+        float logarithm = float.IsFinite(maximumColor) ? Numerics.Log(maximumColor) : maximumColor;
+        float maximumDistance = MathF.Sqrt(-2F * sigma * sigma * (LogGaussianCutoff - logarithm));
         (int firstX, int count) = GetRasterBounds(center.X, maximumDistance, this.codingSize.Width).GetOffsetAndLength(this.codingSize.Width);
         (int firstY, int rows) = GetRasterBounds(center.Y, maximumDistance, this.codingSize.Height).GetOffsetAndLength(this.codingSize.Height);
         if (count == 0 || rows == 0)

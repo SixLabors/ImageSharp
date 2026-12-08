@@ -333,7 +333,7 @@ internal static partial class Av1TemporalFilter
 
         if (maximumAfter >= 1)
         {
-            afterCorrelation = Math.Pow(afterCorrelation, 1.0 / maximumAfter);
+            afterCorrelation = Numerics.Pow((float)afterCorrelation, 1F / maximumAfter);
         }
 
         for (int i = 1; i <= maximumBefore; i++)
@@ -350,7 +350,7 @@ internal static partial class Av1TemporalFilter
 
         if (maximumBefore >= 1)
         {
-            beforeCorrelation = Math.Pow(beforeCorrelation, 1.0 / maximumBefore);
+            beforeCorrelation = Numerics.Pow((float)beforeCorrelation, 1F / maximumBefore);
         }
 
         // A low noise level adds frames so that the filtered frame predicts later frames better. A nearly lossless
@@ -703,14 +703,17 @@ internal static partial class Av1TemporalFilter
 
         // A larger quantizer and a larger strength give larger weights. From a quantizer factor of 128, the quantizer decay
         // grows past one.
-        double qDecay = Math.Pow((double)qFactor / 20, 2);
+        double qDecay = (double)qFactor / 20;
+        qDecay *= qDecay;
         qDecay = qDecay < 1e-5 ? 1e-5 : qDecay > 1 ? 1 : qDecay;
         if (qFactor >= 128)
         {
-            qDecay = 0.5 * Math.Pow((double)qFactor / 64, 2);
+            qDecay = (double)qFactor / 64;
+            qDecay *= 0.5 * qDecay;
         }
 
-        double strengthDecay = Math.Pow((double)strength / 4, 2);
+        double strengthDecay = (double)strength / 4;
+        strengthDecay *= strengthDecay;
         strengthDecay = strengthDecay < 1e-5 ? 1e-5 : strengthDecay > 1 ? 1 : strengthDecay;
 
         // A longer motion vector gives a smaller weight, relative to a tenth of the shorter frame dimension.
@@ -719,7 +722,7 @@ internal static partial class Av1TemporalFilter
         for (int i = 0; i < SubblockCount; i++)
         {
             Av1MotionVector vector = subblockVectors[i];
-            double distance = Math.Sqrt(Math.Pow(vector.Row, 2) + Math.Pow(vector.Column, 2));
+            double distance = Math.Sqrt(((double)vector.Row * vector.Row) + ((double)vector.Column * vector.Column));
             distanceFactors[i] = Math.Max(distance / distanceThreshold, 1);
         }
 
@@ -758,7 +761,7 @@ internal static partial class Av1TemporalFilter
             double inverseReferenceCount = 1.0 / referenceCount;
 
             // A higher noise level gives larger weights.
-            double noiseDecay = 0.5 + Math.Log((2 * noiseLevels[plane]) + 5.0);
+            double noiseDecay = 0.5 + Numerics.Log((float)((2 * noiseLevels[plane]) + 5.0));
             double decay = 1 / (noiseDecay * qDecay * strengthDecay);
             for (int i = 0; i < SubblockCount; i++)
             {

@@ -3,6 +3,7 @@
 
 using System.Numerics;
 using System.Runtime.InteropServices;
+using SixLabors.ImageSharp.Formats.Tiff.ColorConverters;
 using SixLabors.ImageSharp.Memory;
 using SixLabors.ImageSharp.PixelFormats;
 
@@ -54,18 +55,47 @@ internal sealed class TiffRgba64LittleEndianDecoder<TPixel> : TiffBaseColorDecod
             return;
         }
 
-        // Native-order Rgba64 rows feed the associated pixel operation in one pass.
-        // Zero-alpha RGB codes remain available to destination alpha conversion.
-        vectors = this.GetVectorBuffer(this.configuration.MemoryAllocator, width);
+        // TIFF gives associated samples with zero alpha no color, so the stored words cannot go to the pixel operation unchanged.
+        // The color operator clears RGB under zero alpha in a 128-pixel (1 KiB) stack block, as the big-endian decoder does.
+        // Each packed pixel has four ushort words, and four 512-bit registers hold 32 pixels, so the block holds four groups.
+        InlineArray128<Rgba64> sampleBuffer = default;
+        Span<Rgba64> blockSamples = sampleBuffer;
+        TiffPacked16NativeSource source = new(!BitConverter.IsLittleEndian);
+        TiffRgba64AssociatedOperator colorOperator = default;
+        TiffPackedRgba64Store store = default;
 
         for (int y = top; y < top + height; y++)
         {
-            int offset = (y - top) * rowBytes;
+            int rowOffset = (y - top) * rowBytes;
             Span<TPixel> pixelRow = pixels.DangerousGetRowSpan(y).Slice(left, width);
-            ReadOnlySpan<Rgba64> samples = MemoryMarshal.Cast<byte, Rgba64>(data.Slice(offset, rowBytes));
-            PixelOperations<Rgba64>.Instance.ToUnassociatedScaledVector4(this.configuration, samples, vectors);
-            this.StoreColorVectors(this.configuration, vectors, pixelRow, PixelAlphaRepresentation.Associated);
-            this.CompleteColorRow(this.configuration, vectors, pixelRow, PixelAlphaRepresentation.Associated);
+
+            for (int x = 0; x < width; x += blockSamples.Length)
+            {
+                // Slice the last block to its actual pixels so the conversion cannot read the next row.
+                int count = Math.Min(width - x, blockSamples.Length);
+                Span<Rgba64> sampleBlock = blockSamples[..count];
+
+                TiffOperatedColorConverter<TiffPacked16NativeSource, TiffRgba64AssociatedOperator, TiffPackedRgba64Store, ushort, ushort>.Convert(
+                    data.Slice(rowOffset + (x * 8), count * 8),
+                    [],
+                    [],
+                    [],
+                    MemoryMarshal.Cast<Rgba64, ushort>(sampleBlock),
+                    source,
+                    colorOperator,
+                    store);
+
+                // The cleared words are associated RGBA in Rgba64P layout. Each destination format converts them in one bulk call.
+                // ICC stages them as straight vectors instead, so the completed row is unassociated in both branches.
+                ReadOnlySpan<Rgba64P> associatedBlock = MemoryMarshal.Cast<Rgba64, Rgba64P>(sampleBlock);
+
+                if (!this.TryStoreColorPixels(this.configuration, associatedBlock, vectors, x))
+                {
+                    PixelOperations<TPixel>.Instance.FromRgba64P(this.configuration, associatedBlock, pixelRow.Slice(x, count));
+                }
+            }
+
+            this.CompleteColorRow(this.configuration, vectors, pixelRow, PixelAlphaRepresentation.Unassociated);
         }
     }
 }

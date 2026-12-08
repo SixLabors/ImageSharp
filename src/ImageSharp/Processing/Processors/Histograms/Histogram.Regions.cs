@@ -89,13 +89,7 @@ internal static partial class Histogram
         {
             // Every strip has finished reading the source. Copy only completed output pixels;
             // the target has no initialized pixels outside bounds, and the source retains those pixels unchanged.
-            Buffer2DRegion<TPixel> output = target.GetRegion(bounds);
-            Buffer2DRegion<TPixel> destination = source.GetRegion(bounds);
-
-            for (int y = 0; y < bounds.Height; y++)
-            {
-                output.DangerousGetRowSpan(y).CopyTo(destination.DangerousGetRowSpan(y));
-            }
+            target.GetRegion(bounds).CopyTo(source.GetRegion(bounds));
         }
     }
 
@@ -242,18 +236,20 @@ internal static partial class Histogram
     {
         for (int tile = 0; tile < count; tile++)
         {
-            Histogram<TBin>.Data data = tiles[(bank * count) + tile].GetData();
+            Histogram<TBin> histogram = tiles[(bank * count) + tile];
+            Histogram<TBin>.Data data = histogram.GetData();
+            Histogram<TBin>.Samples samples = histogram.GetSamples();
             data.Clear();
 
             // Ceiling division can leave a partial tile or an empty tile at the right edge.
             // Read only its actual source pixels while retaining the requested tile-grid positions.
             int left = tile * width;
             int length = Math.Min(width, Math.Max(0, source.Width - left));
-            Span<Vector4> colors = data.Vectors[..length];
+            Span<Vector4> colors = samples.Vectors[..length];
             for (int y = row * height; y < Math.Min(source.Height, (row + 1) * height); y++)
             {
                 ReadOnlySpan<TPixel> input = source.DangerousGetRowSpan(y).Slice(Math.Min(left, source.Width), length);
-                ReadOnlySpan<int> indices = data.Map(input, weights);
+                ReadOnlySpan<int> indices = samples.Map(input, weights);
                 data.Add(indices, colors, 1);
             }
 
@@ -315,6 +311,7 @@ internal static partial class Histogram
             using Histogram<TBin> histogram = new(configuration, mapping, capacity);
             using Histogram<TBin>? clipped = clipHistogram ? new(configuration, mapping, 0) : null;
             Histogram<TBin>.Query query = new(histogram.GetData());
+            Histogram<TBin>.Samples samples = histogram.GetSamples();
             if (clipped is not null)
             {
                 query.SetClippedStorage(clipped.GetData());
@@ -322,11 +319,11 @@ internal static partial class Histogram
 
             if (cacheRows)
             {
-                this.ApplyCached(in columns, ref query);
+                this.ApplyCached(in columns, ref query, in samples);
             }
             else
             {
-                this.ApplyStreamed(in columns, ref query);
+                this.ApplyStreamed(in columns, ref query, in samples);
             }
         }
 
@@ -335,7 +332,8 @@ internal static partial class Histogram
         /// </summary>
         /// <param name="columns">The source columns owned by this interval.</param>
         /// <param name="query">The reusable count and calculation spans.</param>
-        private void ApplyCached(in RowInterval columns, ref Histogram<TBin>.Query query)
+        /// <param name="samples">The reusable sample conversion spans.</param>
+        private void ApplyCached(in RowInterval columns, ref Histogram<TBin>.Query query, in Histogram<TBin>.Samples samples)
         {
             ref Histogram<TBin>.Data histogram = ref query.Current;
             int radius = windowWidth / 2;
@@ -354,13 +352,13 @@ internal static partial class Histogram
             // Transpose the cache, as resize does: each source column is one contiguous cached row.
             // Horizontal movement can then count its two column spans without gathering every sample.
             using Buffer2D<int> mappedColumns = allocator.Allocate2D<int>(Math.Max(1, windowHeight), cacheWidth);
-            Span<int> indices = histogram.Indices;
+            Span<int> indices = samples.Indices;
 
             // Build the first window once. Mirrored top-edge samples use the same row conversion
             // and index mapping as every row subsequently introduced at the bottom.
             for (int slot = 0; slot < windowHeight; slot++)
             {
-                this.MapSourceRow(source, bounds.Y + slot - radius, cacheLeft, ref histogram);
+                this.MapSourceRow(source, bounds.Y + slot - radius, cacheLeft, in samples);
                 CacheMappedRow(mappedColumns, indices, slot);
                 UpdateRow(indices, 0, windowWidth, ref histogram, 1);
             }
@@ -374,9 +372,9 @@ internal static partial class Histogram
             {
                 Span<TPixel> sourceRow = source.DangerousGetRowSpan(y).Slice(columns.Min, columnCount);
                 Span<TPixel> destinationRow = targetPixels.DangerousGetRowSpan(y).Slice(columns.Min, columnCount);
-                Span<Vector4> colors = histogram.Vectors[..columnCount];
+                Span<Vector4> colors = samples.Vectors[..columnCount];
                 pixels.ToUnassociatedScaledVector4(configuration, sourceRow, colors);
-                histogram.Map(colors, weights);
+                samples.Map(colors, weights);
                 int buffered = 0;
 
                 // Alternate direction so the last window of this row becomes the first window of
@@ -431,7 +429,7 @@ internal static partial class Histogram
                 {
                     int lastX = moveRight ? columnCount - 1 : 0;
                     UpdateCachedRow(mappedColumns, firstSlot, lastX, windowWidth, ref histogram);
-                    this.MapSourceRow(source, y + radius, cacheLeft, ref histogram);
+                    this.MapSourceRow(source, y + radius, cacheLeft, in samples);
                     CacheMappedRow(mappedColumns, indices, firstSlot);
 
                     // The cache includes the left window edge, so lastX is already the first cached sample.
@@ -451,7 +449,8 @@ internal static partial class Histogram
         /// </summary>
         /// <param name="columns">The source columns owned by this interval.</param>
         /// <param name="query">The reusable count and calculation spans.</param>
-        private void ApplyStreamed(in RowInterval columns, ref Histogram<TBin>.Query query)
+        /// <param name="samples">The reusable sample conversion spans.</param>
+        private void ApplyStreamed(in RowInterval columns, ref Histogram<TBin>.Query query, in Histogram<TBin>.Samples samples)
         {
             ref Histogram<TBin>.Data histogram = ref query.Current;
             int radius = windowWidth / 2;
@@ -465,7 +464,7 @@ internal static partial class Histogram
 
             for (int y = firstRow - radius; y < firstRow + radius; y++)
             {
-                this.UpdateSourceRow(source, y, columns.Min - radius, ref histogram, 1);
+                this.UpdateSourceRow(source, y, columns.Min - radius, ref histogram, in samples, 1);
             }
 
             // Streaming columns need only a small color/result block; the edge-mapping buffer remains separate and reusable.
@@ -488,7 +487,7 @@ internal static partial class Histogram
                     TPixel pixel = source.DangerousGetRowSpan(y)[x];
                     Vector4 vector = pixel.ToUnassociatedScaledVector4();
                     ReadOnlySpan<Vector4> sample = MemoryMarshal.CreateReadOnlySpan(ref vector, 1);
-                    int index = histogram.Map(sample, weights)[0];
+                    int index = samples.Map(sample, weights)[0];
                     query.PrepareClippedQuery(clipLimit);
                     results[buffered] = operation.GetResult(ref query, vector, index);
                     colors[buffered++] = vector;
@@ -510,8 +509,8 @@ internal static partial class Histogram
                     // Zero sample rows leave the histogram empty. Do not add edges while advancing its output position.
                     if (y + step != endY && windowHeight > 0)
                     {
-                        this.UpdateSourceRow(source, y + departingOffset, x - radius, ref histogram, -1);
-                        this.UpdateSourceRow(source, y + enteringOffset, x - radius, ref histogram, 1);
+                        this.UpdateSourceRow(source, y + departingOffset, x - radius, ref histogram, in samples, -1);
+                        this.UpdateSourceRow(source, y + enteringOffset, x - radius, ref histogram, in samples, 1);
                     }
                 }
 
@@ -520,8 +519,8 @@ internal static partial class Histogram
                     // Keep the last window's counts when turning into the next column. Only its two
                     // vertical edges change; the remaining samples stay counted.
                     int lastY = moveDown ? bounds.Bottom - 1 : bounds.Y;
-                    this.UpdateSourceColumn(source, x - radius, lastY - radius, windowHeight, ref histogram, -1);
-                    this.UpdateSourceColumn(source, x - radius + windowWidth, lastY - radius, windowHeight, ref histogram, 1);
+                    this.UpdateSourceColumn(source, x - radius, lastY - radius, windowHeight, ref histogram, in samples, -1);
+                    this.UpdateSourceColumn(source, x - radius + windowWidth, lastY - radius, windowHeight, ref histogram, in samples, 1);
                 }
             }
         }
@@ -533,14 +532,21 @@ internal static partial class Histogram
         /// <param name="y">The logical source row.</param>
         /// <param name="left">The logical first column of the edge.</param>
         /// <param name="histogram">The moving window counts.</param>
+        /// <param name="samples">The reusable sample conversion spans.</param>
         /// <param name="delta">One to add the edge, or minus one to remove it.</param>
-        private void UpdateSourceRow(Buffer2D<TPixel> source, int y, int left, ref Histogram<TBin>.Data histogram, int delta)
+        private void UpdateSourceRow(
+            Buffer2D<TPixel> source,
+            int y,
+            int left,
+            ref Histogram<TBin>.Data histogram,
+            in Histogram<TBin>.Samples samples,
+            int delta)
         {
-            Span<Vector4> vectors = histogram.Vectors;
+            Span<Vector4> vectors = samples.Vectors;
             ReadOnlySpan<TPixel> row = source.DangerousGetRowSpan(GetSourceRow(y, source.Height));
             if (left >= 0 && left + vectors.Length <= source.Width)
             {
-                ReadOnlySpan<int> mapped = histogram.Map(row.Slice(left, vectors.Length), weights);
+                ReadOnlySpan<int> mapped = samples.Map(row.Slice(left, vectors.Length), weights);
                 histogram.Add(mapped, vectors, delta);
 
                 return;
@@ -553,7 +559,7 @@ internal static partial class Histogram
                 }
             }
 
-            Span<int> indices = histogram.Map(vectors, weights);
+            Span<int> indices = samples.Map(vectors, weights);
             histogram.Add(indices, vectors[..indices.Length], delta);
         }
 
@@ -565,17 +571,25 @@ internal static partial class Histogram
         /// <param name="top">The logical first row of the edge.</param>
         /// <param name="length">The number of samples along the vertical edge.</param>
         /// <param name="histogram">The moving window counts.</param>
+        /// <param name="samples">The reusable sample conversion spans.</param>
         /// <param name="delta">One to add the edge, or minus one to remove it.</param>
-        private void UpdateSourceColumn(Buffer2D<TPixel> source, int x, int top, int length, ref Histogram<TBin>.Data histogram, int delta)
+        private void UpdateSourceColumn(
+            Buffer2D<TPixel> source,
+            int x,
+            int top,
+            int length,
+            ref Histogram<TBin>.Data histogram,
+            in Histogram<TBin>.Samples samples,
+            int delta)
         {
-            Span<Vector4> vectors = histogram.Vectors[..length];
+            Span<Vector4> vectors = samples.Vectors[..length];
             int column = GetSourceColumn(x, source.Width);
             for (int i = 0; i < vectors.Length; i++)
             {
                 vectors[i] = source.DangerousGetRowSpan(GetSourceRow(top + i, source.Height))[column].ToUnassociatedScaledVector4();
             }
 
-            Span<int> indices = histogram.Map(vectors, weights);
+            Span<int> indices = samples.Map(vectors, weights);
             histogram.Add(indices, vectors[..indices.Length], delta);
         }
 
@@ -608,11 +622,11 @@ internal static partial class Histogram
         /// <param name="source">The unchanged source pixels.</param>
         /// <param name="y">The logical source row, including the mirrored border.</param>
         /// <param name="left">The first logical cache column, including the left window edge.</param>
-        /// <param name="histogram">The owner of the reusable source conversion and index buffer.</param>
-        private void MapSourceRow(Buffer2D<TPixel> source, int y, int left, ref Histogram<TBin>.Data histogram)
+        /// <param name="samples">The reusable source conversion and index spans.</param>
+        private void MapSourceRow(Buffer2D<TPixel> source, int y, int left, in Histogram<TBin>.Samples samples)
         {
             ReadOnlySpan<TPixel> row = source.DangerousGetRowSpan(GetSourceRow(y, source.Height));
-            Span<Vector4> vectors = histogram.Vectors;
+            Span<Vector4> vectors = samples.Vectors;
             int start = Math.Max(0, -left);
             int end = Math.Min(vectors.Length, source.Width - left);
 
@@ -629,7 +643,7 @@ internal static partial class Histogram
                 vectors[i] = row[GetSourceColumn(left + i, source.Width)].ToUnassociatedScaledVector4();
             }
 
-            histogram.Map(vectors, weights);
+            samples.Map(vectors, weights);
         }
 
         /// <summary>

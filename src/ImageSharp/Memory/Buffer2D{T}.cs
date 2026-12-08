@@ -187,35 +187,37 @@ public sealed class Buffer2D<T> : IDisposable
     }
 
     /// <summary>
-    /// Copies this buffer into <paramref name="destination"/> using the source logical row layout.
+    /// Copies the elements of this buffer to the top left of <paramref name="destination"/>.
     /// </summary>
-    /// <remarks>
-    /// When dimensions are equal, destination stride is respected.
-    /// When dimensions differ, source stride is used to copy the source logical layout into destination memory.
-    /// </remarks>
-    /// <param name="destination">The destination buffer.</param>
-    internal void CopyTo(Buffer2D<T> destination)
+    /// <param name="destination">
+    /// The destination buffer. It must be at least as wide and as tall as this buffer. Its elements outside the copied area do not change.
+    /// </param>
+    /// <exception cref="ArgumentNullException"><paramref name="destination"/> is null.</exception>
+    /// <exception cref="ArgumentOutOfRangeException">The destination buffer is narrower or shorter than this buffer.</exception>
+    public void CopyTo(Buffer2D<T> destination)
     {
         Guard.NotNull(destination, nameof(destination));
+        Guard.MustBeGreaterThanOrEqualTo(destination.Width, this.Width, nameof(destination));
+        Guard.MustBeGreaterThanOrEqualTo(destination.Height, this.Height, nameof(destination));
 
-        bool sameDimensions = this.Width == destination.Width && this.Height == destination.Height;
-        int destinationStride = sameDimensions ? destination.RowStride : this.RowStride;
-
-        // Different dimensions use the source logical layout. This supports SwapOrCopyContent,
-        // where the destination takes the source size and stride after the copy.
+        // Each source row goes to the start of the destination row with the same index. The destination stride places the rows.
         this.FastMemoryGroup.CopyTo(
             this.RowStride,
             destination.FastMemoryGroup,
-            destinationStride,
+            destination.RowStride,
             this.Width,
             this.Height);
     }
 
     /// <summary>
-    /// Copies this buffer into <paramref name="destination"/> using the source row stride as destination layout.
+    /// Copies the elements of this buffer to <paramref name="destination"/>. Row y starts at index y * <see cref="RowStride"/>.
     /// </summary>
-    /// <param name="destination">The destination span.</param>
-    internal void CopyTo(Span<T> destination)
+    /// <param name="destination">
+    /// The destination span. It must hold (<see cref="Height"/> - 1) * <see cref="RowStride"/> + <see cref="Width"/> elements.
+    /// The elements between rows and after the last row do not change.
+    /// </param>
+    /// <exception cref="ArgumentOutOfRangeException">The destination span is too short.</exception>
+    public void CopyTo(Span<T> destination)
     {
         // The product of two int values plus an int value always fits in long.
         long requiredLength = ((long)(this.Height - 1) * this.RowStride) + this.Width;
@@ -405,7 +407,7 @@ public sealed class Buffer2D<T> : IDisposable
             return true;
         }
 
-        // CopyTo keeps the destination stride when the dimensions are equal. Otherwise it writes the source layout.
+        // Equal dimensions keep the destination stride. Otherwise the destination memory gets the source layout, with the source stride.
         // Only the destination takes a new layout. The source keeps its own memory, so it keeps its own size and stride.
         // A size change needs a destination that can hold the source layout. The check on the source length keeps the
         // existing behavior: a resize of wrapped memory that cannot hold the old layout throws.
@@ -418,7 +420,13 @@ public sealed class Buffer2D<T> : IDisposable
                 "Trying to copy/swap incompatible buffers. This is most likely caused by applying an unsupported processor to wrapped-memory images.");
         }
 
-        source.CopyTo(destination);
+        source.FastMemoryGroup.CopyTo(
+            source.RowStride,
+            destination.FastMemoryGroup,
+            sameDimensions ? destination.RowStride : source.RowStride,
+            source.Width,
+            source.Height);
+
         if (!sameDimensions)
         {
             destination.Size = source.Size;

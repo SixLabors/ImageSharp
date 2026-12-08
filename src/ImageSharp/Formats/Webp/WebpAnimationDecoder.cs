@@ -120,7 +120,8 @@ internal class WebpAnimationDecoder : IDisposable
             ? Color.Transparent
             : features.AnimationBackgroundColor;
 
-        Span<byte> buffer = stackalloc byte[4];
+        InlineArray4<byte> bufferStorage = default;
+        Span<byte> buffer = bufferStorage;
         uint frameCount = 0;
         while (frameCount < this.maxFrames && this.TryReadToNextFrame(stream, buffer, metadata, containerEnd))
         {
@@ -180,7 +181,8 @@ internal class WebpAnimationDecoder : IDisposable
         this.webpMetadata.BackgroundColor = backgroundColor;
         TPixel backgroundPixel = backgroundColor.ToPixel<TPixel>();
 
-        Span<byte> buffer = stackalloc byte[4];
+        InlineArray4<byte> bufferStorage = default;
+        Span<byte> buffer = bufferStorage;
         uint frameCount = 0;
         try
         {
@@ -314,7 +316,8 @@ internal class WebpAnimationDecoder : IDisposable
         // The frame payload holds an optional ALPH chunk and then a VP8 or VP8L chunk. Nested chunks must fit inside this ANMF payload. Bytes in the next
         // frame cannot complete this frame. A stream that ends before the image chunk header also misses the image chunk.
         long frameEnd = stream.Position + frameData.DataSize - WebpFrameData.HeaderSize;
-        Span<byte> buffer = stackalloc byte[4];
+        InlineArray4<byte> bufferStorage = default;
+        Span<byte> buffer = bufferStorage;
         WebpChunkType chunkType;
         byte alphaChunkHeader = 0;
         while (true)
@@ -420,10 +423,18 @@ internal class WebpAnimationDecoder : IDisposable
             SetFrameMetadata(currentFrame.Metadata, frameData);
         }
 
+        // A frame that does not blend replaces its area of the canvas, so it decodes straight into that area, as the APNG decoder does. A frame that
+        // blends needs its own pixels first.
         Rectangle interest = frameData.Bounds;
-        bool blend = imageExists && frameData.BlendingMethod == FrameBlendMode.Over;
-        using Buffer2D<TPixel> pixelData = this.DecodeImageFrameData<TPixel>(frameData, frameInfo, colorProfileConverter);
-        DrawDecodedImageFrameOnCanvas(pixelData, currentFrame, interest, blend);
+        if (imageExists && frameData.BlendingMethod == FrameBlendMode.Over)
+        {
+            using Buffer2D<TPixel> pixelData = this.DecodeImageFrameData<TPixel>(frameData, frameInfo, colorProfileConverter);
+            BlendDecodedImageFrameOnCanvas(pixelData, currentFrame, interest);
+        }
+        else
+        {
+            frameInfo.Decode(currentFrame.PixelBuffer.GetRegion(interest), this.alphaData, colorProfileConverter, this.segmentIntegrityHandling);
+        }
 
         prevFrameData = frameData;
 
@@ -461,66 +472,52 @@ internal class WebpAnimationDecoder : IDisposable
     private Buffer2D<TPixel> DecodeImageFrameData<TPixel>(WebpFrameData frameData, WebpImageInfo webpInfo, ColorProfileConverter? colorProfileConverter)
         where TPixel : unmanaged, IPixel<TPixel>
     {
-        ImageFrame<TPixel> decodedFrame = new(this.configuration, (int)frameData.Width, (int)frameData.Height);
+        // WebpImageInfo.Decode writes each row, so the buffer is not clean.
+        Buffer2D<TPixel> decodeBuffer = this.memoryAllocator.Allocate2D<TPixel>(
+            (int)frameData.Width,
+            (int)frameData.Height,
+            this.configuration.PreferContiguousImageBuffers);
 
         try
         {
-            Buffer2D<TPixel> decodeBuffer = decodedFrame.PixelBuffer;
-            webpInfo.Decode(decodeBuffer, this.alphaData, colorProfileConverter, this.segmentIntegrityHandling);
+            webpInfo.Decode(decodeBuffer.GetRegion(), this.alphaData, colorProfileConverter, this.segmentIntegrityHandling);
             return decodeBuffer;
         }
         catch
         {
-            decodedFrame?.Dispose();
+            decodeBuffer.Dispose();
             throw;
         }
     }
 
     /// <summary>
-    /// Draws the decoded image on canvas. The decoded image can be smaller the canvas.
+    /// Blends the decoded image over its area of the canvas. The decoded image can be smaller than the canvas.
     /// </summary>
     /// <typeparam name="TPixel">The type of the pixel.</typeparam>
     /// <param name="decodedImageFrame">The decoded image.</param>
     /// <param name="imageFrame">The image frame to draw into.</param>
     /// <param name="restoreArea">The area of the frame.</param>
-    /// <param name="blend">Whether to blend the decoded frame data onto the target frame.</param>
-    private static void DrawDecodedImageFrameOnCanvas<TPixel>(
-        Buffer2D<TPixel> decodedImageFrame,
-        ImageFrame<TPixel> imageFrame,
-        Rectangle restoreArea,
-        bool blend)
+    private static void BlendDecodedImageFrameOnCanvas<TPixel>(Buffer2D<TPixel> decodedImageFrame, ImageFrame<TPixel> imageFrame, Rectangle restoreArea)
         where TPixel : unmanaged, IPixel<TPixel>
     {
         // Trim the destination frame to match the restore area. The source frame is already trimmed.
+        // The destination frame has already been prepopulated with the pixel data from the previous frame
+        // so blending will leave the desired result which takes into consideration restoration to the
+        // background color within the restore area.
         Buffer2DRegion<TPixel> imageFramePixels = imageFrame.PixelBuffer.GetRegion(restoreArea);
-        if (blend)
-        {
-            // The destination frame has already been prepopulated with the pixel data from the previous frame
-            // so blending will leave the desired result which takes into consideration restoration to the
-            // background color within the restore area.
-            PixelBlender<TPixel> blender = PixelBlenders<TPixel>.NormalSrcOver;
+        PixelBlender<TPixel> blender = PixelBlenders<TPixel>.NormalSrcOver;
 
-            // By using a dedicated vector span we can avoid per-row pool allocations in PixelBlender.Blend
-            // We need 3 Vector4 values per pixel to store the background, foreground, and result pixels for blending.
-            using IMemoryOwner<Vector4> workingBufferOwner = imageFrame.Configuration.MemoryAllocator.Allocate<Vector4>(restoreArea.Width * 3);
-            Span<Vector4> workingBuffer = workingBufferOwner.GetSpan();
-
-            for (int y = 0; y < restoreArea.Height; y++)
-            {
-                Span<TPixel> framePixelRow = imageFramePixels.DangerousGetRowSpan(y);
-                Span<TPixel> decodedPixelRow = decodedImageFrame.DangerousGetRowSpan(y)[..restoreArea.Width];
-
-                blender.Blend<TPixel>(imageFrame.Configuration, framePixelRow, framePixelRow, decodedPixelRow, 1f, workingBuffer);
-            }
-
-            return;
-        }
+        // By using a dedicated vector span we can avoid per-row pool allocations in PixelBlender.Blend
+        // We need 3 Vector4 values per pixel to store the background, foreground, and result pixels for blending.
+        using IMemoryOwner<Vector4> workingBufferOwner = imageFrame.Configuration.MemoryAllocator.Allocate<Vector4>(restoreArea.Width * 3);
+        Span<Vector4> workingBuffer = workingBufferOwner.GetSpan();
 
         for (int y = 0; y < restoreArea.Height; y++)
         {
             Span<TPixel> framePixelRow = imageFramePixels.DangerousGetRowSpan(y);
             Span<TPixel> decodedPixelRow = decodedImageFrame.DangerousGetRowSpan(y)[..restoreArea.Width];
-            decodedPixelRow.CopyTo(framePixelRow);
+
+            blender.Blend<TPixel>(imageFrame.Configuration, framePixelRow, framePixelRow, decodedPixelRow, 1f, workingBuffer);
         }
     }
 

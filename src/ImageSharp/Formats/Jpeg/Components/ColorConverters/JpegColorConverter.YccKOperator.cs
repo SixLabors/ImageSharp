@@ -3,10 +3,14 @@
 
 using System.Runtime.CompilerServices;
 using System.Runtime.Intrinsics;
+using SixLabors.ImageSharp.Common.Helpers;
 using SixLabors.ImageSharp.Metadata.Profiles.Icc;
 
 namespace SixLabors.ImageSharp.Formats.Jpeg.Components;
 
+/// <content>
+/// Contains the operator for inverted JPEG YccK data.
+/// </content>
 internal abstract partial class JpegColorConverterBase
 {
     /// <summary>
@@ -36,15 +40,14 @@ internal abstract partial class JpegColorConverterBase
             ref float c3,
             float maximumValue,
             float halfValue,
-            float scale,
             IccColorSpaceType profileSpace)
         {
             // Adobe stores the matrix of CMY ink values and the complement of K.
             YCbCrOperator.ConvertToRgb(ref c0, ref c1, ref c2, halfValue);
-            c0 *= scale;
-            c1 *= scale;
-            c2 *= scale;
-            c3 = 1F - (c3 * scale);
+            c0 /= maximumValue;
+            c1 /= maximumValue;
+            c2 /= maximumValue;
+            c3 = 1F - (c3 / maximumValue);
         }
 
         /// <inheritdoc/>
@@ -55,16 +58,17 @@ internal abstract partial class JpegColorConverterBase
             ref Vector128<float> c2,
             ref Vector128<float> c3,
             Vector128<float> maximumValue,
+            Vector128<float> high,
+            Vector128<float> low,
             Vector128<float> halfValue,
-            Vector128<float> scale,
             IccColorSpaceType profileSpace)
         {
             // Adobe stores the matrix of CMY ink values and the complement of K.
             YCbCrOperator.ConvertToRgb(ref c0, ref c1, ref c2, halfValue);
-            c0 *= scale;
-            c1 *= scale;
-            c2 *= scale;
-            c3 = Vector128<float>.One - (c3 * scale);
+            c0 = Vector128_.DivideByReciprocalParts(c0, maximumValue, high, low);
+            c1 = Vector128_.DivideByReciprocalParts(c1, maximumValue, high, low);
+            c2 = Vector128_.DivideByReciprocalParts(c2, maximumValue, high, low);
+            c3 = Vector128<float>.One - Vector128_.DivideByReciprocalParts(c3, maximumValue, high, low);
         }
 
         /// <inheritdoc/>
@@ -75,16 +79,17 @@ internal abstract partial class JpegColorConverterBase
             ref Vector256<float> c2,
             ref Vector256<float> c3,
             Vector256<float> maximumValue,
+            Vector256<float> high,
+            Vector256<float> low,
             Vector256<float> halfValue,
-            Vector256<float> scale,
             IccColorSpaceType profileSpace)
         {
             // Adobe stores the matrix of CMY ink values and the complement of K.
             YCbCrOperator.ConvertToRgb(ref c0, ref c1, ref c2, halfValue);
-            c0 *= scale;
-            c1 *= scale;
-            c2 *= scale;
-            c3 = Vector256<float>.One - (c3 * scale);
+            c0 = Vector256_.DivideByReciprocalParts(c0, maximumValue, high, low);
+            c1 = Vector256_.DivideByReciprocalParts(c1, maximumValue, high, low);
+            c2 = Vector256_.DivideByReciprocalParts(c2, maximumValue, high, low);
+            c3 = Vector256<float>.One - Vector256_.DivideByReciprocalParts(c3, maximumValue, high, low);
         }
 
         /// <inheritdoc/>
@@ -95,16 +100,17 @@ internal abstract partial class JpegColorConverterBase
             ref Vector512<float> c2,
             ref Vector512<float> c3,
             Vector512<float> maximumValue,
+            Vector512<float> high,
+            Vector512<float> low,
             Vector512<float> halfValue,
-            Vector512<float> scale,
             IccColorSpaceType profileSpace)
         {
             // Adobe stores the matrix of CMY ink values and the complement of K.
             YCbCrOperator.ConvertToRgb(ref c0, ref c1, ref c2, halfValue);
-            c0 *= scale;
-            c1 *= scale;
-            c2 *= scale;
-            c3 = Vector512<float>.One - (c3 * scale);
+            c0 = Vector512_.DivideByReciprocalParts(c0, high, low);
+            c1 = Vector512_.DivideByReciprocalParts(c1, high, low);
+            c2 = Vector512_.DivideByReciprocalParts(c2, high, low);
+            c3 = Vector512<float>.One - Vector512_.DivideByReciprocalParts(c3, high, low);
         }
 
         /// <inheritdoc/>

@@ -170,7 +170,7 @@ public readonly partial struct OrderedDither : IDither, IEquatable<OrderedDither
     // https://bisqwit.iki.fi/story/howto/dither/jy/
     // https://en.wikipedia.org/wiki/Ordered_dithering#Algorithm
     internal static int CalculatePaletteSpread(int colors)
-        => (int)(255 / Math.Max(1, Math.Pow(colors, 1.0 / 3) - 1));
+        => (int)(255 / MathF.Max(1F, Numerics.Cbrt(colors) - 1F));
 
     [MethodImpl(InliningOptions.ShortMethod)]
     internal TPixel Dither<TPixel>(

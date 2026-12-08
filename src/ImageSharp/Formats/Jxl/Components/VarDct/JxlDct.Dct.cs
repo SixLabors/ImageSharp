@@ -5,6 +5,7 @@ using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using System.Runtime.Intrinsics;
 using SixLabors.ImageSharp.Common.Helpers;
+using SixLabors.ImageSharp.Formats.Jpeg.Components;
 
 namespace SixLabors.ImageSharp.Formats.Jxl.Components.VarDct;
 
@@ -68,55 +69,453 @@ internal static partial class JxlDct
         public static abstract TLanes MultiplyAdd(TLanes value, float scale, TLanes addend);
     }
 
+    // The 8x8 transform copies the JPEG design. The two-dimensional transform is one operator pass, a transpose and a second
+    // operator pass. The first pass transforms the columns, because each lane is one column. After the transpose, each lane is one
+    // row of the input. Thus the second pass transforms the rows. The output is not transposed back. The general separable path
+    // also has no final transpose, and it uses the same butterflies in the same order. Thus both paths give the same result.
+    //
+    // The register forms hold the block rows in registers, as Block8x8F.IBlockOperator describes:
+    // - Vector128: two registers for each row. left holds columns 0 to 3 and right holds columns 4 to 7.
+    // - Vector256: one register for each row.
+    // - Vector512: two blocks. The low 256 bits of a register hold a row of the first block. The high 256 bits hold the same row of
+    //   the second block. A single block uses the Vector256 form.
+
     /// <summary>
-    /// Reconstructs a complete eight-by-eight DCT block with both axes retained in register values.
+    /// Defines a one-dimensional transform of eight values for scalar values and for each SIMD width.
     /// </summary>
-    /// <param name="source">The 64 normalized coefficients, including the restored DC value.</param>
-    /// <param name="destination">The complete spatial block. The caller clips visible image edges after reconstruction.</param>
-    /// <param name="stride">The destination row stride in floats.</param>
-    private static void InverseDct8By8(ReadOnlySpan<float> source, Span<float> destination, int stride)
+    /// <remarks>
+    /// <para>
+    /// Each argument holds one row of the block. The operator transforms each lane independently: lane <c>j</c> of the eight
+    /// arguments is the column <c>j</c>. Thus one call transforms every column in the registers.
+    /// </para>
+    /// <para>
+    /// All widths use the same operations in the same order. <c>MultiplyAddEstimate</c> uses a fused multiply-add when the hardware
+    /// has one. Thus the widths give the same result on the same machine.
+    /// </para>
+    /// </remarks>
+    private interface ITransformOperator
     {
-        ref float input = ref MemoryMarshal.GetReference(source);
-        ref float output = ref MemoryMarshal.GetReference(destination);
+        /// <summary>
+        /// Transforms one column of eight values.
+        /// </summary>
+        /// <param name="v0">Row 0.</param>
+        /// <param name="v1">Row 1.</param>
+        /// <param name="v2">Row 2.</param>
+        /// <param name="v3">Row 3.</param>
+        /// <param name="v4">Row 4.</param>
+        /// <param name="v5">Row 5.</param>
+        /// <param name="v6">Row 6.</param>
+        /// <param name="v7">Row 7.</param>
+        public static abstract void Invoke(ref float v0, ref float v1, ref float v2, ref float v3, ref float v4, ref float v5, ref float v6, ref float v7);
 
-        // Eight float columns fill one Vector256 exactly. Each register holds one frequency row;
-        // its lanes carry independent columns through the same eight-point butterfly as the general path.
-        // A Vector512 would require padding outside this block. Smaller SIMD widths retain the general path.
-        Vector256<float> v0 = Vector256.LoadUnsafe(ref input);
-        Vector256<float> v1 = Vector256.LoadUnsafe(ref input, 8U);
-        Vector256<float> v2 = Vector256.LoadUnsafe(ref input, 16U);
-        Vector256<float> v3 = Vector256.LoadUnsafe(ref input, 24U);
-        Vector256<float> v4 = Vector256.LoadUnsafe(ref input, 32U);
-        Vector256<float> v5 = Vector256.LoadUnsafe(ref input, 40U);
-        Vector256<float> v6 = Vector256.LoadUnsafe(ref input, 48U);
-        Vector256<float> v7 = Vector256.LoadUnsafe(ref input, 56U);
-        Inverse8<Vector256<float>, Vector256Operator>(ref v0, ref v1, ref v2, ref v3, ref v4, ref v5, ref v6, ref v7);
+        /// <summary>
+        /// Transforms four columns of eight values.
+        /// </summary>
+        /// <param name="v0">Row 0.</param>
+        /// <param name="v1">Row 1.</param>
+        /// <param name="v2">Row 2.</param>
+        /// <param name="v3">Row 3.</param>
+        /// <param name="v4">Row 4.</param>
+        /// <param name="v5">Row 5.</param>
+        /// <param name="v6">Row 6.</param>
+        /// <param name="v7">Row 7.</param>
+        public static abstract void Invoke(
+            ref Vector128<float> v0,
+            ref Vector128<float> v1,
+            ref Vector128<float> v2,
+            ref Vector128<float> v3,
+            ref Vector128<float> v4,
+            ref Vector128<float> v5,
+            ref Vector128<float> v6,
+            ref Vector128<float> v7);
 
-        // The first axis, transpose and second axis have the same order as InverseDct. The shared
-        // transpose exchanges 32-bit lanes without arithmetic; these ref casts retain every float bit.
-        // Keep the first-axis output here rather than storing and reloading a separate transpose plane.
-        SimdUtils.Transpose(
-            ref Unsafe.As<Vector256<float>, Vector256<int>>(ref v0),
-            ref Unsafe.As<Vector256<float>, Vector256<int>>(ref v1),
-            ref Unsafe.As<Vector256<float>, Vector256<int>>(ref v2),
-            ref Unsafe.As<Vector256<float>, Vector256<int>>(ref v3),
-            ref Unsafe.As<Vector256<float>, Vector256<int>>(ref v4),
-            ref Unsafe.As<Vector256<float>, Vector256<int>>(ref v5),
-            ref Unsafe.As<Vector256<float>, Vector256<int>>(ref v6),
-            ref Unsafe.As<Vector256<float>, Vector256<int>>(ref v7));
+        /// <summary>
+        /// Transforms eight columns of eight values.
+        /// </summary>
+        /// <param name="v0">Row 0.</param>
+        /// <param name="v1">Row 1.</param>
+        /// <param name="v2">Row 2.</param>
+        /// <param name="v3">Row 3.</param>
+        /// <param name="v4">Row 4.</param>
+        /// <param name="v5">Row 5.</param>
+        /// <param name="v6">Row 6.</param>
+        /// <param name="v7">Row 7.</param>
+        public static abstract void Invoke(
+            ref Vector256<float> v0,
+            ref Vector256<float> v1,
+            ref Vector256<float> v2,
+            ref Vector256<float> v3,
+            ref Vector256<float> v4,
+            ref Vector256<float> v5,
+            ref Vector256<float> v6,
+            ref Vector256<float> v7);
 
-        Inverse8<Vector256<float>, Vector256Operator>(ref v0, ref v1, ref v2, ref v3, ref v4, ref v5, ref v6, ref v7);
+        /// <summary>
+        /// Transforms sixteen columns of eight values.
+        /// </summary>
+        /// <param name="v0">Row 0.</param>
+        /// <param name="v1">Row 1.</param>
+        /// <param name="v2">Row 2.</param>
+        /// <param name="v3">Row 3.</param>
+        /// <param name="v4">Row 4.</param>
+        /// <param name="v5">Row 5.</param>
+        /// <param name="v6">Row 6.</param>
+        /// <param name="v7">Row 7.</param>
+        public static abstract void Invoke(
+            ref Vector512<float> v0,
+            ref Vector512<float> v1,
+            ref Vector512<float> v2,
+            ref Vector512<float> v3,
+            ref Vector512<float> v4,
+            ref Vector512<float> v5,
+            ref Vector512<float> v6,
+            ref Vector512<float> v7);
+    }
 
-        // Only complete output rows are stored. The same strided destination contract serves the
-        // contiguous reconstruction workspace and leaves any destination-row padding unchanged.
-        v0.StoreUnsafe(ref output);
-        v1.StoreUnsafe(ref output, (nuint)stride);
-        v2.StoreUnsafe(ref output, (nuint)(2 * stride));
-        v3.StoreUnsafe(ref output, (nuint)(3 * stride));
-        v4.StoreUnsafe(ref output, (nuint)(4 * stride));
-        v5.StoreUnsafe(ref output, (nuint)(5 * stride));
-        v6.StoreUnsafe(ref output, (nuint)(6 * stride));
-        v7.StoreUnsafe(ref output, (nuint)(7 * stride));
+    /// <summary>
+    /// Applies a two-dimensional 8x8 transform to one block with the widest supported width.
+    /// </summary>
+    /// <typeparam name="TOperator">The one-dimensional transform.</typeparam>
+    /// <param name="source">The first input value. The method reads 8 rows of 8 values.</param>
+    /// <param name="sourceStride">The distance between two input rows, in floats.</param>
+    /// <param name="destination">The first output value. The method writes 8 rows of 8 values.</param>
+    /// <param name="destinationStride">The distance between two output rows, in floats.</param>
+    /// <remarks>
+    /// The <see cref="Vector512{T}"/> form needs two blocks. Thus one block uses the <see cref="Vector256{T}"/> form when it is
+    /// available. The scalar form copies the rows to a <see cref="Block8x8F"/> and transforms the block in memory.
+    /// </remarks>
+    private static void TransformBlock<TOperator>(ref float source, nuint sourceStride, ref float destination, nuint destinationStride)
+        where TOperator : struct, ITransformOperator
+    {
+        if (Vector256.IsHardwareAccelerated)
+        {
+            Vector256<float> v0 = Vector256.LoadUnsafe(ref source);
+            Vector256<float> v1 = Vector256.LoadUnsafe(ref source, sourceStride);
+            Vector256<float> v2 = Vector256.LoadUnsafe(ref source, 2 * sourceStride);
+            Vector256<float> v3 = Vector256.LoadUnsafe(ref source, 3 * sourceStride);
+            Vector256<float> v4 = Vector256.LoadUnsafe(ref source, 4 * sourceStride);
+            Vector256<float> v5 = Vector256.LoadUnsafe(ref source, 5 * sourceStride);
+            Vector256<float> v6 = Vector256.LoadUnsafe(ref source, 6 * sourceStride);
+            Vector256<float> v7 = Vector256.LoadUnsafe(ref source, 7 * sourceStride);
+
+            Transform<TOperator>(ref v0, ref v1, ref v2, ref v3, ref v4, ref v5, ref v6, ref v7);
+
+            v0.StoreUnsafe(ref destination);
+            v1.StoreUnsafe(ref destination, destinationStride);
+            v2.StoreUnsafe(ref destination, 2 * destinationStride);
+            v3.StoreUnsafe(ref destination, 3 * destinationStride);
+            v4.StoreUnsafe(ref destination, 4 * destinationStride);
+            v5.StoreUnsafe(ref destination, 5 * destinationStride);
+            v6.StoreUnsafe(ref destination, 6 * destinationStride);
+            v7.StoreUnsafe(ref destination, 7 * destinationStride);
+        }
+        else if (Vector128.IsHardwareAccelerated)
+        {
+            Vector128<float> l0 = Vector128.LoadUnsafe(ref source);
+            Vector128<float> r0 = Vector128.LoadUnsafe(ref source, 4);
+            Vector128<float> l1 = Vector128.LoadUnsafe(ref source, sourceStride);
+            Vector128<float> r1 = Vector128.LoadUnsafe(ref source, sourceStride + 4);
+            Vector128<float> l2 = Vector128.LoadUnsafe(ref source, 2 * sourceStride);
+            Vector128<float> r2 = Vector128.LoadUnsafe(ref source, (2 * sourceStride) + 4);
+            Vector128<float> l3 = Vector128.LoadUnsafe(ref source, 3 * sourceStride);
+            Vector128<float> r3 = Vector128.LoadUnsafe(ref source, (3 * sourceStride) + 4);
+            Vector128<float> l4 = Vector128.LoadUnsafe(ref source, 4 * sourceStride);
+            Vector128<float> r4 = Vector128.LoadUnsafe(ref source, (4 * sourceStride) + 4);
+            Vector128<float> l5 = Vector128.LoadUnsafe(ref source, 5 * sourceStride);
+            Vector128<float> r5 = Vector128.LoadUnsafe(ref source, (5 * sourceStride) + 4);
+            Vector128<float> l6 = Vector128.LoadUnsafe(ref source, 6 * sourceStride);
+            Vector128<float> r6 = Vector128.LoadUnsafe(ref source, (6 * sourceStride) + 4);
+            Vector128<float> l7 = Vector128.LoadUnsafe(ref source, 7 * sourceStride);
+            Vector128<float> r7 = Vector128.LoadUnsafe(ref source, (7 * sourceStride) + 4);
+
+            Transform<TOperator>(
+                ref l0,
+                ref l1,
+                ref l2,
+                ref l3,
+                ref l4,
+                ref l5,
+                ref l6,
+                ref l7,
+                ref r0,
+                ref r1,
+                ref r2,
+                ref r3,
+                ref r4,
+                ref r5,
+                ref r6,
+                ref r7);
+
+            l0.StoreUnsafe(ref destination);
+            r0.StoreUnsafe(ref destination, 4);
+            l1.StoreUnsafe(ref destination, destinationStride);
+            r1.StoreUnsafe(ref destination, destinationStride + 4);
+            l2.StoreUnsafe(ref destination, 2 * destinationStride);
+            r2.StoreUnsafe(ref destination, (2 * destinationStride) + 4);
+            l3.StoreUnsafe(ref destination, 3 * destinationStride);
+            r3.StoreUnsafe(ref destination, (3 * destinationStride) + 4);
+            l4.StoreUnsafe(ref destination, 4 * destinationStride);
+            r4.StoreUnsafe(ref destination, (4 * destinationStride) + 4);
+            l5.StoreUnsafe(ref destination, 5 * destinationStride);
+            r5.StoreUnsafe(ref destination, (5 * destinationStride) + 4);
+            l6.StoreUnsafe(ref destination, 6 * destinationStride);
+            r6.StoreUnsafe(ref destination, (6 * destinationStride) + 4);
+            l7.StoreUnsafe(ref destination, 7 * destinationStride);
+            r7.StoreUnsafe(ref destination, (7 * destinationStride) + 4);
+        }
+        else
+        {
+            // The block is a 256-byte value on the stack. It gives the scalar form the contiguous rows that it transforms in place.
+            Block8x8F block = default;
+            ref float origin = ref Unsafe.As<Block8x8F, float>(ref block);
+            for (nuint row = 0; row < 8; row++)
+            {
+                MemoryMarshal.CreateReadOnlySpan(ref Unsafe.Add(ref source, row * sourceStride), 8)
+                    .CopyTo(MemoryMarshal.CreateSpan(ref Unsafe.Add(ref origin, row * 8), 8));
+            }
+
+            Transform<TOperator>(ref block);
+
+            for (nuint row = 0; row < 8; row++)
+            {
+                MemoryMarshal.CreateReadOnlySpan(ref Unsafe.Add(ref origin, row * 8), 8)
+                    .CopyTo(MemoryMarshal.CreateSpan(ref Unsafe.Add(ref destination, row * destinationStride), 8));
+            }
+        }
+    }
+
+    /// <summary>
+    /// Applies a two-dimensional 8x8 transform to two blocks in <see cref="Vector512{T}"/> registers.
+    /// </summary>
+    /// <typeparam name="TOperator">The one-dimensional transform.</typeparam>
+    /// <param name="firstSource">The first input value of the first block.</param>
+    /// <param name="secondSource">The first input value of the second block.</param>
+    /// <param name="sourceStride">The distance between two input rows of each block, in floats.</param>
+    /// <param name="firstDestination">The first output value of the first block.</param>
+    /// <param name="secondDestination">The first output value of the second block.</param>
+    /// <param name="destinationStride">The distance between two output rows of each block, in floats.</param>
+    /// <remarks>
+    /// Call this method only when <see cref="Vector512.IsHardwareAccelerated"/> is <see langword="true"/>. When the two blocks are
+    /// adjacent in one row, each 256-bit load or store reads or writes the row of one block. The JIT can fold such a load into the
+    /// insert of the upper half.
+    /// </remarks>
+    private static void TransformBlock<TOperator>(
+        ref float firstSource,
+        ref float secondSource,
+        nuint sourceStride,
+        ref float firstDestination,
+        ref float secondDestination,
+        nuint destinationStride)
+        where TOperator : struct, ITransformOperator
+    {
+        Vector512<float> v0 = Vector512.Create(Vector256.LoadUnsafe(ref firstSource), Vector256.LoadUnsafe(ref secondSource));
+        Vector512<float> v1 = Vector512.Create(Vector256.LoadUnsafe(ref firstSource, sourceStride), Vector256.LoadUnsafe(ref secondSource, sourceStride));
+
+        Vector512<float> v2 = Vector512.Create(
+            Vector256.LoadUnsafe(ref firstSource, 2 * sourceStride),
+            Vector256.LoadUnsafe(ref secondSource, 2 * sourceStride));
+
+        Vector512<float> v3 = Vector512.Create(
+            Vector256.LoadUnsafe(ref firstSource, 3 * sourceStride),
+            Vector256.LoadUnsafe(ref secondSource, 3 * sourceStride));
+
+        Vector512<float> v4 = Vector512.Create(
+            Vector256.LoadUnsafe(ref firstSource, 4 * sourceStride),
+            Vector256.LoadUnsafe(ref secondSource, 4 * sourceStride));
+
+        Vector512<float> v5 = Vector512.Create(
+            Vector256.LoadUnsafe(ref firstSource, 5 * sourceStride),
+            Vector256.LoadUnsafe(ref secondSource, 5 * sourceStride));
+
+        Vector512<float> v6 = Vector512.Create(
+            Vector256.LoadUnsafe(ref firstSource, 6 * sourceStride),
+            Vector256.LoadUnsafe(ref secondSource, 6 * sourceStride));
+
+        Vector512<float> v7 = Vector512.Create(
+            Vector256.LoadUnsafe(ref firstSource, 7 * sourceStride),
+            Vector256.LoadUnsafe(ref secondSource, 7 * sourceStride));
+
+        Transform<TOperator>(ref v0, ref v1, ref v2, ref v3, ref v4, ref v5, ref v6, ref v7);
+
+        // The low 256 bits hold row r of the first block. The high 256 bits hold row r of the second block.
+        v0.GetLower().StoreUnsafe(ref firstDestination);
+        v0.GetUpper().StoreUnsafe(ref secondDestination);
+        v1.GetLower().StoreUnsafe(ref firstDestination, destinationStride);
+        v1.GetUpper().StoreUnsafe(ref secondDestination, destinationStride);
+        v2.GetLower().StoreUnsafe(ref firstDestination, 2 * destinationStride);
+        v2.GetUpper().StoreUnsafe(ref secondDestination, 2 * destinationStride);
+        v3.GetLower().StoreUnsafe(ref firstDestination, 3 * destinationStride);
+        v3.GetUpper().StoreUnsafe(ref secondDestination, 3 * destinationStride);
+        v4.GetLower().StoreUnsafe(ref firstDestination, 4 * destinationStride);
+        v4.GetUpper().StoreUnsafe(ref secondDestination, 4 * destinationStride);
+        v5.GetLower().StoreUnsafe(ref firstDestination, 5 * destinationStride);
+        v5.GetUpper().StoreUnsafe(ref secondDestination, 5 * destinationStride);
+        v6.GetLower().StoreUnsafe(ref firstDestination, 6 * destinationStride);
+        v6.GetUpper().StoreUnsafe(ref secondDestination, 6 * destinationStride);
+        v7.GetLower().StoreUnsafe(ref firstDestination, 7 * destinationStride);
+        v7.GetUpper().StoreUnsafe(ref secondDestination, 7 * destinationStride);
+    }
+
+    /// <summary>
+    /// Applies the two-dimensional transform to one block in memory, one column at a time.
+    /// </summary>
+    /// <typeparam name="TOperator">The one-dimensional transform.</typeparam>
+    /// <param name="block">The block.</param>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static void Transform<TOperator>(ref Block8x8F block)
+        where TOperator : struct, ITransformOperator
+    {
+        TransformColumns<TOperator>(ref block);
+        block.TransposeInPlace();
+        TransformColumns<TOperator>(ref block);
+    }
+
+    /// <summary>
+    /// Applies the one-dimensional transform to each column of one block in memory.
+    /// </summary>
+    /// <typeparam name="TOperator">The one-dimensional transform.</typeparam>
+    /// <param name="block">The block.</param>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static void TransformColumns<TOperator>(ref Block8x8F block)
+        where TOperator : struct, ITransformOperator
+    {
+        ref float origin = ref Unsafe.As<Block8x8F, float>(ref block);
+        for (nuint column = 0; column < 8; column++)
+        {
+            ref float top = ref Unsafe.Add(ref origin, column);
+            TOperator.Invoke(
+                ref top,
+                ref Unsafe.Add(ref top, 8),
+                ref Unsafe.Add(ref top, 16),
+                ref Unsafe.Add(ref top, 24),
+                ref Unsafe.Add(ref top, 32),
+                ref Unsafe.Add(ref top, 40),
+                ref Unsafe.Add(ref top, 48),
+                ref Unsafe.Add(ref top, 56));
+        }
+    }
+
+    /// <summary>
+    /// Applies the two-dimensional transform to one block in registers. Each row uses two registers.
+    /// </summary>
+    /// <typeparam name="TOperator">The one-dimensional transform.</typeparam>
+    /// <param name="left0">Row 0, columns 0 to 3.</param>
+    /// <param name="left1">Row 1, columns 0 to 3.</param>
+    /// <param name="left2">Row 2, columns 0 to 3.</param>
+    /// <param name="left3">Row 3, columns 0 to 3.</param>
+    /// <param name="left4">Row 4, columns 0 to 3.</param>
+    /// <param name="left5">Row 5, columns 0 to 3.</param>
+    /// <param name="left6">Row 6, columns 0 to 3.</param>
+    /// <param name="left7">Row 7, columns 0 to 3.</param>
+    /// <param name="right0">Row 0, columns 4 to 7.</param>
+    /// <param name="right1">Row 1, columns 4 to 7.</param>
+    /// <param name="right2">Row 2, columns 4 to 7.</param>
+    /// <param name="right3">Row 3, columns 4 to 7.</param>
+    /// <param name="right4">Row 4, columns 4 to 7.</param>
+    /// <param name="right5">Row 5, columns 4 to 7.</param>
+    /// <param name="right6">Row 6, columns 4 to 7.</param>
+    /// <param name="right7">Row 7, columns 4 to 7.</param>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static void Transform<TOperator>(
+        ref Vector128<float> left0,
+        ref Vector128<float> left1,
+        ref Vector128<float> left2,
+        ref Vector128<float> left3,
+        ref Vector128<float> left4,
+        ref Vector128<float> left5,
+        ref Vector128<float> left6,
+        ref Vector128<float> left7,
+        ref Vector128<float> right0,
+        ref Vector128<float> right1,
+        ref Vector128<float> right2,
+        ref Vector128<float> right3,
+        ref Vector128<float> right4,
+        ref Vector128<float> right5,
+        ref Vector128<float> right6,
+        ref Vector128<float> right7)
+        where TOperator : struct, ITransformOperator
+    {
+        TOperator.Invoke(ref left0, ref left1, ref left2, ref left3, ref left4, ref left5, ref left6, ref left7);
+        TOperator.Invoke(ref right0, ref right1, ref right2, ref right3, ref right4, ref right5, ref right6, ref right7);
+
+        Block8x8F.TransposeOperator.Invoke(
+            ref left0,
+            ref left1,
+            ref left2,
+            ref left3,
+            ref left4,
+            ref left5,
+            ref left6,
+            ref left7,
+            ref right0,
+            ref right1,
+            ref right2,
+            ref right3,
+            ref right4,
+            ref right5,
+            ref right6,
+            ref right7);
+
+        TOperator.Invoke(ref left0, ref left1, ref left2, ref left3, ref left4, ref left5, ref left6, ref left7);
+        TOperator.Invoke(ref right0, ref right1, ref right2, ref right3, ref right4, ref right5, ref right6, ref right7);
+    }
+
+    /// <summary>
+    /// Applies the two-dimensional transform to one block in registers. Each register holds one row.
+    /// </summary>
+    /// <typeparam name="TOperator">The one-dimensional transform.</typeparam>
+    /// <param name="v0">Row 0.</param>
+    /// <param name="v1">Row 1.</param>
+    /// <param name="v2">Row 2.</param>
+    /// <param name="v3">Row 3.</param>
+    /// <param name="v4">Row 4.</param>
+    /// <param name="v5">Row 5.</param>
+    /// <param name="v6">Row 6.</param>
+    /// <param name="v7">Row 7.</param>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static void Transform<TOperator>(
+        ref Vector256<float> v0,
+        ref Vector256<float> v1,
+        ref Vector256<float> v2,
+        ref Vector256<float> v3,
+        ref Vector256<float> v4,
+        ref Vector256<float> v5,
+        ref Vector256<float> v6,
+        ref Vector256<float> v7)
+        where TOperator : struct, ITransformOperator
+    {
+        TOperator.Invoke(ref v0, ref v1, ref v2, ref v3, ref v4, ref v5, ref v6, ref v7);
+        Block8x8F.TransposeOperator.Invoke(ref v0, ref v1, ref v2, ref v3, ref v4, ref v5, ref v6, ref v7);
+        TOperator.Invoke(ref v0, ref v1, ref v2, ref v3, ref v4, ref v5, ref v6, ref v7);
+    }
+
+    /// <summary>
+    /// Applies the two-dimensional transform to two blocks in registers. Each register holds the same row of both blocks.
+    /// </summary>
+    /// <typeparam name="TOperator">The one-dimensional transform.</typeparam>
+    /// <param name="v0">Row 0 of both blocks.</param>
+    /// <param name="v1">Row 1 of both blocks.</param>
+    /// <param name="v2">Row 2 of both blocks.</param>
+    /// <param name="v3">Row 3 of both blocks.</param>
+    /// <param name="v4">Row 4 of both blocks.</param>
+    /// <param name="v5">Row 5 of both blocks.</param>
+    /// <param name="v6">Row 6 of both blocks.</param>
+    /// <param name="v7">Row 7 of both blocks.</param>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static void Transform<TOperator>(
+        ref Vector512<float> v0,
+        ref Vector512<float> v1,
+        ref Vector512<float> v2,
+        ref Vector512<float> v3,
+        ref Vector512<float> v4,
+        ref Vector512<float> v5,
+        ref Vector512<float> v6,
+        ref Vector512<float> v7)
+        where TOperator : struct, ITransformOperator
+    {
+        TOperator.Invoke(ref v0, ref v1, ref v2, ref v3, ref v4, ref v5, ref v6, ref v7);
+        Block8x8F.TransposeOperator.Invoke(ref v0, ref v1, ref v2, ref v3, ref v4, ref v5, ref v6, ref v7);
+        TOperator.Invoke(ref v0, ref v1, ref v2, ref v3, ref v4, ref v5, ref v6, ref v7);
     }
 
     /// <summary>
@@ -321,6 +720,22 @@ internal static partial class JxlDct
         }
 
         Span<TLanes> storage = MemoryMarshal.Cast<float, TLanes>(scratch);
+        if (!inverse && length > 8)
+        {
+            for (int column = start; column < start + count; column += lanes)
+            {
+                ForwardLarge<TLanes, TOperator>(
+                    ref Unsafe.Add(ref input, column),
+                    sourceStride,
+                    ref Unsafe.Add(ref output, column),
+                    destinationStride,
+                    length,
+                    storage);
+            }
+
+            return;
+        }
+
         Span<TLanes> values = storage[..length];
         Span<TLanes> temporary = storage[length..];
         for (int column = start; column < start + count; column += lanes)
@@ -659,6 +1074,84 @@ internal static partial class JxlDct
     }
 
     /// <summary>
+    /// Applies the forward 8-point butterfly to each lane, then the 1/8 normalization of the axis.
+    /// </summary>
+    /// <typeparam name="TLanes">Independent column values, with one column in each lane.</typeparam>
+    /// <typeparam name="TOperator">The arithmetic for those lanes.</typeparam>
+    /// <param name="v0">Position zero, replaced by frequency zero.</param>
+    /// <param name="v1">Position one, replaced by frequency one.</param>
+    /// <param name="v2">Position two, replaced by frequency two.</param>
+    /// <param name="v3">Position three, replaced by frequency three.</param>
+    /// <param name="v4">Position four, replaced by frequency four.</param>
+    /// <param name="v5">Position five, replaced by frequency five.</param>
+    /// <param name="v6">Position six, replaced by frequency six.</param>
+    /// <param name="v7">Position seven, replaced by frequency seven.</param>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static void ForwardNormalized8<TLanes, TOperator>(
+        ref TLanes v0, ref TLanes v1, ref TLanes v2, ref TLanes v3, ref TLanes v4, ref TLanes v5, ref TLanes v6, ref TLanes v7)
+        where TLanes : unmanaged
+        where TOperator : struct, ILaneOperator<TLanes>
+    {
+        // The general path multiplies by 1/8 after the complete butterfly of each axis. This order keeps the same rounding.
+        Forward8<TLanes, TOperator>(ref v0, ref v1, ref v2, ref v3, ref v4, ref v5, ref v6, ref v7);
+        v0 = TOperator.Multiply(v0, .125F);
+        v1 = TOperator.Multiply(v1, .125F);
+        v2 = TOperator.Multiply(v2, .125F);
+        v3 = TOperator.Multiply(v3, .125F);
+        v4 = TOperator.Multiply(v4, .125F);
+        v5 = TOperator.Multiply(v5, .125F);
+        v6 = TOperator.Multiply(v6, .125F);
+        v7 = TOperator.Multiply(v7, .125F);
+    }
+
+    /// <summary>
+    /// Transforms large spatial axes directly from the source rows into normalized coefficient rows.
+    /// </summary>
+    /// <typeparam name="TLanes">Independent column values, with one column in each lane.</typeparam>
+    /// <typeparam name="TOperator">The arithmetic for those lanes.</typeparam>
+    /// <param name="source">The first input column. All input rows contain a complete lane batch.</param>
+    /// <param name="sourceStride">The distance between input rows, in floats.</param>
+    /// <param name="destination">The first output column.</param>
+    /// <param name="destinationStride">The distance between output rows, in floats.</param>
+    /// <param name="length">The number of rows. It is a power of two greater than eight.</param>
+    /// <param name="storage">The even and odd half-axes, followed by the recursive workspace.</param>
+    private static void ForwardLarge<TLanes, TOperator>(
+        ref float source, int sourceStride, ref float destination, int destinationStride, int length, Span<TLanes> storage)
+        where TLanes : unmanaged
+        where TOperator : struct, ILaneOperator<TLanes>
+    {
+        int half = length / 2;
+        Span<TLanes> even = storage[..half];
+        Span<TLanes> odd = storage.Slice(half, half);
+        ReadOnlySpan<float> multipliers = GetMultipliers(length);
+
+        // Pair the outermost spatial positions before moving inwards. Load each pair directly into the first butterfly stage
+        // so there is no copy of the unsplit axis. All input rows are consumed before the first output store.
+        for (int i = 0; i < half; i++)
+        {
+            TLanes first = TOperator.Load(ref Unsafe.Add(ref source, i * sourceStride));
+            TLanes last = TOperator.Load(ref Unsafe.Add(ref source, (length - i - 1) * sourceStride));
+            even[i] = TOperator.Add(first, last);
+            odd[i] = TOperator.Multiply(TOperator.Subtract(first, last), multipliers[i]);
+        }
+
+        Span<TLanes> temporary = storage[length..];
+        Forward<TLanes, TOperator>(even, temporary);
+        Forward<TLanes, TOperator>(odd, temporary);
+        CombineOdd<TLanes, TOperator>(odd);
+
+        // Each forward axis is normalized after completing the butterfly. Interleave into the destination stride as we store,
+        // so we also avoid a separate interleave and normalization pass over the axis.
+        float scale = 1F / length;
+        for (int i = 0; i < half; i++)
+        {
+            int row = 2 * i * destinationStride;
+            TOperator.Store(TOperator.Multiply(even[i], scale), ref Unsafe.Add(ref destination, row));
+            TOperator.Store(TOperator.Multiply(odd[i], scale), ref Unsafe.Add(ref destination, row + destinationStride));
+        }
+    }
+
+    /// <summary>
     /// Applies the forward radix-two network without its final normalization.
     /// </summary>
     /// <typeparam name="TLanes">The independent column lanes.</typeparam>
@@ -683,6 +1176,20 @@ internal static partial class JxlDct
             return;
         }
 
+        // As in the inverse transform, the small axes fit in registers. The fixed butterflies preserve the same evaluation
+        // order and avoid splitting and copying the same lane rows through the remaining recursion levels.
+        if (length == 4)
+        {
+            Forward4<TLanes, TOperator>(ref values[0], ref values[1], ref values[2], ref values[3]);
+            return;
+        }
+
+        if (length == 8)
+        {
+            Forward8<TLanes, TOperator>(ref values[0], ref values[1], ref values[2], ref values[3], ref values[4], ref values[5], ref values[6], ref values[7]);
+            return;
+        }
+
         int half = length / 2;
         Span<TLanes> even = temporary[..half];
         Span<TLanes> odd = temporary.Slice(half, half);
@@ -695,19 +1202,133 @@ internal static partial class JxlDct
 
         Forward<TLanes, TOperator>(even, temporary[length..]);
         Forward<TLanes, TOperator>(odd, temporary[length..]);
-
-        // Increasing traversal preserves the next coefficient until it has been used. The final odd coefficient is unchanged.
-        odd[0] = TOperator.MultiplyAdd(odd[0], RootTwo, odd[1]);
-        for (int i = 1; i < half - 1; i++)
-        {
-            odd[i] = TOperator.Add(odd[i], odd[i + 1]);
-        }
+        CombineOdd<TLanes, TOperator>(odd);
 
         for (int i = 0; i < half; i++)
         {
             values[2 * i] = even[i];
             values[(2 * i) + 1] = odd[i];
         }
+    }
+
+    /// <summary>
+    /// Finishes the odd frequencies of a forward radix-two butterfly in place.
+    /// </summary>
+    /// <typeparam name="TLanes">Independent column lanes.</typeparam>
+    /// <typeparam name="TOperator">The arithmetic for those lanes.</typeparam>
+    /// <param name="odd">The transformed odd half-axis.</param>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static void CombineOdd<TLanes, TOperator>(Span<TLanes> odd)
+        where TLanes : unmanaged
+        where TOperator : struct, ILaneOperator<TLanes>
+    {
+        // Increasing traversal preserves the next coefficient until it has been used. The final odd coefficient is unchanged.
+        odd[0] = TOperator.MultiplyAdd(odd[0], RootTwo, odd[1]);
+        for (int i = 1; i < odd.Length - 1; i++)
+        {
+            odd[i] = TOperator.Add(odd[i], odd[i + 1]);
+        }
+    }
+
+    /// <summary>
+    /// The one-dimensional inverse transform of eight values. The general separable path uses the same butterfly.
+    /// </summary>
+    private readonly struct InverseTransformOperator : ITransformOperator
+    {
+        /// <inheritdoc/>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public static void Invoke(ref float v0, ref float v1, ref float v2, ref float v3, ref float v4, ref float v5, ref float v6, ref float v7)
+            => Inverse8<float, ScalarOperator>(ref v0, ref v1, ref v2, ref v3, ref v4, ref v5, ref v6, ref v7);
+
+        /// <inheritdoc/>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public static void Invoke(
+            ref Vector128<float> v0,
+            ref Vector128<float> v1,
+            ref Vector128<float> v2,
+            ref Vector128<float> v3,
+            ref Vector128<float> v4,
+            ref Vector128<float> v5,
+            ref Vector128<float> v6,
+            ref Vector128<float> v7)
+            => Inverse8<Vector128<float>, Vector128Operator>(ref v0, ref v1, ref v2, ref v3, ref v4, ref v5, ref v6, ref v7);
+
+        /// <inheritdoc/>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public static void Invoke(
+            ref Vector256<float> v0,
+            ref Vector256<float> v1,
+            ref Vector256<float> v2,
+            ref Vector256<float> v3,
+            ref Vector256<float> v4,
+            ref Vector256<float> v5,
+            ref Vector256<float> v6,
+            ref Vector256<float> v7)
+            => Inverse8<Vector256<float>, Vector256Operator>(ref v0, ref v1, ref v2, ref v3, ref v4, ref v5, ref v6, ref v7);
+
+        /// <inheritdoc/>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public static void Invoke(
+            ref Vector512<float> v0,
+            ref Vector512<float> v1,
+            ref Vector512<float> v2,
+            ref Vector512<float> v3,
+            ref Vector512<float> v4,
+            ref Vector512<float> v5,
+            ref Vector512<float> v6,
+            ref Vector512<float> v7)
+            => Inverse8<Vector512<float>, Vector512Operator>(ref v0, ref v1, ref v2, ref v3, ref v4, ref v5, ref v6, ref v7);
+    }
+
+    /// <summary>
+    /// The one-dimensional forward transform of eight values, with the 1/8 normalization of the axis. The general separable path
+    /// uses the same butterfly and multiplies by 1/8 after it.
+    /// </summary>
+    private readonly struct ForwardTransformOperator : ITransformOperator
+    {
+        /// <inheritdoc/>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public static void Invoke(ref float v0, ref float v1, ref float v2, ref float v3, ref float v4, ref float v5, ref float v6, ref float v7)
+            => ForwardNormalized8<float, ScalarOperator>(ref v0, ref v1, ref v2, ref v3, ref v4, ref v5, ref v6, ref v7);
+
+        /// <inheritdoc/>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public static void Invoke(
+            ref Vector128<float> v0,
+            ref Vector128<float> v1,
+            ref Vector128<float> v2,
+            ref Vector128<float> v3,
+            ref Vector128<float> v4,
+            ref Vector128<float> v5,
+            ref Vector128<float> v6,
+            ref Vector128<float> v7)
+            => ForwardNormalized8<Vector128<float>, Vector128Operator>(ref v0, ref v1, ref v2, ref v3, ref v4, ref v5, ref v6, ref v7);
+
+        /// <inheritdoc/>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public static void Invoke(
+            ref Vector256<float> v0,
+            ref Vector256<float> v1,
+            ref Vector256<float> v2,
+            ref Vector256<float> v3,
+            ref Vector256<float> v4,
+            ref Vector256<float> v5,
+            ref Vector256<float> v6,
+            ref Vector256<float> v7)
+            => ForwardNormalized8<Vector256<float>, Vector256Operator>(ref v0, ref v1, ref v2, ref v3, ref v4, ref v5, ref v6, ref v7);
+
+        /// <inheritdoc/>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public static void Invoke(
+            ref Vector512<float> v0,
+            ref Vector512<float> v1,
+            ref Vector512<float> v2,
+            ref Vector512<float> v3,
+            ref Vector512<float> v4,
+            ref Vector512<float> v5,
+            ref Vector512<float> v6,
+            ref Vector512<float> v7)
+            => ForwardNormalized8<Vector512<float>, Vector512Operator>(ref v0, ref v1, ref v2, ref v3, ref v4, ref v5, ref v6, ref v7);
     }
 
     /// <summary>

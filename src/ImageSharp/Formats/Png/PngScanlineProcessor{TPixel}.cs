@@ -258,8 +258,8 @@ internal readonly struct PngScanlineProcessor<TPixel> : IDisposable
         Span<TPixel> table = owner.GetSpan();
 
         // A sample of n bits has 2^n - 1 as its largest value. The factor 255 / (2^n - 1) maps that value to 255.
-        // The factor is 255, 85, 17 or 1 for 1, 2, 4 or 8 bits. The tRNS value is a sample value, so it gets the same
-        // factor.
+        // The factor is 255, 85, 17 or 1 for 1, 2, 4 or 8 bits. The decoder gives the tRNS key the same factor, so the key
+        // is already the color of its sample.
         int scale = 255 / (table.Length - 1);
         if (transparentColor is null)
         {
@@ -270,7 +270,7 @@ internal readonly struct PngScanlineProcessor<TPixel> : IDisposable
         }
         else
         {
-            byte transparent = (byte)(transparentColor.Value.ToPixel<L8>().PackedValue * scale);
+            byte transparent = transparentColor.Value.ToPixel<L8>().PackedValue;
             for (int i = 0; i < table.Length; i++)
             {
                 byte luminance = (byte)(i * scale);

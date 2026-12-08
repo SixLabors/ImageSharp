@@ -33,7 +33,10 @@ public static partial class PqCompanding
     public static void Expand(Span<Vector4> vectors, float peakLuminance)
     {
         ValidatePeakLuminance(peakLuminance);
-        CompandingUtilities.Compand(vectors, new ExpandOperator(ReferenceLuminance / peakLuminance), PixelColorRange.Extended);
+        CompandingUtilities.Expand<CompandingUtilities.SymmetricCurve<Curve, float>, float>(
+            vectors,
+            ReferenceLuminance / peakLuminance,
+            PixelColorRange.Extended);
     }
 
     /// <summary>
@@ -45,7 +48,10 @@ public static partial class PqCompanding
     public static Vector4 Expand(Vector4 vector, float peakLuminance)
     {
         ValidatePeakLuminance(peakLuminance);
-        return CompandingUtilities.Compand(vector, new ExpandOperator(ReferenceLuminance / peakLuminance), PixelColorRange.Extended);
+        return CompandingUtilities.Expand<CompandingUtilities.SymmetricCurve<Curve, float>, float>(
+            vector,
+            ReferenceLuminance / peakLuminance,
+            PixelColorRange.Extended);
     }
 
     /// <summary>
@@ -56,7 +62,10 @@ public static partial class PqCompanding
     public static void Compress(Span<Vector4> vectors, float peakLuminance)
     {
         ValidatePeakLuminance(peakLuminance);
-        CompandingUtilities.Compand(vectors, new CompressOperator(peakLuminance * (1F / ReferenceLuminance)), PixelColorRange.Extended);
+        CompandingUtilities.Compress<CompandingUtilities.SymmetricCurve<Curve, float>, float>(
+            vectors,
+            peakLuminance * (1F / ReferenceLuminance),
+            PixelColorRange.Extended);
     }
 
     /// <summary>
@@ -68,7 +77,10 @@ public static partial class PqCompanding
     public static Vector4 Compress(Vector4 vector, float peakLuminance)
     {
         ValidatePeakLuminance(peakLuminance);
-        return CompandingUtilities.Compand(vector, new CompressOperator(peakLuminance * (1F / ReferenceLuminance)), PixelColorRange.Extended);
+        return CompandingUtilities.Compress<CompandingUtilities.SymmetricCurve<Curve, float>, float>(
+            vector,
+            peakLuminance * (1F / ReferenceLuminance),
+            PixelColorRange.Extended);
     }
 
     /// <summary>

@@ -2,7 +2,6 @@
 // Licensed under the Six Labors Split License.
 
 using System.Numerics;
-using SixLabors.ImageSharp.Common.Helpers;
 using SixLabors.ImageSharp.PixelFormats;
 
 namespace SixLabors.ImageSharp.ColorProfiles.Companding;
@@ -21,26 +20,6 @@ namespace SixLabors.ImageSharp.ColorProfiles.Companding;
 /// </remarks>
 public static partial class Rec709Companding
 {
-    /// <summary>
-    /// The scale of the published nonlinear Rec. 709 segment.
-    /// </summary>
-    internal const float NonlinearScale = 1.099F;
-
-    /// <summary>
-    /// The offset of the published nonlinear Rec. 709 segment.
-    /// </summary>
-    internal const float NonlinearOffset = 0.099F;
-
-    /// <summary>
-    /// The linear input value at the published Rec. 709 segment junction.
-    /// </summary>
-    internal const float LinearThreshold = 0.018F;
-
-    /// <summary>
-    /// The nonlinear input value at the published Rec. 709 segment junction.
-    /// </summary>
-    internal const float NonlinearThreshold = 0.081F;
-
     private const double Epsilon = 1 / 0.45;
 
     /// <summary>
@@ -48,7 +27,7 @@ public static partial class Rec709Companding
     /// </summary>
     /// <param name="vectors">The normalized linear RGB colors. Each vector contains RGB in X, Y, Z and unchanged alpha in W.</param>
     public static void Compress(Span<Vector4> vectors)
-        => CompressCore(vectors, PixelColorRange.Extended);
+        => CompandingUtilities.Compress<Curve<Coefficients>>(vectors, PixelColorRange.Extended);
 
     /// <summary>
     /// Compresses linear RGB in the requested color range. Alpha does not change.
@@ -57,7 +36,7 @@ public static partial class Rec709Companding
     /// <param name="colorRange">The expected normalized RGB input range and the result limits: [0,1] for SDR or [-65504,65504] for extended RGB.</param>
     public static void Compress(Span<Vector4> vectors, PixelColorRange colorRange)
     {
-        CompressCore(vectors, colorRange);
+        CompandingUtilities.Compress<Curve<Coefficients>>(vectors, colorRange);
     }
 
     /// <summary>
@@ -65,7 +44,7 @@ public static partial class Rec709Companding
     /// </summary>
     /// <param name="vectors">The normalized nonlinear RGB colors. Each vector contains RGB in X, Y, Z and unchanged alpha in W.</param>
     public static void Expand(Span<Vector4> vectors)
-        => ExpandCore(vectors, PixelColorRange.Extended);
+        => CompandingUtilities.Expand<Curve<Coefficients>>(vectors, PixelColorRange.Extended);
 
     /// <summary>
     /// Expands nonlinear RGB in the requested color range. Alpha does not change.
@@ -74,7 +53,7 @@ public static partial class Rec709Companding
     /// <param name="colorRange">The expected normalized RGB input range and the result limits: [0,1] for SDR or [-65504,65504] for extended RGB.</param>
     public static void Expand(Span<Vector4> vectors, PixelColorRange colorRange)
     {
-        ExpandCore(vectors, colorRange);
+        CompandingUtilities.Expand<Curve<Coefficients>>(vectors, colorRange);
     }
 
     /// <summary>
@@ -83,7 +62,7 @@ public static partial class Rec709Companding
     /// <param name="vector">The normalized linear RGB color. X, Y, Z contain RGB; W contains unchanged alpha.</param>
     /// <returns>The <see cref="Vector4"/>.</returns>
     public static Vector4 Compress(Vector4 vector)
-        => CompressCore(vector, PixelColorRange.Extended);
+        => CompandingUtilities.Compress<Curve<Coefficients>>(vector, PixelColorRange.Extended);
 
     /// <summary>
     /// Compresses linear RGB in the requested color range. Alpha does not change.
@@ -93,7 +72,7 @@ public static partial class Rec709Companding
     /// <returns>The converted color with unchanged alpha.</returns>
     public static Vector4 Compress(Vector4 vector, PixelColorRange colorRange)
     {
-        return CompressCore(vector, colorRange);
+        return CompandingUtilities.Compress<Curve<Coefficients>>(vector, colorRange);
     }
 
     /// <summary>
@@ -102,7 +81,7 @@ public static partial class Rec709Companding
     /// <param name="vector">The normalized nonlinear RGB color. X, Y, Z contain RGB; W contains unchanged alpha.</param>
     /// <returns>The <see cref="Vector4"/>.</returns>
     public static Vector4 Expand(Vector4 vector)
-        => ExpandCore(vector, PixelColorRange.Extended);
+        => CompandingUtilities.Expand<Curve<Coefficients>>(vector, PixelColorRange.Extended);
 
     /// <summary>
     /// Expands nonlinear RGB in the requested color range. Alpha does not change.
@@ -112,40 +91,6 @@ public static partial class Rec709Companding
     /// <returns>The converted color with unchanged alpha.</returns>
     public static Vector4 Expand(Vector4 vector, PixelColorRange colorRange)
     {
-        return ExpandCore(vector, colorRange);
+        return CompandingUtilities.Expand<Curve<Coefficients>>(vector, colorRange);
     }
-
-    /// <summary>
-    /// Expands nonlinear RGB in the requested color range. Alpha does not change.
-    /// </summary>
-    /// <param name="vectors">The normalized nonlinear RGB colors. Each vector contains RGB in X, Y, Z and unchanged alpha in W.</param>
-    /// <param name="colorRange">The range applied to the converted RGB components.</param>
-    private static void ExpandCore(Span<Vector4> vectors, PixelColorRange colorRange)
-        => CompandingUtilities.Compand(vectors, new ExpandOperator(NonlinearScale, NonlinearOffset, NonlinearThreshold), colorRange);
-
-    /// <summary>
-    /// Expands nonlinear RGB in the requested color range. Alpha does not change.
-    /// </summary>
-    /// <param name="vector">The normalized nonlinear RGB color. X, Y, Z contain RGB; W contains unchanged alpha.</param>
-    /// <param name="colorRange">The range applied to the converted RGB components.</param>
-    /// <returns>The converted color with unchanged alpha.</returns>
-    private static Vector4 ExpandCore(Vector4 vector, PixelColorRange colorRange)
-        => CompandingUtilities.Compand(vector, new ExpandOperator(NonlinearScale, NonlinearOffset, NonlinearThreshold), colorRange);
-
-    /// <summary>
-    /// Compresses linear RGB in the requested color range. Alpha does not change.
-    /// </summary>
-    /// <param name="vectors">The normalized linear RGB colors. Each vector contains RGB in X, Y, Z and unchanged alpha in W.</param>
-    /// <param name="colorRange">The range applied to the converted RGB components.</param>
-    private static void CompressCore(Span<Vector4> vectors, PixelColorRange colorRange)
-        => CompandingUtilities.Compand(vectors, new CompressOperator(NonlinearScale, NonlinearOffset, LinearThreshold), colorRange);
-
-    /// <summary>
-    /// Compresses linear RGB in the requested color range. Alpha does not change.
-    /// </summary>
-    /// <param name="vector">The normalized linear RGB color. X, Y, Z contain RGB; W contains unchanged alpha.</param>
-    /// <param name="colorRange">The range applied to the converted RGB components.</param>
-    /// <returns>The converted color with unchanged alpha.</returns>
-    private static Vector4 CompressCore(Vector4 vector, PixelColorRange colorRange)
-        => CompandingUtilities.Compand(vector, new CompressOperator(NonlinearScale, NonlinearOffset, LinearThreshold), colorRange);
 }

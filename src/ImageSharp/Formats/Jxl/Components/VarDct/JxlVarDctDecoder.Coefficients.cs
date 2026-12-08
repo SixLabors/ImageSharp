@@ -13,7 +13,14 @@ namespace SixLabors.ImageSharp.Formats.Jxl.Components.VarDct;
 
 internal sealed partial class JxlVarDctDecoder
 {
+    /// <summary>
+    /// Owns the coefficients of the current group.
+    /// </summary>
     private IMemoryOwner<byte>? coefficientStorage;
+
+    /// <summary>
+    /// Owns the non-zero counts of the current group.
+    /// </summary>
     private IMemoryOwner<byte>? nonzeroStorage;
 
     /// <summary>
@@ -21,36 +28,35 @@ internal sealed partial class JxlVarDctDecoder
     /// </summary>
     private IMemoryOwner<uint>? entropyHistory;
 
+    /// <summary>
+    /// The coefficients of the current group, as bytes.
+    /// </summary>
     private Memory<byte> coefficientMemory;
+
+    /// <summary>
+    /// The non-zero counts of the current group.
+    /// </summary>
     private Memory<byte> nonzeroMemory;
+
+    /// <summary>
+    /// The LZ77 history of the coefficient decode.
+    /// </summary>
     private Memory<uint> coefficientHistoryMemory;
+
+    /// <summary>
+    /// The first coefficient of each component in the coefficient storage. Index 3 is the total count.
+    /// </summary>
     private InlineArray4<int> coefficientOffsets;
+
+    /// <summary>
+    /// The number of coefficients of each component.
+    /// </summary>
     private InlineArray4<int> coefficientCounts;
+
+    /// <summary>
+    /// The number of AC group columns of the frame.
+    /// </summary>
     private int acGroupColumns;
-
-    /// <summary>
-    /// Gets the format's frequency-position buckets, already multiplied by two for the previous-symbol context bit.
-    /// </summary>
-    private static ReadOnlySpan<byte> CoefficientFrequencyContexts =>
-    [
-
-        // These are the coefficient-frequency context buckets. Index zero is unused: AC scanning starts after the LLF prefix.
-        0, 0, 2, 4, 6, 8, 10, 12, 14, 16, 18, 20, 22, 24, 26, 28,
-        30, 30, 32, 32, 34, 34, 36, 36, 38, 38, 40, 40, 42, 42, 44, 44,
-        46, 46, 46, 46, 48, 48, 48, 48, 50, 50, 50, 50, 52, 52, 52, 52,
-        54, 54, 54, 54, 56, 56, 56, 56, 58, 58, 58, 58, 60, 60, 60, 60
-    ];
-
-    /// <summary>
-    /// Gets the format's remaining-nonzero buckets, already multiplied by two for the previous-symbol context bit.
-    /// </summary>
-    private static ReadOnlySpan<ushort> CoefficientNonzeroContexts =>
-    [
-        0, 0, 62, 124, 124, 186, 186, 186, 186, 246, 246, 246, 246, 304, 304, 304,
-        304, 304, 304, 304, 304, 360, 360, 360, 360, 360, 360, 360, 360, 360, 360, 360,
-        360, 412, 412, 412, 412, 412, 412, 412, 412, 412, 412, 412, 412, 412, 412, 412,
-        412, 412, 412, 412, 412, 412, 412, 412, 412, 412, 412, 412, 412, 412, 412, 412
-    ];
 
     /// <summary>
     /// Borrows the current group's packed sixteen-bit coefficients for one component.
@@ -366,7 +372,7 @@ internal sealed partial class JxlVarDctDecoder
                     int mapComponent = component < 2 ? component ^ 1 : component;
                     int mapIndex = (((mapComponent * JxlCoefficientOrder.OrderCount) + orderFamily) * (quantizerThresholds.Length + 1)) + quantizerBucket;
                     int blockContext = blockContexts[(mapIndex * dcContextCount) + dcRow[x]];
-                    int predictionBucket = predicted < 8 ? predicted : 4 + (predicted / 2);
+                    int predictionBucket = JxlAcContexts.GetPredictionBucket(predicted);
                     int countContext = histogramOffset + (predictionBucket * blockContextCount) + blockContext;
                     uint count = symbols.ReadUInt32<TOperator>(ref reader, countContext, history, decodedCount++, 0);
                     if (count > size - coveredBlocks)
@@ -484,8 +490,8 @@ internal sealed partial class JxlVarDctDecoder
     {
         int size = block.Length;
         int previous = remaining > size / 16 ? 0 : 1;
-        ref byte frequencyContexts = ref MemoryMarshal.GetReference(CoefficientFrequencyContexts);
-        ref ushort nonzeroContexts = ref MemoryMarshal.GetReference(CoefficientNonzeroContexts);
+        ref int frequencyContexts = ref MemoryMarshal.GetReference(JxlAcContexts.CoefficientFrequencyContexts);
+        ref int nonzeroContexts = ref MemoryMarshal.GetReference(JxlAcContexts.CoefficientNonzeroContexts);
         ref uint firstOrder = ref MemoryMarshal.GetReference(order);
         ref TCoefficient firstCoefficient = ref MemoryMarshal.GetReference(block);
 

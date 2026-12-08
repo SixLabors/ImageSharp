@@ -563,8 +563,24 @@ internal static partial class Av1IntraSuperblockEncoder
     /// <summary>
     /// Retains candidate decisions while typed workers reuse prediction and reconstruction buffers.
     /// </summary>
+    /// <remarks>
+    /// This value lives on the stack, so it holds only the scalar decisions. The transform states and sizes of the winner and of the
+    /// saved winner are too large for the stack. The block workspace owns them, and the search passes them in as two slots: the winner
+    /// slot first, then the saved slot.
+    /// </remarks>
     private struct SingleReferenceSearchState
     {
+        /// <summary>
+        /// The number of transform states in one slot: 64 luma states, then 16 blue-difference and 16 red-difference states.
+        /// This is the layout of the selected-state output.
+        /// </summary>
+        public const int StateCount = 96;
+
+        /// <summary>
+        /// The number of luma transform sizes in one slot.
+        /// </summary>
+        public const int SizeCount = 16;
+
         /// <summary>The winner before the current new-motion list entry.</summary>
         private SingleReferenceWinner previous;
 
@@ -573,29 +589,47 @@ internal static partial class Av1IntraSuperblockEncoder
 
         /// <summary>Initializes a new instance of the <see cref="SingleReferenceSearchState"/> struct.</summary>
         /// <param name="filter">The interpolation filter used before the first candidate.</param>
-        public SingleReferenceSearchState(Av1InterpolationFilter filter)
+        /// <param name="states">The workspace transform states of both slots.</param>
+        /// <param name="sizes">The workspace luma transform sizes of both slots.</param>
+        public SingleReferenceSearchState(Av1InterpolationFilter filter, Span<Av1EncoderTransformBlockState> states, Span<Av1TransformSize> sizes)
         {
             this = default;
             this.Winner.Statistics = Av1RateDistortionStatistics.Invalid;
             this.Winner.MotionMode = Av1MotionMode.SimpleTranslation;
             this.Winner.HorizontalFilter = filter;
             this.Winner.VerticalFilter = filter;
+
+            // The workspace keeps the slots of the previous search. A winner that no candidate replaces writes its slot, so clear
+            // both slots, as a new value with inline storage was clear.
+            states[..(2 * StateCount)].Clear();
+            sizes[..(2 * SizeCount)].Clear();
         }
 
         /// <summary>Retains the decisions that preceded a new-motion list entry.</summary>
-        public void SaveWinner()
+        /// <param name="states">The workspace transform states of both slots.</param>
+        /// <param name="sizes">The workspace luma transform sizes of both slots.</param>
+        public void SaveWinner(Span<Av1EncoderTransformBlockState> states, Span<Av1TransformSize> sizes)
         {
             // The typed worker holds the matching samples and coefficients in its existing spare views.
             // Only syntax and transform decisions belong to this snapshot. No sample buffer is copied.
             this.previous = this.Winner;
+            states[..StateCount].CopyTo(states.Slice(StateCount, StateCount));
+            sizes[..SizeCount].CopyTo(sizes.Slice(SizeCount, SizeCount));
         }
 
         /// <summary>Restores the decisions when the new-motion entry finishes at its reference vector.</summary>
-        public void RestoreWinner() => this.Winner = this.previous;
+        /// <param name="states">The workspace transform states of both slots.</param>
+        /// <param name="sizes">The workspace luma transform sizes of both slots.</param>
+        public void RestoreWinner(Span<Av1EncoderTransformBlockState> states, Span<Av1TransformSize> sizes)
+        {
+            this.Winner = this.previous;
+            states.Slice(StateCount, StateCount).CopyTo(states);
+            sizes.Slice(SizeCount, SizeCount).CopyTo(sizes);
+        }
     }
 
     /// <summary>
-    /// Holds the syntax and transform decisions of one single-reference candidate, without sample storage.
+    /// Holds the syntax decisions of one single-reference candidate. Its transform decisions are in the winner slot of the workspace.
     /// </summary>
     private struct SingleReferenceWinner
     {
@@ -629,18 +663,6 @@ internal static partial class Av1IntraSuperblockEncoder
         /// <summary>The retained inter-intra wedge index.</summary>
         public int InterIntraWedgeIndex;
 
-        /// <summary>The retained luma transform decisions.</summary>
-        public InlineArray64<Av1EncoderTransformBlockState> LumaStates;
-
-        /// <summary>The retained luma transform sizes.</summary>
-        public InlineArray16<Av1TransformSize> LumaSizes;
-
-        /// <summary>The retained blue-difference transform decisions.</summary>
-        public InlineArray16<Av1EncoderTransformBlockState> BlueState;
-
-        /// <summary>The retained red-difference transform decisions.</summary>
-        public InlineArray16<Av1EncoderTransformBlockState> RedState;
-
         /// <summary>The retained vertical interpolation filter.</summary>
         public Av1InterpolationFilter VerticalFilter;
 
@@ -660,6 +682,8 @@ internal static partial class Av1IntraSuperblockEncoder
         /// <param name="lumaSizes">The luma transform sizes.</param>
         /// <param name="blueState">The blue-difference transform decisions.</param>
         /// <param name="redState">The red-difference transform decisions.</param>
+        /// <param name="winnerStates">The workspace transform states. The winner slot is first.</param>
+        /// <param name="winnerSizes">The workspace luma transform sizes. The winner slot is first.</param>
         public void SelectInter(
             Av1RateDistortionStatistics statistics,
             Av1MotionVector vector,
@@ -672,7 +696,9 @@ internal static partial class Av1IntraSuperblockEncoder
             in InlineArray64<Av1EncoderTransformBlockState> lumaStates,
             in InlineArray16<Av1TransformSize> lumaSizes,
             in InlineArray16<Av1EncoderTransformBlockState> blueState,
-            in InlineArray16<Av1EncoderTransformBlockState> redState)
+            in InlineArray16<Av1EncoderTransformBlockState> redState,
+            Span<Av1EncoderTransformBlockState> winnerStates,
+            Span<Av1TransformSize> winnerSizes)
         {
             this.Statistics = statistics;
             this.Vector = vector;
@@ -684,11 +710,11 @@ internal static partial class Av1IntraSuperblockEncoder
             this.InterIntra = false;
             this.MotionMode = motionMode;
 
-            // Later trials overwrite the workspace. Retain their transform decisions once, in this stack-owned snapshot.
-            this.LumaStates = lumaStates;
-            this.LumaSizes = lumaSizes;
-            this.BlueState = blueState;
-            this.RedState = redState;
+            // Later trials overwrite the candidate storage. Retain the transform decisions once, in the winner slot.
+            lumaStates[..].CopyTo(winnerStates);
+            blueState[..].CopyTo(winnerStates.Slice(64, 16));
+            redState[..].CopyTo(winnerStates.Slice(80, 16));
+            lumaSizes[..].CopyTo(winnerSizes);
         }
 
         /// <summary>Retains an inter-intra candidate after the typed worker selects it.</summary>
@@ -706,6 +732,8 @@ internal static partial class Av1IntraSuperblockEncoder
         /// <param name="lumaSizes">The luma transform sizes.</param>
         /// <param name="blueState">The blue-difference transform decisions.</param>
         /// <param name="redState">The red-difference transform decisions.</param>
+        /// <param name="winnerStates">The workspace transform states. The winner slot is first.</param>
+        /// <param name="winnerSizes">The workspace luma transform sizes. The winner slot is first.</param>
         public void SelectInterIntra(
             Av1RateDistortionStatistics statistics,
             Av1MotionVector vector,
@@ -720,7 +748,9 @@ internal static partial class Av1IntraSuperblockEncoder
             in InlineArray64<Av1EncoderTransformBlockState> lumaStates,
             in InlineArray16<Av1TransformSize> lumaSizes,
             in InlineArray16<Av1EncoderTransformBlockState> blueState,
-            in InlineArray16<Av1EncoderTransformBlockState> redState)
+            in InlineArray16<Av1EncoderTransformBlockState> redState,
+            Span<Av1EncoderTransformBlockState> winnerStates,
+            Span<Av1TransformSize> winnerSizes)
         {
             this.SelectInter(
                 statistics,
@@ -734,7 +764,9 @@ internal static partial class Av1IntraSuperblockEncoder
                 in lumaStates,
                 in lumaSizes,
                 in blueState,
-                in redState);
+                in redState,
+                winnerStates,
+                winnerSizes);
 
             this.InterIntra = true;
             this.InterIntraMode = interIntraMode;
@@ -746,14 +778,19 @@ internal static partial class Av1IntraSuperblockEncoder
         /// <param name="modeInfo">The block mode decisions to update.</param>
         /// <param name="block">The block syntax state to update.</param>
         /// <param name="states">The caller-owned transform-state output.</param>
-        public readonly void WriteDecisions(ref Av1MacroBlockModeInfo modeInfo, ref Av1EncoderBlockStruct block, Span<Av1EncoderTransformBlockState> states)
+        /// <param name="winnerStates">The workspace transform states. The winner slot is first.</param>
+        /// <param name="winnerSizes">The workspace luma transform sizes. The winner slot is first.</param>
+        public readonly void WriteDecisions(
+            ref Av1MacroBlockModeInfo modeInfo,
+            ref Av1EncoderBlockStruct block,
+            Span<Av1EncoderTransformBlockState> states,
+            ReadOnlySpan<Av1EncoderTransformBlockState> winnerStates,
+            ReadOnlySpan<Av1TransformSize> winnerSizes)
         {
-            // The existing output layout reserves 64 luma entries and 16 entries for each chroma plane.
+            // The winner slot has the layout of the output: 64 luma entries and 16 entries for each chroma plane.
             // Keep the remaining entries unchanged, as the typed worker initializes the complete output.
-            this.LumaStates[..].CopyTo(states);
-            this.LumaSizes[..].CopyTo(modeInfo.Block.InterTransformSizes);
-            this.BlueState[..].CopyTo(states[64..80]);
-            this.RedState[..].CopyTo(states[80..96]);
+            winnerStates[..SingleReferenceSearchState.StateCount].CopyTo(states);
+            winnerSizes[..SingleReferenceSearchState.SizeCount].CopyTo(modeInfo.Block.InterTransformSizes);
 
             modeInfo.Block.Mode = this.Mode;
             modeInfo.Block.Skip = this.Skip;

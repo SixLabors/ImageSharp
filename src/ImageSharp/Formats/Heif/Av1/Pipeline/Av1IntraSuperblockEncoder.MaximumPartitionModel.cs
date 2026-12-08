@@ -290,7 +290,7 @@ internal static partial class Av1IntraSuperblockEncoder
 
                     float motionRow = vector.Row / 8;
                     float motionColumn = vector.Column / 8;
-                    float logError = float.LogP1(squaredError);
+                    float logError = Numerics.Log1P(squaredError);
                     rowSum += motionRow;
                     rowSquares += motionRow * motionRow;
                     rowMinimum = Math.Min(rowMinimum, Math.Abs(motionRow));
@@ -316,7 +316,7 @@ internal static partial class Av1IntraSuperblockEncoder
             features[0] = meanError;
             features[1] = meanColumn;
             features[2] = meanRow;
-            features[3] = float.LogP1((dcStep * dcStep) / 256F);
+            features[3] = Numerics.Log1P((dcStep * dcStep) / 256F);
             features[4] = columnMaximum;
             features[5] = rowMaximum;
             features[6] = errorMaximum;
@@ -355,7 +355,7 @@ internal static partial class Av1IntraSuperblockEncoder
                 float sum = 0F;
                 for (int index = 0; index < 4; index++)
                 {
-                    scores[index] = MathF.Exp(Math.Max(scores[index] - maximum, -10F));
+                    scores[index] = Numerics.Exp(Math.Max(scores[index] - maximum, -10F));
                     sum += scores[index];
                 }
 

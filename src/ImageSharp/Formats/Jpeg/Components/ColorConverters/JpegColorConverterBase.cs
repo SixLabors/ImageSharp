@@ -4,6 +4,7 @@
 
 using System.Numerics;
 using SixLabors.ImageSharp.ColorProfiles;
+using SixLabors.ImageSharp.Common.Helpers;
 using SixLabors.ImageSharp.Memory;
 
 namespace SixLabors.ImageSharp.Formats.Jpeg.Components;
@@ -27,8 +28,13 @@ internal abstract partial class JpegColorConverterBase
     {
         this.ColorSpace = colorSpace;
         this.Precision = precision;
-        this.MaximumValue = MathF.Pow(2, precision) - 1;
+        this.MaximumValue = Numerics.Exp2(precision) - 1;
         this.HalfValue = MathF.Ceiling(this.MaximumValue * 0.5F);   // /2
+
+        // The vector operators divide by the maximum with these two parts of its reciprocal.
+        Numerics.GetReciprocalParts(this.MaximumValue, out float high, out float low);
+        this.ReciprocalHigh = high;
+        this.ReciprocalLow = low;
     }
 
     /// <summary>
@@ -65,6 +71,20 @@ internal abstract partial class JpegColorConverterBase
     /// Gets the half of the maximum value of a sample
     /// </summary>
     private float HalfValue { get; }
+
+    /// <summary>
+    /// Gets the high part of the reciprocal of <see cref="MaximumValue"/>, from <see cref="Numerics.GetReciprocalParts"/>.
+    /// </summary>
+    /// <remarks>
+    /// With these parts, the vector <c>DivideByReciprocalParts</c> methods give the same float as <c>x / MaximumValue</c> for each
+    /// value that a JPEG operator divides.
+    /// </remarks>
+    private float ReciprocalHigh { get; }
+
+    /// <summary>
+    /// Gets the low part of the reciprocal of <see cref="MaximumValue"/>, from <see cref="Numerics.GetReciprocalParts"/>.
+    /// </summary>
+    private float ReciprocalLow { get; }
 
     /// <summary>
     /// Returns the <see cref="JpegColorConverterBase"/> corresponding to the given <see cref="JpegColorSpace"/>

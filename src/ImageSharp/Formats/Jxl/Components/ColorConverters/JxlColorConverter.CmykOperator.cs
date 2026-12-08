@@ -11,14 +11,14 @@ internal abstract partial class JxlColorConverterBase
     /// <summary>
     /// Converts native inverted CMYK to conventional ICC device components.
     /// </summary>
-    internal readonly struct CmykOperator : IJxlColorConverterOperator
+    internal readonly struct CmykOperator : IJxlColorConverterOperator<EmptyState>
     {
         /// <inheritdoc/>
         public static int ComponentCount => 4;
 
         /// <inheritdoc/>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        public void Invoke(ref float c0, ref float c1, ref float c2, ref float c3)
+        public static void Invoke(ref float c0, ref float c1, ref float c2, ref float c3, in EmptyState state)
         {
             // ICC consumes ink amounts, whereas the codestream stores remaining light in all four channels.
             c0 = 1F - c0;
@@ -29,7 +29,12 @@ internal abstract partial class JxlColorConverterBase
 
         /// <inheritdoc/>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        public void Invoke(ref Vector128<float> c0, ref Vector128<float> c1, ref Vector128<float> c2, ref Vector128<float> c3)
+        public static void Invoke(
+            ref Vector128<float> c0,
+            ref Vector128<float> c1,
+            ref Vector128<float> c2,
+            ref Vector128<float> c3,
+            in EmptyState state)
         {
             // ICC consumes ink amounts, whereas the codestream stores remaining light in all four channels.
             c0 = Vector128<float>.One - c0;
@@ -40,7 +45,12 @@ internal abstract partial class JxlColorConverterBase
 
         /// <inheritdoc/>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        public void Invoke(ref Vector256<float> c0, ref Vector256<float> c1, ref Vector256<float> c2, ref Vector256<float> c3)
+        public static void Invoke(
+            ref Vector256<float> c0,
+            ref Vector256<float> c1,
+            ref Vector256<float> c2,
+            ref Vector256<float> c3,
+            in EmptyState state)
         {
             // ICC consumes ink amounts, whereas the codestream stores remaining light in all four channels.
             c0 = Vector256<float>.One - c0;
@@ -51,7 +61,12 @@ internal abstract partial class JxlColorConverterBase
 
         /// <inheritdoc/>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        public void Invoke(ref Vector512<float> c0, ref Vector512<float> c1, ref Vector512<float> c2, ref Vector512<float> c3)
+        public static void Invoke(
+            ref Vector512<float> c0,
+            ref Vector512<float> c1,
+            ref Vector512<float> c2,
+            ref Vector512<float> c3,
+            in EmptyState state)
         {
             // ICC consumes ink amounts, whereas the codestream stores remaining light in all four channels.
             c0 = Vector512<float>.One - c0;

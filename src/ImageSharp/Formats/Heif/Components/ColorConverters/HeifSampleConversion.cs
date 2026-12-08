@@ -44,15 +44,21 @@ internal static class HeifSampleConversion
 
         // Descending vector widths use the widest supported lanes first. A wide-capable CPU processes
         // complete wide batches first while short and irregular rows continue through narrower SIMD tails.
+        // The samples and the bias are integers. The scale is 2^n - 1, or 219 or 224 times a power of two.
+        // Thus, the two-part reciprocal gives the same float as the scalar division.
+        Numerics.GetReciprocalParts(scale, out float high, out float low);
+
         if (Vector512.IsHardwareAccelerated)
         {
             Vector512<float> biasVector = Vector512.Create(bias);
-            Vector512<float> scaleVector = Vector512.Create(scale);
+            Vector512<float> highVector = Vector512.Create(high);
+            Vector512<float> lowVector = Vector512.Create(low);
             int oneVectorFromEnd = length - Vector512<float>.Count;
             for (; i <= oneVectorFromEnd; i += Vector512<float>.Count)
             {
                 Vector512<float> samples = TLoader.LoadVector512(ref Unsafe.Add(ref sourceBase, i));
-                Unsafe.As<float, Vector512<float>>(ref Unsafe.Add(ref destinationBase, i)) = (samples - biasVector) / scaleVector;
+                Unsafe.As<float, Vector512<float>>(ref Unsafe.Add(ref destinationBase, i)) =
+                    Vector512_.DivideByReciprocalParts(samples - biasVector, highVector, lowVector);
             }
         }
 
@@ -60,11 +66,14 @@ internal static class HeifSampleConversion
         {
             Vector256<float> biasVector = Vector256.Create(bias);
             Vector256<float> scaleVector = Vector256.Create(scale);
+            Vector256<float> highVector = Vector256.Create(high);
+            Vector256<float> lowVector = Vector256.Create(low);
             int oneVectorFromEnd = length - Vector256<float>.Count;
             for (; i <= oneVectorFromEnd; i += Vector256<float>.Count)
             {
                 Vector256<float> samples = TLoader.LoadVector256(ref Unsafe.Add(ref sourceBase, i));
-                Unsafe.As<float, Vector256<float>>(ref Unsafe.Add(ref destinationBase, i)) = (samples - biasVector) / scaleVector;
+                Unsafe.As<float, Vector256<float>>(ref Unsafe.Add(ref destinationBase, i)) =
+                    Vector256_.DivideByReciprocalParts(samples - biasVector, scaleVector, highVector, lowVector);
             }
         }
 
@@ -72,11 +81,14 @@ internal static class HeifSampleConversion
         {
             Vector128<float> biasVector = Vector128.Create(bias);
             Vector128<float> scaleVector = Vector128.Create(scale);
+            Vector128<float> highVector = Vector128.Create(high);
+            Vector128<float> lowVector = Vector128.Create(low);
             int oneVectorFromEnd = length - Vector128<float>.Count;
             for (; i <= oneVectorFromEnd; i += Vector128<float>.Count)
             {
                 Vector128<float> samples = TLoader.LoadVector128(ref Unsafe.Add(ref sourceBase, i));
-                Unsafe.As<float, Vector128<float>>(ref Unsafe.Add(ref destinationBase, i)) = (samples - biasVector) / scaleVector;
+                Unsafe.As<float, Vector128<float>>(ref Unsafe.Add(ref destinationBase, i)) =
+                    Vector128_.DivideByReciprocalParts(samples - biasVector, scaleVector, highVector, lowVector);
             }
         }
 
@@ -671,7 +683,6 @@ internal static class HeifSampleConversion
             Vector512<float> redWeight = Vector512.Create(0.2126F);
             Vector512<float> greenWeight = Vector512.Create(0.7152F);
             Vector512<float> blueWeight = Vector512.Create(0.0722F);
-            Vector512<float> roundingOffset = Vector512.Create(0.5F);
             int oneVectorFromEnd = length - Vector512<float>.Count;
             for (; i <= oneVectorFromEnd; i += Vector512<float>.Count)
             {
@@ -681,9 +692,10 @@ internal static class HeifSampleConversion
                     Vector512<float>.One) * maximum;
 
                 // L16 uses its BT.709 luminance expression even when all three source components are equal. Preserve
-                // that exact arithmetic order so the SIMD path remains byte-identical to L16.FromScaledVector4.
+                // that exact arithmetic order, and its rounding to nearest with ties to even, so the SIMD path remains
+                // byte-identical to L16.FromScaledVector4.
                 Vector512<float> luminance = ((value * redWeight) + (value * greenWeight)) + (value * blueWeight);
-                Vector512<int> samples = Vector512.ConvertToInt32(luminance + roundingOffset);
+                Vector512<int> samples = Vector512_.ConvertToInt32RoundToEven(luminance);
                 Vector256<ushort> packed = Vector256.Narrow(samples.GetLower().AsUInt32(), samples.GetUpper().AsUInt32());
                 packed.StoreUnsafe(ref Unsafe.As<L16, ushort>(ref Unsafe.Add(ref destinationBase, i)));
             }
@@ -695,7 +707,6 @@ internal static class HeifSampleConversion
             Vector256<float> redWeight = Vector256.Create(0.2126F);
             Vector256<float> greenWeight = Vector256.Create(0.7152F);
             Vector256<float> blueWeight = Vector256.Create(0.0722F);
-            Vector256<float> roundingOffset = Vector256.Create(0.5F);
             int oneVectorFromEnd = length - Vector256<float>.Count;
             for (; i <= oneVectorFromEnd; i += Vector256<float>.Count)
             {
@@ -705,7 +716,7 @@ internal static class HeifSampleConversion
                     Vector256<float>.One) * maximum;
 
                 Vector256<float> luminance = ((value * redWeight) + (value * greenWeight)) + (value * blueWeight);
-                Vector256<int> samples = Vector256.ConvertToInt32(luminance + roundingOffset);
+                Vector256<int> samples = Vector256_.ConvertToInt32RoundToEven(luminance);
                 Vector128<ushort> packed = Vector128.Narrow(samples.GetLower().AsUInt32(), samples.GetUpper().AsUInt32());
                 packed.StoreUnsafe(ref Unsafe.As<L16, ushort>(ref Unsafe.Add(ref destinationBase, i)));
             }
@@ -717,7 +728,6 @@ internal static class HeifSampleConversion
             Vector128<float> redWeight = Vector128.Create(0.2126F);
             Vector128<float> greenWeight = Vector128.Create(0.7152F);
             Vector128<float> blueWeight = Vector128.Create(0.0722F);
-            Vector128<float> roundingOffset = Vector128.Create(0.5F);
             int oneVectorFromEnd = length - Vector128<float>.Count;
             for (; i <= oneVectorFromEnd; i += Vector128<float>.Count)
             {
@@ -727,7 +737,7 @@ internal static class HeifSampleConversion
                     Vector128<float>.One) * maximum;
 
                 Vector128<float> luminance = ((value * redWeight) + (value * greenWeight)) + (value * blueWeight);
-                Vector128<int> samples = Vector128.ConvertToInt32(luminance + roundingOffset);
+                Vector128<int> samples = Vector128_.ConvertToInt32RoundToEven(luminance);
                 Vector64<ushort> packed = Vector128.Narrow(samples.AsUInt32(), Vector128<uint>.Zero).GetLower();
                 packed.StoreUnsafe(ref Unsafe.As<L16, ushort>(ref Unsafe.Add(ref destinationBase, i)));
             }

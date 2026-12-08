@@ -3,6 +3,7 @@
 
 using System.Runtime.CompilerServices;
 using System.Runtime.Intrinsics;
+using SixLabors.ImageSharp.Common.Helpers;
 
 namespace SixLabors.ImageSharp.Formats.Heif.Components;
 
@@ -33,10 +34,9 @@ internal abstract partial class HeifColorConverterBase
             int greenCode = Math.Clamp(temporary + cgCode, 0, (int)parameters.RgbSampleMaximum);
             int blueCode = Math.Clamp(temporary - (coCode >> 1), 0, (int)parameters.RgbSampleMaximum);
             int redCode = Math.Clamp(blueCode + coCode, 0, (int)parameters.RgbSampleMaximum);
-            float inverseRgbScale = 1F / parameters.RgbScale;
-            y = (redCode - parameters.RgbBias) * inverseRgbScale;
-            cg = (greenCode - parameters.RgbBias) * inverseRgbScale;
-            co = (blueCode - parameters.RgbBias) * inverseRgbScale;
+            y = (redCode - parameters.RgbBias) / parameters.RgbScale;
+            cg = (greenCode - parameters.RgbBias) / parameters.RgbScale;
+            co = (blueCode - parameters.RgbBias) / parameters.RgbScale;
         }
 
         /// <inheritdoc/>
@@ -63,10 +63,14 @@ internal abstract partial class HeifColorConverterBase
             Vector128<int> blueCode = Vector128.Min(Vector128.Max(temporary - Vector128.ShiftRightArithmetic(coCode, 1), zero), rgbMaximum);
             Vector128<int> redCode = Vector128.Min(Vector128.Max(blueCode + coCode, zero), rgbMaximum);
             Vector128<float> rgbBias = Vector128.Create(parameters.RgbBias);
-            Vector128<float> inverseRgbScale = Vector128.Create(1F / parameters.RgbScale);
-            y = (Vector128.ConvertToSingle(redCode) - rgbBias) * inverseRgbScale;
-            cg = (Vector128.ConvertToSingle(greenCode) - rgbBias) * inverseRgbScale;
-            co = (Vector128.ConvertToSingle(blueCode) - rgbBias) * inverseRgbScale;
+            Vector128<float> rgbScale = Vector128.Create(parameters.RgbScale);
+            Vector128<float> rgbHigh = Vector128.Create(parameters.RgbScaleReciprocalHigh);
+            Vector128<float> rgbLow = Vector128.Create(parameters.RgbScaleReciprocalLow);
+
+            // The two-part reciprocal gives the same float as the scalar division for each integer code.
+            y = Vector128_.DivideByReciprocalParts(Vector128.ConvertToSingle(redCode) - rgbBias, rgbScale, rgbHigh, rgbLow);
+            cg = Vector128_.DivideByReciprocalParts(Vector128.ConvertToSingle(greenCode) - rgbBias, rgbScale, rgbHigh, rgbLow);
+            co = Vector128_.DivideByReciprocalParts(Vector128.ConvertToSingle(blueCode) - rgbBias, rgbScale, rgbHigh, rgbLow);
         }
 
         /// <inheritdoc/>
@@ -90,10 +94,14 @@ internal abstract partial class HeifColorConverterBase
             Vector256<int> blueCode = Vector256.Min(Vector256.Max(temporary - Vector256.ShiftRightArithmetic(coCode, 1), zero), rgbMaximum);
             Vector256<int> redCode = Vector256.Min(Vector256.Max(blueCode + coCode, zero), rgbMaximum);
             Vector256<float> rgbBias = Vector256.Create(parameters.RgbBias);
-            Vector256<float> inverseRgbScale = Vector256.Create(1F / parameters.RgbScale);
-            y = (Vector256.ConvertToSingle(redCode) - rgbBias) * inverseRgbScale;
-            cg = (Vector256.ConvertToSingle(greenCode) - rgbBias) * inverseRgbScale;
-            co = (Vector256.ConvertToSingle(blueCode) - rgbBias) * inverseRgbScale;
+            Vector256<float> rgbScale = Vector256.Create(parameters.RgbScale);
+            Vector256<float> rgbHigh = Vector256.Create(parameters.RgbScaleReciprocalHigh);
+            Vector256<float> rgbLow = Vector256.Create(parameters.RgbScaleReciprocalLow);
+
+            // The two-part reciprocal gives the same float as the scalar division for each integer code.
+            y = Vector256_.DivideByReciprocalParts(Vector256.ConvertToSingle(redCode) - rgbBias, rgbScale, rgbHigh, rgbLow);
+            cg = Vector256_.DivideByReciprocalParts(Vector256.ConvertToSingle(greenCode) - rgbBias, rgbScale, rgbHigh, rgbLow);
+            co = Vector256_.DivideByReciprocalParts(Vector256.ConvertToSingle(blueCode) - rgbBias, rgbScale, rgbHigh, rgbLow);
         }
 
         /// <inheritdoc/>
@@ -117,10 +125,13 @@ internal abstract partial class HeifColorConverterBase
             Vector512<int> blueCode = Vector512.Min(Vector512.Max(temporary - Vector512.ShiftRightArithmetic(coCode, 1), zero), rgbMaximum);
             Vector512<int> redCode = Vector512.Min(Vector512.Max(blueCode + coCode, zero), rgbMaximum);
             Vector512<float> rgbBias = Vector512.Create(parameters.RgbBias);
-            Vector512<float> inverseRgbScale = Vector512.Create(1F / parameters.RgbScale);
-            y = (Vector512.ConvertToSingle(redCode) - rgbBias) * inverseRgbScale;
-            cg = (Vector512.ConvertToSingle(greenCode) - rgbBias) * inverseRgbScale;
-            co = (Vector512.ConvertToSingle(blueCode) - rgbBias) * inverseRgbScale;
+            Vector512<float> rgbHigh = Vector512.Create(parameters.RgbScaleReciprocalHigh);
+            Vector512<float> rgbLow = Vector512.Create(parameters.RgbScaleReciprocalLow);
+
+            // The two-part reciprocal gives the same float as the scalar division for each integer code.
+            y = Vector512_.DivideByReciprocalParts(Vector512.ConvertToSingle(redCode) - rgbBias, rgbHigh, rgbLow);
+            cg = Vector512_.DivideByReciprocalParts(Vector512.ConvertToSingle(greenCode) - rgbBias, rgbHigh, rgbLow);
+            co = Vector512_.DivideByReciprocalParts(Vector512.ConvertToSingle(blueCode) - rgbBias, rgbHigh, rgbLow);
         }
 
         /// <inheritdoc/>
@@ -141,10 +152,9 @@ internal abstract partial class HeifColorConverterBase
             int temporary = blueCode + (coCode >> 1);
             int cgCode = greenCode - temporary;
             int yCode = temporary + (cgCode >> 1);
-            float inverseEncodedMaximum = 1F / parameters.LumaSampleMaximum;
-            y = yCode * inverseEncodedMaximum;
-            cg = cgCode * inverseEncodedMaximum;
-            co = coCode * inverseEncodedMaximum;
+            y = yCode / parameters.LumaSampleMaximum;
+            cg = cgCode / parameters.LumaSampleMaximum;
+            co = coCode / parameters.LumaSampleMaximum;
         }
 
         /// <inheritdoc/>
@@ -171,10 +181,14 @@ internal abstract partial class HeifColorConverterBase
             Vector128<int> temporary = blueCode + Vector128.ShiftRightArithmetic(coCode, 1);
             Vector128<int> cgCode = greenCode - temporary;
             Vector128<int> yCode = temporary + Vector128.ShiftRightArithmetic(cgCode, 1);
-            Vector128<float> inverseEncodedMaximum = Vector128.Create(1F / parameters.LumaSampleMaximum);
-            y = Vector128.ConvertToSingle(yCode) * inverseEncodedMaximum;
-            cg = Vector128.ConvertToSingle(cgCode) * inverseEncodedMaximum;
-            co = Vector128.ConvertToSingle(coCode) * inverseEncodedMaximum;
+            Vector128<float> encodedMaximum = Vector128.Create(parameters.LumaSampleMaximum);
+            Vector128<float> encodedHigh = Vector128.Create(parameters.LumaSampleMaximumReciprocalHigh);
+            Vector128<float> encodedLow = Vector128.Create(parameters.LumaSampleMaximumReciprocalLow);
+
+            // The two-part reciprocal gives the same float as the scalar division for each integer code.
+            y = Vector128_.DivideByReciprocalParts(Vector128.ConvertToSingle(yCode), encodedMaximum, encodedHigh, encodedLow);
+            cg = Vector128_.DivideByReciprocalParts(Vector128.ConvertToSingle(cgCode), encodedMaximum, encodedHigh, encodedLow);
+            co = Vector128_.DivideByReciprocalParts(Vector128.ConvertToSingle(coCode), encodedMaximum, encodedHigh, encodedLow);
         }
 
         /// <inheritdoc/>
@@ -201,10 +215,14 @@ internal abstract partial class HeifColorConverterBase
             Vector256<int> temporary = blueCode + Vector256.ShiftRightArithmetic(coCode, 1);
             Vector256<int> cgCode = greenCode - temporary;
             Vector256<int> yCode = temporary + Vector256.ShiftRightArithmetic(cgCode, 1);
-            Vector256<float> inverseEncodedMaximum = Vector256.Create(1F / parameters.LumaSampleMaximum);
-            y = Vector256.ConvertToSingle(yCode) * inverseEncodedMaximum;
-            cg = Vector256.ConvertToSingle(cgCode) * inverseEncodedMaximum;
-            co = Vector256.ConvertToSingle(coCode) * inverseEncodedMaximum;
+            Vector256<float> encodedMaximum = Vector256.Create(parameters.LumaSampleMaximum);
+            Vector256<float> encodedHigh = Vector256.Create(parameters.LumaSampleMaximumReciprocalHigh);
+            Vector256<float> encodedLow = Vector256.Create(parameters.LumaSampleMaximumReciprocalLow);
+
+            // The two-part reciprocal gives the same float as the scalar division for each integer code.
+            y = Vector256_.DivideByReciprocalParts(Vector256.ConvertToSingle(yCode), encodedMaximum, encodedHigh, encodedLow);
+            cg = Vector256_.DivideByReciprocalParts(Vector256.ConvertToSingle(cgCode), encodedMaximum, encodedHigh, encodedLow);
+            co = Vector256_.DivideByReciprocalParts(Vector256.ConvertToSingle(coCode), encodedMaximum, encodedHigh, encodedLow);
         }
 
         /// <inheritdoc/>
@@ -231,10 +249,13 @@ internal abstract partial class HeifColorConverterBase
             Vector512<int> temporary = blueCode + Vector512.ShiftRightArithmetic(coCode, 1);
             Vector512<int> cgCode = greenCode - temporary;
             Vector512<int> yCode = temporary + Vector512.ShiftRightArithmetic(cgCode, 1);
-            Vector512<float> inverseEncodedMaximum = Vector512.Create(1F / parameters.LumaSampleMaximum);
-            y = Vector512.ConvertToSingle(yCode) * inverseEncodedMaximum;
-            cg = Vector512.ConvertToSingle(cgCode) * inverseEncodedMaximum;
-            co = Vector512.ConvertToSingle(coCode) * inverseEncodedMaximum;
+            Vector512<float> encodedHigh = Vector512.Create(parameters.LumaSampleMaximumReciprocalHigh);
+            Vector512<float> encodedLow = Vector512.Create(parameters.LumaSampleMaximumReciprocalLow);
+
+            // The two-part reciprocal gives the same float as the scalar division for each integer code.
+            y = Vector512_.DivideByReciprocalParts(Vector512.ConvertToSingle(yCode), encodedHigh, encodedLow);
+            cg = Vector512_.DivideByReciprocalParts(Vector512.ConvertToSingle(cgCode), encodedHigh, encodedLow);
+            co = Vector512_.DivideByReciprocalParts(Vector512.ConvertToSingle(coCode), encodedHigh, encodedLow);
         }
     }
 }

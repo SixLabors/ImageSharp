@@ -25,18 +25,13 @@ internal static class JxlIccReader
     /// </summary>
     private const int HeaderSize = JxlIccPrediction.HeaderSize;
 
-    /// <summary>
-    /// The first-byte context plus eight preceding-byte classes times five second-byte classes in native ICC prediction.
-    /// </summary>
-    private const int ContextCount = 41;
-
     // libjxl rejects a prediction stream more than 65536 bytes larger than its reconstructed profile, so this decoder rejects it too.
     // Combine that bound with the shared profile-size limit before allocating scratch.
-    private const int MaximumPredictionOverhead = 65536;
 
-    // JPEG XL's prediction dictionary includes kXYZ and gbd keywords even though the shared ICC enums do not name them.
-    private const uint BlackMatrixColumnSignature = 0x6B58595A;
-    private const uint GamutBoundaryDescriptionSignature = 0x67626420;
+    /// <summary>
+    /// The largest number of bytes by which the prediction stream can be larger than the reconstructed profile.
+    /// </summary>
+    private const int MaximumPredictionOverhead = 65536;
 
     /// <summary>
     /// The number of entropy-decoded bytes between two bounds checks. It is a power of two, so a mask selects each check.
@@ -71,7 +66,7 @@ internal static class JxlIccReader
             throw new InvalidImageContentException("The JPEG XL encoded ICC length is invalid.");
         }
 
-        using JxlEntropyDecoder codes = JxlEntropyDecoder.Read(ref reader, allocator, ContextCount, true);
+        using JxlEntropyDecoder codes = JxlEntropyDecoder.Read(ref reader, allocator, JxlConstants.IccContextCount, true);
         JxlEntropyDecoder.Reader symbols = codes.CreateReader(ref reader);
 
         // The declared prediction length is bounded above before renting. Retain the bytes as LZ77 history
@@ -89,7 +84,7 @@ internal static class JxlIccReader
 
             // The first 129 bytes use context zero. Later contexts classify the two preceding bytes;
             // the stored output also supplies LZ77 history, without an additional one-megavalue buffer.
-            int context = i <= HeaderSize ? 0 : 1 + ByteKind1(encoded[i - 1]) + (8 * ByteKind2(encoded[i - 2]));
+            int context = JxlIccPrediction.GetContext(i, encoded);
             encoded[i] = symbols.ReadByte(ref reader, context, encoded[..i]);
         }
 
@@ -181,13 +176,7 @@ internal static class JxlIccReader
             }
         }
 
-        ReadOnlySpan<uint> types =
-        [
-            (uint)IccTypeSignature.Xyz, (uint)IccTypeSignature.TextDescription, (uint)IccTypeSignature.Text,
-            (uint)IccTypeSignature.MultiLocalizedUnicode, (uint)IccTypeSignature.ParametricCurve, (uint)IccTypeSignature.Curve,
-            (uint)IccTypeSignature.S15Fixed16Array, GamutBoundaryDescriptionSignature
-        ];
-
+        ReadOnlySpan<uint> types = JxlIccPrediction.TypeSignatures;
         while (!commands.IsEmpty)
         {
             cancellationToken.ThrowIfCancellationRequested();
@@ -324,15 +313,7 @@ internal static class JxlIccReader
         // This is its specified predictor base, not a claim that the actual ICC directory ends at that byte.
         ulong previousOffset = HeaderSize + (count * 12);
         ulong previousSize = 0;
-        ReadOnlySpan<uint> tags =
-        [
-            (uint)IccProfileTag.Copyright, (uint)IccProfileTag.MediaWhitePoint, (uint)IccProfileTag.MediaBlackPoint,
-            (uint)IccProfileTag.RedMatrixColumn, (uint)IccProfileTag.GreenMatrixColumn, (uint)IccProfileTag.BlueMatrixColumn,
-            BlackMatrixColumnSignature, (uint)IccProfileTag.RedTrc, (uint)IccProfileTag.GreenTrc, (uint)IccProfileTag.BlueTrc,
-            (uint)IccProfileTag.GrayTrc, (uint)IccProfileTag.ChromaticAdaptation, (uint)IccProfileTag.ProfileDescription,
-            (uint)IccProfileTag.Chromaticity, (uint)IccProfileTag.DeviceManufacturerDescription,
-            (uint)IccProfileTag.DeviceModelDescription, (uint)IccProfileTag.Luminance
-        ];
+        ReadOnlySpan<uint> tags = JxlIccPrediction.TagSignatures;
 
         while (!commands.IsEmpty)
         {
@@ -376,10 +357,7 @@ internal static class JxlIccReader
                 return InvalidInteger;
             }
 
-            bool xyz = tag is (uint)IccProfileTag.RedMatrixColumn or (uint)IccProfileTag.GreenMatrixColumn or (uint)IccProfileTag.BlueMatrixColumn
-                or BlackMatrixColumnSignature or (uint)IccProfileTag.MediaWhitePoint or (uint)IccProfileTag.MediaBlackPoint or (uint)IccProfileTag.Luminance;
-
-            ulong size = xyz ? 20UL : previousSize;
+            ulong size = JxlIccPrediction.HasXyzSize(tag) ? 20UL : previousSize;
             if ((command & 128) != 0 && !TryReadVarUInt(ref commands, out size))
             {
                 return InvalidInteger;
@@ -536,19 +514,11 @@ internal static class JxlIccReader
     private static void ApplyPrediction(Span<byte> output, int start, int count, int width, int stride, int order)
     {
         // Width and stride are fixed for this command. Their parser check reserves at least four prior
-        // strides, so all three history reads below remain valid even for a partial final integer.
+        // strides, so the three history reads of the shared prediction are valid even for a partial final integer.
         for (int i = 0; i < count; i += width)
         {
             int position = start + i;
-            uint first = ReadPredictionSample(output, position - stride, width);
-            uint second = ReadPredictionSample(output, position - (2 * stride), width);
-            uint third = ReadPredictionSample(output, position - (3 * stride), width);
-            uint prediction = order switch
-            {
-                0 => first,
-                1 => (2 * first) - second,
-                _ => (3 * first) - (3 * second) + third
-            };
+            uint prediction = JxlIccPrediction.PredictSample(output, position, width, stride, order);
 
             // Prediction works on big-endian integers, but residual addition works on individual bytes.
             // A carry from one residual byte must not change the next byte's predicted value.
@@ -560,20 +530,6 @@ internal static class JxlIccReader
             }
         }
     }
-
-    /// <summary>
-    /// Reads one prior big-endian predictor sample. The command parser validates its stride and available history.
-    /// </summary>
-    /// <param name="output">The reconstructed profile.</param>
-    /// <param name="position">The sample offset.</param>
-    /// <param name="width">The integer byte width.</param>
-    /// <returns>The unsigned sample value.</returns>
-    private static uint ReadPredictionSample(ReadOnlySpan<byte> output, int position, int width) => width switch
-    {
-        1 => output[position],
-        2 => BinaryPrimitives.ReadUInt16BigEndian(output[position..]),
-        _ => BinaryPrimitives.ReadUInt32BigEndian(output[position..])
-    };
 
     /// <summary>
     /// Reads one base-128 unsigned integer with an exact ten-byte limit.
@@ -624,35 +580,4 @@ internal static class JxlIccReader
         source = source[count..];
         return true;
     }
-
-    /// <summary>
-    /// Classifies the immediately preceding prediction byte into one of eight entropy contexts.
-    /// </summary>
-    /// <param name="value">The preceding byte.</param>
-    /// <returns>The first context contribution.</returns>
-    private static int ByteKind1(byte value) => value switch
-    {
-        >= (byte)'a' and <= (byte)'z' or >= (byte)'A' and <= (byte)'Z' => 0,
-        >= (byte)'0' and <= (byte)'9' or (byte)'.' or (byte)',' => 1,
-        0 => 2,
-        1 => 3,
-        < 16 => 4,
-        255 => 6,
-        > 240 => 5,
-        _ => 7
-    };
-
-    /// <summary>
-    /// Classifies the second preceding prediction byte into one of five entropy contexts.
-    /// </summary>
-    /// <param name="value">The second preceding byte.</param>
-    /// <returns>The second context contribution.</returns>
-    private static int ByteKind2(byte value) => value switch
-    {
-        >= (byte)'a' and <= (byte)'z' or >= (byte)'A' and <= (byte)'Z' => 0,
-        >= (byte)'0' and <= (byte)'9' or (byte)'.' or (byte)',' => 1,
-        < 16 => 2,
-        > 240 => 3,
-        _ => 4
-    };
 }

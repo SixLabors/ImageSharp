@@ -4,6 +4,7 @@
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using System.Runtime.Intrinsics;
+using SixLabors.ImageSharp.Common.Helpers;
 
 namespace SixLabors.ImageSharp.Formats.Heif.Components;
 
@@ -313,19 +314,26 @@ internal abstract partial class HeifColorConverterBase
 
             // RGB normalization is part of the vector load, and each operator returns planar components through
             // out parameters. The input and output planes share the same row coordinates.
+            // The rows hold byte or ushort codes, or ICC RGB with the maximum 1. For these values, the two-part reciprocal
+            // gives the same float as the scalar division. The ICC values must be finite.
+            Numerics.GetReciprocalParts(maximumValue, out float high, out float low);
             if (Vector512.IsHardwareAccelerated)
             {
                 int oneVectorFromEnd = length - Vector512<float>.Count;
 
                 if (i <= oneVectorFromEnd)
                 {
-                    Vector512<float> inverseMaximum = Vector512.Create(1F / maximumValue);
+                    Vector512<float> highVector = Vector512.Create(high);
+                    Vector512<float> lowVector = Vector512.Create(low);
 
                     for (; i <= oneVectorFromEnd; i += Vector512<float>.Count)
                     {
-                        Vector512<float> red = Unsafe.As<float, Vector512<float>>(ref Unsafe.Add(ref component0Base, i)) * inverseMaximum;
-                        Vector512<float> green = Unsafe.As<float, Vector512<float>>(ref Unsafe.Add(ref component1Base, i)) * inverseMaximum;
-                        Vector512<float> blue = Unsafe.As<float, Vector512<float>>(ref Unsafe.Add(ref component2Base, i)) * inverseMaximum;
+                        Vector512<float> red = Vector512_.DivideByReciprocalParts(
+                            Unsafe.As<float, Vector512<float>>(ref Unsafe.Add(ref component0Base, i)), highVector, lowVector);
+                        Vector512<float> green = Vector512_.DivideByReciprocalParts(
+                            Unsafe.As<float, Vector512<float>>(ref Unsafe.Add(ref component1Base, i)), highVector, lowVector);
+                        Vector512<float> blue = Vector512_.DivideByReciprocalParts(
+                            Unsafe.As<float, Vector512<float>>(ref Unsafe.Add(ref component2Base, i)), highVector, lowVector);
                         ref Vector512<float> c0 = ref Unsafe.As<float, Vector512<float>>(ref Unsafe.Add(ref component0Base, i));
                         ref Vector512<float> c1 = ref Unsafe.As<float, Vector512<float>>(ref Unsafe.Add(ref component1Base, i));
                         ref Vector512<float> c2 = ref Unsafe.As<float, Vector512<float>>(ref Unsafe.Add(ref component2Base, i));
@@ -341,13 +349,18 @@ internal abstract partial class HeifColorConverterBase
 
                 if (i <= oneVectorFromEnd)
                 {
-                    Vector256<float> inverseMaximum = Vector256.Create(1F / maximumValue);
+                    Vector256<float> maximum = Vector256.Create(maximumValue);
+                    Vector256<float> highVector = Vector256.Create(high);
+                    Vector256<float> lowVector = Vector256.Create(low);
 
                     for (; i <= oneVectorFromEnd; i += Vector256<float>.Count)
                     {
-                        Vector256<float> red = Unsafe.As<float, Vector256<float>>(ref Unsafe.Add(ref component0Base, i)) * inverseMaximum;
-                        Vector256<float> green = Unsafe.As<float, Vector256<float>>(ref Unsafe.Add(ref component1Base, i)) * inverseMaximum;
-                        Vector256<float> blue = Unsafe.As<float, Vector256<float>>(ref Unsafe.Add(ref component2Base, i)) * inverseMaximum;
+                        Vector256<float> red = Vector256_.DivideByReciprocalParts(
+                            Unsafe.As<float, Vector256<float>>(ref Unsafe.Add(ref component0Base, i)), maximum, highVector, lowVector);
+                        Vector256<float> green = Vector256_.DivideByReciprocalParts(
+                            Unsafe.As<float, Vector256<float>>(ref Unsafe.Add(ref component1Base, i)), maximum, highVector, lowVector);
+                        Vector256<float> blue = Vector256_.DivideByReciprocalParts(
+                            Unsafe.As<float, Vector256<float>>(ref Unsafe.Add(ref component2Base, i)), maximum, highVector, lowVector);
                         ref Vector256<float> c0 = ref Unsafe.As<float, Vector256<float>>(ref Unsafe.Add(ref component0Base, i));
                         ref Vector256<float> c1 = ref Unsafe.As<float, Vector256<float>>(ref Unsafe.Add(ref component1Base, i));
                         ref Vector256<float> c2 = ref Unsafe.As<float, Vector256<float>>(ref Unsafe.Add(ref component2Base, i));
@@ -363,13 +376,18 @@ internal abstract partial class HeifColorConverterBase
 
                 if (i <= oneVectorFromEnd)
                 {
-                    Vector128<float> inverseMaximum = Vector128.Create(1F / maximumValue);
+                    Vector128<float> maximum = Vector128.Create(maximumValue);
+                    Vector128<float> highVector = Vector128.Create(high);
+                    Vector128<float> lowVector = Vector128.Create(low);
 
                     for (; i <= oneVectorFromEnd; i += Vector128<float>.Count)
                     {
-                        Vector128<float> red = Unsafe.As<float, Vector128<float>>(ref Unsafe.Add(ref component0Base, i)) * inverseMaximum;
-                        Vector128<float> green = Unsafe.As<float, Vector128<float>>(ref Unsafe.Add(ref component1Base, i)) * inverseMaximum;
-                        Vector128<float> blue = Unsafe.As<float, Vector128<float>>(ref Unsafe.Add(ref component2Base, i)) * inverseMaximum;
+                        Vector128<float> red = Vector128_.DivideByReciprocalParts(
+                            Unsafe.As<float, Vector128<float>>(ref Unsafe.Add(ref component0Base, i)), maximum, highVector, lowVector);
+                        Vector128<float> green = Vector128_.DivideByReciprocalParts(
+                            Unsafe.As<float, Vector128<float>>(ref Unsafe.Add(ref component1Base, i)), maximum, highVector, lowVector);
+                        Vector128<float> blue = Vector128_.DivideByReciprocalParts(
+                            Unsafe.As<float, Vector128<float>>(ref Unsafe.Add(ref component2Base, i)), maximum, highVector, lowVector);
                         ref Vector128<float> c0 = ref Unsafe.As<float, Vector128<float>>(ref Unsafe.Add(ref component0Base, i));
                         ref Vector128<float> c1 = ref Unsafe.As<float, Vector128<float>>(ref Unsafe.Add(ref component1Base, i));
                         ref Vector128<float> c2 = ref Unsafe.As<float, Vector128<float>>(ref Unsafe.Add(ref component2Base, i));
@@ -379,14 +397,12 @@ internal abstract partial class HeifColorConverterBase
                 }
             }
 
-            float inverseMaximumScalar = 1F / maximumValue;
-
             // The shared offset leaves at most three samples for the scalar fallback on SIMD-capable systems.
             for (; i < length; i++)
             {
-                float red = Unsafe.Add(ref component0Base, i) * inverseMaximumScalar;
-                float green = Unsafe.Add(ref component1Base, i) * inverseMaximumScalar;
-                float blue = Unsafe.Add(ref component2Base, i) * inverseMaximumScalar;
+                float red = Unsafe.Add(ref component0Base, i) / maximumValue;
+                float green = Unsafe.Add(ref component1Base, i) / maximumValue;
+                float blue = Unsafe.Add(ref component2Base, i) / maximumValue;
 
                 TOperator.ConvertFromRgb(red, green, blue, in parameters, out float c0, out float c1, out float c2);
 

@@ -24,7 +24,7 @@ public static partial class HlgCompanding
     /// </summary>
     /// <param name="vectors">The normalized nonlinear colors with RGB in X, Y, Z and unchanged alpha in W.</param>
     public static void Expand(Span<Vector4> vectors)
-        => CompandingUtilities.Compand(vectors, default(ExpandOperator), PixelColorRange.Extended);
+        => CompandingUtilities.Expand<CompandingUtilities.SymmetricCurve<Curve>>(vectors, PixelColorRange.Extended);
 
     /// <summary>
     /// Converts nonlinear RGB to linear RGB and retains alpha.
@@ -32,14 +32,14 @@ public static partial class HlgCompanding
     /// <param name="vector">The normalized nonlinear color with RGB in X, Y, Z and unchanged alpha in W.</param>
     /// <returns>The converted RGB color with unchanged alpha.</returns>
     public static Vector4 Expand(Vector4 vector)
-        => CompandingUtilities.Compand(vector, default(ExpandOperator), PixelColorRange.Extended);
+        => CompandingUtilities.Expand<CompandingUtilities.SymmetricCurve<Curve>>(vector, PixelColorRange.Extended);
 
     /// <summary>
     /// Converts linear RGB to nonlinear RGB and retains alpha.
     /// </summary>
     /// <param name="vectors">The normalized linear colors with RGB in X, Y, Z and unchanged alpha in W.</param>
     public static void Compress(Span<Vector4> vectors)
-        => CompandingUtilities.Compand(vectors, default(CompressOperator), PixelColorRange.Extended);
+        => CompandingUtilities.Compress<CompandingUtilities.SymmetricCurve<Curve>>(vectors, PixelColorRange.Extended);
 
     /// <summary>
     /// Converts linear RGB to nonlinear RGB and retains alpha.
@@ -47,5 +47,5 @@ public static partial class HlgCompanding
     /// <param name="vector">The normalized linear color with RGB in X, Y, Z and unchanged alpha in W.</param>
     /// <returns>The converted RGB color with unchanged alpha.</returns>
     public static Vector4 Compress(Vector4 vector)
-        => CompandingUtilities.Compand(vector, default(CompressOperator), PixelColorRange.Extended);
+        => CompandingUtilities.Compress<CompandingUtilities.SymmetricCurve<Curve>>(vector, PixelColorRange.Extended);
 }

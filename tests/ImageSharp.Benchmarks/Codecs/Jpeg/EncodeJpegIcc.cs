@@ -96,28 +96,25 @@ public class EncodeJpegIcc
         return this.destination.Length;
     }
 
-    /* Results 28.10.2026
-    BenchmarkDotNet v0.15.8, Windows 11 (10.0.26300.9711)
-    AMD RYZEN AI MAX+ 395 w/ Radeon 8060S 3.00GHz, 1 CPU, 32 logical and 16 physical cores
-    .NET SDK 11.0.100-preview.7.26381.103
-      [Host]     : .NET 10.0.14 (10.0.14, 10.0.1426.52326), X64 RyuJIT x86-64-v4
-      Job-RCQXAA : .NET 10.0.14 (10.0.14, 10.0.1426.52326), X64 RyuJIT x86-64-v4
+    /* Results 08.12.2026
+BenchmarkDotNet v0.15.8, Windows 11 (10.0.26300.10075)
+AMD RYZEN AI MAX+ 395 w/ Radeon 8060S 3.00GHz, 1 CPU, 32 logical and 16 physical cores
+.NET SDK 11.0.100
+  [Host]     : .NET 10.0.15 (10.0.15, 10.0.1526.53008), X64 RyuJIT x86-64-v4
+  Job-RCQXAA : .NET 10.0.15 (10.0.15, 10.0.1526.53008), X64 RyuJIT x86-64-v4
 
-    Arguments=/p:DebugType=portable  IterationCount=3  LaunchCount=1
-    WarmupCount=3
+Arguments=/p:DebugType=portable  IterationCount=3  LaunchCount=1
+WarmupCount=3
 
-    | Method      | TestImage                                 |           Mean |        Error |      StdDev |   Ratio |   RatioSD |   Allocated |   Alloc Ratio |
-    | ----------- | ----------------------------------------- | -------------: | -----------: | ----------: | ------: | --------: | ----------: | ------------: |
-    | WithoutIcc  | Jpg/icc-profiles/issue_2723.jpg           |     5,866.9 μs |     329.6 μs |    18.07 μs |    1.00 |      0.00 |    15.78 KB |          1.00 |
-    | WithIcc     | Jpg/icc-profiles/issue_2723.jpg           |    26,110.6 μs |   3,018.9 μs |   165.48 μs |    4.45 |      0.03 |    21.12 KB |          1.34 |
-    |             |                                           |                |              |             |         |           |             |               |
-    | WithoutIcc  | Jpg/icc-profiles/issue-129.jpg            |    41,249.9 μs |   4,332.1 μs |   237.45 μs |    1.00 |      0.01 |    12.66 KB |          1.00 |
-    | WithIcc     | Jpg/icc-profiles/issue-129.jpg            |   176,385.1 μs |   6,610.1 μs |   362.32 μs |    4.28 |      0.02 |    18.45 KB |          1.46 |
-    |             |                                           |                |              |             |         |           |             |               |
-    | WithoutIcc  | Jpg/icc-profiles/Momiji-AdobeRGB-yes.jpg  |       940.1 μs |     110.9 μs |     6.08 μs |    1.00 |      0.01 |    14.94 KB |          1.00 |
-    | WithIcc     | Jpg/icc-profiles/Momiji-AdobeRGB-yes.jpg  |     2,324.8 μs |     123.3 μs |     6.76 μs |    2.47 |      0.02 |    20.02 KB |          1.34 |
-
-    Allocated reports managed memory only.
-    WithIcc includes the return transform and profile output. WithoutIcc encodes the same sRGB pixels without that profile.
-    */
+| Method     | TestImage                                | Mean         | Error       | StdDev    | Ratio | RatioSD | Gen0   | Gen1   | Allocated | Alloc Ratio |
+|----------- |----------------------------------------- |-------------:|------------:|----------:|------:|--------:|-------:|-------:|----------:|------------:|
+| WithoutIcc | Jpg/icc-profiles/issue_2723.jpg          |   2,350.6 μs |   127.67 μs |   7.00 μs |  1.00 |    0.00 |      - |      - |  63.84 KB |        1.00 |
+| WithIcc    | Jpg/icc-profiles/issue_2723.jpg          |  21,781.6 μs |   822.82 μs |  45.10 μs |  9.27 |    0.03 |      - |      - |  67.41 KB |        1.06 |
+|            |                                          |              |             |           |       |         |        |        |           |             |
+| WithoutIcc | Jpg/icc-profiles/issue-129.jpg           |  16,338.1 μs |   527.52 μs |  28.92 μs |  1.00 |    0.00 |      - |      - |  60.76 KB |        1.00 |
+| WithIcc    | Jpg/icc-profiles/issue-129.jpg           | 167,020.8 μs | 5,773.21 μs | 316.45 μs | 10.22 |    0.02 |      - |      - |  64.52 KB |        1.06 |
+|            |                                          |              |             |           |       |         |        |        |           |             |
+| WithoutIcc | Jpg/icc-profiles/Momiji-AdobeRGB-yes.jpg |     319.5 μs |    84.57 μs |   4.64 μs |  1.00 |    0.02 | 3.4180 | 0.4883 |  63.03 KB |        1.00 |
+| WithIcc    | Jpg/icc-profiles/Momiji-AdobeRGB-yes.jpg |   1,295.7 μs |    35.48 μs |   1.94 μs |  4.06 |    0.05 | 3.9063 |      - |  66.14 KB |        1.05 |
+*/
 }

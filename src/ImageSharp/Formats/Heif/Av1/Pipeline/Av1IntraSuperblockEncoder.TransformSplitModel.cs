@@ -845,8 +845,8 @@ internal static partial class Av1IntraSuperblockEncoder
         InlineArray16<float> featureStorage = default;
         Span<float> features = featureStorage;
         int featureCount = GetTransformSplitFeatures(residual, Av1TransformSize.Size8x8, features);
-        features[featureCount++] = float.LogP1(sourceVariance);
-        features[featureCount++] = float.LogP1((float)(dcQuantizer * dcQuantizer) / 256F);
+        features[featureCount++] = Numerics.Log1P(sourceVariance);
+        features[featureCount++] = Numerics.Log1P((float)(dcQuantizer * dcQuantizer) / 256F);
         for (int index = 0; index < featureCount; index++)
         {
             features[index] = (features[index] - IntraTransformFeatureMeans[index]) / IntraTransformFeatureDeviations[index];

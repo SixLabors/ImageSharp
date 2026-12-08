@@ -82,7 +82,7 @@ internal static class Av1VarianceBoost
         }
 
         // Superblocks with a variance of 1024 or more get no boost. Lower variances get a larger boost, up to the maximum ratio.
-        double ratio = (0.15 * strength * (-Math.Log2(variance) + 10.0)) + 1.0;
+        double ratio = (0.15 * strength * (-Numerics.Log2(variance) + 10.0)) + 1.0;
         ratio = Math.Clamp(ratio, 1.0, MaximumBoost);
 
         double baseQ = ConvertQIndexToQ(baseQIndex, bitDepth);

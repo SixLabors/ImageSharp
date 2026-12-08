@@ -115,7 +115,7 @@ internal static partial class JxlQuantization
 
             if (i + 1 < parameters.Length)
             {
-                logarithms[i] = MathF.Log2(bands[i + 1] / bands[i]);
+                logarithms[i] = Numerics.Log2(bands[i + 1] / bands[i]);
             }
         }
     }

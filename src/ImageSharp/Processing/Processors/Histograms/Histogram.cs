@@ -45,6 +45,12 @@ namespace SixLabors.ImageSharp.Processing.Processors.Histograms;
 internal static partial class Histogram
 {
     /// <summary>
+    /// The largest accepted SDR level count. This bounds SDR storage at 512 pages of 128 bins,
+    /// which is less than the fixed 555-page extended mapping, so one block layout serves both mappings.
+    /// </summary>
+    public const int MaximumLevels = 65536;
+
+    /// <summary>
     /// Identifies the source sampling rule. Consumer callbacks use the same contract for every rule.
     /// </summary>
     public enum RegionKind
@@ -433,11 +439,12 @@ internal static partial class Histogram
             // than locking the shared histogram for each sample.
             using Histogram<TBin> local = new(configuration, mapping, bounds.Width);
             Histogram<TBin>.Data data = local.GetData();
-            Span<Vector4> colors = data.Vectors[..bounds.Width];
+            Histogram<TBin>.Samples samples = local.GetSamples();
+            Span<Vector4> colors = samples.Vectors[..bounds.Width];
             for (int y = rows.Min; y < rows.Max; y++)
             {
                 ReadOnlySpan<TPixel> row = source.DangerousGetRowSpan(y).Slice(bounds.X, bounds.Width);
-                ReadOnlySpan<int> indices = data.Map(row, weights);
+                ReadOnlySpan<int> indices = samples.Map(row, weights);
                 data.Add(indices, colors, 1);
             }
 

@@ -8,12 +8,20 @@ namespace SixLabors.ImageSharp.Formats.Webp.Lossy;
 /// </summary>
 internal class Vp8ModeScore
 {
+    /// <summary>
+    /// The score that marks a mode as not evaluated. Any evaluated score is lower.
+    /// </summary>
     public const long MaxCost = 0x7fffffffffffffL;
 
     /// <summary>
     /// Distortion multiplier (equivalent of lambda).
     /// </summary>
     private const int RdDistoMult = 256;
+
+    /// <summary>
+    /// The chroma DC diffusion errors. The chroma reconstruction writes all six errors before any read.
+    /// </summary>
+    private Vp8DiffusionErrors derr;
 
     /// <summary>
     /// Initializes a new instance of the <see cref="Vp8ModeScore"/> class.
@@ -25,7 +33,6 @@ internal class Vp8ModeScore
         this.UvLevels = new short[(4 + 4) * 16];
 
         this.ModesI4 = new byte[16];
-        this.Derr = new int[2, 3];
     }
 
     /// <summary>
@@ -89,19 +96,13 @@ internal class Vp8ModeScore
     public uint Nz { get; set; }
 
     /// <summary>
-    /// Gets the diffusion errors.
+    /// Gets a reference to the chroma DC diffusion errors.
     /// </summary>
-    public int[,] Derr { get; }
+    public ref Vp8DiffusionErrors Derr => ref this.derr;
 
-    public void Clear()
-    {
-        Array.Clear(this.YDcLevels);
-        Array.Clear(this.YAcLevels);
-        Array.Clear(this.UvLevels);
-        Array.Clear(this.ModesI4);
-        Array.Clear(this.Derr);
-    }
-
+    /// <summary>
+    /// Sets the distortions, the rate, the header bits and the non-zero flags to 0, and sets the score to <see cref="MaxCost"/>.
+    /// </summary>
     public void InitScore()
     {
         this.D = 0;
@@ -112,6 +113,11 @@ internal class Vp8ModeScore
         this.Score = MaxCost;
     }
 
+    /// <summary>
+    /// Copies the distortions, the rate, the header bits, the non-zero flags and the score from <paramref name="other"/>.
+    /// The levels and the modes do not change.
+    /// </summary>
+    /// <param name="other">The score to copy from.</param>
     public void CopyScore(Vp8ModeScore other)
     {
         this.D = other.D;
@@ -122,6 +128,11 @@ internal class Vp8ModeScore
         this.Score = other.Score;
     }
 
+    /// <summary>
+    /// Adds the distortions, the rate, the header bits and the score of <paramref name="other"/> to this score.
+    /// The non-zero flags of <paramref name="other"/> are combined with a bitwise OR.
+    /// </summary>
+    /// <param name="other">The score to add.</param>
     public void AddScore(Vp8ModeScore other)
     {
         this.D += other.D;
@@ -132,5 +143,20 @@ internal class Vp8ModeScore
         this.Score += other.Score;
     }
 
+    /// <summary>
+    /// Sets the rate-distortion score: (rate + header bits) * lambda + RdDistoMult * (distortion + spectral distortion).
+    /// </summary>
+    /// <param name="lambda">The weight of the rate and the header bits against the distortion.</param>
     public void SetRdScore(int lambda) => this.Score = ((this.R + this.H) * lambda) + (RdDistoMult * (this.D + this.SD));
+
+    /// <summary>
+    /// Gets the lowest score that a candidate with these header bits and this distortion can get. The rate and the spectral
+    /// distortion are never negative, so the score of <see cref="SetRdScore"/> is at least this value. A candidate whose bound
+    /// reaches the best score cannot replace it, and its rate and spectral distortion need not be computed.
+    /// </summary>
+    /// <param name="header">The header bits.</param>
+    /// <param name="distortion">The distortion.</param>
+    /// <param name="lambda">The lambda of the score.</param>
+    /// <returns>The lowest possible score.</returns>
+    public static long GetScoreBound(long header, long distortion, int lambda) => (header * lambda) + (RdDistoMult * distortion);
 }

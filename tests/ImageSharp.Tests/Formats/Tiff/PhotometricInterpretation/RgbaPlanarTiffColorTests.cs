@@ -2,6 +2,7 @@
 // Licensed under the Six Labors Split License.
 
 using System.Buffers;
+using System.Buffers.Binary;
 using System.Numerics;
 using SixLabors.ImageSharp.Formats.Tiff;
 using SixLabors.ImageSharp.Formats.Tiff.Readers;
@@ -144,6 +145,83 @@ public class RgbaPlanarTiffColorTests
             // Associated TIFF RGB is already multiplied by alpha; RgbaVectorP stores those byte/255F values.
             Vector4 expected = new(redSamples[i] / 255F, greenSamples[i] / 255F, blueSamples[i] / 255F, alphaSamples[i] / 255F);
             Assert.Equal(RgbaVectorP.FromAssociatedScaledVector4(expected), image[i, 0]);
+        }
+    }
+
+    /// <summary>
+    /// Checks premultiplied 16-bit planes in both byte orders against associated and straight destinations.
+    /// </summary>
+    /// <param name="bigEndian">Whether the planes store big-endian words.</param>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void Decode_Associated16Bit_MatchesDestinationAlphaRepresentation(bool bigEndian) => FeatureTestRunner.RunWithHwIntrinsicsFeature(
+        AssertAssociated16BitPlanes,
+        bigEndian,
+        HwIntrinsics.AllowAll | HwIntrinsics.DisableAVX512F | HwIntrinsics.DisableAVX | HwIntrinsics.DisableHWIntrinsic);
+
+    /// <summary>
+    /// Checks exact associated words in Rgba64P and the unassociated colors in Rgba32.
+    /// </summary>
+    /// <param name="serialized">The serialized byte order.</param>
+    private static void AssertAssociated16BitPlanes(string serialized)
+    {
+        bool bigEndian = FeatureTestRunner.Deserialize<bool>(serialized);
+
+        // The 65-pixel row fills two complete 32-pixel groups and leaves a one-pixel tail.
+        const int width = 65;
+
+        // Every code is an eight-bit value times 257, so the straight byte colors are exact.
+        // The zero-alpha pixel stores hidden RGB. TIFF associated decoding clears it.
+        ReadOnlySpan<Rgba64> stored = [new(16448, 8224, 4112, 32896), new(4112, 8224, 12336, 0), new(51400, 25700, 12850, 65535)];
+        ReadOnlySpan<Rgba32> straight = [new(128, 64, 32, 128), new(0, 0, 0, 0), new(200, 100, 50, 255)];
+        ReadOnlySpan<Rgba64P> associated = [new(16448, 8224, 4112, 32896), new(0, 0, 0, 0), new(51400, 25700, 12850, 65535)];
+
+        using IMemoryOwner<byte> red = Configuration.Default.MemoryAllocator.Allocate<byte>(width * 2);
+        using IMemoryOwner<byte> green = Configuration.Default.MemoryAllocator.Allocate<byte>(width * 2);
+        using IMemoryOwner<byte> blue = Configuration.Default.MemoryAllocator.Allocate<byte>(width * 2);
+        using IMemoryOwner<byte> alpha = Configuration.Default.MemoryAllocator.Allocate<byte>(width * 2);
+        IMemoryOwner<byte>[] planes = [red, green, blue, alpha];
+
+        for (int i = 0; i < width; i++)
+        {
+            Rgba64 sample = stored[i % stored.Length];
+            WriteWord(red.GetSpan().Slice(i * 2, 2), sample.R, bigEndian);
+            WriteWord(green.GetSpan().Slice(i * 2, 2), sample.G, bigEndian);
+            WriteWord(blue.GetSpan().Slice(i * 2, 2), sample.B, bigEndian);
+            WriteWord(alpha.GetSpan().Slice(i * 2, 2), sample.A, bigEndian);
+        }
+
+        using Image<Rgba64P> associatedImage = new(width, 1);
+        using Image<Rgba32> straightImage = new(width, 1);
+        // Both decoders read associated TIFF samples. Only the destination alpha representation differs.
+        using TiffRgba64PlanarDecoder<Rgba64P> associatedDecoder = new(Configuration.Default, bigEndian, true);
+        using TiffRgba64PlanarDecoder<Rgba32> straightDecoder = new(Configuration.Default, bigEndian, true);
+        associatedDecoder.Decode(planes, associatedImage.Frames.RootFrame.PixelBuffer, 0, 0, width, 1);
+        straightDecoder.Decode(planes, straightImage.Frames.RootFrame.PixelBuffer, 0, 0, width, 1);
+
+        for (int x = 0; x < width; x++)
+        {
+            Assert.Equal(associated[x % associated.Length], associatedImage[x, 0]);
+            Assert.Equal(straight[x % straight.Length], straightImage[x, 0]);
+        }
+    }
+
+    /// <summary>
+    /// Writes one 16-bit sample in the requested byte order.
+    /// </summary>
+    /// <param name="destination">The two destination bytes.</param>
+    /// <param name="value">The sample value.</param>
+    /// <param name="bigEndian">Whether to write the most significant byte first.</param>
+    private static void WriteWord(Span<byte> destination, ushort value, bool bigEndian)
+    {
+        if (bigEndian)
+        {
+            BinaryPrimitives.WriteUInt16BigEndian(destination, value);
+        }
+        else
+        {
+            BinaryPrimitives.WriteUInt16LittleEndian(destination, value);
         }
     }
 }

@@ -540,27 +540,27 @@ internal static partial class Av1IntraSuperblockEncoder
                 includeRectangles);
 
             Span<Av1SimpleMotionData> nodes = this.state.BlockWorkspace.GetSimpleMotionData(workspaceStorage);
-            features[0] = float.LogP1(nodes[nodeIndex].SquaredError);
-            features[1] = float.LogP1(nodes[nodeIndex].Variance);
+            features[0] = Numerics.Log1P(nodes[nodeIndex].SquaredError);
+            features[1] = Numerics.Log1P(nodes[nodeIndex].Variance);
             int index = 2;
             for (int child = 0; child < 4; child++)
             {
                 ref Av1SimpleMotionData childNode = ref nodes[(nodeIndex * 4) + child + 1];
-                features[index++] = float.LogP1(childNode.SquaredError);
-                features[index++] = float.LogP1(childNode.Variance);
+                features[index++] = Numerics.Log1P(childNode.SquaredError);
+                features[index++] = Numerics.Log1P(childNode.Variance);
             }
 
             if (includeRectangles)
             {
                 for (int rectangle = 0; rectangle < 4; rectangle++)
                 {
-                    features[index++] = float.LogP1(nodes[nodeIndex].RectangleSquaredErrors[rectangle]);
-                    features[index++] = float.LogP1(nodes[nodeIndex].RectangleVariances[rectangle]);
+                    features[index++] = Numerics.Log1P(nodes[nodeIndex].RectangleSquaredErrors[rectangle]);
+                    features[index++] = Numerics.Log1P(nodes[nodeIndex].RectangleVariances[rectangle]);
                 }
             }
 
             int dcStep = Av1QuantizationLookup.GetDcQuant(this.state.BlockQIndex, 0, this.state.BitDepth) >> (this.state.BitDepth.GetBitCount() - 8);
-            features[index++] = float.LogP1((dcStep * dcStep) / 256F);
+            features[index++] = Numerics.Log1P((dcStep * dcStep) / 256F);
             Point position = new(blockOrigin.X >> Av1Constants.ModeInfoSizeLog2, blockOrigin.Y >> Av1Constants.ModeInfoSizeLog2);
             Av1TileWriter.SetModeInfoRowAndColumn(
                 macroBlock,

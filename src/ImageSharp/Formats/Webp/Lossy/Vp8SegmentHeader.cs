@@ -11,6 +11,9 @@ namespace SixLabors.ImageSharp.Formats.Webp.Lossy;
 /// </remarks>
 internal class Vp8SegmentHeader
 {
+    /// <summary>
+    /// The number of macroblock segments in a VP8 frame. See RFC 6386, section 9.3: https://www.rfc-editor.org/rfc/rfc6386#section-9.3.
+    /// </summary>
     private const int NumMbSegments = 4;
 
     /// <summary>

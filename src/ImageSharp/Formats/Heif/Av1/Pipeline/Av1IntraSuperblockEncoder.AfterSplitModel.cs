@@ -778,8 +778,8 @@ internal static partial class Av1IntraSuperblockEncoder
             Span<float> features = featureStorage;
             int dcStep = Av1QuantizationLookup.GetDcQuant(this.state.BlockQIndex, 0, this.state.BitDepth) >> (this.state.BitDepth.GetBitCount() - 8);
             int width = blockSize.GetWidth();
-            features[0] = float.LogP1(dcStep / 4F);
-            features[1] = float.LogP1((float)bestCost / width / width / 1024F);
+            features[0] = Numerics.Log1P(dcStep / 4F);
+            features[1] = Numerics.Log1P((float)bestCost / width / width / 1024F);
             int featureIndex = 2;
 
             // Preserve a separate validity feature: an unvisited or invalid candidate is not a zero-cost candidate.
@@ -822,15 +822,15 @@ internal static partial class Av1IntraSuperblockEncoder
                 true);
 
             Span<Av1SimpleMotionData> nodes = this.state.BlockWorkspace.GetSimpleMotionData(workspaceStorage);
-            features[featureIndex++] = float.LogP1(nodes[nodeIndex].Variance);
+            features[featureIndex++] = Numerics.Log1P(nodes[nodeIndex].Variance);
             for (int child = 0; child < 4; child++)
             {
-                features[featureIndex++] = float.LogP1(nodes[(nodeIndex * 4) + child + 1].Variance);
+                features[featureIndex++] = Numerics.Log1P(nodes[(nodeIndex * 4) + child + 1].Variance);
             }
 
             for (int rectangle = 0; rectangle < 4; rectangle++)
             {
-                features[featureIndex++] = float.LogP1(nodes[nodeIndex].RectangleVariances[rectangle]);
+                features[featureIndex++] = Numerics.Log1P(nodes[nodeIndex].RectangleVariances[rectangle]);
             }
 
             float score = 0F;

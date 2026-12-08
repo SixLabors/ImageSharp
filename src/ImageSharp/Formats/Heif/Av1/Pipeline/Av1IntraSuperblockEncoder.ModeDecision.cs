@@ -445,8 +445,10 @@ internal static partial class Av1IntraSuperblockEncoder
         /// </summary>
         private const int ModeContextReferenceFrameCount = Av1Constants.ReferenceFrameCount + (4 * 3) + 9;
 
-        /// <summary>The search decisions shared with the nongeneric controller.</summary>
-        public SearchState State;
+        /// <summary>
+        /// The block workspace of this worker. It owns the search decisions, so the large state is not on the stack.
+        /// </summary>
+        private readonly Av1EncoderBlockWorkspace workspace;
 
         private readonly Av1EncoderFrame<TSample>.PlanarView source;
         private readonly ReadOnlyMemory<Av1EncoderFrame<TSample>> references;
@@ -484,6 +486,10 @@ internal static partial class Av1IntraSuperblockEncoder
             Av1EncoderCoefficientBuffer coefficientBuffer,
             Av1EncoderBlockWorkspace blockWorkspace)
         {
+            // The workspace keeps the decisions of the previous superblock. Clear them so that each superblock starts from the
+            // default state, as a new value would.
+            this.workspace = blockWorkspace;
+            this.State = default;
             this.State.LastLumaPredictionBuffer = -1;
             this.State.SourceSize = new Size(source.CodedView.Width, source.CodedView.Height);
             this.State.ChromaSubsamplingX = source.ChromaSubsamplingX;
@@ -792,6 +798,11 @@ internal static partial class Av1IntraSuperblockEncoder
 
         /// <inheritdoc/>
         public static bool UsesRetainedDecisions => false;
+
+        /// <summary>
+        /// Gets the search decisions shared with the nongeneric controller.
+        /// </summary>
+        public readonly ref SearchState State => ref this.workspace.SearchState;
 
         /// <summary>
         /// Gets the statistics of the most recently encoded block.
@@ -1855,7 +1866,7 @@ internal static partial class Av1IntraSuperblockEncoder
             sum = (sum + ((1 << sampleShift) >> 1)) >> sampleShift;
             squares = (squares + ((1L << squareShift) >> 1)) >> squareShift;
             long variance = Math.Max(0, squares - (((long)sum * sum) >> 4));
-            return double.LogP1(variance / 16D);
+            return Numerics.Log1P(variance / 16D);
         }
 
         /// <summary>
@@ -1906,7 +1917,7 @@ internal static partial class Av1IntraSuperblockEncoder
             sum = (sum + ((1 << sampleShift) >> 1)) >> sampleShift;
             squares = (squares + ((1L << squareShift) >> 1)) >> squareShift;
             long variance = Math.Max(0, squares - (((long)sum * sum) >> 4));
-            return double.LogP1(variance / 16D);
+            return Numerics.Log1P(variance / 16D);
         }
 
         /// <summary>

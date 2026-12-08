@@ -1310,7 +1310,13 @@ internal sealed class PngDecoderCore : ImageDecoderCore
                 }
                 else
                 {
-                    pngMetadata.TransparentColor = Color.FromPixel(new L8(ReadByteLittleEndian(alpha, 0)));
+                    // PNG Third Edition section 11.3.1.1 stores the key as a sample in the low bits, and decoders mask the other
+                    // bits to 0. The key gets the factor 255 / (2^n - 1) that the gray table gives each sample of n bits, so the
+                    // key is the color of the transparent pixels.
+                    int bitDepth = this.header.BitDepth;
+                    int sample = ReadByteLittleEndian(alpha, 0) & ((1 << bitDepth) - 1);
+                    int scale = 255 / (ColorNumerics.GetColorCountForBitDepth(bitDepth) - 1);
+                    pngMetadata.TransparentColor = Color.FromPixel(new L8((byte)(sample * scale)));
                 }
             }
         }

@@ -154,7 +154,7 @@ internal readonly struct JxlBlending
 
         if (!associated && !selectedWeight)
         {
-            TensorPrimitives_.Invoke(alpha, reciprocal, default(PositiveReciprocalOperator));
+            TensorPrimitives_.Invoke<PositiveReciprocalOperator, EmptyState>(alpha, reciprocal, default);
         }
     }
 
@@ -320,26 +320,27 @@ internal readonly struct JxlBlending
     /// <remarks>
     /// Each SIMD lane is an independent weight. Shared tensor traversal selects the width and
     /// applies the same scalar equation to remainders; the operation does not interpret pixel layout.
+    /// The operation has no fields, so it uses the empty state.
     /// </remarks>
-    private readonly struct PositiveReciprocalOperator : TensorPrimitives_.IUnaryOperator
+    private readonly struct PositiveReciprocalOperator : TensorPrimitives_.IUnaryOperator<EmptyState>
     {
         /// <inheritdoc/>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        public float Invoke(float value) => value > 0F ? 1F / value : 0F;
+        public static float Invoke(float value, in EmptyState state) => value > 0F ? 1F / value : 0F;
 
         /// <inheritdoc/>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        public Vector128<float> Invoke(Vector128<float> value)
+        public static Vector128<float> Invoke(Vector128<float> value, in EmptyState state)
             => Vector128.ConditionalSelect(Vector128.GreaterThan(value, Vector128<float>.Zero), Vector128<float>.One / value, Vector128<float>.Zero);
 
         /// <inheritdoc/>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        public Vector256<float> Invoke(Vector256<float> value)
+        public static Vector256<float> Invoke(Vector256<float> value, in EmptyState state)
             => Vector256.ConditionalSelect(Vector256.GreaterThan(value, Vector256<float>.Zero), Vector256<float>.One / value, Vector256<float>.Zero);
 
         /// <inheritdoc/>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        public Vector512<float> Invoke(Vector512<float> value)
+        public static Vector512<float> Invoke(Vector512<float> value, in EmptyState state)
             => Vector512.ConditionalSelect(Vector512.GreaterThan(value, Vector512<float>.Zero), Vector512<float>.One / value, Vector512<float>.Zero);
     }
 }

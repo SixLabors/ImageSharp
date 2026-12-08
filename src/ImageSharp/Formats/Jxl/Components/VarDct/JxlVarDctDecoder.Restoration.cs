@@ -36,8 +36,15 @@ internal sealed partial class JxlVarDctDecoder
             this.reconstructedSizes[component] = size;
         }
 
-        VarDctSigmaSource sigma = new(this, frame.RestorationFilter);
-        JxlRestoration.Apply(this.reconstructedChannels, size, frame.RestorationFilter, sigma, allocator, cancellationToken);
+        VarDctSigmaSource sigma = new(frame.RestorationFilter, this.Strategies, this.Quantization, this.Sharpness, this.GlobalScale);
+        Rectangle bounds = new(Point.Empty, size);
+        Buffer2D<float>[] channels = this.reconstructedChannels;
+        JxlRestoration.Apply(
+            [channels[0].GetRegion(bounds), channels[1].GetRegion(bounds), channels[2].GetRegion(bounds)],
+            frame.RestorationFilter,
+            sigma,
+            allocator,
+            cancellationToken);
     }
 
     /// <summary>
@@ -46,69 +53,101 @@ internal sealed partial class JxlVarDctDecoder
     /// <param name="frame">The coding dimensions and parsed restoration parameters.</param>
     /// <returns>The row processor. Its borrowed storage remains owned by this decoder.</returns>
     public JxlRestoration.RowProcessor<VarDctSigmaSource> CreateRestorationRows(JxlFrameHeader frame)
-        => new(frame.CodingSize, frame.RestorationFilter, new VarDctSigmaSource(this, frame.RestorationFilter), this.restorationMemory.Span);
+        => new(
+            frame.CodingSize,
+            frame.RestorationFilter,
+            new VarDctSigmaSource(frame.RestorationFilter, this.Strategies, this.Quantization, this.Sharpness, this.GlobalScale),
+            this.restorationMemory.Span);
 
     /// <summary>
-    /// Prepares one row of the native inverse-sigma field without allocating a full block-grid image.
+    /// Prepares the inverse sigma of each block row from the block metadata of a VarDCT frame.
     /// </summary>
-    /// <param name="filter">The quantization multiplier and sharpness table.</param>
-    /// <param name="row">The block row.</param>
-    /// <param name="quantizationSigma">The transform-origin sigma term retained for each covered column.</param>
-    /// <param name="sigma">The output inverse-sigma row.</param>
-    private void PrepareSigmaRow(JxlRestorationFilter filter, int row, Span<float> quantizationSigma, Span<float> sigma)
-    {
-        ReadOnlySpan<byte> strategies = this.Strategies.DangerousGetRowSpan(row);
-        ReadOnlySpan<int> origins = this.Quantization.DangerousGetRowSpan(row);
-        ReadOnlySpan<byte> sharpness = this.Sharpness.DangerousGetRowSpan(row);
-        ReadOnlySpan<float> factors = filter.Sharpness;
-        float quantizationScale = this.GlobalScale * (1F / GlobalScaleDenominator);
-        for (int x = 0; x < this.dcSize.Width; x++)
-        {
-            byte strategy = strategies[x];
-            if ((strategy & FirstBlockFlag) != 0)
-            {
-                float term = filter.QuantizationMultiplier / (quantizationScale * origins[x] * JxlRestoration.InverseSigmaNumerator);
-                quantizationSigma.Slice(x, JxlCoefficientOrder.StrategyWidths[strategy >> 1]).Fill(term);
-            }
-
-            // A continuation keeps the quantizer of its transform origin, while sharpness belongs to each block.
-            // The top block row starts at transform origins, so every column is initialized before it is read.
-            float value = quantizationSigma[x] * factors[sharpness[x]];
-
-            // The native minimum magnitude keeps this reciprocal finite. Zero sharpness produces a skip-level inverse sigma.
-            sigma[x] = 1F / MathF.Min(MinimumSigmaMagnitude, value);
-        }
-    }
-
-    /// <summary>
-    /// Borrows this decoder's validated block metadata for sigma preparation without copying its tables.
-    /// </summary>
+    /// <remarks>
+    /// The decoder uses its decoded metadata. The encoder uses its own metadata to apply the same filter to its reconstruction.
+    /// </remarks>
     public readonly struct VarDctSigmaSource : JxlRestoration.ISigmaSource
     {
-        private readonly JxlVarDctDecoder decoder;
+        /// <summary>
+        /// The restoration parameters of the frame.
+        /// </summary>
         private readonly JxlRestorationFilter filter;
+
+        /// <summary>
+        /// The strategy of each block: bit zero marks the first block of a transform, and bits one through seven hold the raw strategy.
+        /// </summary>
+        private readonly Buffer2DRegion<byte> strategies;
+
+        /// <summary>
+        /// The raw quantizer of each block.
+        /// </summary>
+        private readonly Buffer2DRegion<int> quantization;
+
+        /// <summary>
+        /// The EPF sharpness of each block.
+        /// </summary>
+        private readonly Buffer2DRegion<byte> sharpness;
+
+        /// <summary>
+        /// The global scale divided by its denominator. The product of this value and a raw quantizer is the quantizer of the sigma formula.
+        /// </summary>
+        private readonly float quantizationScale;
 
         /// <summary>
         /// Initializes a new instance of the <see cref="VarDctSigmaSource"/> struct for the synchronous restoration call.
         /// </summary>
-        /// <param name="decoder">The live owner of the completed block metadata.</param>
-        /// <param name="filter">The current frame's parsed restoration parameters.</param>
-        public VarDctSigmaSource(JxlVarDctDecoder decoder, JxlRestorationFilter filter)
+        /// <param name="filter">The restoration parameters of the frame.</param>
+        /// <param name="strategies">
+        /// The strategy of each block. Bit zero marks the first block of a transform, and bits one through seven hold the raw strategy.
+        /// </param>
+        /// <param name="quantization">The raw quantizer of each block. Only the first block of each transform is read.</param>
+        /// <param name="sharpness">The EPF sharpness of each block, from 0 to 7.</param>
+        /// <param name="globalScale">The global scale of the frame, with sixteen fraction bits.</param>
+        public VarDctSigmaSource(
+            JxlRestorationFilter filter,
+            Buffer2DRegion<byte> strategies,
+            Buffer2DRegion<int> quantization,
+            Buffer2DRegion<byte> sharpness,
+            int globalScale)
         {
-            this.decoder = decoder;
             this.filter = filter;
+            this.strategies = strategies;
+            this.quantization = quantization;
+            this.sharpness = sharpness;
+            this.quantizationScale = globalScale * (1F / GlobalScaleDenominator);
         }
 
         /// <inheritdoc />
         public static bool IsConstant => false;
 
         /// <inheritdoc />
-        public int BlockColumns => this.decoder.dcSize.Width;
+        public int BlockColumns => this.strategies.Width;
 
         /// <inheritdoc />
-        public int RetainedLength => this.decoder.dcSize.Width;
+        public int RetainedLength => this.strategies.Width;
 
         /// <inheritdoc />
-        public void PrepareRow(int row, Span<float> retained, Span<float> sigma) => this.decoder.PrepareSigmaRow(this.filter, row, retained, sigma);
+        public void PrepareRow(int row, Span<float> retained, Span<float> sigma)
+        {
+            ReadOnlySpan<byte> strategyRow = this.strategies.DangerousGetRowSpan(row);
+            ReadOnlySpan<int> origins = this.quantization.DangerousGetRowSpan(row);
+            ReadOnlySpan<byte> sharpnessRow = this.sharpness.DangerousGetRowSpan(row);
+            ReadOnlySpan<float> factors = this.filter.Sharpness;
+            for (int x = 0; x < strategyRow.Length; x++)
+            {
+                byte strategy = strategyRow[x];
+                if ((strategy & FirstBlockFlag) != 0)
+                {
+                    float term = this.filter.QuantizationMultiplier / (this.quantizationScale * origins[x] * JxlRestoration.InverseSigmaNumerator);
+                    retained.Slice(x, JxlCoefficientOrder.StrategyWidths[strategy >> 1]).Fill(term);
+                }
+
+                // A continuation keeps the quantizer of its transform origin, while sharpness belongs to each block.
+                // The top block row starts at transform origins, so every column is initialized before it is read.
+                float value = retained[x] * factors[sharpnessRow[x]];
+
+                // The native minimum magnitude keeps this reciprocal finite. Zero sharpness produces a skip-level inverse sigma.
+                sigma[x] = 1F / MathF.Min(MinimumSigmaMagnitude, value);
+            }
+        }
     }
 }

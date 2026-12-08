@@ -109,7 +109,7 @@ public readonly struct XybTransform
 
         this.Biases = biases;
         this.IntensityTarget = intensityTarget;
-        this.CubeRootBiases = new(MathF.Cbrt(biases.X), MathF.Cbrt(biases.Y), MathF.Cbrt(biases.Z));
+        this.CubeRootBiases = new(Numerics.Cbrt(biases.X), Numerics.Cbrt(biases.Y), Numerics.Cbrt(biases.Z));
     }
 
     /// <summary>

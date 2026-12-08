@@ -13,13 +13,35 @@ namespace SixLabors.ImageSharp.Formats.Webp.Lossy;
 /// </summary>
 internal class Vp8Decoder : IDisposable
 {
-    // The widest upsampling block produces 64 pixels. Keep U and V for each of its two output rows in separate planes.
-    private const int UpsamplingBufferSize = 4 * 64;
+    /// <summary>
+    /// The number of coefficients of one macroblock: 24 blocks of 16 values.
+    /// </summary>
+    public const int CoefficientsPerMacroBlock = 384;
 
+    /// <summary>
+    /// The number of top samples of one macroblock column in <see cref="YuvTopSamples"/>: 16 Y samples, then 8 U samples and 8 V samples.
+    /// </summary>
+    public const int TopSamplesPerMacroBlock = 32;
+
+    /// <summary>
+    /// The offset of the 8 U samples in the top samples of one macroblock column.
+    /// </summary>
+    public const int TopSamplesUOffset = 16;
+
+    /// <summary>
+    /// The offset of the 8 V samples in the top samples of one macroblock column.
+    /// </summary>
+    public const int TopSamplesVOffset = 24;
+
+    /// <summary>
+    /// The non-zero coefficient context of the macroblock to the left of the current one.
+    /// </summary>
     private Vp8MacroBlock leftMacroBlock;
 
-    // Reuse the four 64-byte chroma planes for each upsampling block.
-    private IMemoryOwner<byte> upsamplingBuffer;
+    /// <summary>
+    /// The left intra modes: one 4x4 mode for each block row of the current macroblock.
+    /// </summary>
+    private InlineArray4<byte> intraL;
 
     /// <summary>
     /// Initializes a new instance of the <see cref="Vp8Decoder"/> class.
@@ -32,41 +54,23 @@ internal class Vp8Decoder : IDisposable
         Vp8FrameHeader frameHeader,
         Vp8PictureHeader pictureHeader,
         Vp8SegmentHeader segmentHeader,
-        Vp8Proba probabilities)
+        Vp8Probabilities probabilities)
     {
         this.FilterHeader = new Vp8FilterHeader();
         this.FrameHeader = frameHeader;
         this.PictureHeader = pictureHeader;
         this.SegmentHeader = segmentHeader;
         this.Probabilities = probabilities;
-        this.IntraL = new byte[4];
         this.MbWidth = (int)((this.PictureHeader.Width + 15) >> 4);
         this.MbHeight = (int)((this.PictureHeader.Height + 15) >> 4);
         this.CacheYStride = 16 * this.MbWidth;
         this.CacheUvStride = 8 * this.MbWidth;
-        this.MacroBlockInfo = new Vp8MacroBlock[this.MbWidth + 1];
-        this.MacroBlockData = new Vp8MacroBlockData[this.MbWidth];
-        this.YuvTopSamples = new Vp8TopSamples[this.MbWidth];
-        this.FilterInfo = new Vp8FilterInfo[this.MbWidth];
-        for (int i = 0; i < this.MbWidth; i++)
-        {
-            this.MacroBlockInfo[i] = new Vp8MacroBlock();
-            this.MacroBlockData[i] = new Vp8MacroBlockData();
-            this.YuvTopSamples[i] = new Vp8TopSamples();
-            this.FilterInfo[i] = new Vp8FilterInfo();
-        }
 
-        this.MacroBlockInfo[this.MbWidth] = new Vp8MacroBlock();
-
-        this.DeQuantMatrices = new Vp8QuantMatrix[WebpConstants.NumMbSegments];
+        this.DeQuantMatrices = new Vp8QuantizationMatrix[WebpConstants.NumMbSegments];
         this.FilterStrength = new Vp8FilterInfo[WebpConstants.NumMbSegments, 2];
         for (int i = 0; i < WebpConstants.NumMbSegments; i++)
         {
-            this.DeQuantMatrices[i] = new Vp8QuantMatrix();
-            for (int j = 0; j < 2; j++)
-            {
-                this.FilterStrength[i, j] = new Vp8FilterInfo();
-            }
+            this.DeQuantMatrices[i] = new Vp8QuantizationMatrix();
         }
 
         this.Vp8BitReaders = new Vp8BitReader[WebpConstants.MaxNumPartitions];
@@ -105,7 +109,7 @@ internal class Vp8Decoder : IDisposable
     /// <summary>
     /// Gets the dequantization matrices (one set of DC/AC dequant factor per segment).
     /// </summary>
-    public Vp8QuantMatrix[] DeQuantMatrices { get; }
+    public Vp8QuantizationMatrix[] DeQuantMatrices { get; }
 
     /// <summary>
     /// Gets or sets a value indicating whether to use the skip probabilities.
@@ -120,17 +124,17 @@ internal class Vp8Decoder : IDisposable
     /// <summary>
     /// Gets or sets the Probabilities.
     /// </summary>
-    public Vp8Proba Probabilities { get; set; }
+    public Vp8Probabilities Probabilities { get; set; }
 
     /// <summary>
-    /// Gets or sets the top intra modes values: 4 * MbWidth.
+    /// Gets the top intra modes: 4 modes for each macroblock column. <see cref="AllocateBuffers"/> creates it with all modes 0.
     /// </summary>
-    public byte[] IntraT { get; set; }
+    public IMemoryOwner<byte> IntraT { get; private set; }
 
     /// <summary>
-    /// Gets the left intra modes values.
+    /// Gets the left intra modes: one 4x4 mode for each block row of the current macroblock.
     /// </summary>
-    public byte[] IntraL { get; }
+    public Span<byte> IntraL => this.intraL;
 
     /// <summary>
     /// Gets the width in macroblock units.
@@ -173,14 +177,15 @@ internal class Vp8Decoder : IDisposable
     public int MbY { get; set; }
 
     /// <summary>
-    /// Gets the parsed reconstruction data.
+    /// Gets the parsed reconstruction data: one value for each macroblock column of the current macroblock row. <see cref="AllocateBuffers"/> creates it.
     /// </summary>
-    public Vp8MacroBlockData[] MacroBlockData { get; }
+    public IMemoryOwner<Vp8MacroBlockData> MacroBlockData { get; private set; }
 
     /// <summary>
-    /// Gets the contextual macroblock info.
+    /// Gets the non-zero coefficient context of each macroblock column. Before the residual parse of a column, it holds the flags of the macroblock
+    /// above. After the parse, it holds the flags of the current macroblock. <see cref="AllocateBuffers"/> creates it with all flags 0.
     /// </summary>
-    public Vp8MacroBlock[] MacroBlockInfo { get; }
+    public IMemoryOwner<Vp8MacroBlock> MacroBlockInfo { get; private set; }
 
     /// <summary>
     /// Gets or sets the loop filter used. The purpose of the loop filter is to eliminate (or at least reduce)
@@ -193,51 +198,92 @@ internal class Vp8Decoder : IDisposable
     /// </summary>
     public Vp8FilterInfo[,] FilterStrength { get; }
 
+    /// <summary>
+    /// Gets the dequantized coefficients of each macroblock of the current macroblock row: <see cref="CoefficientsPerMacroBlock"/> values for each
+    /// macroblock column, 16 luma blocks, then 4 U and 4 V blocks of 16 values. <see cref="AllocateBuffers"/> creates it.
+    /// </summary>
+    public IMemoryOwner<short> Coefficients { get; private set; }
+
+    /// <summary>
+    /// Gets the work buffer in which the decoder reconstructs one macroblock. It holds the Y, U and V samples with the top and left border samples
+    /// that the prediction reads. The row stride is <see cref="WebpConstants.Bps"/>. <see cref="AllocateBuffers"/> creates it.
+    /// </summary>
     public IMemoryOwner<byte> YuvBuffer { get; private set; }
 
-    public Vp8TopSamples[] YuvTopSamples { get; }
+    /// <summary>
+    /// Gets the bottom Y, U and V samples of each macroblock in the previous macroblock row. The prediction of the current row uses them as the top samples.
+    /// Each macroblock column has <see cref="TopSamplesPerMacroBlock"/> bytes at the offsets <see cref="TopSamplesUOffset"/> and
+    /// <see cref="TopSamplesVOffset"/>. <see cref="AllocateBuffers"/> creates it.
+    /// </summary>
+    public IMemoryOwner<byte> YuvTopSamples { get; private set; }
 
+    /// <summary>
+    /// Gets the luma cache. It holds the reconstructed luma rows of the current macroblock row, after the extra rows of the previous macroblock row
+    /// that the loop filter still changes. The row stride is <see cref="CacheYStride"/>. <see cref="AllocateBuffers"/> creates it.
+    /// </summary>
     public IMemoryOwner<byte> CacheY { get; private set; }
 
+    /// <summary>
+    /// Gets the U cache. It has the same layout as <see cref="CacheY"/> at half resolution. The row stride is <see cref="CacheUvStride"/>.
+    /// </summary>
     public IMemoryOwner<byte> CacheU { get; private set; }
 
+    /// <summary>
+    /// Gets the V cache. It has the same layout as <see cref="CacheY"/> at half resolution. The row stride is <see cref="CacheUvStride"/>.
+    /// </summary>
     public IMemoryOwner<byte> CacheV { get; private set; }
 
+    /// <summary>
+    /// Gets or sets the offset in <see cref="CacheY"/> of the first row of the current macroblock row. The bytes before it hold the extra rows
+    /// that the loop filter needs.
+    /// </summary>
     public int CacheYOffset { get; set; }
 
+    /// <summary>
+    /// Gets or sets the offset in <see cref="CacheU"/> and <see cref="CacheV"/> of the first row of the current macroblock row.
+    /// </summary>
     public int CacheUvOffset { get; set; }
 
+    /// <summary>
+    /// Gets the row stride of <see cref="CacheY"/> in bytes. It is 16 times <see cref="MbWidth"/>.
+    /// </summary>
     public int CacheYStride { get; }
 
+    /// <summary>
+    /// Gets the row stride of <see cref="CacheU"/> and <see cref="CacheV"/> in bytes. It is 8 times <see cref="MbWidth"/>.
+    /// </summary>
     public int CacheUvStride { get; }
 
+    /// <summary>
+    /// Gets the buffer for the last luma row of an emitted range. The chroma upsampler needs the next chroma row to finish that row,
+    /// so the next call writes it.
+    /// </summary>
     public IMemoryOwner<byte> TmpYBuffer { get; private set; }
 
+    /// <summary>
+    /// Gets the buffer for the last U row of an emitted range. The next call uses it as the top U row of the upsampler.
+    /// </summary>
     public IMemoryOwner<byte> TmpUBuffer { get; private set; }
 
+    /// <summary>
+    /// Gets the buffer for the last V row of an emitted range. The next call uses it as the top V row of the upsampler.
+    /// </summary>
     public IMemoryOwner<byte> TmpVBuffer { get; private set; }
 
     /// <summary>
-    /// Gets the pixel buffer where the decoded pixel data will be stored.
+    /// Gets the loop filter strength of each macroblock column of the current macroblock row. <see cref="AllocateBuffers"/> creates it.
     /// </summary>
-    public IMemoryOwner<byte> Pixels { get; private set; }
+    public IMemoryOwner<Vp8FilterInfo> FilterInfo { get; private set; }
 
     /// <summary>
-    /// Gets the reusable workspace used while upsampling YUV rows.
+    /// Gets the non-zero coefficient context of the macroblock to the left of the current one. The decoder clears it at the start of each macroblock row.
     /// </summary>
-    public Span<byte> UpsamplingBuffer => this.upsamplingBuffer.Memory.Span[..UpsamplingBufferSize];
+    public ref Vp8MacroBlock LeftMacroBlock => ref this.leftMacroBlock;
 
     /// <summary>
-    /// Gets or sets filter info.
+    /// Calculates the loop filter strengths for each segment, for macroblocks with and without 4x4 prediction. The result goes to
+    /// <see cref="FilterStrength"/>. The method does nothing when the loop filter is off.
     /// </summary>
-    public Vp8FilterInfo[] FilterInfo { get; set; }
-
-    public Vp8MacroBlock CurrentMacroBlock => this.MacroBlockInfo[this.MbX];
-
-    public Vp8MacroBlock LeftMacroBlock => this.leftMacroBlock ??= new Vp8MacroBlock();
-
-    public Vp8MacroBlockData CurrentBlockData => this.MacroBlockData[this.MbX];
-
     public void PrecomputeFilterStrengths()
     {
         if (this.Filter == LoopFilter.None)
@@ -266,7 +312,7 @@ internal class Vp8Decoder : IDisposable
 
             for (int i4x4 = 0; i4x4 <= 1; i4x4++)
             {
-                Vp8FilterInfo info = this.FilterStrength[s, i4x4];
+                ref Vp8FilterInfo info = ref this.FilterStrength[s, i4x4];
                 int level = baseLevel;
                 if (hdr.UseLfDelta)
                 {
@@ -319,8 +365,8 @@ internal class Vp8Decoder : IDisposable
     }
 
     /// <summary>
-    /// Allocates the buffers that the macroblock decode uses: the YUV work buffer, the row caches, the temporary rows, the upsampling workspace
-    /// and the output pixels.
+    /// Allocates the buffers that the macroblock decode uses: the state of each macroblock column, the YUV work buffer, the row caches, the temporary
+    /// rows, the upsampling workspace and the output pixels.
     /// </summary>
     /// <remarks>
     /// The header parse needs none of these buffers, and it runs before the decoder creates the image. The decoder calls this method after it
@@ -330,21 +376,35 @@ internal class Vp8Decoder : IDisposable
     public void AllocateBuffers(MemoryAllocator memoryAllocator)
     {
         uint width = this.PictureHeader.Width;
-        uint height = this.PictureHeader.Height;
 
         int extraRows = WebpConstants.FilterExtraRows[(int)LoopFilter.Complex]; // assuming worst case: complex filter
         int extraY = extraRows * this.CacheYStride;
         int extraUv = extraRows / 2 * this.CacheUvStride;
-        this.YuvBuffer = memoryAllocator.Allocate<byte>((WebpConstants.Bps * 17) + (WebpConstants.Bps * 9) + extraY);
-        this.CacheY = memoryAllocator.Allocate<byte>((16 * this.CacheYStride) + extraY, AllocationOptions.Clean);
-        int cacheUvSize = (16 * this.CacheUvStride) + extraUv;
+
+        // The work buffer holds 17 luma rows (the top row and 16 rows) and 9 chroma rows (the top row and 8 rows), each with a stride of Bps.
+        this.YuvBuffer = memoryAllocator.Allocate<byte>((WebpConstants.Bps * 17) + (WebpConstants.Bps * 9));
+
+        // The residual parse clears the coefficients of each macroblock before it reads them, so the buffer needs no clear.
+        this.Coefficients = memoryAllocator.Allocate<short>(this.MbWidth * CoefficientsPerMacroBlock);
+
+        // A cache holds the extra rows above the current macroblock row, then the rows of that macroblock row: 16 luma rows or 8 chroma rows.
+        // The row output reads the extra rows only after the rotation of the previous row writes them, so the caches need no clear.
+        this.CacheY = memoryAllocator.Allocate<byte>((16 * this.CacheYStride) + extraY);
+        int cacheUvSize = (8 * this.CacheUvStride) + extraUv;
         this.CacheU = memoryAllocator.Allocate<byte>(cacheUvSize);
         this.CacheV = memoryAllocator.Allocate<byte>(cacheUvSize);
         this.TmpYBuffer = memoryAllocator.Allocate<byte>((int)width);
         this.TmpUBuffer = memoryAllocator.Allocate<byte>((int)width);
         this.TmpVBuffer = memoryAllocator.Allocate<byte>((int)width);
-        this.upsamplingBuffer = memoryAllocator.Allocate<byte>(UpsamplingBufferSize);
-        this.Pixels = memoryAllocator.Allocate<byte>((int)(width * height * 4), AllocationOptions.Clean);
+
+        // The first macroblock row has no row above it. It reads 0 for the top non-zero contexts and the top intra modes, so these buffers start
+        // at 0. Each row writes the block data, the filter strength and the top samples of a column before the row or the next row reads them, so
+        // these buffers need no clear.
+        this.MacroBlockInfo = memoryAllocator.Allocate<Vp8MacroBlock>(this.MbWidth, AllocationOptions.Clean);
+        this.IntraT = memoryAllocator.Allocate<byte>(4 * this.MbWidth, AllocationOptions.Clean);
+        this.MacroBlockData = memoryAllocator.Allocate<Vp8MacroBlockData>(this.MbWidth);
+        this.FilterInfo = memoryAllocator.Allocate<Vp8FilterInfo>(this.MbWidth);
+        this.YuvTopSamples = memoryAllocator.Allocate<byte>(this.MbWidth * TopSamplesPerMacroBlock);
 
 #if DEBUG
         // Filling those buffers with 205, is only useful for debugging,
@@ -361,13 +421,17 @@ internal class Vp8Decoder : IDisposable
     {
         // A damaged frame can stop after the header parse, before AllocateBuffers runs. Then the buffers do not exist.
         this.YuvBuffer?.Dispose();
+        this.Coefficients?.Dispose();
         this.CacheY?.Dispose();
         this.CacheU?.Dispose();
         this.CacheV?.Dispose();
         this.TmpYBuffer?.Dispose();
         this.TmpUBuffer?.Dispose();
         this.TmpVBuffer?.Dispose();
-        this.upsamplingBuffer?.Dispose();
-        this.Pixels?.Dispose();
+        this.MacroBlockInfo?.Dispose();
+        this.IntraT?.Dispose();
+        this.MacroBlockData?.Dispose();
+        this.FilterInfo?.Dispose();
+        this.YuvTopSamples?.Dispose();
     }
 }

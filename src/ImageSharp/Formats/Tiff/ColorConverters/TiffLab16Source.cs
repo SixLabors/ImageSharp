@@ -4,6 +4,7 @@
 using System.Buffers.Binary;
 using System.Runtime.InteropServices;
 using System.Runtime.Intrinsics;
+using SixLabors.ImageSharp.Common.Helpers;
 
 namespace SixLabors.ImageSharp.Formats.Tiff.ColorConverters;
 
@@ -12,7 +13,6 @@ namespace SixLabors.ImageSharp.Formats.Tiff.ColorConverters;
 /// </summary>
 internal readonly struct TiffLab16Source : ITiffColorSource<float>
 {
-    private const float Inv65535 = 1F / 65535F;
     private const float ChromaScale = 1F / 256F;
     private readonly bool reverseEndianness;
     private readonly bool planar;
@@ -59,7 +59,7 @@ internal readonly struct TiffLab16Source : ITiffColorSource<float>
         }
 
         // L* uses the full unsigned code range; a* and b* use signed fixed-point units of 1/256.
-        c0 = l * 100F * Inv65535;
+        c0 = l * 100F / 65535F;
         c1 = unchecked((short)a) * ChromaScale;
         c2 = unchecked((short)b) * ChromaScale;
         c3 = 0F;
@@ -103,7 +103,12 @@ internal readonly struct TiffLab16Source : ITiffColorSource<float>
 
         // L uses unsigned codes over [0,65535] for [0,100]. Chroma uses signed words in units of 1/256.
         // Widening after the signed reinterpretation preserves negative a and b. Each output lane retains its source pixel.
-        c0 = Vector128.ConvertToSingle(Vector128.WidenLower(lightness.ToVector128())) * Vector128.Create(100F) * Vector128.Create(Inv65535);
+        // Lightness is code * 100 / 65535. The two-part reciprocal gives the same float as the division in the scalar path.
+        c0 = Vector128_.DivideByReciprocalParts(
+            Vector128.ConvertToSingle(Vector128.WidenLower(lightness.ToVector128())) * Vector128.Create(100F),
+            Vector128.Create(Numerics.UInt16Maximum),
+            Vector128.Create(Numerics.UInt16ReciprocalHigh),
+            Vector128.Create(Numerics.UInt16ReciprocalLow));
         c1 = Vector128.ConvertToSingle(Vector128.WidenLower(chromaA.AsInt16().ToVector128())) * Vector128.Create(ChromaScale);
         c2 = Vector128.ConvertToSingle(Vector128.WidenLower(chromaB.AsInt16().ToVector128())) * Vector128.Create(ChromaScale);
         c3 = Vector128<float>.Zero;
@@ -147,7 +152,12 @@ internal readonly struct TiffLab16Source : ITiffColorSource<float>
 
         // L uses unsigned codes over [0,65535] for [0,100]. Chroma uses signed words in units of 1/256.
         // Widening after the signed reinterpretation preserves negative a and b. Each output lane retains its source pixel.
-        c0 = Vector256.ConvertToSingle(Vector256.WidenLower(lightness.ToVector256())) * Vector256.Create(100F) * Vector256.Create(Inv65535);
+        // Lightness is code * 100 / 65535. The two-part reciprocal gives the same float as the division in the scalar path.
+        c0 = Vector256_.DivideByReciprocalParts(
+            Vector256.ConvertToSingle(Vector256.WidenLower(lightness.ToVector256())) * Vector256.Create(100F),
+            Vector256.Create(Numerics.UInt16Maximum),
+            Vector256.Create(Numerics.UInt16ReciprocalHigh),
+            Vector256.Create(Numerics.UInt16ReciprocalLow));
         c1 = Vector256.ConvertToSingle(Vector256.WidenLower(chromaA.AsInt16().ToVector256())) * Vector256.Create(ChromaScale);
         c2 = Vector256.ConvertToSingle(Vector256.WidenLower(chromaB.AsInt16().ToVector256())) * Vector256.Create(ChromaScale);
         c3 = Vector256<float>.Zero;
@@ -191,7 +201,11 @@ internal readonly struct TiffLab16Source : ITiffColorSource<float>
 
         // L uses unsigned codes over [0,65535] for [0,100]. Chroma uses signed words in units of 1/256.
         // Widening after the signed reinterpretation preserves negative a and b. Each output lane retains its source pixel.
-        c0 = Vector512.ConvertToSingle(Vector512.WidenLower(lightness.ToVector512())) * Vector512.Create(100F) * Vector512.Create(Inv65535);
+        // Lightness is code * 100 / 65535. The two-part reciprocal gives the same float as the division in the scalar path.
+        c0 = Vector512_.DivideByReciprocalParts(
+            Vector512.ConvertToSingle(Vector512.WidenLower(lightness.ToVector512())) * Vector512.Create(100F),
+            Vector512.Create(Numerics.UInt16ReciprocalHigh),
+            Vector512.Create(Numerics.UInt16ReciprocalLow));
         c1 = Vector512.ConvertToSingle(Vector512.WidenLower(chromaA.AsInt16().ToVector512())) * Vector512.Create(ChromaScale);
         c2 = Vector512.ConvertToSingle(Vector512.WidenLower(chromaB.AsInt16().ToVector512())) * Vector512.Create(ChromaScale);
         c3 = Vector512<float>.Zero;

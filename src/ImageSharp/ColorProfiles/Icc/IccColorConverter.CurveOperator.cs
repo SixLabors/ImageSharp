@@ -95,7 +95,7 @@ internal static partial class IccColorConverter
                     this.boundary = curve.Type switch
                     {
                         IccParametricCurveType.Cie122_1996 or IccParametricCurveType.Iec61966_3 => -curve.B / curve.A,
-                        IccParametricCurveType.SRgb when inverted => MathF.Pow((curve.A * curve.D) + curve.B, curve.G),
+                        IccParametricCurveType.SRgb when inverted => Numerics.Pow((curve.A * curve.D) + curve.B, curve.G),
                         IccParametricCurveType.Type5 when inverted => (curve.C * curve.D) + curve.F,
                         _ => curve.D,
                     };
@@ -105,7 +105,7 @@ internal static partial class IccColorConverter
                         // Rewrite (y^(1/g) - b) / a as (a^(-g) * y)^(1/g) - b/a.
                         // Both branches then use the forward curve form, with setup-time reciprocals instead of per-lane divisions.
                         // Profile coefficients can overflow the rewritten scale; retain the original formula in that case.
-                        float inverseScale = MathF.Pow(curve.A, -curve.G);
+                        float inverseScale = Numerics.Pow(curve.A, -curve.G);
                         if (float.IsFinite(inverseScale))
                         {
                             this.kind = CurveKind.SRgb;
@@ -193,7 +193,13 @@ internal static partial class IccColorConverter
         public bool TryGetGamma(out TensorPrimitives_.PowOperator gamma)
         {
             gamma = this.power;
-            return this.kind == CurveKind.Gamma && gamma.Kind == TensorPrimitives_.PowOperator.PowerKind.Finite && gamma.Exponent > 0F;
+
+            // GammaTrcOperator accepts only positive finite exponents. PowerKind.General also contains the infinite and NaN
+            // exponents. Thus the finite test is necessary. Other gamma curves use the general curve path.
+            return this.kind == CurveKind.Gamma
+                && gamma.Kind == TensorPrimitives_.PowOperator.PowerKind.General
+                && gamma.Exponent > 0F
+                && float.IsFinite(gamma.Exponent);
         }
 
         /// <summary>
@@ -667,7 +673,7 @@ internal static partial class IccColorConverter
         {
             // LittleCMS applies this lower bound to ICC gamma curves in both directions. A target matrix can produce
             // negative values outside the device gamut. Keep values above one; this is not SDR companding.
-            return this.power.Invoke(value < 0F ? 0F : value);
+            return TensorPrimitives_.PowOperator.Invoke(value < 0F ? 0F : value, in this.power);
         }
 
         /// <summary>
@@ -681,7 +687,7 @@ internal static partial class IccColorConverter
             value = Vector128.ConditionalSelect(Vector128.LessThan(value, Vector128<float>.Zero), Vector128<float>.Zero, value);
 
             // ICC bounds supply nonnegative bases; the shared power operator owns exponent classification and IEEE rules.
-            return this.power.Invoke(value);
+            return TensorPrimitives_.PowOperator.Invoke(value, in this.power);
         }
 
         /// <summary>
@@ -695,7 +701,7 @@ internal static partial class IccColorConverter
             value = Vector256.ConditionalSelect(Vector256.LessThan(value, Vector256<float>.Zero), Vector256<float>.Zero, value);
 
             // ICC bounds supply nonnegative bases; the shared power operator owns exponent classification and IEEE rules.
-            return this.power.Invoke(value);
+            return TensorPrimitives_.PowOperator.Invoke(value, in this.power);
         }
 
         /// <summary>
@@ -709,7 +715,7 @@ internal static partial class IccColorConverter
             value = Vector512.ConditionalSelect(Vector512.LessThan(value, Vector512<float>.Zero), Vector512<float>.Zero, value);
 
             // ICC bounds supply nonnegative bases; the shared power operator owns exponent classification and IEEE rules.
-            return this.power.Invoke(value);
+            return TensorPrimitives_.PowOperator.Invoke(value, in this.power);
         }
     }
 }

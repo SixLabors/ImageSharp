@@ -1,6 +1,7 @@
 // Copyright (c) Six Labors.
 // Licensed under the Six Labors Split License.
 
+using SixLabors.ImageSharp.Formats.Webp;
 using SixLabors.ImageSharp.Formats.Webp.Lossless;
 using SixLabors.ImageSharp.Memory;
 using SixLabors.ImageSharp.Tests.TestUtilities;
@@ -61,18 +62,28 @@ public class Vp8LHistogramTests
             0, 0, 0, 0, 2, 0, 0, 0, 0, 0, 6, 0, 2, 0, 2, 0, 2, 0, 0, 0, 8, 0, 2, 0, 38, 0, 4
         ];
 
-        uint[] expectedLiterals = new uint[1305];
+        uint[] expectedLiterals = new uint[WebpConstants.NumLiteralCodes + WebpConstants.NumLengthCodes + (1 << 3)];
 
         // All remaining values are expected to be zero.
         literals.AsSpan().CopyTo(expectedLiterals);
 
         MemoryAllocator memoryAllocator = Configuration.Default.MemoryAllocator;
 
-        using Vp8LBackwardRefs backwardRefs = new(memoryAllocator, pixelData.Length);
+        using Vp8LBackwardReferences backwardRefs = new(memoryAllocator, pixelData.Length);
+        Span<PixelOrCopy> tokens = backwardRefs.BeginWrite();
+        int tokenCount = 0;
         for (int i = 0; i < pixelData.Length; i++)
         {
-            backwardRefs.Add(PixOrCopy.CreateLiteral(pixelData[i]));
+            if (tokenCount == tokens.Length)
+            {
+                tokens = backwardRefs.NextBlock();
+                tokenCount = 0;
+            }
+
+            tokens[tokenCount++] = PixelOrCopy.CreateLiteral(pixelData[i]);
         }
+
+        backwardRefs.EndWrite(tokenCount);
 
         using OwnedVp8LHistogram histogram0 = OwnedVp8LHistogram.Create(memoryAllocator, backwardRefs, 3);
         using OwnedVp8LHistogram histogram1 = OwnedVp8LHistogram.Create(memoryAllocator, backwardRefs, 3);

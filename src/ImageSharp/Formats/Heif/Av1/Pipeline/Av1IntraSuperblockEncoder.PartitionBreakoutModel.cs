@@ -812,14 +812,14 @@ internal static partial class Av1IntraSuperblockEncoder
 
                 for (int index = 0; index < 4; index++)
                 {
-                    features[index] = (float.LogP1(features[index]) - means[index]) / deviations[index];
+                    features[index] = (Numerics.Log1P(features[index]) - means[index]) / deviations[index];
                 }
             }
 
             // Comparing against the log-odds threshold avoids evaluating a sigmoid for every block.
             float score = 0F;
             Av1NeuralNetwork.Predict(features, weights, biases, outputWeights, outputBias, new Span<float>(ref score));
-            float thresholdScore = (float)Math.Log(threshold / (1 - threshold));
+            float thresholdScore = Numerics.Log(threshold / (1 - threshold));
             return score >= thresholdScore;
         }
     }

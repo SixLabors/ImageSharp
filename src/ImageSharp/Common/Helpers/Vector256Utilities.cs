@@ -3,7 +3,6 @@
 
 using System.Diagnostics.CodeAnalysis;
 using System.Runtime.CompilerServices;
-using System.Runtime.InteropServices;
 using System.Runtime.Intrinsics;
 using System.Runtime.Intrinsics.X86;
 
@@ -51,52 +50,39 @@ internal static class Vector256_
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public static Vector256<float> Exp2(Vector256<float> value)
     {
-        const float SignificandScale = 1 << 23;
-        const float Offset = 121.274057500F;
-        const float Linear = 1.490129070F;
-        const float Numerator = 27.728023300F;
-        const float Denominator = 4.84252568F;
-        const float InfinityBits = 0x7F800000;
-        const float SubnormalScale = 1F / (1 << 24);
-
-        Vector256<float> normal = Vector256.GreaterThanOrEqual(value, Vector256.Create(-126F))
-            & Vector256.LessThanOrEqual(value, Vector256.Create(127F));
-        bool hasSpecial = normal.AsUInt32() != Vector256<uint>.AllBitsSet;
-        Vector256<float> exponent = value;
-        Vector256<float> low = default;
-        Vector256<float> high = default;
-        if (hasSpecial)
+        if (Avx512DQ.VL.IsSupported)
         {
-            // Build small outputs at 2^24 times their magnitude and large outputs at half their magnitude.
-            // Scaling afterwards retains the float range without constructing invalid exponent bits.
-            low = Vector256.LessThan(value, Vector256.Create(-126F));
-            high = Vector256.GreaterThan(value, Vector256.Create(127F));
-            exponent += Vector256.ConditionalSelect(low, Vector256.Create(24F), Vector256<float>.Zero);
-            exponent -= Vector256.ConditionalSelect(high, Vector256<float>.One, Vector256<float>.Zero);
+            // vreduceps with control 0x08 gives value - round(value), with round to nearest even. The fraction is in [-1/2, 1/2].
+            // The fraction of an infinity is zero and the fraction of NaN is NaN. The subtraction then gives the integer exactly.
+            // vscalefps multiplies by 2^integer with one rounding. Thus it gives subnormal results, zero, infinity and NaN directly.
+            Vector256<float> reduced = Avx512DQ.VL.Reduce(value, 0x08);
+            return Avx512F.VL.Scale(Exp2Fraction(reduced), value - reduced);
         }
 
-        // Approximate exponent and mantissa bits together. Reinterpretation replaces a separate exponentiation step.
-        Vector256<float> fraction = exponent - Vector256.Floor(exponent);
-        Vector256<float> bits = exponent + Vector256.Create(Offset) - (Vector256.Create(Linear) * fraction);
-        bits += Vector256.Create(Numerator) / (Vector256.Create(Denominator) - fraction);
-        bits *= Vector256.Create(SignificandScale);
-        if (hasSpecial)
+        // An input in [-125, 125] gives an integer from -125 to 125, and 2^fraction is approximately in [2^-0.5, 2^0.5].
+        // Thus an addition of the integer to the exponent field gives a normal result. NaN fails the comparison.
+        // One test for each block selects the fast path. Thus the fast path has no special handling.
+        if (Vector256.LessThanOrEqualAll(Vector256.Abs(value), Vector256.Create(125F)))
         {
-            bits = Vector256.Clamp(bits, Vector256<float>.Zero, Vector256.Create(InfinityBits));
+            return Exp2Normal(value);
         }
 
-        // The encoded bit range is within Int32, so native truncation needs no saturation fixups.
-        Vector256<float> result = Vector256.ConvertToInt32Native(bits).AsSingle();
-        if (hasSpecial)
-        {
-            result *= Vector256.ConditionalSelect(low, Vector256.Create(SubnormalScale), Vector256<float>.One);
-            result *= Vector256.ConditionalSelect(high, Vector256.Create(2F), Vector256<float>.One);
-            result = Vector256.ConditionalSelect(Vector256.LessThan(value, Vector256.Create(-150F)), Vector256<float>.Zero, result);
-            result = Vector256.ConditionalSelect(Vector256.GreaterThan(value, Vector256.Create(128F)), Vector256.Create(float.PositiveInfinity), result);
-            result = Vector256.ConditionalSelect(Vector256.Equals(value, value), result, value);
-        }
+        // The result of MinNative and MaxNative for a NaN lane depends on the platform. The last selection sets NaN lanes to NaN.
+        // Inputs less than -151 give zero and inputs more than 129 give infinity. Thus the limits do not change a result.
+        // Build small outputs at 2^32 times their magnitude and large outputs at 2^-8 times their magnitude.
+        // Then each integer is in the normal range above.
+        Vector256<float> exponent = Vector256.MinNative(Vector256.Create(129F), Vector256.MaxNative(Vector256.Create(-151F), value));
+        Vector256<float> low = Vector256.LessThan(exponent, Vector256.Create(-125F));
+        Vector256<float> high = Vector256.GreaterThan(exponent, Vector256.Create(125F));
+        exponent += Vector256.ConditionalSelect(low, Vector256.Create(32F), Vector256<float>.Zero);
+        exponent -= Vector256.ConditionalSelect(high, Vector256.Create(8F), Vector256<float>.Zero);
 
-        return result;
+        // Scale the built outputs back. The multiplication by 2^-32 rounds a subnormal result one time, as vscalefps does.
+        // The multiplication by 2^8 gives infinity when the result is too large. Then set NaN lanes to NaN.
+        Vector256<float> result = Exp2Normal(exponent);
+        result *= Vector256.ConditionalSelect(low, Vector256.Create(1F / 4294967296F), Vector256<float>.One);
+        result *= Vector256.ConditionalSelect(high, Vector256.Create(256F), Vector256<float>.One);
+        return Vector256.ConditionalSelect(Vector256.Equals(value, value), result, value);
     }
 
     /// <summary>
@@ -107,82 +93,179 @@ internal static class Vector256_
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public static Vector256<float> Exp(Vector256<float> value)
     {
-        const float InverseLogTwo = 1.4426950408889634F;
-        return Exp2(value * Vector256.Create(InverseLogTwo));
+        // e^x = 2^(x / ln(2)). The multiplier is the same as in Numerics.Exp. Thus each lane is equal to the scalar result.
+        return Exp2(value * Vector256.Create(Numerics.InverseLogTwo));
     }
 
     /// <summary>
-    /// Raises nonnegative values to a nonzero finite power with single-precision SIMD log2 and exp2 approximations.
+    /// Approximates base-two logarithms in single-precision SIMD lanes.
+    /// </summary>
+    /// <param name="value">The positive, normal and finite values.</param>
+    /// <returns>The approximate logarithms. The logarithm of one is exactly zero.</returns>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public static Vector256<float> Log2(Vector256<float> value)
+    {
+        if (Avx512F.VL.IsSupported)
+        {
+            // vgetmantps with control 0x04 gives the mantissa of the magnitude in [1, 2). vgetexpps gives the unbiased exponent.
+            // For positive normal values, these are the same as the results of the bit operations below.
+            // The AVX-512 Pow path also uses this path for zero, subnormal, infinite and NaN values. vgetexpps gives negative
+            // infinity for zero, positive infinity for infinity and the exact exponent of a subnormal value. NaN stays NaN.
+            return Log2Mantissa(Avx512F.VL.GetMantissa(value, 0x04)) + Avx512F.VL.GetExponent(value);
+        }
+
+        // The binary32 exponent field is in bits 23 to 30, with a bias of 127. The mantissa field is in bits 0 to 22.
+        // The exponent field of one replaces the exponent field. Then the mantissa is in [1, 2).
+        Vector256<int> bits = value.AsInt32();
+        Vector256<float> exponent = Vector256.ConvertToSingle(Vector256.ShiftRightArithmetic(bits, 23) - Vector256.Create(127));
+        Vector256<float> mantissa = ((bits & Vector256.Create(0x007FFFFF)) | Vector256.Create(0x3F800000)).AsSingle();
+
+        // log2(value) = exponent + log2(mantissa).
+        return Log2Mantissa(mantissa) + exponent;
+    }
+
+    /// <summary>
+    /// Raises nonnegative values to a nonzero power with single-precision SIMD log2 and exp2 approximations.
+    /// Infinite and NaN exponents give the IEEE results.
     /// </summary>
     /// <param name="value">The nonnegative bases.</param>
-    /// <param name="exponent">The nonzero finite exponent shared by every component.</param>
+    /// <param name="exponent">The nonzero exponent shared by every component.</param>
     /// <returns>The powers in the original lane order.</returns>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public static Vector256<float> Pow(Vector256<float> value, float exponent)
     {
-        const float ExponentScale = 1F / (1 << 23);
-        const float Offset = 124.225514990F;
-        const float Linear = 1.498030302F;
-        const float Numerator = 1.725879990F;
-        const float Denominator = 0.3520887068F;
+        if (!float.IsFinite(exponent))
+        {
+            // An infinite power depends only on whether the base is below, equal to or above one. Thus no lane needs a
+            // logarithm, and the Log2 error cannot move a base near one to the wrong side of one. A negative infinite
+            // exponent reverses zero and infinity.
+            Vector256<float> below = Vector256.Create(exponent < 0F ? float.PositiveInfinity : 0F);
+            Vector256<float> above = Vector256.Create(exponent < 0F ? 0F : float.PositiveInfinity);
+            Vector256<float> special = Vector256.ConditionalSelect(Vector256.LessThan(value, Vector256<float>.One), below, above);
+
+            // NaN bases stay NaN. A NaN exponent gives NaN for all other bases. One gives one for all exponents, NaN included.
+            special = Vector256.ConditionalSelect(Vector256.Equals(value, value), special, value);
+            if (float.IsNaN(exponent))
+            {
+                special = Vector256.Create(exponent);
+            }
+
+            return Vector256.ConditionalSelect(Vector256.Equals(value, Vector256<float>.One), Vector256<float>.One, special);
+        }
+
+        if (Avx512DQ.VL.IsSupported)
+        {
+            // Log2 gives negative infinity for zero, positive infinity for infinity and NaN for NaN. It also gives the
+            // logarithms of subnormal values. Exp2 then applies the IEEE results for a nonzero finite exponent.
+            // The logarithm of one is exactly zero, and 2^0 is exactly one.
+            return Exp2(Log2(value) * Vector256.Create(exponent));
+        }
+
         const uint SmallestNormalBits = 0x00800000;
-        const uint InfinityBits = 0x7F800000;
         const float SubnormalScale = 1 << 24;
 
-        // A positive, normal, finite base has a bit pattern in [SmallestNormalBits, InfinityBits).
-        // A subtraction of the lower bound moves that range to [0, InfinityBits - SmallestNormalBits) as unsigned integers.
-        // Subnormal, infinite, NaN and negative bases are outside this range. Zero is also outside it.
-        // Black pixels make zero frequent. Thus, the fast path also puts back zero lanes, with the same selection as the special path.
-        // One test for each block finds the blocks where no other special handling changes a lane.
-        // Ordinary lanes use the same arithmetic on the two paths.
-        Vector256<float> zero = Vector256.Equals(value, Vector256<float>.Zero);
-        Vector256<uint> ordinary = Vector256.LessThan(
-            value.AsUInt32() - Vector256.Create(SmallestNormalBits),
-            Vector256.Create(InfinityBits - SmallestNormalBits));
-        bool special = (ordinary | zero.AsUInt32()) != Vector256<uint>.AllBitsSet;
-
-        Vector256<uint> small = default;
-        Vector256<float> normalized = value;
-        if (special)
-        {
-            // In this path, zero uses a safe logarithm input. The selection after the exponentiation puts back its result.
-            // A multiplication by 2^24 makes positive subnormal inputs normal. The code below subtracts 24 from their logarithms.
-            Vector256<float> positive = Vector256.ConditionalSelect(zero, Vector256<float>.One, value);
-            small = Vector256.LessThan(positive.AsUInt32(), Vector256.Create(SmallestNormalBits));
-            normalized = Vector256.ConditionalSelect(small.AsSingle(), positive * Vector256.Create(SubnormalScale), positive);
-        }
-
-        // Keep the 23 mantissa bits and set exponent 126 to put the mantissa in [0.5,1).
-        // Combine the encoded exponent and the rational mantissa correction to approximate log2.
-        Vector256<int> bits = normalized.AsInt32();
-        Vector256<float> mantissa = ((bits & Vector256.Create(0x007FFFFF)) | Vector256.Create(0x3F000000)).AsSingle();
-        Vector256<float> logarithm = (Vector256.ConvertToSingle(bits) * Vector256.Create(ExponentScale)) - Vector256.Create(Offset);
-        logarithm -= Vector256.Create(Linear) * mantissa;
-        logarithm -= Vector256.Create(Numerator) / (Vector256.Create(Denominator) + mantissa);
-        if (special)
-        {
-            logarithm -= Vector256.ConditionalSelect(small.AsSingle(), Vector256.Create(24F), Vector256<float>.Zero);
-        }
-
-        Vector256<float> result = Exp2(logarithm * Vector256.Create(exponent));
-
         // Exponent zero is handled before this helper. Other powers of zero give zero or positive infinity.
-        // On the fast path, the logarithm input of a zero lane has no meaning.
-        // This selection replaces the result of a zero lane on the two paths.
         float zeroResult = exponent < 0F ? float.PositiveInfinity : 0F;
+
+        // The fast path takes the bases in [2^-whole, 2^whole). The base-two logarithm of such a base is in [-whole, whole],
+        // within the Log2 error. whole * |exponent| is at most 124, so the Exp2 input is in [-125, 125]. For that input,
+        // Exp2Normal gives the Exp2 result, and the fast path needs no other test. whole is at most 126, so each base is
+        // positive and normal.
+        // The binary32 exponent field of the exponent gives a power of two 2^k more than |exponent|. Then 124 / 2^k is less
+        // than 124 / |exponent|, and integer shifts give it without a division. Shift counts of 7 or more give 0 or 126.
+        int k = ((BitConverter.SingleToInt32Bits(exponent) >> 23) & 0xFF) - 126;
+        int whole = k >= 0 ? 124 >> Math.Min(k, 7) : Math.Min(124 << Math.Min(-k, 7), 126);
+        uint lowerBits = (uint)(127 - whole) << 23;
+        uint rangeBits = ((uint)(127 + whole) << 23) - lowerBits;
+
+        // A subtraction of the lower bound moves the range to [0, rangeBits) as unsigned integers.
+        // Zero, subnormal, infinite, NaN, negative and large bases are outside this range.
+        // Black pixels make zero frequent. Thus the fast path also accepts zero lanes.
+        // One test for each block selects the fast path. Ordinary lanes use the same arithmetic on the two paths.
+        Vector256<float> zero = Vector256.Equals(value, Vector256<float>.Zero);
+        Vector256<uint> ordinary = Vector256.LessThan(value.AsUInt32() - Vector256.Create(lowerBits), Vector256.Create(rangeBits));
+        if ((ordinary | zero.AsUInt32()) == Vector256<uint>.AllBitsSet)
+        {
+            // The Exp2Normal result of a zero lane has no meaning, because its product can be outside [-125, 125].
+            // The selection replaces that result. A lane does not change the result of another lane.
+            Vector256<float> power = Exp2Normal(Log2(value) * Vector256.Create(exponent));
+            return Vector256.ConditionalSelect(zero, Vector256.Create(zeroResult), power);
+        }
+
+        // Zero lanes use one as the logarithm input. A multiplication by 2^24 makes positive subnormal inputs normal.
+        // The exponent bias of a subnormal lane also removes the scale exponent 24. Thus the logarithm adds the mantissa
+        // logarithm and the exponent with one rounding, as the AVX-512 path does. For a normal lane, the logarithm is equal to Log2.
+        Vector256<float> normalized = Vector256.ConditionalSelect(zero, Vector256<float>.One, value);
+        Vector256<uint> small = Vector256.LessThan(normalized.AsUInt32(), Vector256.Create(SmallestNormalBits));
+        normalized = Vector256.ConditionalSelect(small.AsSingle(), normalized * Vector256.Create(SubnormalScale), normalized);
+        Vector256<int> bits = normalized.AsInt32();
+        Vector256<int> bias = Vector256.ConditionalSelect(small.AsInt32(), Vector256.Create(151), Vector256.Create(127));
+        Vector256<float> mantissa = ((bits & Vector256.Create(0x007FFFFF)) | Vector256.Create(0x3F800000)).AsSingle();
+        Vector256<float> logarithm = Log2Mantissa(mantissa) + Vector256.ConvertToSingle(Vector256.ShiftRightArithmetic(bits, 23) - bias);
+
+        // Exp2 applies its own special handling to the large logarithm products.
+        Vector256<float> result = Exp2(logarithm * Vector256.Create(exponent));
         result = Vector256.ConditionalSelect(zero, Vector256.Create(zeroResult), result);
 
-        if (special)
-        {
-            float infinityResult = exponent < 0F ? 0F : float.PositiveInfinity;
-            result = Vector256.ConditionalSelect(Vector256.Equals(value, Vector256.Create(float.PositiveInfinity)), Vector256.Create(infinityResult), result);
+        float infinityResult = exponent < 0F ? 0F : float.PositiveInfinity;
+        Vector256<float> infinity = Vector256.Equals(value, Vector256.Create(float.PositiveInfinity));
+        result = Vector256.ConditionalSelect(infinity, Vector256.Create(infinityResult), result);
 
-            // These selections also prevent a change to the calculation of an ordinary lane by a special lane next to it.
-            result = Vector256.ConditionalSelect(Vector256.Equals(value, value), result, value);
-        }
+        // These selections also prevent a change to the calculation of an ordinary lane by a special lane next to it.
+        return Vector256.ConditionalSelect(Vector256.Equals(value, value), result, value);
+    }
 
-        // The logarithm approximation is not exactly zero at one. Thus, the code keeps an exact result for one on the two paths.
-        return Vector256.ConditionalSelect(Vector256.Equals(value, Vector256<float>.One), value, result);
+    /// <summary>
+    /// Approximates base-two exponentials for the <see cref="Exp2(Vector256{float})"/> and
+    /// <see cref="Pow(Vector256{float}, float)"/> paths without the AVX-512 instructions.
+    /// </summary>
+    /// <param name="value">The binary exponents, in [-125, 125].</param>
+    /// <returns>The approximate powers of two. Each result is normal.</returns>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static Vector256<float> Exp2Normal(Vector256<float> value)
+    {
+        // Numerics.Exp2RoundingBias splits each exponent into an integer and a fraction in [-1/2, 1/2], as Numerics.Exp2 does.
+        Vector256<float> sum = value + Vector256.Create(Numerics.Exp2RoundingBias);
+        Vector256<float> fraction = value - (sum - Vector256.Create(Numerics.Exp2RoundingBias));
+
+        // The bits of the sum are the bits of the rounding bias plus the integer. A left shift by 23 moves the integer to the
+        // exponent field and removes the bits of the rounding bias. The integer addition then multiplies 2^fraction by 2^integer.
+        // The integer is from -125 to 125, and 2^fraction is approximately in [2^-0.5, 2^0.5]. Thus the result is normal.
+        return (Exp2Fraction(fraction).AsInt32() + Vector256.ShiftLeft(sum.AsInt32(), 23)).AsSingle();
+    }
+
+    /// <summary>
+    /// Approximates 2^fraction for the <see cref="Exp2(Vector256{float})"/> paths.
+    /// </summary>
+    /// <param name="fraction">The fractions in [-1/2, 1/2].</param>
+    /// <returns>The approximate powers of two.</returns>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static Vector256<float> Exp2Fraction(Vector256<float> fraction)
+    {
+        // N(f) / N(-f) is the (2,2) rational approximation of 2^f that Numerics.Exp2A describes. The operations and their order
+        // are the same as in Numerics.Exp2. Thus each lane is equal to the scalar result.
+        Vector256<float> numerator = Vector256.MultiplyAddEstimate(Vector256.Create(Numerics.Exp2B), fraction, Vector256.Create(Numerics.Exp2A));
+        numerator = Vector256.MultiplyAddEstimate(numerator, fraction, Vector256<float>.One);
+        Vector256<float> denominator = Vector256.MultiplyAddEstimate(Vector256.Create(Numerics.Exp2DenominatorSlope), fraction, numerator);
+        return numerator / denominator;
+    }
+
+    /// <summary>
+    /// Approximates log2(mantissa) for the <see cref="Log2(Vector256{float})"/> paths.
+    /// </summary>
+    /// <param name="mantissa">The mantissas in [1, 2).</param>
+    /// <returns>The approximate logarithms. One gives exactly zero.</returns>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static Vector256<float> Log2Mantissa(Vector256<float> mantissa)
+    {
+        // P(m) / Q(m) is the (3,2) rational approximation of log2(m) that Numerics.Log2P3 describes. Horner's scheme starts
+        // from the highest coefficient. The operations and their order are the same as in Numerics.Log2. Thus each lane is
+        // equal to the scalar result.
+        Vector256<float> numerator = Vector256.MultiplyAddEstimate(Vector256.Create(Numerics.Log2P3), mantissa, Vector256.Create(Numerics.Log2P2));
+        numerator = Vector256.MultiplyAddEstimate(numerator, mantissa, Vector256.Create(Numerics.Log2P1));
+        numerator = Vector256.MultiplyAddEstimate(numerator, mantissa, Vector256.Create(Numerics.Log2P0));
+        Vector256<float> denominator = Vector256.MultiplyAddEstimate(mantissa + Vector256.Create(Numerics.Log2Q1), mantissa, Vector256.Create(Numerics.Log2Q0));
+        return numerator / denominator;
     }
 
     /// <summary>
@@ -208,6 +291,86 @@ internal static class Vector256_
         // (a | b) - ((a ^ b) >> 1) equals (a + b + 1) >> 1 without the carry into a wider lane:
         // a + b = 2 * (a & b) + (a ^ b), and the shared and differing bits round up together.
         return (left | right) - ((left ^ right) >>> 1);
+    }
+
+    /// <summary>
+    /// Average packed unsigned 8-bit integers in <paramref name="left"/> and <paramref name="right"/>, rounding down, and store the results.
+    /// </summary>
+    /// <param name="left">
+    /// The first vector containing packed unsigned 8-bit integers to average.
+    /// </param>
+    /// <param name="right">
+    /// The second vector containing packed unsigned 8-bit integers to average.
+    /// </param>
+    /// <returns>
+    /// A vector containing (<paramref name="left"/> + <paramref name="right"/>) &gt;&gt; 1 in each of its 32 lanes.
+    /// </returns>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public static Vector256<byte> AverageRoundDown(Vector256<byte> left, Vector256<byte> right)
+    {
+        if (Avx2.IsSupported)
+        {
+            // VPAVGB rounds up. The complement of both inputs and of the result gives the average rounded down:
+            // 255 - ((255 - a) + (255 - b) + 1) / 2, rounded down, is (a + b) / 2, rounded down.
+            return ~Avx2.Average(~left, ~right);
+        }
+
+        // (a & b) + ((a ^ b) >> 1) equals (a + b) >> 1 without the carry into a wider lane:
+        // a + b = 2 * (a & b) + (a ^ b), and the shift drops the low bit of the differing bits.
+        return (left & right) + ((left ^ right) >>> 1);
+    }
+
+    /// <summary>
+    /// Average packed signed 32-bit integers in <paramref name="left"/> and <paramref name="right"/>, rounding toward zero, and store the results.
+    /// </summary>
+    /// <param name="left">
+    /// The first vector containing packed signed 32-bit integers to average.
+    /// </param>
+    /// <param name="right">
+    /// The second vector containing packed signed 32-bit integers to average.
+    /// </param>
+    /// <returns>
+    /// A vector containing (<paramref name="left"/> + <paramref name="right"/>) / 2, rounded toward zero, in each of its 8 lanes.
+    /// </returns>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public static Vector256<int> AverageRoundToZero(Vector256<int> left, Vector256<int> right)
+    {
+        // (a & b) + ((a ^ b) >> 1) equals (a + b) >> 1, rounded down, without a 33-bit sum:
+        // a + b = 2 * (a & b) + (a ^ b), and the arithmetic shift keeps the sign.
+        Vector256<int> difference = left ^ right;
+        Vector256<int> floor = (left & right) + (difference >> 1);
+
+        // Division rounds toward zero, so a negative floor of an odd sum is one too low.
+        // floor >>> 31 is one only when the floor is negative, and bit zero of a ^ b is one only when the sum is odd.
+        return floor + (difference & (floor >>> 31));
+    }
+
+    /// <summary>
+    /// Multiply the packed 16-bit unsigned integers in <paramref name="left"/> and <paramref name="right"/>, producing
+    /// intermediate unsigned 32-bit integers, and store the high 16 bits of the intermediate integers in the result.
+    /// </summary>
+    /// <param name="left">
+    /// The first vector containing packed 16-bit unsigned integers to multiply.
+    /// </param>
+    /// <param name="right">
+    /// The second vector containing packed 16-bit unsigned integers to multiply.
+    /// </param>
+    /// <returns>
+    /// A vector containing the high 16 bits of the products of the packed 16-bit unsigned integers
+    /// from <paramref name="left"/> and <paramref name="right"/>, in each of its 16 lanes.
+    /// </returns>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public static Vector256<ushort> MultiplyHigh(Vector256<ushort> left, Vector256<ushort> right)
+    {
+        if (Avx2.IsSupported)
+        {
+            return Avx2.MultiplyHigh(left, right);
+        }
+
+        // Each 32-bit lane holds the full product of two 16-bit values, so the shift gives the exact high half.
+        (Vector256<uint> leftLow, Vector256<uint> leftHigh) = Vector256.Widen(left);
+        (Vector256<uint> rightLow, Vector256<uint> rightHigh) = Vector256.Widen(right);
+        return Vector256.Narrow((leftLow * rightLow) >>> 16, (leftHigh * rightHigh) >>> 16);
     }
 
     /// <summary>
@@ -283,6 +446,46 @@ internal static class Vector256_
         ulong lower = halves.GetElement(0);
         ulong upper = halves.GetElement(1);
         return ShufflePerLane(vector, Vector256.Create(lower, upper, lower, upper).AsByte());
+    }
+
+    /// <summary>
+    /// Divides each lane by the divisor with the reciprocal in two parts: <c>FusedMultiplyAdd(value, high, value * low)</c>.
+    /// </summary>
+    /// <remarks>
+    /// <para>
+    /// The parts come from <see cref="Numerics.GetReciprocalParts(float, out float, out float)"/>. Their sum has about 48 significant
+    /// bits, and the FMA rounds once. Thus, the result is the same value as <c>value / divisor</c>, except when the exact quotient is
+    /// very near the midpoint between two floats. A zero result can have the other sign.
+    /// </para>
+    /// <para>
+    /// For each integer value, the quotient is never that near when the divisor is 2^n - 1 with n from 1 to 31. The same is true
+    /// when the divisor is 219 or 224 times a power of two. For each float from 2^-64 to 2^16 in magnitude, the quotient is never
+    /// that near when the divisor is 255 or 4095.
+    /// Each value must be finite. For an infinite value, the result is NaN when the low part is zero or negative.
+    /// </para>
+    /// <para>
+    /// The multiply and the FMA cost less than a vector division. Without a hardware FMA, the vector FMA runs one lane at a time
+    /// in software. Thus, the method then divides.
+    /// </para>
+    /// </remarks>
+    /// <param name="value">The values to divide.</param>
+    /// <param name="divisor">The divisor in each lane.</param>
+    /// <param name="high">The high part of the reciprocal of the divisor, in each lane.</param>
+    /// <param name="low">The low part of the reciprocal of the divisor, in each lane.</param>
+    /// <returns>The values divided by the divisor.</returns>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public static Vector256<float> DivideByReciprocalParts(
+        Vector256<float> value,
+        Vector256<float> divisor,
+        Vector256<float> high,
+        Vector256<float> low)
+    {
+        if (Fma.IsSupported)
+        {
+            return Vector256.FusedMultiplyAdd(value, high, value * low);
+        }
+
+        return value / divisor;
     }
 
     /// <summary>
@@ -807,6 +1010,44 @@ internal static class Vector256_
         return Vector256.Create(
             Vector128_.Gather(ref table, indices.GetLower()),
             Vector128_.Gather(ref table, indices.GetUpper()));
+    }
+
+    /// <summary>
+    /// Shifts eight unsigned 32-bit lanes left by their corresponding lane counts, inserting zero bits.
+    /// </summary>
+    /// <param name="value">The eight unsigned words.</param>
+    /// <param name="count">The per-lane shift counts. Each count must be from zero through 31.</param>
+    /// <returns>The shifted unsigned words in the same lane order.</returns>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public static Vector256<uint> ShiftLeftLogicalVariable(Vector256<uint> value, Vector256<uint> count)
+    {
+        if (Avx2.IsSupported)
+        {
+            return Avx2.ShiftLeftLogicalVariable(value, count);
+        }
+
+        return Vector256.Create(
+            Vector128_.ShiftLeftLogicalVariable(value.GetLower(), count.GetLower()),
+            Vector128_.ShiftLeftLogicalVariable(value.GetUpper(), count.GetUpper()));
+    }
+
+    /// <summary>
+    /// Shifts four unsigned 64-bit lanes left by their corresponding lane counts, inserting zero bits.
+    /// </summary>
+    /// <param name="value">The four unsigned 64-bit words.</param>
+    /// <param name="count">The per-lane shift counts. Each count must be from zero through 63.</param>
+    /// <returns>The shifted unsigned 64-bit words in the same lane order.</returns>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public static Vector256<ulong> ShiftLeftLogicalVariable(Vector256<ulong> value, Vector256<ulong> count)
+    {
+        if (Avx2.IsSupported)
+        {
+            return Avx2.ShiftLeftLogicalVariable(value, count);
+        }
+
+        return Vector256.Create(
+            Vector128_.ShiftLeftLogicalVariable(value.GetLower(), count.GetLower()),
+            Vector128_.ShiftLeftLogicalVariable(value.GetUpper(), count.GetUpper()));
     }
 
     /// <summary>

@@ -36,6 +36,11 @@ public class TiffDecoderStripLayoutTests
     private const ushort TiffCompressionTag = 259;
 
     /// <summary>
+    /// The StripOffsets tag.
+    /// </summary>
+    private const ushort TiffStripOffsetsTag = 273;
+
+    /// <summary>
     /// The RowsPerStrip tag.
     /// </summary>
     private const ushort TiffRowsPerStripTag = 278;
@@ -511,6 +516,26 @@ public class TiffDecoderStripLayoutTests
     }
 
     /// <summary>
+    /// The default YCbCrSubSampling value is 2, 2. See TIFF 6.0 specification, section 21, YCbCrSubSampling, page 92. An IFD without the tag uses the
+    /// default value, not the value of the IFD before it.
+    /// </summary>
+    [Fact]
+    public void Decode_LaterDirectoryWithoutYCbCrSubSampling_UsesDefault()
+    {
+        // The first IFD uses 4, 4. The second IFD stores 2, 2 data. Tag 65000 is in the private range, and the decoder does not use it.
+        byte[] second = TestFile.Create(FlowerYCbCr888Contiguoush2v2).Bytes;
+        byte[] data = AppendDirectory(TestFile.Create(FlowerYCbCr888Contiguoush4v4).Bytes, second);
+        SetDirectoryTag(data, 1, TiffYCbCrSubSamplingTag, 65000);
+
+        using Image<Rgba32> expected = Image.Load<Rgba32>(second);
+        using Image<Rgba32> image = Image.Load<Rgba32>(data);
+        Assert.Equal(2, image.Frames.Count);
+
+        using Image<Rgba32> actual = image.Frames.CloneFrame(1);
+        ImageComparer.Exact.VerifySimilarity(expected, actual);
+    }
+
+    /// <summary>
     /// Creates an image of fixed pseudo-random noise.
     /// </summary>
     /// <param name="width">The image width.</param>
@@ -560,6 +585,57 @@ public class TiffDecoderStripLayoutTests
             Assert.Equal(4, type);
             BinaryPrimitives.WriteUInt32LittleEndian(entry[8..], value);
         }
+    }
+
+    /// <summary>
+    /// Appends the first IFD of a little-endian TIFF file to the IFD chain of another little-endian TIFF file.
+    /// </summary>
+    /// <remarks>
+    /// The method copies the second file after the first file. Then it adds the length of the first file to each offset in the copied IFD: the value
+    /// offsets of entries with more than 4 value bytes, and the StripOffsets values. See <see cref="SetDirectoryTagValue"/> for the IFD layout.
+    /// </remarks>
+    /// <param name="first">The file with the first IFD. It has one IFD.</param>
+    /// <param name="second">The file with the IFD to append. It has one IFD.</param>
+    /// <returns>The file with two IFDs.</returns>
+    private static byte[] AppendDirectory(byte[] first, byte[] second)
+    {
+        // The byte sizes of the TIFF field types 1 to 12. See TIFF 6.0 specification, section 2, page 15.
+        ReadOnlySpan<int> typeSizes = [0, 1, 1, 2, 4, 8, 1, 1, 2, 4, 8, 4, 8];
+        uint delta = (uint)first.Length;
+        byte[] data = [.. first, .. second];
+
+        int firstDirectory = (int)BinaryPrimitives.ReadUInt32LittleEndian(data.AsSpan(4));
+        int firstCount = BinaryPrimitives.ReadUInt16LittleEndian(data.AsSpan(firstDirectory));
+        int secondDirectory = (int)(BinaryPrimitives.ReadUInt32LittleEndian(second.AsSpan(4)) + delta);
+        BinaryPrimitives.WriteUInt32LittleEndian(data.AsSpan(firstDirectory + 2 + (firstCount * 12)), (uint)secondDirectory);
+
+        int count = BinaryPrimitives.ReadUInt16LittleEndian(data.AsSpan(secondDirectory));
+        for (int i = 0; i < count; i++)
+        {
+            Span<byte> entry = data.AsSpan(secondDirectory + 2 + (i * 12), 12);
+            ushort tag = BinaryPrimitives.ReadUInt16LittleEndian(entry);
+            int type = BinaryPrimitives.ReadUInt16LittleEndian(entry[2..]);
+            uint valueCount = BinaryPrimitives.ReadUInt32LittleEndian(entry[4..]);
+            Span<byte> values = entry[8..];
+            if (valueCount * typeSizes[type] > 4)
+            {
+                uint valueOffset = BinaryPrimitives.ReadUInt32LittleEndian(values) + delta;
+                BinaryPrimitives.WriteUInt32LittleEndian(values, valueOffset);
+                values = data.AsSpan((int)valueOffset, (int)(valueCount * typeSizes[type]));
+            }
+
+            if (tag == TiffStripOffsetsTag)
+            {
+                Assert.Equal(4, type);
+                for (int j = 0; j < valueCount; j++)
+                {
+                    Span<byte> offset = values.Slice(j * 4, 4);
+                    BinaryPrimitives.WriteUInt32LittleEndian(offset, BinaryPrimitives.ReadUInt32LittleEndian(offset) + delta);
+                }
+            }
+        }
+
+        return data;
     }
 
     /// <summary>

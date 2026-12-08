@@ -11,234 +11,79 @@ namespace SixLabors.ImageSharp.Tests.Formats.Webp;
 [Trait("Format", "Webp")]
 public class Vp8ResidualTests
 {
-    private static void WriteVp8Residual(string filename, Vp8Residual residual)
-    {
-        using FileStream stream = File.Open(filename, FileMode.Create);
-        using BinaryWriter writer = new(stream, Encoding.UTF8, false);
-
-        writer.Write(residual.First);
-        writer.Write(residual.Last);
-        writer.Write(residual.CoeffType);
-
-        for (int i = 0; i < residual.Coeffs.Length; i++)
-        {
-            writer.Write(residual.Coeffs[i]);
-        }
-
-        for (int i = 0; i < residual.Prob.Length; i++)
-        {
-            for (int j = 0; j < residual.Prob[i].Probabilities.Length; j++)
-            {
-                writer.Write(residual.Prob[i].Probabilities[j].Probabilities);
-            }
-        }
-
-        for (int i = 0; i < residual.Costs.Length; i++)
-        {
-            Vp8Costs costs = residual.Costs[i];
-            Vp8CostArray[] costsArray = costs.Costs;
-            for (int j = 0; j < costsArray.Length; j++)
-            {
-                for (int k = 0; k < costsArray[j].Costs.Length; k++)
-                {
-                    writer.Write(costsArray[j].Costs[k]);
-                }
-            }
-        }
-
-        for (int i = 0; i < residual.Stats.Length; i++)
-        {
-            for (int j = 0; j < residual.Stats[i].Stats.Length; j++)
-            {
-                for (int k = 0; k < residual.Stats[i].Stats[j].Stats.Length; k++)
-                {
-                    writer.Write(residual.Stats[i].Stats[j].Stats[k]);
-                }
-            }
-        }
-
-        writer.Flush();
-    }
-
-    private static Vp8Residual ReadVp8Residual(string fileName)
+    /// <summary>
+    /// Reads a residual dump. The dump holds first, last and coefficient type (3 x int32), 16 coefficients (int16),
+    /// the probabilities of 8 bands x 3 contexts x 11 probabilities (byte), the level costs of 16 positions x 3 contexts
+    /// x 68 levels (uint16), and the statistics of 8 bands x 3 contexts x 11 probabilities (uint32).
+    /// The level costs of the dump are the band tables repeated for each position.
+    /// </summary>
+    private static Vp8Residual ReadVp8Residual(string fileName, out short[] coeffs)
     {
         using FileStream stream = File.Open(fileName, FileMode.Open);
         using BinaryReader reader = new(stream, Encoding.UTF8, false);
 
-        Vp8Residual residual = new()
-        {
-            First = reader.ReadInt32(),
-            Last = reader.ReadInt32(),
-            CoeffType = reader.ReadInt32()
-        };
+        int first = reader.ReadInt32();
+        _ = reader.ReadInt32(); // last: GetResidualCost sets it from the coefficients.
+        int coeffType = reader.ReadInt32();
 
-        for (int i = 0; i < residual.Coeffs.Length; i++)
+        coeffs = new short[16];
+        for (int i = 0; i < coeffs.Length; i++)
         {
-            residual.Coeffs[i] = reader.ReadInt16();
+            coeffs[i] = reader.ReadInt16();
         }
 
-        Vp8BandProbas[] bandProbas = new Vp8BandProbas[8];
-        for (int i = 0; i < bandProbas.Length; i++)
+        Vp8EncoderProbabilities proba = new();
+        int probaOffset = coeffType * Vp8EncoderProbabilities.ProbasPerType;
+        for (int i = 0; i < Vp8EncoderProbabilities.ProbasPerType; i++)
         {
-            bandProbas[i] = new Vp8BandProbas();
-            for (int j = 0; j < bandProbas[i].Probabilities.Length; j++)
+            proba.Coeffs[probaOffset + i] = reader.ReadByte();
+        }
+
+        int costOffset = coeffType * Vp8EncoderProbabilities.CostsPerType;
+        for (int n = 0; n < 16; n++)
+        {
+            int band = WebpConstants.Vp8EncBands[n];
+            for (int ctx = 0; ctx < WebpConstants.NumCtx; ctx++)
             {
-                for (int k = 0; k < 11; k++)
+                int tableOffset = costOffset + (((band * WebpConstants.NumCtx) + ctx) * Vp8EncoderProbabilities.CostsPerContext);
+                for (int k = 0; k < Vp8EncoderProbabilities.CostsPerContext; k++)
                 {
-                    bandProbas[i].Probabilities[j].Probabilities[k] = reader.ReadByte();
+                    proba.LevelCost[tableOffset + k] = reader.ReadUInt16();
                 }
             }
         }
 
-        residual.Prob = bandProbas;
-
-        residual.Costs = new Vp8Costs[16];
-        for (int i = 0; i < residual.Costs.Length; i++)
-        {
-            residual.Costs[i] = new Vp8Costs();
-            Vp8CostArray[] costsArray = residual.Costs[i].Costs;
-            for (int j = 0; j < costsArray.Length; j++)
-            {
-                for (int k = 0; k < costsArray[j].Costs.Length; k++)
-                {
-                    costsArray[j].Costs[k] = reader.ReadUInt16();
-                }
-            }
-        }
-
-        residual.Stats = new Vp8Stats[8];
-        for (int i = 0; i < residual.Stats.Length; i++)
-        {
-            residual.Stats[i] = new Vp8Stats();
-            for (int j = 0; j < residual.Stats[i].Stats.Length; j++)
-            {
-                for (int k = 0; k < residual.Stats[i].Stats[j].Stats.Length; k++)
-                {
-                    residual.Stats[i].Stats[j].Stats[k] = reader.ReadUInt32();
-                }
-            }
-        }
-
+        Vp8Residual residual = new(proba);
+        residual.Init(first, coeffType);
         return residual;
     }
 
-    [Fact]
-    public void Vp8Residual_Serialization_Works()
-    {
-        // arrange
-        Vp8Residual expected = new();
-        Vp8EncProba encProb = new();
-        Random rand = new(439);
-        CreateRandomProbas(encProb, rand);
-        CreateCosts(encProb, rand);
-        expected.Init(1, 0, encProb);
-        for (int i = 0; i < expected.Coeffs.Length; i++)
-        {
-            expected.Coeffs[i] = (byte)rand.Next(255);
-        }
-
-        // act
-        string fileName = "Vp8SerializationTest.bin";
-        WriteVp8Residual(fileName, expected);
-        Vp8Residual actual = ReadVp8Residual(fileName);
-        File.Delete(fileName);
-
-        // assert
-        Assert.Equal(expected.CoeffType, actual.CoeffType);
-        Assert.Equal(expected.Coeffs, actual.Coeffs);
-        Assert.Equal(expected.Costs.Length, actual.Costs.Length);
-        Assert.Equal(expected.First, actual.First);
-        Assert.Equal(expected.Last, actual.Last);
-        Assert.Equal(expected.Stats.Length, actual.Stats.Length);
-        for (int i = 0; i < expected.Stats.Length; i++)
-        {
-            Vp8StatsArray[] expectedStats = expected.Stats[i].Stats;
-            Vp8StatsArray[] actualStats = actual.Stats[i].Stats;
-            Assert.Equal(expectedStats.Length, actualStats.Length);
-            for (int j = 0; j < expectedStats.Length; j++)
-            {
-                Assert.Equal(expectedStats[j].Stats, actualStats[j].Stats);
-            }
-        }
-
-        Assert.Equal(expected.Prob.Length, actual.Prob.Length);
-        for (int i = 0; i < expected.Prob.Length; i++)
-        {
-            Vp8ProbaArray[] expectedProbabilities = expected.Prob[i].Probabilities;
-            Vp8ProbaArray[] actualProbabilities = actual.Prob[i].Probabilities;
-            Assert.Equal(expectedProbabilities.Length, actualProbabilities.Length);
-            for (int j = 0; j < expectedProbabilities.Length; j++)
-            {
-                Assert.Equal(expectedProbabilities[j].Probabilities, actualProbabilities[j].Probabilities);
-            }
-        }
-
-        for (int i = 0; i < expected.Costs.Length; i++)
-        {
-            Vp8CostArray[] expectedCosts = expected.Costs[i].Costs;
-            Vp8CostArray[] actualCosts = actual.Costs[i].Costs;
-            Assert.Equal(expectedCosts.Length, actualCosts.Length);
-            for (int j = 0; j < expectedCosts.Length; j++)
-            {
-                Assert.Equal(expectedCosts[j].Costs, actualCosts[j].Costs);
-            }
-        }
-    }
-
-    [Fact]
-    public void GetResidualCost_Works()
+    private static void RunGetResidualCostTest()
     {
         // arrange
         int ctx0 = 0;
         int expected = 20911;
-        Vp8Residual residual = ReadVp8Residual(Path.Combine("TestDataWebp", "Vp8Residual.bin"));
+        Vp8Residual residual = ReadVp8Residual(Path.Combine("TestDataWebp", "Vp8Residual.bin"), out short[] coeffs);
 
         // act
-        int actual = residual.GetResidualCost(ctx0);
+        int actual = residual.GetResidualCost(ctx0, ref coeffs[0]);
 
         // assert
         Assert.Equal(expected, actual);
+        Assert.Equal(15, residual.Last);
     }
 
-    private static void CreateRandomProbas(Vp8EncProba probas, Random rand)
-    {
-        for (int t = 0; t < WebpConstants.NumTypes; ++t)
-        {
-            for (int b = 0; b < WebpConstants.NumBands; ++b)
-            {
-                for (int c = 0; c < WebpConstants.NumCtx; ++c)
-                {
-                    for (int p = 0; p < WebpConstants.NumProbas; ++p)
-                    {
-                        probas.Coeffs[t][b].Probabilities[c].Probabilities[p] = (byte)rand.Next(255);
-                    }
-                }
-            }
-        }
-    }
+    [Fact]
+    public void GetResidualCost_Works() => FeatureTestRunner.RunWithHwIntrinsicsFeature(RunGetResidualCostTest, HwIntrinsics.AllowAll);
 
-    private static void CreateCosts(Vp8EncProba probas, Random rand)
-    {
-        for (int i = 0; i < probas.RemappedCosts.Length; i++)
-        {
-            for (int j = 0; j < probas.RemappedCosts[i].Length; j++)
-            {
-                for (int k = 0; k < probas.RemappedCosts[i][j].Costs.Length; k++)
-                {
-                    ushort[] costs = probas.RemappedCosts[i][j].Costs[k].Costs;
-                    for (int m = 0; m < costs.Length; m++)
-                    {
-                        costs[m] = (byte)rand.Next(255);
-                    }
-                }
-            }
-        }
-    }
+    [Fact]
+    public void GetResidualCost_WithoutHwIntrinsics_Works()
+        => FeatureTestRunner.RunWithHwIntrinsicsFeature(RunGetResidualCostTest, HwIntrinsics.DisableHWIntrinsic);
 
     private static void RunSetCoeffsTest()
     {
         // arrange
-        Vp8Residual residual = new();
+        Vp8Residual residual = new(new Vp8EncoderProbabilities());
         short[] coeffs = [110, 0, -2, 0, 0, 0, 0, 0, 0, -1, 0, 0, 0, 0, 0, 0];
 
         // act

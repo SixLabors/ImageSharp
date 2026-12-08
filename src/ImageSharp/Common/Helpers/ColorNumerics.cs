@@ -84,7 +84,7 @@ internal static class ColorNumerics
     /// <returns>The <see cref="byte"/>.</returns>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public static byte Get8BitBT709Luminance(byte r, byte g, byte b)
-        => (byte)((r * .2126F) + (g * .7152F) + (b * .0722F) + 0.5F);
+        => (byte)MathF.Round((r * .2126F) + (g * .7152F) + (b * .0722F));
 
     /// <summary>
     /// Gets the luminance from the rgb components using the formula
@@ -96,9 +96,7 @@ internal static class ColorNumerics
     /// <returns>The <see cref="byte"/>.</returns>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public static byte Get8BitBT709Luminance(ushort r, ushort g, ushort b)
-        => (byte)((From16BitTo8Bit(r) * .2126F) +
-                  (From16BitTo8Bit(g) * .7152F) +
-                  (From16BitTo8Bit(b) * .0722F) + 0.5F);
+        => (byte)MathF.Round((From16BitTo8Bit(r) * .2126F) + (From16BitTo8Bit(g) * .7152F) + (From16BitTo8Bit(b) * .0722F));
 
     /// <summary>
     /// Gets the luminance from the rgb components using the formula as
@@ -110,9 +108,7 @@ internal static class ColorNumerics
     /// <returns>The <see cref="ushort"/>.</returns>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public static ushort Get16BitBT709Luminance(byte r, byte g, byte b)
-        => (ushort)((From8BitTo16Bit(r) * .2126F) +
-                    (From8BitTo16Bit(g) * .7152F) +
-                    (From8BitTo16Bit(b) * .0722F) + 0.5F);
+        => (ushort)MathF.Round((From8BitTo16Bit(r) * .2126F) + (From8BitTo16Bit(g) * .7152F) + (From8BitTo16Bit(b) * .0722F));
 
     /// <summary>
     /// Gets the luminance from the rgb components using the formula as
@@ -124,7 +120,7 @@ internal static class ColorNumerics
     /// <returns>The <see cref="ushort"/>.</returns>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public static ushort Get16BitBT709Luminance(ushort r, ushort g, ushort b)
-        => (ushort)((r * .2126F) + (g * .7152F) + (b * .0722F) + 0.5F);
+        => (ushort)MathF.Round((r * .2126F) + (g * .7152F) + (b * .0722F));
 
     /// <summary>
     /// Gets the luminance from the rgb components using the formula as specified
@@ -136,7 +132,7 @@ internal static class ColorNumerics
     /// <returns>The <see cref="ushort"/>.</returns>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public static ushort Get16BitBT709Luminance(float r, float g, float b)
-        => (ushort)((r * .2126F) + (g * .7152F) + (b * .0722F) + 0.5F);
+        => (ushort)MathF.Round((r * .2126F) + (g * .7152F) + (b * .0722F));
 
     /// <summary>
     /// Scales a value from a 16 bit <see cref="ushort"/> to an
@@ -275,7 +271,7 @@ internal static class ColorNumerics
 
     /// <summary>
     /// Returns how many bits are required to store the specified number of colors.
-    /// Performs a Log2() on the value.
+    /// The result is the ceiling of log2(colors), and at least 1.
     /// </summary>
     /// <param name="colors">The number of colors.</param>
     /// <returns>
@@ -283,7 +279,7 @@ internal static class ColorNumerics
     /// </returns>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public static int GetBitsNeededForColorDepth(int colors)
-        => Math.Max(1, (int)Math.Ceiling(Math.Log(colors, 2)));
+        => colors <= 2 ? 1 : BitOperations.Log2((uint)(colors - 1)) + 1;
 
     /// <summary>
     /// Returns how many colors will be created by the specified number of bits.

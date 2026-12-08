@@ -8,73 +8,58 @@ using SixLabors.ImageSharp.Common.Helpers;
 namespace SixLabors.ImageSharp.ColorProfiles.Companding;
 
 /// <content>
-/// Provides scalar and SIMD operators for extended-range companding.
+/// Provides scalar and SIMD curves for extended-range companding.
 /// </content>
 public static partial class GammaCompanding
 {
     /// <summary>
-    /// Decodes components with the Gamma transfer curve.
+    /// Raises nonnegative components to the prepared exponent.
     /// </summary>
-    internal readonly struct ExpandOperator : TensorPrimitives_.IUnaryOperator
+    /// <remarks>
+    /// The curve accepts nonnegative components.
+    /// <see cref="CompandingUtilities.SymmetricCurve{TCurve, TParameter}"/> applies this curve to signed components.
+    /// The two directions use the same function. Expansion gets the gamma as the exponent. Compression gets the reciprocal of the gamma.
+    /// The caller creates one PowOperator for each call. Its constructor classifies the exponent.
+    /// Thus exact exponents, for example 2, do not use the approximation.
+    /// </remarks>
+    internal readonly struct Curve : CompandingUtilities.ICompandingCurve<TensorPrimitives_.PowOperator>
     {
-        // Extend gamma symmetrically around zero. Fractional powers use the magnitude; the input sign is restored afterward.
-        private readonly TensorPrimitives_.PowOperator power;
-
-        /// <summary>
-        /// Initializes a new instance of the <see cref="ExpandOperator"/> struct.
-        /// </summary>
-        /// <param name="gamma">The gamma of the nonlinear signal.</param>
-        public ExpandOperator(double gamma) => this.power = new((float)gamma);
-
         /// <inheritdoc/>
-        public float Invoke(float value) => MathF.CopySign(this.power.Invoke(MathF.Abs(value)), value);
+        public static float Expand(float value, TensorPrimitives_.PowOperator parameter)
+            => TensorPrimitives_.PowOperator.Invoke(value, in parameter);
 
         /// <inheritdoc/>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        public Vector128<float> Invoke(Vector128<float> value)
-            => Vector128.CopySign(this.power.Invoke(Vector128.Abs(value)), value);
+        public static Vector128<float> Expand(Vector128<float> value, TensorPrimitives_.PowOperator parameter)
+            => TensorPrimitives_.PowOperator.Invoke(value, in parameter);
 
         /// <inheritdoc/>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        public Vector256<float> Invoke(Vector256<float> value)
-            => Vector256.CopySign(this.power.Invoke(Vector256.Abs(value)), value);
+        public static Vector256<float> Expand(Vector256<float> value, TensorPrimitives_.PowOperator parameter)
+            => TensorPrimitives_.PowOperator.Invoke(value, in parameter);
 
         /// <inheritdoc/>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        public Vector512<float> Invoke(Vector512<float> value)
-            => Vector512.CopySign(this.power.Invoke(Vector512.Abs(value)), value);
-    }
-
-    /// <summary>
-    /// Encodes components with the Gamma transfer curve.
-    /// </summary>
-    internal readonly struct CompressOperator : TensorPrimitives_.IUnaryOperator
-    {
-        // Extend gamma symmetrically around zero. Fractional powers use the magnitude; the input sign is restored afterward.
-        private readonly TensorPrimitives_.PowOperator power;
-
-        /// <summary>
-        /// Initializes a new instance of the <see cref="CompressOperator"/> struct.
-        /// </summary>
-        /// <param name="gamma">The gamma of the nonlinear signal.</param>
-        public CompressOperator(double gamma) => this.power = new((float)(1D / gamma));
+        public static Vector512<float> Expand(Vector512<float> value, TensorPrimitives_.PowOperator parameter)
+            => TensorPrimitives_.PowOperator.Invoke(value, in parameter);
 
         /// <inheritdoc/>
-        public float Invoke(float value) => MathF.CopySign(this.power.Invoke(MathF.Abs(value)), value);
+        public static float Compress(float value, TensorPrimitives_.PowOperator parameter)
+            => TensorPrimitives_.PowOperator.Invoke(value, in parameter);
 
         /// <inheritdoc/>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        public Vector128<float> Invoke(Vector128<float> value)
-            => Vector128.CopySign(this.power.Invoke(Vector128.Abs(value)), value);
+        public static Vector128<float> Compress(Vector128<float> value, TensorPrimitives_.PowOperator parameter)
+            => TensorPrimitives_.PowOperator.Invoke(value, in parameter);
 
         /// <inheritdoc/>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        public Vector256<float> Invoke(Vector256<float> value)
-            => Vector256.CopySign(this.power.Invoke(Vector256.Abs(value)), value);
+        public static Vector256<float> Compress(Vector256<float> value, TensorPrimitives_.PowOperator parameter)
+            => TensorPrimitives_.PowOperator.Invoke(value, in parameter);
 
         /// <inheritdoc/>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        public Vector512<float> Invoke(Vector512<float> value)
-            => Vector512.CopySign(this.power.Invoke(Vector512.Abs(value)), value);
+        public static Vector512<float> Compress(Vector512<float> value, TensorPrimitives_.PowOperator parameter)
+            => TensorPrimitives_.PowOperator.Invoke(value, in parameter);
     }
 }

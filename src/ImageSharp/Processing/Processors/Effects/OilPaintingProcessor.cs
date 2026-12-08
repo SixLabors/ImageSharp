@@ -2,6 +2,7 @@
 // Licensed under the Six Labors Split License.
 
 using SixLabors.ImageSharp.PixelFormats;
+using SixLabors.ImageSharp.Processing.Processors.Histograms;
 
 namespace SixLabors.ImageSharp.Processing.Processors.Effects;
 
@@ -15,13 +16,17 @@ public sealed class OilPaintingProcessor : IImageProcessor
     /// </summary>
     /// <param name="levels">
     /// The number of intensity levels. Higher values result in a broader range of color intensities forming part of the result image.
+    /// The value must be in the range 1 to 65536.
     /// </param>
     /// <param name="brushSize">
     /// The number of neighboring pixels used in calculating each individual pixel value.
     /// </param>
+    /// <exception cref="ArgumentOutOfRangeException">
+    /// <paramref name="levels"/> is less than 1 or greater than 65536, or <paramref name="brushSize"/> is less than 1.
+    /// </exception>
     public OilPaintingProcessor(int levels, int brushSize)
     {
-        Guard.MustBeGreaterThan(levels, 0, nameof(levels));
+        Guard.MustBeBetweenOrEqualTo(levels, 1, Histogram.MaximumLevels, nameof(levels));
         Guard.MustBeGreaterThan(brushSize, 0, nameof(brushSize));
 
         this.Levels = levels;

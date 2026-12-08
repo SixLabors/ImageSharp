@@ -10,7 +10,7 @@ using SixLabors.ImageSharp.Common.Helpers;
 namespace SixLabors.ImageSharp.Formats.Tiff.ColorConverters;
 
 /// <summary>
-/// Reads big-endian packed RGBA64 words as four consecutive pixel groups.
+/// Reads packed RGBA64 words in host order as four consecutive pixel groups.
 /// </summary>
 internal readonly struct TiffPacked16NativeSource : ITiffColorSource<ushort>
 {
@@ -20,7 +20,7 @@ internal readonly struct TiffPacked16NativeSource : ITiffColorSource<ushort>
     /// <summary>
     /// Initializes a new instance of the <see cref="TiffPacked16NativeSource"/> struct.
     /// </summary>
-    /// <param name="reverseEndianness">Whether encoded big-endian words differ from host order.</param>
+    /// <param name="reverseEndianness">Whether the encoded word byte order differs from host order.</param>
     public TiffPacked16NativeSource(bool reverseEndianness) => this.reverseEndianness = reverseEndianness;
 
     /// <inheritdoc/>

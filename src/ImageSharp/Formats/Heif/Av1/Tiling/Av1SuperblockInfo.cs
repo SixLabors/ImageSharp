@@ -86,8 +86,8 @@ internal readonly struct Av1SuperblockInfo
     /// Gets the mode information covering a frame-relative position.
     /// </summary>
     /// <param name="index">The frame-relative position in 4x4 mode-information units.</param>
-    /// <returns>The mode information covering the position.</returns>
-    public Av1BlockModeInfo GetModeInfoAt(Point index) => this.frameInfo.GetModeInfoAt(index);
+    /// <returns>A read-only reference to the stored mode information covering the position.</returns>
+    public ref readonly Av1BlockModeInfo GetModeInfoAt(Point index) => ref this.frameInfo.GetModeInfoAt(index);
 
     /// <summary>
     /// Gets the coefficient storage for the specified color plane.

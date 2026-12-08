@@ -113,6 +113,18 @@ internal sealed class JxlRestorationFilter
     public float ModularSigma { get; private set; } = 1F;
 
     /// <summary>
+    /// Creates the filter parameters of a frame that selects only Gaborish and the EPF iteration count. All other fields have
+    /// their default values.
+    /// </summary>
+    /// <remarks>
+    /// The encoder writes these fields. It also uses this filter to apply the decoder restoration to its own reconstruction.
+    /// </remarks>
+    /// <param name="gaborish">Whether the frame uses the Gaborish filter.</param>
+    /// <param name="iterations">The EPF iteration count, from 0 through 3.</param>
+    /// <returns>The filter parameters.</returns>
+    public static JxlRestorationFilter Create(bool gaborish, int iterations) => new() { Gaborish = gaborish, Iterations = (byte)iterations };
+
+    /// <summary>
     /// Reads the filter group in its encoded field order.
     /// </summary>
     /// <param name="reader">The frame bit reader.</param>

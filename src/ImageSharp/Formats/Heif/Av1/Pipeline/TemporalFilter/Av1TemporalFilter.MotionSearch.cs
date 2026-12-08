@@ -85,8 +85,8 @@ internal static partial class Av1TemporalFilter
             }
         }
 
-        minimum = Math.Log(1 + (smallest / 16.0));
-        maximum = Math.Log(1 + (largest / 16.0));
+        minimum = Numerics.Log1P(smallest / 16F);
+        maximum = Numerics.Log1P(largest / 16F);
     }
 
     /// <summary>

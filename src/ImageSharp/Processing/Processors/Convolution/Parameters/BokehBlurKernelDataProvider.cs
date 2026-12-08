@@ -164,10 +164,9 @@ internal static class BokehBlurKernelDataProvider
             float value = n * kernelsScale * (1f / r);
             value *= value;
 
-            // Fill in the complex kernel values
-            Unsafe.Add(ref baseRef, (uint)i) = new Complex64(
-                MathF.Exp(-a * value) * MathF.Cos(b * value),
-                MathF.Exp(-a * value) * MathF.Sin(b * value));
+            // Fill in the complex kernel values. Both parts share the exponential magnitude.
+            float magnitude = Numerics.Exp(-a * value);
+            Unsafe.Add(ref baseRef, (uint)i) = new Complex64(magnitude * MathF.Cos(b * value), magnitude * MathF.Sin(b * value));
         }
 
         return kernel;

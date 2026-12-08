@@ -11,6 +11,9 @@ using SixLabors.ImageSharp.PixelFormats;
 
 namespace SixLabors.ImageSharp.Formats.Webp;
 
+/// <summary>
+/// The information about a VP8 or VP8L image, and the decoders of its data.
+/// </summary>
 internal class WebpImageInfo : IDisposable
 {
     /// <summary>
@@ -47,16 +50,6 @@ internal class WebpImageInfo : IDisposable
     /// Gets or sets the bitmap height in pixels.
     /// </summary>
     public uint Height { get; set; }
-
-    /// <summary>
-    /// Gets or sets the horizontal scale.
-    /// </summary>
-    public sbyte XScale { get; set; }
-
-    /// <summary>
-    /// Gets or sets the vertical scale.
-    /// </summary>
-    public sbyte YScale { get; set; }
 
     /// <summary>
     /// Gets or sets the bits per pixel.
@@ -129,24 +122,30 @@ internal class WebpImageInfo : IDisposable
     /// Decodes the pixels of the image. The caller reads the headers with <see cref="TryReadImageHeaders"/> before it calls this method.
     /// </summary>
     /// <typeparam name="TPixel">The pixel format.</typeparam>
-    /// <param name="pixels">The pixel buffer to write to. It has the size of the image.</param>
+    /// <param name="pixels">
+    /// The pixels to write to: a whole image, or the area of an animation frame on its canvas. The area has the size of the image. Its content can be
+    /// undefined, because the method writes each row.
+    /// </param>
     /// <param name="alphaData">The ALPH chunk data of a lossy image, or <see langword="null"/> when there is no ALPH chunk.</param>
     /// <param name="colorProfileConverter">The selected source ICC converter, if available.</param>
     /// <param name="segmentIntegrityHandling">The image data integrity mode. It controls damaged or truncated image data.</param>
     public void Decode<TPixel>(
-        Buffer2D<TPixel> pixels,
+        Buffer2DRegion<TPixel> pixels,
         IMemoryOwner<byte>? alphaData,
         ColorProfileConverter? colorProfileConverter,
         SegmentIntegrityHandling segmentIntegrityHandling)
         where TPixel : unmanaged, IPixel<TPixel>
     {
-        if (this.IsLossless)
-        {
-            this.losslessDecoder!.Decode(this.vp8LDecoder!, pixels, (int)this.Width, colorProfileConverter, segmentIntegrityHandling);
-            return;
-        }
+        int rows = this.IsLossless
+            ? this.losslessDecoder!.Decode(this.vp8LDecoder!, pixels, (int)this.Width, colorProfileConverter, segmentIntegrityHandling)
+            : this.lossyDecoder!.Decode(this.vp8Decoder!, pixels, this, alphaData, colorProfileConverter, segmentIntegrityHandling);
 
-        this.lossyDecoder!.Decode(this.vp8Decoder!, pixels, this, alphaData, colorProfileConverter, segmentIntegrityHandling);
+        // Damaged data in the ignore mode can stop the decode before the last row. As in the JPEG decoder, only these rows get 0, the transparent fill of
+        // the other codecs. A complete decode writes every row, so the buffer needs no clean allocation.
+        for (int y = rows; y < pixels.Height; y++)
+        {
+            pixels.DangerousGetRowSpan(y).Clear();
+        }
     }
 
     /// <inheritdoc/>

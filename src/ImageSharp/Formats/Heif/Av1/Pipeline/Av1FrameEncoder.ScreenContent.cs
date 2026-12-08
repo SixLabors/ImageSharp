@@ -229,7 +229,7 @@ internal static partial class Av1FrameEncoder
                 return 100;
             }
 
-            double value = 10.0 * Math.Log10(samples * peak * peak / squaredError);
+            double value = 10.0 * Numerics.Log10((float)(samples * peak * peak / squaredError));
             return value > 100 ? 100 : value;
         }
 

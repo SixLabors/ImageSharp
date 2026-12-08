@@ -42,9 +42,15 @@ public partial struct RgbaVector : IPixel<RgbaVector>
     /// </summary>
     public float A;
 
+    /// <summary>
+    /// The maximum byte value.
+    /// </summary>
     private const float MaxBytes = byte.MaxValue;
+
+    /// <summary>
+    /// The maximum byte value in each component. <see cref="ToHex"/> uses it to scale the components to bytes.
+    /// </summary>
     private static readonly Vector4 Max = new(MaxBytes);
-    private static readonly Vector4 Half = new(0.5F);
 
     /// <summary>
     /// Initializes a new instance of the <see cref="RgbaVector"/> struct.
@@ -241,8 +247,8 @@ public partial struct RgbaVector : IPixel<RgbaVector>
     public readonly string ToHex()
     {
         // Hex is RRGGBBAA
-        Vector4 vector = this.ToVector4() * Max;
-        vector += Half;
+        // Round to the nearest integer, with ties to even, as the byte packers do.
+        Vector4 vector = Vector4.Round(this.ToVector4() * Max);
         uint hexOrder = (uint)((byte)vector.W | ((byte)vector.Z << 8) | ((byte)vector.Y << 16) | ((byte)vector.X << 24));
         return hexOrder.ToString("X8", CultureInfo.InvariantCulture);
     }

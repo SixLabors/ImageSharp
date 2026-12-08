@@ -175,6 +175,34 @@ internal sealed class Av1EncoderBlockWorkspace : IDisposable
     private Av1EstimatedInterSearchState estimatedInterSearchState;
 
     /// <summary>
+    /// The search decisions of the superblock that this worker encodes. The mode decision resets them for each superblock.
+    /// They are too large for the stack, so the worker keeps them here.
+    /// </summary>
+    private Av1IntraSuperblockEncoder.SearchState searchState;
+
+    /// <summary>
+    /// The reference-vector stacks of the eight single references that one inter block search builds. They are too large for the stack.
+    /// </summary>
+    private InlineArray8<Av1ReferenceMotionVectors> singleReferenceVectors;
+
+    /// <summary>
+    /// The copy of the winner luma transform grid that a rejected winner refinement restores. The 256 six-byte states take 1,536 bytes,
+    /// which is too large for a stack local.
+    /// </summary>
+    private InlineArray256<Av1EncoderTransformBlockState> keptLumaStates;
+
+    /// <summary>
+    /// The transform states that the single-reference search retains for its winner and for the winner that it saved before a
+    /// new-motion entry. Each slot holds 64 luma, 16 blue-difference and 16 red-difference states, so the search uses 192 entries.
+    /// </summary>
+    private InlineArray256<Av1EncoderTransformBlockState> singleReferenceWinnerStates;
+
+    /// <summary>
+    /// The luma transform sizes that the single-reference search retains for its winner and its saved winner, 16 for each slot.
+    /// </summary>
+    private InlineArray32<Av1TransformSize> singleReferenceWinnerSizes;
+
+    /// <summary>
     /// The restoration stripe rows retained across frames once restoration is enabled.
     /// </summary>
     private Av1LoopRestorationBoundary? restorationBoundary;
@@ -614,6 +642,31 @@ internal sealed class Av1EncoderBlockWorkspace : IDisposable
     /// Gets the real-time candidate state owned by this worker.
     /// </summary>
     public ref Av1EstimatedInterSearchState EstimatedInterSearchState => ref this.estimatedInterSearchState;
+
+    /// <summary>
+    /// Gets the search decisions of the superblock that this worker encodes.
+    /// </summary>
+    public ref Av1IntraSuperblockEncoder.SearchState SearchState => ref this.searchState;
+
+    /// <summary>
+    /// Gets the reference-vector stacks of the single references of the current inter block search.
+    /// </summary>
+    public Span<Av1ReferenceMotionVectors> SingleReferenceVectors => this.singleReferenceVectors;
+
+    /// <summary>
+    /// Gets the storage for the copy of the winner luma transform grid during the winner refinement.
+    /// </summary>
+    public Span<Av1EncoderTransformBlockState> KeptLumaStates => this.keptLumaStates;
+
+    /// <summary>
+    /// Gets the transform states of the single-reference winner, followed by those of the saved winner.
+    /// </summary>
+    public Span<Av1EncoderTransformBlockState> SingleReferenceWinnerStates => this.singleReferenceWinnerStates[..192];
+
+    /// <summary>
+    /// Gets the luma transform sizes of the single-reference winner, followed by those of the saved winner.
+    /// </summary>
+    public Span<Av1TransformSize> SingleReferenceWinnerSizes => this.singleReferenceWinnerSizes;
 
     /// <summary>
     /// Gets one of the two transform type search reconstructions from their storage.

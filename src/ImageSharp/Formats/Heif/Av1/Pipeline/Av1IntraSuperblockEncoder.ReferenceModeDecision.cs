@@ -3929,8 +3929,8 @@ internal static partial class Av1IntraSuperblockEncoder
                     }
                 }
 
-                int minimumEnergy = (int)Math.Round(Math.Log(minimum + 1.0), MidpointRounding.AwayFromZero);
-                int maximumEnergy = (int)Math.Round(Math.Log(maximum + 1.0), MidpointRounding.AwayFromZero);
+                int minimumEnergy = (int)MathF.Round(Numerics.Log1P(minimum), MidpointRounding.AwayFromZero);
+                int maximumEnergy = (int)MathF.Round(Numerics.Log1P(maximum), MidpointRounding.AwayFromZero);
                 difference = Math.Max(0, maximumEnergy - minimumEnergy);
             }
 

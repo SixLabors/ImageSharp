@@ -168,7 +168,7 @@ public partial class JxlHeaderTests
         // Feed the same original planes in physical row order. The row processor must retain the
         // pending neighborhoods until Complete supplies the mirrored bottom rows. Compare each borrowed
         // result before the next read can reuse its storage, using the original independent reference bounds.
-        JxlVarDctDecoder.VarDctSigmaSource sigma = new(varDct, frame.RestorationFilter);
+        JxlVarDctDecoder.VarDctSigmaSource sigma = new(frame.RestorationFilter, varDct.Strategies, varDct.Quantization, varDct.Sharpness, varDct.GlobalScale);
         int workspaceLength = JxlRestoration.GetWorkspaceLength(frame.CodingSize, frame.RestorationFilter, sigma.BlockColumns, sigma.RetainedLength);
         using IMemoryOwner<float> workspace = allocator.Allocate<float>(workspaceLength);
         JxlRestoration.RowProcessor<JxlVarDctDecoder.VarDctSigmaSource> restoration = new(

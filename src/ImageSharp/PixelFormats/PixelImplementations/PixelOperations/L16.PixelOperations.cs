@@ -44,7 +44,8 @@ public partial struct L16
 
             if (Vector512.IsHardwareAccelerated)
             {
-                Vector512<float> maximum = Vector512.Create((float)ushort.MaxValue);
+                Vector512<float> high = Vector512.Create(Numerics.UInt16ReciprocalHigh);
+                Vector512<float> low = Vector512.Create(Numerics.UInt16ReciprocalLow);
                 int samplesPerVector = Vector512<ushort>.Count;
                 int oneVectorFromEnd = length - samplesPerVector;
 
@@ -53,16 +54,21 @@ public partial struct L16
                     Vector512<ushort> packed = Vector512.LoadUnsafe(ref sourceBase, (nuint)i);
                     (Vector512<uint> lower, Vector512<uint> upper) = Vector512.Widen(packed);
 
-                    StoreLuminanceVectors(Vector512.ConvertToSingle(lower.AsInt32()) / maximum, ref Unsafe.Add(ref destinationBase, (uint)i));
                     StoreLuminanceVectors(
-                        Vector512.ConvertToSingle(upper.AsInt32()) / maximum,
+                        Vector512_.DivideByReciprocalParts(Vector512.ConvertToSingle(lower.AsInt32()), high, low),
+                        ref Unsafe.Add(ref destinationBase, (uint)i));
+
+                    StoreLuminanceVectors(
+                        Vector512_.DivideByReciprocalParts(Vector512.ConvertToSingle(upper.AsInt32()), high, low),
                         ref Unsafe.Add(ref destinationBase, (uint)(i + (samplesPerVector / 2))));
                 }
             }
 
             if (Vector256.IsHardwareAccelerated)
             {
-                Vector256<float> maximum = Vector256.Create((float)ushort.MaxValue);
+                Vector256<float> divisor = Vector256.Create(Numerics.UInt16Maximum);
+                Vector256<float> high = Vector256.Create(Numerics.UInt16ReciprocalHigh);
+                Vector256<float> low = Vector256.Create(Numerics.UInt16ReciprocalLow);
                 int samplesPerVector = Vector256<ushort>.Count;
                 int oneVectorFromEnd = length - samplesPerVector;
 
@@ -71,16 +77,21 @@ public partial struct L16
                     Vector256<ushort> packed = Vector256.LoadUnsafe(ref sourceBase, (nuint)i);
                     (Vector256<uint> lower, Vector256<uint> upper) = Vector256.Widen(packed);
 
-                    StoreLuminanceVectors(Vector256.ConvertToSingle(lower.AsInt32()) / maximum, ref Unsafe.Add(ref destinationBase, (uint)i));
                     StoreLuminanceVectors(
-                        Vector256.ConvertToSingle(upper.AsInt32()) / maximum,
+                        Vector256_.DivideByReciprocalParts(Vector256.ConvertToSingle(lower.AsInt32()), divisor, high, low),
+                        ref Unsafe.Add(ref destinationBase, (uint)i));
+
+                    StoreLuminanceVectors(
+                        Vector256_.DivideByReciprocalParts(Vector256.ConvertToSingle(upper.AsInt32()), divisor, high, low),
                         ref Unsafe.Add(ref destinationBase, (uint)(i + (samplesPerVector / 2))));
                 }
             }
 
             if (Vector128.IsHardwareAccelerated)
             {
-                Vector128<float> maximum = Vector128.Create((float)ushort.MaxValue);
+                Vector128<float> divisor = Vector128.Create(Numerics.UInt16Maximum);
+                Vector128<float> high = Vector128.Create(Numerics.UInt16ReciprocalHigh);
+                Vector128<float> low = Vector128.Create(Numerics.UInt16ReciprocalLow);
                 int samplesPerVector = Vector128<ushort>.Count;
                 int oneVectorFromEnd = length - samplesPerVector;
 
@@ -89,9 +100,12 @@ public partial struct L16
                     Vector128<ushort> packed = Vector128.LoadUnsafe(ref sourceBase, (nuint)i);
                     (Vector128<uint> lower, Vector128<uint> upper) = Vector128.Widen(packed);
 
-                    StoreLuminanceVectors(Vector128.ConvertToSingle(lower.AsInt32()) / maximum, ref Unsafe.Add(ref destinationBase, (uint)i));
                     StoreLuminanceVectors(
-                        Vector128.ConvertToSingle(upper.AsInt32()) / maximum,
+                        Vector128_.DivideByReciprocalParts(Vector128.ConvertToSingle(lower.AsInt32()), divisor, high, low),
+                        ref Unsafe.Add(ref destinationBase, (uint)i));
+
+                    StoreLuminanceVectors(
+                        Vector128_.DivideByReciprocalParts(Vector128.ConvertToSingle(upper.AsInt32()), divisor, high, low),
                         ref Unsafe.Add(ref destinationBase, (uint)(i + (samplesPerVector / 2))));
                 }
             }

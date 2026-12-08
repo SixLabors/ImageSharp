@@ -67,6 +67,78 @@ internal static class Numerics
     /// </summary>
     public const float UInt16ReciprocalLow = (float)((1D / UInt16Maximum) - UInt16ReciprocalHigh);
 
+    // The Log2 and Exp2 coefficients have one owner. The scalar methods here and the Vector128_, Vector256_ and Vector512_
+    // methods use the same constants. Thus each lane of a SIMD result is equal to the scalar result.
+
+    /// <summary>
+    /// The coefficient of m^3 in P(m), the numerator of the (3,2) rational approximation of log2(m) for m in [1, 2].
+    /// </summary>
+    /// <remarks>
+    /// A near-minimax fit of the absolute error, with P(1) = 0, gives the coefficients of P(m) / Q(m).
+    /// Q(m) is m^2 + <see cref="Log2Q1"/> * m + <see cref="Log2Q0"/>.
+    /// </remarks>
+    public const float Log2P3 = 1.122383997e-01F;
+
+    /// <summary>
+    /// The coefficient of m^2 in P(m), the numerator of the log2(m) approximation.
+    /// </summary>
+    public const float Log2P2 = 3.390680313e+00F;
+
+    /// <summary>
+    /// The coefficient of m in P(m), the numerator of the log2(m) approximation.
+    /// </summary>
+    public const float Log2P1 = -6.601077914e-01F;
+
+    /// <summary>
+    /// The constant term of P(m), the numerator of the log2(m) approximation.
+    /// </summary>
+    /// <remarks>
+    /// The value is the negated binary32 sum of <see cref="Log2P3"/>, <see cref="Log2P2"/> and <see cref="Log2P1"/> in the
+    /// Horner order. Thus P(1) is exactly zero, and the logarithm of one is exactly zero.
+    /// </remarks>
+    public const float Log2P0 = -2.842810869e+00F;
+
+    /// <summary>
+    /// The coefficient of m in Q(m), the denominator of the log2(m) approximation.
+    /// </summary>
+    public const float Log2Q1 = 2.821249723e+00F;
+
+    /// <summary>
+    /// The constant term of Q(m), the denominator of the log2(m) approximation.
+    /// </summary>
+    public const float Log2Q0 = 6.551014185e-01F;
+
+    /// <summary>
+    /// The coefficient a in N(f) = 1 + a * f + b * f^2. N(f) / N(-f) is a (2,2) rational approximation of 2^f for f in [-1/2, 1/2].
+    /// </summary>
+    /// <remarks>
+    /// The ratio has the symmetry 2^-f = 1 / 2^f, and it gives exactly one at zero.
+    /// A near-minimax fit of the relative error gives a and b.
+    /// </remarks>
+    public const float Exp2A = 3.465714157e-01F;
+
+    /// <summary>
+    /// The coefficient b in N(f) = 1 + a * f + b * f^2, the numerator of the 2^f approximation.
+    /// </summary>
+    public const float Exp2B = 3.993752971e-02F;
+
+    /// <summary>
+    /// The value -2 * <see cref="Exp2A"/>. N(-f) is N(f) - (2 * a * f), so one multiply-add gives the denominator from the numerator.
+    /// </summary>
+    public const float Exp2DenominatorSlope = -6.931428313e-01F;
+
+    /// <summary>
+    /// The binary32 value of 1 / ln(2). <see cref="Exp(float)"/> and the SIMD Exp helpers multiply by it to get the
+    /// base-two exponent.
+    /// </summary>
+    public const float InverseLogTwo = 1.4426950408889634F;
+
+    /// <summary>
+    /// The value 1.5 * 2^23. For a magnitude less than 2^22, the addition of this value rounds a float to an integer with round
+    /// to nearest even. The integer is in the low bits of the sum. The subtraction of this value gives the integer as a float.
+    /// </summary>
+    public const float Exp2RoundingBias = 12582912F;
+
     /// <summary>
     /// Gets the reciprocal of a divisor in two float parts for the vector <c>DivideByReciprocalParts</c> methods.
     /// </summary>
@@ -273,57 +345,55 @@ internal static class Numerics
     /// Approximates the base-two logarithm.
     /// </summary>
     /// <remarks>
-    /// A (2,2) rational approximation gives the result. A sampled measurement gave a maximum absolute error of 3.4e-6
-    /// for inputs from 1e-6 to 1e6.
+    /// A (3,2) rational approximation in the mantissa gives the result. A sampled measurement gave a maximum absolute error of
+    /// 1.3e-6 for inputs from 1e-6 to 1e6.
     /// <para>
     /// The result is equal to each lane of <see cref="Vector128_.Log2(Vector128{float})"/>,
     /// <see cref="Vector256_.Log2(Vector256{float})"/> and <see cref="Vector512_.Log2(Vector512{float})"/>.
-    /// The approximation is not exactly zero at one.
+    /// The logarithm of one is exactly zero.
     /// </para>
     /// </remarks>
     /// <param name="value">A positive, normal and finite value.</param>
     /// <returns>The approximate base-two logarithm.</returns>
     public static float Log2(float value)
     {
-        // The binary32 bits of 2/3, rounded up. The range reduction below removes the exponent of value / (2/3).
-        const int twoThirdsBits = 0x3F2AAAAB;
-
-        // The coefficients of P(x) / Q(x), a (2,2) rational approximation of log2(1 + x) for x in [-1/3, 1/3].
-        // The coefficient with index i multiplies x^i. numerator0 is almost zero because log2(1) is zero.
-        // numerator1 / denominator0 is almost 1 / ln(2), the slope of log2(1 + x) at x = 0.
-        const float numerator0 = -1.8503833400518310E-06F;
-        const float numerator1 = 1.4287160470083755E+00F;
-        const float numerator2 = 7.4245873327820566E-01F;
-        const float denominator0 = 9.9032814277590719E-01F;
-        const float denominator1 = 1.0096718572241148E+00F;
-        const float denominator2 = 1.7409343003366853E-01F;
-
-        // Reduce the range. The arithmetic shift gives the exponent of value / (2/3), so a value less than 2/3 gives a negative
-        // exponent. The subtraction of the exponent leaves a mantissa in [2/3, 4/3), so x = mantissa - 1 is in [-1/3, 1/3].
+        // The binary32 exponent field is in bits 23 to 30, with a bias of 127. The mantissa field is in bits 0 to 22.
+        // The exponent field of one replaces the exponent field. Then the mantissa is in [1, 2).
         int bits = BitConverter.SingleToInt32Bits(value);
-        int exponent = (bits - twoThirdsBits) >> 23;
-        float x = BitConverter.Int32BitsToSingle(bits - (exponent << 23)) - 1F;
-
-        // A (2,2) rational approximation gives log2(1 + x). Horner's scheme starts from the highest coefficient.
-        float numerator = float.MultiplyAddEstimate(numerator2, x, numerator1);
-        numerator = float.MultiplyAddEstimate(numerator, x, numerator0);
-
-        float denominator = float.MultiplyAddEstimate(denominator2, x, denominator1);
-        denominator = float.MultiplyAddEstimate(denominator, x, denominator0);
+        float exponent = (bits >> 23) - 127;
+        float mantissa = BitConverter.Int32BitsToSingle((bits & 0x007FFFFF) | 0x3F800000);
 
         // log2(value) = exponent + log2(mantissa).
-        return (numerator / denominator) + exponent;
+        return Log2Mantissa(mantissa) + exponent;
+    }
+
+    /// <summary>
+    /// Approximates log2(mantissa) for the <see cref="Log2(float)"/> and <see cref="Pow(float, float)"/> paths.
+    /// </summary>
+    /// <param name="mantissa">The mantissa in [1, 2).</param>
+    /// <returns>The approximate logarithm. One gives exactly zero.</returns>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static float Log2Mantissa(float mantissa)
+    {
+        // P(m) / Q(m) is the (3,2) rational approximation of log2(m) that Log2P3 describes. Horner's scheme starts from the
+        // highest coefficient. The SIMD helpers use the same operations in the same order.
+        float numerator = float.MultiplyAddEstimate(Log2P3, mantissa, Log2P2);
+        numerator = float.MultiplyAddEstimate(numerator, mantissa, Log2P1);
+        numerator = float.MultiplyAddEstimate(numerator, mantissa, Log2P0);
+        float denominator = float.MultiplyAddEstimate(mantissa + Log2Q1, mantissa, Log2Q0);
+        return numerator / denominator;
     }
 
     /// <summary>
     /// Approximates two raised to the value.
     /// </summary>
     /// <remarks>
-    /// A (3,3) rational approximation in the fraction gives the result. A sampled measurement gave a maximum relative
-    /// error of 1.9e-7 for inputs from -20 to 20.
+    /// A (2,2) rational approximation in the fraction gives the result. A sampled measurement gave a maximum relative
+    /// error of 5.3e-7 for inputs from -20 to 20.
     /// <para>
-    /// Inputs less than -126 give subnormal results. Inputs less than -150 give zero. Inputs more than 128 give infinity.
-    /// NaN gives NaN. The result is equal to each lane of
+    /// Inputs less than -126 give subnormal results. Inputs of -150 or less give zero. Inputs of 128 or more give infinity.
+    /// NaN gives NaN. Integer inputs give exact powers of two, because the fraction is zero and the approximation gives
+    /// exactly one at zero. The result is equal to each lane of
     /// <see cref="Vector128_.Exp2(Vector128{float})"/>, <see cref="Vector256_.Exp2(Vector256{float})"/> and
     /// <see cref="Vector512_.Exp2(Vector512{float})"/>.
     /// </para>
@@ -332,82 +402,150 @@ internal static class Numerics
     /// <returns>The approximate power of two.</returns>
     public static float Exp2(float value)
     {
-        // The binary32 exponent bias. The bits (k + exponentBias) << 23 give 2^k for an integer k from -126 to 127.
-        const int exponentBias = 127;
-
-        // The coefficients of N(f) / D(f), a (3,3) rational approximation of 2^f for f in [0, 1).
-        // The coefficient with index i multiplies f^i. The coefficient of f^3 in N is one.
-        // N(0) / D(0) is almost 1 and N(1) / D(1) is almost 2. Thus the result is almost continuous where the integer part changes.
-        const float numerator0 = 9.85506591e+01F;
-        const float numerator1 = 4.88687798e+01F;
-        const float numerator2 = 1.01749063e+01F;
-        const float denominator0 = 9.85506633e+01F;
-        const float denominator1 = -1.94414990e+01F;
-        const float denominator2 = -2.22328856e-02F;
-        const float denominator3 = 2.10242958e-01F;
-
-        // The method builds outputs less than 2^-126 at 2^24 times their magnitude. A multiplication by 1 / subnormalScale scales them back.
-        const float subnormalScale = 1 << 24;
-
         if (float.IsNaN(value))
         {
             return value;
         }
 
-        if (value < -150F)
-        {
-            return 0F;
-        }
+        // Inputs less than -151 give zero and inputs more than 129 give infinity. Thus the limits do not change a result.
+        // Build small outputs at 2^32 times their magnitude and large outputs at 2^-8 times their magnitude.
+        // Then each integer is from -125 to 125, and an addition to the exponent field gives a normal result.
+        float exponent = Math.Clamp(value, -151F, 129F);
+        bool low = exponent < -125F;
+        bool high = exponent > 125F;
+        exponent += (low ? 32F : 0F) - (high ? 8F : 0F);
 
-        if (value > 128F)
-        {
-            return float.PositiveInfinity;
-        }
+        // Exp2RoundingBias splits the exponent into an integer and a fraction in [-1/2, 1/2].
+        float sum = exponent + Exp2RoundingBias;
+        float fraction = exponent - (sum - Exp2RoundingBias);
 
-        // Build small outputs at 2^24 times their magnitude and large outputs at half their magnitude.
-        // Then the floor of the exponent is a normal binary32 exponent, from -126 to 127.
-        bool low = value < -126F;
-        bool high = value > 127F;
-        float exponent = value + (low ? 24F : 0F) - (high ? 1F : 0F);
+        // N(f) / N(-f) is the (2,2) rational approximation of 2^f that Exp2A describes. The SIMD helpers use the same operations
+        // in the same order.
+        float numerator = float.MultiplyAddEstimate(Exp2B, fraction, Exp2A);
+        numerator = float.MultiplyAddEstimate(numerator, fraction, 1F);
+        float denominator = float.MultiplyAddEstimate(Exp2DenominatorSlope, fraction, numerator);
 
-        // Split the exponent into an integer power and a fraction in [0, 1). The exponent bits give the power directly.
-        float floor = MathF.Floor(exponent);
-        float power = BitConverter.Int32BitsToSingle(((int)floor + exponentBias) << 23);
-        float fraction = exponent - floor;
+        // The bits of the sum are the bits of Exp2RoundingBias plus the integer. A left shift by 23 moves the integer to the
+        // exponent field and removes the bits of Exp2RoundingBias. The integer addition then multiplies 2^fraction by 2^integer.
+        int bits = BitConverter.SingleToInt32Bits(numerator / denominator) + (BitConverter.SingleToInt32Bits(sum) << 23);
+        float result = BitConverter.Int32BitsToSingle(bits);
 
-        // A (3,3) rational approximation gives 2^fraction. Horner's scheme starts from the highest coefficient.
-        // The highest numerator coefficient is one.
-        float numerator = fraction + numerator2;
-        numerator = float.MultiplyAddEstimate(numerator, fraction, numerator1);
-        numerator = float.MultiplyAddEstimate(numerator, fraction, numerator0);
-
-        float denominator = float.MultiplyAddEstimate(fraction, denominator3, denominator2);
-        denominator = float.MultiplyAddEstimate(denominator, fraction, denominator1);
-        denominator = float.MultiplyAddEstimate(denominator, fraction, denominator0);
-
-        // The numerator is about 100 times the result, so a multiplication by the power first can overflow near the top of
-        // the range. The power is a power of two. Thus the division first gives the same rounded result while it is normal.
-        float result = numerator / denominator * power;
-
-        // Scale the built outputs back to their magnitude.
-        result *= low ? 1F / subnormalScale : 1F;
-        return result * (high ? 2F : 1F);
+        // Scale the built outputs back. The multiplication by 2^-32 rounds a subnormal result one time.
+        // The multiplication by 2^8 gives infinity when the result is too large.
+        result *= low ? 1F / 4294967296F : 1F;
+        return result * (high ? 256F : 1F);
     }
 
     /// <summary>
-    /// Raises a nonnegative value to a nonzero finite exponent with the <see cref="Log2(float)"/> and <see cref="Exp2(float)"/>
+    /// Approximates the natural exponential with the <see cref="Exp2(float)"/> approximation.
+    /// </summary>
+    /// <remarks>
+    /// The result is equal to each lane of <see cref="Vector128_.Exp(Vector128{float})"/>,
+    /// <see cref="Vector256_.Exp(Vector256{float})"/> and <see cref="Vector512_.Exp(Vector512{float})"/>.
+    /// </remarks>
+    /// <param name="value">The natural logarithm of the output.</param>
+    /// <returns>The approximate exponential.</returns>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public static float Exp(float value)
+    {
+        // e^x = 2^(x / ln(2)). The SIMD helpers use the same binary32 multiplier.
+        return Exp2(value * InverseLogTwo);
+    }
+
+    /// <summary>
+    /// Approximates the natural logarithm with the <see cref="Log2(float)"/> approximation.
+    /// </summary>
+    /// <param name="value">A positive, normal and finite value.</param>
+    /// <returns>The approximate natural logarithm.</returns>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public static float Log(float value)
+    {
+        // ln(x) = log2(x) * ln(2).
+        const float logTwo = 0.6931471805599453F;
+        return Log2(value) * logTwo;
+    }
+
+    /// <summary>
+    /// Approximates the base-ten logarithm with the <see cref="Log2(float)"/> approximation.
+    /// </summary>
+    /// <param name="value">A positive, normal and finite value.</param>
+    /// <returns>The approximate base-ten logarithm.</returns>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public static float Log10(float value)
+    {
+        // log10(x) = log2(x) * log10(2).
+        const float logTenOfTwo = 0.3010299956639812F;
+        return Log2(value) * logTenOfTwo;
+    }
+
+    /// <summary>
+    /// Approximates the cube root of a signed value with the <see cref="Pow(float, float)"/> approximation and one
+    /// Newton step.
+    /// </summary>
+    /// <remarks>
+    /// With fused multiply-add, a sampled measurement gave a maximum error of 0.73 units in the last place for inputs
+    /// from 1e-30 to 1e30.
+    /// </remarks>
+    /// <param name="value">The value. Zero, infinity and NaN keep their value.</param>
+    /// <returns>The approximate cube root, with the sign of <paramref name="value"/>.</returns>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public static float Cbrt(float value)
+    {
+        // The cube root is an odd function. Pow accepts only nonnegative bases, so it gets the magnitude.
+        float magnitude = MathF.Abs(value);
+        float root = Pow(magnitude, 1F / 3F);
+
+        // Pow gives an error of several units in the last place, because the exponent 1/3 multiplies the Log2 error.
+        // A sampled measurement gave up to 47 units for inputs from 1e-30 to 1e30. Some callers cube the root again, for
+        // example XybTransform for the XYB biases. Cubing makes the error three times larger.
+        // Thus one Newton step for r^3 - x refines the root: r' = r - (r^3 - x) / (3 * r^2).
+        // The fused multiply-add keeps the residual r^3 - x accurate, because r^3 and x are almost equal.
+        // Zero, infinity and NaN roots are exact or have no residual, so they skip the step. Finite nonzero roots are
+        // always normal, because the smallest subnormal input has a root near 1e-15.
+        if (float.IsNormal(root))
+        {
+            float square = root * root;
+            float residual = MathF.FusedMultiplyAdd(square, root, -magnitude);
+            root -= residual / (3F * square);
+        }
+
+        return MathF.CopySign(root, value);
+    }
+
+    /// <summary>
+    /// Raises a nonnegative value to a nonzero exponent with the <see cref="Log2(float)"/> and <see cref="Exp2(float)"/>
     /// approximations.
     /// </summary>
     /// <remarks>
     /// The result is equal to each lane of <see cref="Vector128_.Pow(Vector128{float}, float)"/>,
     /// <see cref="Vector256_.Pow(Vector256{float}, float)"/> and <see cref="Vector512_.Pow(Vector512{float}, float)"/>.
-    /// Thus a scalar remainder gives the same result as a SIMD block.
+    /// Thus a scalar remainder gives the same result as a SIMD block. One gives exactly one.
+    /// Infinite and NaN exponents give the IEEE results.
     /// </remarks>
     /// <param name="value">The nonnegative base.</param>
-    /// <param name="exponent">The nonzero finite exponent.</param>
+    /// <param name="exponent">The nonzero exponent.</param>
     /// <returns>The approximate power. The result can be zero, infinity or NaN.</returns>
     public static float Pow(float value, float exponent)
     {
+        if (!float.IsFinite(exponent))
+        {
+            // An infinite power depends only on whether the base is below, equal to or above one. Thus no logarithm is
+            // necessary, and the Log2 error cannot move a base near one to the wrong side of one. One gives one for all
+            // exponents, NaN included. A NaN exponent gives NaN for all other bases, and a NaN base stays NaN.
+            // A negative infinite exponent reverses zero and infinity.
+            if (value == 1F || float.IsNaN(exponent))
+            {
+                return value == 1F ? 1F : exponent;
+            }
+
+            if (float.IsNaN(value))
+            {
+                return value;
+            }
+
+            return (value < 1F) == (exponent < 0F) ? float.PositiveInfinity : 0F;
+        }
+
         const float subnormalScale = 1 << 24;
 
         // Zero gives the same result as the SIMD helpers for both zero signs: zero, or infinity for a negative exponent.
@@ -421,14 +559,18 @@ internal static class Numerics
             return exponent < 0F ? 0F : value;
         }
 
-        if (value == 1F || float.IsNaN(value))
+        if (float.IsNaN(value))
         {
             return value;
         }
 
-        // Normalize subnormal bases before the logarithm. Subtract the scale exponent after the logarithm.
+        // Normalize subnormal bases before the logarithm. The exponent bias of a subnormal base also removes the scale
+        // exponent 24. Thus the logarithm adds the mantissa logarithm and the exponent with one rounding, as vgetexpps and
+        // vgetmantps in the AVX-512 SIMD logarithm do. For a normal base, the logarithm is equal to Log2.
         bool small = BitConverter.SingleToUInt32Bits(value) < 0x00800000;
-        float logarithm = Log2(small ? value * subnormalScale : value) - (small ? 24F : 0F);
+        int bits = BitConverter.SingleToInt32Bits(small ? value * subnormalScale : value);
+        float mantissa = BitConverter.Int32BitsToSingle((bits & 0x007FFFFF) | 0x3F800000);
+        float logarithm = Log2Mantissa(mantissa) + ((bits >> 23) - (small ? 151 : 127));
         return Exp2(logarithm * exponent);
     }
 
@@ -441,16 +583,32 @@ internal static class Numerics
     public static double Pow3(double x) => x * x * x;
 
     /// <summary>
-    /// Computes the natural logarithm of one plus a finite nonnegative value.
+    /// Approximates the natural logarithm of one plus a finite nonnegative value with the <see cref="Log(float)"/> approximation.
     /// </summary>
     /// <param name="value">The value to add to one.</param>
-    /// <returns>The natural logarithm of one plus <paramref name="value"/>.</returns>
+    /// <returns>The approximate natural logarithm of one plus <paramref name="value"/>.</returns>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public static float Log1P(float value)
+    {
+        // The addition of one can remove low bits of the value. Thus the result adds their first-order contribution to the
+        // logarithm. Then a small positive value does not become zero when the sum rounds to one. The logarithm of one is
+        // exactly zero.
+        float sum = 1F + value;
+        return Log(sum) + ((value - (sum - 1F)) / sum);
+    }
+
+    /// <summary>
+    /// Approximates the natural logarithm of one plus a finite nonnegative value with the <see cref="Log(float)"/> approximation.
+    /// </summary>
+    /// <param name="value">The value to add to one.</param>
+    /// <returns>The approximate natural logarithm of one plus <paramref name="value"/>.</returns>
     public static double Log1P(double value)
     {
-        // Adding one can discard low bits of value. Add their first-order contribution to the logarithm
-        // so a small positive value does not become zero when the sum rounds to one.
+        // The addition of one can remove low bits of the value. Thus the result adds their first-order contribution to the
+        // logarithm. Then a small positive value does not become zero when the sum rounds to one. The logarithm of one is
+        // exactly zero.
         double sum = 1.0 + value;
-        return Math.Log(sum) + ((value - (sum - 1.0)) / sum);
+        return Log((float)sum) + ((value - (sum - 1.0)) / sum);
     }
 
     /// <summary>
@@ -469,7 +627,7 @@ internal static class Numerics
         float exponentDenominator = 2 * Pow2(sigma);
 
         float left = numerator / denominator;
-        float right = MathF.Exp(exponentNumerator / exponentDenominator);
+        float right = Exp(exponentNumerator / exponentDenominator);
 
         return left * right;
     }

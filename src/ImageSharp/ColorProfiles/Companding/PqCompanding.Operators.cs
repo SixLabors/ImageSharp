@@ -43,6 +43,11 @@ public static partial class PqCompanding
     private const float RationalOffset = 0.1640625F;
 
     /// <summary>
+    /// Converts a base-two logarithm to the natural logarithm divided by the PQ outer exponent: ln(2) / M.
+    /// </summary>
+    private const float LogarithmScale = 0.6931471805599453F / M;
+
+    /// <summary>
     /// The degree-1 expm1 coefficient: the reciprocal of 1 factorial.
     /// </summary>
     private const float Expm1FirstCoefficient = 1F;
@@ -101,13 +106,18 @@ public static partial class PqCompanding
     internal static float ExpandMagnitude(float value)
     {
         // Write x^(1/M) as 1+d. Evaluating expm1(log(x)/M) retains the small root offset before the PQ rational amplifies it.
-        // The SIMD logarithm gives the same result as the SIMD overloads. Thus a remainder pixel does not depend on the row length.
-        float logarithm = Vector128.Log(Vector128.CreateScalarUnsafe(value)).ToScalar() / M;
+        // ln(x) / M is log2(x) * ln(2) / M. Numerics.Log2 gives the same result as each lane of the SIMD overloads.
+        // Thus a remainder pixel does not depend on the row length.
+        float logarithm = Numerics.Log2(value) * LogarithmScale;
 
         // Positive-light PQ has log(C1) <= logarithm < log(C2/C3), or approximately [-0.179202,0.008741].
         // The degree-seven expm1 series has truncation error below 2.661e-11 on that interval, before float rounding.
         // For smaller finite inputs the series remains monotone and the numerator floor supplies zero light.
-        // Log(0) is negative infinity: Horner yields d=-infinity, so the floored numerator divided by infinity is still zero.
+        // Zero and subnormal inputs give a logarithm from about -149 * ln(2) / M to -126 * ln(2) / M. The AVX-512 SIMD
+        // logarithm gives negative infinity for zero. All of these give d < -RationalOffset, so the floored numerator gives zero light.
+        // Without AVX-512, NaN and infinity give a finite logarithm more than log(C2/C3). The AVX-512 SIMD logarithm gives
+        // NaN for NaN and infinity for infinity.
+        // Thus the ratio below is negative or NaN, and the result is NaN.
         float polynomial = Expm1SeventhCoefficient;
         polynomial = float.MultiplyAddEstimate(polynomial, logarithm, Expm1SixthCoefficient);
         polynomial = float.MultiplyAddEstimate(polynomial, logarithm, Expm1FifthCoefficient);
@@ -141,7 +151,7 @@ public static partial class PqCompanding
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     internal static Vector128<float> ExpandMagnitude(Vector128<float> value)
     {
-        Vector128<float> logarithm = Vector128.Divide(Vector128.Log(value), Vector128.Create(M));
+        Vector128<float> logarithm = Vector128.Multiply(Vector128_.Log2(value), Vector128.Create(LogarithmScale));
 
         // Each lane evaluates the same degree-seven expm1 series as the scalar path. No component widens or uses a lane loop.
         Vector128<float> polynomial = Vector128.Create(Expm1SeventhCoefficient);
@@ -173,7 +183,7 @@ public static partial class PqCompanding
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     internal static Vector256<float> ExpandMagnitude(Vector256<float> value)
     {
-        Vector256<float> logarithm = Vector256.Divide(Vector256.Log(value), Vector256.Create(M));
+        Vector256<float> logarithm = Vector256.Multiply(Vector256_.Log2(value), Vector256.Create(LogarithmScale));
 
         // Each lane evaluates the same degree-seven expm1 series as the scalar path. No component widens or uses a lane loop.
         Vector256<float> polynomial = Vector256.Create(Expm1SeventhCoefficient);
@@ -205,7 +215,7 @@ public static partial class PqCompanding
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     internal static Vector512<float> ExpandMagnitude(Vector512<float> value)
     {
-        Vector512<float> logarithm = Vector512.Divide(Vector512.Log(value), Vector512.Create(M));
+        Vector512<float> logarithm = Vector512.Multiply(Vector512_.Log2(value), Vector512.Create(LogarithmScale));
 
         // Each lane evaluates the same degree-seven expm1 series as the scalar path. No component widens or uses a lane loop.
         Vector512<float> polynomial = Vector512.Create(Expm1SeventhCoefficient);

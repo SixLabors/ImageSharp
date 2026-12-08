@@ -544,7 +544,7 @@ internal readonly struct Av1TileEncoder : IAv1TileWriter
                 double step = Av1QuantizationLookup.GetDcQuant(segmentQIndex, quantization.DeltaQDc[0], bitDepth) /
                     (double)(1 << (2 + (2 * (int)bitDepth)));
 
-                quantizerFactors[segmentId] = Math.Max((int)(Math.Pow(step, 1.25) * 5.12), 8);
+                quantizerFactors[segmentId] = Math.Max((int)(Numerics.Pow((float)step, 1.25F) * 5.12), 8);
             }
         }
 

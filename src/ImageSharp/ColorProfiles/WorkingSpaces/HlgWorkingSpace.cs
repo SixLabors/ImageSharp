@@ -46,13 +46,25 @@ public sealed partial class HlgWorkingSpace : RgbWorkingSpace
 
         // BT.2100's extended luminance model also covers peaks outside the usual 400–2000 cd/m² interval.
         // Prepare both directions in their defined order so compression does not add a rounded reciprocal of the expansion gamma.
+        // 1.111^log2(peak / 1000) is (peak / 1000)^log2(1.111). One power of the relative peak has fewer roundings than two
+        // powers or a logarithm and a power. Pow accepts subnormal relative peaks. A positive peak less than about 7e-43
+        // gives a relative peak of zero. Then the peak and 1000 get separate powers, so the gamma does not become zero.
+        float exponent = Numerics.Log2(1.111F);
         float relativePeak = peakLuminance / 1000F;
+        float inverseGamma;
+        if (relativePeak > 0F)
+        {
+            this.SystemGamma = 1.2F * Numerics.Pow(relativePeak, exponent);
+            inverseGamma = (1F / 1.2F) * Numerics.Pow(relativePeak, -exponent);
+        }
+        else
+        {
+            float scale = Numerics.Pow(1000F, exponent);
+            float peakPower = Numerics.Pow(peakLuminance, exponent);
+            this.SystemGamma = 1.2F * (peakPower / scale);
+            inverseGamma = (1F / 1.2F) * (scale / peakPower);
+        }
 
-        // Retain the float setup rounding used by libjxl for representable ratios. A cold double fallback prevents a tiny
-        // positive peak from becoming zero before Log2. Pixel transfer and luminance arithmetic remain single precision.
-        float logPeak = relativePeak > 0F ? MathF.Log2(relativePeak) : (float)Math.Log2((double)peakLuminance / 1000D);
-        this.SystemGamma = 1.2F * MathF.Pow(1.111F, logPeak);
-        float inverseGamma = (1F / 1.2F) * MathF.Pow(1.111F, -logPeak);
         Matrix4x4 matrix = this.RgbToCieXyzMatrix;
         Vector3 luminance = new(matrix.M12, matrix.M22, matrix.M32);
         this.expand = new(new OotfOperator(this.SystemGamma, luminance));

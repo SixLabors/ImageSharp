@@ -40,8 +40,7 @@ internal static partial class TensorPrimitives_
                 : exponent == 1F ? PowerKind.Identity
                 : exponent == 2F ? PowerKind.Square
                 : exponent == 3F ? PowerKind.Cube
-                : !float.IsFinite(exponent) ? PowerKind.NonFinite
-                : PowerKind.Finite;
+                : PowerKind.General;
         }
 
         /// <summary>
@@ -70,14 +69,10 @@ internal static partial class TensorPrimitives_
             Cube,
 
             /// <summary>
-            /// Nonfinite exponents use IEEE comparisons without evaluating a logarithm.
+            /// All other exponents use the shared power approximation. These include the infinite and NaN exponents, which get
+            /// the IEEE results.
             /// </summary>
-            NonFinite,
-
-            /// <summary>
-            /// Other finite exponents use the logarithm and exponential approximations.
-            /// </summary>
-            Finite
+            General
         }
 
         /// <summary>
@@ -103,8 +98,6 @@ internal static partial class TensorPrimitives_
                     return value * value;
                 case PowerKind.Cube:
                     return value * value * value;
-                case PowerKind.NonFinite:
-                    return MathF.Pow(value, state.Exponent);
             }
 
             // Use the SIMD approximation in scalar remainders too. A pixel's result must not depend on row length or SIMD support.
@@ -127,28 +120,6 @@ internal static partial class TensorPrimitives_
                     return value * value * value;
             }
 
-            if (state.Kind == PowerKind.NonFinite)
-            {
-                // Infinite powers depend only on whether the base is below, equal to, or above one.
-                // A negative infinite exponent reverses zero and infinity. No lane needs scalar power evaluation.
-                Vector128<float> below = Vector128.Create(state.Exponent < 0F ? float.PositiveInfinity : 0F);
-                Vector128<float> above = Vector128.Create(state.Exponent < 0F ? 0F : float.PositiveInfinity);
-                Vector128<float> special = Vector128.ConditionalSelect(Vector128.LessThan(value, Vector128<float>.One), below, above);
-                special = Vector128.ConditionalSelect(Vector128.Equals(value, Vector128<float>.One), Vector128<float>.One, special);
-
-                // NaN bases remain NaN. A NaN exponent also returns NaN, except that positive one always returns one.
-                special = Vector128.ConditionalSelect(Vector128.Equals(value, value), special, value);
-                if (float.IsNaN(state.Exponent))
-                {
-                    special = Vector128.ConditionalSelect(
-                        Vector128.Equals(value, Vector128<float>.One),
-                        Vector128<float>.One,
-                        Vector128.Create(state.Exponent));
-                }
-
-                return special;
-            }
-
             return Vector128_.Pow(value, state.Exponent);
         }
 
@@ -168,28 +139,6 @@ internal static partial class TensorPrimitives_
                     return value * value * value;
             }
 
-            if (state.Kind == PowerKind.NonFinite)
-            {
-                // Infinite powers depend only on whether the base is below, equal to, or above one.
-                // A negative infinite exponent reverses zero and infinity. No lane needs scalar power evaluation.
-                Vector256<float> below = Vector256.Create(state.Exponent < 0F ? float.PositiveInfinity : 0F);
-                Vector256<float> above = Vector256.Create(state.Exponent < 0F ? 0F : float.PositiveInfinity);
-                Vector256<float> special = Vector256.ConditionalSelect(Vector256.LessThan(value, Vector256<float>.One), below, above);
-                special = Vector256.ConditionalSelect(Vector256.Equals(value, Vector256<float>.One), Vector256<float>.One, special);
-
-                // NaN bases remain NaN. A NaN exponent also returns NaN, except that positive one always returns one.
-                special = Vector256.ConditionalSelect(Vector256.Equals(value, value), special, value);
-                if (float.IsNaN(state.Exponent))
-                {
-                    special = Vector256.ConditionalSelect(
-                        Vector256.Equals(value, Vector256<float>.One),
-                        Vector256<float>.One,
-                        Vector256.Create(state.Exponent));
-                }
-
-                return special;
-            }
-
             return Vector256_.Pow(value, state.Exponent);
         }
 
@@ -207,28 +156,6 @@ internal static partial class TensorPrimitives_
                     return value * value;
                 case PowerKind.Cube:
                     return value * value * value;
-            }
-
-            if (state.Kind == PowerKind.NonFinite)
-            {
-                // Infinite powers depend only on whether the base is below, equal to, or above one.
-                // A negative infinite exponent reverses zero and infinity. No lane needs scalar power evaluation.
-                Vector512<float> below = Vector512.Create(state.Exponent < 0F ? float.PositiveInfinity : 0F);
-                Vector512<float> above = Vector512.Create(state.Exponent < 0F ? 0F : float.PositiveInfinity);
-                Vector512<float> special = Vector512.ConditionalSelect(Vector512.LessThan(value, Vector512<float>.One), below, above);
-                special = Vector512.ConditionalSelect(Vector512.Equals(value, Vector512<float>.One), Vector512<float>.One, special);
-
-                // NaN bases remain NaN. A NaN exponent also returns NaN, except that positive one always returns one.
-                special = Vector512.ConditionalSelect(Vector512.Equals(value, value), special, value);
-                if (float.IsNaN(state.Exponent))
-                {
-                    special = Vector512.ConditionalSelect(
-                        Vector512.Equals(value, Vector512<float>.One),
-                        Vector512<float>.One,
-                        Vector512.Create(state.Exponent));
-                }
-
-                return special;
             }
 
             return Vector512_.Pow(value, state.Exponent);

@@ -317,9 +317,9 @@ internal static partial class Av1IntraSuperblockEncoder
                 true,
                 features);
 
-            features[25] = float.LogP1(statistics.Rate);
-            features[26] = float.LogP1(statistics.Distortion);
-            features[27] = float.LogP1(statistics.Cost);
+            features[25] = Numerics.Log1P(statistics.Rate);
+            features[26] = Numerics.Log1P(statistics.Distortion);
+            features[27] = Numerics.Log1P(statistics.Cost);
             float score = 0F;
             for (int index = 0; index < 28; index++)
             {

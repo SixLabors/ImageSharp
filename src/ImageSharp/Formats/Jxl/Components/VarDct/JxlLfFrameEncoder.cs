@@ -126,7 +126,7 @@ internal sealed class JxlLfFrameEncoder : IDisposable
 
             // The step of a channel is the quantizer times the factor of its component and of its halving count. The count is the sum
             // of the shifts, limited to 16 and less one when it is positive. The float products are truncated to integers, as in libjxl.
-            float quantizer = .25F * MathF.Pow(lfDistance, 1.2F);
+            float quantizer = .25F * Numerics.Pow(lfDistance, 1.2F);
             this.quantizers = new int[this.channels.Count];
             for (int i = 0; i < this.channels.Count; i++)
             {

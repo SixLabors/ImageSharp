@@ -1021,19 +1021,15 @@ internal static partial class Av1IntraSuperblockEncoder
             }
         }
 
-        // The loop approximates each exponential through the IEEE exponent field, after it subtracts the maximum. The correction
-        // calibrates this approximation. The clamp at -10 prevents underflow. The scaled value rounds to the nearest integer, ties to
-        // even. The sixteen values sum in four lanes: lane j adds values j, j + 4, j + 8 and j + 12 in turn. Then lanes 0 and 2 and
-        // lanes 1 and 3 add before the two sums add. This order gives the same float sum as a four-lane vector sum on x64.
-        const float exponentScale = (1 << 23) / 0.69314718056F;
-        const int exponentBias = 127 << 23;
-        const int exponentialCorrection = 60801;
+        // The loop gets each exponential after it subtracts the maximum, so each value is in (0, 1]. The clamp at -10 keeps the
+        // smallest value at e^-10. The sixteen values sum in four lanes: lane j adds values j, j + 4, j + 8 and j + 12 in turn.
+        // Then lanes 0 and 2 and lanes 1 and 3 add before the two sums add. This order gives the same float sum as a four-lane
+        // vector sum on x64.
         InlineArray4<float> laneStorage = default;
         Span<float> lanes = laneStorage;
         for (int index = 0; index < 16; index++)
         {
-            float normalized = MathF.Max(scores[index] - maximum, -10F);
-            float score = BitConverter.Int32BitsToSingle((int)MathF.Round(normalized * exponentScale) + exponentBias - exponentialCorrection);
+            float score = Numerics.Exp(MathF.Max(scores[index] - maximum, -10F));
             scores[index] = score;
             lanes[index & 3] = index < 4 ? score : lanes[index & 3] + score;
         }

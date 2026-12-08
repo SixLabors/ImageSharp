@@ -64,71 +64,39 @@ internal static class Vector512_
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public static Vector512<float> Exp2(Vector512<float> value)
     {
-        // The binary32 exponent bias. The bits (k + exponentBias) << 23 give 2^k for an integer k from -126 to 127.
-        const int exponentBias = 127;
-
-        // The coefficients of N(f) / D(f), a (3,3) rational approximation of 2^f for f in [0, 1).
-        // The coefficient with index i multiplies f^i. The coefficient of f^3 in N is one.
-        // N(0) / D(0) is almost 1 and N(1) / D(1) is almost 2. Thus the result is almost continuous where the integer part changes.
-        const float numerator0 = 9.85506591e+01F;
-        const float numerator1 = 4.88687798e+01F;
-        const float numerator2 = 1.01749063e+01F;
-        const float denominator0 = 9.85506633e+01F;
-        const float denominator1 = -1.94414990e+01F;
-        const float denominator2 = -2.22328856e-02F;
-        const float denominator3 = 2.10242958e-01F;
-
-        // The method builds outputs less than 2^-126 at 2^24 times their magnitude. A multiplication by subnormalScale (2^-24) scales them back.
-        const float subnormalScale = 1F / (1 << 24);
-
-        Vector512<float> normal = Vector512.GreaterThanOrEqual(value, Vector512.Create(-126F))
-            & Vector512.LessThanOrEqual(value, Vector512.Create(127F));
-        bool hasSpecial = normal.AsUInt32() != Vector512<uint>.AllBitsSet;
-        Vector512<float> exponent = value;
-        Vector512<float> low = default;
-        Vector512<float> high = default;
-        if (hasSpecial)
+        if (Avx512DQ.IsSupported)
         {
-            // Build small outputs at 2^24 times their magnitude and large outputs at half their magnitude.
-            // Then the floor of each kept exponent is a normal binary32 exponent, from -126 to 127.
-            low = Vector512.LessThan(value, Vector512.Create(-126F));
-            high = Vector512.GreaterThan(value, Vector512.Create(127F));
-            exponent += Vector512.ConditionalSelect(low, Vector512.Create(24F), Vector512<float>.Zero);
-            exponent -= Vector512.ConditionalSelect(high, Vector512<float>.One, Vector512<float>.Zero);
+            // vreduceps with control 0x08 gives value - round(value), with round to nearest even. The fraction is in [-1/2, 1/2].
+            // The fraction of an infinity is zero and the fraction of NaN is NaN. The subtraction then gives the integer exactly.
+            // vscalefps multiplies by 2^integer with one rounding. Thus it gives subnormal results, zero, infinity and NaN directly.
+            Vector512<float> reduced = Avx512DQ.Reduce(value, 0x08);
+            return Avx512F.Scale(Exp2Fraction(reduced), value - reduced);
         }
 
-        // Split each lane into an integer power and a fraction in [0, 1), as the scalar form does. The exponent bits give the
-        // power directly. After the low and high adjustments, lanes from -150 to 128 have floors from -126 to 127.
-        // Thus ConvertToInt32Native needs no saturation correction. NaN and out-of-range lanes give undefined powers here.
-        // The selections below replace their results.
-        Vector512<float> floor = Vector512.Floor(exponent);
-        Vector512<float> power = Vector512.ShiftLeft(Vector512.ConvertToInt32Native(floor) + Vector512.Create(exponentBias), 23).AsSingle();
-        Vector512<float> fraction = exponent - floor;
-
-        // A (3,3) rational approximation gives 2^fraction. Horner's scheme starts from the highest coefficient.
-        // The highest numerator coefficient is one.
-        Vector512<float> numerator = fraction + Vector512.Create(numerator2);
-        numerator = Vector512.MultiplyAddEstimate(numerator, fraction, Vector512.Create(numerator1));
-        numerator = Vector512.MultiplyAddEstimate(numerator, fraction, Vector512.Create(numerator0));
-
-        Vector512<float> denominator = Vector512.MultiplyAddEstimate(fraction, Vector512.Create(denominator3), Vector512.Create(denominator2));
-        denominator = Vector512.MultiplyAddEstimate(denominator, fraction, Vector512.Create(denominator1));
-        denominator = Vector512.MultiplyAddEstimate(denominator, fraction, Vector512.Create(denominator0));
-
-        // The numerator is about 100 times the result, so a multiplication by the power first can overflow near the top of
-        // the range. The power is a power of two. Thus the division first gives the same rounded result while it is normal.
-        Vector512<float> result = numerator / denominator * power;
-        if (hasSpecial)
+        // An input in [-125, 125] gives an integer from -125 to 125, and 2^fraction is approximately in [2^-0.5, 2^0.5].
+        // Thus an addition of the integer to the exponent field gives a normal result. NaN fails the comparison.
+        // One test for each block selects the fast path. Thus the fast path has no special handling.
+        if (Vector512.LessThanOrEqualAll(Vector512.Abs(value), Vector512.Create(125F)))
         {
-            // Scale the built outputs back. Then set lanes less than -150 to zero, lanes more than 128 to infinity, and NaN lanes to NaN.
-            result *= Vector512.ConditionalSelect(low, Vector512.Create(subnormalScale), Vector512<float>.One);
-            result *= Vector512.ConditionalSelect(high, Vector512.Create(2F), Vector512<float>.One);
-            result = Vector512.ConditionalSelect(Vector512.LessThan(value, Vector512.Create(-150F)), Vector512<float>.Zero, result);
-            result = Vector512.ConditionalSelect(Vector512.GreaterThan(value, Vector512.Create(128F)), Vector512.Create(float.PositiveInfinity), result);
-            result = Vector512.ConditionalSelect(Vector512.Equals(value, value), result, value);
+            return Exp2Normal(value);
         }
 
-        return result;
+        // The result of MinNative and MaxNative for a NaN lane depends on the platform. The last selection sets NaN lanes to NaN.
+        // Inputs less than -151 give zero and inputs more than 129 give infinity. Thus the limits do not change a result.
+        // Build small outputs at 2^32 times their magnitude and large outputs at 2^-8 times their magnitude.
+        // Then each integer is in the normal range above.
+        Vector512<float> exponent = Vector512.MinNative(Vector512.Create(129F), Vector512.MaxNative(Vector512.Create(-151F), value));
+        Vector512<float> low = Vector512.LessThan(exponent, Vector512.Create(-125F));
+        Vector512<float> high = Vector512.GreaterThan(exponent, Vector512.Create(125F));
+        exponent += Vector512.ConditionalSelect(low, Vector512.Create(32F), Vector512<float>.Zero);
+        exponent -= Vector512.ConditionalSelect(high, Vector512.Create(8F), Vector512<float>.Zero);
+
+        // Scale the built outputs back. The multiplication by 2^-32 rounds a subnormal result one time, as vscalefps does.
+        // The multiplication by 2^8 gives infinity when the result is too large. Then set NaN lanes to NaN.
+        Vector512<float> result = Exp2Normal(exponent);
+        result *= Vector512.ConditionalSelect(low, Vector512.Create(1F / 4294967296F), Vector512<float>.One);
+        result *= Vector512.ConditionalSelect(high, Vector512.Create(256F), Vector512<float>.One);
+        return Vector512.ConditionalSelect(Vector512.Equals(value, value), result, value);
     }
 
     /// <summary>
@@ -139,110 +107,179 @@ internal static class Vector512_
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public static Vector512<float> Exp(Vector512<float> value)
     {
-        const float InverseLogTwo = 1.4426950408889634F;
-        return Exp2(value * Vector512.Create(InverseLogTwo));
+        // e^x = 2^(x / ln(2)). The multiplier is the same as in Numerics.Exp. Thus each lane is equal to the scalar result.
+        return Exp2(value * Vector512.Create(Numerics.InverseLogTwo));
     }
 
     /// <summary>
     /// Approximates base-two logarithms in single-precision SIMD lanes.
     /// </summary>
     /// <param name="value">The positive, normal and finite values.</param>
-    /// <returns>The approximate logarithms. The approximation is not exactly zero at one.</returns>
+    /// <returns>The approximate logarithms. The logarithm of one is exactly zero.</returns>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public static Vector512<float> Log2(Vector512<float> value)
     {
-        // The binary32 bits of 2/3, rounded up. The range reduction below removes the exponent of value / (2/3).
-        const int twoThirdsBits = 0x3F2AAAAB;
+        if (Avx512F.IsSupported)
+        {
+            // vgetmantps with control 0x04 gives the mantissa of the magnitude in [1, 2). vgetexpps gives the unbiased exponent.
+            // For positive normal values, these are the same as the results of the bit operations below.
+            // The AVX-512 Pow path also uses this path for zero, subnormal, infinite and NaN values. vgetexpps gives negative
+            // infinity for zero, positive infinity for infinity and the exact exponent of a subnormal value. NaN stays NaN.
+            return Log2Mantissa(Avx512F.GetMantissa(value, 0x04)) + Avx512F.GetExponent(value);
+        }
 
-        // The coefficients of P(x) / Q(x), a (2,2) rational approximation of log2(1 + x) for x in [-1/3, 1/3].
-        // The coefficient with index i multiplies x^i. numerator0 is almost zero because log2(1) is zero.
-        // numerator1 / denominator0 is almost 1 / ln(2), the slope of log2(1 + x) at x = 0.
-        const float numerator0 = -1.8503833400518310E-06F;
-        const float numerator1 = 1.4287160470083755E+00F;
-        const float numerator2 = 7.4245873327820566E-01F;
-        const float denominator0 = 9.9032814277590719E-01F;
-        const float denominator1 = 1.0096718572241148E+00F;
-        const float denominator2 = 1.7409343003366853E-01F;
-
-        // Reduce the range, as the scalar form does. The arithmetic shift gives the exponent of value / (2/3).
-        // The subtraction of the exponent leaves a mantissa in [2/3, 4/3), so x = mantissa - 1 is in [-1/3, 1/3].
+        // The binary32 exponent field is in bits 23 to 30, with a bias of 127. The mantissa field is in bits 0 to 22.
+        // The exponent field of one replaces the exponent field. Then the mantissa is in [1, 2).
         Vector512<int> bits = value.AsInt32();
-        Vector512<int> exponent = Vector512.ShiftRightArithmetic(bits - Vector512.Create(twoThirdsBits), 23);
-        Vector512<float> x = (bits - Vector512.ShiftLeft(exponent, 23)).AsSingle() - Vector512<float>.One;
-
-        // A (2,2) rational approximation gives log2(1 + x). Horner's scheme starts from the highest coefficient.
-        Vector512<float> numerator = Vector512.MultiplyAddEstimate(Vector512.Create(numerator2), x, Vector512.Create(numerator1));
-        numerator = Vector512.MultiplyAddEstimate(numerator, x, Vector512.Create(numerator0));
-
-        Vector512<float> denominator = Vector512.MultiplyAddEstimate(Vector512.Create(denominator2), x, Vector512.Create(denominator1));
-        denominator = Vector512.MultiplyAddEstimate(denominator, x, Vector512.Create(denominator0));
+        Vector512<float> exponent = Vector512.ConvertToSingle(Vector512.ShiftRightArithmetic(bits, 23) - Vector512.Create(127));
+        Vector512<float> mantissa = ((bits & Vector512.Create(0x007FFFFF)) | Vector512.Create(0x3F800000)).AsSingle();
 
         // log2(value) = exponent + log2(mantissa).
-        return (numerator / denominator) + Vector512.ConvertToSingle(exponent);
+        return Log2Mantissa(mantissa) + exponent;
     }
 
     /// <summary>
-    /// Raises nonnegative values to a nonzero finite power with single-precision SIMD log2 and exp2 approximations.
+    /// Raises nonnegative values to a nonzero power with single-precision SIMD log2 and exp2 approximations.
+    /// Infinite and NaN exponents give the IEEE results.
     /// </summary>
     /// <param name="value">The nonnegative bases.</param>
-    /// <param name="exponent">The nonzero finite exponent shared by every component.</param>
+    /// <param name="exponent">The nonzero exponent shared by every component.</param>
     /// <returns>The powers in the original lane order.</returns>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public static Vector512<float> Pow(Vector512<float> value, float exponent)
     {
+        if (!float.IsFinite(exponent))
+        {
+            // An infinite power depends only on whether the base is below, equal to or above one. Thus no lane needs a
+            // logarithm, and the Log2 error cannot move a base near one to the wrong side of one. A negative infinite
+            // exponent reverses zero and infinity.
+            Vector512<float> below = Vector512.Create(exponent < 0F ? float.PositiveInfinity : 0F);
+            Vector512<float> above = Vector512.Create(exponent < 0F ? 0F : float.PositiveInfinity);
+            Vector512<float> special = Vector512.ConditionalSelect(Vector512.LessThan(value, Vector512<float>.One), below, above);
+
+            // NaN bases stay NaN. A NaN exponent gives NaN for all other bases. One gives one for all exponents, NaN included.
+            special = Vector512.ConditionalSelect(Vector512.Equals(value, value), special, value);
+            if (float.IsNaN(exponent))
+            {
+                special = Vector512.Create(exponent);
+            }
+
+            return Vector512.ConditionalSelect(Vector512.Equals(value, Vector512<float>.One), Vector512<float>.One, special);
+        }
+
+        if (Avx512DQ.IsSupported)
+        {
+            // Log2 gives negative infinity for zero, positive infinity for infinity and NaN for NaN. It also gives the
+            // logarithms of subnormal values. Exp2 then applies the IEEE results for a nonzero finite exponent.
+            // The logarithm of one is exactly zero, and 2^0 is exactly one.
+            return Exp2(Log2(value) * Vector512.Create(exponent));
+        }
+
         const uint SmallestNormalBits = 0x00800000;
-        const uint InfinityBits = 0x7F800000;
         const float SubnormalScale = 1 << 24;
 
-        // A positive, normal, finite base has a bit pattern in [SmallestNormalBits, InfinityBits).
-        // A subtraction of the lower bound moves that range to [0, InfinityBits - SmallestNormalBits) as unsigned integers.
-        // Subnormal, infinite, NaN and negative bases are outside this range. Zero is also outside it.
-        // Black pixels make zero frequent. Thus, the fast path also puts back zero lanes, with the same selection as the special path.
-        // One test for each block finds the blocks where no other special handling changes a lane.
-        // Ordinary lanes use the same arithmetic on the two paths.
-        Vector512<float> zero = Vector512.Equals(value, Vector512<float>.Zero);
-        Vector512<uint> ordinary = Vector512.LessThan(
-            value.AsUInt32() - Vector512.Create(SmallestNormalBits),
-            Vector512.Create(InfinityBits - SmallestNormalBits));
-
-        bool special = (ordinary | zero.AsUInt32()) != Vector512<uint>.AllBitsSet;
-
-        Vector512<uint> small = default;
-        Vector512<float> normalized = value;
-        if (special)
-        {
-            // In this path, zero uses a safe logarithm input. The selection after the exponentiation puts back its result.
-            // A multiplication by 2^24 makes positive subnormal inputs normal. The code below subtracts 24 from their logarithms.
-            Vector512<float> positive = Vector512.ConditionalSelect(zero, Vector512<float>.One, value);
-            small = Vector512.LessThan(positive.AsUInt32(), Vector512.Create(SmallestNormalBits));
-            normalized = Vector512.ConditionalSelect(small.AsSingle(), positive * Vector512.Create(SubnormalScale), positive);
-        }
-
-        Vector512<float> logarithm = Log2(normalized);
-        if (special)
-        {
-            logarithm -= Vector512.ConditionalSelect(small.AsSingle(), Vector512.Create(24F), Vector512<float>.Zero);
-        }
-
-        Vector512<float> result = Exp2(logarithm * Vector512.Create(exponent));
-
         // Exponent zero is handled before this helper. Other powers of zero give zero or positive infinity.
-        // On the fast path, the logarithm input of a zero lane has no meaning.
-        // This selection replaces the result of a zero lane on the two paths.
         float zeroResult = exponent < 0F ? float.PositiveInfinity : 0F;
+
+        // The fast path takes the bases in [2^-whole, 2^whole). The base-two logarithm of such a base is in [-whole, whole],
+        // within the Log2 error. whole * |exponent| is at most 124, so the Exp2 input is in [-125, 125]. For that input,
+        // Exp2Normal gives the Exp2 result, and the fast path needs no other test. whole is at most 126, so each base is
+        // positive and normal.
+        // The binary32 exponent field of the exponent gives a power of two 2^k more than |exponent|. Then 124 / 2^k is less
+        // than 124 / |exponent|, and integer shifts give it without a division. Shift counts of 7 or more give 0 or 126.
+        int k = ((BitConverter.SingleToInt32Bits(exponent) >> 23) & 0xFF) - 126;
+        int whole = k >= 0 ? 124 >> Math.Min(k, 7) : Math.Min(124 << Math.Min(-k, 7), 126);
+        uint lowerBits = (uint)(127 - whole) << 23;
+        uint rangeBits = ((uint)(127 + whole) << 23) - lowerBits;
+
+        // A subtraction of the lower bound moves the range to [0, rangeBits) as unsigned integers.
+        // Zero, subnormal, infinite, NaN, negative and large bases are outside this range.
+        // Black pixels make zero frequent. Thus the fast path also accepts zero lanes.
+        // One test for each block selects the fast path. Ordinary lanes use the same arithmetic on the two paths.
+        Vector512<float> zero = Vector512.Equals(value, Vector512<float>.Zero);
+        Vector512<uint> ordinary = Vector512.LessThan(value.AsUInt32() - Vector512.Create(lowerBits), Vector512.Create(rangeBits));
+        if ((ordinary | zero.AsUInt32()) == Vector512<uint>.AllBitsSet)
+        {
+            // The Exp2Normal result of a zero lane has no meaning, because its product can be outside [-125, 125].
+            // The selection replaces that result. A lane does not change the result of another lane.
+            Vector512<float> power = Exp2Normal(Log2(value) * Vector512.Create(exponent));
+            return Vector512.ConditionalSelect(zero, Vector512.Create(zeroResult), power);
+        }
+
+        // Zero lanes use one as the logarithm input. A multiplication by 2^24 makes positive subnormal inputs normal.
+        // The exponent bias of a subnormal lane also removes the scale exponent 24. Thus the logarithm adds the mantissa
+        // logarithm and the exponent with one rounding, as the AVX-512 path does. For a normal lane, the logarithm is equal to Log2.
+        Vector512<float> normalized = Vector512.ConditionalSelect(zero, Vector512<float>.One, value);
+        Vector512<uint> small = Vector512.LessThan(normalized.AsUInt32(), Vector512.Create(SmallestNormalBits));
+        normalized = Vector512.ConditionalSelect(small.AsSingle(), normalized * Vector512.Create(SubnormalScale), normalized);
+        Vector512<int> bits = normalized.AsInt32();
+        Vector512<int> bias = Vector512.ConditionalSelect(small.AsInt32(), Vector512.Create(151), Vector512.Create(127));
+        Vector512<float> mantissa = ((bits & Vector512.Create(0x007FFFFF)) | Vector512.Create(0x3F800000)).AsSingle();
+        Vector512<float> logarithm = Log2Mantissa(mantissa) + Vector512.ConvertToSingle(Vector512.ShiftRightArithmetic(bits, 23) - bias);
+
+        // Exp2 applies its own special handling to the large logarithm products.
+        Vector512<float> result = Exp2(logarithm * Vector512.Create(exponent));
         result = Vector512.ConditionalSelect(zero, Vector512.Create(zeroResult), result);
 
-        if (special)
-        {
-            float infinityResult = exponent < 0F ? 0F : float.PositiveInfinity;
-            result = Vector512.ConditionalSelect(Vector512.Equals(value, Vector512.Create(float.PositiveInfinity)), Vector512.Create(infinityResult), result);
+        float infinityResult = exponent < 0F ? 0F : float.PositiveInfinity;
+        Vector512<float> infinity = Vector512.Equals(value, Vector512.Create(float.PositiveInfinity));
+        result = Vector512.ConditionalSelect(infinity, Vector512.Create(infinityResult), result);
 
-            // These selections also prevent a change to the calculation of an ordinary lane by a special lane next to it.
-            result = Vector512.ConditionalSelect(Vector512.Equals(value, value), result, value);
-        }
+        // These selections also prevent a change to the calculation of an ordinary lane by a special lane next to it.
+        return Vector512.ConditionalSelect(Vector512.Equals(value, value), result, value);
+    }
 
-        // The logarithm approximation is not exactly zero at one. Thus, the code keeps an exact result for one on the two paths.
-        return Vector512.ConditionalSelect(Vector512.Equals(value, Vector512<float>.One), value, result);
+    /// <summary>
+    /// Approximates base-two exponentials for the <see cref="Exp2(Vector512{float})"/> and
+    /// <see cref="Pow(Vector512{float}, float)"/> paths without the AVX-512 instructions.
+    /// </summary>
+    /// <param name="value">The binary exponents, in [-125, 125].</param>
+    /// <returns>The approximate powers of two. Each result is normal.</returns>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static Vector512<float> Exp2Normal(Vector512<float> value)
+    {
+        // Numerics.Exp2RoundingBias splits each exponent into an integer and a fraction in [-1/2, 1/2], as Numerics.Exp2 does.
+        Vector512<float> sum = value + Vector512.Create(Numerics.Exp2RoundingBias);
+        Vector512<float> fraction = value - (sum - Vector512.Create(Numerics.Exp2RoundingBias));
+
+        // The bits of the sum are the bits of the rounding bias plus the integer. A left shift by 23 moves the integer to the
+        // exponent field and removes the bits of the rounding bias. The integer addition then multiplies 2^fraction by 2^integer.
+        // The integer is from -125 to 125, and 2^fraction is approximately in [2^-0.5, 2^0.5]. Thus the result is normal.
+        return (Exp2Fraction(fraction).AsInt32() + Vector512.ShiftLeft(sum.AsInt32(), 23)).AsSingle();
+    }
+
+    /// <summary>
+    /// Approximates 2^fraction for the <see cref="Exp2(Vector512{float})"/> paths.
+    /// </summary>
+    /// <param name="fraction">The fractions in [-1/2, 1/2].</param>
+    /// <returns>The approximate powers of two.</returns>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static Vector512<float> Exp2Fraction(Vector512<float> fraction)
+    {
+        // N(f) / N(-f) is the (2,2) rational approximation of 2^f that Numerics.Exp2A describes. The operations and their order
+        // are the same as in Numerics.Exp2. Thus each lane is equal to the scalar result.
+        Vector512<float> numerator = Vector512.MultiplyAddEstimate(Vector512.Create(Numerics.Exp2B), fraction, Vector512.Create(Numerics.Exp2A));
+        numerator = Vector512.MultiplyAddEstimate(numerator, fraction, Vector512<float>.One);
+        Vector512<float> denominator = Vector512.MultiplyAddEstimate(Vector512.Create(Numerics.Exp2DenominatorSlope), fraction, numerator);
+        return numerator / denominator;
+    }
+
+    /// <summary>
+    /// Approximates log2(mantissa) for the <see cref="Log2(Vector512{float})"/> paths.
+    /// </summary>
+    /// <param name="mantissa">The mantissas in [1, 2).</param>
+    /// <returns>The approximate logarithms. One gives exactly zero.</returns>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static Vector512<float> Log2Mantissa(Vector512<float> mantissa)
+    {
+        // P(m) / Q(m) is the (3,2) rational approximation of log2(m) that Numerics.Log2P3 describes. Horner's scheme starts
+        // from the highest coefficient. The operations and their order are the same as in Numerics.Log2. Thus each lane is
+        // equal to the scalar result.
+        Vector512<float> numerator = Vector512.MultiplyAddEstimate(Vector512.Create(Numerics.Log2P3), mantissa, Vector512.Create(Numerics.Log2P2));
+        numerator = Vector512.MultiplyAddEstimate(numerator, mantissa, Vector512.Create(Numerics.Log2P1));
+        numerator = Vector512.MultiplyAddEstimate(numerator, mantissa, Vector512.Create(Numerics.Log2P0));
+        Vector512<float> denominator = Vector512.MultiplyAddEstimate(mantissa + Vector512.Create(Numerics.Log2Q1), mantissa, Vector512.Create(Numerics.Log2Q0));
+        return numerator / denominator;
     }
 
     /// <summary>

@@ -1442,7 +1442,7 @@ internal class Vp8Encoder : IDisposable
             // We modulate the base coefficient to accommodate for the quantization
             // susceptibility and allow denser segments to be quantized more.
             double expn = 1.0d - (amp * dqm[i].Alpha);
-            double c = Math.Pow(cBase, expn);
+            double c = Numerics.Pow((float)cBase, (float)expn);
             int q = (int)(127.0d * (1.0d - c));
             dqm[i].Quant = Math.Clamp(q, 0, 127);
         }
@@ -2072,7 +2072,7 @@ internal class Vp8Encoder : IDisposable
         // this power-law: quant ~= compression ^ 1/3. This law holds well for
         // low quant. Finer modeling for high-quant would make use of AcTable[]
         // more explicitly.
-        return (double)Math.Pow(linearC, 1 / 3.0d);
+        return Numerics.Pow((float)linearC, 1F / 3F);
     }
 
     /// <summary>
@@ -2095,7 +2095,7 @@ internal class Vp8Encoder : IDisposable
     /// <param name="size">The number of samples.</param>
     /// <returns>The PSNR in decibels, or 99 when there is no error or no sample.</returns>
     [MethodImpl(InliningOptions.ShortMethod)]
-    private static double GetPsnr(long mse, long size) => mse > 0 && size > 0 ? 10.0f * Math.Log10(255.0f * 255.0f * size / mse) : 99;
+    private static double GetPsnr(long mse, long size) => mse > 0 && size > 0 ? 10.0f * Numerics.Log10(255.0f * 255.0f * size / mse) : 99;
 
     /// <summary>
     /// Calculates the rounded probability that a bit is 0, in units of 1/256, from the counts of 0 and 1 bits.

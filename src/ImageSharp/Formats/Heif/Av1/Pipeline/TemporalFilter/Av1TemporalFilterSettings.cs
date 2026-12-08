@@ -42,7 +42,7 @@ internal readonly struct Av1TemporalFilterSettings
         this.Sharpness = sharpness;
         this.MotionSearch = motionSearch;
 
-        // Speed 3 and faster use the approximated exponential for the weights.
+        // Speed 3 and faster round the weights half up. Slower speeds truncate them.
         this.WeightCalculationLevel = speed >= HeifEncodingSpeed.Level3 ? 1 : 0;
 
         // The noise-based frame count adjustment uses level 1 from speed 1 and level 2 from speed 5. Screen content never uses it.
@@ -85,7 +85,7 @@ internal readonly struct Av1TemporalFilterSettings
     public int Sharpness { get; init; }
 
     /// <summary>
-    /// Gets the weight calculation level. Level zero uses the exact exponential. Level one uses the approximated exponential.
+    /// Gets the weight calculation level. Level zero truncates each weight. Level one rounds each weight half up.
     /// </summary>
     public int WeightCalculationLevel { get; init; }
 

@@ -126,14 +126,14 @@ internal static partial class Av1TemporalFilter
         /// <param name="blockError">The sub-block motion search error, already multiplied by the normalization factor.</param>
         /// <param name="firstFactor">The first multiplier of the combined error.</param>
         /// <param name="secondFactor">The second multiplier of the combined error.</param>
-        /// <param name="level">The weight calculation level: zero for the exponential, one for its approximation.</param>
+        /// <param name="level">The weight calculation level: zero truncates each weight, one rounds each weight half up.</param>
         public WeightTerms(double inverseReferenceCount, double blockError, double firstFactor, double secondFactor, int level)
         {
             this.InverseReferenceCount = inverseReferenceCount;
             this.BlockError = blockError;
             this.FirstFactor = firstFactor;
             this.SecondFactor = secondFactor;
-            this.Level = level;
+            this.RoundingOffset = level == 0 ? 0F : .5F;
         }
 
         /// <summary>
@@ -163,9 +163,10 @@ internal static partial class Av1TemporalFilter
         public double SecondFactor { get; }
 
         /// <summary>
-        /// Gets the weight calculation level. Zero uses the exact exponential. One uses the approximated exponential.
+        /// Gets the value added to each scaled weight before truncation. Level zero uses 0, so the weight truncates.
+        /// Level one uses 0.5, so the nonnegative weight rounds half up.
         /// </summary>
-        public int Level { get; }
+        public float RoundingOffset { get; }
     }
 
     /// <summary>

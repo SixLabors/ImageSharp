@@ -589,7 +589,7 @@ internal static partial class Av1IntraSuperblockEncoder
             float sum = 0;
             for (int output = 0; output < 3; output++)
             {
-                scores[output] = MathF.Exp(Math.Max(scores[output] - maximum, -10F));
+                scores[output] = Numerics.Exp(Math.Max(scores[output] - maximum, -10F));
                 sum += scores[output];
             }
 

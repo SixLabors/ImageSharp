@@ -408,51 +408,46 @@ internal static partial class Av1TemporalFilter
                 int column = rowOffset + (segment * segmentWidth);
                 int end = column + segmentWidth;
 
-                // Level zero uses the exact exponential. No vector form rounds the same way as the scalar exponential,
-                // so level zero runs only the scalar overload.
-                if (level != 0)
+                if (Vector512.IsHardwareAccelerated)
                 {
-                    if (Vector512.IsHardwareAccelerated)
+                    // The 512-bit form weighs eight samples, so it loads eight window errors and eight predicted samples.
+                    for (; column <= end - Vector512<double>.Count; column += Vector512<double>.Count)
                     {
-                        // The 512-bit form weighs eight samples, so it loads eight window errors and eight predicted samples.
-                        for (; column <= end - Vector512<double>.Count; column += Vector512<double>.Count)
-                        {
-                            TemporalFilterLanes.AccumulateWeights(
-                                Vector256.LoadUnsafe(ref Unsafe.Add(ref errorBase, column)),
-                                TOperator.Load(ref Unsafe.Add(ref predictionBase, column), default(Vector256<uint>)),
-                                ref Unsafe.Add(ref accumulatorBase, column),
-                                ref Unsafe.Add(ref countBase, column),
-                                in terms);
-                        }
+                        TemporalFilterLanes.AccumulateWeights(
+                            Vector256.LoadUnsafe(ref Unsafe.Add(ref errorBase, column)),
+                            TOperator.Load(ref Unsafe.Add(ref predictionBase, column), default(Vector256<uint>)),
+                            ref Unsafe.Add(ref accumulatorBase, column),
+                            ref Unsafe.Add(ref countBase, column),
+                            in terms);
                     }
+                }
 
-                    if (Vector256.IsHardwareAccelerated)
+                if (Vector256.IsHardwareAccelerated)
+                {
+                    for (; column <= end - Vector256<double>.Count; column += Vector256<double>.Count)
                     {
-                        for (; column <= end - Vector256<double>.Count; column += Vector256<double>.Count)
-                        {
-                            TemporalFilterLanes.AccumulateWeights(
-                                Vector128.LoadUnsafe(ref Unsafe.Add(ref errorBase, column)),
-                                TOperator.Load(ref Unsafe.Add(ref predictionBase, column), default(Vector128<uint>)),
-                                ref Unsafe.Add(ref accumulatorBase, column),
-                                ref Unsafe.Add(ref countBase, column),
-                                in terms,
-                                default(Vector256<double>));
-                        }
+                        TemporalFilterLanes.AccumulateWeights(
+                            Vector128.LoadUnsafe(ref Unsafe.Add(ref errorBase, column)),
+                            TOperator.Load(ref Unsafe.Add(ref predictionBase, column), default(Vector128<uint>)),
+                            ref Unsafe.Add(ref accumulatorBase, column),
+                            ref Unsafe.Add(ref countBase, column),
+                            in terms,
+                            default(Vector256<double>));
                     }
+                }
 
-                    if (Vector128.IsHardwareAccelerated)
+                if (Vector128.IsHardwareAccelerated)
+                {
+                    // The 128-bit overload weighs four samples with two double registers.
+                    for (; column <= end - Vector128<uint>.Count; column += Vector128<uint>.Count)
                     {
-                        // The 128-bit overload weighs four samples with two double registers.
-                        for (; column <= end - Vector128<uint>.Count; column += Vector128<uint>.Count)
-                        {
-                            TemporalFilterLanes.AccumulateWeights(
-                                Vector128.LoadUnsafe(ref Unsafe.Add(ref errorBase, column)),
-                                TOperator.Load(ref Unsafe.Add(ref predictionBase, column), default(Vector128<uint>)),
-                                ref Unsafe.Add(ref accumulatorBase, column),
-                                ref Unsafe.Add(ref countBase, column),
-                                in terms,
-                                default(Vector128<double>));
-                        }
+                        TemporalFilterLanes.AccumulateWeights(
+                            Vector128.LoadUnsafe(ref Unsafe.Add(ref errorBase, column)),
+                            TOperator.Load(ref Unsafe.Add(ref predictionBase, column), default(Vector128<uint>)),
+                            ref Unsafe.Add(ref accumulatorBase, column),
+                            ref Unsafe.Add(ref countBase, column),
+                            in terms,
+                            default(Vector128<double>));
                     }
                 }
 

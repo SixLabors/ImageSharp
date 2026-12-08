@@ -271,7 +271,7 @@ internal static class ColorNumerics
 
     /// <summary>
     /// Returns how many bits are required to store the specified number of colors.
-    /// Performs a Log2() on the value.
+    /// The result is the ceiling of log2(colors), and at least 1.
     /// </summary>
     /// <param name="colors">The number of colors.</param>
     /// <returns>
@@ -279,7 +279,7 @@ internal static class ColorNumerics
     /// </returns>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public static int GetBitsNeededForColorDepth(int colors)
-        => Math.Max(1, (int)Math.Ceiling(Math.Log(colors, 2)));
+        => colors <= 2 ? 1 : BitOperations.Log2((uint)(colors - 1)) + 1;
 
     /// <summary>
     /// Returns how many colors will be created by the specified number of bits.

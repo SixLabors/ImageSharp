@@ -3,6 +3,7 @@
 
 using System.Runtime.CompilerServices;
 using System.Runtime.Intrinsics;
+using SixLabors.ImageSharp.Common.Helpers;
 
 namespace SixLabors.ImageSharp.Formats.Heif.Av1.Pipeline.TemporalFilter;
 
@@ -37,18 +38,6 @@ internal static partial class Av1TemporalFilter
         /// The largest scaled error. Larger errors give the same smallest weight.
         /// </summary>
         private const float MaximumScaledError = 7f;
-
-        /// <summary>
-        /// The multiplier of the approximated exponential: (1 &lt;&lt; 23) / ln(2) in single precision. The single-precision value
-        /// keeps the weights the same as other AV1 encoders.
-        /// </summary>
-        private const float ExponentMultiplier = (1 << 23) / 0.69314718056f;
-
-        /// <summary>
-        /// The integer offset of the approximated exponential: the IEEE single-precision exponent bias 127 shifted into the exponent
-        /// field, less the accuracy constant 60801.
-        /// </summary>
-        private const int ExponentOffset = (127 << 23) - 60801;
 
         /// <summary>
         /// Returns the squared differences of four lanes.
@@ -182,7 +171,7 @@ internal static partial class Av1TemporalFilter
             Vector128<double> upper = ScaleErrors(ToDouble(Vector128.WidenUpper(errors)), in terms);
 
             // Narrow() rounds each double to the nearest float before the single-precision exponential, as the wider overloads do.
-            AddWeights(GetWeights(Vector128.Narrow(lower, upper)), predictions, ref accumulator, ref count);
+            AddWeights(GetWeights(Vector128.Narrow(lower, upper), terms.RoundingOffset), predictions, ref accumulator, ref count);
         }
 
         /// <summary>
@@ -204,7 +193,7 @@ internal static partial class Av1TemporalFilter
             Vector256<double> lanes)
         {
             Vector256<double> scaled = ScaleErrors(ToDouble(Vector256.WidenLower(errors.ToVector256Unsafe())), in terms);
-            AddWeights(GetWeights(Vector128.Narrow(scaled.GetLower(), scaled.GetUpper())), predictions, ref accumulator, ref count);
+            AddWeights(GetWeights(Vector128.Narrow(scaled.GetLower(), scaled.GetUpper()), terms.RoundingOffset), predictions, ref accumulator, ref count);
         }
 
         /// <summary>
@@ -219,7 +208,7 @@ internal static partial class Av1TemporalFilter
         public static void AccumulateWeights(Vector256<uint> errors, Vector256<uint> predictions, ref uint accumulator, ref ushort count, in WeightTerms terms)
         {
             Vector512<double> scaled = ScaleErrors(ToDouble(Vector512.WidenLower(errors.ToVector512Unsafe())), in terms);
-            Vector256<int> weights = GetWeights(Vector256.Narrow(scaled.GetLower(), scaled.GetUpper()));
+            Vector256<int> weights = GetWeights(Vector256.Narrow(scaled.GetLower(), scaled.GetUpper()), terms.RoundingOffset);
 
             // A weight is from 0 to WeightScale, so the truncating narrow to sixteen bits gives the same value as a saturating narrow.
             (Vector128.LoadUnsafe(ref count) + Vector128.Narrow(weights.GetLower().AsUInt32(), weights.GetUpper().AsUInt32())).StoreUnsafe(ref count);
@@ -238,22 +227,12 @@ internal static partial class Av1TemporalFilter
         public static void AccumulateWeights(uint windowError, int prediction, ref uint accumulator, ref ushort count, in WeightTerms terms)
         {
             // Every product and sum is a separately rounded double operation in a fixed order. The vector overloads use the same
-            // order, so all paths give the same weights. This order also keeps the weights the same as other AV1 encoders.
+            // order and the same exponential, so all paths give the same weights.
             double windowErrorScaled = windowError * terms.InverseReferenceCount;
             double combinedError = (CombinedWindowWeight * windowErrorScaled) + terms.BlockError;
             double scaledError = combinedError * terms.FirstFactor * terms.SecondFactor;
             scaledError = scaledError < MaximumScaledError ? scaledError : MaximumScaledError;
-            int weight;
-            if (terms.Level == 0)
-            {
-                weight = (int)(Math.Exp(-scaledError) * WeightScale);
-            }
-            else
-            {
-                // The approximated exponential builds the float bit pattern from the scaled exponent. The weight then rounds half up.
-                float exponent = BitConverter.Int32BitsToSingle((int)((float)-scaledError * ExponentMultiplier) + ExponentOffset);
-                weight = (int)((exponent * WeightScale) + 0.5f);
-            }
+            int weight = (int)((Numerics.Exp((float)-scaledError) * WeightScale) + terms.RoundingOffset);
 
             count += (ushort)weight;
             accumulator += (uint)(weight * prediction);
@@ -831,33 +810,32 @@ internal static partial class Av1TemporalFilter
         }
 
         /// <summary>
-        /// Returns the filter weights of four scaled errors with the approximated exponential.
+        /// Returns the filter weights of four scaled errors.
         /// </summary>
         /// <param name="scaledErrors">The scaled errors in single precision.</param>
+        /// <param name="roundingOffset">The value added to each scaled weight before truncation.</param>
         /// <returns>The integer weights, each at most <see cref="WeightScale"/>.</returns>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        private static Vector128<int> GetWeights(Vector128<float> scaledErrors)
+        private static Vector128<int> GetWeights(Vector128<float> scaledErrors, float roundingOffset)
         {
-            // The approximated exponential multiplies the negated error by 2^23 / ln(2), truncates, adds the biased exponent and
-            // reinterprets the integer as a float. The weight then truncates after the addition of one half. For the nonnegative
-            // exponential, this rounds half up. Every value is far inside the int32 range, so the native conversion truncates
-            // in the same way as the scalar casts.
+            // The shared exponential gives the same lane values as the scalar Numerics.Exp. The weight truncates after the addition
+            // of the rounding offset, as in the scalar overload. Every value is far inside the int32 range, so the native conversion
+            // truncates in the same way as the scalar casts.
             Vector128<float> negated = Vector128<float>.Zero - Vector128.Min(scaledErrors, Vector128.Create(MaximumScaledError));
-            Vector128<int> exponent = Vector128.ConvertToInt32Native(negated * ExponentMultiplier) + Vector128.Create(ExponentOffset);
-            return Vector128.ConvertToInt32Native((exponent.AsSingle() * WeightScale) + Vector128.Create(0.5f));
+            return Vector128.ConvertToInt32Native((Vector128_.Exp(negated) * WeightScale) + Vector128.Create(roundingOffset));
         }
 
         /// <summary>
-        /// Returns the filter weights of eight scaled errors with the approximated exponential.
+        /// Returns the filter weights of eight scaled errors.
         /// </summary>
         /// <param name="scaledErrors">The scaled errors in single precision.</param>
+        /// <param name="roundingOffset">The value added to each scaled weight before truncation.</param>
         /// <returns>The integer weights, each at most <see cref="WeightScale"/>.</returns>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        private static Vector256<int> GetWeights(Vector256<float> scaledErrors)
+        private static Vector256<int> GetWeights(Vector256<float> scaledErrors, float roundingOffset)
         {
             Vector256<float> negated = Vector256<float>.Zero - Vector256.Min(scaledErrors, Vector256.Create(MaximumScaledError));
-            Vector256<int> exponent = Vector256.ConvertToInt32Native(negated * ExponentMultiplier) + Vector256.Create(ExponentOffset);
-            return Vector256.ConvertToInt32Native((exponent.AsSingle() * WeightScale) + Vector256.Create(0.5f));
+            return Vector256.ConvertToInt32Native((Vector256_.Exp(negated) * WeightScale) + Vector256.Create(roundingOffset));
         }
 
         /// <summary>

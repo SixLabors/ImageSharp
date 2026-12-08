@@ -107,13 +107,13 @@ internal static partial class Av1IntraSuperblockEncoder
                 variance /= count;
 
                 // Curve fitted with an exponential model on the 16x16 blocks of the midres set.
-                variance = (67.035434 * (1 - Math.Exp(-0.0021489 * variance))) + 17.492222;
+                variance = (67.035434 * (1 - Numerics.Exp((float)(-0.0021489 * variance)))) + 17.492222;
                 factors[(row * columns) + column] = variance;
-                logSum += Math.Log(variance);
+                logSum += Numerics.Log((float)variance);
             }
         }
 
-        logSum = Math.Exp(logSum / (rows * columns));
+        logSum = Numerics.Exp((float)(logSum / (rows * columns)));
         for (int index = 0; index < rows * columns; index++)
         {
             factors[index] /= logSum;
@@ -139,21 +139,23 @@ internal static partial class Av1IntraSuperblockEncoder
         int blockRows = (blockSize.Get4x4HighCount() + 3) / 4;
         int modeInfoRow = blockOrigin.Y >> Av1Constants.ModeInfoSizeLog2;
         int modeInfoColumn = blockOrigin.X >> Av1Constants.ModeInfoSizeLog2;
-        double count = 0.0;
-        double product = 1.0;
+        float count = 0F;
+        float logSum = 0F;
 
         // Each step moves one 16x16 block, which is four 4x4 units on each axis.
+        // The geometric mean is the exponential of the mean logarithm. A product of up to 64 factors from about 0.2 to 4.8
+        // can be outside the float range, but the sum of their logarithms cannot.
         for (int row = modeInfoRow / 4; row < rows && row < (modeInfoRow / 4) + blockRows; row++)
         {
             for (int column = modeInfoColumn / 4; column < columns && column < (modeInfoColumn / 4) + blockColumns; column++)
             {
-                product *= factors[(row * columns) + column];
-                count += 1.0;
+                logSum += Numerics.Log((float)factors[(row * columns) + column]);
+                count++;
             }
         }
 
-        product = Math.Pow(product, 1.0 / count);
-        return Math.Max((int)((rateMultiplier * product) + 0.5), 0);
+        float geometricMean = Numerics.Exp(logSum / count);
+        return Math.Max((int)((rateMultiplier * geometricMean) + 0.5), 0);
     }
 
     internal partial struct ModeDecision<TSample, TOperator>

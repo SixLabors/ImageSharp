@@ -66,9 +66,9 @@ internal sealed partial class JxlVarDctDecoder
         // Matrix scales apply to X and B residuals before correlation with Y. Prepare the two powers once,
         // independently of the per-block quantizer. A scale field of two leaves that component unchanged.
         this.quantizationScale = new Vector3(
-            MathF.Pow(0.8F, frame.XQuantizationScale - 2),
+            Numerics.Pow(0.8F, frame.XQuantizationScale - 2),
             1F,
-            MathF.Pow(0.8F, frame.BQuantizationScale - 2));
+            Numerics.Pow(0.8F, frame.BQuantizationScale - 2));
 
         for (byte strategy = 0; strategy < JxlCoefficientOrder.StrategyCount; strategy++)
         {

@@ -2090,8 +2090,8 @@ internal sealed class Av1RateControl
 
         // Dampen the adjustment. The limit grows with the log of the size ratio, from 0.25 up to 0.5 for screen content and up to 0.625 otherwise.
         double adjustmentLimit = screenContent
-            ? 0.25 + (0.5 * Math.Min(0.5, Math.Abs(Math.Log10(correctionFactor))))
-            : 0.25 + (0.75 * Math.Min(0.5, Math.Abs(Math.Log10(correctionFactor))));
+            ? 0.25 + (0.5 * Math.Min(0.5, MathF.Abs(Numerics.Log10((float)correctionFactor))))
+            : 0.25 + (0.75 * Math.Min(0.5, MathF.Abs(Numerics.Log10((float)correctionFactor))));
 
         // An overshoot or undershoot moves the refresh amount and its quantizer change.
         if (cyclicRefresh is not null && this.thisFrameTarget > 0)

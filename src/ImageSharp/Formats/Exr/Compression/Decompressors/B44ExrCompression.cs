@@ -210,7 +210,19 @@ internal class B44ExrCompression : ExrBaseDecompressor
         ushort[] table = new ushort[ushort.MaxValue + 1];
         for (int i = 0; i < table.Length; i++)
         {
-            table[i] = (i & 0x7C00) == 0x7C00 || i > 0x8000 ? (ushort)0 : HalfTypeHelper.Pack(8 * MathF.Log(HalfTypeHelper.Unpack((ushort)i)));
+            // A HALF bit pattern has 1 sign bit, 5 exponent bits (mask 0x7C00) and 10 mantissa bits.
+            // An exponent field of all ones (0x7C00) is infinity or NaN. A pattern above 0x8000 has the sign bit set
+            // and is a negative nonzero value. These values have no logarithm, so their entries stay 0.
+            // 0x8000 is -0. It continues to the logarithm below, as +0 does.
+            if ((i & 0x7C00) == 0x7C00 || i > 0x8000)
+            {
+                continue;
+            }
+
+            // Numerics.Log accepts only positive values. Both zero signs keep the logarithm negative infinity.
+            // Each positive HALF value, subnormal values included, is a normal float.
+            float value = HalfTypeHelper.Unpack((ushort)i);
+            table[i] = HalfTypeHelper.Pack(value == 0F ? float.NegativeInfinity : 8 * Numerics.Log(value));
         }
 
         return table;

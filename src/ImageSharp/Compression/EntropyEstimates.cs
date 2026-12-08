@@ -24,14 +24,9 @@ internal static class EntropyEstimates
     private const int CorrectionMinimum = 4096;
 
     /// <summary>
-    /// The value from which the functions call <see cref="Math.Log(double)"/> in place of the table approximation.
+    /// The value from which the functions call <see cref="Numerics.Log2(float)"/> in place of the table approximation.
     /// </summary>
     private const int ApproximationMaximum = 65536;
-
-    /// <summary>
-    /// The value of 1 / ln(2). It converts a natural logarithm to a base 2 logarithm.
-    /// </summary>
-    private const double Log2Reciprocal = 1.44269504088896338700465094007086;
 
     /// <summary>
     /// Gets log2(v) for the small values of v.
@@ -293,7 +288,7 @@ internal static class EntropyEstimates
             return (valueFloat * (Log2Table[(int)v] + logCount)) + correction;
         }
 
-        return (float)(Log2Reciprocal * v * Math.Log(v));
+        return v * Numerics.Log2(v);
     }
 
     /// <summary>
@@ -330,6 +325,6 @@ internal static class EntropyEstimates
             return (float)log2;
         }
 
-        return (float)(Log2Reciprocal * Math.Log(v));
+        return Numerics.Log2(v);
     }
 }

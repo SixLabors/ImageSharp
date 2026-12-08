@@ -293,7 +293,7 @@ internal static class JxlAdaptiveQuantization
     {
         // Above distance 0.3, the DC distance follows a power curve. The half-distance floor limits its reduction at large distances.
         // The cap of 50 keeps the largest DC value in range, with slack for inverse Gaborish.
-        float dcDistance = MathF.Max(.5F * distance, MathF.Min(distance, .3F * MathF.Pow((1F / .3F) * distance, DcQuantPower)));
+        float dcDistance = MathF.Max(.5F * distance, MathF.Min(distance, .3F * Numerics.Pow((1F / .3F) * distance, DcQuantPower)));
         return MathF.Min(DcQuant / dcDistance, 50F);
     }
 
@@ -679,7 +679,7 @@ internal static class JxlAdaptiveQuantization
 
                 // The 16-norm is smaller than the maximum norm. The factor 1.2 reduces that difference.
                 double pixels = Math.Max((double)(bottom - top) * (right - left), 1D);
-                float distance = (float)(1.2F * Math.Pow(norm / pixels, 1F / 16F));
+                float distance = 1.2F * Numerics.Pow((float)(norm / pixels), 1F / 16F);
                 for (int dy = 0; dy < coveredY; dy++)
                 {
                     tileDistanceMap.DangerousGetRowSpan(blockRow + dy).Slice(blockColumn, coveredX).Fill(distance);
@@ -718,7 +718,7 @@ internal static class JxlAdaptiveQuantization
         float inverseScale = (float)(GlobalScaleDenominator / globalScale);
 
         // In the first rounds, a low distance lowers the field by the power 0.2 of the distance ratio. Later rounds only raise it.
-        double power = iteration < 2 ? .2D : 0D;
+        float power = iteration < 2 ? .2F : 0F;
         for (int row = 0; row < quantField.Height; row++)
         {
             Span<float> quantRow = quantField.DangerousGetRowSpan(row);
@@ -750,9 +750,9 @@ internal static class JxlAdaptiveQuantization
                         quant = old + scale;
                     }
                 }
-                else if (power != 0D)
+                else if (power != 0F)
                 {
-                    quant = (float)(quant * Math.Pow(ratio, power));
+                    quant *= Numerics.Pow(ratio, power);
                 }
 
                 quantRow[column] = Math.Max(lower, Math.Min(quant, upper));
@@ -1709,7 +1709,8 @@ internal static class JxlAdaptiveQuantization
         float laplacian = (denominator / numerator) * (center - neighborhood);
 
         // The pixel mask is 1 / (log(1 + |Laplacian|) + 0.01). Log(1 + x) replaces log1p; the 0.01 offset hides its small-x error.
-        mask = 1F / (MathF.Log(1F + MathF.Abs(laplacian)) + .01F);
+        // ln(x) is log2(x) * ln(2). Numerics.Log2 gives the same result as each lane of the SIMD overloads.
+        mask = 1F / float.MultiplyAddEstimate(Numerics.Log2(1F + MathF.Abs(laplacian)), InverseLog2E, .01F);
         float squared = MathF.Min(laplacian * laplacian, DifferenceLimit);
         float value = .25F * MathF.Sqrt(float.MultiplyAddEstimate(squared, maskingMultiplier, MaskingLogOffset));
         difference = accumulate ? difference + value : value;
@@ -1733,7 +1734,11 @@ internal static class JxlAdaptiveQuantization
         Vector128<float> ratio = denominator / numerator;
         Vector128<float> maskNeighborhood = Vector128.Create(.25F) * (((down + up) + left) + right);
         Vector128<float> maskLaplacian = ratio * (center - maskNeighborhood);
-        mask = Vector128<float>.One / (Vector128.Log(Vector128<float>.One + Vector128.Abs(maskLaplacian)) + Vector128.Create(.01F));
+        mask = Vector128<float>.One / Vector128.MultiplyAddEstimate(
+            Vector128_.Log2(Vector128<float>.One + Vector128.Abs(maskLaplacian)),
+            Vector128.Create(InverseLog2E),
+            Vector128.Create(.01F));
+
         Vector128<float> laplacian = ratio * (center - (Vector128.Create(.25F) * ((right + left) + (down + up))));
         Vector128<float> squared = Vector128.Min(laplacian * laplacian, Vector128.Create(DifferenceLimit));
         Vector128<float> masking = Vector128.MultiplyAddEstimate(squared, Vector128.Create(maskingMultiplier), Vector128.Create(MaskingLogOffset));
@@ -1758,7 +1763,11 @@ internal static class JxlAdaptiveQuantization
         Vector256<float> ratio = denominator / numerator;
         Vector256<float> maskNeighborhood = Vector256.Create(.25F) * (((down + up) + left) + right);
         Vector256<float> maskLaplacian = ratio * (center - maskNeighborhood);
-        mask = Vector256<float>.One / (Vector256.Log(Vector256<float>.One + Vector256.Abs(maskLaplacian)) + Vector256.Create(.01F));
+        mask = Vector256<float>.One / Vector256.MultiplyAddEstimate(
+            Vector256_.Log2(Vector256<float>.One + Vector256.Abs(maskLaplacian)),
+            Vector256.Create(InverseLog2E),
+            Vector256.Create(.01F));
+
         Vector256<float> laplacian = ratio * (center - (Vector256.Create(.25F) * ((right + left) + (down + up))));
         Vector256<float> squared = Vector256.Min(laplacian * laplacian, Vector256.Create(DifferenceLimit));
         Vector256<float> masking = Vector256.MultiplyAddEstimate(squared, Vector256.Create(maskingMultiplier), Vector256.Create(MaskingLogOffset));
@@ -1783,7 +1792,11 @@ internal static class JxlAdaptiveQuantization
         Vector512<float> ratio = denominator / numerator;
         Vector512<float> maskNeighborhood = Vector512.Create(.25F) * (((down + up) + left) + right);
         Vector512<float> maskLaplacian = ratio * (center - maskNeighborhood);
-        mask = Vector512<float>.One / (Vector512.Log(Vector512<float>.One + Vector512.Abs(maskLaplacian)) + Vector512.Create(.01F));
+        mask = Vector512<float>.One / Vector512.MultiplyAddEstimate(
+            Vector512_.Log2(Vector512<float>.One + Vector512.Abs(maskLaplacian)),
+            Vector512.Create(InverseLog2E),
+            Vector512.Create(.01F));
+
         Vector512<float> laplacian = ratio * (center - (Vector512.Create(.25F) * ((right + left) + (down + up))));
         Vector512<float> squared = Vector512.Min(laplacian * laplacian, Vector512.Create(DifferenceLimit));
         Vector512<float> masking = Vector512.MultiplyAddEstimate(squared, Vector512.Create(maskingMultiplier), Vector512.Create(MaskingLogOffset));

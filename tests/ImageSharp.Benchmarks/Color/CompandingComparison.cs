@@ -138,28 +138,28 @@ public abstract class CompandingComparison
         protected override bool HasHdrValues => false;
     }
 
-    // Measured 03.12.2026. AMD RYZEN AI MAX+ 395, .NET 10.0.15, X64 RyuJIT x86-64-v4.
+    // Measured 08.12.2026. AMD RYZEN AI MAX+ 395, .NET 10.0.15, X64 RyuJIT x86-64-v4.
     // Arguments=/p:DebugType=portable  IterationCount=3  LaunchCount=1  WarmupCount=3
     //
     // Sdr
-    // | Method | Count | Compress | Mean        | Error       | StdDev    | Allocated |
-    // |------- |------ |--------- |------------:|------------:|----------:|----------:|
-    // | Simd   | 256   | False    |    178.9 ns |     7.85 ns |   0.43 ns |         - |
-    // | Simd   | 256   | True     |    197.0 ns |     4.55 ns |   0.25 ns |         - |
-    // | Simd   | 65536 | False    | 52,967.9 ns | 3,500.86 ns | 191.89 ns |         - |
-    // | Simd   | 65536 | True     | 57,218.1 ns | 2,602.70 ns | 142.66 ns |         - |
+    // | Method | Count | Compress | Mean        | Error       | StdDev   | Allocated |
+    // |------- |------ |--------- |------------:|------------:|---------:|----------:|
+    // | Simd   | 256   | False    |    327.7 ns |     5.42 ns |  0.30 ns |         - |
+    // | Simd   | 256   | True     |    271.0 ns |     2.66 ns |  0.15 ns |         - |
+    // | Simd   | 65536 | False    | 85,652.3 ns | 1,319.63 ns | 72.33 ns |         - |
+    // | Simd   | 65536 | True     | 76,066.2 ns | 1,710.22 ns | 93.74 ns |         - |
     //
     // Hdr
     // | Method | Count | Compress | Mean           | Error        | StdDev      | Ratio | Allocated | Alloc Ratio |
     // |------- |------ |--------- |---------------:|-------------:|------------:|------:|----------:|------------:|
-    // | Simd   | 256   | False    |       566.4 ns |      0.63 ns |     0.03 ns |  0.13 |         - |          NA |
-    // | Scalar | 256   | False    |     4,278.0 ns |    440.69 ns |    24.16 ns |  1.00 |         - |          NA |
-    // | Simd   | 256   | True     |       580.0 ns |      5.46 ns |     0.30 ns |  0.15 |         - |          NA |
-    // | Scalar | 256   | True     |     3,903.4 ns |     18.18 ns |     1.00 ns |  1.00 |         - |          NA |
-    // | Simd   | 65536 | False    |   150,045.3 ns |  3,792.21 ns |   207.86 ns |  0.13 |         - |          NA |
-    // | Scalar | 65536 | False    | 1,155,665.0 ns |  9,218.93 ns |   505.32 ns |  1.00 |         - |          NA |
-    // | Simd   | 65536 | True     |   154,622.0 ns |  6,106.90 ns |   334.74 ns |  0.15 |         - |          NA |
-    // | Scalar | 65536 | True     | 1,049,229.5 ns | 79,612.15 ns | 4,363.81 ns |  1.00 |         - |          NA |
+    // | Simd   | 256   | False    |       310.4 ns |     21.58 ns |     1.18 ns |  0.07 |         - |          NA |
+    // | Scalar | 256   | False    |     4,238.9 ns |     47.20 ns |     2.59 ns |  1.00 |         - |          NA |
+    // | Simd   | 256   | True     |       271.4 ns |      9.02 ns |     0.49 ns |  0.07 |         - |          NA |
+    // | Scalar | 256   | True     |     3,921.9 ns |    191.18 ns |    10.48 ns |  1.00 |         - |          NA |
+    // | Simd   | 65536 | False    |    85,948.0 ns |  1,293.23 ns |    70.89 ns |  0.07 |         - |          NA |
+    // | Scalar | 65536 | False    | 1,158,781.1 ns | 25,212.94 ns | 1,382.01 ns |  1.00 |         - |          NA |
+    // | Simd   | 65536 | True     |    76,194.1 ns |  6,330.67 ns |   347.01 ns |  0.07 |         - |          NA |
+    // | Scalar | 65536 | True     | 1,040,648.9 ns | 12,648.24 ns |   693.29 ns |  1.00 |         - |          NA |
 
     /// <summary>
     /// Compares scalar and SIMD companding on signed HDR input.

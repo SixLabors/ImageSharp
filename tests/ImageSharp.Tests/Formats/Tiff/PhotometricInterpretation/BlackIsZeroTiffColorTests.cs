@@ -98,51 +98,63 @@ public class BlackIsZeroTiffColorTests : PhotometricInterpretationTestBase
         [Gray255, Gray000, Gray255, Gray128]
     ];
 
-    public static IEnumerable<object[]> BilevelData
+    public static TheoryData<byte[], ushort, int, int, int, int, Rgba32[][]> BilevelData
     {
         get
         {
-            yield return [BilevelBytes4X4, 1, 0, 0, 4, 4, BilevelResult4X4];
-            yield return [BilevelBytes4X4, 1, 0, 0, 4, 4, Offset(BilevelResult4X4, 0, 0, 6, 6)];
-            yield return [BilevelBytes4X4, 1, 1, 0, 4, 4, Offset(BilevelResult4X4, 1, 0, 6, 6)];
-            yield return [BilevelBytes4X4, 1, 0, 1, 4, 4, Offset(BilevelResult4X4, 0, 1, 6, 6)];
-            yield return [BilevelBytes4X4, 1, 1, 1, 4, 4, Offset(BilevelResult4X4, 1, 1, 6, 6)];
+            TheoryData<byte[], ushort, int, int, int, int, Rgba32[][]> data = new();
 
-            yield return [BilevelBytes12X4, 1, 0, 0, 12, 4, BilevelResult12X4];
-            yield return [BilevelBytes12X4, 1, 0, 0, 12, 4, Offset(BilevelResult12X4, 0, 0, 18, 6)];
-            yield return [BilevelBytes12X4, 1, 1, 0, 12, 4, Offset(BilevelResult12X4, 1, 0, 18, 6)];
-            yield return [BilevelBytes12X4, 1, 0, 1, 12, 4, Offset(BilevelResult12X4, 0, 1, 18, 6)];
-            yield return [BilevelBytes12X4, 1, 1, 1, 12, 4, Offset(BilevelResult12X4, 1, 1, 18, 6)];
+            data.Add(BilevelBytes4X4, 1, 0, 0, 4, 4, BilevelResult4X4);
+            data.Add(BilevelBytes4X4, 1, 0, 0, 4, 4, Offset(BilevelResult4X4, 0, 0, 6, 6));
+            data.Add(BilevelBytes4X4, 1, 1, 0, 4, 4, Offset(BilevelResult4X4, 1, 0, 6, 6));
+            data.Add(BilevelBytes4X4, 1, 0, 1, 4, 4, Offset(BilevelResult4X4, 0, 1, 6, 6));
+            data.Add(BilevelBytes4X4, 1, 1, 1, 4, 4, Offset(BilevelResult4X4, 1, 1, 6, 6));
+
+            data.Add(BilevelBytes12X4, 1, 0, 0, 12, 4, BilevelResult12X4);
+            data.Add(BilevelBytes12X4, 1, 0, 0, 12, 4, Offset(BilevelResult12X4, 0, 0, 18, 6));
+            data.Add(BilevelBytes12X4, 1, 1, 0, 12, 4, Offset(BilevelResult12X4, 1, 0, 18, 6));
+            data.Add(BilevelBytes12X4, 1, 0, 1, 12, 4, Offset(BilevelResult12X4, 0, 1, 18, 6));
+            data.Add(BilevelBytes12X4, 1, 1, 1, 12, 4, Offset(BilevelResult12X4, 1, 1, 18, 6));
+
+            return data;
         }
     }
 
-    public static IEnumerable<object[]> Grayscale4_Data
+    public static TheoryData<byte[], ushort, int, int, int, int, Rgba32[][]> Grayscale4_Data
     {
         get
         {
-            yield return [Grayscale4Bytes4X4, 4, 0, 0, 4, 4, Grayscale4Result4X4];
-            yield return [Grayscale4Bytes4X4, 4, 0, 0, 4, 4, Offset(Grayscale4Result4X4, 0, 0, 6, 6)];
-            yield return [Grayscale4Bytes4X4, 4, 1, 0, 4, 4, Offset(Grayscale4Result4X4, 1, 0, 6, 6)];
-            yield return [Grayscale4Bytes4X4, 4, 0, 1, 4, 4, Offset(Grayscale4Result4X4, 0, 1, 6, 6)];
-            yield return [Grayscale4Bytes4X4, 4, 1, 1, 4, 4, Offset(Grayscale4Result4X4, 1, 1, 6, 6)];
+            TheoryData<byte[], ushort, int, int, int, int, Rgba32[][]> data = new();
 
-            yield return [Grayscale4Bytes3X4, 4, 0, 0, 3, 4, Grayscale4Result3X4];
-            yield return [Grayscale4Bytes3X4, 4, 0, 0, 3, 4, Offset(Grayscale4Result3X4, 0, 0, 6, 6)];
-            yield return [Grayscale4Bytes3X4, 4, 1, 0, 3, 4, Offset(Grayscale4Result3X4, 1, 0, 6, 6)];
-            yield return [Grayscale4Bytes3X4, 4, 0, 1, 3, 4, Offset(Grayscale4Result3X4, 0, 1, 6, 6)];
-            yield return [Grayscale4Bytes3X4, 4, 1, 1, 3, 4, Offset(Grayscale4Result3X4, 1, 1, 6, 6)];
+            data.Add(Grayscale4Bytes4X4, 4, 0, 0, 4, 4, Grayscale4Result4X4);
+            data.Add(Grayscale4Bytes4X4, 4, 0, 0, 4, 4, Offset(Grayscale4Result4X4, 0, 0, 6, 6));
+            data.Add(Grayscale4Bytes4X4, 4, 1, 0, 4, 4, Offset(Grayscale4Result4X4, 1, 0, 6, 6));
+            data.Add(Grayscale4Bytes4X4, 4, 0, 1, 4, 4, Offset(Grayscale4Result4X4, 0, 1, 6, 6));
+            data.Add(Grayscale4Bytes4X4, 4, 1, 1, 4, 4, Offset(Grayscale4Result4X4, 1, 1, 6, 6));
+
+            data.Add(Grayscale4Bytes3X4, 4, 0, 0, 3, 4, Grayscale4Result3X4);
+            data.Add(Grayscale4Bytes3X4, 4, 0, 0, 3, 4, Offset(Grayscale4Result3X4, 0, 0, 6, 6));
+            data.Add(Grayscale4Bytes3X4, 4, 1, 0, 3, 4, Offset(Grayscale4Result3X4, 1, 0, 6, 6));
+            data.Add(Grayscale4Bytes3X4, 4, 0, 1, 3, 4, Offset(Grayscale4Result3X4, 0, 1, 6, 6));
+            data.Add(Grayscale4Bytes3X4, 4, 1, 1, 3, 4, Offset(Grayscale4Result3X4, 1, 1, 6, 6));
+
+            return data;
         }
     }
 
-    public static IEnumerable<object[]> Grayscale8_Data
+    public static TheoryData<byte[], ushort, int, int, int, int, Rgba32[][]> Grayscale8_Data
     {
         get
         {
-            yield return [Grayscale8Bytes4X4, 8, 0, 0, 4, 4, Grayscale8Result4X4];
-            yield return [Grayscale8Bytes4X4, 8, 0, 0, 4, 4, Offset(Grayscale8Result4X4, 0, 0, 6, 6)];
-            yield return [Grayscale8Bytes4X4, 8, 1, 0, 4, 4, Offset(Grayscale8Result4X4, 1, 0, 6, 6)];
-            yield return [Grayscale8Bytes4X4, 8, 0, 1, 4, 4, Offset(Grayscale8Result4X4, 0, 1, 6, 6)];
-            yield return [Grayscale8Bytes4X4, 8, 1, 1, 4, 4, Offset(Grayscale8Result4X4, 1, 1, 6, 6)];
+            TheoryData<byte[], ushort, int, int, int, int, Rgba32[][]> data = new();
+
+            data.Add(Grayscale8Bytes4X4, 8, 0, 0, 4, 4, Grayscale8Result4X4);
+            data.Add(Grayscale8Bytes4X4, 8, 0, 0, 4, 4, Offset(Grayscale8Result4X4, 0, 0, 6, 6));
+            data.Add(Grayscale8Bytes4X4, 8, 1, 0, 4, 4, Offset(Grayscale8Result4X4, 1, 0, 6, 6));
+            data.Add(Grayscale8Bytes4X4, 8, 0, 1, 4, 4, Offset(Grayscale8Result4X4, 0, 1, 6, 6));
+            data.Add(Grayscale8Bytes4X4, 8, 1, 1, 4, 4, Offset(Grayscale8Result4X4, 1, 1, 6, 6));
+
+            return data;
         }
     }
 
@@ -160,20 +172,20 @@ public class BlackIsZeroTiffColorTests : PhotometricInterpretationTestBase
 
     [Theory]
     [MemberData(nameof(BilevelData))]
-    public void Decode_WritesPixelData_Bilevel(byte[] inputData, int bitsPerSample, int left, int top, int width, int height, Rgba32[][] expectedResult)
+    public void Decode_WritesPixelData_Bilevel(byte[] inputData, ushort bitsPerSample, int left, int top, int width, int height, Rgba32[][] expectedResult)
         => AssertDecode(
             expectedResult,
             pixels => new TiffBitGrayscaleDecoder<Rgba32>(Configuration.Default, 1, whiteIsZero: false).Decode(inputData, pixels, left, top, width, height));
 
     [Theory]
     [MemberData(nameof(Grayscale4_Data))]
-    public void Decode_WritesPixelData_4Bit(byte[] inputData, int bitsPerSample, int left, int top, int width, int height, Rgba32[][] expectedResult)
+    public void Decode_WritesPixelData_4Bit(byte[] inputData, ushort bitsPerSample, int left, int top, int width, int height, Rgba32[][] expectedResult)
         => AssertDecode(
             expectedResult,
             pixels => new TiffBitGrayscaleDecoder<Rgba32>(Configuration.Default, 4, whiteIsZero: false).Decode(inputData, pixels, left, top, width, height));
 
     [Theory]
     [MemberData(nameof(Grayscale8_Data))]
-    public void Decode_WritesPixelData_8Bit(byte[] inputData, int bitsPerSample, int left, int top, int width, int height, Rgba32[][] expectedResult)
+    public void Decode_WritesPixelData_8Bit(byte[] inputData, ushort bitsPerSample, int left, int top, int width, int height, Rgba32[][] expectedResult)
         => AssertDecode(expectedResult, pixels => new BlackIsZero8TiffColor<Rgba32>(Configuration.Default).Decode(inputData, pixels, left, top, width, height));
 }

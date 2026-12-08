@@ -53,12 +53,12 @@ internal static class IccTestDataNonPrimitives
             0x00, 0x2F // Second    47
     ];
 
-    public static readonly object[][] DateTimeTestData =
-    [
-        [DateTimeMin, DateTimeValMin],
-        [DateTimeMax, DateTimeValMax],
-        [DateTimeRand1, DateTimeValRand1]
-    ];
+    public static readonly TheoryData<byte[], DateTime> DateTimeTestData = new()
+    {
+        { DateTimeMin, DateTimeValMin },
+        { DateTimeMax, DateTimeValMax },
+        { DateTimeRand1, DateTimeValRand1 }
+    };
 
     public static readonly IccVersion VersionNumberValMin = new(0, 0, 0);
     public static readonly IccVersion VersionNumberVal211 = new(2, 1, 1);
@@ -70,13 +70,13 @@ internal static class IccTestDataNonPrimitives
     public static readonly byte[] VersionNumber430 = [0x04, 0x30, 0x00, 0x00];
     public static readonly byte[] VersionNumberMax = [0xFF, 0xFF, 0x00, 0x00];
 
-    public static readonly object[][] VersionNumberTestData =
-    [
-        [VersionNumberMin, VersionNumberValMin],
-        [VersionNumber211, VersionNumberVal211],
-        [VersionNumber430, VersionNumberVal430],
-        [VersionNumberMax, VersionNumberValMax]
-    ];
+    public static readonly TheoryData<byte[], IccVersion> VersionNumberTestData = new()
+    {
+        { VersionNumberMin, VersionNumberValMin },
+        { VersionNumber211, VersionNumberVal211 },
+        { VersionNumber430, VersionNumberVal430 },
+        { VersionNumberMax, VersionNumberValMax }
+    };
 
     public static readonly Vector3 XyzNumberValMin = new(
         IccTestDataPrimitives.Fix16ValMin,
@@ -108,13 +108,13 @@ internal static class IccTestDataNonPrimitives
         IccTestDataPrimitives.Fix16Max,
         IccTestDataPrimitives.Fix16Max);
 
-    public static readonly object[][] XyzNumberTestData =
-    [
-        [XyzNumberMin, XyzNumberValMin],
-        [XyzNumber0, XyzNumberVal0],
-        [XyzNumberVar1, XyzNumberValVar1],
-        [XyzNumberMax, XyzNumberValMax]
-    ];
+    public static readonly TheoryData<byte[], Vector3> XyzNumberTestData = new()
+    {
+        { XyzNumberMin, XyzNumberValMin },
+        { XyzNumber0, XyzNumberVal0 },
+        { XyzNumberVar1, XyzNumberValVar1 },
+        { XyzNumberMax, XyzNumberValMax }
+    };
 
     public static readonly IccProfileId ProfileIdValMin = new(0, 0, 0, 0);
     public static readonly IccProfileId ProfileIdValRand = new(
@@ -143,12 +143,12 @@ internal static class IccTestDataNonPrimitives
         IccTestDataPrimitives.UInt32Max,
         IccTestDataPrimitives.UInt32Max);
 
-    public static readonly object[][] ProfileIdTestData =
-    [
-        [ProfileIdMin, ProfileIdValMin],
-        [ProfileIdRand, ProfileIdValRand],
-        [ProfileIdMax, ProfileIdValMax]
-    ];
+    public static readonly TheoryData<byte[], IccProfileId> ProfileIdTestData = new()
+    {
+        { ProfileIdMin, ProfileIdValMin },
+        { ProfileIdRand, ProfileIdValRand },
+        { ProfileIdMax, ProfileIdValMax }
+    };
 
     public static readonly IccPositionNumber PositionNumberValMin = new(0, 0);
     public static readonly IccPositionNumber PositionNumberValRand = new(IccTestDataPrimitives.UInt32ValRand1, IccTestDataPrimitives.UInt32ValRand2);
@@ -158,12 +158,12 @@ internal static class IccTestDataNonPrimitives
     public static readonly byte[] PositionNumberRand = ArrayHelper.Concat(IccTestDataPrimitives.UInt32Rand1, IccTestDataPrimitives.UInt32Rand2);
     public static readonly byte[] PositionNumberMax = ArrayHelper.Concat(IccTestDataPrimitives.UInt32Max, IccTestDataPrimitives.UInt32Max);
 
-    public static readonly object[][] PositionNumberTestData =
-    [
-        [PositionNumberMin, PositionNumberValMin],
-        [PositionNumberRand, PositionNumberValRand],
-        [PositionNumberMax, PositionNumberValMax]
-    ];
+    public static readonly TheoryData<byte[], IccPositionNumber> PositionNumberTestData = new()
+    {
+        { PositionNumberMin, PositionNumberValMin },
+        { PositionNumberRand, PositionNumberValRand },
+        { PositionNumberMax, PositionNumberValMax }
+    };
 
     public static readonly IccResponseNumber ResponseNumberValMin = new(0, IccTestDataPrimitives.Fix16ValMin);
     public static readonly IccResponseNumber ResponseNumberVal1 = new(1, 1);
@@ -189,13 +189,13 @@ internal static class IccTestDataNonPrimitives
     public static readonly byte[] ResponseNumber9 = ArrayHelper.Concat(IccTestDataPrimitives.UInt169, IccTestDataPrimitives.Fix169);
     public static readonly byte[] ResponseNumberMax = ArrayHelper.Concat(IccTestDataPrimitives.UInt16Max, IccTestDataPrimitives.Fix16Max);
 
-    public static readonly object[][] ResponseNumberTestData =
-    [
-        [ResponseNumberMin, ResponseNumberValMin],
-        [ResponseNumber1, ResponseNumberVal1],
-        [ResponseNumber4, ResponseNumberVal4],
-        [ResponseNumberMax, ResponseNumberValMax]
-    ];
+    public static readonly TheoryData<byte[], IccResponseNumber> ResponseNumberTestData = new()
+    {
+        { ResponseNumberMin, ResponseNumberValMin },
+        { ResponseNumber1, ResponseNumberVal1 },
+        { ResponseNumber4, ResponseNumberVal4 },
+        { ResponseNumberMax, ResponseNumberValMax }
+    };
 
     public static readonly IccNamedColor NamedColorValMin = new(
         ArrayHelper.Fill('A', 31),
@@ -242,12 +242,12 @@ internal static class IccTestDataNonPrimitives
         return data;
     }
 
-    public static readonly object[][] NamedColorTestData =
-    [
-        [NamedColorMin, NamedColorValMin, 3u],
-        [NamedColorRand, NamedColorValRand, 5u],
-        [NamedColorMax, NamedColorValMax, 4u]
-    ];
+    public static readonly TheoryData<byte[], IccNamedColor, uint> NamedColorTestData = new()
+    {
+        { NamedColorMin, NamedColorValMin, 3u },
+        { NamedColorRand, NamedColorValRand, 5u },
+        { NamedColorMax, NamedColorValMax, 4u }
+    };
 
     private static readonly CultureInfo CultureEnUs = new("en-US");
     private static readonly CultureInfo CultureDeAt = new("de-AT");
@@ -333,16 +333,16 @@ internal static class IccTestDataNonPrimitives
         new byte[] { 0x00, 0x00, 0x00, 0x00 },
         TextDescriptionArr1);
 
-    public static readonly object[][] ProfileDescriptionReadTestData =
-    [
-        [ProfileDescriptionRand1, ProfileDescriptionValRand1],
-        [ProfileDescriptionRand2, ProfileDescriptionValRand2]
-    ];
+    public static readonly TheoryData<byte[], IccProfileDescription> ProfileDescriptionReadTestData = new()
+    {
+        { ProfileDescriptionRand1, ProfileDescriptionValRand1 },
+        { ProfileDescriptionRand2, ProfileDescriptionValRand2 }
+    };
 
-    public static readonly object[][] ProfileDescriptionWriteTestData =
-    [
-        [ProfileDescriptionRand1, ProfileDescriptionValRand1]
-    ];
+    public static readonly TheoryData<byte[], IccProfileDescription> ProfileDescriptionWriteTestData = new()
+    {
+        { ProfileDescriptionRand1, ProfileDescriptionValRand1 }
+    };
 
     public static readonly IccColorantTableEntry ColorantTableEntryValRand1 = new(ArrayHelper.Fill('A', 31), 1, 2, 3);
     public static readonly IccColorantTableEntry ColorantTableEntryValRand2 = new(ArrayHelper.Fill('4', 31), 4, 5, 6);
@@ -361,11 +361,11 @@ internal static class IccTestDataNonPrimitives
         IccTestDataPrimitives.UInt165,
         IccTestDataPrimitives.UInt166);
 
-    public static readonly object[][] ColorantTableEntryTestData =
-    [
-        [ColorantTableEntryRand1, ColorantTableEntryValRand1],
-        [ColorantTableEntryRand2, ColorantTableEntryValRand2]
-    ];
+    public static readonly TheoryData<byte[], IccColorantTableEntry> ColorantTableEntryTestData = new()
+    {
+        { ColorantTableEntryRand1, ColorantTableEntryValRand1 },
+        { ColorantTableEntryRand2, ColorantTableEntryValRand2 }
+    };
 
     public static readonly IccScreeningChannel ScreeningChannelValRand1 = new(4, 6, IccScreeningSpotType.Cross);
     public static readonly IccScreeningChannel ScreeningChannelValRand2 = new(8, 5, IccScreeningSpotType.Diamond);
@@ -380,9 +380,9 @@ internal static class IccTestDataNonPrimitives
         IccTestDataPrimitives.Fix165,
         IccTestDataPrimitives.Int323);
 
-    public static readonly object[][] ScreeningChannelTestData =
-    [
-        [ScreeningChannelRand1, ScreeningChannelValRand1],
-        [ScreeningChannelRand2, ScreeningChannelValRand2]
-    ];
+    public static readonly TheoryData<byte[], IccScreeningChannel> ScreeningChannelTestData = new()
+    {
+        { ScreeningChannelRand1, ScreeningChannelValRand1 },
+        { ScreeningChannelRand2, ScreeningChannelValRand2 }
+    };
 }

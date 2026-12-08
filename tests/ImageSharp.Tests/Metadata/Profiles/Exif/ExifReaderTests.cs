@@ -15,7 +15,7 @@ public class ExifReaderTests
 
         IList<IExifValue> result = reader.ReadValues();
 
-        Assert.Equal(0, result.Count);
+        Assert.Empty(result);
     }
 
     [Fact]
@@ -25,6 +25,6 @@ public class ExifReaderTests
 
         IList<IExifValue> result = reader.ReadValues();
 
-        Assert.Equal(0, result.Count);
+        Assert.Empty(result);
     }
 }

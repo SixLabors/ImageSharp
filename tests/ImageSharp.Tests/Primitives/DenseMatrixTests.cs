@@ -39,8 +39,8 @@ public class DenseMatrixTests
     public void DenseMatrixReturnsCorrectDimensions()
     {
         DenseMatrix<float> dense = new(FloydSteinbergMatrix);
-        Assert.True(dense.Columns == FloydSteinbergMatrix.GetLength(1));
-        Assert.True(dense.Rows == FloydSteinbergMatrix.GetLength(0));
+        Assert.Equal(FloydSteinbergMatrix.GetLength(1), dense.Columns);
+        Assert.Equal(FloydSteinbergMatrix.GetLength(0), dense.Rows);
         Assert.Equal(3, dense.Columns);
         Assert.Equal(2, dense.Rows);
         Assert.Equal(new Size(3, 2), dense.Size);

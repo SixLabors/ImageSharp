@@ -105,6 +105,7 @@ public class HalfVector4Tests
         Vector4[] destructiveSource = [.. expectedVectors];
         HalfVector4[] actualPixels = new HalfVector4[source.Length];
         PixelOperations<HalfVector4>.Instance.FromScaledVector4Destructive(Configuration.Default, destructiveSource, actualPixels);
+
         // Color conversion retains the HDR RGB limits and replaces the invalid negative opacity with zero.
         HalfVector4 expectedPixel = new((float)Half.MinValue, 0F, (float)Half.MaxValue, 0F);
         Assert.All(actualPixels, actual => Assert.Equal(expectedPixel, actual));

@@ -139,11 +139,7 @@ public class Av1FilmGrainEncoderTests
         using Image<Rgb24> image = CreateGradient(48, 32, 0);
         image.Frames.AddFrame(CreateGradient(48, 32, 1).Frames.RootFrame);
 
-        using MemoryStream stream = new();
-        image.Save(stream, new HeifEncoder { Quality = 80, Speed = HeifEncodingSpeed.Level9, FilmGrainTable = Table });
-
-        stream.Position = 0;
-        using Image<Rgb24> decoded = Image.Load<Rgb24>(stream);
+        using Image<Rgb24> decoded = image.EncodeAndDecode<Rgb24>(new HeifEncoder { Quality = 80, Speed = HeifEncodingSpeed.Level9, FilmGrainTable = Table });
         Assert.Equal(2, decoded.Frames.Count);
     }
 

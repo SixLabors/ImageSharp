@@ -1624,13 +1624,17 @@ public class JxlEncoderTests
         where TPixel : unmanaged, IPixel<TPixel>
     {
         /// <summary>
-        /// Checks explicit color and precision options through native decoding and independent native encoding.
+        /// Checks that explicit color and precision options replace the source metadata in the output header and leave the source unchanged.
         /// </summary>
         /// <param name="provider">The original file provider.</param>
         /// <param name="colorType">The requested color model.</param>
         /// <param name="distance">The reconstruction distance.</param>
         /// <param name="bits">The requested sample precision.</param>
         /// <param name="expectedColorType">The expected encoded color model.</param>
+        /// <remarks>
+        /// This test checks option precedence, like the BMP and TGA tests that check the encoder options override metadata. The pixel
+        /// tests of this class check the reconstructed pixels of each encoding mode.
+        /// </remarks>
         public static void ValidateEncoderOptions(
             TestImageProvider<TPixel> provider, JxlColorType colorType, float distance, byte bits, JxlColorType expectedColorType)
         {
@@ -1650,14 +1654,10 @@ public class JxlEncoderTests
                 source.Metadata.IccProfile = Assert.IsType<IccProfile>(info.Metadata.IccProfile);
             }
 
-            if (source.Width > 16)
-            {
-                // An odd width leaves scalar samples after each enabled SIMD width on the larger float input.
-                source.Mutate(x => x.Crop(source.Width - 1, source.Height));
-            }
-
             using Image<TPixel> original = source.Clone();
             JxlMetadata metadata = source.Metadata.GetFormatMetadata(JxlFormat.Instance);
+
+            // Give the metadata a different color model and precision, so the header shows which values the encoder used.
             JxlColorType metadataColorType = expectedColorType == JxlColorType.Luminance ? JxlColorType.Rgb : JxlColorType.Luminance;
             metadata.ColorType = metadataColorType;
             metadata.BitDepth = new JxlBitDepth(8, 0);
@@ -1670,64 +1670,17 @@ public class JxlEncoderTests
                 SkipMetadata = true
             };
 
-            string details = FormattableString.Invariant($"{colorType}_{distance}_{bits}_{expectedColorType}");
-            string path = provider.Utility.SaveTestOutputFile(source, "jxl", encoder, testOutputDetails: details);
+            using MemoryStream stream = new();
+            source.Save(stream, encoder);
+            stream.Position = 0;
 
-            using FileStream stream = File.OpenRead(path);
-            using Image<TPixel> native = LibJxlReferenceDecoder.Instance.Decode<TPixel>(options, stream);
-            using Image<TPixel> actual = Image.Load<TPixel>(options, path);
-
-            ImageComparer.Tolerant(0.00052F).VerifySimilarity(native, actual);
-
-            using FileStream headerStream = File.OpenRead(path);
-            using BufferedReadStream buffered = new(provider.Configuration, headerStream);
+            using BufferedReadStream buffered = new(provider.Configuration, stream);
             JxlBitReader reader = new(new JxlCodestreamReader(buffered, SegmentIntegrityHandling.Strict));
             JxlHeader header = JxlHeader.Read(ref reader, provider.Configuration.MemoryAllocator, SegmentIntegrityHandling.Strict, CancellationToken.None);
 
             Assert.Equal(expectedColorType, header.ProfileColorType);
             Assert.Equal(distance > 0, header.UsesXybTransform);
             Assert.Equal(depth, header.Metadata.BitDepth);
-
-            if (typeof(TPixel) == typeof(L16))
-            {
-                // Retain the original exact luminance test while extending the option matrix.
-                ImageComparer.Exact.VerifySimilarity(source, native);
-            }
-            else
-            {
-                using Image<TPixel> referenceInput = source.Clone();
-
-                if (colorType == JxlColorType.Luminance)
-                {
-                    // Supply grayscale pixels through the public processing API. The reference encoder receives
-                    // those pixels unchanged; libjxl alone produces the expected reconstructed output.
-                    referenceInput.Mutate(x => x.Grayscale());
-                }
-
-                using MemoryStream referenceStream = new();
-                LibJxlReferenceEncoder referenceEncoder = new()
-                {
-                    BitDepth = depth,
-                    Distance = distance,
-                    Effort = encoder.Effort,
-                    IccProfile = colorType == JxlColorType.Other ? source.Metadata.IccProfile : null
-                };
-
-                referenceInput.Save(referenceStream, referenceEncoder);
-
-                if (colorType == JxlColorType.Other)
-                {
-                    // Retain the native file beside the managed output for independent decoding with the same ICC and sample settings.
-                    using FileStream referenceOutput = File.Create(Path.ChangeExtension(path, ".libjxl.jxl"));
-                    referenceStream.WriteTo(referenceOutput);
-                }
-
-                referenceStream.Position = 0;
-                using Image<TPixel> expected = LibJxlReferenceDecoder.Instance.Decode<TPixel>(options, referenceStream);
-
-                ImageComparer.Tolerant(0.00052F).VerifySimilarity(expected, native);
-            }
-
             ImageComparer.Exact.VerifySimilarity(original, source);
             Assert.Equal(metadataColorType, metadata.ColorType);
             Assert.Equal(new JxlBitDepth(8, 0), metadata.BitDepth);

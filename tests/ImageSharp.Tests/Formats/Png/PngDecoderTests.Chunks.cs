@@ -70,17 +70,15 @@ public partial class PngDecoderTests
     {
         string chunkName = GetChunkTypeName(chunkType);
 
-        using (MemoryStream memStream = new())
-        {
-            WriteHeaderChunk(memStream);
-            WriteChunk(memStream, chunkName);
-            WriteDataChunk(memStream);
+        using MemoryStream memStream = new();
+        WriteHeaderChunk(memStream);
+        WriteChunk(memStream, chunkName);
+        WriteDataChunk(memStream);
 
-            InvalidImageContentException exception =
-                Assert.Throws<InvalidImageContentException>(() => PngDecoder.Instance.Decode<Rgb24>(DecoderOptions.Default, memStream));
+        InvalidImageContentException exception =
+            Assert.Throws<InvalidImageContentException>(() => PngDecoder.Instance.Decode<Rgb24>(DecoderOptions.Default, memStream));
 
-            Assert.Equal($"CRC Error. PNG {chunkName} chunk is corrupt!", exception.Message);
-        }
+        Assert.Equal($"CRC Error. PNG {chunkName} chunk is corrupt!", exception.Message);
     }
 
     // https://github.com/SixLabors/ImageSharp/issues/3078

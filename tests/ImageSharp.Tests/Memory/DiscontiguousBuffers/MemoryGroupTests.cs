@@ -54,7 +54,7 @@ public partial class MemoryGroupTests : MemoryGroupTestsBase
         }
     }
 
-    public static TheoryData<long, int, long, int> GetBoundedSlice_SuccessData = new()
+    public static readonly TheoryData<long, int, long, int> GetBoundedSlice_SuccessData = new()
     {
         { 300, 100, 110, 80 },
         { 300, 100, 100, 100 },
@@ -83,7 +83,7 @@ public partial class MemoryGroupTests : MemoryGroupTestsBase
         }
     }
 
-    public static TheoryData<long, int, long, int> GetBoundedSlice_ErrorData = new()
+    public static readonly TheoryData<long, int, long, int> GetBoundedSlice_ErrorData = new()
     {
         { 300, 100, -1, 91 },
         { 300, 100, 110, 91 },
@@ -153,5 +153,4 @@ public partial class MemoryGroupTests : MemoryGroupTestsBase
             Assert.True(memory.Span.SequenceEqual(expectedRow));
         }
     }
-
 }

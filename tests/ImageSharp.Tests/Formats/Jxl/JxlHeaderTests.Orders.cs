@@ -33,7 +33,13 @@ public partial class JxlHeaderTests
         JxlHeader image = JxlHeader.Read(ref frameReader, Configuration.Default.MemoryAllocator, SegmentIntegrityHandling.Strict, CancellationToken.None);
         JxlFrameHeader frame = JxlFrameHeader.Read(ref frameReader, image, false, SegmentIntegrityHandling.Strict, false)!;
         using JxlFrameSections sections = JxlFrameSections.Read(
-            ref frameReader, Configuration.Default.MemoryAllocator, frame.SectionCount, SegmentIntegrityHandling.Strict, false, default)!;
+            ref frameReader,
+            Configuration.Default.MemoryAllocator,
+            frame.SectionCount,
+            SegmentIntegrityHandling.Strict,
+            false,
+            TestContext.Current.CancellationToken)!;
+
         frameReader.BeginSection(sections.Sizes.Span[0]);
         Vector3 dcFactors = JxlDecoderCore.ReadDcQuantization(ref frameReader);
         using JxlVarDctDecoder varDct = JxlVarDctDecoder.ReadGlobal(ref frameReader, image, frame, Configuration.Default.MemoryAllocator, dcFactors, []);
@@ -43,7 +49,13 @@ public partial class JxlHeaderTests
         Assert.Equal(0x0AFFU, reader.ReadBits(16));
         long start = reader.Position;
         int[] offsets = new int[JxlCoefficientOrder.CoefficientOrderCount];
-        using IMemoryOwner<uint> owner = varDct.ReadCoefficientOrders(ref reader, Configuration.Default.MemoryAllocator, usedStrategies, offsets, default);
+        using IMemoryOwner<uint> owner = varDct.ReadCoefficientOrders(
+            ref reader,
+            Configuration.Default.MemoryAllocator,
+            usedStrategies,
+            offsets,
+            TestContext.Current.CancellationToken);
+
         ReadOnlySpan<uint> orders = owner.Memory.Span;
 
         // Original libjxl and jxl-rs both consume all 72 payload bits for either mask. Family two is still present
@@ -121,7 +133,7 @@ public partial class JxlHeaderTests
 
         uint[] actual = new uint[expected.Length + 2];
         actual.AsSpan().Fill(uint.MaxValue);
-        JxlCoefficientOrder.WriteNaturalCoefficientOrder(strategy, actual.AsSpan(1, expected.Length), default);
+        JxlCoefficientOrder.WriteNaturalCoefficientOrder(strategy, actual.AsSpan(1, expected.Length), TestContext.Current.CancellationToken);
 
         Assert.Equal(expected.Length, JxlCoefficientOrder.GetCoefficientOrderSize(strategy));
         Assert.Equal(expected, actual.AsSpan(1, expected.Length));

@@ -76,7 +76,6 @@ public partial class CurEncoderTests
         CurEncoder encoder = new()
         {
             TransparentColorMode = TransparentColorMode.Clear,
-
         };
         Rgba32 rgba32 = Color.Blue.ToPixel<Rgba32>();
         image.ProcessPixelRows(accessor =>

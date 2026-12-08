@@ -18,7 +18,7 @@ public class MockImageFormatDetector : IImageFormatDetector
 
     public int HeaderSize => 1;
 
-    public bool TryDetectFormat(ReadOnlySpan<byte> header, [NotNullWhen(true)] out IImageFormat? format)
+    public bool TryDetectFormat(ReadOnlySpan<byte> header, [NotNullWhen(true)] out IImageFormat format)
     {
         format = this.localImageFormatMock;
 

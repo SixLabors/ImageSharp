@@ -1,6 +1,7 @@
 // Copyright (c) Six Labors.
 // Licensed under the Six Labors Split License.
 
+using System.Globalization;
 using System.Numerics;
 using System.Runtime.Intrinsics;
 
@@ -262,7 +263,7 @@ public class ColorNumericsTests
         Random r = new();
         for (int i = 0; i < length; i++)
         {
-            actual[i] = (T)Convert.ChangeType(r.Next(byte.MinValue, byte.MaxValue), typeof(T));
+            actual[i] = (T)Convert.ChangeType(r.Next(byte.MinValue, byte.MaxValue), typeof(T), CultureInfo.InvariantCulture);
         }
 
         Span<T> expected = new T[length];

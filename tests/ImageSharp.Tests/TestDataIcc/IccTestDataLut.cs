@@ -32,10 +32,10 @@ internal static class IccTestDataLut
         return result;
     }
 
-    public static readonly object[][] Lut8TestData =
-    [
-        [Lut8Grad, Lut8ValGrad]
-    ];
+    public static readonly TheoryData<byte[], IccLut> Lut8TestData = new()
+    {
+        { Lut8Grad, Lut8ValGrad }
+    };
 
     public static readonly IccLut Lut16ValGrad = new([
         1f / ushort.MaxValue,
@@ -64,10 +64,10 @@ internal static class IccTestDataLut
         IccTestDataPrimitives.UInt1632768,
         IccTestDataPrimitives.UInt16Max);
 
-    public static readonly object[][] Lut16TestData =
-    [
-        [Lut16Grad, Lut16ValGrad, 11]
-    ];
+    public static readonly TheoryData<byte[], IccLut, int> Lut16TestData = new()
+    {
+        { Lut16Grad, Lut16ValGrad, 11 }
+    };
 
     public static readonly IccClut Clut8ValGrad = new(
         [
@@ -107,10 +107,10 @@ internal static class IccTestDataLut
         0x19, 0x1A, 0x1B
     ];
 
-    public static readonly object[][] Clut8TestData =
-    [
-        [Clut8Grad, Clut8ValGrad, 2, 3, new byte[] { 3, 3 }]
-    ];
+    public static readonly TheoryData<byte[], IccClut, int, int, byte[]> Clut8TestData = new()
+    {
+        { Clut8Grad, Clut8ValGrad, 2, 3, new byte[] { 3, 3 } }
+    };
 
     public static readonly IccClut Clut16ValGrad = new(
         [
@@ -150,10 +150,10 @@ internal static class IccTestDataLut
         0x00, 0x19, 0x00, 0x1A, 0x00, 0x1B
     ];
 
-    public static readonly object[][] Clut16TestData =
-    [
-        [Clut16Grad, Clut16ValGrad, 2, 3, new byte[] { 3, 3 }]
-    ];
+    public static readonly TheoryData<byte[], IccClut, int, int, byte[]> Clut16TestData = new()
+    {
+        { Clut16Grad, Clut16ValGrad, 2, 3, new byte[] { 3, 3 } }
+    };
 
     public static readonly IccClut CluTf32ValGrad = new(
         [
@@ -207,10 +207,10 @@ internal static class IccTestDataLut
         IccTestDataPrimitives.Single8,
         IccTestDataPrimitives.Single9);
 
-    public static readonly object[][] ClutF32TestData =
-    [
-        [CluTf32Grad, CluTf32ValGrad, 2, 3, new byte[] { 3, 3 }]
-    ];
+    public static readonly TheoryData<byte[], IccClut, int, int, byte[]> ClutF32TestData = new()
+    {
+        { CluTf32Grad, CluTf32ValGrad, 2, 3, new byte[] { 3, 3 } }
+    };
 
     public static readonly IccClut ClutVal8 = Clut8ValGrad;
     public static readonly IccClut ClutVal16 = Clut16ValGrad;
@@ -230,10 +230,10 @@ internal static class IccTestDataLut
         new byte[16] { 0x03, 0x03, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00 },
         CluTf32Grad);
 
-    public static readonly object[][] ClutTestData =
-    [
-        [Clut8, ClutVal8, 2, 3, false],
-        [Clut16, ClutVal16, 2, 3, false],
-        [ClutF32, ClutValf32, 2, 3, true]
-    ];
+    public static readonly TheoryData<byte[], IccClut, int, int, bool> ClutTestData = new()
+    {
+        { Clut8, ClutVal8, 2, 3, false },
+        { Clut16, ClutVal16, 2, 3, false },
+        { ClutF32, ClutValf32, 2, 3, true }
+    };
 }

@@ -145,6 +145,7 @@ public class ExrDecoderTests
     {
         using Image<TPixel> image = provider.GetImage(ExrDecoder.Instance);
         image.DebugSave(provider);
+
         // Fast Pow can put a component on the other side of an eight-bit rounding midpoint.
         // The measured native comparison error is 0.0032%; bound this image's error at 0.0033%.
         image.CompareToOriginal(provider, ImageComparer.TolerantPercentage(.0033F), ReferenceDecoder);

@@ -163,7 +163,7 @@ public static class TestUtils
     /// Enumerate all available <see cref="PixelTypes"/>-s
     /// </summary>
     /// <returns>The pixel types</returns>
-    internal static PixelTypes[] GetAllPixelTypes() => (PixelTypes[])Enum.GetValues(typeof(PixelTypes));
+    internal static PixelTypes[] GetAllPixelTypes() => Enum.GetValues<PixelTypes>();
 
     internal static Color GetColorByName(string colorName)
     {
@@ -207,7 +207,10 @@ public static class TestUtils
     /// <param name="process">The image processing method to test. (As a delegate)</param>
     /// <param name="testOutputDetails">The value to append to the test output.</param>
     /// <param name="comparer">The custom image comparer to use</param>
-    /// <param name="appendPixelTypeToFileName">If true, the pixel type will by appended to the output file.</param>
+    /// <param name="appendPixelTypeToFileName">
+    /// If true, the pixel type is appended to the reference output file name. The test output file name always has the pixel type,
+    /// so rows that share one reference image across pixel types write different output files.
+    /// </param>
     /// <param name="appendSourceFileOrDescription">A boolean indicating whether to append <see cref="ITestImageProvider.SourceFileOrDescription"/> to the test output file name.</param>
     internal static void RunValidatingProcessorTest<TPixel>(
         this TestImageProvider<TPixel> provider,
@@ -223,26 +226,20 @@ public static class TestUtils
             comparer = ImageComparer.TolerantPercentage(0.001f);
         }
 
-        using (Image<TPixel> image = provider.GetImage())
-        {
-            image.Mutate(process);
+        using Image<TPixel> image = provider.GetImage();
+        image.Mutate(process);
 
-            image.DebugSave(
+        image.DebugSave(provider, testOutputDetails, "png", true, appendSourceFileOrDescription);
+
+        // TODO: Investigate the cause of pixel inaccuracies under Linux
+        if (TestEnvironment.IsWindows)
+        {
+            image.CompareToReferenceOutput(
+                comparer,
                 provider,
                 testOutputDetails,
                 appendPixelTypeToFileName: appendPixelTypeToFileName,
                 appendSourceFileOrDescription: appendSourceFileOrDescription);
-
-            // TODO: Investigate the cause of pixel inaccuracies under Linux
-            if (TestEnvironment.IsWindows)
-            {
-                image.CompareToReferenceOutput(
-                    comparer,
-                    provider,
-                    testOutputDetails,
-                    appendPixelTypeToFileName: appendPixelTypeToFileName,
-                    appendSourceFileOrDescription: appendSourceFileOrDescription);
-            }
         }
     }
 
@@ -259,27 +256,21 @@ public static class TestUtils
             comparer = ImageComparer.TolerantPercentage(0.001f);
         }
 
-        using (Image<TPixel> image = provider.GetImage())
-        {
-            FormattableString testOutputDetails = $"";
-            image.Mutate(ctx => testOutputDetails = processAndGetTestOutputDetails(ctx));
+        using Image<TPixel> image = provider.GetImage();
+        FormattableString testOutputDetails = $"";
+        image.Mutate(ctx => testOutputDetails = processAndGetTestOutputDetails(ctx));
 
-            image.DebugSave(
+        image.DebugSave(provider, testOutputDetails, "png", true, appendSourceFileOrDescription);
+
+        // TODO: Investigate the cause of pixel inaccuracies under Linux
+        if (TestEnvironment.IsWindows)
+        {
+            image.CompareToReferenceOutput(
+                comparer,
                 provider,
                 testOutputDetails,
                 appendPixelTypeToFileName: appendPixelTypeToFileName,
                 appendSourceFileOrDescription: appendSourceFileOrDescription);
-
-            // TODO: Investigate the cause of pixel inaccuracies under Linux
-            if (TestEnvironment.IsWindows)
-            {
-                image.CompareToReferenceOutput(
-                    comparer,
-                    provider,
-                    testOutputDetails,
-                    appendPixelTypeToFileName: appendPixelTypeToFileName,
-                    appendSourceFileOrDescription: appendSourceFileOrDescription);
-            }
         }
     }
 
@@ -298,40 +289,32 @@ public static class TestUtils
             comparer = ImageComparer.TolerantPercentage(0.001f);
         }
 
-        using (Image<TPixel> image0 = provider.GetImage())
+        using Image<TPixel> image0 = provider.GetImage();
+        Assert.True(image0.DangerousTryGetSinglePixelMemory(out Memory<TPixel> imageMem));
+        TestMemoryManager<TPixel> mmg = TestMemoryManager<TPixel>.CreateAsCopyOf(imageMem.Span);
+
+        using Image<TPixel> image1 = Image.WrapMemory(mmg.Memory, image0.Width, image0.Height);
+        image1.Mutate(process);
+        image1.DebugSave(provider, testOutputDetails, "png", true, appendSourceFileOrDescription);
+
+        // TODO: Investigate the cause of pixel inaccuracies under Linux
+        if (TestEnvironment.IsWindows)
         {
-            Assert.True(image0.DangerousTryGetSinglePixelMemory(out Memory<TPixel> imageMem));
-            TestMemoryManager<TPixel> mmg = TestMemoryManager<TPixel>.CreateAsCopyOf(imageMem.Span);
+            string testNameBackup = provider.Utility.TestName;
 
-            using (Image<TPixel> image1 = Image.WrapMemory(mmg.Memory, image0.Width, image0.Height))
+            if (useReferenceOutputFrom != null)
             {
-                image1.Mutate(process);
-                image1.DebugSave(
-                    provider,
-                    testOutputDetails,
-                    appendPixelTypeToFileName: appendPixelTypeToFileName,
-                    appendSourceFileOrDescription: appendSourceFileOrDescription);
-
-                // TODO: Investigate the cause of pixel inaccuracies under Linux
-                if (TestEnvironment.IsWindows)
-                {
-                    string testNameBackup = provider.Utility.TestName;
-
-                    if (useReferenceOutputFrom != null)
-                    {
-                        provider.Utility.TestName = useReferenceOutputFrom;
-                    }
-
-                    image1.CompareToReferenceOutput(
-                        comparer,
-                        provider,
-                        testOutputDetails,
-                        appendPixelTypeToFileName: appendPixelTypeToFileName,
-                        appendSourceFileOrDescription: appendSourceFileOrDescription);
-
-                    provider.Utility.TestName = testNameBackup;
-                }
+                provider.Utility.TestName = useReferenceOutputFrom;
             }
+
+            image1.CompareToReferenceOutput(
+                comparer,
+                provider,
+                testOutputDetails,
+                appendPixelTypeToFileName: appendPixelTypeToFileName,
+                appendSourceFileOrDescription: appendSourceFileOrDescription);
+
+            provider.Utility.TestName = testNameBackup;
         }
     }
 
@@ -351,13 +334,11 @@ public static class TestUtils
             comparer = ImageComparer.TolerantPercentage(0.001f);
         }
 
-        using (Image<TPixel> image = provider.GetImage())
-        {
-            Rectangle bounds = new(image.Width / 4, image.Width / 4, image.Width / 2, image.Height / 2);
-            image.Mutate(x => process(x, bounds));
-            image.DebugSave(provider, testOutputDetails, appendPixelTypeToFileName: appendPixelTypeToFileName);
-            image.CompareToReferenceOutput(comparer, provider, testOutputDetails: testOutputDetails, appendPixelTypeToFileName: appendPixelTypeToFileName);
-        }
+        using Image<TPixel> image = provider.GetImage();
+        Rectangle bounds = new(image.Width / 4, image.Width / 4, image.Width / 2, image.Height / 2);
+        image.Mutate(x => process(x, bounds));
+        image.DebugSave(provider, testOutputDetails);
+        image.CompareToReferenceOutput(comparer, provider, testOutputDetails: testOutputDetails, appendPixelTypeToFileName: appendPixelTypeToFileName);
     }
 
     /// <summary>
@@ -369,11 +350,9 @@ public static class TestUtils
         object testOutputDetails = null)
         where TPixel : unmanaged, IPixel<TPixel>
     {
-        using (Image<TPixel> image = provider.GetImage())
-        {
-            image.Mutate(process);
-            image.DebugSave(provider, testOutputDetails);
-        }
+        using Image<TPixel> image = provider.GetImage();
+        image.Mutate(process);
+        image.DebugSave(provider, testOutputDetails);
     }
 
     public static string AsInvariantString(this FormattableString formattable) => FormattableString.Invariant(formattable);
@@ -396,7 +375,7 @@ public static class TestUtils
 
         if (property is null)
         {
-            throw new Exception($"No dither named '{name}");
+            throw new ArgumentException($"No dither named '{name}");
         }
 
         return (IDither)property.GetValue(null);

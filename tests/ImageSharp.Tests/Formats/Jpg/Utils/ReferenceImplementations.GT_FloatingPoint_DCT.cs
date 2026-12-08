@@ -1,7 +1,6 @@
 // Copyright (c) Six Labors.
 // Licensed under the Six Labors Split License.
 
-
 // ReSharper disable InconsistentNaming
 namespace SixLabors.ImageSharp.Tests.Formats.Jpg.Utils;
 
@@ -16,7 +15,7 @@ internal static partial class ReferenceImplementations
     /// </summary>
     internal static class GT_FloatingPoint_DCT
     {
-        public static void Idct81d_GT(Span<float> src, Span<float> dst)
+        public static void Idct81d_GT(ReadOnlySpan<float> src, Span<float> dst)
         {
             for (int i = 0; i < 8; i++)
             {
@@ -55,7 +54,7 @@ internal static partial class ReferenceImplementations
             }
         }
 
-        public static void IDCT8x8GT(Span<float> s, Span<float> d)
+        public static void IDCT8x8GT(ReadOnlySpan<float> s, Span<float> d)
         {
             Idct81d_GT(s, d);
 

@@ -125,13 +125,13 @@ internal static class IccTestDataPrimitives
     public static readonly byte[] Fix169 = [0x00, 0x09, 0x00, 0x00];
     public static readonly byte[] Fix16Max = [0x7F, 0xFF, 0xFF, 0xFF];
 
-    public static readonly object[][] Fix16TestData =
-    [
-        [Fix16Min, Fix16ValMin],
-        [Fix160, 0],
-        [Fix164, 4],
-        [Fix16Max, Fix16ValMax]
-    ];
+    public static readonly TheoryData<byte[], float> Fix16TestData = new()
+    {
+        { Fix16Min, Fix16ValMin },
+        { Fix160, 0 },
+        { Fix164, 4 },
+        { Fix16Max, Fix16ValMax }
+    };
 
     public const float UFix16ValMin = 0;
     public const float UFix16ValMax = ushort.MaxValue + (65535f / 65536f);
@@ -148,12 +148,12 @@ internal static class IccTestDataPrimitives
     public static readonly byte[] UFix169 = [0x00, 0x09, 0x00, 0x00];
     public static readonly byte[] UFix16Max = [0xFF, 0xFF, 0xFF, 0xFF];
 
-    public static readonly object[][] UFix16TestData =
-    [
-        [UFix160, 0],
-        [UFix164, 4],
-        [UFix16Max, UFix16ValMax]
-    ];
+    public static readonly TheoryData<byte[], float> UFix16TestData = new()
+    {
+        { UFix160, 0 },
+        { UFix164, 4 },
+        { UFix16Max, UFix16ValMax }
+    };
 
     public const float U1Fix15ValMin = 0;
     public const float U1Fix15ValMax = 1f + (32767f / 32768f);
@@ -162,12 +162,12 @@ internal static class IccTestDataPrimitives
     public static readonly byte[] U1Fix151 = [0x80, 0x00];
     public static readonly byte[] U1Fix15Max = [0xFF, 0xFF];
 
-    public static readonly object[][] U1Fix15TestData =
-    [
-        [U1Fix150, 0],
-        [U1Fix151, 1],
-        [U1Fix15Max, U1Fix15ValMax]
-    ];
+    public static readonly TheoryData<byte[], float> U1Fix15TestData = new()
+    {
+        { U1Fix150, 0 },
+        { U1Fix151, 1 },
+        { U1Fix15Max, U1Fix15ValMax }
+    };
 
     public const float UFix8ValMin = 0;
     public const float UFix8ValMax = byte.MaxValue + (255f / 256f);
@@ -184,12 +184,12 @@ internal static class IccTestDataPrimitives
     public static readonly byte[] UFix89 = [0x09, 0x00];
     public static readonly byte[] UFix8Max = [0xFF, 0xFF];
 
-    public static readonly object[][] UFix8TestData =
-    [
-        [UFix80, 0],
-        [UFix84, 4],
-        [UFix8Max, UFix8ValMax]
-    ];
+    public static readonly TheoryData<byte[], float> UFix8TestData = new()
+    {
+        { UFix80, 0 },
+        { UFix84, 4 },
+        { UFix8Max, UFix8ValMax }
+    };
 
     public const string AsciiValRand = "aBcdEf1234";
     public const string AsciiValRand1 = "Ecf3a";
@@ -213,24 +213,24 @@ internal static class IccTestDataPrimitives
     public const int AsciiNullRandLength = 11;
     public const int AsciiNullRandLengthNoNull = 4;
 
-    public static readonly object[][] AsciiTestData =
-    [
-        [AsciiRand, AsciiRandLength, AsciiValRand],
-        [AsciiRand, 4, AsciiValRandLength4],
-        [AsciiNullRand, AsciiNullRandLengthNoNull, AsciiValRandLength4]
-    ];
+    public static readonly TheoryData<byte[], int, string> AsciiTestData = new()
+    {
+        { AsciiRand, AsciiRandLength, AsciiValRand },
+        { AsciiRand, 4, AsciiValRandLength4 },
+        { AsciiNullRand, AsciiNullRandLengthNoNull, AsciiValRandLength4 }
+    };
 
-    public static readonly object[][] AsciiWriteTestData =
-    [
-        [AsciiRand, AsciiValRand],
-        [AsciiNullRand, AsciiValNullRand]
-    ];
+    public static readonly TheoryData<byte[], string> AsciiWriteTestData = new()
+    {
+        { AsciiRand, AsciiValRand },
+        { AsciiNullRand, AsciiValNullRand }
+    };
 
-    public static readonly object[][] AsciiPaddingTestData =
-    [
-        [AsciiPaddedRand, AsciiPaddedRandLength, AsciiValRand, true],
-        [AsciiRandLength4, 4, AsciiValRand, false]
-    ];
+    public static readonly TheoryData<byte[], int, string, bool> AsciiPaddingTestData = new()
+    {
+        { AsciiPaddedRand, AsciiPaddedRandLength, AsciiValRand, true },
+        { AsciiRandLength4, 4, AsciiValRand, false }
+    };
 
     public const string UnicodeValRand1 = ".6Abäñ$€β𐐷𤭢";
     public const string UnicodeValRand2 = ".6Abäñ";

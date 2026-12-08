@@ -69,34 +69,6 @@ public static class TestImageExtensions
         return image;
     }
 
-    public static void DebugSave(
-        this Image image,
-        ITestImageProvider provider,
-        IImageEncoder encoder,
-        FormattableString testOutputDetails,
-        bool appendPixelTypeToFileName = true)
-        => image.DebugSave(provider, encoder, (object)testOutputDetails, appendPixelTypeToFileName);
-
-    /// <summary>
-    /// Saves the image for debugging purpose.
-    /// </summary>
-    /// <param name="image">The image</param>
-    /// <param name="provider">The image provider</param>
-    /// <param name="encoder">The image encoder</param>
-    /// <param name="testOutputDetails">Details to be concatenated to the test output file, describing the parameters of the test.</param>
-    /// <param name="appendPixelTypeToFileName">A boolean indicating whether to append the pixel type to the  output file name.</param>
-    public static void DebugSave(
-        this Image image,
-        ITestImageProvider provider,
-        IImageEncoder encoder,
-        object testOutputDetails = null,
-        bool appendPixelTypeToFileName = true)
-        => provider.Utility.SaveTestOutputFile(
-            image,
-            encoder: encoder,
-            testOutputDetails: testOutputDetails,
-            appendPixelTypeToFileName: appendPixelTypeToFileName);
-
     public static Image<TPixel> DebugSaveMultiFrame<TPixel>(
         this Image<TPixel> image,
         ITestImageProvider provider,
@@ -766,6 +738,36 @@ public static class TestImageExtensions
         comparer.VerifySimilarity(encodedImage, image);
 
         return actualOutputFile;
+    }
+
+    /// <summary>
+    /// Encodes the image to memory with the encoder, then decodes the encoded data with the default configuration.
+    /// </summary>
+    /// <param name="image">The image to encode.</param>
+    /// <param name="encoder">The encoder to test.</param>
+    /// <returns>The decoded image. The caller owns it.</returns>
+    internal static Image EncodeAndDecode(this Image image, IImageEncoder encoder)
+    {
+        using MemoryStream stream = new();
+        image.Save(stream, encoder);
+        stream.Position = 0;
+        return Image.Load(stream);
+    }
+
+    /// <summary>
+    /// Encodes the image to memory with the encoder, then decodes the encoded data with the default configuration.
+    /// </summary>
+    /// <typeparam name="TPixel">The pixel format of the decoded image.</typeparam>
+    /// <param name="image">The image to encode.</param>
+    /// <param name="encoder">The encoder to test.</param>
+    /// <returns>The decoded image. The caller owns it.</returns>
+    internal static Image<TPixel> EncodeAndDecode<TPixel>(this Image image, IImageEncoder encoder)
+        where TPixel : unmanaged, IPixel<TPixel>
+    {
+        using MemoryStream stream = new();
+        image.Save(stream, encoder);
+        stream.Position = 0;
+        return Image.Load<TPixel>(stream);
     }
 
     internal static AllocatorBufferCapacityConfigurator LimitAllocatorBufferCapacity<TPixel>(

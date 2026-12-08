@@ -2,6 +2,7 @@
 // Licensed under the Six Labors Split License.
 
 using System.Diagnostics;
+using System.Globalization;
 using System.Text;
 using SixLabors.ImageSharp.Formats;
 using SixLabors.ImageSharp.Formats.Jpeg;
@@ -110,14 +111,14 @@ public class JpegFixture : MeasureFixture
 
     internal void Print8x8Data<T>(T[] data) => this.Print8x8Data(new Span<T>(data));
 
-    internal void Print8x8Data<T>(Span<T> data)
+    internal void Print8x8Data<T>(ReadOnlySpan<T> data)
     {
         StringBuilder bld = new();
         for (int i = 0; i < 8; i++)
         {
             for (int j = 0; j < 8; j++)
             {
-                bld.Append($"{data[(i * 8) + j],3} ");
+                bld.Append(CultureInfo.InvariantCulture, $"{data[(i * 8) + j],3} ");
             }
 
             bld.AppendLine();
@@ -128,7 +129,7 @@ public class JpegFixture : MeasureFixture
 
     internal void PrintLinearData<T>(T[] data) => this.PrintLinearData(new Span<T>(data), data.Length);
 
-    internal void PrintLinearData<T>(Span<T> data, int count = -1)
+    internal void PrintLinearData<T>(ReadOnlySpan<T> data, int count = -1)
     {
         if (count < 0)
         {
@@ -138,7 +139,7 @@ public class JpegFixture : MeasureFixture
         StringBuilder sb = new();
         for (int i = 0; i < count; i++)
         {
-            sb.Append($"{data[i],3} ");
+            sb.Append(CultureInfo.InvariantCulture, $"{data[i],3} ");
         }
 
         this.Output.WriteLine(sb.ToString());
@@ -156,7 +157,7 @@ public class JpegFixture : MeasureFixture
     internal void CompareBlocks(Block8x8F a, Block8x8F b, float tolerance)
         => this.CompareBlocks(a.ToArray(), b.ToArray(), tolerance);
 
-    internal void CompareBlocks(Span<float> a, Span<float> b, float tolerance)
+    internal void CompareBlocks(ReadOnlySpan<float> a, ReadOnlySpan<float> b, float tolerance)
     {
         ApproximateFloatComparer comparer = new(tolerance);
         double totalDifference = 0.0;
@@ -190,7 +191,7 @@ public class JpegFixture : MeasureFixture
     internal static bool CompareBlocks(Block8x8F a, Block8x8F b, float tolerance, out float diff) =>
         CompareBlocks(a.ToArray(), b.ToArray(), tolerance, out diff);
 
-    internal static bool CompareBlocks(Span<float> a, Span<float> b, float tolerance, out float diff)
+    internal static bool CompareBlocks(ReadOnlySpan<float> a, ReadOnlySpan<float> b, float tolerance, out float diff)
     {
         ApproximateFloatComparer comparer = new(tolerance);
         bool failed = false;

@@ -40,8 +40,8 @@ public class LibJpegToolsTests
         string testImage = provider.SourceFileOrDescription;
         LibJpegTools.SpectralData data = LibJpegTools.ExtractSpectralData(testImage);
 
-        Assert.True(data.ComponentCount == 3);
-        Assert.True(data.Components.Length == 3);
+        Assert.Equal(3, data.ComponentCount);
+        Assert.Equal(3, data.Components.Length);
 
         VerifyJpeg.SaveSpectralImage(provider, data);
 

@@ -70,7 +70,7 @@ public partial class JpegDecoderTests
         byte[] bytes = TestFile.Create(TestImages.Jpeg.Progressive.Progress).Bytes;
         using MemoryStream ms = new(bytes);
         using JpegDecoderCore decoder = new(options);
-        using Image<Rgba32> image = decoder.Decode<Rgba32>(configuration, ms, cancellationToken: default);
+        using Image<Rgba32> image = decoder.Decode<Rgba32>(configuration, ms, TestContext.Current.CancellationToken);
 
         // I don't know why these numbers are different. All I know is that the decoder works
         // and spectral data is exactly correct also.
@@ -92,7 +92,7 @@ public partial class JpegDecoderTests
     public async Task DecodeAsync_NonGeneric_CreatesRgb24Image()
     {
         string file = Path.Combine(TestEnvironment.InputImagesDirectoryFullPath, TestImages.Jpeg.Baseline.Jpeg420Small);
-        using Image image = await Image.LoadAsync(file);
+        using Image image = await Image.LoadAsync(file, TestContext.Current.CancellationToken);
         Assert.IsType<Image<Rgb24>>(image);
     }
 

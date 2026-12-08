@@ -219,10 +219,10 @@ public class NormalizedByte4PTests : AssociatedAlphaPixelTests<NormalizedByte4P>
             for (int i = 0; i < length; i++)
             {
                 pixels[i].PackedValue = (uint)(
-                    (byte)(i * 37 + 128) |
-                    ((byte)(i * 73 + 64) << 8) |
-                    ((byte)(i * 109 + 192) << 16) |
-                    ((byte)(i * 151 + 128) << 24));
+                    (byte)((i * 37) + 128) |
+                    ((byte)((i * 73) + 64) << 8) |
+                    ((byte)((i * 109) + 192) << 16) |
+                    ((byte)((i * 151) + 128) << 24));
 
                 expectedNative[i] = pixels[i].ToVector4();
                 expectedAssociatedNative[i] = pixels[i].ToAssociatedVector4();
@@ -639,7 +639,6 @@ public class AssociatedAlphaPackedPixelConversionTests
         FeatureTestRunner.RunWithHwIntrinsicsFeature(
             AssertPackedBulkConversionsMatchScalar,
             HwIntrinsics.AllowAll | HwIntrinsics.DisableAVX512F | HwIntrinsics.DisableAVX | HwIntrinsics.DisableHWIntrinsic);
-
     }
 
     private static void AssertPackedBulkConversionsMatchScalar()
@@ -758,7 +757,7 @@ public class AssociatedAlphaPackedPixelConversionTests
         where TPixel : unmanaged, IPixel<TPixel>
     {
         // Prefixes straddle every vector width; the final length also preserves exhaustive byte-component coverage and adds a scalar tail.
-        int[] lengths = [0, 1, 2, 3, 4, 5, 7, 8, 9, 15, 16, 17, 259, byte.MaxValue * 4 + 5];
+        int[] lengths = [0, 1, 2, 3, 4, 5, 7, 8, 9, 15, 16, 17, 259, (byte.MaxValue * 4) + 5];
         TPixel[] source = new TPixel[lengths[^1]];
         PixelOperations<TPixel> operations = PixelOperations<TPixel>.Instance;
 

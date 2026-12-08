@@ -75,5 +75,6 @@ public class MeasureGuard : IDisposable
     {
         this.stopwatch.Stop();
         this.Output.WriteLine($"{this.operation} completed in {this.stopwatch.ElapsedMilliseconds}ms");
+        GC.SuppressFinalize(this);
     }
 }

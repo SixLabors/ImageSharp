@@ -8,42 +8,32 @@ namespace SixLabors.ImageSharp.Tests.TestDataIcc;
 
 internal static class IccTestDataTagDataEntry
 {
-    public static readonly IccTypeSignature TagDataEntryHeaderUnknownVal = IccTypeSignature.Unknown;
     public static readonly byte[] TagDataEntryHeaderUnknownArr =
     [
         0x00, 0x00, 0x00, 0x00,
         0x00, 0x00, 0x00, 0x00
     ];
 
-    public static readonly IccTypeSignature TagDataEntryHeaderMultiLocalizedUnicodeVal = IccTypeSignature.MultiLocalizedUnicode;
     public static readonly byte[] TagDataEntryHeaderMultiLocalizedUnicodeArr =
     [
         0x6D, 0x6C, 0x75, 0x63,
         0x00, 0x00, 0x00, 0x00
     ];
 
-    public static readonly IccTypeSignature TagDataEntryHeaderCurveVal = IccTypeSignature.Curve;
     public static readonly byte[] TagDataEntryHeaderCurveArr =
     [
         0x63, 0x75, 0x72, 0x76,
         0x00, 0x00, 0x00, 0x00
     ];
 
-    public static readonly object[][] TagDataEntryHeaderTestData =
-    [
-        [TagDataEntryHeaderUnknownArr, TagDataEntryHeaderUnknownVal],
-        [TagDataEntryHeaderMultiLocalizedUnicodeArr, TagDataEntryHeaderMultiLocalizedUnicodeVal],
-        [TagDataEntryHeaderCurveArr, TagDataEntryHeaderCurveVal]
-    ];
-
     public static readonly IccUnknownTagDataEntry UnknownVal = new([0x00, 0x01, 0x02, 0x03]);
 
     public static readonly byte[] UnknownArr = [0x00, 0x01, 0x02, 0x03];
 
-    public static readonly object[][] UnknownTagDataEntryTestData =
-    [
-        [UnknownArr, UnknownVal, 12u]
-    ];
+    public static readonly TheoryData<byte[], IccUnknownTagDataEntry, uint> UnknownTagDataEntryTestData = new()
+    {
+        { UnknownArr, UnknownVal, 12u }
+    };
 
     public static readonly IccChromaticityTagDataEntry ChromaticityVal1 = new(IccColorantEncoding.ItuRBt709_2);
     public static readonly byte[] ChromaticityArr1 = ArrayHelper.Concat(
@@ -84,19 +74,19 @@ internal static class IccTestDataTagDataEntry
         IccTestDataPrimitives.UInt163,
         IccTestDataPrimitives.UInt169);
 
-    public static readonly object[][] ChromaticityTagDataEntryTestData =
-    [
-        [ChromaticityArr1, ChromaticityVal1],
-        [ChromaticityArr2, ChromaticityVal2]
-    ];
+    public static readonly TheoryData<byte[], IccChromaticityTagDataEntry> ChromaticityTagDataEntryTestData = new()
+    {
+        { ChromaticityArr1, ChromaticityVal1 },
+        { ChromaticityArr2, ChromaticityVal2 }
+    };
 
     public static readonly IccColorantOrderTagDataEntry ColorantOrderVal = new([0x00, 0x01, 0x02]);
     public static readonly byte[] ColorantOrderArr = ArrayHelper.Concat(IccTestDataPrimitives.UInt323, new byte[] { 0x00, 0x01, 0x02 });
 
-    public static readonly object[][] ColorantOrderTagDataEntryTestData =
-    [
-        [ColorantOrderArr, ColorantOrderVal]
-    ];
+    public static readonly TheoryData<byte[], IccColorantOrderTagDataEntry> ColorantOrderTagDataEntryTestData = new()
+    {
+        { ColorantOrderArr, ColorantOrderVal }
+    };
 
     public static readonly IccColorantTableTagDataEntry ColorantTableVal = new(
     [
@@ -109,10 +99,10 @@ internal static class IccTestDataTagDataEntry
         IccTestDataNonPrimitives.ColorantTableEntryRand1,
         IccTestDataNonPrimitives.ColorantTableEntryRand2);
 
-    public static readonly object[][] ColorantTableTagDataEntryTestData =
-    [
-        [ColorantTableArr, ColorantTableVal]
-    ];
+    public static readonly TheoryData<byte[], IccColorantTableTagDataEntry> ColorantTableTagDataEntryTestData = new()
+    {
+        { ColorantTableArr, ColorantTableVal }
+    };
 
     public static readonly IccCurveTagDataEntry CurveVal0 = new();
     public static readonly byte[] CurveArr0 = IccTestDataPrimitives.UInt320;
@@ -129,12 +119,12 @@ internal static class IccTestDataTagDataEntry
         IccTestDataPrimitives.UInt162,
         IccTestDataPrimitives.UInt163);
 
-    public static readonly object[][] CurveTagDataEntryTestData =
-    [
-        [CurveArr0, CurveVal0],
-        [CurveArr1, CurveVal1],
-        [CurveArr2, CurveVal2]
-    ];
+    public static readonly TheoryData<byte[], IccCurveTagDataEntry> CurveTagDataEntryTestData = new()
+    {
+        { CurveArr0, CurveVal0 },
+        { CurveArr1, CurveVal1 },
+        { CurveArr2, CurveVal2 }
+    };
 
     public static readonly IccDataTagDataEntry DataValNoAscii = new([0x01, 0x02, 0x03, 0x04], false);
 
@@ -144,8 +134,7 @@ internal static class IccTestDataTagDataEntry
         0x01, 0x02, 0x03, 0x04
     ];
 
-    public static readonly IccDataTagDataEntry DataValAscii = new([(byte)'A', (byte)'S', (byte)'C', (byte)'I', (byte)'I'
-    ], true);
+    public static readonly IccDataTagDataEntry DataValAscii = new([(byte)'A', (byte)'S', (byte)'C', (byte)'I', (byte)'I'], true);
 
     public static readonly byte[] DataArrAscii =
     [
@@ -153,19 +142,19 @@ internal static class IccTestDataTagDataEntry
         (byte)'A', (byte)'S', (byte)'C', (byte)'I', (byte)'I'
     ];
 
-    public static readonly object[][] DataTagDataEntryTestData =
-    [
-        [DataArrNoAscii, DataValNoAscii, 16u],
-        [DataArrAscii, DataValAscii, 17u]
-    ];
+    public static readonly TheoryData<byte[], IccDataTagDataEntry, uint> DataTagDataEntryTestData = new()
+    {
+        { DataArrNoAscii, DataValNoAscii, 16u },
+        { DataArrAscii, DataValAscii, 17u }
+    };
 
     public static readonly IccDateTimeTagDataEntry DateTimeVal = new(IccTestDataNonPrimitives.DateTimeValRand1);
     public static readonly byte[] DateTimeArr = IccTestDataNonPrimitives.DateTimeRand1;
 
-    public static readonly object[][] DateTimeTagDataEntryTestData =
-    [
-        [DateTimeArr, DateTimeVal]
-    ];
+    public static readonly TheoryData<byte[], IccDateTimeTagDataEntry> DateTimeTagDataEntryTestData = new()
+    {
+        { DateTimeArr, DateTimeVal }
+    };
 
     public static readonly IccLut16TagDataEntry Lut16Val = new(
         [IccTestDataLut.Lut16ValGrad, IccTestDataLut.Lut16ValGrad],
@@ -183,10 +172,10 @@ internal static class IccTestDataTagDataEntry
         IccTestDataLut.Lut16Grad,
         IccTestDataLut.Lut16Grad);
 
-    public static readonly object[][] Lut16TagDataEntryTestData =
-    [
-        [Lut16Arr, Lut16Val]
-    ];
+    public static readonly TheoryData<byte[], IccLut16TagDataEntry> Lut16TagDataEntryTestData = new()
+    {
+        { Lut16Arr, Lut16Val }
+    };
 
     public static readonly IccLut8TagDataEntry Lut8Val = new(
         [IccTestDataLut.Lut8ValGrad, IccTestDataLut.Lut8ValGrad],
@@ -203,7 +192,7 @@ internal static class IccTestDataTagDataEntry
         IccTestDataLut.Lut8Grad,
         IccTestDataLut.Lut8Grad);
 
-    public static readonly object[][] Lut8TagDataEntryTestData = [[Lut8Arr, Lut8Val]];
+    public static readonly TheoryData<byte[], IccLut8TagDataEntry> Lut8TagDataEntryTestData = new() { { Lut8Arr, Lut8Val } };
 
     private static readonly byte[] CurveFull0 = ArrayHelper.Concat(TagDataEntryHeaderCurveArr, CurveArr0);
 
@@ -260,7 +249,7 @@ internal static class IccTestDataTagDataEntry
         CurveFull1,                // 14 bytes
         new byte[] { 0x00, 0x00 }); // Padding
 
-    public static readonly object[][] LutAToBTagDataEntryTestData = [[LutAToBArr, LutAToBVal]];
+    public static readonly TheoryData<byte[], IccLutAToBTagDataEntry> LutAToBTagDataEntryTestData = new() { { LutAToBArr, LutAToBVal } };
 
     public static readonly IccLutBToATagDataEntry LutBToAVal = new(
         [
@@ -297,10 +286,10 @@ internal static class IccTestDataTagDataEntry
         new byte[] { 0x00, 0x00 },  // Padding
         CurveFull0); // 12 bytes
 
-    public static readonly object[][] LutBToATagDataEntryTestData =
-    [
-        [LutBToAArr, LutBToAVal]
-    ];
+    public static readonly TheoryData<byte[], IccLutBToATagDataEntry> LutBToATagDataEntryTestData = new()
+    {
+        { LutBToAArr, LutBToAVal }
+    };
 
     public static readonly IccMeasurementTagDataEntry MeasurementVal = new(
         IccStandardObserver.Cie1931Observer,
@@ -316,10 +305,10 @@ internal static class IccTestDataTagDataEntry
         IccTestDataPrimitives.UFix161,
         IccTestDataPrimitives.UInt321);
 
-    public static readonly object[][] MeasurementTagDataEntryTestData =
-    [
-        [MeasurementArr, MeasurementVal]
-    ];
+    public static readonly TheoryData<byte[], IccMeasurementTagDataEntry> MeasurementTagDataEntryTestData = new()
+    {
+        { MeasurementArr, MeasurementVal }
+    };
 
     private static readonly IccLocalizedString LocalizedStringRandEnUs = CreateLocalizedString("en", "US", IccTestDataPrimitives.UnicodeValRand2);
     private static readonly IccLocalizedString LocalizedStringRandDeDe = CreateLocalizedString("de", "DE", IccTestDataPrimitives.UnicodeValRand3);
@@ -434,19 +423,19 @@ internal static class IccTestDataTagDataEntry
         new byte[] { 0x00, 0x00, 0x00, 0x40 },  // 64
         IccTestDataPrimitives.UnicodeRand2);
 
-    public static readonly object[][] MultiLocalizedUnicodeTagDataEntryTestDataRead =
-    [
-        [MultiLocalizedUnicodeArr, MultiLocalizedUnicodeVal],
-        [MultiLocalizedUnicodeArr2Read, MultiLocalizedUnicodeVal2],
-        [MultiLocalizedUnicodeArr3, MultiLocalizedUnicodeVal3]
-    ];
+    public static readonly TheoryData<byte[], IccMultiLocalizedUnicodeTagDataEntry> MultiLocalizedUnicodeTagDataEntryTestDataRead = new()
+    {
+        { MultiLocalizedUnicodeArr, MultiLocalizedUnicodeVal },
+        { MultiLocalizedUnicodeArr2Read, MultiLocalizedUnicodeVal2 },
+        { MultiLocalizedUnicodeArr3, MultiLocalizedUnicodeVal3 }
+    };
 
-    public static readonly object[][] MultiLocalizedUnicodeTagDataEntryTestDataWrite =
-    [
-        [MultiLocalizedUnicodeArr, MultiLocalizedUnicodeVal],
-        [MultiLocalizedUnicodeArr2Write, MultiLocalizedUnicodeVal2],
-        [MultiLocalizedUnicodeArr3, MultiLocalizedUnicodeVal3]
-    ];
+    public static readonly TheoryData<byte[], IccMultiLocalizedUnicodeTagDataEntry> MultiLocalizedUnicodeTagDataEntryTestDataWrite = new()
+    {
+        { MultiLocalizedUnicodeArr, MultiLocalizedUnicodeVal },
+        { MultiLocalizedUnicodeArr2Write, MultiLocalizedUnicodeVal2 },
+        { MultiLocalizedUnicodeArr3, MultiLocalizedUnicodeVal3 }
+    };
 
     public static readonly IccMultiProcessElementsTagDataEntry MultiProcessElementsVal = new(
     [
@@ -465,10 +454,10 @@ internal static class IccTestDataTagDataEntry
         IccTestDataMultiProcessElements.MpeClut,
         IccTestDataMultiProcessElements.MpeClut);
 
-    public static readonly object[][] MultiProcessElementsTagDataEntryTestData =
-    [
-        [MultiProcessElementsArr, MultiProcessElementsVal]
-    ];
+    public static readonly TheoryData<byte[], IccMultiProcessElementsTagDataEntry> MultiProcessElementsTagDataEntryTestData = new()
+    {
+        { MultiProcessElementsArr, MultiProcessElementsVal }
+    };
 
     public static readonly IccNamedColor2TagDataEntry NamedColor2Val = new(
         16909060,
@@ -487,18 +476,18 @@ internal static class IccTestDataTagDataEntry
         IccTestDataNonPrimitives.NamedColorMin,
         IccTestDataNonPrimitives.NamedColorMin);
 
-    public static readonly object[][] NamedColor2TagDataEntryTestData =
-    [
-        [NamedColor2Arr, NamedColor2Val]
-    ];
+    public static readonly TheoryData<byte[], IccNamedColor2TagDataEntry> NamedColor2TagDataEntryTestData = new()
+    {
+        { NamedColor2Arr, NamedColor2Val }
+    };
 
     public static readonly IccParametricCurveTagDataEntry ParametricCurveVal = new(IccTestDataCurves.ParametricValVar1);
     public static readonly byte[] ParametricCurveArr = IccTestDataCurves.ParametricVar1;
 
-    public static readonly object[][] ParametricCurveTagDataEntryTestData =
-    [
-        [ParametricCurveArr, ParametricCurveVal]
-    ];
+    public static readonly TheoryData<byte[], IccParametricCurveTagDataEntry> ParametricCurveTagDataEntryTestData = new()
+    {
+        { ParametricCurveArr, ParametricCurveVal }
+    };
 
     public static readonly IccProfileSequenceDescTagDataEntry ProfileSequenceDescVal = new(
     [
@@ -511,10 +500,10 @@ internal static class IccTestDataTagDataEntry
         IccTestDataNonPrimitives.ProfileDescriptionRand1,
         IccTestDataNonPrimitives.ProfileDescriptionRand1);
 
-    public static readonly object[][] ProfileSequenceDescTagDataEntryTestData =
-    [
-        [ProfileSequenceDescArr, ProfileSequenceDescVal]
-    ];
+    public static readonly TheoryData<byte[], IccProfileSequenceDescTagDataEntry> ProfileSequenceDescTagDataEntryTestData = new()
+    {
+        { ProfileSequenceDescArr, ProfileSequenceDescVal }
+    };
 
     public static readonly IccProfileSequenceIdentifierTagDataEntry ProfileSequenceIdentifier_Val = new(
     [
@@ -537,10 +526,10 @@ internal static class IccTestDataTagDataEntry
         MultiLocalizedUnicodeArr,
         new byte[] { 0x00, 0x00 });
 
-    public static readonly object[][] ProfileSequenceIdentifierTagDataEntryTestData =
-    [
-        [ProfileSequenceIdentifierArr, ProfileSequenceIdentifier_Val]
-    ];
+    public static readonly TheoryData<byte[], IccProfileSequenceIdentifierTagDataEntry> ProfileSequenceIdentifierTagDataEntryTestData = new()
+    {
+        { ProfileSequenceIdentifierArr, ProfileSequenceIdentifier_Val }
+    };
 
     public static readonly IccResponseCurveSet16TagDataEntry ResponseCurveSet16Val = new(
     [
@@ -556,10 +545,10 @@ internal static class IccTestDataTagDataEntry
         IccTestDataCurves.ResponseGrad, // 88 bytes
         IccTestDataCurves.ResponseGrad); // 88 bytes
 
-    public static readonly object[][] ResponseCurveSet16TagDataEntryTestData =
-    [
-        [ResponseCurveSet16Arr, ResponseCurveSet16Val]
-    ];
+    public static readonly TheoryData<byte[], IccResponseCurveSet16TagDataEntry> ResponseCurveSet16TagDataEntryTestData = new()
+    {
+        { ResponseCurveSet16Arr, ResponseCurveSet16Val }
+    };
 
     public static readonly IccFix16ArrayTagDataEntry Fix16ArrayVal = new([1 / 256f, 2 / 256f, 3 / 256f]);
     public static readonly byte[] Fix16ArrayArr = ArrayHelper.Concat(
@@ -567,26 +556,26 @@ internal static class IccTestDataTagDataEntry
         IccTestDataPrimitives.Fix162,
         IccTestDataPrimitives.Fix163);
 
-    public static readonly object[][] Fix16ArrayTagDataEntryTestData =
-    [
-        [Fix16ArrayArr, Fix16ArrayVal, 20u]
-    ];
+    public static readonly TheoryData<byte[], IccFix16ArrayTagDataEntry, uint> Fix16ArrayTagDataEntryTestData = new()
+    {
+        { Fix16ArrayArr, Fix16ArrayVal, 20u }
+    };
 
     public static readonly IccSignatureTagDataEntry SignatureVal = new("ABCD");
     public static readonly byte[] SignatureArr = [0x41, 0x42, 0x43, 0x44];
 
-    public static readonly object[][] SignatureTagDataEntryTestData =
-    [
-        [SignatureArr, SignatureVal]
-    ];
+    public static readonly TheoryData<byte[], IccSignatureTagDataEntry> SignatureTagDataEntryTestData = new()
+    {
+        { SignatureArr, SignatureVal }
+    };
 
     public static readonly IccTextTagDataEntry TextVal = new("ABCD");
     public static readonly byte[] TextArr = [0x41, 0x42, 0x43, 0x44];
 
-    public static readonly object[][] TextTagDataEntryTestData =
-    [
-        [TextArr, TextVal, 12u]
-    ];
+    public static readonly TheoryData<byte[], IccTextTagDataEntry, uint> TextTagDataEntryTestData = new()
+    {
+        { TextArr, TextVal, 12u }
+    };
 
     public static readonly IccUFix16ArrayTagDataEntry UFix16ArrayVal = new([1, 2, 3]);
     public static readonly byte[] UFix16ArrayArr = ArrayHelper.Concat(
@@ -594,10 +583,10 @@ internal static class IccTestDataTagDataEntry
         IccTestDataPrimitives.UFix162,
         IccTestDataPrimitives.UFix163);
 
-    public static readonly object[][] UFix16ArrayTagDataEntryTestData =
-    [
-        [UFix16ArrayArr, UFix16ArrayVal, 20u]
-    ];
+    public static readonly TheoryData<byte[], IccUFix16ArrayTagDataEntry, uint> UFix16ArrayTagDataEntryTestData = new()
+    {
+        { UFix16ArrayArr, UFix16ArrayVal, 20u }
+    };
 
     public static readonly IccUInt16ArrayTagDataEntry UInt16ArrayVal = new([1, 2, 3]);
     public static readonly byte[] UInt16ArrayArr = ArrayHelper.Concat(
@@ -605,10 +594,10 @@ internal static class IccTestDataTagDataEntry
         IccTestDataPrimitives.UInt162,
         IccTestDataPrimitives.UInt163);
 
-    public static readonly object[][] UInt16ArrayTagDataEntryTestData =
-    [
-        [UInt16ArrayArr, UInt16ArrayVal, 14u]
-    ];
+    public static readonly TheoryData<byte[], IccUInt16ArrayTagDataEntry, uint> UInt16ArrayTagDataEntryTestData = new()
+    {
+        { UInt16ArrayArr, UInt16ArrayVal, 14u }
+    };
 
     public static readonly IccUInt32ArrayTagDataEntry UInt32ArrayVal = new([1, 2, 3]);
     public static readonly byte[] UInt32ArrayArr = ArrayHelper.Concat(
@@ -616,10 +605,10 @@ internal static class IccTestDataTagDataEntry
         IccTestDataPrimitives.UInt322,
         IccTestDataPrimitives.UInt323);
 
-    public static readonly object[][] UInt32ArrayTagDataEntryTestData =
-    [
-        [UInt32ArrayArr, UInt32ArrayVal, 20u]
-    ];
+    public static readonly TheoryData<byte[], IccUInt32ArrayTagDataEntry, uint> UInt32ArrayTagDataEntryTestData = new()
+    {
+        { UInt32ArrayArr, UInt32ArrayVal, 20u }
+    };
 
     public static readonly IccUInt64ArrayTagDataEntry UInt64ArrayVal = new([1, 2, 3]);
     public static readonly byte[] UInt64ArrayArr = ArrayHelper.Concat(
@@ -627,18 +616,18 @@ internal static class IccTestDataTagDataEntry
         IccTestDataPrimitives.UInt642,
         IccTestDataPrimitives.UInt643);
 
-    public static readonly object[][] UInt64ArrayTagDataEntryTestData =
-    [
-        [UInt64ArrayArr, UInt64ArrayVal, 32u]
-    ];
+    public static readonly TheoryData<byte[], IccUInt64ArrayTagDataEntry, uint> UInt64ArrayTagDataEntryTestData = new()
+    {
+        { UInt64ArrayArr, UInt64ArrayVal, 32u }
+    };
 
     public static readonly IccUInt8ArrayTagDataEntry UInt8ArrayVal = new([1, 2, 3]);
     public static readonly byte[] UInt8ArrayArr = [1, 2, 3];
 
-    public static readonly object[][] UInt8ArrayTagDataEntryTestData =
-    [
-        [UInt8ArrayArr, UInt8ArrayVal, 11u]
-    ];
+    public static readonly TheoryData<byte[], IccUInt8ArrayTagDataEntry, uint> UInt8ArrayTagDataEntryTestData = new()
+    {
+        { UInt8ArrayArr, UInt8ArrayVal, 11u }
+    };
 
     public static readonly IccViewingConditionsTagDataEntry ViewingConditionsVal = new(
         IccTestDataNonPrimitives.XyzNumberValVar1,
@@ -650,10 +639,10 @@ internal static class IccTestDataTagDataEntry
         IccTestDataNonPrimitives.XyzNumberVar2,
         IccTestDataPrimitives.UInt321);
 
-    public static readonly object[][] ViewingConditionsTagDataEntryTestData =
-    [
-        [ViewingConditionsArr, ViewingConditionsVal]
-    ];
+    public static readonly TheoryData<byte[], IccViewingConditionsTagDataEntry> ViewingConditionsTagDataEntryTestData = new()
+    {
+        { ViewingConditionsArr, ViewingConditionsVal }
+    };
 
     public static readonly IccXyzTagDataEntry XyzVal = new([
         IccTestDataNonPrimitives.XyzNumberValVar1,
@@ -666,10 +655,10 @@ internal static class IccTestDataTagDataEntry
         IccTestDataNonPrimitives.XyzNumberVar2,
         IccTestDataNonPrimitives.XyzNumberVar3);
 
-    public static readonly object[][] XYZTagDataEntryTestData =
-    [
-        [XyzArr, XyzVal, 44u]
-    ];
+    public static readonly TheoryData<byte[], IccXyzTagDataEntry, uint> XYZTagDataEntryTestData = new()
+    {
+        { XyzArr, XyzVal, 44u }
+    };
 
     public static readonly IccTextDescriptionTagDataEntry TextDescriptionVal1 = new(
         IccTestDataPrimitives.AsciiValRand,
@@ -700,11 +689,11 @@ internal static class IccTestDataTagDataEntry
         new byte[] { 0x00, 0x00, 0x00 },        // 0, 0
         ArrayHelper.Fill((byte)0x00, 67));
 
-    public static readonly object[][] TextDescriptionTagDataEntryTestData =
-    [
-        [TextDescriptionArr1, TextDescriptionVal1],
-        [TextDescriptionArr2, TextDescriptionVal2]
-    ];
+    public static readonly TheoryData<byte[], IccTextDescriptionTagDataEntry> TextDescriptionTagDataEntryTestData = new()
+    {
+        { TextDescriptionArr1, TextDescriptionVal1 },
+        { TextDescriptionArr2, TextDescriptionVal2 }
+    };
 
     public static readonly IccCrdInfoTagDataEntry CrdInfoVal = new(
         IccTestDataPrimitives.AsciiValRand4,
@@ -730,10 +719,10 @@ internal static class IccTestDataTagDataEntry
         IccTestDataPrimitives.AsciiRand4,
         new byte[] { 0 });
 
-    public static readonly object[][] CrdInfoTagDataEntryTestData =
-    [
-        [CrdInfoArr, CrdInfoVal]
-    ];
+    public static readonly TheoryData<byte[], IccCrdInfoTagDataEntry> CrdInfoTagDataEntryTestData = new()
+    {
+        { CrdInfoArr, CrdInfoVal }
+    };
 
     public static readonly IccScreeningTagDataEntry ScreeningVal = new(
         IccScreeningFlag.DefaultScreens | IccScreeningFlag.UnitLinesPerCm,
@@ -745,10 +734,10 @@ internal static class IccTestDataTagDataEntry
         IccTestDataNonPrimitives.ScreeningChannelRand1,
         IccTestDataNonPrimitives.ScreeningChannelRand2);
 
-    public static readonly object[][] ScreeningTagDataEntryTestData =
-    [
-        [ScreeningArr, ScreeningVal]
-    ];
+    public static readonly TheoryData<byte[], IccScreeningTagDataEntry> ScreeningTagDataEntryTestData = new()
+    {
+        { ScreeningArr, ScreeningVal }
+    };
 
     public static readonly IccUcrBgTagDataEntry UcrBgVal = new(
         [3, 4, 6],
@@ -768,33 +757,8 @@ internal static class IccTestDataTagDataEntry
         IccTestDataPrimitives.AsciiRand,
         new byte[] { 0 });
 
-    public static readonly object[][] UcrBgTagDataEntryTestData =
-    [
-        [UcrBgArr, UcrBgVal, 41]
-    ];
-
-    public static readonly IccTagDataEntry TagDataEntryCurveVal = CurveVal2;
-    public static readonly byte[] TagDataEntryCurveArr = ArrayHelper.Concat(
-        TagDataEntryHeaderCurveArr,
-        CurveArr2,
-        new byte[] { 0x00, 0x00 }); // padding
-
-    public static readonly IccTagDataEntry TagDataEntryMultiLocalizedUnicodeVal = MultiLocalizedUnicodeVal;
-    public static readonly byte[] TagDataEntryMultiLocalizedUnicodeArr = ArrayHelper.Concat(
-        TagDataEntryHeaderMultiLocalizedUnicodeArr,
-        MultiLocalizedUnicodeArr,
-        new byte[] { 0x00, 0x00 }); // padding
-
-    public static readonly IccTagTableEntry TagDataEntryMultiLocalizedUnicodeTable = new(
-        IccProfileTag.Unknown,
-        0,
-        (uint)TagDataEntryMultiLocalizedUnicodeArr.Length - 2);
-
-    public static readonly IccTagTableEntry TagDataEntryCurveTable = new(IccProfileTag.Unknown, 0, (uint)TagDataEntryCurveArr.Length - 2);
-
-    public static readonly object[][] TagDataEntryTestData =
-    [
-        [TagDataEntryCurveArr, TagDataEntryCurveVal],
-        [TagDataEntryMultiLocalizedUnicodeArr, TagDataEntryMultiLocalizedUnicodeVal]
-    ];
+    public static readonly TheoryData<byte[], IccUcrBgTagDataEntry, uint> UcrBgTagDataEntryTestData = new()
+    {
+        { UcrBgArr, UcrBgVal, 41 }
+    };
 }

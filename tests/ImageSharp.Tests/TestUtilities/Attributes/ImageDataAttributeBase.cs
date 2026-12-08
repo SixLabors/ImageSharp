@@ -50,7 +50,7 @@ public abstract class ImageDataAttributeBase : DataAttribute
     public override ValueTask<IReadOnlyCollection<ITheoryDataRow>> GetData(MethodInfo testMethod, DisposalTracker disposalTracker)
     {
         IEnumerable<object[]> rows = this.GetDataRows(testMethod);
-        IReadOnlyCollection<ITheoryDataRow> result = rows.Select(row => ConvertDataRow(row)).ToList();
+        IReadOnlyCollection<ITheoryDataRow> result = rows.Select(row => this.ConvertDataRow(row)).ToList();
         return new ValueTask<IReadOnlyCollection<ITheoryDataRow>>(result);
     }
 
@@ -64,7 +64,7 @@ public abstract class ImageDataAttributeBase : DataAttribute
         if (!string.IsNullOrWhiteSpace(this.MemberName))
         {
             Type type = this.MemberType ?? testMethod.DeclaringType;
-            Func<object> accessor = this.GetPropertyAccessor(type, this.MemberName) ?? this.GetFieldAccessor(type, this.MemberName);
+            Func<object> accessor = GetPropertyAccessor(type, this.MemberName) ?? GetFieldAccessor(type, this.MemberName);
 
             if (accessor != null)
             {
@@ -96,7 +96,7 @@ public abstract class ImageDataAttributeBase : DataAttribute
             addedRows = [[]];
         }
 
-        bool firstIsProvider = this.FirstIsProvider(testMethod);
+        bool firstIsProvider = FirstIsProvider(testMethod);
         if (firstIsProvider)
         {
             return this.InnerGetData(testMethod, addedRows);
@@ -109,7 +109,7 @@ public abstract class ImageDataAttributeBase : DataAttribute
     /// Returns a value indicating whether the first parameter of the method is a test provider.
     /// </summary>
     /// <returns>True, if the first parameter is a test provider.</returns>
-    private bool FirstIsProvider(MethodInfo testMethod)
+    private static bool FirstIsProvider(MethodInfo testMethod)
     {
         TypeInfo dataType = testMethod.GetParameters().First().ParameterType.GetTypeInfo();
         return dataType.IsGenericType && dataType.GetGenericTypeDefinition() == typeof(TestImageProvider<>);
@@ -177,7 +177,7 @@ public abstract class ImageDataAttributeBase : DataAttribute
     /// Gets the field accessor for the given type.
     /// </summary>
     /// <returns>The field accessor.</returns>
-    protected Func<object> GetFieldAccessor(Type type, string memberName)
+    protected static Func<object> GetFieldAccessor(Type type, string memberName)
     {
         FieldInfo fieldInfo = null;
         for (Type reflectionType = type; reflectionType != null; reflectionType = reflectionType.GetTypeInfo().BaseType)
@@ -201,7 +201,7 @@ public abstract class ImageDataAttributeBase : DataAttribute
     /// Gets the property accessor for the given type.
     /// </summary>
     /// <returns>The property accessor.</returns>
-    protected Func<object> GetPropertyAccessor(Type type, string memberName)
+    protected static Func<object> GetPropertyAccessor(Type type, string memberName)
     {
         PropertyInfo propInfo = null;
         for (Type reflectionType = type; reflectionType != null; reflectionType = reflectionType.GetTypeInfo().BaseType)

@@ -97,7 +97,7 @@ public class ChunkedMemoryStreamTests
         byte[] buffer = new byte[2];
         for (int i = 0; i < expected.Length; i += 2)
         {
-            cms.Read(buffer);
+            Assert.Equal(buffer.Length, cms.Read(buffer));
             Assert.Equal(expected[i], buffer[0]);
             Assert.Equal(expected[i + 1], buffer[1]);
         }
@@ -121,7 +121,7 @@ public class ChunkedMemoryStreamTests
         Span<byte> buffer = new byte[2];
         for (int i = 0; i < expected.Length; i += 2)
         {
-            cms.Read(buffer);
+            Assert.Equal(buffer.Length, cms.Read(buffer));
             Assert.Equal(expected[i], buffer[0]);
             Assert.Equal(expected[i + 1], buffer[1]);
         }
@@ -149,7 +149,7 @@ public class ChunkedMemoryStreamTests
             readonlyStream.Flush();
             readonlyStream.Position = 0;
             bytArrRet = new byte[(int)readonlyStream.Length];
-            readonlyStream.Read(bytArrRet, 0, (int)readonlyStream.Length);
+            Assert.Equal(bytArrRet.Length, readonlyStream.Read(bytArrRet, 0, (int)readonlyStream.Length));
             for (int i = 0; i < bytArr.Length; i++)
             {
                 Assert.Equal(bytArr[i], bytArrRet[i]);
@@ -167,7 +167,7 @@ public class ChunkedMemoryStreamTests
             ms2.WriteTo(ms3);
             ms3.Position = 0;
             bytArrRet = new byte[(int)ms3.Length];
-            ms3.Read(bytArrRet, 0, (int)ms3.Length);
+            Assert.Equal(bytArrRet.Length, ms3.Read(bytArrRet, 0, (int)ms3.Length));
             for (int i = 0; i < bytArr.Length; i++)
             {
                 Assert.Equal(bytArr[i], bytArrRet[i]);
@@ -199,7 +199,7 @@ public class ChunkedMemoryStreamTests
             readonlyStream.Position = 0;
 
             bytArrRet = new byte[(int)readonlyStream.Length];
-            readonlyStream.Read(bytArrRet);
+            Assert.Equal(bytArrRet.Length, readonlyStream.Read(bytArrRet));
             for (int i = 0; i < bytArr.Length; i++)
             {
                 Assert.Equal(bytArr[i], bytArrRet[i]);
@@ -218,7 +218,7 @@ public class ChunkedMemoryStreamTests
             ms2.WriteTo(ms3);
             ms3.Position = 0;
             bytArrRet = new byte[(int)ms3.Length];
-            ms3.Read(bytArrRet);
+            Assert.Equal(bytArrRet.Length, ms3.Read(bytArrRet));
             for (int i = 0; i < bytArr.Length; i++)
             {
                 Assert.Equal(bytArr[i], bytArrRet[i]);
@@ -362,41 +362,45 @@ public class ChunkedMemoryStreamTests
     [Fact]
     public void MemoryStream_WriteByteTests()
     {
-        using ChunkedMemoryStream ms2 = new(this.allocator);
-        byte[] bytArrRet;
-        byte[] bytArr = [byte.MinValue, byte.MaxValue, 1, 2, 3, 4, 5, 6, 128, 250];
-
-        for (int i = 0; i < bytArr.Length; i++)
+        using (ChunkedMemoryStream ms2 = new(this.allocator))
         {
-            ms2.WriteByte(bytArr[i]);
-        }
+            byte[] bytArrRet;
+            byte[] bytArr = [byte.MinValue, byte.MaxValue, 1, 2, 3, 4, 5, 6, 128, 250];
 
-        using ChunkedMemoryStream readonlyStream = new(this.allocator);
-        ms2.WriteTo(readonlyStream);
-        readonlyStream.Flush();
-        readonlyStream.Position = 0;
-        bytArrRet = new byte[(int)readonlyStream.Length];
-        readonlyStream.Read(bytArrRet, 0, (int)readonlyStream.Length);
-        for (int i = 0; i < bytArr.Length; i++)
-        {
-            Assert.Equal(bytArr[i], bytArrRet[i]);
+            for (int i = 0; i < bytArr.Length; i++)
+            {
+                ms2.WriteByte(bytArr[i]);
+            }
+
+            using ChunkedMemoryStream readonlyStream = new(this.allocator);
+            ms2.WriteTo(readonlyStream);
+            readonlyStream.Flush();
+            readonlyStream.Position = 0;
+            bytArrRet = new byte[(int)readonlyStream.Length];
+            Assert.Equal(bytArrRet.Length, readonlyStream.Read(bytArrRet, 0, (int)readonlyStream.Length));
+            for (int i = 0; i < bytArr.Length; i++)
+            {
+                Assert.Equal(bytArr[i], bytArrRet[i]);
+            }
         }
     }
 
     [Fact]
     public void MemoryStream_WriteToTests_Negative()
     {
-        using ChunkedMemoryStream ms2 = new(this.allocator);
-        Assert.Throws<ArgumentNullException>(() => ms2.WriteTo(null));
+        using (ChunkedMemoryStream ms2 = new(this.allocator))
+        {
+            Assert.Throws<ArgumentNullException>(() => ms2.WriteTo(null));
 
-        ms2.Write([1], 0, 1);
-        MemoryStream readonlyStream = new(new byte[1028], false);
-        Assert.Throws<NotSupportedException>(() => ms2.WriteTo(readonlyStream));
+            ms2.Write([1], 0, 1);
+            MemoryStream readonlyStream = new(new byte[1028], false);
+            Assert.Throws<NotSupportedException>(() => ms2.WriteTo(readonlyStream));
 
-        readonlyStream.Dispose();
+            readonlyStream.Dispose();
 
-        // [] Pass in a closed stream
-        Assert.Throws<ObjectDisposedException>(() => ms2.WriteTo(readonlyStream));
+            // [] Pass in a closed stream
+            Assert.Throws<ObjectDisposedException>(() => ms2.WriteTo(readonlyStream));
+        }
     }
 
     [Fact]
@@ -435,8 +439,9 @@ public class ChunkedMemoryStreamTests
 
     [Theory]
     [MemberData(nameof(CopyToData))]
-    public void CopyTo(Stream source, byte[] expected)
+    public void CopyTo(byte[] data, long position, byte[] expected)
     {
+        using MemoryStream source = new(data) { Position = position };
         using ChunkedMemoryStream destination = new(this.allocator);
         source.CopyTo(destination);
         Assert.InRange(source.Position, source.Length, int.MaxValue); // Copying the data should have read to the end of the stream or stayed past the end.
@@ -528,26 +533,17 @@ public class ChunkedMemoryStreamTests
         expected.Dispose();
     }
 
-    public static IEnumerable<object[]> CopyToData()
+    public static TheoryData<byte[], long, byte[]> CopyToData { get; } = new()
     {
         // Stream is positioned @ beginning of data
-        byte[] data1 = [1, 2, 3];
-        MemoryStream stream1 = new(data1);
-
-        yield return [stream1, data1];
+        { [1, 2, 3], 0, [1, 2, 3] },
 
         // Stream is positioned in the middle of data
-        byte[] data2 = [0xff, 0xf3, 0xf0];
-        MemoryStream stream2 = new(data2) { Position = 1 };
-
-        yield return [stream2, new byte[] { 0xf3, 0xf0 }];
+        { [0xff, 0xf3, 0xf0], 1, [0xf3, 0xf0] },
 
         // Stream is positioned after end of data
-        byte[] data3 = data2;
-        MemoryStream stream3 = new(data3) { Position = data3.Length + 1 };
-
-        yield return [stream3, Array.Empty<byte>()];
-    }
+        { [0xff, 0xf3, 0xf0], 4, [] }
+    };
 
     private byte[] CreateTestBuffer(int length)
     {

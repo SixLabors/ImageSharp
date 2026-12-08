@@ -99,7 +99,7 @@ public class Av1SelfGuidedFilterTests
                 byte[] byteExpected = new byte[actual.Length + 2];
                 int filterStorageLength = Av1SelfGuidedFilter.GetFilterStorageLength(width, height);
                 int[] paddedFilterStorage = new int[filterStorageLength + 2];
-                Span<int> filterStorage =paddedFilterStorage.AsSpan(1, filterStorageLength);
+                Span<int> filterStorage = paddedFilterStorage.AsSpan(1, filterStorageLength);
                 int[] projectionCoefficients = new int[2];
 
                 FillSource(source, sourceStride, maximumSample);

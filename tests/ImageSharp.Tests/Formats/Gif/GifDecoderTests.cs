@@ -1,8 +1,8 @@
 // Copyright (c) Six Labors.
 // Licensed under the Six Labors Split License.
 
-using System.Runtime.Intrinsics.X86;
 using System.Runtime.InteropServices;
+using System.Runtime.Intrinsics.X86;
 using Microsoft.DotNet.RemoteExecutor;
 using SixLabors.ImageSharp.ColorProfiles;
 using SixLabors.ImageSharp.ColorProfiles.Icc;
@@ -327,19 +327,20 @@ public class GifDecoderTests
     [Fact]
     public void CanDecodeIntermingledImages()
     {
-        using (Image<Rgba32> kumin1 = Image.Load<Rgba32>(TestFile.Create(TestImages.Gif.Kumin).Bytes))
-        using (Image.Load(TestFile.Create(TestImages.Png.Icon).Bytes))
-        using (Image<Rgba32> kumin2 = Image.Load<Rgba32>(TestFile.Create(TestImages.Gif.Kumin).Bytes))
+        using Image<Rgba32> kumin1 = Image.Load<Rgba32>(TestFile.Create(TestImages.Gif.Kumin).Bytes);
+
+        // A PNG decode between the two GIF decodes checks that decoder state does not leak between images.
+        using Image icon = Image.Load(TestFile.Create(TestImages.Png.Icon).Bytes);
+        using Image<Rgba32> kumin2 = Image.Load<Rgba32>(TestFile.Create(TestImages.Gif.Kumin).Bytes);
+
+        for (int i = 0; i < kumin1.Frames.Count; i++)
         {
-            for (int i = 0; i < kumin1.Frames.Count; i++)
-            {
-                ImageFrame<Rgba32> first = kumin1.Frames[i];
-                ImageFrame<Rgba32> second = kumin2.Frames[i];
+            ImageFrame<Rgba32> first = kumin1.Frames[i];
+            ImageFrame<Rgba32> second = kumin2.Frames[i];
 
-                Assert.True(second.DangerousTryGetSinglePixelMemory(out Memory<Rgba32> secondMemory));
+            Assert.True(second.DangerousTryGetSinglePixelMemory(out Memory<Rgba32> secondMemory));
 
-                first.ComparePixelBufferTo(secondMemory.Span);
-            }
+            first.ComparePixelBufferTo(secondMemory.Span);
         }
     }
 

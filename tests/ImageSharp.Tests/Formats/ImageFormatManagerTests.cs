@@ -32,27 +32,27 @@ public class ImageFormatManagerTests
     [Fact]
     public void IfAutoLoadWellKnownFormatsIsTrueAllFormatsAreLoaded()
     {
-        Assert.Equal(1, this.DefaultFormatsManager.ImageEncoders.Select(item => item.Value).OfType<AniEncoder>().Count());
-        Assert.Equal(1, this.DefaultFormatsManager.ImageEncoders.Select(item => item.Value).OfType<PbmEncoder>().Count());
-        Assert.Equal(1, this.DefaultFormatsManager.ImageEncoders.Select(item => item.Value).OfType<PngEncoder>().Count());
-        Assert.Equal(1, this.DefaultFormatsManager.ImageEncoders.Select(item => item.Value).OfType<BmpEncoder>().Count());
-        Assert.Equal(1, this.DefaultFormatsManager.ImageEncoders.Select(item => item.Value).OfType<JpegEncoder>().Count());
-        Assert.Equal(1, this.DefaultFormatsManager.ImageEncoders.Select(item => item.Value).OfType<GifEncoder>().Count());
-        Assert.Equal(1, this.DefaultFormatsManager.ImageEncoders.Select(item => item.Value).OfType<HeifEncoder>().Count());
-        Assert.Equal(1, this.DefaultFormatsManager.ImageEncoders.Select(item => item.Value).OfType<TgaEncoder>().Count());
-        Assert.Equal(1, this.DefaultFormatsManager.ImageEncoders.Select(item => item.Value).OfType<TiffEncoder>().Count());
-        Assert.Equal(1, this.DefaultFormatsManager.ImageEncoders.Select(item => item.Value).OfType<WebpEncoder>().Count());
+        Assert.Single(this.DefaultFormatsManager.ImageEncoders.Select(item => item.Value).OfType<AniEncoder>());
+        Assert.Single(this.DefaultFormatsManager.ImageEncoders.Select(item => item.Value).OfType<PbmEncoder>());
+        Assert.Single(this.DefaultFormatsManager.ImageEncoders.Select(item => item.Value).OfType<PngEncoder>());
+        Assert.Single(this.DefaultFormatsManager.ImageEncoders.Select(item => item.Value).OfType<BmpEncoder>());
+        Assert.Single(this.DefaultFormatsManager.ImageEncoders.Select(item => item.Value).OfType<JpegEncoder>());
+        Assert.Single(this.DefaultFormatsManager.ImageEncoders.Select(item => item.Value).OfType<GifEncoder>());
+        Assert.Single(this.DefaultFormatsManager.ImageEncoders.Select(item => item.Value).OfType<HeifEncoder>());
+        Assert.Single(this.DefaultFormatsManager.ImageEncoders.Select(item => item.Value).OfType<TgaEncoder>());
+        Assert.Single(this.DefaultFormatsManager.ImageEncoders.Select(item => item.Value).OfType<TiffEncoder>());
+        Assert.Single(this.DefaultFormatsManager.ImageEncoders.Select(item => item.Value).OfType<WebpEncoder>());
 
-        Assert.Equal(1, this.DefaultFormatsManager.ImageDecoders.Select(item => item.Value).OfType<AniDecoder>().Count());
-        Assert.Equal(1, this.DefaultFormatsManager.ImageDecoders.Select(item => item.Value).OfType<PbmDecoder>().Count());
-        Assert.Equal(1, this.DefaultFormatsManager.ImageDecoders.Select(item => item.Value).OfType<PngDecoder>().Count());
-        Assert.Equal(1, this.DefaultFormatsManager.ImageDecoders.Select(item => item.Value).OfType<BmpDecoder>().Count());
-        Assert.Equal(1, this.DefaultFormatsManager.ImageDecoders.Select(item => item.Value).OfType<JpegDecoder>().Count());
-        Assert.Equal(1, this.DefaultFormatsManager.ImageDecoders.Select(item => item.Value).OfType<GifDecoder>().Count());
-        Assert.Equal(1, this.DefaultFormatsManager.ImageDecoders.Select(item => item.Value).OfType<HeifDecoder>().Count());
-        Assert.Equal(1, this.DefaultFormatsManager.ImageDecoders.Select(item => item.Value).OfType<TgaDecoder>().Count());
-        Assert.Equal(1, this.DefaultFormatsManager.ImageDecoders.Select(item => item.Value).OfType<TiffDecoder>().Count());
-        Assert.Equal(1, this.DefaultFormatsManager.ImageDecoders.Select(item => item.Value).OfType<WebpDecoder>().Count());
+        Assert.Single(this.DefaultFormatsManager.ImageDecoders.Select(item => item.Value).OfType<AniDecoder>());
+        Assert.Single(this.DefaultFormatsManager.ImageDecoders.Select(item => item.Value).OfType<PbmDecoder>());
+        Assert.Single(this.DefaultFormatsManager.ImageDecoders.Select(item => item.Value).OfType<PngDecoder>());
+        Assert.Single(this.DefaultFormatsManager.ImageDecoders.Select(item => item.Value).OfType<BmpDecoder>());
+        Assert.Single(this.DefaultFormatsManager.ImageDecoders.Select(item => item.Value).OfType<JpegDecoder>());
+        Assert.Single(this.DefaultFormatsManager.ImageDecoders.Select(item => item.Value).OfType<GifDecoder>());
+        Assert.Single(this.DefaultFormatsManager.ImageDecoders.Select(item => item.Value).OfType<HeifDecoder>());
+        Assert.Single(this.DefaultFormatsManager.ImageDecoders.Select(item => item.Value).OfType<TgaDecoder>());
+        Assert.Single(this.DefaultFormatsManager.ImageDecoders.Select(item => item.Value).OfType<TiffDecoder>());
+        Assert.Single(this.DefaultFormatsManager.ImageDecoders.Select(item => item.Value).OfType<WebpDecoder>());
     }
 
     [Fact]

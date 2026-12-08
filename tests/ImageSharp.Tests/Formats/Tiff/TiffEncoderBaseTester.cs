@@ -30,7 +30,6 @@ public abstract class TiffEncoderBaseTester
         using Image<TPixel> input = provider.GetImage();
         using MemoryStream memStream = new();
         TiffFrameMetadata inputMeta = input.Frames.RootFrame.Metadata.GetTiffMetadata();
-        TiffCompression inputCompression = inputMeta.Compression;
 
         // act
         input.Save(memStream, tiffEncoder);
@@ -75,7 +74,7 @@ public abstract class TiffEncoderBaseTester
            provider,
            inputMeta.BitsPerPixel,
            photometricInterpretation,
-           inputCompression,
+           compression,
            useExactComparer: useExactComparer,
            compareTolerance: compareTolerance);
     }
@@ -104,7 +103,7 @@ public abstract class TiffEncoderBaseTester
         image.VerifyEncoder(
             provider,
             "tiff",
-            bitsPerPixel,
+            $"{bitsPerPixel}_{compression}",
             encoder,
             useExactComparer ? ImageComparer.Exact : ImageComparer.Tolerant(compareTolerance),
             referenceDecoder: imageDecoder ?? ReferenceDecoder);

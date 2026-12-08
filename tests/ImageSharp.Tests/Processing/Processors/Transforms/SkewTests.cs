@@ -17,27 +17,27 @@ public class SkewTests
     public static readonly string[] ResamplerNames =
     [
         nameof(KnownResamplers.Bicubic),
-                                                             nameof(KnownResamplers.Box),
-                                                             nameof(KnownResamplers.CatmullRom),
-                                                             nameof(KnownResamplers.Hermite),
-                                                             nameof(KnownResamplers.Lanczos2),
-                                                             nameof(KnownResamplers.Lanczos3),
-                                                             nameof(KnownResamplers.Lanczos5),
-                                                             nameof(KnownResamplers.Lanczos8),
-                                                             nameof(KnownResamplers.MitchellNetravali),
-                                                             nameof(KnownResamplers.NearestNeighbor),
-                                                             nameof(KnownResamplers.Robidoux),
-                                                             nameof(KnownResamplers.RobidouxSharp),
-                                                             nameof(KnownResamplers.Spline),
-                                                             nameof(KnownResamplers.Triangle),
-                                                             nameof(KnownResamplers.Welch)
+        nameof(KnownResamplers.Box),
+        nameof(KnownResamplers.CatmullRom),
+        nameof(KnownResamplers.Hermite),
+        nameof(KnownResamplers.Lanczos2),
+        nameof(KnownResamplers.Lanczos3),
+        nameof(KnownResamplers.Lanczos5),
+        nameof(KnownResamplers.Lanczos8),
+        nameof(KnownResamplers.MitchellNetravali),
+        nameof(KnownResamplers.NearestNeighbor),
+        nameof(KnownResamplers.Robidoux),
+        nameof(KnownResamplers.RobidouxSharp),
+        nameof(KnownResamplers.Spline),
+        nameof(KnownResamplers.Triangle),
+        nameof(KnownResamplers.Welch)
     ];
 
     public static readonly TheoryData<float, float> SkewValues = new()
     {
-                                                                         { 20, 10 },
-                                                                         { -20, -10 }
-                                                                     };
+        { 20, 10 },
+        { -20, -10 }
+    };
 
     private static readonly ImageComparer ValidatorComparer = ImageComparer.TolerantPercentage(0.01f);
 

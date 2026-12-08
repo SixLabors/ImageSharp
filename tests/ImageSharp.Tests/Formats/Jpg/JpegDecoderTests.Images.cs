@@ -6,7 +6,7 @@ namespace SixLabors.ImageSharp.Tests.Formats.Jpg;
 [Trait("Format", "Jpg")]
 public partial class JpegDecoderTests
 {
-    public static string[] BaselineTestJpegs =
+    public static readonly string[] BaselineTestJpegs =
     [
         TestImages.Jpeg.Baseline.Calliphora,
         TestImages.Jpeg.Baseline.Cmyk,
@@ -43,7 +43,7 @@ public partial class JpegDecoderTests
         TestImages.Jpeg.Baseline.GrayscaleSampling2x2
     ];
 
-    public static string[] ProgressiveTestJpegs =
+    public static readonly string[] ProgressiveTestJpegs =
     [
         TestImages.Jpeg.Progressive.Fb,
         TestImages.Jpeg.Progressive.Progress,
@@ -62,7 +62,7 @@ public partial class JpegDecoderTests
         TestImages.Jpeg.Issues.OrderedInterleavedProgressive723C
     ];
 
-    public static string[] UnsupportedTestJpegs =
+    public static readonly string[] UnsupportedTestJpegs =
     [
 
         // Invalid componentCount value (2 or > 4)
@@ -73,7 +73,7 @@ public partial class JpegDecoderTests
         TestImages.Jpeg.Baseline.Lossless
     ];
 
-    public static string[] UnrecoverableTestJpegs =
+    public static readonly string[] UnrecoverableTestJpegs =
     [
         TestImages.Jpeg.Issues.CriticalEOF214,
         TestImages.Jpeg.Issues.Fuzz.NullReferenceException797,

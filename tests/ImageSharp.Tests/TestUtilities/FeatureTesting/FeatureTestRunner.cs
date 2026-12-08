@@ -3,6 +3,8 @@
 
 using System.Diagnostics;
 using System.Globalization;
+using System.Runtime.Intrinsics.Arm;
+using System.Runtime.Intrinsics.X86;
 using Microsoft.DotNet.RemoteExecutor;
 using Xunit.Sdk;
 
@@ -44,47 +46,20 @@ public static class FeatureTestRunner
         => (T)Convert.ChangeType(value, typeof(T), CultureInfo.InvariantCulture);
 
     /// <summary>
-    /// Runs the given test <paramref name="action"/> within an environment
-    /// where the given <paramref name="intrinsics"/> features.
+    /// Runs the given test <paramref name="action"/> once for each of the given <paramref name="intrinsics"/> features.
     /// </summary>
     /// <param name="action">The test action to run.</param>
     /// <param name="intrinsics">The intrinsics features.</param>
     public static void RunWithHwIntrinsicsFeature(
         Action action,
         HwIntrinsics intrinsics)
-    {
-        if (!RemoteExecutor.IsSupported)
-        {
-            return;
-        }
-
-        foreach (KeyValuePair<HwIntrinsics, string> intrinsic in intrinsics.ToFeatureKeyValueCollection())
-        {
-            ProcessStartInfo processStartInfo = new();
-            if (intrinsic.Key != HwIntrinsics.AllowAll)
-            {
-                processStartInfo.Environment[$"DOTNET_{intrinsic.Value}"] = "0";
-
-                RemoteExecutor.Invoke(
-                    action,
-                    new RemoteInvokeOptions
-                    {
-                        StartInfo = processStartInfo
-                    })
-                    .Dispose();
-            }
-            else
-            {
-                // Since we are running using the default architecture there is no
-                // point creating the overhead of running the action in a separate process.
-                action();
-            }
-        }
-    }
+        => Run(
+            intrinsics,
+            _ => action(),
+            (_, options) => RemoteExecutor.Invoke(action, options));
 
     /// <summary>
-    /// Runs the given test <paramref name="action"/> within an environment
-    /// where the given <paramref name="intrinsics"/> features.
+    /// Runs the given test <paramref name="action"/> once for each of the given <paramref name="intrinsics"/> features.
     /// </summary>
     /// <param name="action">
     /// The test action to run.
@@ -93,40 +68,13 @@ public static class FeatureTestRunner
     public static void RunWithHwIntrinsicsFeature(
         Action<string> action,
         HwIntrinsics intrinsics)
-    {
-        if (!RemoteExecutor.IsSupported)
-        {
-            return;
-        }
-
-        foreach (KeyValuePair<HwIntrinsics, string> intrinsic in intrinsics.ToFeatureKeyValueCollection())
-        {
-            ProcessStartInfo processStartInfo = new();
-            if (intrinsic.Key != HwIntrinsics.AllowAll)
-            {
-                processStartInfo.Environment[$"DOTNET_{intrinsic.Value}"] = "0";
-
-                RemoteExecutor.Invoke(
-                    action,
-                    intrinsic.Key.ToString(),
-                    new RemoteInvokeOptions
-                    {
-                        StartInfo = processStartInfo
-                    })
-                    .Dispose();
-            }
-            else
-            {
-                // Since we are running using the default architecture there is no
-                // point creating the overhead of running the action in a separate process.
-                action(intrinsic.Key.ToString());
-            }
-        }
-    }
+        => Run(
+            intrinsics,
+            action,
+            (intrinsic, options) => RemoteExecutor.Invoke(action, intrinsic, options));
 
     /// <summary>
-    /// Runs the given test <paramref name="action"/> within an environment
-    /// where the given <paramref name="intrinsics"/> features.
+    /// Runs the given test <paramref name="action"/> once for each of the given <paramref name="intrinsics"/> features.
     /// </summary>
     /// <typeparam name="T">The type of argument.</typeparam>
     /// <param name="action">The test action to run.</param>
@@ -138,42 +86,20 @@ public static class FeatureTestRunner
         T serializable)
         where T : IXunitSerializable
     {
-        if (!RemoteExecutor.IsSupported)
-        {
-            return;
-        }
-
-        foreach (KeyValuePair<HwIntrinsics, string> intrinsic in intrinsics.ToFeatureKeyValueCollection())
-        {
-            ProcessStartInfo processStartInfo = new();
-            if (intrinsic.Key != HwIntrinsics.AllowAll)
-            {
-                processStartInfo.Environment[$"DOTNET_{intrinsic.Value}"] = "0";
-
-                RemoteExecutor.Invoke(
-                    action,
-                    BasicSerializer.Serialize(serializable),
-                    new RemoteInvokeOptions
-                    {
-                        StartInfo = processStartInfo
-                    })
-                    .Dispose();
-            }
-            else
-            {
-                // Since we are running using the default architecture there is no
-                // point creating the overhead of running the action in a separate process.
-                action(BasicSerializer.Serialize(serializable));
-            }
-        }
+        string value = BasicSerializer.Serialize(serializable);
+        Run(
+            intrinsics,
+            _ => action(value),
+            (_, options) => RemoteExecutor.Invoke(action, value, options));
     }
 
     /// <summary>
-    /// Runs the given test <paramref name="action"/> within an environment
-    /// where the given <paramref name="intrinsics"/> features.
+    /// Runs the given test <paramref name="action"/> once for each of the given <paramref name="intrinsics"/> features.
     /// </summary>
     /// <typeparam name="T">The type of argument.</typeparam>
-    /// <param name="action">The test action to run.</param>
+    /// <param name="action">
+    /// The test action to run.
+    /// The second parameter passed will be a string representing the currently testing <see cref="HwIntrinsics"/>.</param>
     /// <param name="intrinsics">The intrinsics features.</param>
     /// <param name="serializable">The value to pass as a parameter to the test action.</param>
     public static void RunWithHwIntrinsicsFeature<T>(
@@ -182,40 +108,15 @@ public static class FeatureTestRunner
         T serializable)
         where T : IXunitSerializable
     {
-        if (!RemoteExecutor.IsSupported)
-        {
-            return;
-        }
-
-        foreach (KeyValuePair<HwIntrinsics, string> intrinsic in intrinsics.ToFeatureKeyValueCollection())
-        {
-            ProcessStartInfo processStartInfo = new();
-            if (intrinsic.Key != HwIntrinsics.AllowAll)
-            {
-                processStartInfo.Environment[$"DOTNET_{intrinsic.Value}"] = "0";
-
-                RemoteExecutor.Invoke(
-                    action,
-                    BasicSerializer.Serialize(serializable),
-                    intrinsic.Key.ToString(),
-                    new RemoteInvokeOptions
-                    {
-                        StartInfo = processStartInfo
-                    })
-                    .Dispose();
-            }
-            else
-            {
-                // Since we are running using the default architecture there is no
-                // point creating the overhead of running the action in a separate process.
-                action(BasicSerializer.Serialize(serializable), intrinsic.Key.ToString());
-            }
-        }
+        string value = BasicSerializer.Serialize(serializable);
+        Run(
+            intrinsics,
+            intrinsic => action(value, intrinsic),
+            (intrinsic, options) => RemoteExecutor.Invoke(action, value, intrinsic, options));
     }
 
     /// <summary>
-    /// Runs the given test <paramref name="action"/> within an environment
-    /// where the given <paramref name="intrinsics"/> features.
+    /// Runs the given test <paramref name="action"/> once for each of the given <paramref name="intrinsics"/> features.
     /// </summary>
     /// <typeparam name="T">The type of argument.</typeparam>
     /// <typeparam name="T2">The addition type of argument.</typeparam>
@@ -231,40 +132,16 @@ public static class FeatureTestRunner
         where T : IXunitSerializable
         where T2 : IXunitSerializable
     {
-        if (!RemoteExecutor.IsSupported)
-        {
-            return;
-        }
-
-        foreach (KeyValuePair<HwIntrinsics, string> intrinsic in intrinsics.ToFeatureKeyValueCollection())
-        {
-            ProcessStartInfo processStartInfo = new();
-            if (intrinsic.Key != HwIntrinsics.AllowAll)
-            {
-                processStartInfo.Environment[$"DOTNET_{intrinsic.Value}"] = "0";
-
-                RemoteExecutor.Invoke(
-                    action,
-                    BasicSerializer.Serialize(arg1),
-                    BasicSerializer.Serialize(arg2),
-                    new RemoteInvokeOptions
-                    {
-                        StartInfo = processStartInfo
-                    })
-                    .Dispose();
-            }
-            else
-            {
-                // Since we are running using the default architecture there is no
-                // point creating the overhead of running the action in a separate process.
-                action(BasicSerializer.Serialize(arg1), BasicSerializer.Serialize(arg2));
-            }
-        }
+        string value1 = BasicSerializer.Serialize(arg1);
+        string value2 = BasicSerializer.Serialize(arg2);
+        Run(
+            intrinsics,
+            _ => action(value1, value2),
+            (_, options) => RemoteExecutor.Invoke(action, value1, value2, options));
     }
 
     /// <summary>
-    /// Runs the given test <paramref name="action"/> within an environment
-    /// where the given <paramref name="intrinsics"/> features.
+    /// Runs the given test <paramref name="action"/> once for each of the given <paramref name="intrinsics"/> features.
     /// </summary>
     /// <typeparam name="T">The type of argument.</typeparam>
     /// <param name="action">The test action to run.</param>
@@ -278,40 +155,15 @@ public static class FeatureTestRunner
         string arg2)
         where T : IXunitSerializable
     {
-        if (!RemoteExecutor.IsSupported)
-        {
-            return;
-        }
-
-        foreach (KeyValuePair<HwIntrinsics, string> intrinsic in intrinsics.ToFeatureKeyValueCollection())
-        {
-            ProcessStartInfo processStartInfo = new();
-            if (intrinsic.Key != HwIntrinsics.AllowAll)
-            {
-                processStartInfo.Environment[$"DOTNET_{intrinsic.Value}"] = "0";
-
-                RemoteExecutor.Invoke(
-                    action,
-                    BasicSerializer.Serialize(arg1),
-                    arg2,
-                    new RemoteInvokeOptions
-                    {
-                        StartInfo = processStartInfo
-                    })
-                    .Dispose();
-            }
-            else
-            {
-                // Since we are running using the default architecture there is no
-                // point creating the overhead of running the action in a separate process.
-                action(BasicSerializer.Serialize(arg1), arg2);
-            }
-        }
+        string value1 = BasicSerializer.Serialize(arg1);
+        Run(
+            intrinsics,
+            _ => action(value1, arg2),
+            (_, options) => RemoteExecutor.Invoke(action, value1, arg2, options));
     }
 
     /// <summary>
-    /// Runs the given test <paramref name="action"/> within an environment
-    /// where the given <paramref name="intrinsics"/> features.
+    /// Runs the given test <paramref name="action"/> once for each of the given <paramref name="intrinsics"/> features.
     /// </summary>
     /// <typeparam name="T">The type of argument.</typeparam>
     /// <param name="action">The test action to run.</param>
@@ -323,39 +175,15 @@ public static class FeatureTestRunner
         HwIntrinsics intrinsics)
         where T : IConvertible
     {
-        if (!RemoteExecutor.IsSupported)
-        {
-            return;
-        }
-
-        foreach (KeyValuePair<HwIntrinsics, string> intrinsic in intrinsics.ToFeatureKeyValueCollection())
-        {
-            ProcessStartInfo processStartInfo = new();
-            if (intrinsic.Key != HwIntrinsics.AllowAll)
-            {
-                processStartInfo.Environment[$"DOTNET_{intrinsic.Value}"] = "0";
-
-                RemoteExecutor.Invoke(
-                    action,
-                    serializable.ToString(),
-                    new RemoteInvokeOptions
-                    {
-                        StartInfo = processStartInfo
-                    })
-                    .Dispose();
-            }
-            else
-            {
-                // Since we are running using the default architecture there is no
-                // point creating the overhead of running the action in a separate process.
-                action(serializable.ToString());
-            }
-        }
+        string value = serializable.ToString();
+        Run(
+            intrinsics,
+            _ => action(value),
+            (_, options) => RemoteExecutor.Invoke(action, value, options));
     }
 
     /// <summary>
-    /// Runs the given test <paramref name="action"/> within an environment
-    /// where the given <paramref name="intrinsics"/> features.
+    /// Runs the given test <paramref name="action"/> once for each of the given <paramref name="intrinsics"/> features.
     /// </summary>
     /// <typeparam name="T">The type of argument.</typeparam>
     /// <param name="action">The test action to run.</param>
@@ -369,40 +197,25 @@ public static class FeatureTestRunner
         HwIntrinsics intrinsics)
         where T : IConvertible
     {
-        if (!RemoteExecutor.IsSupported)
-        {
-            return;
-        }
-
-        foreach (KeyValuePair<HwIntrinsics, string> intrinsic in intrinsics.ToFeatureKeyValueCollection())
-        {
-            ProcessStartInfo processStartInfo = new();
-            if (intrinsic.Key != HwIntrinsics.AllowAll)
-            {
-                processStartInfo.Environment[$"DOTNET_{intrinsic.Value}"] = "0";
-
-                RemoteExecutor.Invoke(
-                    action,
-                    arg0.ToString(),
-                    arg1.ToString(),
-                    new RemoteInvokeOptions
-                    {
-                        StartInfo = processStartInfo
-                    })
-                    .Dispose();
-            }
-            else
-            {
-                // Since we are running using the default architecture there is no
-                // point creating the overhead of running the action in a separate process.
-                action(arg0.ToString(), arg1.ToString());
-            }
-        }
+        string value0 = arg0.ToString();
+        string value1 = arg1.ToString();
+        Run(
+            intrinsics,
+            _ => action(value0, value1),
+            (_, options) => RemoteExecutor.Invoke(action, value0, value1, options));
     }
 
-    internal static Dictionary<HwIntrinsics, string> ToFeatureKeyValueCollection(this HwIntrinsics intrinsics)
+    /// <summary>
+    /// Gets the runtime switch name of each requested feature.
+    /// </summary>
+    /// <param name="intrinsics">The requested features.</param>
+    /// <returns>
+    /// The <c>DOTNET_</c> switch name of each feature that the current runtime can disable, or
+    /// <see cref="HwIntrinsics.AllowAll"/> for a run with the default features.
+    /// </returns>
+    public static Dictionary<HwIntrinsics, string> ToFeatureKeyValueCollection(this HwIntrinsics intrinsics)
     {
-        // Loop through and translate the given values into COMPlus equivalents
+        // Translate each requested flag into the name of its DOTNET_ runtime switch.
         Dictionary<HwIntrinsics, string> features = [];
         foreach (string intrinsic in intrinsics.ToString("G").Split(SplitChars, StringSplitOptions.RemoveEmptyEntries))
         {
@@ -411,7 +224,7 @@ public static class FeatureTestRunner
             {
                 case nameof(HwIntrinsics.AllowAll):
 
-                    // Not a COMPlus value. We filter in calling method.
+                    // Not a runtime switch. Run uses this key to run the action in this process.
                     features.Add(key, nameof(HwIntrinsics.AllowAll));
                     break;
 #if NET10_0_OR_GREATER
@@ -438,6 +251,94 @@ public static class FeatureTestRunner
 
         return features;
     }
+
+    /// <summary>
+    /// Runs one test action for each runnable feature of <paramref name="intrinsics"/>.
+    /// </summary>
+    /// <param name="intrinsics">The intrinsics features.</param>
+    /// <param name="runInProcess">Runs the test action in this process. The parameter is the name of the current feature.</param>
+    /// <param name="runInChild">
+    /// Starts the test action in a child process with the given options. The first parameter is the name of the current feature.
+    /// The delegate must pass the original static test method to <see cref="RemoteExecutor"/>, because the child process
+    /// finds the method by its name.
+    /// </param>
+    private static void Run(
+        HwIntrinsics intrinsics,
+        Action<string> runInProcess,
+        Func<string, RemoteInvokeOptions, RemoteInvokeHandle> runInChild)
+    {
+        if (!RemoteExecutor.IsSupported)
+        {
+            return;
+        }
+
+        foreach (KeyValuePair<HwIntrinsics, string> intrinsic in intrinsics.ToRunnableFeatureKeyValueCollection())
+        {
+            string name = intrinsic.Key.ToString();
+            if (intrinsic.Key == HwIntrinsics.AllowAll)
+            {
+                // The default features need no runtime switch, so a child process adds cost and no coverage.
+                runInProcess(name);
+                continue;
+            }
+
+            ProcessStartInfo processStartInfo = new();
+            processStartInfo.Environment[$"DOTNET_{intrinsic.Value}"] = "0";
+            runInChild(name, new RemoteInvokeOptions { StartInfo = processStartInfo }).Dispose();
+        }
+    }
+
+    /// <summary>
+    /// Gets the feature runs that change the code paths on the current processor.
+    /// </summary>
+    /// <param name="intrinsics">The requested features.</param>
+    /// <returns>The runtime switch of each run, or <see cref="HwIntrinsics.AllowAll"/> for a run in this process.</returns>
+    /// <remarks>
+    /// A switch that disables an instruction set the processor does not have has no effect. The child process then runs the same
+    /// code as <see cref="HwIntrinsics.AllowAll"/>. For example, the x86 switches have no effect on Arm64. Run that code once in this
+    /// process instead of starting a child process for each such switch.
+    /// </remarks>
+    private static Dictionary<HwIntrinsics, string> ToRunnableFeatureKeyValueCollection(this HwIntrinsics intrinsics)
+    {
+        Dictionary<HwIntrinsics, string> runs = [];
+        foreach (KeyValuePair<HwIntrinsics, string> feature in intrinsics.ToFeatureKeyValueCollection())
+        {
+            if (IsSupportedByProcessor(feature.Key))
+            {
+                runs.TryAdd(feature.Key, feature.Value);
+            }
+            else
+            {
+                runs.TryAdd(HwIntrinsics.AllowAll, nameof(HwIntrinsics.AllowAll));
+            }
+        }
+
+        return runs;
+    }
+
+    /// <summary>
+    /// Gets a value indicating whether the processor has the instruction set that a disable switch turns off.
+    /// </summary>
+    /// <param name="intrinsic">One requested feature.</param>
+    /// <returns>
+    /// <see langword="false"/> when the switch has no effect on this processor; otherwise, <see langword="true"/>.
+    /// Switches without a single matching instruction set return <see langword="true"/>, so they always run.
+    /// </returns>
+    private static bool IsSupportedByProcessor(HwIntrinsics intrinsic) => intrinsic switch
+    {
+        HwIntrinsics.DisableSSE42 => Sse42.IsSupported,
+        HwIntrinsics.DisableAVX => Avx.IsSupported,
+        HwIntrinsics.DisableAVX2 => Avx2.IsSupported,
+        HwIntrinsics.DisableAVX512F => Avx512F.IsSupported,
+        HwIntrinsics.DisableAES => System.Runtime.Intrinsics.X86.Aes.IsSupported,
+        HwIntrinsics.DisableArm64Aes => System.Runtime.Intrinsics.Arm.Aes.IsSupported,
+        HwIntrinsics.DisableArm64Crc32 => Crc32.IsSupported,
+        HwIntrinsics.DisableArm64Dp => Dp.IsSupported,
+        HwIntrinsics.DisableArm64Rdm => Rdm.IsSupported,
+        HwIntrinsics.DisableArm64Sha1 => Sha1.IsSupported,
+        HwIntrinsics.DisableArm64Sha256 => Sha256.IsSupported,
+        _ => true
+    };
 }
 
 /// <summary>

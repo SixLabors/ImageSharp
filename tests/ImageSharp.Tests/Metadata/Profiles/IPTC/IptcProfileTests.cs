@@ -11,12 +11,16 @@ namespace SixLabors.ImageSharp.Tests.Metadata.Profiles.IPTC;
 
 public class IptcProfileTests
 {
-    public static IEnumerable<object[]> AllIptcTags()
+    public static TheoryData<IptcTag> AllIptcTags()
     {
-        foreach (object tag in Enum.GetValues(typeof(IptcTag)))
+        TheoryData<IptcTag> data = new();
+
+        foreach (IptcTag tag in Enum.GetValues<IptcTag>())
         {
-            yield return [tag];
+            data.Add(tag);
         }
+
+        return data;
     }
 
     [Fact]
@@ -197,12 +201,10 @@ public class IptcProfileTests
     public void ReadIptcMetadata_FromJpg_Works<TPixel>(TestImageProvider<TPixel> provider)
         where TPixel : unmanaged, IPixel<TPixel>
     {
-        using (Image<TPixel> image = provider.GetImage(JpegDecoder.Instance))
-        {
-            Assert.NotNull(image.Metadata.IptcProfile);
-            List<IptcValue> iptcValues = [.. image.Metadata.IptcProfile.Values];
-            IptcProfileContainsExpectedValues(iptcValues);
-        }
+        using Image<TPixel> image = provider.GetImage(JpegDecoder.Instance);
+        Assert.NotNull(image.Metadata.IptcProfile);
+        List<IptcValue> iptcValues = [.. image.Metadata.IptcProfile.Values];
+        IptcProfileContainsExpectedValues(iptcValues);
     }
 
     [Theory]
@@ -210,13 +212,11 @@ public class IptcProfileTests
     public void ReadIptcMetadata_FromTiff_Works<TPixel>(TestImageProvider<TPixel> provider)
         where TPixel : unmanaged, IPixel<TPixel>
     {
-        using (Image<TPixel> image = provider.GetImage(TiffDecoder.Instance))
-        {
-            IptcProfile iptc = image.Frames.RootFrame.Metadata.IptcProfile;
-            Assert.NotNull(iptc);
-            List<IptcValue> iptcValues = [.. iptc.Values];
-            IptcProfileContainsExpectedValues(iptcValues);
-        }
+        using Image<TPixel> image = provider.GetImage(TiffDecoder.Instance);
+        IptcProfile iptc = image.Frames.RootFrame.Metadata.IptcProfile;
+        Assert.NotNull(iptc);
+        List<IptcValue> iptcValues = [.. iptc.Values];
+        IptcProfileContainsExpectedValues(iptcValues);
     }
 
     private static void IptcProfileContainsExpectedValues(List<IptcValue> iptcValues)
@@ -409,7 +409,7 @@ public class IptcProfileTests
 
         // assert
         List<IptcValue> values = [.. profile.Values];
-        Assert.Equal(1, values.Count);
+        Assert.Single(values);
         ContainsIptcValue(values, tag, expectedValue);
     }
 
@@ -477,12 +477,10 @@ public class IptcProfileTests
     /// <returns>The decoded image. The caller must dispose it.</returns>
     private static Image<Rgba32> WriteAndReadJpeg(Image<Rgba32> image)
     {
-        using (MemoryStream memStream = new())
-        {
-            image.SaveAsJpeg(memStream);
+        using MemoryStream memStream = new();
+        image.SaveAsJpeg(memStream);
 
-            memStream.Position = 0;
-            return Image.Load<Rgba32>(memStream);
-        }
+        memStream.Position = 0;
+        return Image.Load<Rgba32>(memStream);
     }
 }

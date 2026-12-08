@@ -201,20 +201,20 @@ internal static class IccTestDataProfiles
 
     public static readonly byte[] HeaderSizeBiggerThanDataArray = CreateHeaderRandomArray(160, 0, HeaderRandomIdArray);
 
-    public static readonly object[][] ProfileIdTestData =
-    [
-        [HeaderRandomArray, HeaderRandomIdValue],
-        [ProfileRandomArray, ProfileRandomIdValue]
-    ];
+    public static readonly TheoryData<byte[], IccProfileId> ProfileIdTestData = new()
+    {
+        { HeaderRandomArray, HeaderRandomIdValue },
+        { ProfileRandomArray, ProfileRandomIdValue }
+    };
 
-    public static readonly object[][] ProfileValidityTestData =
-    [
-        [HeaderCorruptDataColorSpaceArray, false],
-        [HeaderCorruptProfileConnectionSpaceArray, false],
-        [HeaderCorruptRenderingIntentArray, false],
-        [HeaderInvalidSizeSmallArray, false],
-        [HeaderInvalidSizeBigArray, false],
-        [HeaderSizeBiggerThanDataArray, false],
-        [HeaderRandomArray, true]
-    ];
+    public static readonly TheoryData<byte[], bool> ProfileValidityTestData = new()
+    {
+        { HeaderCorruptDataColorSpaceArray, false },
+        { HeaderCorruptProfileConnectionSpaceArray, false },
+        { HeaderCorruptRenderingIntentArray, false },
+        { HeaderInvalidSizeSmallArray, false },
+        { HeaderInvalidSizeBigArray, false },
+        { HeaderSizeBiggerThanDataArray, false },
+        { HeaderRandomArray, true }
+    };
 }

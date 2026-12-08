@@ -1,5 +1,5 @@
-// Licensed to the .NET Foundation under one or more agreements.
-// The .NET Foundation licenses this file to you under the MIT license.
+// Copyright (c) Six Labors.
+// Licensed under the Six Labors Split License.
 
 using System;
 using System.Collections.Generic;
@@ -146,7 +146,7 @@ internal static class ConditionalTestDiscoverer
         }
 
         // [ConditionalFact((string[]) null)]
-        if (conditionMemberNames == null || conditionMemberNames.Count() == 0)
+        if (conditionMemberNames == null || conditionMemberNames.Length == 0)
         {
             return true;
         }

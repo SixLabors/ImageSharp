@@ -396,10 +396,7 @@ public class WebpDecoderTests
         TestFile testFile = TestFile.Create(imagePath);
         using MemoryStream stream = new(testFile.Bytes, false);
 
-        // The only Identify overload that takes a CancellationToken is protected. https://github.com/xunit/xunit/issues/3673
-#pragma warning disable xUnit1051
         ImageInfo image = WebpDecoder.Instance.Identify(DecoderOptions.Default, stream);
-#pragma warning restore xUnit1051
         WebpMetadata webpMetaData = image.Metadata.GetWebpMetadata();
         WebpFrameMetadata frameMetaData = image.FrameMetadataCollection[0].GetWebpMetadata();
 
@@ -432,10 +429,7 @@ public class WebpDecoderTests
         TestFile testFile = TestFile.Create(imagePath);
         using MemoryStream stream = new(testFile.Bytes, false);
 
-        // The only Identify overload that takes a CancellationToken is protected. https://github.com/xunit/xunit/issues/3673
-#pragma warning disable xUnit1051
         ImageInfo image = WebpDecoder.Instance.Identify(DecoderOptions.Default, stream);
-#pragma warning restore xUnit1051
         WebpMetadata webpMetaData = image.Metadata.GetWebpMetadata();
         WebpFrameMetadata frameMetaData = image.FrameMetadataCollection[0].GetWebpMetadata();
 
@@ -1077,10 +1071,7 @@ public class WebpDecoderTests
         TestFile testFile = TestFile.Create(imagePath);
         using MemoryStream stream = new(testFile.Bytes, false);
 
-        // The only Decode overload that takes a CancellationToken is protected. https://github.com/xunit/xunit/issues/3673
-#pragma warning disable xUnit1051
         using Image image = WebpDecoder.Instance.Decode(DecoderOptions.Default, stream);
-#pragma warning restore xUnit1051
         ImageMetadata meta = image.Metadata;
 
         Assert.Equal(37.8, meta.HorizontalResolution);
@@ -1095,10 +1086,7 @@ public class WebpDecoderTests
         TestFile testFile = TestFile.Create(imagePath);
         using MemoryStream stream = new(testFile.Bytes, false);
 
-        // The only Identify overload that takes a CancellationToken is protected. https://github.com/xunit/xunit/issues/3673
-#pragma warning disable xUnit1051
         ImageInfo image = WebpDecoder.Instance.Identify(DecoderOptions.Default, stream);
-#pragma warning restore xUnit1051
         ImageMetadata meta = image.Metadata;
 
         Assert.Equal(37.8, meta.HorizontalResolution);

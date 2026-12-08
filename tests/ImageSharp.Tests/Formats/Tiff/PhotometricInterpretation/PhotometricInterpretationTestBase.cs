@@ -10,7 +10,7 @@ namespace SixLabors.ImageSharp.Tests.Formats.Tiff.PhotometricInterpretation;
 [Trait("Format", "Tiff")]
 public abstract class PhotometricInterpretationTestBase
 {
-    public static Rgba32 DefaultColor = new(42, 96, 18, 128);
+    public static readonly Rgba32 DefaultColor = new(42, 96, 18, 128);
 
     public static Rgba32[][] Offset(Rgba32[][] input, int xOffset, int yOffset, int width, int height)
     {
@@ -45,21 +45,19 @@ public abstract class PhotometricInterpretationTestBase
         int resultWidth = expectedResult[0].Length;
         int resultHeight = expectedResult.Length;
 
-        using (Image<Rgba32> image = new(resultWidth, resultHeight))
+        using Image<Rgba32> image = new(resultWidth, resultHeight);
+        image.Mutate(x => x.BackgroundColor(Color.FromPixel(DefaultColor)));
+        Buffer2D<Rgba32> pixels = image.GetRootFramePixelBuffer();
+
+        decodeAction(pixels);
+
+        for (int y = 0; y < resultHeight; y++)
         {
-            image.Mutate(x => x.BackgroundColor(Color.FromPixel(DefaultColor)));
-            Buffer2D<Rgba32> pixels = image.GetRootFramePixelBuffer();
-
-            decodeAction(pixels);
-
-            for (int y = 0; y < resultHeight; y++)
+            for (int x = 0; x < resultWidth; x++)
             {
-                for (int x = 0; x < resultWidth; x++)
-                {
-                    Assert.True(
-                        expectedResult[y][x] == pixels[x, y],
-                        $"Pixel ({x}, {y}) should be {expectedResult[y][x]} but was {pixels[x, y]}");
-                }
+                Assert.True(
+                    expectedResult[y][x] == pixels[x, y],
+                    $"Pixel ({x}, {y}) should be {expectedResult[y][x]} but was {pixels[x, y]}");
             }
         }
     }

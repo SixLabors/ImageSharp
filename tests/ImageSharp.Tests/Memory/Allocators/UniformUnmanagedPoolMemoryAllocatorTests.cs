@@ -44,7 +44,7 @@ public class UniformUnmanagedPoolMemoryAllocatorTests
         }
     }
 
-    public static TheoryData<object, int, int, int, int, long, int, int, int, int> AllocateData =
+    public static readonly TheoryData<S4, int, int, int, int, long, int, int, int, int> AllocateData =
         new()
         {
             { default(S4), 16, 256, 256, 1024, 64, 64, 1, -1, 64 },

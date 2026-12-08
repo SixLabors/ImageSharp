@@ -16,7 +16,7 @@ public class IccDataReaderTagDataEntryTests
         MemberType = typeof(IccTestDataTagDataEntry))]
     internal void ReadUnknownTagDataEntry(byte[] data, IccUnknownTagDataEntry expected, uint size)
     {
-        IccDataReader reader = CreateReader(data);
+        IccDataReader reader = new(data);
 
         IccUnknownTagDataEntry output = reader.ReadUnknownTagDataEntry(size);
 
@@ -29,7 +29,7 @@ public class IccDataReaderTagDataEntryTests
         MemberType = typeof(IccTestDataTagDataEntry))]
     internal void ReadChromaticityTagDataEntry(byte[] data, IccChromaticityTagDataEntry expected)
     {
-        IccDataReader reader = CreateReader(data);
+        IccDataReader reader = new(data);
 
         IccChromaticityTagDataEntry output = reader.ReadChromaticityTagDataEntry();
 
@@ -42,7 +42,7 @@ public class IccDataReaderTagDataEntryTests
         MemberType = typeof(IccTestDataTagDataEntry))]
     internal void ReadColorantOrderTagDataEntry(byte[] data, IccColorantOrderTagDataEntry expected)
     {
-        IccDataReader reader = CreateReader(data);
+        IccDataReader reader = new(data);
 
         IccColorantOrderTagDataEntry output = reader.ReadColorantOrderTagDataEntry();
 
@@ -55,7 +55,7 @@ public class IccDataReaderTagDataEntryTests
         MemberType = typeof(IccTestDataTagDataEntry))]
     internal void ReadColorantTableTagDataEntry(byte[] data, IccColorantTableTagDataEntry expected)
     {
-        IccDataReader reader = CreateReader(data);
+        IccDataReader reader = new(data);
 
         IccColorantTableTagDataEntry output = reader.ReadColorantTableTagDataEntry();
 
@@ -68,7 +68,7 @@ public class IccDataReaderTagDataEntryTests
         MemberType = typeof(IccTestDataTagDataEntry))]
     internal void ReadCurveTagDataEntry(byte[] data, IccCurveTagDataEntry expected)
     {
-        IccDataReader reader = CreateReader(data);
+        IccDataReader reader = new(data);
 
         IccCurveTagDataEntry output = reader.ReadCurveTagDataEntry();
 
@@ -88,7 +88,7 @@ public class IccDataReaderTagDataEntryTests
         // Changing only that count leaves too few samples, including when the count would overflow allocation limits.
         byte[] data = (byte[])IccTestDataTagDataEntry.CurveArr2.Clone();
         BinaryPrimitives.WriteUInt32BigEndian(data, pointCount);
-        IccDataReader reader = CreateReader(data);
+        IccDataReader reader = new(data);
 
         Assert.Throws<InvalidIccProfileException>(() => reader.ReadCurveTagDataEntry());
     }
@@ -99,7 +99,7 @@ public class IccDataReaderTagDataEntryTests
         MemberType = typeof(IccTestDataTagDataEntry))]
     internal void ReadDataTagDataEntry(byte[] data, IccDataTagDataEntry expected, uint size)
     {
-        IccDataReader reader = CreateReader(data);
+        IccDataReader reader = new(data);
 
         IccDataTagDataEntry output = reader.ReadDataTagDataEntry(size);
 
@@ -112,7 +112,7 @@ public class IccDataReaderTagDataEntryTests
         MemberType = typeof(IccTestDataTagDataEntry))]
     internal void ReadDateTimeTagDataEntry(byte[] data, IccDateTimeTagDataEntry expected)
     {
-        IccDataReader reader = CreateReader(data);
+        IccDataReader reader = new(data);
 
         IccDateTimeTagDataEntry output = reader.ReadDateTimeTagDataEntry();
 
@@ -125,7 +125,7 @@ public class IccDataReaderTagDataEntryTests
         MemberType = typeof(IccTestDataTagDataEntry))]
     internal void ReadLut16TagDataEntry(byte[] data, IccLut16TagDataEntry expected)
     {
-        IccDataReader reader = CreateReader(data);
+        IccDataReader reader = new(data);
 
         IccLut16TagDataEntry output = reader.ReadLut16TagDataEntry();
 
@@ -138,7 +138,7 @@ public class IccDataReaderTagDataEntryTests
         MemberType = typeof(IccTestDataTagDataEntry))]
     internal void ReadLut8TagDataEntry(byte[] data, IccLut8TagDataEntry expected)
     {
-        IccDataReader reader = CreateReader(data);
+        IccDataReader reader = new(data);
 
         IccLut8TagDataEntry output = reader.ReadLut8TagDataEntry();
 
@@ -151,7 +151,7 @@ public class IccDataReaderTagDataEntryTests
         MemberType = typeof(IccTestDataTagDataEntry))]
     internal void ReadLutAToBTagDataEntry(byte[] data, IccLutAToBTagDataEntry expected)
     {
-        IccDataReader reader = CreateReader(data);
+        IccDataReader reader = new(data);
 
         IccLutAToBTagDataEntry output = reader.ReadLutAtoBTagDataEntry();
 
@@ -164,7 +164,7 @@ public class IccDataReaderTagDataEntryTests
         MemberType = typeof(IccTestDataTagDataEntry))]
     internal void ReadLutBToATagDataEntry(byte[] data, IccLutBToATagDataEntry expected)
     {
-        IccDataReader reader = CreateReader(data);
+        IccDataReader reader = new(data);
 
         IccLutBToATagDataEntry output = reader.ReadLutBtoATagDataEntry();
 
@@ -177,7 +177,7 @@ public class IccDataReaderTagDataEntryTests
         MemberType = typeof(IccTestDataTagDataEntry))]
     internal void ReadMeasurementTagDataEntry(byte[] data, IccMeasurementTagDataEntry expected)
     {
-        IccDataReader reader = CreateReader(data);
+        IccDataReader reader = new(data);
 
         IccMeasurementTagDataEntry output = reader.ReadMeasurementTagDataEntry();
 
@@ -190,7 +190,7 @@ public class IccDataReaderTagDataEntryTests
         MemberType = typeof(IccTestDataTagDataEntry))]
     internal void ReadMultiLocalizedUnicodeTagDataEntry(byte[] data, IccMultiLocalizedUnicodeTagDataEntry expected)
     {
-        IccDataReader reader = CreateReader(data);
+        IccDataReader reader = new(data);
 
         IccMultiLocalizedUnicodeTagDataEntry output = reader.ReadMultiLocalizedUnicodeTagDataEntry();
 
@@ -203,7 +203,7 @@ public class IccDataReaderTagDataEntryTests
         MemberType = typeof(IccTestDataTagDataEntry))]
     internal void ReadMultiProcessElementsTagDataEntry(byte[] data, IccMultiProcessElementsTagDataEntry expected)
     {
-        IccDataReader reader = CreateReader(data);
+        IccDataReader reader = new(data);
 
         IccMultiProcessElementsTagDataEntry output = reader.ReadMultiProcessElementsTagDataEntry();
 
@@ -216,7 +216,7 @@ public class IccDataReaderTagDataEntryTests
         MemberType = typeof(IccTestDataTagDataEntry))]
     internal void ReadNamedColor2TagDataEntry(byte[] data, IccNamedColor2TagDataEntry expected)
     {
-        IccDataReader reader = CreateReader(data);
+        IccDataReader reader = new(data);
 
         IccNamedColor2TagDataEntry output = reader.ReadNamedColor2TagDataEntry();
 
@@ -229,7 +229,7 @@ public class IccDataReaderTagDataEntryTests
         MemberType = typeof(IccTestDataTagDataEntry))]
     internal void ReadParametricCurveTagDataEntry(byte[] data, IccParametricCurveTagDataEntry expected)
     {
-        IccDataReader reader = CreateReader(data);
+        IccDataReader reader = new(data);
 
         IccParametricCurveTagDataEntry output = reader.ReadParametricCurveTagDataEntry();
 
@@ -242,7 +242,7 @@ public class IccDataReaderTagDataEntryTests
         MemberType = typeof(IccTestDataTagDataEntry))]
     internal void ReadProfileSequenceDescTagDataEntry(byte[] data, IccProfileSequenceDescTagDataEntry expected)
     {
-        IccDataReader reader = CreateReader(data);
+        IccDataReader reader = new(data);
 
         IccProfileSequenceDescTagDataEntry output = reader.ReadProfileSequenceDescTagDataEntry();
 
@@ -257,7 +257,7 @@ public class IccDataReaderTagDataEntryTests
         byte[] data,
         IccProfileSequenceIdentifierTagDataEntry expected)
     {
-        IccDataReader reader = CreateReader(data);
+        IccDataReader reader = new(data);
 
         IccProfileSequenceIdentifierTagDataEntry output = reader.ReadProfileSequenceIdentifierTagDataEntry();
 
@@ -270,7 +270,7 @@ public class IccDataReaderTagDataEntryTests
         MemberType = typeof(IccTestDataTagDataEntry))]
     internal void ReadResponseCurveSet16TagDataEntry(byte[] data, IccResponseCurveSet16TagDataEntry expected)
     {
-        IccDataReader reader = CreateReader(data);
+        IccDataReader reader = new(data);
 
         IccResponseCurveSet16TagDataEntry output = reader.ReadResponseCurveSet16TagDataEntry();
 
@@ -283,7 +283,7 @@ public class IccDataReaderTagDataEntryTests
         MemberType = typeof(IccTestDataTagDataEntry))]
     internal void ReadFix16ArrayTagDataEntry(byte[] data, IccFix16ArrayTagDataEntry expected, uint size)
     {
-        IccDataReader reader = CreateReader(data);
+        IccDataReader reader = new(data);
 
         IccFix16ArrayTagDataEntry output = reader.ReadFix16ArrayTagDataEntry(size);
 
@@ -296,7 +296,7 @@ public class IccDataReaderTagDataEntryTests
         MemberType = typeof(IccTestDataTagDataEntry))]
     internal void ReadSignatureTagDataEntry(byte[] data, IccSignatureTagDataEntry expected)
     {
-        IccDataReader reader = CreateReader(data);
+        IccDataReader reader = new(data);
 
         IccSignatureTagDataEntry output = reader.ReadSignatureTagDataEntry();
 
@@ -309,7 +309,7 @@ public class IccDataReaderTagDataEntryTests
         MemberType = typeof(IccTestDataTagDataEntry))]
     internal void ReadTextTagDataEntry(byte[] data, IccTextTagDataEntry expected, uint size)
     {
-        IccDataReader reader = CreateReader(data);
+        IccDataReader reader = new(data);
 
         IccTextTagDataEntry output = reader.ReadTextTagDataEntry(size);
 
@@ -322,7 +322,7 @@ public class IccDataReaderTagDataEntryTests
         MemberType = typeof(IccTestDataTagDataEntry))]
     internal void ReadUFix16ArrayTagDataEntry(byte[] data, IccUFix16ArrayTagDataEntry expected, uint size)
     {
-        IccDataReader reader = CreateReader(data);
+        IccDataReader reader = new(data);
 
         IccUFix16ArrayTagDataEntry output = reader.ReadUFix16ArrayTagDataEntry(size);
 
@@ -335,7 +335,7 @@ public class IccDataReaderTagDataEntryTests
         MemberType = typeof(IccTestDataTagDataEntry))]
     internal void ReadUInt16ArrayTagDataEntry(byte[] data, IccUInt16ArrayTagDataEntry expected, uint size)
     {
-        IccDataReader reader = CreateReader(data);
+        IccDataReader reader = new(data);
 
         IccUInt16ArrayTagDataEntry output = reader.ReadUInt16ArrayTagDataEntry(size);
 
@@ -348,7 +348,7 @@ public class IccDataReaderTagDataEntryTests
         MemberType = typeof(IccTestDataTagDataEntry))]
     internal void ReadUInt32ArrayTagDataEntry(byte[] data, IccUInt32ArrayTagDataEntry expected, uint size)
     {
-        IccDataReader reader = CreateReader(data);
+        IccDataReader reader = new(data);
 
         IccUInt32ArrayTagDataEntry output = reader.ReadUInt32ArrayTagDataEntry(size);
 
@@ -361,7 +361,7 @@ public class IccDataReaderTagDataEntryTests
         MemberType = typeof(IccTestDataTagDataEntry))]
     internal void ReadUInt64ArrayTagDataEntry(byte[] data, IccUInt64ArrayTagDataEntry expected, uint size)
     {
-        IccDataReader reader = CreateReader(data);
+        IccDataReader reader = new(data);
 
         IccUInt64ArrayTagDataEntry output = reader.ReadUInt64ArrayTagDataEntry(size);
 
@@ -374,7 +374,7 @@ public class IccDataReaderTagDataEntryTests
         MemberType = typeof(IccTestDataTagDataEntry))]
     internal void ReadUInt8ArrayTagDataEntry(byte[] data, IccUInt8ArrayTagDataEntry expected, uint size)
     {
-        IccDataReader reader = CreateReader(data);
+        IccDataReader reader = new(data);
 
         IccUInt8ArrayTagDataEntry output = reader.ReadUInt8ArrayTagDataEntry(size);
 
@@ -387,7 +387,7 @@ public class IccDataReaderTagDataEntryTests
         MemberType = typeof(IccTestDataTagDataEntry))]
     internal void ReadViewingConditionsTagDataEntry(byte[] data, IccViewingConditionsTagDataEntry expected)
     {
-        IccDataReader reader = CreateReader(data);
+        IccDataReader reader = new(data);
 
         IccViewingConditionsTagDataEntry output = reader.ReadViewingConditionsTagDataEntry();
 
@@ -400,7 +400,7 @@ public class IccDataReaderTagDataEntryTests
         MemberType = typeof(IccTestDataTagDataEntry))]
     internal void ReadXyzTagDataEntry(byte[] data, IccXyzTagDataEntry expected, uint size)
     {
-        IccDataReader reader = CreateReader(data);
+        IccDataReader reader = new(data);
 
         IccXyzTagDataEntry output = reader.ReadXyzTagDataEntry(size);
 
@@ -413,7 +413,7 @@ public class IccDataReaderTagDataEntryTests
         MemberType = typeof(IccTestDataTagDataEntry))]
     internal void ReadTextDescriptionTagDataEntry(byte[] data, IccTextDescriptionTagDataEntry expected)
     {
-        IccDataReader reader = CreateReader(data);
+        IccDataReader reader = new(data);
 
         IccTextDescriptionTagDataEntry output = reader.ReadTextDescriptionTagDataEntry();
 
@@ -426,7 +426,7 @@ public class IccDataReaderTagDataEntryTests
         MemberType = typeof(IccTestDataTagDataEntry))]
     internal void ReadCrdInfoTagDataEntry(byte[] data, IccCrdInfoTagDataEntry expected)
     {
-        IccDataReader reader = CreateReader(data);
+        IccDataReader reader = new(data);
 
         IccCrdInfoTagDataEntry output = reader.ReadCrdInfoTagDataEntry();
 
@@ -439,7 +439,7 @@ public class IccDataReaderTagDataEntryTests
         MemberType = typeof(IccTestDataTagDataEntry))]
     internal void ReadScreeningTagDataEntry(byte[] data, IccScreeningTagDataEntry expected)
     {
-        IccDataReader reader = CreateReader(data);
+        IccDataReader reader = new(data);
 
         IccScreeningTagDataEntry output = reader.ReadScreeningTagDataEntry();
 
@@ -452,15 +452,10 @@ public class IccDataReaderTagDataEntryTests
         MemberType = typeof(IccTestDataTagDataEntry))]
     internal void ReadUcrBgTagDataEntry(byte[] data, IccUcrBgTagDataEntry expected, uint size)
     {
-        IccDataReader reader = CreateReader(data);
+        IccDataReader reader = new(data);
 
         IccUcrBgTagDataEntry output = reader.ReadUcrBgTagDataEntry(size);
 
         Assert.Equal(expected, output);
-    }
-
-    private static IccDataReader CreateReader(byte[] data)
-    {
-        return new IccDataReader(data);
     }
 }

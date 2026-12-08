@@ -59,7 +59,11 @@ public class StringRepresentationTests
         { new Cmyk(Random4), "Cmyk(1, 1, 1, 1)" },
     };
 
+    // The rows hold values of different color types, so the declared type is object.
+    // TestDataSerializer serializes each value, so xUnit still discovers each row as a separate test case.
     [Theory]
+#pragma warning disable xUnit1045 // Avoid using TheoryData type arguments that might not be serializable
     [MemberData(nameof(TestData))]
+#pragma warning restore xUnit1045 // Avoid using TheoryData type arguments that might not be serializable
     public void StringRepresentationsAreCorrect(object color, string text) => Assert.Equal(text, color.ToString());
 }

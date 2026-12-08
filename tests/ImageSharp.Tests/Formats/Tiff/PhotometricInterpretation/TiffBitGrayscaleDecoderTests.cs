@@ -58,7 +58,6 @@ public class TiffBitGrayscaleDecoderTests : PhotometricInterpretationTestBase
         // Repeating 01010101 and 10101010 yields 0/1, 1/3 and 2/3, 5/15 and 10/15,
         // 10/31 and 21/31, or 170/511 and 341/511 at the listed sample depths.
         // Their expected L8 bytes are supplied with each case, including float rounding for five and nine bits.
-
         for (int y = 0; y < height; y++)
         {
             packed.AsSpan(y * rowByteCount, rowByteCount).Fill(y == 0 ? (byte)0x55 : (byte)0xAA);

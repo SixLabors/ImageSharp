@@ -102,9 +102,7 @@ public partial class TiffEncoderTests
                 SkipMetadata = true
             };
 
-            using MemoryStream encoded = new();
-            source.Save(encoded, encoder);
-            source.DebugSave(provider, testOutputDetails: compression, extension: "tiff", encoder: encoder);
+            using MemoryStream encoded = new(File.ReadAllBytes(provider.Utility.SaveTestOutputFile(source, "tiff", encoder, compression)));
 
             encoded.Position = 0;
             using Image<Rgba64> actual = Image.Load<Rgba64>(encoded);

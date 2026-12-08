@@ -21,11 +21,9 @@ public class XmpProfileTests
     public async Task ReadXmpMetadata_FromGif_Works<TPixel>(TestImageProvider<TPixel> provider)
         where TPixel : unmanaged, IPixel<TPixel>
     {
-        using (Image<TPixel> image = await provider.GetImageAsync(GifDecoder.Instance))
-        {
-            XmpProfile actual = image.Metadata.XmpProfile ?? image.Frames.RootFrame.Metadata.XmpProfile;
-            XmpProfileContainsExpectedValues(actual);
-        }
+        using Image<TPixel> image = await provider.GetImageAsync(GifDecoder.Instance);
+        XmpProfile actual = image.Metadata.XmpProfile ?? image.Frames.RootFrame.Metadata.XmpProfile;
+        XmpProfileContainsExpectedValues(actual);
     }
 
     [Theory]
@@ -35,11 +33,9 @@ public class XmpProfileTests
     public async Task ReadXmpMetadata_FromJpg_Works<TPixel>(TestImageProvider<TPixel> provider)
         where TPixel : unmanaged, IPixel<TPixel>
     {
-        using (Image<TPixel> image = await provider.GetImageAsync(JpegDecoder.Instance))
-        {
-            XmpProfile actual = image.Metadata.XmpProfile ?? image.Frames.RootFrame.Metadata.XmpProfile;
-            XmpProfileContainsExpectedValues(actual);
-        }
+        using Image<TPixel> image = await provider.GetImageAsync(JpegDecoder.Instance);
+        XmpProfile actual = image.Metadata.XmpProfile ?? image.Frames.RootFrame.Metadata.XmpProfile;
+        XmpProfileContainsExpectedValues(actual);
     }
 
     [Theory]
@@ -47,11 +43,9 @@ public class XmpProfileTests
     public async Task ReadXmpMetadata_FromPng_Works<TPixel>(TestImageProvider<TPixel> provider)
         where TPixel : unmanaged, IPixel<TPixel>
     {
-        using (Image<TPixel> image = await provider.GetImageAsync(PngDecoder.Instance))
-        {
-            XmpProfile actual = image.Metadata.XmpProfile ?? image.Frames.RootFrame.Metadata.XmpProfile;
-            XmpProfileContainsExpectedValues(actual);
-        }
+        using Image<TPixel> image = await provider.GetImageAsync(PngDecoder.Instance);
+        XmpProfile actual = image.Metadata.XmpProfile ?? image.Frames.RootFrame.Metadata.XmpProfile;
+        XmpProfileContainsExpectedValues(actual);
     }
 
     [Theory]
@@ -59,11 +53,9 @@ public class XmpProfileTests
     public async Task ReadXmpMetadata_FromTiff_Works<TPixel>(TestImageProvider<TPixel> provider)
         where TPixel : unmanaged, IPixel<TPixel>
     {
-        using (Image<TPixel> image = await provider.GetImageAsync(TiffDecoder.Instance))
-        {
-            XmpProfile actual = image.Metadata.XmpProfile ?? image.Frames.RootFrame.Metadata.XmpProfile;
-            XmpProfileContainsExpectedValues(actual);
-        }
+        using Image<TPixel> image = await provider.GetImageAsync(TiffDecoder.Instance);
+        XmpProfile actual = image.Metadata.XmpProfile ?? image.Frames.RootFrame.Metadata.XmpProfile;
+        XmpProfileContainsExpectedValues(actual);
     }
 
     [Theory]
@@ -71,11 +63,9 @@ public class XmpProfileTests
     public async Task ReadXmpMetadata_FromWebp_Works<TPixel>(TestImageProvider<TPixel> provider)
         where TPixel : unmanaged, IPixel<TPixel>
     {
-        using (Image<TPixel> image = await provider.GetImageAsync(WebpDecoder.Instance))
-        {
-            XmpProfile actual = image.Metadata.XmpProfile ?? image.Frames.RootFrame.Metadata.XmpProfile;
-            XmpProfileContainsExpectedValues(actual);
-        }
+        using Image<TPixel> image = await provider.GetImageAsync(WebpDecoder.Instance);
+        XmpProfile actual = image.Metadata.XmpProfile ?? image.Frames.RootFrame.Metadata.XmpProfile;
+        XmpProfileContainsExpectedValues(actual);
     }
 
     [Fact]
@@ -145,7 +135,7 @@ public class XmpProfileTests
         GifEncoder encoder = new();
 
         // act
-        using Image<Rgba32> reloadedImage = WriteAndRead(image, encoder);
+        using Image<Rgba32> reloadedImage = image.EncodeAndDecode<Rgba32>(encoder);
 
         // assert
         XmpProfile actual = reloadedImage.Metadata.XmpProfile ?? reloadedImage.Frames.RootFrame.Metadata.XmpProfile;
@@ -163,7 +153,7 @@ public class XmpProfileTests
         JpegEncoder encoder = new();
 
         // act
-        using Image<Rgba32> reloadedImage = WriteAndRead(image, encoder);
+        using Image<Rgba32> reloadedImage = image.EncodeAndDecode<Rgba32>(encoder);
 
         // assert
         XmpProfile actual = reloadedImage.Metadata.XmpProfile ?? reloadedImage.Frames.RootFrame.Metadata.XmpProfile;
@@ -181,7 +171,7 @@ public class XmpProfileTests
         JpegEncoder encoder = new();
 
         // act
-        using Image<Rgba32> reloadedImage = WriteAndRead(image, encoder);
+        using Image<Rgba32> reloadedImage = image.EncodeAndDecode<Rgba32>(encoder);
 
         // assert
         XmpProfile actual = reloadedImage.Metadata.XmpProfile ?? reloadedImage.Frames.RootFrame.Metadata.XmpProfile;
@@ -199,7 +189,7 @@ public class XmpProfileTests
         PngEncoder encoder = new();
 
         // act
-        using Image<Rgba32> reloadedImage = WriteAndRead(image, encoder);
+        using Image<Rgba32> reloadedImage = image.EncodeAndDecode<Rgba32>(encoder);
 
         // assert
         XmpProfile actual = reloadedImage.Metadata.XmpProfile ?? reloadedImage.Frames.RootFrame.Metadata.XmpProfile;
@@ -217,7 +207,7 @@ public class XmpProfileTests
         TiffEncoder encoder = new();
 
         // act
-        using Image<Rgba32> reloadedImage = WriteAndRead(image, encoder);
+        using Image<Rgba32> reloadedImage = image.EncodeAndDecode<Rgba32>(encoder);
 
         // assert
         XmpProfile actual = reloadedImage.Metadata.XmpProfile ?? reloadedImage.Frames.RootFrame.Metadata.XmpProfile;
@@ -235,7 +225,7 @@ public class XmpProfileTests
         WebpEncoder encoder = new();
 
         // act
-        using Image<Rgba32> reloadedImage = WriteAndRead(image, encoder);
+        using Image<Rgba32> reloadedImage = image.EncodeAndDecode<Rgba32>(encoder);
 
         // assert
         XmpProfile actual = reloadedImage.Metadata.XmpProfile ?? reloadedImage.Frames.RootFrame.Metadata.XmpProfile;
@@ -261,16 +251,4 @@ public class XmpProfileTests
     }
 
     private static XDocument CreateMinimalXDocument() => CreateMinimalXmlProfile().ToXDocument();
-
-    private static Image<Rgba32> WriteAndRead(Image<Rgba32> image, IImageEncoder encoder)
-    {
-        using (MemoryStream memStream = new())
-        {
-            image.Save(memStream, encoder);
-            image.Dispose();
-
-            memStream.Position = 0;
-            return Image.Load<Rgba32>(memStream);
-        }
-    }
 }

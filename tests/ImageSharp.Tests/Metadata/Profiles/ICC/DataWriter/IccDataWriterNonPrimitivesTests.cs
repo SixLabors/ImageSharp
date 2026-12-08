@@ -14,7 +14,7 @@ public class IccDataWriterNonPrimitivesTests
     [MemberData(nameof(IccTestDataNonPrimitives.DateTimeTestData), MemberType = typeof(IccTestDataNonPrimitives))]
     public void WriteDateTime(byte[] expected, DateTime data)
     {
-        using IccDataWriter writer = CreateWriter();
+        using IccDataWriter writer = new();
 
         writer.WriteDateTime(data);
         byte[] output = writer.GetData();
@@ -26,7 +26,7 @@ public class IccDataWriterNonPrimitivesTests
     [MemberData(nameof(IccTestDataNonPrimitives.VersionNumberTestData), MemberType = typeof(IccTestDataNonPrimitives))]
     public void WriteVersionNumber(byte[] expected, IccVersion data)
     {
-        using IccDataWriter writer = CreateWriter();
+        using IccDataWriter writer = new();
 
         writer.WriteVersionNumber(data);
         byte[] output = writer.GetData();
@@ -38,7 +38,7 @@ public class IccDataWriterNonPrimitivesTests
     [MemberData(nameof(IccTestDataNonPrimitives.XyzNumberTestData), MemberType = typeof(IccTestDataNonPrimitives))]
     public void WriteXyzNumber(byte[] expected, Vector3 data)
     {
-        using IccDataWriter writer = CreateWriter();
+        using IccDataWriter writer = new();
 
         writer.WriteXyzNumber(data);
         byte[] output = writer.GetData();
@@ -50,7 +50,7 @@ public class IccDataWriterNonPrimitivesTests
     [MemberData(nameof(IccTestDataNonPrimitives.ProfileIdTestData), MemberType = typeof(IccTestDataNonPrimitives))]
     internal void WriteProfileId(byte[] expected, IccProfileId data)
     {
-        using IccDataWriter writer = CreateWriter();
+        using IccDataWriter writer = new();
 
         writer.WriteProfileId(data);
         byte[] output = writer.GetData();
@@ -62,7 +62,7 @@ public class IccDataWriterNonPrimitivesTests
     [MemberData(nameof(IccTestDataNonPrimitives.PositionNumberTestData), MemberType = typeof(IccTestDataNonPrimitives))]
     internal void WritePositionNumber(byte[] expected, IccPositionNumber data)
     {
-        using IccDataWriter writer = CreateWriter();
+        using IccDataWriter writer = new();
 
         writer.WritePositionNumber(data);
         byte[] output = writer.GetData();
@@ -74,7 +74,7 @@ public class IccDataWriterNonPrimitivesTests
     [MemberData(nameof(IccTestDataNonPrimitives.ResponseNumberTestData), MemberType = typeof(IccTestDataNonPrimitives))]
     internal void WriteResponseNumber(byte[] expected, IccResponseNumber data)
     {
-        using IccDataWriter writer = CreateWriter();
+        using IccDataWriter writer = new();
 
         writer.WriteResponseNumber(data);
         byte[] output = writer.GetData();
@@ -86,7 +86,7 @@ public class IccDataWriterNonPrimitivesTests
     [MemberData(nameof(IccTestDataNonPrimitives.NamedColorTestData), MemberType = typeof(IccTestDataNonPrimitives))]
     internal void WriteNamedColor(byte[] expected, IccNamedColor data, uint coordinateCount)
     {
-        using IccDataWriter writer = CreateWriter();
+        using IccDataWriter writer = new();
 
         writer.WriteNamedColor(data);
         byte[] output = writer.GetData();
@@ -98,7 +98,7 @@ public class IccDataWriterNonPrimitivesTests
     [MemberData(nameof(IccTestDataNonPrimitives.ProfileDescriptionWriteTestData), MemberType = typeof(IccTestDataNonPrimitives))]
     internal void WriteProfileDescription(byte[] expected, IccProfileDescription data)
     {
-        using IccDataWriter writer = CreateWriter();
+        using IccDataWriter writer = new();
 
         writer.WriteProfileDescription(data);
         byte[] output = writer.GetData();
@@ -110,13 +110,11 @@ public class IccDataWriterNonPrimitivesTests
     [MemberData(nameof(IccTestDataNonPrimitives.ScreeningChannelTestData), MemberType = typeof(IccTestDataNonPrimitives))]
     internal void WriteScreeningChannel(byte[] expected, IccScreeningChannel data)
     {
-        using IccDataWriter writer = CreateWriter();
+        using IccDataWriter writer = new();
 
         writer.WriteScreeningChannel(data);
         byte[] output = writer.GetData();
 
         Assert.Equal(expected, output);
     }
-
-    private static IccDataWriter CreateWriter() => new();
 }

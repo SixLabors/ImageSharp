@@ -14,7 +14,7 @@ public class IccDataReaderNonPrimitivesTests
     [MemberData(nameof(IccTestDataNonPrimitives.DateTimeTestData), MemberType = typeof(IccTestDataNonPrimitives))]
     public void ReadDateTime(byte[] data, DateTime expected)
     {
-        IccDataReader reader = CreateReader(data);
+        IccDataReader reader = new(data);
 
         DateTime output = reader.ReadDateTime();
 
@@ -25,7 +25,7 @@ public class IccDataReaderNonPrimitivesTests
     [MemberData(nameof(IccTestDataNonPrimitives.VersionNumberTestData), MemberType = typeof(IccTestDataNonPrimitives))]
     public void ReadVersionNumber(byte[] data, IccVersion expected)
     {
-        IccDataReader reader = CreateReader(data);
+        IccDataReader reader = new(data);
 
         IccVersion output = reader.ReadVersionNumber();
 
@@ -36,7 +36,7 @@ public class IccDataReaderNonPrimitivesTests
     [MemberData(nameof(IccTestDataNonPrimitives.XyzNumberTestData), MemberType = typeof(IccTestDataNonPrimitives))]
     public void ReadXyzNumber(byte[] data, Vector3 expected)
     {
-        IccDataReader reader = CreateReader(data);
+        IccDataReader reader = new(data);
 
         Vector3 output = reader.ReadXyzNumber();
 
@@ -47,7 +47,7 @@ public class IccDataReaderNonPrimitivesTests
     [MemberData(nameof(IccTestDataNonPrimitives.ProfileIdTestData), MemberType = typeof(IccTestDataNonPrimitives))]
     internal void ReadProfileId(byte[] data, IccProfileId expected)
     {
-        IccDataReader reader = CreateReader(data);
+        IccDataReader reader = new(data);
 
         IccProfileId output = reader.ReadProfileId();
 
@@ -58,7 +58,7 @@ public class IccDataReaderNonPrimitivesTests
     [MemberData(nameof(IccTestDataNonPrimitives.PositionNumberTestData), MemberType = typeof(IccTestDataNonPrimitives))]
     internal void ReadPositionNumber(byte[] data, IccPositionNumber expected)
     {
-        IccDataReader reader = CreateReader(data);
+        IccDataReader reader = new(data);
 
         IccPositionNumber output = reader.ReadPositionNumber();
 
@@ -69,7 +69,7 @@ public class IccDataReaderNonPrimitivesTests
     [MemberData(nameof(IccTestDataNonPrimitives.ResponseNumberTestData), MemberType = typeof(IccTestDataNonPrimitives))]
     internal void ReadResponseNumber(byte[] data, IccResponseNumber expected)
     {
-        IccDataReader reader = CreateReader(data);
+        IccDataReader reader = new(data);
 
         IccResponseNumber output = reader.ReadResponseNumber();
 
@@ -80,7 +80,7 @@ public class IccDataReaderNonPrimitivesTests
     [MemberData(nameof(IccTestDataNonPrimitives.NamedColorTestData), MemberType = typeof(IccTestDataNonPrimitives))]
     internal void ReadNamedColor(byte[] data, IccNamedColor expected, uint coordinateCount)
     {
-        IccDataReader reader = CreateReader(data);
+        IccDataReader reader = new(data);
 
         IccNamedColor output = reader.ReadNamedColor(coordinateCount);
 
@@ -91,7 +91,7 @@ public class IccDataReaderNonPrimitivesTests
     [MemberData(nameof(IccTestDataNonPrimitives.ProfileDescriptionReadTestData), MemberType = typeof(IccTestDataNonPrimitives))]
     internal void ReadProfileDescription(byte[] data, IccProfileDescription expected)
     {
-        IccDataReader reader = CreateReader(data);
+        IccDataReader reader = new(data);
 
         IccProfileDescription output = reader.ReadProfileDescription();
 
@@ -102,7 +102,7 @@ public class IccDataReaderNonPrimitivesTests
     [MemberData(nameof(IccTestDataNonPrimitives.ColorantTableEntryTestData), MemberType = typeof(IccTestDataNonPrimitives))]
     internal void ReadColorantTableEntry(byte[] data, IccColorantTableEntry expected)
     {
-        IccDataReader reader = CreateReader(data);
+        IccDataReader reader = new(data);
 
         IccColorantTableEntry output = reader.ReadColorantTableEntry();
 
@@ -113,15 +113,10 @@ public class IccDataReaderNonPrimitivesTests
     [MemberData(nameof(IccTestDataNonPrimitives.ScreeningChannelTestData), MemberType = typeof(IccTestDataNonPrimitives))]
     internal void ReadScreeningChannel(byte[] data, IccScreeningChannel expected)
     {
-        IccDataReader reader = CreateReader(data);
+        IccDataReader reader = new(data);
 
         IccScreeningChannel output = reader.ReadScreeningChannel();
 
         Assert.Equal(expected, output);
-    }
-
-    private static IccDataReader CreateReader(byte[] data)
-    {
-        return new IccDataReader(data);
     }
 }

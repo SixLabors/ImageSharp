@@ -136,7 +136,7 @@ public class Rgba64Tests
         Rgba64 c2 = new(100, 2000, 3000, 40000);
 
         Assert.True(c1.Equals(c2));
-        Assert.True(c1.GetHashCode() == c2.GetHashCode());
+        Assert.Equal(c1.GetHashCode(), c2.GetHashCode());
     }
 
     [Fact]

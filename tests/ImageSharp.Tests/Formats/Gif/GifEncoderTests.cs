@@ -52,6 +52,9 @@ public partial class GifEncoderTests
     public void EncodeGeneratedPatterns<TPixel>(TestImageProvider<TPixel> provider, bool limitAllocationBuffer)
         where TPixel : unmanaged, IPixel<TPixel>
     {
+        // The two rows read back their own output, so each row needs its own file.
+        string details = limitAllocationBuffer ? "LimitedBuffer" : null;
+
         if (limitAllocationBuffer)
         {
             provider.LimitAllocatorBufferCapacity().InPixelsSqrt(100);
@@ -67,11 +70,11 @@ public partial class GifEncoderTests
             };
 
             // Always save as we need to compare the encoded output.
-            provider.Utility.SaveTestOutputFile(image, "gif", encoder);
+            provider.Utility.SaveTestOutputFile(image, "gif", encoder, details);
         }
 
         // Compare encoded result
-        string path = provider.Utility.GetTestOutputFileName("gif", null, true);
+        string path = provider.Utility.GetTestOutputFileName("gif", details, true);
         using Image<Rgba32> encoded = Image.Load<Rgba32>(path);
         encoded.CompareToReferenceOutput(ValidatorComparer, provider, null, "gif");
     }
@@ -84,11 +87,7 @@ public partial class GifEncoderTests
 
         TestFile testFile = TestFile.Create(imagePath);
         using Image<Rgba32> input = testFile.CreateRgba32Image();
-        using MemoryStream memStream = new();
-        input.Save(memStream, options);
-
-        memStream.Position = 0;
-        using Image<Rgba32> output = Image.Load<Rgba32>(memStream);
+        using Image<Rgba32> output = input.EncodeAndDecode<Rgba32>(options);
         ImageMetadata meta = output.Metadata;
         Assert.Equal(xResolution, meta.HorizontalResolution);
         Assert.Equal(yResolution, meta.VerticalResolution);
@@ -103,14 +102,9 @@ public partial class GifEncoderTests
         TestFile testFile = TestFile.Create(TestImages.Gif.Rings);
 
         using Image<Rgba32> input = testFile.CreateRgba32Image();
-        using MemoryStream memStream = new();
-        input.Save(memStream, options);
-
-        memStream.Position = 0;
-        using Image<Rgba32> output = Image.Load<Rgba32>(memStream);
+        using Image<Rgba32> output = input.EncodeAndDecode<Rgba32>(options);
         GifMetadata metadata = output.Metadata.GetGifMetadata();
-        Assert.Equal(1, metadata.Comments.Count);
-        Assert.Equal("ImageSharp", metadata.Comments[0]);
+        Assert.Equal("ImageSharp", Assert.Single(metadata.Comments));
     }
 
     [Theory]
@@ -526,10 +520,7 @@ public partial class GifEncoderTests
             frameMetadata.LocalColorTable = NearColorPalette.Palette;
         }
 
-        using MemoryStream stream = new();
-        image.Save(stream, new GifEncoder());
-        stream.Position = 0;
-        using Image<Rgba32> output = Image.Load<Rgba32>(stream);
+        using Image<Rgba32> output = image.EncodeAndDecode<Rgba32>(new GifEncoder());
 
         ImageComparer.Exact.VerifySimilarity(image, output);
     }
@@ -546,10 +537,7 @@ public partial class GifEncoderTests
         image.Frames.RootFrame.Metadata.GetGifMetadata().FrameDelay = 70000;
         image.Frames[1].Metadata.GetGifMetadata().FrameDelay = -5;
 
-        using MemoryStream stream = new();
-        image.Save(stream, new GifEncoder());
-        stream.Position = 0;
-        using Image<Rgba32> decoded = Image.Load<Rgba32>(stream);
+        using Image<Rgba32> decoded = image.EncodeAndDecode<Rgba32>(new GifEncoder());
 
         Assert.Equal(ushort.MaxValue, decoded.Frames.RootFrame.Metadata.GetGifMetadata().FrameDelay);
         Assert.Equal(0, decoded.Frames[1].Metadata.GetGifMetadata().FrameDelay);

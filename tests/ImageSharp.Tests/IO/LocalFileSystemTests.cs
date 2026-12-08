@@ -18,17 +18,15 @@ public class LocalFileSystemTests
 
             LocalFileSystem fs = new();
 
-            using (FileStream stream = (FileStream)fs.OpenRead(path))
-            using (StreamReader reader = new(stream))
-            {
-                Assert.False(stream.IsAsync);
-                Assert.True(stream.CanRead);
-                Assert.False(stream.CanWrite);
+            using FileStream stream = (FileStream)fs.OpenRead(path);
+            using StreamReader reader = new(stream);
+            Assert.False(stream.IsAsync);
+            Assert.True(stream.CanRead);
+            Assert.False(stream.CanWrite);
 
-                string data = reader.ReadToEnd();
+            string data = reader.ReadToEnd();
 
-                Assert.Equal(testData, data);
-            }
+            Assert.Equal(testData, data);
         }
         finally
         {
@@ -59,7 +57,7 @@ public class LocalFileSystemTests
                 Assert.True(stream.CanRead);
                 Assert.False(stream.CanWrite);
 
-                string data = await reader.ReadToEndAsync();
+                string data = await reader.ReadToEndAsync(TestContext.Current.CancellationToken);
 
                 Assert.Equal(testData, data);
             }

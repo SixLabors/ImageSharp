@@ -972,6 +972,7 @@ public class JxlDecoderTests
     /// <summary>
     /// Verifies cancellation through the public asynchronous decoder without transferring stream ownership.
     /// </summary>
+    /// <returns>A <see cref="Task"/> that completes when the test finishes.</returns>
     [Fact]
     public async Task DecodeLosslessHonorsCancellation()
     {
@@ -992,6 +993,7 @@ public class JxlDecoderTests
     /// <summary>
     /// Verifies cancellation after the displayed destination is allocated releases all owners and leaves the caller's stream open.
     /// </summary>
+    /// <returns>A <see cref="Task"/> that completes when the test finishes.</returns>
     [Fact]
     public async Task DecodeHonorsCancellationAfterDestinationAllocation()
     {

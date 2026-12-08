@@ -384,11 +384,7 @@ public partial class WebpEncoderTests
     {
         WebpEncoder options = new();
         using Image<TPixel> input = provider.GetImage();
-        using MemoryStream memoryStream = new();
-        input.Save(memoryStream, options);
-
-        memoryStream.Position = 0;
-        using Image<Rgba32> output = Image.Load<Rgba32>(memoryStream);
+        using Image<Rgba32> output = input.EncodeAndDecode<Rgba32>(options);
 
         ImageMetadata meta = output.Metadata;
         WebpMetadata webpMetaData = meta.GetWebpMetadata();
@@ -582,10 +578,8 @@ public partial class WebpEncoderTests
         // Just make sure, encoding 1 pixel by 1 pixel does not throw an exception.
         using Image<Rgba32> image = new(1, 1);
         WebpEncoder encoder = new() { FileFormat = WebpFileFormatType.Lossless };
-        using (MemoryStream memStream = new())
-        {
-            image.SaveAsWebp(memStream, encoder);
-        }
+        using MemoryStream memStream = new();
+        image.SaveAsWebp(memStream, encoder);
     }
 
     [Theory]
@@ -818,10 +812,7 @@ public partial class WebpEncoderTests
         using Image<TPixel> expected = image.Clone();
         EncodingUtilities.ReplaceTransparentPixels(expected.Frames.RootFrame);
 
-        using MemoryStream stream = new();
-        image.Save(stream, encoder);
-        stream.Position = 0;
-        using Image<TPixel> actual = Image.Load<TPixel>(stream);
+        using Image<TPixel> actual = image.EncodeAndDecode<TPixel>(encoder);
 
         ImageComparer.TolerantPercentage(0.0994F).VerifySimilarity(expected, actual);
     }
@@ -838,15 +829,11 @@ public partial class WebpEncoderTests
         using Image<TPixel> expected = source.Clone();
         EncodingUtilities.ReplaceTransparentPixels(expected.Frames.RootFrame);
 
-        using MemoryStream reference = new();
-        expected.Save(reference, new WebpEncoder { FileFormat = WebpFileFormatType.Lossy, TransparentColorMode = TransparentColorMode.Preserve });
-        reference.Position = 0;
-        using Image<Rgba32> expectedPixels = Image.Load<Rgba32>(reference);
+        using Image<Rgba32> expectedPixels = expected.EncodeAndDecode<Rgba32>(
+            new WebpEncoder { FileFormat = WebpFileFormatType.Lossy, TransparentColorMode = TransparentColorMode.Preserve });
 
-        using MemoryStream encoded = new();
-        source.Save(encoded, new WebpEncoder { FileFormat = WebpFileFormatType.Lossy, TransparentColorMode = TransparentColorMode.Clear });
-        encoded.Position = 0;
-        using Image<Rgba32> actual = Image.Load<Rgba32>(encoded);
+        using Image<Rgba32> actual = source.EncodeAndDecode<Rgba32>(
+            new WebpEncoder { FileFormat = WebpFileFormatType.Lossy, TransparentColorMode = TransparentColorMode.Clear });
 
         ImageComparer.Exact.VerifySimilarity(expectedPixels, actual);
 
@@ -982,10 +969,7 @@ public partial class WebpEncoderTests
         image.Frames.RootFrame.Metadata.GetWebpMetadata().FrameDelay = 1U << 25;
         image.Frames[1].Metadata.GetWebpMetadata().FrameDelay = 100;
 
-        using MemoryStream stream = new();
-        image.Save(stream, new WebpEncoder { FileFormat = WebpFileFormatType.Lossless });
-        stream.Position = 0;
-        using Image<Rgba32> decoded = Image.Load<Rgba32>(stream);
+        using Image<Rgba32> decoded = image.EncodeAndDecode<Rgba32>(new WebpEncoder { FileFormat = WebpFileFormatType.Lossless });
 
         Assert.Equal((1U << 24) - 1, decoded.Frames.RootFrame.Metadata.GetWebpMetadata().FrameDelay);
         Assert.Equal(100U, decoded.Frames[1].Metadata.GetWebpMetadata().FrameDelay);

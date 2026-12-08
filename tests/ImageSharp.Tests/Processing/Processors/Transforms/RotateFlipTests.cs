@@ -19,7 +19,7 @@ public class RotateFlipTests
         { RotateMode.Rotate90, FlipMode.None },
         { RotateMode.Rotate180, FlipMode.None },
         { RotateMode.Rotate270, FlipMode.None },
-    };
+        };
 
     [Theory]
     [WithTestPatternImages(nameof(RotateFlipValues), 100, 50, PixelTypes.Rgba32)]
@@ -27,10 +27,8 @@ public class RotateFlipTests
     public void RotateFlip<TPixel>(TestImageProvider<TPixel> provider, RotateMode rotateType, FlipMode flipType)
         where TPixel : unmanaged, IPixel<TPixel>
     {
-        using (Image<TPixel> image = provider.GetImage())
-        {
-            image.Mutate(x => x.RotateFlip(rotateType, flipType));
-            image.DebugSave(provider, string.Join("_", rotateType, flipType));
-        }
+        using Image<TPixel> image = provider.GetImage();
+        image.Mutate(x => x.RotateFlip(rotateType, flipType));
+        image.DebugSave(provider, string.Join("_", rotateType, flipType));
     }
 }

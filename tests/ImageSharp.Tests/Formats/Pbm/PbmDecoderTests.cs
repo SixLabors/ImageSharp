@@ -389,7 +389,6 @@ public class PbmDecoderTests
         }
     }
 
-
     [Theory]
     [WithFile(RgbPlain, PixelTypes.Rgb24)]
     public void PbmDecoder_Decode_Resize<TPixel>(TestImageProvider<TPixel> provider)

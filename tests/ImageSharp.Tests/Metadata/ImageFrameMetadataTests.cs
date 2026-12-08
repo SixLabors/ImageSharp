@@ -68,7 +68,7 @@ public class ImageFrameMetadataTests
         Assert.NotNull(clone.IccProfile);
         Assert.NotNull(clone.IptcProfile);
         Assert.False(metaData.ExifProfile.Equals(clone.ExifProfile));
-        Assert.True(metaData.ExifProfile.Values.Count == clone.ExifProfile.Values.Count);
+        Assert.Equal(metaData.ExifProfile.Values.Count, clone.ExifProfile.Values.Count);
         Assert.False(ReferenceEquals(metaData.XmpProfile, clone.XmpProfile));
         Assert.False(ReferenceEquals(metaData.XmpProfile.Data, clone.XmpProfile.Data));
         Assert.False(metaData.GetGifMetadata().Equals(clone.GetGifMetadata()));

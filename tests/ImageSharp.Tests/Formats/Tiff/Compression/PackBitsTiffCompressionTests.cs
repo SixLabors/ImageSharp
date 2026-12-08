@@ -5,8 +5,8 @@ using SixLabors.ImageSharp.Formats;
 using SixLabors.ImageSharp.Formats.Tiff.Compression.Compressors;
 using SixLabors.ImageSharp.Formats.Tiff.Compression.Decompressors;
 using SixLabors.ImageSharp.IO;
-using SixLabors.ImageSharp.PixelFormats;
 using SixLabors.ImageSharp.Memory;
+using SixLabors.ImageSharp.PixelFormats;
 
 namespace SixLabors.ImageSharp.Tests.Formats.Tiff.Compression;
 
@@ -31,7 +31,7 @@ public class PackBitsTiffCompressionTests
         using PackBitsTiffCompression decompressor = new(MemoryAllocator.Create(), default, default, SegmentIntegrityHandling.Strict);
 
         // These codecs return raw TIFF samples; no final pixel region is needed.
-        decompressor.Decompress<Rgba32>(stream, 0, (uint)inputData.Length, 1, buffer, default, default);
+        decompressor.Decompress<Rgba32>(stream, 0, (uint)inputData.Length, 1, buffer, default, TestContext.Current.CancellationToken);
 
         Assert.Equal(expectedResult, buffer);
     }
@@ -57,11 +57,19 @@ public class PackBitsTiffCompressionTests
 
         if (integrity != SegmentIntegrityHandling.IgnoreImageData)
         {
-            Assert.Throws<InvalidImageContentException>(() => decompressor.Decompress<Rgba32>(stream, 0, (uint)inputData.Length, 1, buffer, default, default));
+            Assert.Throws<InvalidImageContentException>(() => decompressor.Decompress<Rgba32>(
+                stream,
+                0,
+                (uint)inputData.Length,
+                1,
+                buffer,
+                default,
+                TestContext.Current.CancellationToken));
+
             return;
         }
 
-        decompressor.Decompress<Rgba32>(stream, 0, (uint)inputData.Length, 1, buffer, default, default);
+        decompressor.Decompress<Rgba32>(stream, 0, (uint)inputData.Length, 1, buffer, default, TestContext.Current.CancellationToken);
 
         Assert.Equal(new byte[] { 0x15, 0x32, 0x00, 0x00 }, buffer);
     }

@@ -76,11 +76,9 @@ public class TgaDecoderTests
     public void TgaDecoder_CanDecode_Gray_WithTopLeftOrigin_8Bit<TPixel>(TestImageProvider<TPixel> provider)
         where TPixel : unmanaged, IPixel<TPixel>
     {
-        using (Image<TPixel> image = provider.GetImage(TgaDecoder.Instance))
-        {
-            image.DebugSave(provider);
-            ImageComparingUtils.CompareWithReferenceDecoder(provider, image);
-        }
+        using Image<TPixel> image = provider.GetImage(TgaDecoder.Instance);
+        image.DebugSave(provider);
+        ImageComparingUtils.CompareWithReferenceDecoder(provider, image);
     }
 
     [Theory]
@@ -88,11 +86,9 @@ public class TgaDecoderTests
     public void TgaDecoder_CanDecode_Gray_WithBottomLeftOrigin_8Bit<TPixel>(TestImageProvider<TPixel> provider)
         where TPixel : unmanaged, IPixel<TPixel>
     {
-        using (Image<TPixel> image = provider.GetImage(TgaDecoder.Instance))
-        {
-            image.DebugSave(provider);
-            ImageComparingUtils.CompareWithReferenceDecoder(provider, image);
-        }
+        using Image<TPixel> image = provider.GetImage(TgaDecoder.Instance);
+        image.DebugSave(provider);
+        ImageComparingUtils.CompareWithReferenceDecoder(provider, image);
     }
 
     [Theory]
@@ -100,11 +96,9 @@ public class TgaDecoderTests
     public void TgaDecoder_CanDecode_Gray_WithTopRightOrigin_8Bit<TPixel>(TestImageProvider<TPixel> provider)
         where TPixel : unmanaged, IPixel<TPixel>
     {
-        using (Image<TPixel> image = provider.GetImage(TgaDecoder.Instance))
-        {
-            image.DebugSave(provider);
-            ImageComparingUtils.CompareWithReferenceDecoder(provider, image);
-        }
+        using Image<TPixel> image = provider.GetImage(TgaDecoder.Instance);
+        image.DebugSave(provider);
+        ImageComparingUtils.CompareWithReferenceDecoder(provider, image);
     }
 
     [Theory]
@@ -112,11 +106,9 @@ public class TgaDecoderTests
     public void TgaDecoder_CanDecode_Gray_WithBottomRightOrigin_8Bit<TPixel>(TestImageProvider<TPixel> provider)
         where TPixel : unmanaged, IPixel<TPixel>
     {
-        using (Image<TPixel> image = provider.GetImage(TgaDecoder.Instance))
-        {
-            image.DebugSave(provider);
-            ImageComparingUtils.CompareWithReferenceDecoder(provider, image);
-        }
+        using Image<TPixel> image = provider.GetImage(TgaDecoder.Instance);
+        image.DebugSave(provider);
+        ImageComparingUtils.CompareWithReferenceDecoder(provider, image);
     }
 
     [Theory]
@@ -124,11 +116,9 @@ public class TgaDecoderTests
     public void TgaDecoder_CanDecode_RunLengthEncoded_Gray_WithTopLeftOrigin_8Bit<TPixel>(TestImageProvider<TPixel> provider)
         where TPixel : unmanaged, IPixel<TPixel>
     {
-        using (Image<TPixel> image = provider.GetImage(TgaDecoder.Instance))
-        {
-            image.DebugSave(provider);
-            ImageComparingUtils.CompareWithReferenceDecoder(provider, image);
-        }
+        using Image<TPixel> image = provider.GetImage(TgaDecoder.Instance);
+        image.DebugSave(provider);
+        ImageComparingUtils.CompareWithReferenceDecoder(provider, image);
     }
 
     [Theory]
@@ -136,11 +126,9 @@ public class TgaDecoderTests
     public void TgaDecoder_CanDecode_RunLengthEncoded_Gray_WithTopRightOrigin_8Bit<TPixel>(TestImageProvider<TPixel> provider)
         where TPixel : unmanaged, IPixel<TPixel>
     {
-        using (Image<TPixel> image = provider.GetImage(TgaDecoder.Instance))
-        {
-            image.DebugSave(provider);
-            ImageComparingUtils.CompareWithReferenceDecoder(provider, image);
-        }
+        using Image<TPixel> image = provider.GetImage(TgaDecoder.Instance);
+        image.DebugSave(provider);
+        ImageComparingUtils.CompareWithReferenceDecoder(provider, image);
     }
 
     [Theory]
@@ -148,11 +136,9 @@ public class TgaDecoderTests
     public void TgaDecoder_CanDecode_RunLengthEncoded_Gray_WithBottomLeftOrigin_8Bit<TPixel>(TestImageProvider<TPixel> provider)
         where TPixel : unmanaged, IPixel<TPixel>
     {
-        using (Image<TPixel> image = provider.GetImage(TgaDecoder.Instance))
-        {
-            image.DebugSave(provider);
-            ImageComparingUtils.CompareWithReferenceDecoder(provider, image);
-        }
+        using Image<TPixel> image = provider.GetImage(TgaDecoder.Instance);
+        image.DebugSave(provider);
+        ImageComparingUtils.CompareWithReferenceDecoder(provider, image);
     }
 
     [Theory]
@@ -160,11 +146,9 @@ public class TgaDecoderTests
     public void TgaDecoder_CanDecode_RunLengthEncoded_Gray_WithBottomRightOrigin_8Bit<TPixel>(TestImageProvider<TPixel> provider)
         where TPixel : unmanaged, IPixel<TPixel>
     {
-        using (Image<TPixel> image = provider.GetImage(TgaDecoder.Instance))
-        {
-            image.DebugSave(provider);
-            ImageComparingUtils.CompareWithReferenceDecoder(provider, image);
-        }
+        using Image<TPixel> image = provider.GetImage(TgaDecoder.Instance);
+        image.DebugSave(provider);
+        ImageComparingUtils.CompareWithReferenceDecoder(provider, image);
     }
 
     [Theory]
@@ -172,14 +156,12 @@ public class TgaDecoderTests
     public void TgaDecoder_CanDecode_Gray_16Bit<TPixel>(TestImageProvider<TPixel> provider)
         where TPixel : unmanaged, IPixel<TPixel>
     {
-        using (Image<TPixel> image = provider.GetImage(TgaDecoder.Instance))
-        {
-            image.DebugSave(provider);
+        using Image<TPixel> image = provider.GetImage(TgaDecoder.Instance);
+        image.DebugSave(provider);
 
-            // Using here the reference output instead of the the reference decoder,
-            // because the reference decoder output seems not to be correct for 16bit gray images.
-            image.CompareToReferenceOutput(ImageComparer.Exact, provider);
-        }
+        // Using here the reference output instead of the the reference decoder,
+        // because the reference decoder output seems not to be correct for 16bit gray images.
+        image.CompareToReferenceOutput(ImageComparer.Exact, provider);
     }
 
     [Theory]
@@ -187,14 +169,12 @@ public class TgaDecoderTests
     public void TgaDecoder_CanDecode_Gray_WithBottomLeftOrigin_16Bit<TPixel>(TestImageProvider<TPixel> provider)
         where TPixel : unmanaged, IPixel<TPixel>
     {
-        using (Image<TPixel> image = provider.GetImage(TgaDecoder.Instance))
-        {
-            image.DebugSave(provider);
+        using Image<TPixel> image = provider.GetImage(TgaDecoder.Instance);
+        image.DebugSave(provider);
 
-            // Using here the reference output instead of the the reference decoder,
-            // because the reference decoder output seems not to be correct for 16bit gray images.
-            image.CompareToReferenceOutput(ImageComparer.Exact, provider);
-        }
+        // Using here the reference output instead of the the reference decoder,
+        // because the reference decoder output seems not to be correct for 16bit gray images.
+        image.CompareToReferenceOutput(ImageComparer.Exact, provider);
     }
 
     [Theory]
@@ -202,14 +182,12 @@ public class TgaDecoderTests
     public void TgaDecoder_CanDecode_Gray_WithBottomRightOrigin_16Bit<TPixel>(TestImageProvider<TPixel> provider)
         where TPixel : unmanaged, IPixel<TPixel>
     {
-        using (Image<TPixel> image = provider.GetImage(TgaDecoder.Instance))
-        {
-            image.DebugSave(provider);
+        using Image<TPixel> image = provider.GetImage(TgaDecoder.Instance);
+        image.DebugSave(provider);
 
-            // Using here the reference output instead of the the reference decoder,
-            // because the reference decoder output seems not to be correct for 16bit gray images.
-            image.CompareToReferenceOutput(ImageComparer.Exact, provider);
-        }
+        // Using here the reference output instead of the the reference decoder,
+        // because the reference decoder output seems not to be correct for 16bit gray images.
+        image.CompareToReferenceOutput(ImageComparer.Exact, provider);
     }
 
     [Theory]
@@ -217,14 +195,12 @@ public class TgaDecoderTests
     public void TgaDecoder_CanDecode_Gray_WithTopRightOrigin_16Bit<TPixel>(TestImageProvider<TPixel> provider)
         where TPixel : unmanaged, IPixel<TPixel>
     {
-        using (Image<TPixel> image = provider.GetImage(TgaDecoder.Instance))
-        {
-            image.DebugSave(provider);
+        using Image<TPixel> image = provider.GetImage(TgaDecoder.Instance);
+        image.DebugSave(provider);
 
-            // Using here the reference output instead of the the reference decoder,
-            // because the reference decoder output seems not to be correct for 16bit gray images.
-            image.CompareToReferenceOutput(ImageComparer.Exact, provider);
-        }
+        // Using here the reference output instead of the the reference decoder,
+        // because the reference decoder output seems not to be correct for 16bit gray images.
+        image.CompareToReferenceOutput(ImageComparer.Exact, provider);
     }
 
     [Theory]
@@ -232,14 +208,12 @@ public class TgaDecoderTests
     public void TgaDecoder_CanDecode_RunLengthEncoded_Gray_16Bit<TPixel>(TestImageProvider<TPixel> provider)
         where TPixel : unmanaged, IPixel<TPixel>
     {
-        using (Image<TPixel> image = provider.GetImage(TgaDecoder.Instance))
-        {
-            image.DebugSave(provider);
+        using Image<TPixel> image = provider.GetImage(TgaDecoder.Instance);
+        image.DebugSave(provider);
 
-            // Using here the reference output instead of the the reference decoder,
-            // because the reference decoder output seems not to be correct for 16bit gray images.
-            image.CompareToReferenceOutput(ImageComparer.Exact, provider);
-        }
+        // Using here the reference output instead of the the reference decoder,
+        // because the reference decoder output seems not to be correct for 16bit gray images.
+        image.CompareToReferenceOutput(ImageComparer.Exact, provider);
     }
 
     [Theory]
@@ -247,14 +221,12 @@ public class TgaDecoderTests
     public void TgaDecoder_CanDecode_RunLengthEncoded_Gray_WithBottomLeftOrigin_16Bit<TPixel>(TestImageProvider<TPixel> provider)
         where TPixel : unmanaged, IPixel<TPixel>
     {
-        using (Image<TPixel> image = provider.GetImage(TgaDecoder.Instance))
-        {
-            image.DebugSave(provider);
+        using Image<TPixel> image = provider.GetImage(TgaDecoder.Instance);
+        image.DebugSave(provider);
 
-            // Using here the reference output instead of the the reference decoder,
-            // because the reference decoder output seems not to be correct for 16bit gray images.
-            image.CompareToReferenceOutput(ImageComparer.Exact, provider);
-        }
+        // Using here the reference output instead of the the reference decoder,
+        // because the reference decoder output seems not to be correct for 16bit gray images.
+        image.CompareToReferenceOutput(ImageComparer.Exact, provider);
     }
 
     [Theory]
@@ -262,14 +234,12 @@ public class TgaDecoderTests
     public void TgaDecoder_CanDecode_RunLengthEncoded_Gray_WithBottomRightOrigin_16Bit<TPixel>(TestImageProvider<TPixel> provider)
         where TPixel : unmanaged, IPixel<TPixel>
     {
-        using (Image<TPixel> image = provider.GetImage(TgaDecoder.Instance))
-        {
-            image.DebugSave(provider);
+        using Image<TPixel> image = provider.GetImage(TgaDecoder.Instance);
+        image.DebugSave(provider);
 
-            // Using here the reference output instead of the the reference decoder,
-            // because the reference decoder output seems not to be correct for 16bit gray images.
-            image.CompareToReferenceOutput(ImageComparer.Exact, provider);
-        }
+        // Using here the reference output instead of the the reference decoder,
+        // because the reference decoder output seems not to be correct for 16bit gray images.
+        image.CompareToReferenceOutput(ImageComparer.Exact, provider);
     }
 
     [Theory]
@@ -277,14 +247,12 @@ public class TgaDecoderTests
     public void TgaDecoder_CanDecode_RunLengthEncoded_Gray_WithTopRightOrigin_16Bit<TPixel>(TestImageProvider<TPixel> provider)
         where TPixel : unmanaged, IPixel<TPixel>
     {
-        using (Image<TPixel> image = provider.GetImage(TgaDecoder.Instance))
-        {
-            image.DebugSave(provider);
+        using Image<TPixel> image = provider.GetImage(TgaDecoder.Instance);
+        image.DebugSave(provider);
 
-            // Using here the reference output instead of the the reference decoder,
-            // because the reference decoder output seems not to be correct for 16bit gray images.
-            image.CompareToReferenceOutput(ImageComparer.Exact, provider);
-        }
+        // Using here the reference output instead of the the reference decoder,
+        // because the reference decoder output seems not to be correct for 16bit gray images.
+        image.CompareToReferenceOutput(ImageComparer.Exact, provider);
     }
 
     [Theory]
@@ -292,11 +260,9 @@ public class TgaDecoderTests
     public void TgaDecoder_CanDecode_15Bit<TPixel>(TestImageProvider<TPixel> provider)
         where TPixel : unmanaged, IPixel<TPixel>
     {
-        using (Image<TPixel> image = provider.GetImage(TgaDecoder.Instance))
-        {
-            image.DebugSave(provider);
-            ImageComparingUtils.CompareWithReferenceDecoder(provider, image);
-        }
+        using Image<TPixel> image = provider.GetImage(TgaDecoder.Instance);
+        image.DebugSave(provider);
+        ImageComparingUtils.CompareWithReferenceDecoder(provider, image);
     }
 
     [Theory]
@@ -304,11 +270,9 @@ public class TgaDecoderTests
     public void TgaDecoder_CanDecode_RunLengthEncoded_15Bit<TPixel>(TestImageProvider<TPixel> provider)
         where TPixel : unmanaged, IPixel<TPixel>
     {
-        using (Image<TPixel> image = provider.GetImage(TgaDecoder.Instance))
-        {
-            image.DebugSave(provider);
-            ImageComparingUtils.CompareWithReferenceDecoder(provider, image);
-        }
+        using Image<TPixel> image = provider.GetImage(TgaDecoder.Instance);
+        image.DebugSave(provider);
+        ImageComparingUtils.CompareWithReferenceDecoder(provider, image);
     }
 
     [Theory]
@@ -316,11 +280,9 @@ public class TgaDecoderTests
     public void TgaDecoder_CanDecode_WithBottomLeftOrigin_16Bit<TPixel>(TestImageProvider<TPixel> provider)
         where TPixel : unmanaged, IPixel<TPixel>
     {
-        using (Image<TPixel> image = provider.GetImage(TgaDecoder.Instance))
-        {
-            image.DebugSave(provider);
-            ImageComparingUtils.CompareWithReferenceDecoder(provider, image);
-        }
+        using Image<TPixel> image = provider.GetImage(TgaDecoder.Instance);
+        image.DebugSave(provider);
+        ImageComparingUtils.CompareWithReferenceDecoder(provider, image);
     }
 
     [Theory]
@@ -328,11 +290,9 @@ public class TgaDecoderTests
     public void TgaDecoder_CanDecode_RunLengthEncoded_WithPalette_16Bit<TPixel>(TestImageProvider<TPixel> provider)
         where TPixel : unmanaged, IPixel<TPixel>
     {
-        using (Image<TPixel> image = provider.GetImage(TgaDecoder.Instance))
-        {
-            image.DebugSave(provider);
-            ImageComparingUtils.CompareWithReferenceDecoder(provider, image);
-        }
+        using Image<TPixel> image = provider.GetImage(TgaDecoder.Instance);
+        image.DebugSave(provider);
+        ImageComparingUtils.CompareWithReferenceDecoder(provider, image);
     }
 
     [Theory]
@@ -340,11 +300,9 @@ public class TgaDecoderTests
     public void TgaDecoder_CanDecode_WithTopLeftOrigin_24Bit<TPixel>(TestImageProvider<TPixel> provider)
         where TPixel : unmanaged, IPixel<TPixel>
     {
-        using (Image<TPixel> image = provider.GetImage(TgaDecoder.Instance))
-        {
-            image.DebugSave(provider);
-            ImageComparingUtils.CompareWithReferenceDecoder(provider, image);
-        }
+        using Image<TPixel> image = provider.GetImage(TgaDecoder.Instance);
+        image.DebugSave(provider);
+        ImageComparingUtils.CompareWithReferenceDecoder(provider, image);
     }
 
     [Theory]
@@ -352,11 +310,9 @@ public class TgaDecoderTests
     public void TgaDecoder_CanDecode_WithBottomLeftOrigin_24Bit<TPixel>(TestImageProvider<TPixel> provider)
         where TPixel : unmanaged, IPixel<TPixel>
     {
-        using (Image<TPixel> image = provider.GetImage(TgaDecoder.Instance))
-        {
-            image.DebugSave(provider);
-            ImageComparingUtils.CompareWithReferenceDecoder(provider, image);
-        }
+        using Image<TPixel> image = provider.GetImage(TgaDecoder.Instance);
+        image.DebugSave(provider);
+        ImageComparingUtils.CompareWithReferenceDecoder(provider, image);
     }
 
     [Theory]
@@ -364,11 +320,9 @@ public class TgaDecoderTests
     public void TgaDecoder_CanDecode_WithTopRightOrigin_24Bit<TPixel>(TestImageProvider<TPixel> provider)
         where TPixel : unmanaged, IPixel<TPixel>
     {
-        using (Image<TPixel> image = provider.GetImage(TgaDecoder.Instance))
-        {
-            image.DebugSave(provider);
-            ImageComparingUtils.CompareWithReferenceDecoder(provider, image);
-        }
+        using Image<TPixel> image = provider.GetImage(TgaDecoder.Instance);
+        image.DebugSave(provider);
+        ImageComparingUtils.CompareWithReferenceDecoder(provider, image);
     }
 
     [Theory]
@@ -376,11 +330,9 @@ public class TgaDecoderTests
     public void TgaDecoder_CanDecode_WithBottomRightOrigin_24Bit<TPixel>(TestImageProvider<TPixel> provider)
         where TPixel : unmanaged, IPixel<TPixel>
     {
-        using (Image<TPixel> image = provider.GetImage(TgaDecoder.Instance))
-        {
-            image.DebugSave(provider);
-            ImageComparingUtils.CompareWithReferenceDecoder(provider, image);
-        }
+        using Image<TPixel> image = provider.GetImage(TgaDecoder.Instance);
+        image.DebugSave(provider);
+        ImageComparingUtils.CompareWithReferenceDecoder(provider, image);
     }
 
     [Theory]
@@ -388,11 +340,9 @@ public class TgaDecoderTests
     public void TgaDecoder_CanDecode_RunLengthEncoded_WithTopLeftOrigin_24Bit<TPixel>(TestImageProvider<TPixel> provider)
         where TPixel : unmanaged, IPixel<TPixel>
     {
-        using (Image<TPixel> image = provider.GetImage(TgaDecoder.Instance))
-        {
-            image.DebugSave(provider);
-            ImageComparingUtils.CompareWithReferenceDecoder(provider, image);
-        }
+        using Image<TPixel> image = provider.GetImage(TgaDecoder.Instance);
+        image.DebugSave(provider);
+        ImageComparingUtils.CompareWithReferenceDecoder(provider, image);
     }
 
     [Theory]
@@ -400,11 +350,9 @@ public class TgaDecoderTests
     public void TgaDecoder_CanDecode_RunLengthEncoded_WithTopRightOrigin_24Bit<TPixel>(TestImageProvider<TPixel> provider)
         where TPixel : unmanaged, IPixel<TPixel>
     {
-        using (Image<TPixel> image = provider.GetImage(TgaDecoder.Instance))
-        {
-            image.DebugSave(provider);
-            ImageComparingUtils.CompareWithReferenceDecoder(provider, image);
-        }
+        using Image<TPixel> image = provider.GetImage(TgaDecoder.Instance);
+        image.DebugSave(provider);
+        ImageComparingUtils.CompareWithReferenceDecoder(provider, image);
     }
 
     [Theory]
@@ -412,11 +360,9 @@ public class TgaDecoderTests
     public void TgaDecoder_CanDecode_RunLengthEncoded_WithBottomRightOrigin_24Bit<TPixel>(TestImageProvider<TPixel> provider)
         where TPixel : unmanaged, IPixel<TPixel>
     {
-        using (Image<TPixel> image = provider.GetImage(TgaDecoder.Instance))
-        {
-            image.DebugSave(provider);
-            ImageComparingUtils.CompareWithReferenceDecoder(provider, image);
-        }
+        using Image<TPixel> image = provider.GetImage(TgaDecoder.Instance);
+        image.DebugSave(provider);
+        ImageComparingUtils.CompareWithReferenceDecoder(provider, image);
     }
 
     [Theory]
@@ -424,11 +370,9 @@ public class TgaDecoderTests
     public void TgaDecoder_CanDecode_Palette_WithTopLeftOrigin_24Bit<TPixel>(TestImageProvider<TPixel> provider)
         where TPixel : unmanaged, IPixel<TPixel>
     {
-        using (Image<TPixel> image = provider.GetImage(TgaDecoder.Instance))
-        {
-            image.DebugSave(provider);
-            ImageComparingUtils.CompareWithReferenceDecoder(provider, image);
-        }
+        using Image<TPixel> image = provider.GetImage(TgaDecoder.Instance);
+        image.DebugSave(provider);
+        ImageComparingUtils.CompareWithReferenceDecoder(provider, image);
     }
 
     [Theory]
@@ -436,11 +380,9 @@ public class TgaDecoderTests
     public void TgaDecoder_CanDecode_WithTopLeftOrigin_32Bit<TPixel>(TestImageProvider<TPixel> provider)
         where TPixel : unmanaged, IPixel<TPixel>
     {
-        using (Image<TPixel> image = provider.GetImage(TgaDecoder.Instance))
-        {
-            image.DebugSave(provider);
-            ImageComparingUtils.CompareWithReferenceDecoder(provider, image);
-        }
+        using Image<TPixel> image = provider.GetImage(TgaDecoder.Instance);
+        image.DebugSave(provider);
+        ImageComparingUtils.CompareWithReferenceDecoder(provider, image);
     }
 
     [Theory]
@@ -448,11 +390,9 @@ public class TgaDecoderTests
     public void TgaDecoder_CanDecode_WithTopRightOrigin_32Bit<TPixel>(TestImageProvider<TPixel> provider)
         where TPixel : unmanaged, IPixel<TPixel>
     {
-        using (Image<TPixel> image = provider.GetImage(TgaDecoder.Instance))
-        {
-            image.DebugSave(provider);
-            ImageComparingUtils.CompareWithReferenceDecoder(provider, image);
-        }
+        using Image<TPixel> image = provider.GetImage(TgaDecoder.Instance);
+        image.DebugSave(provider);
+        ImageComparingUtils.CompareWithReferenceDecoder(provider, image);
     }
 
     [Theory]
@@ -460,11 +400,9 @@ public class TgaDecoderTests
     public void TgaDecoder_CanDecode_WithBottomLeftOrigin_32Bit<TPixel>(TestImageProvider<TPixel> provider)
         where TPixel : unmanaged, IPixel<TPixel>
     {
-        using (Image<TPixel> image = provider.GetImage(TgaDecoder.Instance))
-        {
-            image.DebugSave(provider);
-            ImageComparingUtils.CompareWithReferenceDecoder(provider, image);
-        }
+        using Image<TPixel> image = provider.GetImage(TgaDecoder.Instance);
+        image.DebugSave(provider);
+        ImageComparingUtils.CompareWithReferenceDecoder(provider, image);
     }
 
     [Theory]
@@ -472,11 +410,9 @@ public class TgaDecoderTests
     public void TgaDecoder_CanDecode_WithBottomRightOrigin_32Bit<TPixel>(TestImageProvider<TPixel> provider)
         where TPixel : unmanaged, IPixel<TPixel>
     {
-        using (Image<TPixel> image = provider.GetImage(TgaDecoder.Instance))
-        {
-            image.DebugSave(provider);
-            ImageComparingUtils.CompareWithReferenceDecoder(provider, image);
-        }
+        using Image<TPixel> image = provider.GetImage(TgaDecoder.Instance);
+        image.DebugSave(provider);
+        ImageComparingUtils.CompareWithReferenceDecoder(provider, image);
     }
 
     [Theory]
@@ -484,11 +420,9 @@ public class TgaDecoderTests
     public void TgaDecoder_CanDecode_RunLengthEncoded_WithBottomLeftOrigin_16Bit<TPixel>(TestImageProvider<TPixel> provider)
         where TPixel : unmanaged, IPixel<TPixel>
     {
-        using (Image<TPixel> image = provider.GetImage(TgaDecoder.Instance))
-        {
-            image.DebugSave(provider);
-            ImageComparingUtils.CompareWithReferenceDecoder(provider, image);
-        }
+        using Image<TPixel> image = provider.GetImage(TgaDecoder.Instance);
+        image.DebugSave(provider);
+        ImageComparingUtils.CompareWithReferenceDecoder(provider, image);
     }
 
     [Theory]
@@ -496,11 +430,9 @@ public class TgaDecoderTests
     public void TgaDecoder_CanDecode_RunLengthEncoded_WithBottomLeftOrigin_24Bit<TPixel>(TestImageProvider<TPixel> provider)
         where TPixel : unmanaged, IPixel<TPixel>
     {
-        using (Image<TPixel> image = provider.GetImage(TgaDecoder.Instance))
-        {
-            image.DebugSave(provider);
-            ImageComparingUtils.CompareWithReferenceDecoder(provider, image);
-        }
+        using Image<TPixel> image = provider.GetImage(TgaDecoder.Instance);
+        image.DebugSave(provider);
+        ImageComparingUtils.CompareWithReferenceDecoder(provider, image);
     }
 
     [Theory]
@@ -508,11 +440,9 @@ public class TgaDecoderTests
     public void TgaDecoder_CanDecode_RunLengthEncoded_WithTopLeftOrigin_32Bit<TPixel>(TestImageProvider<TPixel> provider)
         where TPixel : unmanaged, IPixel<TPixel>
     {
-        using (Image<TPixel> image = provider.GetImage(TgaDecoder.Instance))
-        {
-            image.DebugSave(provider);
-            ImageComparingUtils.CompareWithReferenceDecoder(provider, image);
-        }
+        using Image<TPixel> image = provider.GetImage(TgaDecoder.Instance);
+        image.DebugSave(provider);
+        ImageComparingUtils.CompareWithReferenceDecoder(provider, image);
     }
 
     [Theory]
@@ -520,11 +450,9 @@ public class TgaDecoderTests
     public void TgaDecoder_CanDecode_RunLengthEncoded_WithBottomLeftOrigin_32Bit<TPixel>(TestImageProvider<TPixel> provider)
         where TPixel : unmanaged, IPixel<TPixel>
     {
-        using (Image<TPixel> image = provider.GetImage(TgaDecoder.Instance))
-        {
-            image.DebugSave(provider);
-            ImageComparingUtils.CompareWithReferenceDecoder(provider, image);
-        }
+        using Image<TPixel> image = provider.GetImage(TgaDecoder.Instance);
+        image.DebugSave(provider);
+        ImageComparingUtils.CompareWithReferenceDecoder(provider, image);
     }
 
     [Theory]
@@ -532,11 +460,9 @@ public class TgaDecoderTests
     public void TgaDecoder_CanDecode_RunLengthEncoded_WithTopRightOrigin_32Bit<TPixel>(TestImageProvider<TPixel> provider)
         where TPixel : unmanaged, IPixel<TPixel>
     {
-        using (Image<TPixel> image = provider.GetImage(TgaDecoder.Instance))
-        {
-            image.DebugSave(provider);
-            ImageComparingUtils.CompareWithReferenceDecoder(provider, image);
-        }
+        using Image<TPixel> image = provider.GetImage(TgaDecoder.Instance);
+        image.DebugSave(provider);
+        ImageComparingUtils.CompareWithReferenceDecoder(provider, image);
     }
 
     [Theory]
@@ -544,11 +470,9 @@ public class TgaDecoderTests
     public void TgaDecoder_CanDecode_RunLengthEncoded_WithBottomRightOrigin_32Bit<TPixel>(TestImageProvider<TPixel> provider)
         where TPixel : unmanaged, IPixel<TPixel>
     {
-        using (Image<TPixel> image = provider.GetImage(TgaDecoder.Instance))
-        {
-            image.DebugSave(provider);
-            ImageComparingUtils.CompareWithReferenceDecoder(provider, image);
-        }
+        using Image<TPixel> image = provider.GetImage(TgaDecoder.Instance);
+        image.DebugSave(provider);
+        ImageComparingUtils.CompareWithReferenceDecoder(provider, image);
     }
 
     [Theory]
@@ -556,11 +480,9 @@ public class TgaDecoderTests
     public void TgaDecoder_CanDecode_RLE_Paletted_WithTopLeftOrigin_32Bit<TPixel>(TestImageProvider<TPixel> provider)
         where TPixel : unmanaged, IPixel<TPixel>
     {
-        using (Image<TPixel> image = provider.GetImage(TgaDecoder.Instance))
-        {
-            image.DebugSave(provider);
-            ImageComparingUtils.CompareWithReferenceDecoder(provider, image);
-        }
+        using Image<TPixel> image = provider.GetImage(TgaDecoder.Instance);
+        image.DebugSave(provider);
+        ImageComparingUtils.CompareWithReferenceDecoder(provider, image);
     }
 
     [Theory]
@@ -568,11 +490,9 @@ public class TgaDecoderTests
     public void TgaDecoder_CanDecode_RLE_Paletted_WithBottomLeftOrigin_32Bit<TPixel>(TestImageProvider<TPixel> provider)
         where TPixel : unmanaged, IPixel<TPixel>
     {
-        using (Image<TPixel> image = provider.GetImage(TgaDecoder.Instance))
-        {
-            image.DebugSave(provider);
-            ImageComparingUtils.CompareWithReferenceDecoder(provider, image);
-        }
+        using Image<TPixel> image = provider.GetImage(TgaDecoder.Instance);
+        image.DebugSave(provider);
+        ImageComparingUtils.CompareWithReferenceDecoder(provider, image);
     }
 
     [Theory]
@@ -580,11 +500,9 @@ public class TgaDecoderTests
     public void TgaDecoder_CanDecode_RLE_WithTopRightOrigin_32Bit<TPixel>(TestImageProvider<TPixel> provider)
         where TPixel : unmanaged, IPixel<TPixel>
     {
-        using (Image<TPixel> image = provider.GetImage(TgaDecoder.Instance))
-        {
-            image.DebugSave(provider);
-            ImageComparingUtils.CompareWithReferenceDecoder(provider, image);
-        }
+        using Image<TPixel> image = provider.GetImage(TgaDecoder.Instance);
+        image.DebugSave(provider);
+        ImageComparingUtils.CompareWithReferenceDecoder(provider, image);
     }
 
     [Theory]
@@ -592,11 +510,9 @@ public class TgaDecoderTests
     public void TgaDecoder_CanDecode_RLE_Paletted_WithBottomRightOrigin_32Bit<TPixel>(TestImageProvider<TPixel> provider)
         where TPixel : unmanaged, IPixel<TPixel>
     {
-        using (Image<TPixel> image = provider.GetImage(TgaDecoder.Instance))
-        {
-            image.DebugSave(provider);
-            ImageComparingUtils.CompareWithReferenceDecoder(provider, image);
-        }
+        using Image<TPixel> image = provider.GetImage(TgaDecoder.Instance);
+        image.DebugSave(provider);
+        ImageComparingUtils.CompareWithReferenceDecoder(provider, image);
     }
 
     [Theory]
@@ -604,11 +520,9 @@ public class TgaDecoderTests
     public void TgaDecoder_CanDecode_WithPaletteBottomLeftOrigin_16Bit<TPixel>(TestImageProvider<TPixel> provider)
         where TPixel : unmanaged, IPixel<TPixel>
     {
-        using (Image<TPixel> image = provider.GetImage(TgaDecoder.Instance))
-        {
-            image.DebugSave(provider);
-            ImageComparingUtils.CompareWithReferenceDecoder(provider, image);
-        }
+        using Image<TPixel> image = provider.GetImage(TgaDecoder.Instance);
+        image.DebugSave(provider);
+        ImageComparingUtils.CompareWithReferenceDecoder(provider, image);
     }
 
     [Theory]
@@ -616,11 +530,9 @@ public class TgaDecoderTests
     public void TgaDecoder_CanDecode_WithPaletteTopLeftOrigin_24Bit<TPixel>(TestImageProvider<TPixel> provider)
         where TPixel : unmanaged, IPixel<TPixel>
     {
-        using (Image<TPixel> image = provider.GetImage(TgaDecoder.Instance))
-        {
-            image.DebugSave(provider);
-            ImageComparingUtils.CompareWithReferenceDecoder(provider, image);
-        }
+        using Image<TPixel> image = provider.GetImage(TgaDecoder.Instance);
+        image.DebugSave(provider);
+        ImageComparingUtils.CompareWithReferenceDecoder(provider, image);
     }
 
     [Theory]
@@ -628,11 +540,9 @@ public class TgaDecoderTests
     public void TgaDecoder_CanDecode_WithPaletteTopRightOrigin_24Bit<TPixel>(TestImageProvider<TPixel> provider)
         where TPixel : unmanaged, IPixel<TPixel>
     {
-        using (Image<TPixel> image = provider.GetImage(TgaDecoder.Instance))
-        {
-            image.DebugSave(provider);
-            ImageComparingUtils.CompareWithReferenceDecoder(provider, image);
-        }
+        using Image<TPixel> image = provider.GetImage(TgaDecoder.Instance);
+        image.DebugSave(provider);
+        ImageComparingUtils.CompareWithReferenceDecoder(provider, image);
     }
 
     [Theory]
@@ -640,11 +550,9 @@ public class TgaDecoderTests
     public void TgaDecoder_CanDecode_WithPaletteBottomLeftOrigin_24Bit<TPixel>(TestImageProvider<TPixel> provider)
         where TPixel : unmanaged, IPixel<TPixel>
     {
-        using (Image<TPixel> image = provider.GetImage(TgaDecoder.Instance))
-        {
-            image.DebugSave(provider);
-            ImageComparingUtils.CompareWithReferenceDecoder(provider, image);
-        }
+        using Image<TPixel> image = provider.GetImage(TgaDecoder.Instance);
+        image.DebugSave(provider);
+        ImageComparingUtils.CompareWithReferenceDecoder(provider, image);
     }
 
     [Theory]
@@ -652,11 +560,9 @@ public class TgaDecoderTests
     public void TgaDecoder_CanDecode_WithPaletteBottomRightOrigin_24Bit<TPixel>(TestImageProvider<TPixel> provider)
         where TPixel : unmanaged, IPixel<TPixel>
     {
-        using (Image<TPixel> image = provider.GetImage(TgaDecoder.Instance))
-        {
-            image.DebugSave(provider);
-            ImageComparingUtils.CompareWithReferenceDecoder(provider, image);
-        }
+        using Image<TPixel> image = provider.GetImage(TgaDecoder.Instance);
+        image.DebugSave(provider);
+        ImageComparingUtils.CompareWithReferenceDecoder(provider, image);
     }
 
     [Theory]
@@ -664,11 +570,9 @@ public class TgaDecoderTests
     public void TgaDecoder_CanDecode_RLE_WithPaletteTopLeftOrigin_24Bit<TPixel>(TestImageProvider<TPixel> provider)
         where TPixel : unmanaged, IPixel<TPixel>
     {
-        using (Image<TPixel> image = provider.GetImage(TgaDecoder.Instance))
-        {
-            image.DebugSave(provider);
-            ImageComparingUtils.CompareWithReferenceDecoder(provider, image);
-        }
+        using Image<TPixel> image = provider.GetImage(TgaDecoder.Instance);
+        image.DebugSave(provider);
+        ImageComparingUtils.CompareWithReferenceDecoder(provider, image);
     }
 
     [Theory]
@@ -676,11 +580,9 @@ public class TgaDecoderTests
     public void TgaDecoder_CanDecode_RLE_WithPaletteTopRightOrigin_24Bit<TPixel>(TestImageProvider<TPixel> provider)
         where TPixel : unmanaged, IPixel<TPixel>
     {
-        using (Image<TPixel> image = provider.GetImage(TgaDecoder.Instance))
-        {
-            image.DebugSave(provider);
-            ImageComparingUtils.CompareWithReferenceDecoder(provider, image);
-        }
+        using Image<TPixel> image = provider.GetImage(TgaDecoder.Instance);
+        image.DebugSave(provider);
+        ImageComparingUtils.CompareWithReferenceDecoder(provider, image);
     }
 
     [Theory]
@@ -688,11 +590,9 @@ public class TgaDecoderTests
     public void TgaDecoder_CanDecode_RLE_WithPaletteBottomLeftOrigin_24Bit<TPixel>(TestImageProvider<TPixel> provider)
         where TPixel : unmanaged, IPixel<TPixel>
     {
-        using (Image<TPixel> image = provider.GetImage(TgaDecoder.Instance))
-        {
-            image.DebugSave(provider);
-            ImageComparingUtils.CompareWithReferenceDecoder(provider, image);
-        }
+        using Image<TPixel> image = provider.GetImage(TgaDecoder.Instance);
+        image.DebugSave(provider);
+        ImageComparingUtils.CompareWithReferenceDecoder(provider, image);
     }
 
     [Theory]
@@ -700,11 +600,9 @@ public class TgaDecoderTests
     public void TgaDecoder_CanDecode_RLE_WithPaletteBottomRightOrigin_24Bit<TPixel>(TestImageProvider<TPixel> provider)
         where TPixel : unmanaged, IPixel<TPixel>
     {
-        using (Image<TPixel> image = provider.GetImage(TgaDecoder.Instance))
-        {
-            image.DebugSave(provider);
-            ImageComparingUtils.CompareWithReferenceDecoder(provider, image);
-        }
+        using Image<TPixel> image = provider.GetImage(TgaDecoder.Instance);
+        image.DebugSave(provider);
+        ImageComparingUtils.CompareWithReferenceDecoder(provider, image);
     }
 
     [Theory]
@@ -712,11 +610,9 @@ public class TgaDecoderTests
     public void TgaDecoder_CanDecode_WithPalette_32Bit<TPixel>(TestImageProvider<TPixel> provider)
         where TPixel : unmanaged, IPixel<TPixel>
     {
-        using (Image<TPixel> image = provider.GetImage(TgaDecoder.Instance))
-        {
-            image.DebugSave(provider);
-            ImageComparingUtils.CompareWithReferenceDecoder(provider, image);
-        }
+        using Image<TPixel> image = provider.GetImage(TgaDecoder.Instance);
+        image.DebugSave(provider);
+        ImageComparingUtils.CompareWithReferenceDecoder(provider, image);
     }
 
     [Theory]
@@ -724,11 +620,9 @@ public class TgaDecoderTests
     public void TgaDecoder_CanDecode_WithPalette_WithBottomLeftOrigin_32Bit<TPixel>(TestImageProvider<TPixel> provider)
         where TPixel : unmanaged, IPixel<TPixel>
     {
-        using (Image<TPixel> image = provider.GetImage(TgaDecoder.Instance))
-        {
-            image.DebugSave(provider);
-            ImageComparingUtils.CompareWithReferenceDecoder(provider, image);
-        }
+        using Image<TPixel> image = provider.GetImage(TgaDecoder.Instance);
+        image.DebugSave(provider);
+        ImageComparingUtils.CompareWithReferenceDecoder(provider, image);
     }
 
     [Theory]
@@ -736,11 +630,9 @@ public class TgaDecoderTests
     public void TgaDecoder_CanDecode_WithPalette_WithBottomRightOrigin_32Bit<TPixel>(TestImageProvider<TPixel> provider)
         where TPixel : unmanaged, IPixel<TPixel>
     {
-        using (Image<TPixel> image = provider.GetImage(TgaDecoder.Instance))
-        {
-            image.DebugSave(provider);
-            ImageComparingUtils.CompareWithReferenceDecoder(provider, image);
-        }
+        using Image<TPixel> image = provider.GetImage(TgaDecoder.Instance);
+        image.DebugSave(provider);
+        ImageComparingUtils.CompareWithReferenceDecoder(provider, image);
     }
 
     [Theory]
@@ -748,11 +640,9 @@ public class TgaDecoderTests
     public void TgaDecoder_CanDecode_WithPalette_WithTopRightOrigin_32Bit<TPixel>(TestImageProvider<TPixel> provider)
         where TPixel : unmanaged, IPixel<TPixel>
     {
-        using (Image<TPixel> image = provider.GetImage(TgaDecoder.Instance))
-        {
-            image.DebugSave(provider);
-            ImageComparingUtils.CompareWithReferenceDecoder(provider, image);
-        }
+        using Image<TPixel> image = provider.GetImage(TgaDecoder.Instance);
+        image.DebugSave(provider);
+        ImageComparingUtils.CompareWithReferenceDecoder(provider, image);
     }
 
     [Theory]
@@ -761,11 +651,9 @@ public class TgaDecoderTests
     public void TgaDecoder_CanDecode_WhenAlphaBitsNotSet_16Bit<TPixel>(TestImageProvider<TPixel> provider)
         where TPixel : unmanaged, IPixel<TPixel>
     {
-        using (Image<TPixel> image = provider.GetImage(TgaDecoder.Instance))
-        {
-            image.DebugSave(provider);
-            ImageComparingUtils.CompareWithReferenceDecoder(provider, image);
-        }
+        using Image<TPixel> image = provider.GetImage(TgaDecoder.Instance);
+        image.DebugSave(provider);
+        ImageComparingUtils.CompareWithReferenceDecoder(provider, image);
     }
 
     [Theory]
@@ -774,11 +662,9 @@ public class TgaDecoderTests
     public void TgaDecoder_CanDecode_WhenAlphaBitsNotSet<TPixel>(TestImageProvider<TPixel> provider)
         where TPixel : unmanaged, IPixel<TPixel>
     {
-        using (Image<TPixel> image = provider.GetImage(TgaDecoder.Instance))
-        {
-            image.DebugSave(provider);
-            ImageComparingUtils.CompareWithReferenceDecoder(provider, image);
-        }
+        using Image<TPixel> image = provider.GetImage(TgaDecoder.Instance);
+        image.DebugSave(provider);
+        ImageComparingUtils.CompareWithReferenceDecoder(provider, image);
     }
 
     // Test case for legacy format, when RLE crosses multiple lines:
@@ -788,11 +674,9 @@ public class TgaDecoderTests
     public void TgaDecoder_CanDecode_LegacyFormat<TPixel>(TestImageProvider<TPixel> provider)
         where TPixel : unmanaged, IPixel<TPixel>
     {
-        using (Image<TPixel> image = provider.GetImage(TgaDecoder.Instance))
-        {
-            image.DebugSave(provider);
-            ImageComparingUtils.CompareWithReferenceDecoder(provider, image);
-        }
+        using Image<TPixel> image = provider.GetImage(TgaDecoder.Instance);
+        image.DebugSave(provider);
+        ImageComparingUtils.CompareWithReferenceDecoder(provider, image);
     }
 
     [Theory]
@@ -827,11 +711,9 @@ public class TgaDecoderTests
     public void TgaDecoder_CanDecode_Issue2629<TPixel>(TestImageProvider<TPixel> provider)
         where TPixel : unmanaged, IPixel<TPixel>
     {
-        using (Image<TPixel> image = provider.GetImage(TgaDecoder.Instance))
-        {
-            image.DebugSave(provider);
-            ImageComparingUtils.CompareWithReferenceDecoder(provider, image);
-        }
+        using Image<TPixel> image = provider.GetImage(TgaDecoder.Instance);
+        image.DebugSave(provider);
+        ImageComparingUtils.CompareWithReferenceDecoder(provider, image);
     }
 
     [Theory]

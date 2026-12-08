@@ -19,16 +19,16 @@ public partial class ImageTests
             TestImages.Heif.IrvineAvif,
 
             // TODO: Figure out Unix cancellation failures, and validate cancellation for each decoder.
-            //TestImages.Bmp.Car,
-            //TestImages.Png.Bike,
-            //TestImages.Tiff.RgbUncompressed,
-            //TestImages.Gif.Kumin,
-            //TestImages.Tga.Bit32BottomRight,
-            //TestImages.Webp.Lossless.WithExif,
-            //TestImages.Pbm.GrayscaleBinaryWide
+            // TestImages.Bmp.Car,
+            // TestImages.Png.Bike,
+            // TestImages.Tiff.RgbUncompressed,
+            // TestImages.Gif.Kumin,
+            // TestImages.Tga.Bit32BottomRight,
+            // TestImages.Webp.Lossless.WithExif,
+            // TestImages.Pbm.GrayscaleBinaryWide
         ];
 
-        public static object[][] IdentifyData { get; } = [.. TestFileForEachCodec.Select(f => new object[] { f })];
+        public static TheoryData<string> IdentifyData { get; } = new(TestFileForEachCodec);
 
         [Theory]
         [MemberData(nameof(IdentifyData))]

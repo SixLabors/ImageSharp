@@ -1,6 +1,7 @@
 // Copyright (c) Six Labors.
 // Licensed under the Six Labors Split License.
 
+using System.Globalization;
 using System.Text;
 using SixLabors.ImageSharp.PixelFormats;
 
@@ -65,7 +66,7 @@ public class ImageSimilarityReport
         if (this.TotalNormalizedDifference.HasValue)
         {
             sb.AppendLine();
-            sb.AppendLine($"Total difference: {this.DifferencePercentageString}");
+            sb.AppendLine(CultureInfo.InvariantCulture, $"Total difference: {this.DifferencePercentageString}");
         }
 
         int max = Math.Min(5, this.Differences.Length);
@@ -75,7 +76,7 @@ public class ImageSimilarityReport
             sb.Append(this.Differences[i]);
             if (i < max - 1)
             {
-                sb.AppendFormat(";{0}", Environment.NewLine);
+                sb.AppendFormat(CultureInfo.InvariantCulture, ";{0}", Environment.NewLine);
             }
         }
 

@@ -16,8 +16,10 @@ namespace SixLabors.ImageSharp.Tests.Formats.Webp;
 [Trait("Format", "Webp")]
 public class WebpMetaDataTests
 {
-    public static IEnumerable<object[]> IccMetadataOptions()
+    public static TheoryData<SegmentIntegrityHandling, bool, bool> IccMetadataOptions()
     {
+        TheoryData<SegmentIntegrityHandling, bool, bool> data = new();
+
         foreach (SegmentIntegrityHandling integrity in new[]
         {
             SegmentIntegrityHandling.Strict,
@@ -29,14 +31,18 @@ public class WebpMetaDataTests
             {
                 foreach (bool animated in new[] { false, true })
                 {
-                    yield return new object[] { integrity, skipMetadata, animated };
+                    data.Add(integrity, skipMetadata, animated);
                 }
             }
         }
+
+        return data;
     }
 
-    public static IEnumerable<object[]> TruncatedMetadataOptions()
+    public static TheoryData<string, SegmentIntegrityHandling, bool> TruncatedMetadataOptions()
     {
+        TheoryData<string, SegmentIntegrityHandling, bool> data = new();
+
         foreach (string chunkType in new[] { "EXIF", "XMP " })
         {
             foreach (uint length in new[] { 0x40000000U, 0xFFFFFFFEU, uint.MaxValue })
@@ -49,11 +55,13 @@ public class WebpMetaDataTests
                 })
                 {
                     string fileName = $"{TestImages.Webp.ContainerDirectory}{chunkType.Trim().ToLowerInvariant()}-trailing-{length:x8}.webp";
-                    yield return new object[] { fileName, integrity, false };
-                    yield return new object[] { fileName, integrity, true };
+                    data.Add(fileName, integrity, false);
+                    data.Add(fileName, integrity, true);
                 }
             }
         }
+
+        return data;
     }
 
     [Theory]
@@ -460,6 +468,7 @@ public class WebpMetaDataTests
         // ICCP precedes ANIM. Entering the frame decoder must retain that profile, not replace its metadata owner.
         Assert.Equal(animated ? 2 : 1, image.Frames.Count);
         Assert.Equal(new Rgba32(17, 34, 51), image[0, 0]);
+
         // ICC is required color metadata, including when optional metadata is skipped.
         Assert.Equal(icc, image.Metadata.IccProfile.ToByteArray());
 

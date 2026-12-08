@@ -32,7 +32,7 @@ public class ImageExtensionsTest
 
         using (Image<Rgba32> image = new(10, 10))
         {
-            await image.SaveAsTgaAsync(file);
+            await image.SaveAsTgaAsync(file, TestContext.Current.CancellationToken);
         }
 
         IImageFormat format = Image.DetectFormat(file);
@@ -62,7 +62,7 @@ public class ImageExtensionsTest
 
         using (Image<Rgba32> image = new(10, 10))
         {
-            await image.SaveAsTgaAsync(file, new TgaEncoder());
+            await image.SaveAsTgaAsync(file, new TgaEncoder(), TestContext.Current.CancellationToken);
         }
 
         IImageFormat format = Image.DetectFormat(file);
@@ -92,7 +92,7 @@ public class ImageExtensionsTest
 
         using (Image<Rgba32> image = new(10, 10))
         {
-            await image.SaveAsTgaAsync(memoryStream);
+            await image.SaveAsTgaAsync(memoryStream, TestContext.Current.CancellationToken);
         }
 
         memoryStream.Position = 0;
@@ -124,7 +124,7 @@ public class ImageExtensionsTest
 
         using (Image<Rgba32> image = new(10, 10))
         {
-            await image.SaveAsTgaAsync(memoryStream, new TgaEncoder());
+            await image.SaveAsTgaAsync(memoryStream, new TgaEncoder(), TestContext.Current.CancellationToken);
         }
 
         memoryStream.Position = 0;

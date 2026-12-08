@@ -49,8 +49,8 @@ public class JFifMarkerTests
     [Fact]
     public void MarkerEqualityIsCorrect()
     {
-        JFifMarker.TryParse(this.bytes, out JFifMarker marker);
-        JFifMarker.TryParse(this.bytes, out JFifMarker marker2);
+        Assert.True(JFifMarker.TryParse(this.bytes, out JFifMarker marker));
+        Assert.True(JFifMarker.TryParse(this.bytes, out JFifMarker marker2));
 
         Assert.True(marker.Equals(marker2));
     }
@@ -58,8 +58,8 @@ public class JFifMarkerTests
     [Fact]
     public void MarkerInEqualityIsCorrect()
     {
-        JFifMarker.TryParse(this.bytes, out JFifMarker marker);
-        JFifMarker.TryParse(this.bytes2, out JFifMarker marker2);
+        Assert.True(JFifMarker.TryParse(this.bytes, out JFifMarker marker));
+        Assert.True(JFifMarker.TryParse(this.bytes2, out JFifMarker marker2));
 
         Assert.False(marker.Equals(marker2));
     }
@@ -67,8 +67,8 @@ public class JFifMarkerTests
     [Fact]
     public void MarkerHashCodeIsReplicable()
     {
-        JFifMarker.TryParse(this.bytes, out JFifMarker marker);
-        JFifMarker.TryParse(this.bytes, out JFifMarker marker2);
+        Assert.True(JFifMarker.TryParse(this.bytes, out JFifMarker marker));
+        Assert.True(JFifMarker.TryParse(this.bytes, out JFifMarker marker2));
 
         Assert.True(marker.GetHashCode().Equals(marker2.GetHashCode()));
     }
@@ -76,8 +76,8 @@ public class JFifMarkerTests
     [Fact]
     public void MarkerHashCodeIsUnique()
     {
-        JFifMarker.TryParse(this.bytes, out JFifMarker marker);
-        JFifMarker.TryParse(this.bytes2, out JFifMarker marker2);
+        Assert.True(JFifMarker.TryParse(this.bytes, out JFifMarker marker));
+        Assert.True(JFifMarker.TryParse(this.bytes2, out JFifMarker marker2));
 
         Assert.False(marker.GetHashCode().Equals(marker2.GetHashCode()));
     }

@@ -1,6 +1,7 @@
 // Copyright (c) Six Labors.
 // Licensed under the Six Labors Split License.
 
+using System.Diagnostics;
 using Microsoft.DotNet.RemoteExecutor;
 
 using SixLabors.ImageSharp.Formats;
@@ -116,11 +117,7 @@ public class TestEnvironmentTests
         Assert.IsType(expectedDecoderType, decoder);
     }
 
-    // RemoteExecutor does not work with "dotnet xunit" used to run tests on 32 bit .NET Framework:
-    // https://github.com/SixLabors/ImageSharp/blob/381dff8640b721a34b1227c970fcf6ad6c5e3e72/ci-test.ps1#L30
-    public static bool IsNot32BitNetFramework = !TestEnvironment.IsFramework || TestEnvironment.Is64BitProcess;
-
-    [ConditionalFact(nameof(IsNot32BitNetFramework))]
+    [Fact]
     public void RemoteExecutor_FailingRemoteTestShouldFailLocalTest()
     {
         static void FailingCode()
@@ -128,6 +125,13 @@ public class TestEnvironmentTests
             Assert.False(true);
         }
 
-        Assert.ThrowsAny<RemoteExecutionException>(() => RemoteExecutor.Invoke(FailingCode).Dispose());
+        // The remote process fails on purpose. CI enables a crash dump for every failing process. On the macOS runners this test
+        // took 61 s, the remote timeout, and 1 s on Linux. Disable the dump for this expected failure only.
+        ProcessStartInfo startInfo = new();
+        startInfo.Environment["DOTNET_DbgEnableMiniDump"] = "0";
+        startInfo.Environment["DOTNET_EnableCrashReport"] = "0";
+        RemoteInvokeOptions options = new() { StartInfo = startInfo };
+
+        Assert.ThrowsAny<RemoteExecutionException>(() => RemoteExecutor.Invoke(FailingCode, options).Dispose());
     }
 }

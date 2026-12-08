@@ -56,5 +56,9 @@ public abstract class BaseImageOperationsExtensionTest : IDisposable
         return Assert.IsType<T>(operation.GenericProcessor);
     }
 
-    public void Dispose() => this.source?.Dispose();
+    public void Dispose()
+    {
+        this.source?.Dispose();
+        GC.SuppressFinalize(this);
+    }
 }

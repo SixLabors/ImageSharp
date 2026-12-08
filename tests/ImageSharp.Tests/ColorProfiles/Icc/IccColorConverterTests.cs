@@ -1,6 +1,7 @@
 // Copyright (c) Six Labors.
 // Licensed under the Six Labors Split License.
 
+using System.Globalization;
 using System.Numerics;
 using System.Runtime.InteropServices;
 using System.Runtime.Intrinsics;
@@ -410,9 +411,13 @@ public class IccColorConverterTests
     /// </summary>
     private static void CheckLegacyMatrices()
     {
-        IEnumerable<object[]> data = IccConversionDataLutEntry.Lut8ConversionTestData.Concat(IccConversionDataLutEntry.Lut16ConversionTestData);
-        foreach (object[] test in data)
+        IEnumerable<ITheoryDataRow> data = Enumerable.Concat<ITheoryDataRow>(
+            IccConversionDataLutEntry.Lut8ConversionTestData,
+            IccConversionDataLutEntry.Lut16ConversionTestData);
+
+        foreach (ITheoryDataRow row in data)
         {
+            object[] test = row.GetData();
             foreach (IccColorSpaceType inputColorSpace in new[] { IccColorSpaceType.CieLab, IccColorSpaceType.Rgb })
             {
                 // ICC.1 sections 10.10 and 10.11 permit this matrix only for XYZ input.
@@ -786,11 +791,14 @@ public class IccColorConverterTests
     /// </summary>
     private static void CheckCurves()
     {
-        foreach (object[] row in IccConversionDataTrc.CurveConversionTestData.Concat(IccConversionDataTrc.ParametricCurveConversionTestData))
+        foreach (ITheoryDataRow dataRow in Enumerable.Concat<ITheoryDataRow>(
+            IccConversionDataTrc.CurveConversionTestData,
+            IccConversionDataTrc.ParametricCurveConversionTestData))
         {
+            object[] row = dataRow.GetData();
             CurveOperator curve = new((IccTagDataEntry)row[0], (bool)row[1]);
-            float input = System.Convert.ToSingle(row[2]);
-            float expected = System.Convert.ToSingle(row[3]);
+            float input = System.Convert.ToSingle(row[2], CultureInfo.InvariantCulture);
+            float expected = System.Convert.ToSingle(row[3], CultureInfo.InvariantCulture);
             InlineArray16<float> actual = default;
             Span<float> values = actual;
 
@@ -832,10 +840,12 @@ public class IccColorConverterTests
     /// </summary>
     private static void CheckTables()
     {
-        IEnumerable<object[]> data = IccConversionDataLutEntry.Lut8ConversionTestData
-            .Concat(IccConversionDataLutEntry.Lut16ConversionTestData)
+        IEnumerable<object[]> data = Enumerable.Concat<ITheoryDataRow>(
+            IccConversionDataLutEntry.Lut8ConversionTestData,
+            IccConversionDataLutEntry.Lut16ConversionTestData)
             .Concat(IccConversionDataLutAB.LutAToBConversionTestData)
-            .Concat(IccConversionDataLutAB.LutBToAConversionTestData);
+            .Concat(IccConversionDataLutAB.LutBToAConversionTestData)
+            .Select(row => row.GetData());
 
         foreach (IGrouping<object, object[]> group in data.GroupBy(row => row[0]))
         {

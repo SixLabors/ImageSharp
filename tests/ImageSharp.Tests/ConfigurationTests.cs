@@ -41,13 +41,13 @@ public class ConfigurationTests
     /// Test that the default configuration is not null.
     /// </summary>
     [Fact]
-    public void TestDefaultConfigurationIsNotNull() => Assert.True(this.DefaultConfiguration != null);
+    public void TestDefaultConfigurationIsNotNull() => Assert.NotNull(this.DefaultConfiguration);
 
     /// <summary>
     /// Test that the default configuration read origin options is set to begin.
     /// </summary>
     [Fact]
-    public void TestDefaultConfigurationReadOriginIsCurrent() => Assert.True(this.DefaultConfiguration.ReadOrigin == ReadOrigin.Current);
+    public void TestDefaultConfigurationReadOriginIsCurrent() => Assert.Equal(ReadOrigin.Current, this.DefaultConfiguration.ReadOrigin);
 
     /// <summary>
     /// Test that the default configuration parallel options max degrees of parallelism matches the
@@ -56,10 +56,10 @@ public class ConfigurationTests
     [Fact]
     public void TestDefaultConfigurationMaxDegreeOfParallelism()
     {
-        Assert.True(this.DefaultConfiguration.MaxDegreeOfParallelism == Environment.ProcessorCount);
+        Assert.Equal(Environment.ProcessorCount, this.DefaultConfiguration.MaxDegreeOfParallelism);
 
         Configuration cfg = new();
-        Assert.True(cfg.MaxDegreeOfParallelism == Environment.ProcessorCount);
+        Assert.Equal(Environment.ProcessorCount, cfg.MaxDegreeOfParallelism);
     }
 
     [Theory]
@@ -134,7 +134,7 @@ public class ConfigurationTests
     public void StreamBufferSize_DefaultIsCorrect()
     {
         Configuration config = this.DefaultConfiguration;
-        Assert.True(config.StreamProcessingBufferSize == 8096);
+        Assert.Equal(8096, config.StreamProcessingBufferSize);
     }
 
     [Fact]

@@ -1,6 +1,7 @@
 // Copyright (c) Six Labors.
 // Licensed under the Six Labors Split License.
 
+using System.Globalization;
 using System.Text;
 using SixLabors.ImageSharp.Formats.Jpeg;
 using SixLabors.ImageSharp.Formats.Jpeg.Components;
@@ -28,28 +29,23 @@ public class ParseStreamTests
     {
         JpegColorSpace expectedColorSpace = (JpegColorSpace)expectedColorSpaceValue;
 
-        using (JpegDecoderCore decoder = JpegFixture.ParseJpegStream(imageFile, metaDataOnly: true))
-        {
-            Assert.Equal(expectedColorSpace, decoder.ColorSpace);
-        }
+        using JpegDecoderCore decoder = JpegFixture.ParseJpegStream(imageFile, metaDataOnly: true);
+        Assert.Equal(expectedColorSpace, decoder.ColorSpace);
     }
 
     [Fact]
     public void ComponentScalingIsCorrect_1ChannelJpeg()
     {
-        using (JpegDecoderCore decoder = JpegFixture.ParseJpegStream(TestImages.Jpeg.Baseline.Jpeg400))
-        {
-            Assert.Equal(1, decoder.Frame.ComponentCount);
-            Assert.Equal(1, decoder.Components.Length);
+        using JpegDecoderCore decoder = JpegFixture.ParseJpegStream(TestImages.Jpeg.Baseline.Jpeg400);
+        Assert.Equal(1, decoder.Frame.ComponentCount);
+        IJpegComponent c0 = Assert.Single(decoder.Components);
 
-            Size expectedSizeInBlocks = decoder.Frame.PixelSize.DivideRoundUp(8);
+        Size expectedSizeInBlocks = decoder.Frame.PixelSize.DivideRoundUp(8);
 
-            Assert.Equal(expectedSizeInBlocks, decoder.Frame.McuSize);
+        Assert.Equal(expectedSizeInBlocks, decoder.Frame.McuSize);
 
-            Size uniform1 = new(1, 1);
-            IJpegComponent c0 = decoder.Components[0];
-            VerifyJpeg.VerifyComponent(c0, expectedSizeInBlocks, uniform1, uniform1);
-        }
+        Size uniform1 = new(1, 1);
+        VerifyJpeg.VerifyComponent(c0, expectedSizeInBlocks, uniform1, uniform1);
     }
 
     [Theory]
@@ -66,18 +62,18 @@ public class ParseStreamTests
         using (JpegDecoderCore decoder = JpegFixture.ParseJpegStream(imageFile))
         {
             sb.AppendLine(imageFile);
-            sb.AppendLine($"Size:{decoder.Frame.PixelSize} MCU:{decoder.Frame.McuSize}");
+            sb.AppendLine(CultureInfo.InvariantCulture, $"Size:{decoder.Frame.PixelSize} MCU:{decoder.Frame.McuSize}");
             IJpegComponent c0 = decoder.Components[0];
             IJpegComponent c1 = decoder.Components[1];
 
-            sb.AppendLine($"Luma: SAMP: {c0.SamplingFactors} BLOCKS: {c0.SizeInBlocks}");
-            sb.AppendLine($"Chroma: {c1.SamplingFactors} BLOCKS: {c1.SizeInBlocks}");
+            sb.AppendLine(CultureInfo.InvariantCulture, $"Luma: SAMP: {c0.SamplingFactors} BLOCKS: {c0.SizeInBlocks}");
+            sb.AppendLine(CultureInfo.InvariantCulture, $"Chroma: {c1.SamplingFactors} BLOCKS: {c1.SizeInBlocks}");
         }
 
         this.Output.WriteLine(sb.ToString());
     }
 
-    public static readonly TheoryData<string, int, object, object> ComponentVerificationData = new()
+    public static readonly TheoryData<string, int, Size, Size> ComponentVerificationData = new()
     {
         { TestImages.Jpeg.Baseline.Jpeg444, 3, new Size(1, 1), new Size(1, 1) },
         { TestImages.Jpeg.Baseline.Jpeg420Exif, 3, new Size(2, 2), new Size(1, 1) },
@@ -94,38 +90,33 @@ public class ParseStreamTests
     public void ComponentScalingIsCorrect_MultiChannelJpeg(
         string imageFile,
         int componentCount,
-        object expectedLumaFactors,
-        object expectedChromaFactors)
+        Size fLuma,
+        Size fChroma)
     {
-        Size fLuma = (Size)expectedLumaFactors;
-        Size fChroma = (Size)expectedChromaFactors;
+        using JpegDecoderCore decoder = JpegFixture.ParseJpegStream(imageFile);
+        Assert.Equal(componentCount, decoder.Frame.ComponentCount);
+        Assert.Equal(componentCount, decoder.Components.Length);
 
-        using (JpegDecoderCore decoder = JpegFixture.ParseJpegStream(imageFile))
+        IJpegComponent c0 = decoder.Components[0];
+        IJpegComponent c1 = decoder.Components[1];
+        IJpegComponent c2 = decoder.Components[2];
+
+        Size uniform1 = new(1, 1);
+
+        Size expectedLumaSizeInBlocks = decoder.Frame.McuSize.MultiplyBy(fLuma);
+
+        Size divisor = fLuma.DivideBy(fChroma);
+
+        Size expectedChromaSizeInBlocks = expectedLumaSizeInBlocks.DivideRoundUp(divisor);
+
+        VerifyJpeg.VerifyComponent(c0, expectedLumaSizeInBlocks, fLuma, uniform1);
+        VerifyJpeg.VerifyComponent(c1, expectedChromaSizeInBlocks, fChroma, divisor);
+        VerifyJpeg.VerifyComponent(c2, expectedChromaSizeInBlocks, fChroma, divisor);
+
+        if (componentCount == 4)
         {
-            Assert.Equal(componentCount, decoder.Frame.ComponentCount);
-            Assert.Equal(componentCount, decoder.Components.Length);
-
-            IJpegComponent c0 = decoder.Components[0];
-            IJpegComponent c1 = decoder.Components[1];
-            IJpegComponent c2 = decoder.Components[2];
-
-            Size uniform1 = new(1, 1);
-
-            Size expectedLumaSizeInBlocks = decoder.Frame.McuSize.MultiplyBy(fLuma);
-
-            Size divisor = fLuma.DivideBy(fChroma);
-
-            Size expectedChromaSizeInBlocks = expectedLumaSizeInBlocks.DivideRoundUp(divisor);
-
-            VerifyJpeg.VerifyComponent(c0, expectedLumaSizeInBlocks, fLuma, uniform1);
-            VerifyJpeg.VerifyComponent(c1, expectedChromaSizeInBlocks, fChroma, divisor);
-            VerifyJpeg.VerifyComponent(c2, expectedChromaSizeInBlocks, fChroma, divisor);
-
-            if (componentCount == 4)
-            {
-                IJpegComponent c3 = decoder.Components[2];
-                VerifyJpeg.VerifyComponent(c3, expectedLumaSizeInBlocks, fLuma, uniform1);
-            }
+            IJpegComponent c3 = decoder.Components[2];
+            VerifyJpeg.VerifyComponent(c3, expectedLumaSizeInBlocks, fLuma, uniform1);
         }
     }
 }

@@ -54,9 +54,7 @@ public class ExrDecoderSecurityTests
         BinaryPrimitives.WriteUInt64LittleEndian(invalidOffsets, 0xFFFFFFFFFFFFFFFF);
         BinaryPrimitives.WriteUInt64LittleEndian(invalidOffsets.AsSpan(8), 0xFFFFFFFFFFFFFFFF);
 
-        byte[] data = BuildMinimalExr(
-            xMin: 0, yMin: 0, xMax: 1, yMax: 1,
-            rowOffsetTableAppend: invalidOffsets);
+        byte[] data = BuildMinimalExr(0, 0, 1, 1, invalidOffsets);
 
         AssertDamagedChunksRespectIntegrityHandling(data);
     }
@@ -72,9 +70,7 @@ public class ExrDecoderSecurityTests
         // before the decoder seeks to attacker-controlled non-pixel data.
         byte[] headerOffsets = new byte[16];
 
-        byte[] data = BuildMinimalExr(
-            xMin: 0, yMin: 0, xMax: 1, yMax: 1,
-            rowOffsetTableAppend: headerOffsets);
+        byte[] data = BuildMinimalExr(0, 0, 1, 1, headerOffsets);
 
         AssertDamagedChunksRespectIntegrityHandling(data);
     }
@@ -86,9 +82,7 @@ public class ExrDecoderSecurityTests
     [Fact]
     public void Decode_CraftedRowOffsets_IntoOffsetTable_RespectsIntegrityHandling()
     {
-        byte[] data = BuildMinimalExr(
-            xMin: 0, yMin: 0, xMax: 1, yMax: 1,
-            rowOffsetTableAppend: new byte[16]);
+        byte[] data = BuildMinimalExr(0, 0, 1, 1, new byte[16]);
 
         // Point the first row offset at the second row offset entry.
         BinaryPrimitives.WriteUInt64LittleEndian(data.AsSpan(data.Length - 16), (ulong)(data.Length - 8));
@@ -186,9 +180,11 @@ public class ExrDecoderSecurityTests
     //   channels, compression, dataWindow, displayWindow,
     //   lineOrder, pixelAspectRatio, screenWindowCenter, screenWindowWidth
     // -------------------------------------------------------------------------
-
     private static byte[] BuildMinimalExr(
-        int xMin, int yMin, int xMax, int yMax,
+        int xMin,
+        int yMin,
+        int xMax,
+        int yMax,
         byte[] rowOffsetTableAppend = null)
     {
         // channels: single "R" HALF channel with xSampling=1, ySampling=1
@@ -241,7 +237,10 @@ public class ExrDecoderSecurityTests
     }
 
     private static byte[] BuildExrWithChannels(
-        int xMin, int yMin, int xMax, int yMax,
+        int xMin,
+        int yMin,
+        int xMax,
+        int yMax,
         byte[] channelData,
         byte[] rowOffsetTableAppend = null)
     {
@@ -253,9 +252,17 @@ public class ExrDecoderSecurityTests
 
         void WriteAttr(string name, string type, byte[] payload)
         {
-            foreach (char c in name) bw.Write((byte)c);
+            foreach (char c in name)
+            {
+                bw.Write((byte)c);
+            }
+
             bw.Write((byte)0);
-            foreach (char c in type) bw.Write((byte)c);
+            foreach (char c in type)
+            {
+                bw.Write((byte)c);
+            }
+
             bw.Write((byte)0);
             bw.Write(payload.Length);
             bw.Write(payload);
@@ -289,7 +296,9 @@ public class ExrDecoderSecurityTests
         bw.Write((byte)0x00); // end-of-header sentinel
 
         if (rowOffsetTableAppend is not null)
+        {
             bw.Write(rowOffsetTableAppend);
+        }
 
         return ms.ToArray();
     }

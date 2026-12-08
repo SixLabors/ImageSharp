@@ -6,9 +6,9 @@ using SixLabors.ImageSharp.Metadata.Profiles.Icc;
 
 namespace SixLabors.ImageSharp.Tests.TestDataIcc.Conversion;
 
-public class IccConversionDataClut
+internal class IccConversionDataClut
 {
-    internal static IccClut Clut3x2 = new(
+    internal static readonly IccClut Clut3x2 = new(
         [
             0.1f, 0.1f,
             0.2f, 0.2f,
@@ -50,7 +50,7 @@ public class IccConversionDataClut
         IccClutDataType.Float,
         outputChannelCount: 2);
 
-    internal static IccClut Clut3x1 = new(
+    internal static readonly IccClut Clut3x1 = new(
         [
              0.10f,
              0.20f,
@@ -92,7 +92,7 @@ public class IccConversionDataClut
         IccClutDataType.Float,
         outputChannelCount: 1);
 
-    internal static IccClut Clut2x2 = new(
+    internal static readonly IccClut Clut2x2 = new(
         [
             0.1f, 0.9f,
             0.2f, 0.8f,
@@ -110,7 +110,7 @@ public class IccConversionDataClut
         IccClutDataType.Float,
         outputChannelCount: 2);
 
-    internal static IccClut Clut2x1 = new(
+    internal static readonly IccClut Clut2x1 = new(
         [
             0.1f,
             0.2f,
@@ -128,7 +128,7 @@ public class IccConversionDataClut
         IccClutDataType.Float,
         outputChannelCount: 1);
 
-    internal static IccClut Clut1x2 = new(
+    internal static readonly IccClut Clut1x2 = new(
         [
             0f, 0.5f,
             0.25f, 0.75f,
@@ -138,7 +138,7 @@ public class IccConversionDataClut
         IccClutDataType.Float,
         outputChannelCount: 2);
 
-    internal static IccClut Clut1x1 = new(
+    internal static readonly IccClut Clut1x1 = new(
         [
             0f,
             0.5f,
@@ -148,15 +148,15 @@ public class IccConversionDataClut
         IccClutDataType.Float,
         outputChannelCount: 1);
 
-    public static object[][] ClutConversionTestData =
-    [
-        [Clut3x2, new Vector4(0.75f, 0.75f, 0.75f, 0), new Vector4(0.31f, 0.31f, 0, 0)],
-        [Clut3x1, new Vector4(0.2f, 0.6f, 0.8f, 0), new Vector4(0.284f, 0, 0, 0)],
-        [Clut3x1, new Vector4(0.75f, 0.75f, 0.75f, 0), new Vector4(0.31f, 0, 0, 0)],
-        [Clut2x2, new Vector4(0.2f, 0.6f, 0, 0), new Vector4(0.34f, 0.66f, 0, 0)],
-        [Clut2x2, new Vector4(0.25f, 0.75f, 0, 0), new Vector4(0.4f, 0.6f, 0, 0)],
-        [Clut2x1, new Vector4(0.25f, 0.75f, 0, 0), new Vector4(0.4f, 0, 0, 0)],
-        [Clut1x2, new Vector4(0.25f, 0, 0, 0), new Vector4(0.125f, 0.625f, 0, 0)],
-        [Clut1x1, new Vector4(0.25f, 0, 0, 0), new Vector4(0.25f, 0, 0, 0)],
-    ];
+    public static readonly TheoryData<IccClut, Vector4, Vector4> ClutConversionTestData = new()
+    {
+        { Clut3x2, new Vector4(0.75f, 0.75f, 0.75f, 0), new Vector4(0.31f, 0.31f, 0, 0) },
+        { Clut3x1, new Vector4(0.2f, 0.6f, 0.8f, 0), new Vector4(0.284f, 0, 0, 0) },
+        { Clut3x1, new Vector4(0.75f, 0.75f, 0.75f, 0), new Vector4(0.31f, 0, 0, 0) },
+        { Clut2x2, new Vector4(0.2f, 0.6f, 0, 0), new Vector4(0.34f, 0.66f, 0, 0) },
+        { Clut2x2, new Vector4(0.25f, 0.75f, 0, 0), new Vector4(0.4f, 0.6f, 0, 0) },
+        { Clut2x1, new Vector4(0.25f, 0.75f, 0, 0), new Vector4(0.4f, 0, 0, 0) },
+        { Clut1x2, new Vector4(0.25f, 0, 0, 0), new Vector4(0.125f, 0.625f, 0, 0) },
+        { Clut1x1, new Vector4(0.25f, 0, 0, 0), new Vector4(0.25f, 0, 0, 0) },
+    };
 }

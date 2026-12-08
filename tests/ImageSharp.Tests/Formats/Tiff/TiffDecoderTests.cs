@@ -1392,5 +1392,4 @@ public class TiffDecoderTests : TiffDecoderBaseTester
             });
         }
     }
-
 }

@@ -350,10 +350,7 @@ public partial class HeifEncoderTests
         // The exact comparison covers the samples on both sides of the cell border at columns 32768 and 32769.
         stream.Position = 0;
         using Image<Rgb24> decoded = Image.Load<Rgb24>(stream);
-        using MemoryStream referenceStream = new();
-        reference.Save(referenceStream, encoder);
-        referenceStream.Position = 0;
-        using Image<Rgb24> expected = Image.Load<Rgb24>(referenceStream);
+        using Image<Rgb24> expected = reference.EncodeAndDecode<Rgb24>(encoder);
         if (profile is not null)
         {
             ColorConversionOptions options = new()
@@ -390,10 +387,7 @@ public partial class HeifEncoderTests
 
         using FileStream stream = File.OpenRead(outputFile);
 
-        // The only Decode overload that takes a CancellationToken is protected. https://github.com/xunit/xunit/issues/3673
-#pragma warning disable xUnit1051
         using Image<Rgba32> reference = referenceDecoder.Decode<Rgba32>(DecoderOptions.Default, stream);
-#pragma warning restore xUnit1051
         stream.Position = 0;
         using Image<Rgba32> managed = Image.Load<Rgba32>(stream);
         Assert.Empty(ImageComparer.Exact.CompareImages(reference, managed));
@@ -427,10 +421,7 @@ public partial class HeifEncoderTests
 
         using FileStream stream = File.OpenRead(outputFile);
 
-        // The only Decode overload that takes a CancellationToken is protected. https://github.com/xunit/xunit/issues/3673
-#pragma warning disable xUnit1051
         using Image<Rgba32> reference = referenceDecoder.Decode<Rgba32>(DecoderOptions.Default, stream);
-#pragma warning restore xUnit1051
         reference.DebugSave(provider, extension: "png", encoder: new PngEncoder());
     }
 
@@ -608,10 +599,7 @@ public partial class HeifEncoderTests
 
         using FileStream stream = File.OpenRead(outputFile);
 
-        // The only Decode overload that takes a CancellationToken is protected. https://github.com/xunit/xunit/issues/3673
-#pragma warning disable xUnit1051
         using Image<Rgba64> reference = referenceDecoder.Decode<Rgba64>(DecoderOptions.Default, stream);
-#pragma warning restore xUnit1051
         reference.DebugSave(provider, bitDepth, encoder: new PngEncoder
         {
             BitDepth = PngBitDepth.Bit16
@@ -1212,10 +1200,7 @@ public partial class HeifEncoderTests
             }
         }
 
-        using MemoryStream stream = new();
-        image.Save(stream, new HeifEncoder { Quality = 90, AlphaQuality = 90, Speed = speed, Sharpness = 3 });
-        stream.Position = 0;
-        using Image<Rgba32> decoded = Image.Load<Rgba32>(stream);
+        using Image<Rgba32> decoded = image.EncodeAndDecode<Rgba32>(new HeifEncoder { Quality = 90, AlphaQuality = 90, Speed = speed, Sharpness = 3 });
 
         Assert.Equal(image.Frames.Count, decoded.Frames.Count);
         for (int i = 0; i < image.Frames.Count; i++)
@@ -1965,10 +1950,7 @@ public partial class HeifEncoderTests
 
         // An identity matrix keeps RGB exact, and a tune the caller sets applies to lossless coding too.
         image.Metadata.CicpProfile = new CicpProfile(1, 13, 0, true);
-        using MemoryStream stream = new();
-        image.Save(stream, new HeifEncoder { Lossless = true, Speed = HeifEncodingSpeed.Level9, Tuning = tuning });
-        stream.Position = 0;
-        using Image<Rgb24> decoded = Image.Load<Rgb24>(stream);
+        using Image<Rgb24> decoded = image.EncodeAndDecode<Rgb24>(new HeifEncoder { Lossless = true, Speed = HeifEncodingSpeed.Level9, Tuning = tuning });
 
         Assert.Empty(ImageComparer.Exact.CompareImages(image, decoded));
     }
@@ -2906,10 +2888,7 @@ public partial class HeifEncoderTests
         image.Frames.RootFrame.Metadata.GetHeifMetadata().FrameDelay = new Rational(uint.MaxValue, 1);
         image.Frames[1].Metadata.GetHeifMetadata().FrameDelay = new Rational(1, 20);
 
-        using MemoryStream stream = new();
-        image.Save(stream, new HeifEncoder { Speed = HeifEncodingSpeed.Level9 });
-        stream.Position = 0;
-        using Image<Rgb24> decoded = Image.Load<Rgb24>(stream);
+        using Image<Rgb24> decoded = image.EncodeAndDecode<Rgb24>(new HeifEncoder { Speed = HeifEncodingSpeed.Level9 });
 
         Assert.Equal(new Rational(uint.MaxValue, 1000), decoded.Frames.RootFrame.Metadata.GetHeifMetadata().FrameDelay);
         Assert.Equal(new Rational(1, 20), decoded.Frames[1].Metadata.GetHeifMetadata().FrameDelay);

@@ -51,8 +51,7 @@ public partial class HeifEncoderTests
             Speed = HeifEncodingSpeed.Level9
         };
 
-        using MemoryStream encoded = new();
-        source.Save(encoded, encoder);
+        using MemoryStream encoded = new(File.ReadAllBytes(provider.Utility.SaveTestOutputFile(source, "avif", encoder, $"{bitDepth}")));
         byte[] file = encoded.ToArray();
         using Image<RgbaVector> stored = DecodeStoredAv1Colors(file, provider.Configuration);
 
@@ -74,7 +73,6 @@ public partial class HeifEncoderTests
         ImageComparer.Exact.VerifySimilarity(unchanged, source);
         Assert.Same(profile, source.Frames.RootFrame.Metadata.IccProfile);
         Assert.Same(CompactSrgbV4Profile.Profile, source.Metadata.IccProfile);
-        source.DebugSave(provider, testOutputDetails: $"{bitDepth}", extension: "avif", encoder: encoder);
     }
 
     /// <summary>
@@ -119,12 +117,8 @@ public partial class HeifEncoderTests
             Speed = HeifEncodingSpeed.Level9
         };
 
-        using MemoryStream encoded = new();
-        source.Save(encoded, encoder);
-        using MemoryStream referenceStream = new();
-        reference.Save(referenceStream, encoder);
-        referenceStream.Position = 0;
-        using Image<RgbaVector> expected = Image.Load<RgbaVector>(referenceStream);
+        using MemoryStream encoded = new(File.ReadAllBytes(provider.Utility.SaveTestOutputFile(source, "avif", encoder, $"{animateRootFrame}")));
+        using Image<RgbaVector> expected = reference.EncodeAndDecode<RgbaVector>(encoder);
 
         // Retain the decoded sRGB primary while the whole-image reference converter processes the track frames.
         using Image<RgbaVector> primary = animateRootFrame ? null : expected.Frames.CloneFrame(0);
@@ -155,7 +149,6 @@ public partial class HeifEncoderTests
         ImageComparer.Exact.VerifySimilarity(unchanged, source);
         Assert.Same(trackProfile, source.Metadata.IccProfile);
         Assert.Same(primaryProfile, source.Frames.RootFrame.Metadata.IccProfile);
-        source.DebugSave(provider, testOutputDetails: $"{animateRootFrame}", extension: "avif", encoder: encoder);
     }
 
     /// <summary>
@@ -200,8 +193,7 @@ public partial class HeifEncoderTests
             Layers = layered ? [new HeifLayer { Scale = HeifLayerScale.Half }, new HeifLayer()] : null
         };
 
-        using MemoryStream encoded = new();
-        source.Save(encoded, encoder);
+        using MemoryStream encoded = new(File.ReadAllBytes(provider.Utility.SaveTestOutputFile(source, "avif", encoder, $"{layered}_{matrix}")));
         byte[] file = encoded.ToArray();
         CicpProfile codingProfile = Image.Identify(file).Metadata.CicpProfile;
 
@@ -233,7 +225,6 @@ public partial class HeifEncoderTests
         Assert.Null(converted.Metadata.IccProfile);
         ImageComparer.Exact.VerifySimilarity(unchanged, source);
         Assert.Same(profile, source.Metadata.IccProfile);
-        source.DebugSave(provider, testOutputDetails: $"{layered}_{matrix}", extension: "avif", encoder: encoder);
     }
 
     /// <summary>

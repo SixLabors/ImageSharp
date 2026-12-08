@@ -29,7 +29,6 @@ public class AlphaAssociationProcessorTests
     [InlineData(ProcessorCase.Median)]
     [InlineData(ProcessorCase.MedianPreserveAlpha)]
     [InlineData(ProcessorCase.BokehBlur)]
-    [InlineData(ProcessorCase.ResizeCompanded)]
     [InlineData(ProcessorCase.ResizeUnassociated)]
     [InlineData(ProcessorCase.AffineTransform)]
     [InlineData(ProcessorCase.ProjectiveTransform)]
@@ -47,21 +46,22 @@ public class AlphaAssociationProcessorTests
     }
 
     /// <summary>
-    /// Histogram processors use the same bins for equivalent extended colors in either alpha representation.
+    /// Histogram processors and companded resizing give the same results for equivalent extended colors in either alpha representation.
     /// </summary>
-    /// <param name="processor">The histogram-based processor to compare.</param>
+    /// <param name="processor">The processor to compare. Its result depends on the color range of the pixel format.</param>
     [Theory]
+    [InlineData(ProcessorCase.ResizeCompanded)]
     [InlineData(ProcessorCase.OilPaint)]
     [InlineData(ProcessorCase.HistogramGlobal)]
     [InlineData(ProcessorCase.HistogramAdaptiveSlidingWindow)]
     [InlineData(ProcessorCase.HistogramAdaptiveTileInterpolation)]
     [InlineData(ProcessorCase.HistogramAutoLevel)]
     [InlineData(ProcessorCase.HistogramAutoLevelSeparateChannels)]
-    public void HistogramProcessorsTreatEquivalentExtendedAlphaRepresentationsEqually(ProcessorCase processor)
+    public void ColorRangeProcessorsTreatEquivalentExtendedAlphaRepresentationsEqually(ProcessorCase processor)
     {
         using Image<RgbaVector> unassociated = CreateTestImage();
 
-        // Both formats declare Extended. The SDR test format selects a different histogram mapping,
+        // Both formats declare Extended. The SDR test format selects a different histogram mapping and a different sRGB curve,
         // so it cannot isolate alpha representation in these comparisons.
         using Image<RgbaVectorP> associated = unassociated.CloneAs<RgbaVectorP>();
 
@@ -423,7 +423,8 @@ public class AlphaAssociationProcessorTests
     private static void AssertEquivalent<TPixel>(Image<RgbaVector> unassociated, Image<TPixel> associated)
         where TPixel : unmanaged, IPixel<TPixel>
     {
-        // Materialize both representations through the same 16-bit logical-color boundary. Their floating-point storage paths can differ by one rounding operation when associated results are unassociated for RgbaVector storage.
+        // Materialize both representations through the same 16-bit logical-color boundary. Their floating-point storage paths
+        // can differ by one rounding operation when associated results are unassociated for RgbaVector storage.
         using Image<Rgba64> expected = unassociated.CloneAs<Rgba64>();
         using Image<Rgba64> actual = associated.CloneAs<Rgba64>();
 

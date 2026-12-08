@@ -338,6 +338,7 @@ internal static class CompandingUtilities
     /// <typeparam name="TState">The type of the prepared state of <typeparamref name="TOperator"/>.</typeparam>
     /// <param name="values">The normalized RGB colors to transform. Each vector stores RGB in X, Y, Z and alpha in W.</param>
     /// <param name="state">The color range limits, with the prepared value of the curve when the curve has one.</param>
+    [MethodImpl(MethodImplOptions.NoInlining)]
     private static void Apply<TOperator, TState>(Span<Vector4> values, in TState state)
         where TOperator : struct, TensorPrimitives_.IUnaryOperator<TState>
         where TState : struct

@@ -36,6 +36,13 @@ public static partial class SRgbCompanding
     /// <param name="colorRange">The expected normalized RGB input range and the result limits: [0,1] for SDR or [-65504,65504] for extended RGB.</param>
     public static void Compress(Span<Vector4> vectors, PixelColorRange colorRange)
     {
+        // SDR results are limited to one, so SDR uses the faster rational curve.
+        if (colorRange == PixelColorRange.Sdr)
+        {
+            CompandingUtilities.Compress<CompandingUtilities.SymmetricCurve<SdrCurve>>(vectors, colorRange);
+            return;
+        }
+
         CompandingUtilities.Compress<CompandingUtilities.SymmetricCurve<PowerCurve<Coefficients>>>(vectors, colorRange);
     }
 
@@ -53,6 +60,13 @@ public static partial class SRgbCompanding
     /// <param name="colorRange">The expected normalized RGB input range and the result limits: [0,1] for SDR or [-65504,65504] for extended RGB.</param>
     public static void Expand(Span<Vector4> vectors, PixelColorRange colorRange)
     {
+        // SDR results are limited to one, so SDR uses the faster rational curve.
+        if (colorRange == PixelColorRange.Sdr)
+        {
+            CompandingUtilities.Expand<CompandingUtilities.SymmetricCurve<SdrCurve>>(vectors, colorRange);
+            return;
+        }
+
         CompandingUtilities.Expand<CompandingUtilities.SymmetricCurve<PowerCurve<Coefficients>>>(vectors, colorRange);
     }
 
@@ -72,7 +86,10 @@ public static partial class SRgbCompanding
     /// <returns>The converted color with unchanged alpha.</returns>
     public static Vector4 Compress(Vector4 vector, PixelColorRange colorRange)
     {
-        return CompandingUtilities.Compress<CompandingUtilities.SymmetricCurve<PowerCurve<Coefficients>>>(vector, colorRange);
+        // SDR results are limited to one, so SDR uses the faster rational curve.
+        return colorRange == PixelColorRange.Sdr
+            ? CompandingUtilities.Compress<CompandingUtilities.SymmetricCurve<SdrCurve>>(vector, colorRange)
+            : CompandingUtilities.Compress<CompandingUtilities.SymmetricCurve<PowerCurve<Coefficients>>>(vector, colorRange);
     }
 
     /// <summary>
@@ -91,6 +108,9 @@ public static partial class SRgbCompanding
     /// <returns>The converted color with unchanged alpha.</returns>
     public static Vector4 Expand(Vector4 vector, PixelColorRange colorRange)
     {
-        return CompandingUtilities.Expand<CompandingUtilities.SymmetricCurve<PowerCurve<Coefficients>>>(vector, colorRange);
+        // SDR results are limited to one, so SDR uses the faster rational curve.
+        return colorRange == PixelColorRange.Sdr
+            ? CompandingUtilities.Expand<CompandingUtilities.SymmetricCurve<SdrCurve>>(vector, colorRange)
+            : CompandingUtilities.Expand<CompandingUtilities.SymmetricCurve<PowerCurve<Coefficients>>>(vector, colorRange);
     }
 }

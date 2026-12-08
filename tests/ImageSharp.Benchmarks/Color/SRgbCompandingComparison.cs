@@ -11,11 +11,12 @@ using SixLabors.ImageSharp.PixelFormats;
 namespace SixLabors.ImageSharp.Benchmarks;
 
 /// <summary>
-/// Measures the sRGB power curve, which uses the shared power helpers, for expansion and compression.
+/// Measures the sRGB power curve, which uses the shared power helpers, and the SDR rational curve, for expansion and compression.
 /// </summary>
 /// <remarks>
 /// Each benchmark converts the same colors through the shared companding traversal. Thus the measurement includes the alpha mask and the color range.
-/// The setup writes the maximum error of the curve as a percentage of the exact IEC 61966-2-1 result in double precision.
+/// The setup writes the maximum error of each curve as a percentage of the exact IEC 61966-2-1 result in double precision.
+/// The SDR curve is fitted only up to one, so its error is written only for intervals in the SDR range.
 /// </remarks>
 [Config(typeof(Config.Short))]
 [GroupBenchmarksBy(BenchmarkLogicalGroupRule.ByCategory)]
@@ -34,7 +35,7 @@ public class SRgbCompandingComparison
     public float Maximum { get; set; }
 
     /// <summary>
-    /// Creates repeatable signed colors, and writes the accuracy of the curve one time.
+    /// Creates repeatable signed colors, and writes the accuracy of the curves one time.
     /// </summary>
     [GlobalSetup]
     public void Setup()
@@ -96,7 +97,29 @@ public class SRgbCompandingComparison
     }
 
     /// <summary>
-    /// Writes the maximum error of the power curve as a percentage of the exact result, for evenly spaced inputs in one interval.
+    /// Expands with the SDR rational curve and the SDR result limits.
+    /// </summary>
+    [Benchmark]
+    [BenchmarkCategory("Expand")]
+    public void ExpandSdr()
+    {
+        this.source.CopyTo(this.destination, 0);
+        CompandingUtilities.Expand<CompandingUtilities.SymmetricCurve<SRgbCompanding.SdrCurve>>(this.destination, PixelColorRange.Sdr);
+    }
+
+    /// <summary>
+    /// Compresses with the SDR rational curve and the SDR result limits.
+    /// </summary>
+    [Benchmark]
+    [BenchmarkCategory("Compress")]
+    public void CompressSdr()
+    {
+        this.source.CopyTo(this.destination, 0);
+        CompandingUtilities.Compress<CompandingUtilities.SymmetricCurve<SRgbCompanding.SdrCurve>>(this.destination, PixelColorRange.Sdr);
+    }
+
+    /// <summary>
+    /// Writes the maximum error of the curves as a percentage of the exact result, for evenly spaced inputs in one interval.
     /// </summary>
     /// <param name="compress">True for compression. False for expansion.</param>
     /// <param name="minimum">The first input.</param>
@@ -105,6 +128,7 @@ public class SRgbCompandingComparison
     {
         const int sampleCount = 1 << 20;
         double powerError = 0;
+        double sdrError = 0;
         for (int i = 0; i <= sampleCount; i++)
         {
             float value = minimum + ((maximum - minimum) * i / sampleCount);
@@ -116,16 +140,20 @@ public class SRgbCompandingComparison
                     : SRgbCompanding.PowerCurve<SRgbCompanding.Coefficients>.Expand(value);
 
                 powerError = Math.Max(powerError, Math.Abs(power - expected) / expected);
+
+                float sdr = compress ? SRgbCompanding.SdrCurve.Compress(value) : SRgbCompanding.SdrCurve.Expand(value);
+                sdrError = Math.Max(sdrError, Math.Abs(sdr - expected) / expected);
             }
         }
 
         Console.WriteLine(string.Format(
             CultureInfo.InvariantCulture,
-            "// {0} maximum error (% of exact) for input [{1}, {2}]: Power {3:G2}%",
+            "// {0} maximum error (% of exact) for input [{1}, {2}]: Power {3:G2}%{4}",
             compress ? "Compress" : "Expand",
             minimum,
             maximum,
-            powerError * 100));
+            powerError * 100,
+            maximum <= 1F ? string.Format(CultureInfo.InvariantCulture, ", Sdr {0:G2}%", sdrError * 100) : string.Empty));
     }
 
     /// <summary>
@@ -149,29 +177,33 @@ public class SRgbCompandingComparison
     AMD RYZEN AI MAX+ 395 w/ Radeon 8060S 3.00GHz, 1 CPU, 32 logical and 16 physical cores
     .NET SDK 11.0.100
     [Host]     : .NET 10.0.15 (10.0.15, 10.0.1526.53008), X64 RyuJIT x86-64-v4
-    Job-RCQXAA : .NET 10.0.15 (10.0.15, 10.0.1526.53008), X64 RyuJIT x86-64-v4
-    Arguments=/p:DebugType=portable  IterationCount=3  LaunchCount=1
+    Job-LLNDTB : .NET 10.0.15 (10.0.15, 10.0.1526.53008), X64 RyuJIT x86-64-v4
+    Arguments=/p:DebugType=portable  IterationCount=3  LaunchCount=5
     WarmupCount=3
 
     | Method        | Categories | Maximum | Mean     | Error     | StdDev    | Ratio | Allocated | Alloc Ratio |
     |-------------- |----------- |-------- |---------:|----------:|----------:|------:|----------:|------------:|
-    | CompressPower | Compress   | 1       | 4.604 us | 0.4658 us | 0.0255 us |  1.00 |         - |          NA |
-    | CompressPower | Compress   | 2       | 4.546 us | 0.2039 us | 0.0112 us |  1.00 |         - |          NA |
-    | ExpandPower   | Expand     | 1       | 5.127 us | 0.2247 us | 0.0123 us |  1.00 |         - |          NA |
-    | ExpandPower   | Expand     | 2       | 5.113 us | 0.0820 us | 0.0045 us |  1.00 |         - |          NA |
+    | CompressPower | Compress   | 1       | 4.512 us | 0.0100 us | 0.0094 us |  1.00 |         - |          NA |
+    | CompressSdr   | Compress   | 1       | 2.918 us | 0.0049 us | 0.0046 us |  0.65 |         - |          NA |
+    | CompressPower | Compress   | 2       | 4.492 us | 0.0063 us | 0.0059 us |  1.00 |         - |          NA |
+    | CompressSdr   | Compress   | 2       | 2.908 us | 0.0051 us | 0.0048 us |  0.65 |         - |          NA |
+    | ExpandPower   | Expand     | 1       | 5.136 us | 0.0355 us | 0.0332 us |  1.00 |         - |          NA |
+    | ExpandSdr     | Expand     | 1       | 2.669 us | 0.0093 us | 0.0087 us |  0.52 |         - |          NA |
+    | ExpandPower   | Expand     | 2       | 5.110 us | 0.0071 us | 0.0066 us |  1.00 |         - |          NA |
+    | ExpandSdr     | Expand     | 2       | 2.669 us | 0.0128 us | 0.0119 us |  0.52 |         - |          NA |
 
-    Expand maximum error (% of exact) for input [0, 0.04045]: Power 6.5E-06%
-    Expand maximum error (% of exact) for input [0.04045, 0.05]: Power 0.00013%
-    Expand maximum error (% of exact) for input [0.05, 0.1]: Power 0.00015%
-    Expand maximum error (% of exact) for input [0.1, 0.5]: Power 0.00013%
-    Expand maximum error (% of exact) for input [0.5, 1]: Power 0.00011%
+    Expand maximum error (% of exact) for input [0, 0.04045]: Power 6.5E-06%, Sdr 6.5E-06%
+    Expand maximum error (% of exact) for input [0.04045, 0.05]: Power 0.00013%, Sdr 0.00076%
+    Expand maximum error (% of exact) for input [0.05, 0.1]: Power 0.00015%, Sdr 0.00055%
+    Expand maximum error (% of exact) for input [0.1, 0.5]: Power 0.00013%, Sdr 0.00024%
+    Expand maximum error (% of exact) for input [0.5, 1]: Power 0.00011%, Sdr 3.3E-05%
     Expand maximum error (% of exact) for input [1, 2]: Power 0.00012%
     Expand maximum error (% of exact) for input [2, 16]: Power 0.00017%
-    Compress maximum error (% of exact) for input [0, 0.003130805]: Power 7.1E-05%
-    Compress maximum error (% of exact) for input [0.003130805, 0.01]: Power 0.00016%
-    Compress maximum error (% of exact) for input [0.01, 0.1]: Power 0.0001%
-    Compress maximum error (% of exact) for input [0.1, 0.5]: Power 7.9E-05%
-    Compress maximum error (% of exact) for input [0.5, 1]: Power 7E-05%
+    Compress maximum error (% of exact) for input [0, 0.003130805]: Power 7.1E-05%, Sdr 7.1E-05%
+    Compress maximum error (% of exact) for input [0.003130805, 0.01]: Power 0.00016%, Sdr 0.00026%
+    Compress maximum error (% of exact) for input [0.01, 0.1]: Power 0.0001%, Sdr 9.7E-05%
+    Compress maximum error (% of exact) for input [0.1, 0.5]: Power 7.9E-05%, Sdr 5.4E-05%
+    Compress maximum error (% of exact) for input [0.5, 1]: Power 7E-05%, Sdr 4.4E-05%
     Compress maximum error (% of exact) for input [1, 2]: Power 6.5E-05%
     Compress maximum error (% of exact) for input [2, 16]: Power 7.5E-05%
     */

@@ -11,8 +11,8 @@ namespace SixLabors.ImageSharp.Tests.TestUtilities.ImageComparison;
 
 public class TolerantImageComparer : ImageComparer
 {
-    // 1% of all pixels in a 100*100 pixel area are allowed to have a difference of 1 unit
-    // 257 = (1 / 255) * 65535.
+    // The default allows a total difference of one 8-bit unit on each of the four channels of one pixel in each 100 x 100 pixel area.
+    // One 8-bit unit is 257 sixteen-bit units: (1 / 255) * 65535.
     public const float DefaultImageThreshold = 257F / (100 * 100 * 65535);
 
     /// <summary>
@@ -160,7 +160,7 @@ public class TolerantImageComparer : ImageComparer
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     private static float GetManhattanDistanceInRgbaSpace(ref RgbaVector a, ref RgbaVector b)
     {
-        // Keep the existing threshold units: one eight-bit code equals 257 sixteen-bit units.
+        // The threshold units are sixteen-bit units. One eight-bit code equals 257 sixteen-bit units.
         Vector4 delta = Vector4.Abs(a.ToScaledVector4() - b.ToScaledVector4()) * ushort.MaxValue;
         return delta.X + delta.Y + delta.Z + delta.W;
     }

@@ -294,11 +294,11 @@ public class HistogramEqualizationTests
     /// <remarks>
     /// <see href="https://github.com/SixLabors/ImageSharp/discussions/1640"/> reported different results for the same input,
     /// because a CDF buffer was not cleared before use. The first allocator gives zeroed buffers. The second fills each new
-    /// buffer with a nonzero value, so a read of an unwritten value changes the output at every image size.
+    /// buffer with a nonzero value, so a read of an unwritten value changes the output.
     /// </remarks>
-    /// <param name="provider">A 16-bit luminance test pattern, as in the report. Its size gives partial tiles.</param>
+    /// <param name="provider">A large 16-bit luminance test pattern. Its height gives partial tiles in the last tile row.</param>
     [Theory]
-    [WithTestPatternImages(129, 231, PixelTypes.L16)]
+    [WithTestPatternImages(5120, 9234, PixelTypes.L16)]
     public void Issue1640<TPixel>(TestImageProvider<TPixel> provider)
         where TPixel : unmanaged, IPixel<TPixel>
     {

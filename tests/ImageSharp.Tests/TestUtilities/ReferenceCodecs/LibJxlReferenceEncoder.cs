@@ -101,11 +101,19 @@ public sealed unsafe class LibJxlReferenceEncoder : ImageEncoder
             throw new InvalidOperationException("libjxl could not allocate a reference encoder.");
         }
 
+        void* runner = null;
+
         try
         {
-            // A null runner keeps the native reference on one thread. The source and output buffers
-            // remain pinned until processing finishes, and the native encoder never owns either buffer.
-            Check(encoder, NativeJxl.JxlEncoderSetParallelRunner(encoder, IntPtr.Zero, null));
+            // The source and output buffers stay pinned until the encoder output is complete, and the native encoder never owns either
+            // buffer.
+            runner = JxlThreads.JxlThreadParallelRunnerCreate(null, JxlThreads.JxlThreadParallelRunnerDefaultNumWorkerThreads());
+            if (runner is null)
+            {
+                throw new InvalidOperationException("libjxl could not allocate a reference thread runner.");
+            }
+
+            Check(encoder, NativeJxl.JxlEncoderSetParallelRunner(encoder, NativeJxl.JxlThreadParallelRunner, runner));
             Check(encoder, NativeJxl.JxlEncoderUseContainer(encoder, 0));
 
             JxlBasicInfo info;
@@ -326,8 +334,10 @@ public sealed unsafe class LibJxlReferenceEncoder : ImageEncoder
         }
         finally
         {
-            // Destroying the encoder also releases its frame settings and all native-owned working storage.
+            // Destroying the encoder also releases its frame settings and all native-owned working storage. The encoder uses the
+            // runner, so destroy the encoder first. JxlThreadParallelRunnerDestroy accepts a null runner.
             NativeJxl.JxlEncoderDestroy(encoder);
+            JxlThreads.JxlThreadParallelRunnerDestroy(runner);
         }
     }
 

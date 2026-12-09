@@ -70,14 +70,15 @@ internal static class TestIccProfiles
     public static Wacton.Unicolour.Configuration GetUnicolourConfiguration(string file)
         => UnicolourConfigurationCache.GetOrAdd(
             file,
-            f => new Wacton.Unicolour.Configuration(iccConfig: new IccConfiguration(GetFullPath(f), Intent.Unspecified, f)));
+            f => new Wacton.Unicolour.Configuration(null, null, null, null, null, new IccConfiguration(GetFullPath(f), Intent.Unspecified, f)));
 
     /// <summary>
     /// Gets the Unicolour configuration for a copy of the profile whose header states major version 4.
     /// </summary>
     /// <remarks>
-    /// Unicolour reads the profile from a file when it creates the configuration. Each build writes its own temporary copy, so tests
-    /// that run in parallel do not share a file. The cache keeps one configuration for each profile.
+    /// Unicolour reads the profile from a file when it creates the configuration. Each call of the cache factory writes its own
+    /// temporary file. The factory can run more than one time for a profile when tests run in parallel, so the calls do not share a file.
+    /// The cache keeps one configuration for each profile.
     /// </remarks>
     /// <param name="file">The profile filename.</param>
     /// <returns>The cached configuration of the version 4 copy.</returns>
@@ -95,7 +96,7 @@ internal static class TestIccProfiles
 
                 try
                 {
-                    return new Wacton.Unicolour.Configuration(iccConfig: new IccConfiguration(path, Intent.Unspecified, f));
+                    return new Wacton.Unicolour.Configuration(null, null, null, null, null, new IccConfiguration(path, Intent.Unspecified, f));
                 }
                 finally
                 {

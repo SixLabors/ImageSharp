@@ -22,12 +22,12 @@ public partial class UniformUnmanagedMemoryPoolTests
         /// </summary>
         /// <remarks>
         /// When the memory load is at or above the GC high-load threshold times this rate, the pool frees all retained buffers.
-        /// The pool does this check on each timer tick and after each gen 2 collection. The high-load threshold is less than the
-        /// total memory, so twice the threshold is more than any memory load. The period tests use this rate, so that the memory
-        /// load of the machine cannot change their result. <see cref="GC_Collect_OnHighLoad_TrimsEntirePool"/> tests the
-        /// high-pressure trim.
+        /// The pool does this check on each timer tick and after each gen 2 collection. The threshold times positive infinity is
+        /// positive infinity, or NaN when the threshold is zero. No memory load is equal to or more than either value. The period
+        /// tests use this rate, so that the memory load of the machine cannot change their result.
+        /// <see cref="GC_Collect_OnHighLoad_TrimsEntirePool"/> tests the high-pressure trim.
         /// </remarks>
-        private const float UnreachablePressureRate = 2F;
+        private const float UnreachablePressureRate = float.PositiveInfinity;
 
         [Fact]
         public void TrimPeriodElapsed_TrimsHalfOfUnusedArrays()

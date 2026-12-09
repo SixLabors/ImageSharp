@@ -157,7 +157,7 @@ public class AniDecoderTests
         Assert.Equal(BmpBitsPerPixel.Bit8, metadata.BmpBitsPerPixel);
         ImageComparer.Exact.VerifySimilarity(source, decoded);
 
-        using Image<Rgba32> roundTrip = decoded.EncodeAndDecode<Rgba32>(new AniEncoder());
+        using Image<Rgba32> roundTrip = decoded.RoundTripThroughEncoder<Rgba32>(new AniEncoder());
         AniFrameMetadata roundTripMetadata = roundTrip.Frames.RootFrame.Metadata.GetAniMetadata();
 
         Assert.Equal(AniFrameFormat.Cur, roundTripMetadata.FrameFormat);

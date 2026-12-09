@@ -619,11 +619,7 @@ public partial class PngDecoderTests
             image.Frames.AddFrame(frame);
         }
 
-        using MemoryStream stream = new();
-        image.Save(stream, new PngEncoder());
-        stream.Position = 0;
-
-        using Image<Rgba32> decoded = Image.Load<Rgba32>(stream);
+        using Image<Rgba32> decoded = image.RoundTripThroughEncoder<Rgba32>(new PngEncoder());
 
         Assert.Equal(frameCount, decoded.Frames.Count);
     }

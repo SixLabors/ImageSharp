@@ -150,12 +150,9 @@ public class BigTiffMetadataTests
 
         // act
         TiffEncoder encoder = new();
-        using MemoryStream memStream = new();
-        input.Save(memStream, encoder);
+        using Image<Rgba32> output = input.RoundTripThroughEncoder<Rgba32>(encoder);
 
         // assert
-        memStream.Position = 0;
-        using Image<Rgba32> output = Image.Load<Rgba32>(memStream);
         ImageFrameMetadata loadedFrameMetadata = output.Frames.RootFrame.Metadata;
         foreach (KeyValuePair<ExifTag, (ExifDataType DataType, object Value)> tag in testTags)
         {

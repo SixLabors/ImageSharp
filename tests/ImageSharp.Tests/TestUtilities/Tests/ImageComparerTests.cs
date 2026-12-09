@@ -153,7 +153,13 @@ public class ImageComparerTests
         ImagingTestCaseUtility.ModifyPixel(clone, 1, 0, 1);
         ImagingTestCaseUtility.ModifyPixel(clone, 2, 0, 1);
 
-        ImageComparer comparer = ImageComparer.Tolerant(perPixelManhattanThreshold: 257 * 3);
+        // Each changed pixel differs by one 8-bit unit (257 sixteen-bit units) on each of the four channels, so the exact distance is
+        // 257 * 4 = 1028. The comparer calculates the distance from scaled float components, so the result can be a small fraction
+        // above 1028. Each component in [0, 1] has a rounding error of at most two float roundings (about 2^-23), so the error of
+        // each channel distance is at most about 2^-22 * 65535 = 0.016 sixteen-bit units, and the total error is less than 0.1.
+        // The threshold is an integer, so 1029 is the smallest threshold above that error. A pixel that differs by one more 8-bit unit
+        // on any channel has a distance of at least 257 * 5 = 1285, so that pixel is still over the threshold.
+        ImageComparer comparer = ImageComparer.Tolerant(TolerantImageComparer.DefaultImageThreshold, (257 * 4) + 1);
         comparer.VerifySimilarity(image, clone);
     }
 

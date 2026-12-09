@@ -3,7 +3,6 @@
 
 using SixLabors.ImageSharp.Formats.Tiff.Readers;
 using SixLabors.ImageSharp.PixelFormats;
-using SixLabors.ImageSharp.Tests.Common;
 using SixLabors.ImageSharp.Tests.TestUtilities;
 
 namespace SixLabors.ImageSharp.Tests.Formats.Tiff.PhotometricInterpretation;
@@ -225,7 +224,7 @@ public class WhiteIsZeroTiffColorTests : PhotometricInterpretationTestBase
     {
         AssertDecode(expectedResult, pixels =>
             {
-                new TiffBitGrayscaleDecoder<Rgba32>(Configuration.Default, 1, whiteIsZero: true).Decode(inputData, pixels, left, top, width, height);
+                new TiffBitGrayscaleDecoder<Rgba32>(Configuration.Default, bitsPerSample, true).Decode(inputData, pixels, left, top, width, height);
             });
     }
 
@@ -235,7 +234,7 @@ public class WhiteIsZeroTiffColorTests : PhotometricInterpretationTestBase
     {
         AssertDecode(expectedResult, pixels =>
             {
-                new TiffBitGrayscaleDecoder<Rgba32>(Configuration.Default, 4, whiteIsZero: true).Decode(inputData, pixels, left, top, width, height);
+                new TiffBitGrayscaleDecoder<Rgba32>(Configuration.Default, bitsPerSample, true).Decode(inputData, pixels, left, top, width, height);
             });
     }
 

@@ -6,7 +6,6 @@ using SixLabors.ImageSharp.Formats.Webp;
 using SixLabors.ImageSharp.Metadata.Profiles.Exif;
 using SixLabors.ImageSharp.Metadata.Profiles.Icc;
 using SixLabors.ImageSharp.PixelFormats;
-using SixLabors.ImageSharp.Tests.TestDataIcc;
 using SixLabors.ImageSharp.Tests.TestUtilities;
 using SixLabors.ImageSharp.Tests.TestUtilities.ImageComparison;
 
@@ -231,18 +230,15 @@ public class WebpMetaDataTests
     {
         // arrange
         using Image<Rgba32> input = new(25, 25);
-        using MemoryStream memoryStream = new();
         ExifProfile expectedExif = new();
         string expectedSoftware = "ImageSharp";
         expectedExif.SetValue(ExifTag.Software, expectedSoftware);
         input.Metadata.ExifProfile = expectedExif;
 
         // act
-        input.Save(memoryStream, new WebpEncoder() { FileFormat = fileFormatType });
-        memoryStream.Position = 0;
+        using Image<Rgba32> image = input.RoundTripThroughEncoder<Rgba32>(new WebpEncoder() { FileFormat = fileFormatType });
 
         // assert
-        using Image<Rgba32> image = Image.Load<Rgba32>(memoryStream);
         ExifProfile actualExif = image.Metadata.ExifProfile;
         Assert.NotNull(actualExif);
         Assert.Equal(expectedExif.Values.Count, actualExif.Values.Count);
@@ -256,15 +252,12 @@ public class WebpMetaDataTests
     {
         // arrange
         using Image<TPixel> input = provider.GetImage(WebpDecoder.Instance);
-        using MemoryStream memoryStream = new();
         ExifProfile expectedExif = input.Metadata.ExifProfile;
 
         // act
-        input.Save(memoryStream, new WebpEncoder() { FileFormat = WebpFileFormatType.Lossy });
-        memoryStream.Position = 0;
+        using Image<Rgba32> image = input.RoundTripThroughEncoder<Rgba32>(new WebpEncoder() { FileFormat = WebpFileFormatType.Lossy });
 
         // assert
-        using Image<Rgba32> image = Image.Load<Rgba32>(memoryStream);
         ExifProfile actualExif = image.Metadata.ExifProfile;
         Assert.NotNull(actualExif);
         Assert.Equal(expectedExif.Values.Count, actualExif.Values.Count);
@@ -277,15 +270,12 @@ public class WebpMetaDataTests
     {
         // arrange
         using Image<TPixel> input = provider.GetImage(WebpDecoder.Instance);
-        using MemoryStream memoryStream = new();
         ExifProfile expectedExif = input.Metadata.ExifProfile;
 
         // act
-        input.Save(memoryStream, new WebpEncoder() { FileFormat = WebpFileFormatType.Lossless });
-        memoryStream.Position = 0;
+        using Image<Rgba32> image = input.RoundTripThroughEncoder<Rgba32>(new WebpEncoder() { FileFormat = WebpFileFormatType.Lossless });
 
         // assert
-        using Image<Rgba32> image = Image.Load<Rgba32>(memoryStream);
         ExifProfile actualExif = image.Metadata.ExifProfile;
         Assert.NotNull(actualExif);
         Assert.Equal(expectedExif.Values.Count, actualExif.Values.Count);
@@ -301,14 +291,11 @@ public class WebpMetaDataTests
         ImageSharp.Metadata.Profiles.Icc.IccProfile expectedProfile = input.Metadata.IccProfile;
         byte[] expectedProfileBytes = expectedProfile.ToByteArray();
 
-        using MemoryStream memStream = new();
-        input.Save(memStream, new WebpEncoder()
+        using Image<Rgba32> output = input.RoundTripThroughEncoder<Rgba32>(new WebpEncoder()
         {
             FileFormat = fileFormat
         });
 
-        memStream.Position = 0;
-        using Image<Rgba32> output = Image.Load<Rgba32>(memStream);
         ImageSharp.Metadata.Profiles.Icc.IccProfile actualProfile = output.Metadata.IccProfile;
         byte[] actualProfileBytes = actualProfile.ToByteArray();
 

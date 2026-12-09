@@ -42,8 +42,4 @@ public sealed class ConditionalFactAttribute : FactAttribute
         this.CalleeType = typeof(object);
         this.ConditionMemberNames = [];
     }
-
-    [Obsolete(
-        "Use the overload that takes a Type parameter: ConditionalFact(typeof(MyClass), nameof(MyCondition)).")]
-    public ConditionalFactAttribute(params string[] conditionMemberNames) => this.ConditionMemberNames = conditionMemberNames;
 }

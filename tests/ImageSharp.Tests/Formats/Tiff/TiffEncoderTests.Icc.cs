@@ -83,10 +83,10 @@ public partial class TiffEncoderTests
             foreach (bool skipMetadata in new[] { false, true })
             {
                 TiffEncoder encoder = new() { BitsPerPixel = depth, SampleFormat = format, Compression = TiffCompression.Deflate, SkipMetadata = skipMetadata };
-                using Image<RgbaVector> expectedPixels = expected.EncodeAndDecode<RgbaVector>(encoder);
+                using Image<RgbaVector> expectedPixels = expected.RoundTripThroughEncoder<RgbaVector>(encoder);
                 decodeConverter.Convert(expectedPixels);
 
-                using Image<RgbaVector> actual = source.EncodeAndDecode<RgbaVector>(encoder);
+                using Image<RgbaVector> actual = source.RoundTripThroughEncoder<RgbaVector>(encoder);
                 TiffFrameMetadata actualMetadata = actual.Frames.RootFrame.Metadata.GetTiffMetadata();
                 if (!skipMetadata)
                 {
@@ -121,7 +121,7 @@ public partial class TiffEncoderTests
         source.Frames.RootFrame.Metadata.IccProfile = null;
         TiffEncoder encoder = new() { BitsPerPixel = depth, PhotometricInterpretation = TiffPhotometricInterpretation.PaletteColor, SkipMetadata = true };
 
-        using Image<RgbaVector> expected = source.EncodeAndDecode<RgbaVector>(encoder);
+        using Image<RgbaVector> expected = source.RoundTripThroughEncoder<RgbaVector>(encoder);
         IccProfile profile = TestIccProfiles.GetProfile(TestIccProfiles.RommRgb);
 
         ColorProfileConverter encodeConverter = new(new ColorConversionOptions
@@ -133,7 +133,7 @@ public partial class TiffEncoderTests
 
         // Quantization fixes the sRGB colors and their indices first. ColorMap then rounds the transformed colors to 16 bits.
         encodeConverter.Convert(expected);
-        using Image<RgbaVector> expectedPixels = expected.EncodeAndDecode<RgbaVector>(new TiffEncoder { BitsPerPixel = TiffBitsPerPixel.Bit48 });
+        using Image<RgbaVector> expectedPixels = expected.RoundTripThroughEncoder<RgbaVector>(new TiffEncoder { BitsPerPixel = TiffBitsPerPixel.Bit48 });
 
         ColorProfileConverter decodeConverter = new(new ColorConversionOptions
         {
@@ -144,7 +144,7 @@ public partial class TiffEncoderTests
 
         decodeConverter.Convert(expectedPixels);
         source.Frames.RootFrame.Metadata.IccProfile = profile;
-        using Image<RgbaVector> actual = source.EncodeAndDecode<RgbaVector>(encoder);
+        using Image<RgbaVector> actual = source.RoundTripThroughEncoder<RgbaVector>(encoder);
 
         Assert.Equal(profile.ToByteArray(), actual.Frames.RootFrame.Metadata.IccProfile.ToByteArray());
         Assert.Equal(depth, actual.Frames.RootFrame.Metadata.GetTiffMetadata().BitsPerPixel);
@@ -245,7 +245,7 @@ public partial class TiffEncoderTests
         source.Frames.AddFrame(source.Frames[0]);
         source.Frames[^1].Metadata.IccProfile = lastProfile;
         using Image<Rgba32> unchanged = source.Clone();
-        using Image<Rgba32> actual = source.EncodeAndDecode<Rgba32>(new TiffEncoder { BitsPerPixel = TiffBitsPerPixel.Bit48, SkipMetadata = true });
+        using Image<Rgba32> actual = source.RoundTripThroughEncoder<Rgba32>(new TiffEncoder { BitsPerPixel = TiffBitsPerPixel.Bit48, SkipMetadata = true });
         Assert.Equal(firstProfile.ToByteArray(), actual.Frames[0].Metadata.IccProfile.ToByteArray());
         Assert.Null(actual.Frames[1].Metadata.IccProfile);
         Assert.Equal(lastProfile.ToByteArray(), actual.Frames[^1].Metadata.IccProfile.ToByteArray());
@@ -256,7 +256,7 @@ public partial class TiffEncoderTests
         for (int i = 0; i < source.Frames.Count; i++)
         {
             using Image<Rgba32> reference = source.Frames.CloneFrame(i);
-            using Image<Rgba32> expected = reference.EncodeAndDecode<Rgba32>(encoder);
+            using Image<Rgba32> expected = reference.RoundTripThroughEncoder<Rgba32>(encoder);
             ImageSimilarityReport frameReport = ImageComparer.Exact.CompareImagesOrFrames(i, expected.Frames.RootFrame, actual.Frames[i]);
             Assert.True(frameReport.IsEmpty, frameReport.ToString());
         }
@@ -291,7 +291,8 @@ public partial class TiffEncoderTests
         byte[] originalExif = exif.ToByteArray();
         using Image<Rgba64> unchanged = source.Clone();
 
-        using Image<Rgba64> actual = source.EncodeAndDecode<Rgba64>(new TiffEncoder { BitsPerPixel = TiffBitsPerPixel.Bit48, SkipMetadata = skipMetadata });
+        using Image<Rgba64> actual = source.RoundTripThroughEncoder<Rgba64>(
+            new TiffEncoder { BitsPerPixel = TiffBitsPerPixel.Bit48, SkipMetadata = skipMetadata });
 
         Assert.Null(actual.Frames.RootFrame.Metadata.IccProfile);
         Assert.Equal(originalExif, exif.ToByteArray());
@@ -311,8 +312,7 @@ public partial class TiffEncoderTests
     public void Encode_WhiteIsZero_MatchesBlackIsZero(TestImageProvider<Rgba32> provider, TiffBitsPerPixel depth)
     {
         using Image<Rgba32> source = provider.GetImage();
-        using MemoryStream black = new();
-        source.Save(black, new TiffEncoder
+        using Image<Rgba64> expected = source.RoundTripThroughEncoder<Rgba64>(new TiffEncoder
         {
             BitsPerPixel = depth,
             PhotometricInterpretation = TiffPhotometricInterpretation.BlackIsZero,
@@ -320,20 +320,13 @@ public partial class TiffEncoderTests
             HorizontalPredictor = TiffPredictor.Horizontal
         });
 
-        black.Position = 0;
-        using Image<Rgba64> expected = Image.Load<Rgba64>(black);
-
-        using MemoryStream white = new();
-        source.Save(white, new TiffEncoder
+        using Image<Rgba64> actual = source.RoundTripThroughEncoder<Rgba64>(new TiffEncoder
         {
             BitsPerPixel = depth,
             PhotometricInterpretation = TiffPhotometricInterpretation.WhiteIsZero,
             Compression = TiffCompression.Lzw,
             HorizontalPredictor = TiffPredictor.Horizontal
         });
-
-        white.Position = 0;
-        using Image<Rgba64> actual = Image.Load<Rgba64>(white);
 
         Assert.Equal(TiffPhotometricInterpretation.WhiteIsZero, actual.Frames.RootFrame.Metadata.GetTiffMetadata().PhotometricInterpretation);
         ImageComparer.Exact.VerifySimilarity(expected, actual);
@@ -389,20 +382,16 @@ public partial class TiffEncoderTests
         using Image<Rgba32> expected = source.Clone();
         EncodingUtilities.ReplaceTransparentPixels(expected.Frames.RootFrame);
 
-        using Image<Rgba64> expectedPixels = expected.EncodeAndDecode<Rgba64>(
+        using Image<Rgba64> expectedPixels = expected.RoundTripThroughEncoder<Rgba64>(
             new TiffEncoder { BitsPerPixel = depth, SampleFormat = format, PhotometricInterpretation = interpretation });
 
-        using MemoryStream encoded = new();
-        source.Save(encoded, new TiffEncoder
+        using Image<Rgba64> actual = source.RoundTripThroughEncoder<Rgba64>(new TiffEncoder
         {
             BitsPerPixel = depth,
             SampleFormat = format,
             PhotometricInterpretation = interpretation,
             TransparentColorMode = TransparentColorMode.Clear
         });
-
-        encoded.Position = 0;
-        using Image<Rgba64> actual = Image.Load<Rgba64>(encoded);
 
         ImageComparer.Exact.VerifySimilarity(expectedPixels, actual);
 
@@ -475,7 +464,7 @@ public partial class TiffEncoderTests
         }
 
         // A standalone JPEG and a JPEG strip must use the same source precision, profile, and quality.
-        using Image<RgbaVector> expected = reference.EncodeAndDecode<RgbaVector>(
+        using Image<RgbaVector> expected = reference.RoundTripThroughEncoder<RgbaVector>(
             new JpegEncoder { ColorType = jpegColorType, Quality = 75, SkipMetadata = true });
 
         TiffEncoder encoder = new()
@@ -487,7 +476,7 @@ public partial class TiffEncoderTests
             SkipMetadata = true
         };
 
-        using Image<RgbaVector> actual = source.EncodeAndDecode<RgbaVector>(encoder);
+        using Image<RgbaVector> actual = source.RoundTripThroughEncoder<RgbaVector>(encoder);
 
         Assert.Equal(TiffCompression.Jpeg, actual.Frames.RootFrame.Metadata.GetTiffMetadata().Compression);
         Assert.Equal(photometric, actual.Frames.RootFrame.Metadata.GetTiffMetadata().PhotometricInterpretation);
@@ -564,7 +553,7 @@ public partial class TiffEncoderTests
             using Image<RgbaVector> expectedPixels = Image.Load<RgbaVector>(reference);
             decodeConverter.Convert(expectedPixels);
 
-            using Image<RgbaVector> actual = source.EncodeAndDecode<RgbaVector>(encoder);
+            using Image<RgbaVector> actual = source.RoundTripThroughEncoder<RgbaVector>(encoder);
 
             Assert.Equal(profile.ToByteArray(), actual.Frames.RootFrame.Metadata.IccProfile.ToByteArray());
             Assert.Equal(depth, actual.Frames.RootFrame.Metadata.GetTiffMetadata().BitsPerPixel);
@@ -674,7 +663,7 @@ public partial class TiffEncoderTests
         // Reading those samples back reproduces the rounding from TIFF's associated float storage.
         using Image<RgbaVectorP> stored = converted.CloneAs<RgbaVectorP>();
         TiffEncoder encoder = new() { BitsPerPixel = TiffBitsPerPixel.Bit128, SampleFormat = TiffSampleFormat.Float };
-        using Image<RgbaVectorP> expected = stored.EncodeAndDecode<RgbaVectorP>(encoder);
+        using Image<RgbaVectorP> expected = stored.RoundTripThroughEncoder<RgbaVectorP>(encoder);
 
         ColorProfileConverter decodeConverter = new(new ColorConversionOptions
         {
@@ -684,7 +673,7 @@ public partial class TiffEncoderTests
         });
 
         decodeConverter.Convert(expected);
-        using Image<RgbaVectorP> actual = source.EncodeAndDecode<RgbaVectorP>(encoder);
+        using Image<RgbaVectorP> actual = source.RoundTripThroughEncoder<RgbaVectorP>(encoder);
 
         Assert.Equal(TiffExtraSampleType.AssociatedAlphaData, actual.Frames.RootFrame.Metadata.GetTiffMetadata().ExtraSampleType);
         Assert.Equal(profile.ToByteArray(), actual.Frames.RootFrame.Metadata.IccProfile.ToByteArray());
@@ -751,7 +740,6 @@ public partial class TiffEncoderTests
             using MemoryStream encoded = new(File.ReadAllBytes(provider.Utility.SaveTestOutputFile(
                 source, "tiff", encoder, $"{photometric}_{includeProfile}")));
 
-            encoded.Position = 0;
             using Image<RgbaVector> expected = ReferenceDecoder.Decode<RgbaVector>(DecoderOptions.Default, encoded);
             encoded.Position = 0;
             using Image<RgbaVector> actual = Image.Load<RgbaVector>(encoded);
@@ -832,7 +820,6 @@ public partial class TiffEncoderTests
 
         using MemoryStream encoded = new(File.ReadAllBytes(provider.Utility.SaveTestOutputFile(source, "tiff", encoder, "Encoded")));
 
-        encoded.Position = 0;
         using Image<Rgba32> actual = Image.Load<Rgba32>(encoded);
         actual.DebugSave(provider, testOutputDetails: "DecodedOutput");
 

@@ -3,7 +3,7 @@
 
 namespace SixLabors.ImageSharp.Tests.TestDataIcc.Conversion;
 
-public class IccConversionDataLut
+internal class IccConversionDataLut
 {
     private static readonly float[] LutEven = [0, 0.5f, 1];
 

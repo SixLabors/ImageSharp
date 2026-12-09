@@ -590,7 +590,7 @@ public class ExifProfileTests
             _ => throw new ArgumentException("Unexpected test image format.", nameof(imageFormat))
         };
 
-        Image<Rgba32> result = image.EncodeAndDecode<Rgba32>(encoder);
+        Image<Rgba32> result = image.RoundTripThroughEncoder<Rgba32>(encoder);
         image.Dispose();
         return result;
     }

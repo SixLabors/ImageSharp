@@ -1,6 +1,7 @@
 // Copyright (c) Six Labors.
 // Licensed under the Six Labors Split License.
 
+using SixLabors.ImageSharp.Formats;
 using SixLabors.ImageSharp.Formats.Bmp;
 using SixLabors.ImageSharp.PixelFormats;
 
@@ -45,7 +46,9 @@ public partial class ImageTests
         [Fact]
         public async Task Path_Agnostic_Configuration_Async()
         {
-            using Image img = await Image.LoadAsync(this.Path, TestContext.Current.CancellationToken);
+            DecoderOptions options = new(Configuration.Default);
+
+            using Image img = await Image.LoadAsync(options, this.Path, TestContext.Current.CancellationToken);
             VerifyDecodedImage(img);
         }
 

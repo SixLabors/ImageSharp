@@ -94,7 +94,7 @@ public partial class ResizeKernelMapTests
     [MemberData(nameof(KernelMapData))]
     public void KernelMapContentIsCorrect<TResampler>(TResampler resampler, int srcSize, int destSize)
         where TResampler : struct, IResampler
-        => this.VerifyKernelMapContentIsCorrect(resampler, srcSize, destSize, false);
+        => VerifyKernelMapContentIsCorrect(this.Output, resampler, srcSize, destSize, false);
 
     // The horizontal pass uses maps with aligned kernel starts. Such a map must give the same weight at each source
     // position as the reference, with each kernel start at a multiple of 4.
@@ -102,7 +102,7 @@ public partial class ResizeKernelMapTests
     [MemberData(nameof(KernelMapData))]
     public void AlignedKernelMapContentIsCorrect<TResampler>(TResampler resampler, int srcSize, int destSize)
         where TResampler : struct, IResampler
-        => this.VerifyKernelMapContentIsCorrect(resampler, srcSize, destSize, true);
+        => VerifyKernelMapContentIsCorrect(this.Output, resampler, srcSize, destSize, true);
 
     // Comprehensive but expensive tests, for ResizeKernelMap.
     // Enabling them can kill you, but sometimes you have to wear the burden!
@@ -116,17 +116,30 @@ public partial class ResizeKernelMapTests
     }
 #endif
 
-    private void VerifyKernelMapContentIsCorrect<TResampler>(TResampler resampler, int srcSize, int destSize, bool alignKernelStarts)
+    /// <summary>
+    /// Checks each kernel of a calculated map against the reference map.
+    /// </summary>
+    /// <typeparam name="TResampler">The resampler type.</typeparam>
+    /// <param name="output">Receives the map info and both maps. Only Debug builds write to it.</param>
+    /// <param name="resampler">The resampler that gives the kernel weights.</param>
+    /// <param name="srcSize">The source size.</param>
+    /// <param name="destSize">The destination size.</param>
+    /// <param name="alignKernelStarts">Whether each kernel starts at a multiple of 4 source samples.</param>
+    private static void VerifyKernelMapContentIsCorrect<TResampler>(
+        ITestOutputHelper output,
+        TResampler resampler,
+        int srcSize,
+        int destSize,
+        bool alignKernelStarts)
         where TResampler : struct, IResampler
     {
         ReferenceKernelMap referenceMap = ReferenceKernelMap.Calculate(in resampler, destSize, srcSize);
         using ResizeKernelMap kernelMap = ResizeKernelMap.Calculate(in resampler, destSize, srcSize, Configuration.Default.MemoryAllocator, alignKernelStarts);
 
-        // The map info is one short line. The full maps are large, so only Debug builds write them.
-        this.Output.WriteLine(kernelMap.Info);
 #if DEBUG
-        this.Output.WriteLine($"Expected KernelMap:\n{PrintKernelMap(referenceMap)}\n");
-        this.Output.WriteLine($"Actual KernelMap:\n{PrintKernelMap(kernelMap)}\n");
+        output.WriteLine(kernelMap.Info);
+        output.WriteLine($"Expected KernelMap:\n{PrintKernelMap(referenceMap)}\n");
+        output.WriteLine($"Actual KernelMap:\n{PrintKernelMap(kernelMap)}\n");
 #endif
 
         ApproximateFloatComparer comparer = new(1e-6f);

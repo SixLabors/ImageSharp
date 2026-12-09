@@ -39,12 +39,9 @@ public partial class JpegEncoderTests
         input.Metadata.IptcProfile = expectedProfile;
 
         // act
-        using MemoryStream memStream = new();
-        input.Save(memStream, JpegEncoder);
+        using Image<Rgba32> output = input.RoundTripThroughEncoder<Rgba32>(JpegEncoder);
 
         // assert
-        memStream.Position = 0;
-        using Image<Rgba32> output = Image.Load<Rgba32>(memStream);
         IptcProfile actual = output.Metadata.IptcProfile;
         Assert.NotNull(actual);
         IEnumerable<IptcValue> values = expectedProfile.Values;
@@ -61,12 +58,9 @@ public partial class JpegEncoderTests
         input.Metadata.ExifProfile = exifProfile;
 
         // act
-        using MemoryStream memStream = new();
-        input.Save(memStream, JpegEncoder);
+        using Image<Rgba32> output = input.RoundTripThroughEncoder<Rgba32>(JpegEncoder);
 
         // assert
-        memStream.Position = 0;
-        using Image<Rgba32> output = Image.Load<Rgba32>(memStream);
         ExifProfile actual = output.Metadata.ExifProfile;
         Assert.NotNull(actual);
         IReadOnlyList<IExifValue> values = input.Metadata.ExifProfile.Values;
@@ -82,7 +76,7 @@ public partial class JpegEncoderTests
         IccProfile expected = input.Metadata.IccProfile;
         Assert.NotNull(expected);
 
-        using Image<Rgba32> output = input.EncodeAndDecode<Rgba32>(JpegEncoder);
+        using Image<Rgba32> output = input.RoundTripThroughEncoder<Rgba32>(JpegEncoder);
         IccProfile actual = output.Metadata.IccProfile;
         Assert.NotNull(actual);
 
@@ -112,7 +106,7 @@ public partial class JpegEncoderTests
     {
         TestFile testFile = TestFile.Create(imagePath);
         using Image<Rgba32> input = testFile.CreateRgba32Image();
-        using Image<Rgba32> output = input.EncodeAndDecode<Rgba32>(JpegEncoder);
+        using Image<Rgba32> output = input.RoundTripThroughEncoder<Rgba32>(JpegEncoder);
         ImageMetadata meta = output.Metadata;
         Assert.Equal(xResolution, meta.HorizontalResolution);
         Assert.Equal(yResolution, meta.VerticalResolution);
@@ -125,7 +119,7 @@ public partial class JpegEncoderTests
     {
         TestFile testFile = TestFile.Create(imagePath);
         using Image<Rgba32> input = testFile.CreateRgba32Image();
-        using Image<Rgba32> output = input.EncodeAndDecode<Rgba32>(JpegEncoder);
+        using Image<Rgba32> output = input.RoundTripThroughEncoder<Rgba32>(JpegEncoder);
         JpegMetadata meta = output.Metadata.GetJpegMetadata();
         Assert.Equal(quality, meta.Quality);
     }
@@ -137,14 +131,11 @@ public partial class JpegEncoderTests
     {
         // arrange
         using Image<TPixel> input = provider.GetImage(JpegDecoder.Instance);
-        using MemoryStream memStream = new();
 
         // act
-        input.Save(memStream, JpegEncoder);
+        using Image<Rgba32> output = input.RoundTripThroughEncoder<Rgba32>(JpegEncoder);
 
         // assert
-        memStream.Position = 0;
-        using Image<Rgba32> output = Image.Load<Rgba32>(memStream);
         JpegMetadata actual = output.Metadata.GetJpegMetadata();
         Assert.NotEmpty(actual.Comments);
         Assert.Equal("TEST COMMENT", Assert.Single(actual.Comments).ToString());
@@ -156,16 +147,13 @@ public partial class JpegEncoderTests
         // arrange
         using Image<Rgba32> input = new(1, 1);
         JpegMetadata meta = input.Metadata.GetJpegMetadata();
-        using MemoryStream memStream = new();
 
         // act
         meta.Comments.Add(JpegComData.FromString("First comment"));
         meta.Comments.Add(JpegComData.FromString("Second Comment"));
-        input.Save(memStream, JpegEncoder);
+        using Image<Rgba32> output = input.RoundTripThroughEncoder<Rgba32>(JpegEncoder);
 
         // assert
-        memStream.Position = 0;
-        using Image<Rgba32> output = Image.Load<Rgba32>(memStream);
         JpegMetadata actual = output.Metadata.GetJpegMetadata();
         Assert.NotEmpty(actual.Comments);
         Assert.Equal(2, actual.Comments.Count);
@@ -180,15 +168,12 @@ public partial class JpegEncoderTests
         string longString = new('c', 65534);
         using Image<Rgba32> input = new(1, 1);
         JpegMetadata meta = input.Metadata.GetJpegMetadata();
-        using MemoryStream memStream = new();
 
         // act
         meta.Comments.Add(JpegComData.FromString(longString));
-        input.Save(memStream, JpegEncoder);
+        using Image<Rgba32> output = input.RoundTripThroughEncoder<Rgba32>(JpegEncoder);
 
         // assert
-        memStream.Position = 0;
-        using Image<Rgba32> output = Image.Load<Rgba32>(memStream);
         JpegMetadata actual = output.Metadata.GetJpegMetadata();
         Assert.NotEmpty(actual.Comments);
         Assert.Equal(2, actual.Comments.Count);
@@ -206,14 +191,11 @@ public partial class JpegEncoderTests
     {
         // arrange
         using Image<TPixel> input = provider.GetImage(JpegDecoder.Instance);
-        using MemoryStream memoryStream = new();
 
         // act
-        input.Save(memoryStream, JpegEncoder);
+        using Image<Rgba32> output = input.RoundTripThroughEncoder<Rgba32>(JpegEncoder);
 
         // assert
-        memoryStream.Position = 0;
-        using Image<Rgba32> output = Image.Load<Rgba32>(memoryStream);
         JpegMetadata meta = output.Metadata.GetJpegMetadata();
         Assert.Equal(expectedColorType, meta.ColorType);
     }

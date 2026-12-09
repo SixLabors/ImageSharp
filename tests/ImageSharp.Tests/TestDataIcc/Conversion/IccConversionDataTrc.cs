@@ -18,23 +18,13 @@ internal static class IccConversionDataTrc
     internal static readonly IccParametricCurveTagDataEntry ParamCurve4 = new(new IccParametricCurve(2.4f, 1 / 1.055f, 0.055f / 1.055f, 1 / 12.92f, 0.04045f));
     internal static readonly IccParametricCurveTagDataEntry ParamCurve5 = new(new IccParametricCurve(2.2f, 0.7f, 0.2f, 0.3f, 0.1f, 0.5f, 0.2f));
 
-    public static TheoryData<IccTagDataEntry[], bool, Vector4, Vector4> TrcArrayConversionTestData { get; } = new()
+    public static readonly TheoryData<IccTagDataEntry[], bool, Vector4, Vector4> TrcArrayConversionTestData = new()
     {
-        {
-            new IccTagDataEntry[] { IdentityCurve, Gamma2Curve, ParamCurve1 },
-            false,
-            new Vector4(2, 2, 0.5f, 0),
-            new Vector4(2, 4, 0.217637628f, 0)
-        },
-        {
-            new IccTagDataEntry[] { IdentityCurve, Gamma2Curve, ParamCurve1 },
-            true,
-            new Vector4(1, 4, 0.217637628f, 0),
-            new Vector4(1, 2, 0.5f, 0)
-        }
+        { new IccTagDataEntry[] { IdentityCurve, Gamma2Curve, ParamCurve1 }, false, new Vector4(2, 2, 0.5f, 0), new Vector4(2, 4, 0.217637628f, 0) },
+        { new IccTagDataEntry[] { IdentityCurve, Gamma2Curve, ParamCurve1 }, true, new Vector4(1, 4, 0.217637628f, 0), new Vector4(1, 2, 0.5f, 0) }
     };
 
-    public static TheoryData<IccCurveTagDataEntry, bool, float, float> CurveConversionTestData { get; } = new()
+    public static readonly TheoryData<IccCurveTagDataEntry, bool, float, float> CurveConversionTestData = new()
     {
         { IdentityCurve, false, 2, 2 },
         { Gamma2Curve, false, 2, 4 },
@@ -48,7 +38,7 @@ internal static class IccConversionDataTrc
         { LutCurve, true, 0.85f, 0.75f }
     };
 
-    public static TheoryData<IccParametricCurveTagDataEntry, bool, float, float> ParametricCurveConversionTestData { get; } = new()
+    public static readonly TheoryData<IccParametricCurveTagDataEntry, bool, float, float> ParametricCurveConversionTestData = new()
     {
         { ParamCurve1, false, 0.5f, 0.217637628f },
         { ParamCurve2, false, 0.6f, 0.133208528f },

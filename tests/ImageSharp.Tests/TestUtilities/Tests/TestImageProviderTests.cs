@@ -84,12 +84,6 @@ public class TestImageProviderTests
         TestImageProvider<TPixel> provider)
         where TPixel : unmanaged, IPixel<TPixel>
     {
-        if (!TestEnvironment.Is64BitProcess)
-        {
-            // We don't cache with the 32 bit build.
-            return;
-        }
-
         Assert.NotNull(provider.Utility.SourceFileOrDescription);
 
         TestDecoder.DoTestThreadSafe(
@@ -154,12 +148,6 @@ public class TestImageProviderTests
         TestImageProvider<TPixel> provider)
         where TPixel : unmanaged, IPixel<TPixel>
     {
-        if (!TestEnvironment.Is64BitProcess)
-        {
-            // We don't cache with the 32 bit build.
-            return;
-        }
-
         Assert.NotNull(provider.Utility.SourceFileOrDescription);
 
         TestDecoderWithParameters.DoTestThreadSafe(

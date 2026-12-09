@@ -43,7 +43,7 @@ public class PbmEncoderTests
 
         TestFile testFile = TestFile.Create(imagePath);
         using Image<Rgba32> input = testFile.CreateRgba32Image();
-        using Image<Rgba32> output = input.EncodeAndDecode<Rgba32>(options);
+        using Image<Rgba32> output = input.RoundTripThroughEncoder<Rgba32>(options);
         PbmMetadata meta = output.Metadata.GetPbmMetadata();
         Assert.Equal(pbmColorType, meta.ColorType);
     }
@@ -160,16 +160,13 @@ public class PbmEncoderTests
         image[0, 0] = new L8(0x80);
         image[1, 0] = new L8(0x12);
 
-        using MemoryStream memStream = new();
-        image.Save(memStream, new PbmEncoder
+        using Image<L8> decoded = image.RoundTripThroughEncoder<L8>(new PbmEncoder
         {
             ColorType = PbmColorType.Grayscale,
             ComponentType = PbmComponentType.Bit,
             Encoding = encoding
         });
 
-        memStream.Position = 0;
-        using Image<L8> decoded = Image.Load<L8>(memStream);
         Assert.Equal(PbmComponentType.Byte, decoded.Metadata.GetPbmMetadata().ComponentType);
         ImageComparer.Exact.VerifySimilarity(image, decoded);
     }
@@ -185,10 +182,7 @@ public class PbmEncoderTests
         using Image<TPixel> image = provider.GetImage();
         PbmEncoder encoder = new() { ColorType = colorType, Encoding = encoding };
 
-        using MemoryStream memStream = new();
-        image.Save(memStream, encoder);
-        memStream.Position = 0;
-        using Image<TPixel> encodedImage = (Image<TPixel>)Image.Load(memStream);
+        using Image<TPixel> encodedImage = (Image<TPixel>)image.RoundTripThroughEncoder(encoder);
         ImageComparingUtils.CompareWithReferenceDecoder(provider, encodedImage, useExactComparer, compareTolerance);
     }
 }

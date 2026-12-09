@@ -45,20 +45,29 @@ public class JxlEncoderTests
         => ValidateDecodedFormatPixels(provider, skipMetadata, orientation);
 
     /// <summary>
-    /// Checks compact RGB and grayscale encodings against native output through the public encoder.
+    /// Checks compact RGB and grayscale encodings, RGB input written as luminance, and ICC-defined Other output against native output
+    /// through the public encoder.
     /// </summary>
     /// <param name="provider">The original reference pixels decoded by libjxl.</param>
-    /// <param name="encoding">The compact color description selected for encoding.</param>
+    /// <param name="encoding">
+    /// The color description selected for encoding. The value "luminance" writes the sRGB input as one sRGB luminance component.
+    /// The value "other" writes the input through the stored ICC profile.
+    /// </param>
+    /// <param name="distance">Zero for lossless modular output or positive for lossy VarDCT output.</param>
     [Theory]
-    [WithFile(TestImages.Jxl.LosslessFloat, PixelTypes.RgbaVector, "p3")]
-    [WithFile(TestImages.Jxl.LosslessFloat, PixelTypes.RgbaVector, "rec2020")]
-    [WithFile(TestImages.Jxl.LosslessFloat, PixelTypes.RgbaVector, "pq")]
-    [WithFile(TestImages.Jxl.LosslessFloat, PixelTypes.RgbaVector, "hlg")]
-    [WithFile(TestImages.Jxl.LosslessFloat, PixelTypes.RgbaVector, "linear")]
-    [WithFile(TestImages.Jxl.LosslessFloat, PixelTypes.RgbaVector, "custom")]
-    [WithFile(TestImages.Jxl.GrayscalePatches, PixelTypes.RgbaVector, "gray")]
-    public void EncodeCompactColorMatchesNativePixels(TestImageProvider<RgbaVector> provider, string encoding)
-        => ValidateCompactColorPixels(provider, encoding);
+    [WithFile(TestImages.Jxl.LosslessFloat, PixelTypes.RgbaVector, "p3", 0F)]
+    [WithFile(TestImages.Jxl.LosslessFloat, PixelTypes.RgbaVector, "rec2020", 0F)]
+    [WithFile(TestImages.Jxl.LosslessFloat, PixelTypes.RgbaVector, "pq", 0F)]
+    [WithFile(TestImages.Jxl.LosslessFloat, PixelTypes.RgbaVector, "hlg", 0F)]
+    [WithFile(TestImages.Jxl.LosslessFloat, PixelTypes.RgbaVector, "linear", 0F)]
+    [WithFile(TestImages.Jxl.LosslessFloat, PixelTypes.RgbaVector, "custom", 0F)]
+    [WithFile(TestImages.Jxl.GrayscalePatches, PixelTypes.RgbaVector, "gray", 0F)]
+    [WithFile(TestImages.Jxl.Bicycles, PixelTypes.RgbaVector, "luminance", 0F)]
+    [WithFile(TestImages.Jxl.Bicycles, PixelTypes.RgbaVector, "luminance", 1F)]
+    [WithFile(TestImages.Jxl.LosslessFloat, PixelTypes.RgbaVector, "luminance", 1F)]
+    [WithFile(TestImages.Jxl.WithIcc, PixelTypes.RgbaVector, "other", 0F)]
+    public void EncodeCompactColorMatchesNativePixels(TestImageProvider<RgbaVector> provider, string encoding, float distance)
+        => ValidateCompactColorPixels(provider, encoding, distance);
 
     /// <summary>
     /// Checks supplied extra-channel samples, spatial resolution and source ownership against native encoding.
@@ -125,6 +134,8 @@ public class JxlEncoderTests
     [WithFile(TestImages.Jxl.OddSizeUpsampling, PixelTypes.Rgba32 | PixelTypes.L8, 8, true, 7)]
     [WithFile(TestImages.Jxl.PermutedSections, PixelTypes.Rgb24, 8, true, 7)]
     [WithFile(TestImages.Jxl.PermutedSections, PixelTypes.Rgba64, 16, true, 7)]
+    [WithFile(TestImages.Jxl.PermutedSections, PixelTypes.L16, 16, false, 7)]
+    [WithFile(TestImages.Jxl.PermutedSections, PixelTypes.RgbaVector, 32, false, 7)]
     [WithFile(TestImages.Jxl.LosslessFloat, PixelTypes.RgbaVector, 32, true, 7)]
     [WithFile(TestImages.Jxl.LosslessFloat, PixelTypes.Rgba32, 31, true, 7)]
     [WithFile(TestImages.Jxl.Dice, PixelTypes.Rgba32, 8, false, 1)]
@@ -990,25 +1001,44 @@ public class JxlEncoderTests
     }
 
     /// <summary>
-    /// Checks compact encoding, native pixel reconstruction and the output color labels.
+    /// Checks compact, luminance and ICC-defined encoding, native pixel reconstruction and the output color labels.
     /// </summary>
     /// <param name="provider">The original file provider.</param>
-    /// <param name="encoding">The compact color description selected by the theory.</param>
-    private static void ValidateCompactColorPixels(TestImageProvider<RgbaVector> provider, string encoding)
+    /// <param name="encoding">The color description selected by the theory.</param>
+    /// <param name="distance">The reconstruction distance.</param>
+    private static void ValidateCompactColorPixels(TestImageProvider<RgbaVector> provider, string encoding, float distance)
     {
         provider.Configuration = new(new JxlConfigurationModule());
         DecoderOptions options = new(provider.Configuration) { MaxFrames = 1, ColorProfileHandling = ColorProfileHandling.Convert };
         using Image<RgbaVector> source = provider.GetImage(LibJxlReferenceDecoder.Instance, options);
+        IccProfile profile = null;
+
+        if (encoding == "other")
+        {
+            // Native decoding supplies working-sRGB pixels. Identification retains the original ICC bytes
+            // needed to declare Other output; the encoder owns the conversion back to that device profile.
+            TestFile file = TestFile.Create(provider.SourceFileOrDescription);
+            using MemoryStream inputStream = new(file.Bytes, false);
+            DecoderOptions identifyOptions = new(provider.Configuration) { MaxFrames = 1, ColorProfileHandling = ColorProfileHandling.Preserve };
+            profile = Assert.IsType<IccProfile>(Image.Identify(identifyOptions, inputStream).Metadata.IccProfile);
+        }
+        else if (encoding == "luminance")
+        {
+            // The luminance inputs have an even width. An odd width leaves scalar samples after each enabled SIMD width of the
+            // color conversion.
+            source.Mutate(x => x.Crop(source.Width - 1, source.Height));
+        }
 
         // The source pixels always come from native working-sRGB output. These options select the
         // file's original encoding; the encoder must convert those pixels before writing its components.
-        source.Metadata.IccProfile = null;
+        source.Metadata.IccProfile = profile;
         source.Metadata.CicpProfile = encoding switch
         {
             "p3" => new(12, 13, 0, true),
             "rec2020" => new(9, 1, 0, true),
             "pq" => new(9, 16, 0, true),
             "hlg" => new(9, 18, 0, true),
+            "luminance" => new(1, 13, 0, true),
             _ => null
         };
 
@@ -1026,17 +1056,58 @@ public class JxlEncoderTests
                 new CieXyChromaticityCoordinates(0.30F, 0.60F),
                 new CieXyChromaticityCoordinates(0.15F, 0.06F));
         }
+        else if (encoding == "luminance")
+        {
+            metadata.ColorType = JxlColorType.Luminance;
+        }
+        else if (encoding == "other")
+        {
+            metadata.ColorType = JxlColorType.Other;
+        }
 
         source.Metadata.SetFormatMetadata(JxlFormat.Instance, metadata);
-        JxlEncoder encoder = new() { TransparentColorMode = TransparentColorMode.Preserve, SkipMetadata = true };
-        string path = provider.Utility.SaveTestOutputFile(source, "jxl", encoder, testOutputDetails: encoding);
+        JxlEncoder encoder = new() { Distance = distance, TransparentColorMode = TransparentColorMode.Preserve, SkipMetadata = true };
+
+        // Lossless rows keep the encoding name as the output name. Lossy rows add the distance, because one encoding has both.
+        string details = distance == 0F ? encoding : FormattableString.Invariant($"{encoding}_{distance}");
+        string path = provider.Utility.SaveTestOutputFile(source, "jxl", encoder, details);
 
         using Image<RgbaVector> actual = Image.Load<RgbaVector>(options, path);
         using FileStream stream = File.OpenRead(path);
         using Image<RgbaVector> native = LibJxlReferenceDecoder.Instance.Decode<RgbaVector>(options, stream);
 
         ImageComparer.Tolerant(0.00052F).VerifySimilarity(native, actual);
-        ImageComparer.Tolerant(0.00052F).VerifySimilarity(source, native);
+
+        if (encoding is "luminance" or "other")
+        {
+            if (encoding == "luminance")
+            {
+                // The managed file is complete, so the source can supply the reference input. The public processing API makes the
+                // grayscale pixels. The reference encoder receives them unchanged; libjxl alone produces the expected output.
+                source.Mutate(x => x.Grayscale());
+            }
+
+            // Luminance and lossy output do not reproduce the source pixels, and libjxl owns an independent conversion to the ICC
+            // profile. The libjxl encode of the same pixels, profile, precision and distance gives the expected pixels.
+            using MemoryStream referenceStream = new();
+            LibJxlReferenceEncoder referenceEncoder = new()
+            {
+                BitDepth = metadata.BitDepth,
+                Distance = distance,
+                Effort = encoder.Effort,
+                IccProfile = profile
+            };
+
+            source.Save(referenceStream, referenceEncoder);
+            referenceStream.Position = 0;
+            using Image<RgbaVector> expected = LibJxlReferenceDecoder.Instance.Decode<RgbaVector>(options, referenceStream);
+
+            ImageComparer.Tolerant(0.00052F).VerifySimilarity(expected, native);
+        }
+        else
+        {
+            ImageComparer.Tolerant(0.00052F).VerifySimilarity(source, native);
+        }
 
         // Decode returns sRGB pixels even when the file declares another original encoding.
         CicpProfile output = Assert.IsType<CicpProfile>(actual.Metadata.CicpProfile);
@@ -1046,7 +1117,12 @@ public class JxlEncoderTests
         stream.Position = 0;
         ImageInfo info = Image.Identify(options, stream);
         JxlMetadata encoded = info.Metadata.GetFormatMetadata(JxlFormat.Instance);
-        Assert.Equal(encoding == "gray" ? JxlColorType.Luminance : JxlColorType.Rgb, encoded.ColorType);
+
+        // Lossy output codes XYB. The WithIcc profile is grayscale, so its Other output has one luminance component.
+        JxlColorType expectedColorType = distance > 0F ? JxlColorType.Xyb
+            : encoding is "gray" or "luminance" or "other" ? JxlColorType.Luminance : JxlColorType.Rgb;
+
+        Assert.Equal(expectedColorType, encoded.ColorType);
 
         if (source.Metadata.CicpProfile is CicpProfile input)
         {
@@ -1147,7 +1223,7 @@ public class JxlEncoderTests
 
         if (provider.SourceFileOrDescription == TestImages.Jxl.LosslessFloat)
         {
-            // The final 241-column group exercises a scalar tail after the widest SIMD conversion.
+            // An odd width leaves scalar samples after the widest SIMD conversion.
             source.Mutate(x => x.Crop(source.Width - 1, source.Height));
         }
 
@@ -1632,8 +1708,9 @@ public class JxlEncoderTests
         /// <param name="bits">The requested sample precision.</param>
         /// <param name="expectedColorType">The expected encoded color model.</param>
         /// <remarks>
-        /// This test checks option precedence, like the BMP and TGA tests that check the encoder options override metadata. The pixel
-        /// tests of this class check the reconstructed pixels of each encoding mode.
+        /// This test checks option precedence, like the BMP and TGA tests that check the encoder options override metadata.
+        /// <see cref="EncodeLosslessMatchesNativePixels"/>, <see cref="EncodeLossyMatchesNativePixels"/> and
+        /// <see cref="EncodeCompactColorMatchesNativePixels"/> check the reconstructed pixels of each color type and distance of this test.
         /// </remarks>
         public static void ValidateEncoderOptions(
             TestImageProvider<TPixel> provider, JxlColorType colorType, float distance, byte bits, JxlColorType expectedColorType)

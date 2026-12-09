@@ -121,10 +121,10 @@ public partial class PngEncoderTests
                     SkipMetadata = skipMetadata,
                 };
 
-                using MemoryStream encoded = new(File.ReadAllBytes(provider.Utility.SaveTestOutputFile(source, "png", encoder, $"{interlace}_{skipMetadata}")));
+                byte[] encoded = File.ReadAllBytes(provider.Utility.SaveTestOutputFile(source, "png", encoder, $"{interlace}_{skipMetadata}"));
 
-                ImageInfo info = Image.Identify(encoded.ToArray());
-                using Image<TPixel> actual = Image.Load<TPixel>(encoded.ToArray());
+                ImageInfo info = Image.Identify(encoded);
+                using Image<TPixel> actual = Image.Load<TPixel>(encoded);
 
                 Assert.Equal(profile.ToByteArray(), info.Metadata.IccProfile.ToByteArray());
 
@@ -136,7 +136,7 @@ public partial class PngEncoderTests
 
                 using MemoryStream repeated = new();
                 source.Save(repeated, encoder);
-                Assert.Equal(encoded.ToArray(), repeated.ToArray());
+                Assert.Equal(encoded, repeated.ToArray());
 
                 ImageComparer.Exact.VerifySimilarity(unchanged, source);
                 Assert.Same(profile, source.Frames.RootFrame.Metadata.IccProfile);
@@ -190,10 +190,10 @@ public partial class PngEncoderTests
         {
             encoder = new PngEncoder { ColorType = PngColorType.Palette, BitDepth = PngBitDepth.Bit8, InterlaceMethod = interlace, SkipMetadata = true };
 
-            using MemoryStream encoded = new(File.ReadAllBytes(provider.Utility.SaveTestOutputFile(source, "png", encoder, interlace)));
+            byte[] encoded = File.ReadAllBytes(provider.Utility.SaveTestOutputFile(source, "png", encoder, interlace));
 
-            ImageInfo info = Image.Identify(encoded.ToArray());
-            using Image<Rgba32> actual = Image.Load<Rgba32>(encoded.ToArray());
+            ImageInfo info = Image.Identify(encoded);
+            using Image<Rgba32> actual = Image.Load<Rgba32>(encoded);
 
             Assert.Equal(profile.ToByteArray(), info.Metadata.IccProfile.ToByteArray());
             ImageComparer.Exact.VerifySimilarity(expected, actual);
@@ -202,7 +202,7 @@ public partial class PngEncoderTests
 
             using MemoryStream repeated = new();
             source.Save(repeated, encoder);
-            Assert.Equal(encoded.ToArray(), repeated.ToArray());
+            Assert.Equal(encoded, repeated.ToArray());
         }
     }
 

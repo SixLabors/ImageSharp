@@ -1,7 +1,6 @@
 // Copyright (c) Six Labors.
 // Licensed under the Six Labors Split License.
 
-using SixLabors.ImageSharp.Formats;
 using SixLabors.ImageSharp.Formats.Png;
 using SixLabors.ImageSharp.Metadata.Profiles.Cicp;
 using SixLabors.ImageSharp.PixelFormats;
@@ -31,7 +30,7 @@ public class CicpProfileTests
         PngEncoder encoder = new();
 
         // act
-        using Image<Rgba32> reloadedImage = image.EncodeAndDecode<Rgba32>(encoder);
+        using Image<Rgba32> reloadedImage = image.RoundTripThroughEncoder<Rgba32>(encoder);
 
         // assert
         CicpProfile actual = reloadedImage.Metadata.CicpProfile ?? reloadedImage.Frames.RootFrame.Metadata.CicpProfile;

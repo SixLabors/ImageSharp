@@ -57,8 +57,7 @@ public partial class GifEncoderTests
             SkipMetadata = true
         };
 
-        using MemoryStream encoded = new(File.ReadAllBytes(provider.Utility.SaveTestOutputFile(preserved, "gif", encoder, $"{colorTableMode}_Icc")));
-        byte[] file = encoded.ToArray();
+        byte[] file = File.ReadAllBytes(provider.Utility.SaveTestOutputFile(preserved, "gif", encoder, $"{colorTableMode}_Icc"));
         IccProfile encodedProfile = Assert.IsType<IccProfile>(Image.Identify(preserveOptions, file).Metadata.IccProfile);
         Assert.Equal(originalProfileData, encodedProfile.ToByteArray());
         Assert.Equal(originalProfileData, preserved.Metadata.IccProfile.ToByteArray());
@@ -142,8 +141,8 @@ public partial class GifEncoderTests
         Assert.Same(profile, source.Frames.RootFrame.Metadata.IccProfile);
         Assert.Same(CompactSrgbV4Profile.Profile, source.Metadata.IccProfile);
 
-        using MemoryStream repeated = new(File.ReadAllBytes(provider.Utility.SaveTestOutputFile(source, "gif", encoder, $"{colorTableMode}_{skipMetadata}")));
-        Assert.Equal(file, repeated.ToArray());
+        byte[] repeated = File.ReadAllBytes(provider.Utility.SaveTestOutputFile(source, "gif", encoder, $"{colorTableMode}_{skipMetadata}"));
+        Assert.Equal(file, repeated);
 
         // This fixture is opaque and has one complete frame, so the independent decoder needs no animation composition.
         encoded.Position = 0;
@@ -208,8 +207,8 @@ public partial class GifEncoderTests
         source.Metadata.IccProfile = profile;
         using Image<TPixel> unchanged = source.Clone();
 
-        using MemoryStream encoded = new(File.ReadAllBytes(provider.Utility.SaveTestOutputFile(source, "gif", encoder, colorTableMode)));
-        using Image<TPixel> actual = Image.Load<TPixel>(encoded.ToArray());
+        byte[] encoded = File.ReadAllBytes(provider.Utility.SaveTestOutputFile(source, "gif", encoder, colorTableMode));
+        using Image<TPixel> actual = Image.Load<TPixel>(encoded);
 
         // Normal decoding checks the complete animation and embedded profile without rewriting the encoded file.
         ImageComparer.Exact.VerifySimilarity(expected, actual);
@@ -284,8 +283,7 @@ public partial class GifEncoderTests
         GifEncoder referenceEncoder = new() { Quantizer = quantizer };
         using MemoryStream expected = new();
         reference.Save(expected, referenceEncoder);
-        using MemoryStream encoded = new(File.ReadAllBytes(provider.Utility.SaveTestOutputFile(source, "gif", encoder)));
-        byte[] file = encoded.ToArray();
+        byte[] file = File.ReadAllBytes(provider.Utility.SaveTestOutputFile(source, "gif", encoder));
 
         // Explicit options must match equivalent metadata with the reference encoder's options unset.
         Assert.Equal(expected.ToArray(), file);

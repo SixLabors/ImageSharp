@@ -42,8 +42,6 @@ public partial class JpegEncoderTests
         using MemoryStream progressiveStream = new(File.ReadAllBytes(provider.Utility.SaveTestOutputFile(
             source, "jpg", progressiveEncoder, $"{colorType}_Progressive")));
 
-        baselineStream.Position = 0;
-        progressiveStream.Position = 0;
         DecoderOptions convertOptions = new(Configuration.Default) { ColorProfileHandling = ColorProfileHandling.Convert, SkipMetadata = true };
 
         using Image<TPixel> baseline = Image.Load<TPixel>(baselineStream);

@@ -7,7 +7,6 @@ using System.Drawing.Imaging;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using SixLabors.ImageSharp.Advanced;
-using SixLabors.ImageSharp.Common.Helpers;
 using SixLabors.ImageSharp.Memory;
 using SixLabors.ImageSharp.Metadata;
 using SixLabors.ImageSharp.PixelFormats;
@@ -340,7 +339,7 @@ public partial class ImageTests
                     Span<Bgra32> imageSpan = image.GetRootFramePixelBuffer().DangerousGetSingleMemory().Span;
 
                     // We can't compare the two Memory<T> instances directly as they wrap different memory managers.
-                    // To check that the underlying data matches, we can just manually check their lenth, and the
+                    // To check that the underlying data matches, we can just manually check their length, and the
                     // fact that a reference to the first pixel in both spans is actually the same memory location.
                     Assert.Equal(pixelSpan.Length, imageSpan.Length);
                     Assert.True(Unsafe.AreSame(

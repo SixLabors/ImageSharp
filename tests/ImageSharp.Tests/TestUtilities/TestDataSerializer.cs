@@ -29,12 +29,12 @@ using Xunit.Sdk;
 // xUnit discovers one test case for each theory data row only when it can serialize every value in the row.
 // This registration covers the ImageSharp types that the theory data of this assembly uses.
 // A registered base type or interface also covers the types that derive from it.
-// xUnit does not support jagged arrays and does not accept array types here, so Array is registered for them.
+// xUnit serializes each array with its own array serializer, but it looks for a serializer of the element type first.
+// The element type of a jagged array is an array type, which xUnit does not accept here, so Array is registered for it.
 [assembly: RegisterXunitSerializer(
     typeof(TestDataSerializer),
     typeof(Array),
     typeof(CieXyChromaticityCoordinates),
-    typeof(CieXyz),
     typeof(DenseMatrix<float>),
     typeof(EdgeDetector2DKernel),
     typeof(EdgeDetectorCompassKernel),
@@ -78,16 +78,17 @@ namespace SixLabors.ImageSharp.Tests.TestUtilities;
 /// Serializes the ImageSharp values that theory data uses, so that xUnit discovers each data row as a separate test case.
 /// </summary>
 /// <remarks>
-/// The serializer supports six kinds of value. It checks them in this order:
+/// The serializer supports four kinds of value. It checks them in this order:
 /// <list type="number">
 /// <item>A known instance: the value of a static member of a known owner type. It is serialized as the member name.</item>
 /// <item>A quantizer that has a constructor with one <see cref="QuantizerOptions"/> parameter. It is serialized as its type and options.</item>
 /// <item>A <see cref="DenseMatrix{T}"/> of <see cref="float"/>. It is serialized as its size and the raw bytes of its data.</item>
-/// <item>An array of unmanaged values. It is serialized as its element type and the raw bytes of all elements.</item>
-/// <item>A jagged array of unmanaged values. It is serialized as its element type and the raw bytes of each inner array.</item>
 /// <item>An unmanaged value. It is serialized as its runtime type and its raw bytes.</item>
 /// </list>
-/// Each kind gives an identical copy when xUnit deserializes it.
+/// Known instances match by runtime type and value equality, so a value that is equal to a known instance deserializes as that known instance.
+/// The other kinds deserialize as a new value with the same runtime type and data.
+/// xUnit serializes arrays itself, so <see cref="Serialize(object)"/> never gets an array.
+/// xUnit calls this serializer only for elements of a type that xUnit does not serialize.
 /// All reflection is done one time for each type, because xUnit calls this serializer for each value of each row.
 /// </remarks>
 internal sealed class TestDataSerializer : IXunitSerializer
@@ -99,12 +100,6 @@ internal sealed class TestDataSerializer : IXunitSerializer
     private const string QuantizerKind = "Q";
 
     private const string MatrixKind = "M";
-
-    private const string UnmanagedArrayKind = "A";
-
-    private const string JaggedArrayKind = "J";
-
-    private const char ArraySeparator = ',';
 
     private const string UnmanagedKind = "U";
 
@@ -142,12 +137,6 @@ internal sealed class TestDataSerializer : IXunitSerializer
 
     private static readonly MethodInfo DeserializeUnmanagedMethod =
         typeof(TestDataSerializer).GetMethod(nameof(DeserializeUnmanaged), BindingFlags.NonPublic | BindingFlags.Static);
-
-    private static readonly MethodInfo SerializeUnmanagedArrayMethod =
-        typeof(TestDataSerializer).GetMethod(nameof(SerializeUnmanagedArray), BindingFlags.NonPublic | BindingFlags.Static);
-
-    private static readonly MethodInfo DeserializeUnmanagedArrayMethod =
-        typeof(TestDataSerializer).GetMethod(nameof(DeserializeUnmanagedArray), BindingFlags.NonPublic | BindingFlags.Static);
 
     /// <inheritdoc/>
     public bool IsSerializable(Type type, object value, out string failureReason)
@@ -192,27 +181,6 @@ internal sealed class TestDataSerializer : IXunitSerializer
         }
 
         Type type = value.GetType();
-        if (type.IsArray)
-        {
-            // One string for the whole array is much smaller and faster than one string for each element.
-            Type elementType = type.GetElementType();
-            if (!elementType.IsArray)
-            {
-                return UnmanagedArrayKind + Separator + elementType.AssemblyQualifiedName + Separator + GetUnmanagedCodec(elementType).SerializeArray(value);
-            }
-
-            // A jagged array stores the inner arrays in order. The count is stored because an empty list has no separator.
-            Type leafType = elementType.GetElementType();
-            UnmanagedCodec codec = GetUnmanagedCodec(leafType);
-            Array rows = (Array)value;
-            return string.Join(
-                Separator,
-                JaggedArrayKind,
-                leafType.AssemblyQualifiedName,
-                rows.Length.ToString(CultureInfo.InvariantCulture),
-                string.Join(ArraySeparator, rows.Cast<object>().Select(codec.SerializeArray)));
-        }
-
         return UnmanagedKind + Separator + type.AssemblyQualifiedName + Separator + GetUnmanagedCodec(type).Serialize(value);
     }
 
@@ -245,22 +213,6 @@ internal sealed class TestDataSerializer : IXunitSerializer
                     int.Parse(parts[2], CultureInfo.InvariantCulture),
                     data);
 
-            case UnmanagedArrayKind:
-                return GetUnmanagedCodec(Type.GetType(parts[1], true)).DeserializeArray(parts[2]);
-
-            case JaggedArrayKind:
-                Type leafType = Type.GetType(parts[1], true);
-                UnmanagedCodec codec = GetUnmanagedCodec(leafType);
-                int count = int.Parse(parts[2], CultureInfo.InvariantCulture);
-                string[] rowValues = count == 0 ? [] : parts[3].Split(ArraySeparator);
-                Array rows = Array.CreateInstance(leafType.MakeArrayType(), count);
-                for (int i = 0; i < count; i++)
-                {
-                    rows.SetValue(codec.DeserializeArray(rowValues[i]), i);
-                }
-
-                return rows;
-
             default:
                 return GetUnmanagedCodec(Type.GetType(parts[1], true)).Deserialize(parts[2]);
         }
@@ -271,6 +223,7 @@ internal sealed class TestDataSerializer : IXunitSerializer
     /// </summary>
     /// <param name="value">
     /// The value. xUnit gives the whole array, which can be a jagged array, when the array element type is registered.
+    /// xUnit then serializes each element separately.
     /// </param>
     /// <returns>
     /// <see langword="true"/> if the value, or each element of the array, is <see langword="null"/> or a supported value;
@@ -281,10 +234,10 @@ internal sealed class TestDataSerializer : IXunitSerializer
         {
             null => true,
 
-            // An array of unmanaged values is serialized as one block, so its elements need no check.
+            // xUnit serializes each element of an array of unmanaged values, itself or through this serializer, so the elements need no check.
             Array array when array.Rank == 1 && GetUnmanagedCodec(array.GetType().GetElementType()) is not null => true,
 
-            // A jagged array of unmanaged values is serialized as one block for each inner array.
+            // The same applies to each inner array of a jagged array of unmanaged values.
             Array array when array.Rank == 1
                 && array.GetType().GetElementType() is { IsArray: true } elementType
                 && elementType.GetArrayRank() == 1
@@ -382,9 +335,7 @@ internal sealed class TestDataSerializer : IXunitSerializer
         // The generic methods need T : unmanaged, which IsUnmanaged has checked.
         return new UnmanagedCodec(
             SerializeUnmanagedMethod.MakeGenericMethod(type).CreateDelegate<Func<object, string>>(),
-            DeserializeUnmanagedMethod.MakeGenericMethod(type).CreateDelegate<Func<string, object>>(),
-            SerializeUnmanagedArrayMethod.MakeGenericMethod(type).CreateDelegate<Func<object, string>>(),
-            DeserializeUnmanagedArrayMethod.MakeGenericMethod(type).CreateDelegate<Func<string, object>>());
+            DeserializeUnmanagedMethod.MakeGenericMethod(type).CreateDelegate<Func<string, object>>());
     }
 
     /// <summary>
@@ -421,27 +372,7 @@ internal sealed class TestDataSerializer : IXunitSerializer
         => MemoryMarshal.Read<T>(Convert.FromBase64String(value));
 
     /// <summary>
-    /// Serializes the raw bytes of all elements of an unmanaged array as a Base64 string.
-    /// </summary>
-    /// <typeparam name="T">The element type of the array.</typeparam>
-    /// <param name="value">The array.</param>
-    /// <returns>The Base64 string.</returns>
-    private static string SerializeUnmanagedArray<T>(object value)
-        where T : unmanaged
-        => Convert.ToBase64String(MemoryMarshal.AsBytes<T>((T[])value));
-
-    /// <summary>
-    /// Deserializes an unmanaged array from the Base64 string that <see cref="SerializeUnmanagedArray{T}(object)"/> returns.
-    /// </summary>
-    /// <typeparam name="T">The element type of the array.</typeparam>
-    /// <param name="value">The Base64 string.</param>
-    /// <returns>The array.</returns>
-    private static object DeserializeUnmanagedArray<T>(string value)
-        where T : unmanaged
-        => MemoryMarshal.Cast<byte, T>(Convert.FromBase64String(value)).ToArray();
-
-    /// <summary>
-    /// Holds the serialize and deserialize delegates of one unmanaged type and of arrays of that type.
+    /// Holds the serialize and deserialize delegates of one unmanaged type.
     /// </summary>
     private sealed class UnmanagedCodec
     {
@@ -450,18 +381,10 @@ internal sealed class TestDataSerializer : IXunitSerializer
         /// </summary>
         /// <param name="serialize">Serializes a boxed value to a Base64 string.</param>
         /// <param name="deserialize">Deserializes a boxed value from a Base64 string.</param>
-        /// <param name="serializeArray">Serializes an array to a Base64 string.</param>
-        /// <param name="deserializeArray">Deserializes an array from a Base64 string.</param>
-        public UnmanagedCodec(
-            Func<object, string> serialize,
-            Func<string, object> deserialize,
-            Func<object, string> serializeArray,
-            Func<string, object> deserializeArray)
+        public UnmanagedCodec(Func<object, string> serialize, Func<string, object> deserialize)
         {
             this.Serialize = serialize;
             this.Deserialize = deserialize;
-            this.SerializeArray = serializeArray;
-            this.DeserializeArray = deserializeArray;
         }
 
         /// <summary>
@@ -473,16 +396,6 @@ internal sealed class TestDataSerializer : IXunitSerializer
         /// Gets the delegate that deserializes a boxed value from a Base64 string.
         /// </summary>
         public Func<string, object> Deserialize { get; }
-
-        /// <summary>
-        /// Gets the delegate that serializes an array to a Base64 string.
-        /// </summary>
-        public Func<object, string> SerializeArray { get; }
-
-        /// <summary>
-        /// Gets the delegate that deserializes an array from a Base64 string.
-        /// </summary>
-        public Func<string, object> DeserializeArray { get; }
     }
 
     /// <summary>

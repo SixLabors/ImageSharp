@@ -14,11 +14,11 @@ public class RotateFlipTests
     public static readonly TheoryData<RotateMode, FlipMode> RotateFlipValues
         = new()
         {
-        { RotateMode.None, FlipMode.Vertical },
-        { RotateMode.None, FlipMode.Horizontal },
-        { RotateMode.Rotate90, FlipMode.None },
-        { RotateMode.Rotate180, FlipMode.None },
-        { RotateMode.Rotate270, FlipMode.None },
+            { RotateMode.None, FlipMode.Vertical },
+            { RotateMode.None, FlipMode.Horizontal },
+            { RotateMode.Rotate90, FlipMode.None },
+            { RotateMode.Rotate180, FlipMode.None },
+            { RotateMode.Rotate270, FlipMode.None },
         };
 
     [Theory]

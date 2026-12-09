@@ -4,7 +4,6 @@
 using System.Numerics;
 using SixLabors.ImageSharp.PixelFormats;
 using SixLabors.ImageSharp.Processing;
-using SixLabors.ImageSharp.Processing.Processors.Binarization;
 using SixLabors.ImageSharp.Tests.TestUtilities.ImageComparison;
 
 namespace SixLabors.ImageSharp.Tests.Processing.Processors.Binarization;
@@ -134,8 +133,8 @@ public class BinaryThresholdTest
     public static readonly TheoryData<float> BinaryThresholdValues
         = new()
         {
-        .25F,
-        .75F
+            .25F,
+            .75F
         };
 
     public static readonly string[] CommonTestImages =

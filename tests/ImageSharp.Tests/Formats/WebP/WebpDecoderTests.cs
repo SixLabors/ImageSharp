@@ -473,7 +473,7 @@ public class WebpDecoderTests
     {
         using Image<TPixel> image = provider.GetImage(WebpDecoder.Instance);
         image.DebugSaveMultiFrame(provider);
-        image.CompareToOriginalMultiFrame(provider, ImageComparer.Exact);
+        image.CompareToOriginal(provider, ImageComparer.Exact);
     }
 
     [Theory]

@@ -273,7 +273,7 @@ public class PngMetadataTests
 
         byte[] expectedProfileBytes = expectedProfile.ToByteArray();
 
-        using Image<Rgba32> output = input.EncodeAndDecode<Rgba32>(new PngEncoder());
+        using Image<Rgba32> output = input.RoundTripThroughEncoder<Rgba32>(new PngEncoder());
         IccProfile actualProfile = output.Metadata.IccProfile;
         Assert.NotNull(actualProfile);
 

@@ -498,7 +498,7 @@ public class UniformUnmanagedPoolMemoryAllocatorTests
         allocator.AllocateGroup<byte>(3 * oneMb, 1024).Dispose();
     }
 
-    [ConditionalFact(typeof(Environment), nameof(Environment.Is64BitProcess))]
+    [Fact]
     public void MemoryAllocator_Create_RaisesSingleBufferLimit()
     {
         MemoryAllocator allocator = MemoryAllocator.Create(new MemoryAllocatorOptions
@@ -620,7 +620,7 @@ public class UniformUnmanagedPoolMemoryAllocatorTests
         }
     }
 
-    [ConditionalFact(typeof(Environment), nameof(Environment.Is64BitProcess))]
+    [Fact]
     public void MemoryAllocator_Create_SetHighLimit()
     {
         RemoteExecutor.Invoke(RunTest).Dispose();
@@ -629,7 +629,7 @@ public class UniformUnmanagedPoolMemoryAllocatorTests
             const long threeGB = 3L * (1 << 30);
             MemoryAllocator allocator = MemoryAllocator.Create(new MemoryAllocatorOptions
             {
-                AllocationLimitMegabytes = (int)(threeGB / 1024)
+                AllocationLimitMegabytes = (int)(threeGB / (1024 * 1024))
             });
             using MemoryGroup<byte> memoryGroup = allocator.AllocateGroup<byte>(threeGB, 1024);
             Assert.Equal(threeGB, memoryGroup.TotalLength);

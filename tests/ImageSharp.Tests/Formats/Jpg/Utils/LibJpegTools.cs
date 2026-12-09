@@ -118,7 +118,7 @@ internal static partial class LibJpegTools
                 {
                     for (int x = 0; x < c.WidthInBlocks; x++)
                     {
-                        rdr.Read(buffer, 0, buffer.Length);
+                        rdr.BaseStream.ReadExactly(buffer);
 
                         short[] block = [.. MemoryMarshal.Cast<byte, short>(buffer.AsSpan())];
                         c.MakeBlock(block, y, x);

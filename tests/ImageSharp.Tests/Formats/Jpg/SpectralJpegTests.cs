@@ -51,12 +51,11 @@ public class SpectralJpegTests
         using MemoryStream ms = new(sourceBytes);
         using BufferedReadStream bufferedStream = new(Configuration.Default, ms);
 
-        // internal scan decoder which we substitute to assert spectral correctness
+        // The debug converter keeps the spectral data, so the test can check it.
         DebugSpectralConverter<TPixel> debugConverter = new();
-        using HuffmanScanDecoder scanDecoder = new(bufferedStream, debugConverter, Configuration.Default.MemoryAllocator, cancellationToken: default);
 
         // This would parse entire image
-        decoder.ParseStream(bufferedStream, debugConverter, cancellationToken: TestContext.Current.CancellationToken);
+        decoder.ParseStream(bufferedStream, debugConverter, TestContext.Current.CancellationToken);
         VerifyJpeg.SaveSpectralImage(provider, debugConverter.SpectralData);
     }
 
@@ -81,11 +80,11 @@ public class SpectralJpegTests
         using MemoryStream ms = new(sourceBytes);
         using BufferedReadStream bufferedStream = new(Configuration.Default, ms);
 
-        // internal scan decoder which we substitute to assert spectral correctness
+        // The debug converter keeps the spectral data, so the test can check it.
         DebugSpectralConverter<TPixel> debugConverter = new();
 
         // This would parse entire image
-        decoder.ParseStream(bufferedStream, debugConverter, cancellationToken: TestContext.Current.CancellationToken);
+        decoder.ParseStream(bufferedStream, debugConverter, TestContext.Current.CancellationToken);
 
         // Actual verification
         this.VerifySpectralCorrectnessImpl(libJpegData, debugConverter.SpectralData);

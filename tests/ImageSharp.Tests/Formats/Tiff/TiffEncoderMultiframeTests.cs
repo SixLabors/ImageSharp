@@ -94,13 +94,8 @@ public class TiffEncoderMultiframeTests : TiffEncoderBaseTester
             Compression = TiffCompression.Deflate
         };
 
-        using (MemoryStream ms = new())
+        using (Image<Rgba32> output = image.RoundTripThroughEncoder<Rgba32>(encoder))
         {
-            image.Save(ms, encoder);
-
-            ms.Position = 0;
-            using Image<Rgba32> output = Image.Load<Rgba32>(ms);
-
             Assert.Equal(3, output.Frames.Count);
 
             ImageFrame<Rgba32> frame1 = output.Frames[1];
@@ -110,7 +105,7 @@ public class TiffEncoderMultiframeTests : TiffEncoderBaseTester
             Assert.Equal(Color.Yellow.ToPixel<Rgba32>(), frame2[10, 10]);
 
             Assert.Equal(TiffCompression.Deflate, frame1.Metadata.GetTiffMetadata().Compression);
-            Assert.Equal(TiffCompression.Deflate, frame1.Metadata.GetTiffMetadata().Compression);
+            Assert.Equal(TiffCompression.Deflate, frame2.Metadata.GetTiffMetadata().Compression);
 
             Assert.Equal(TiffPhotometricInterpretation.Rgb, frame1.Metadata.GetTiffMetadata().PhotometricInterpretation);
             Assert.Equal(TiffPhotometricInterpretation.Rgb, frame2.Metadata.GetTiffMetadata().PhotometricInterpretation);
@@ -150,13 +145,8 @@ public class TiffEncoderMultiframeTests : TiffEncoderBaseTester
             Compression = TiffCompression.Lzw
         };
 
-        using (MemoryStream ms = new())
+        using (Image<Rgba32> output = image.RoundTripThroughEncoder<Rgba32>(encoder))
         {
-            image.Save(ms, encoder);
-
-            ms.Position = 0;
-            using Image<Rgba32> output = Image.Load<Rgba32>(ms);
-
             Assert.Equal(3, output.Frames.Count);
 
             ImageFrame<Rgba32> frame0 = output.Frames[0];
@@ -169,7 +159,7 @@ public class TiffEncoderMultiframeTests : TiffEncoderBaseTester
 
             Assert.Equal(TiffCompression.Lzw, frame0.Metadata.GetTiffMetadata().Compression);
             Assert.Equal(TiffCompression.Lzw, frame1.Metadata.GetTiffMetadata().Compression);
-            Assert.Equal(TiffCompression.Lzw, frame1.Metadata.GetTiffMetadata().Compression);
+            Assert.Equal(TiffCompression.Lzw, frame2.Metadata.GetTiffMetadata().Compression);
 
             Assert.Equal(TiffPhotometricInterpretation.PaletteColor, frame0.Metadata.GetTiffMetadata().PhotometricInterpretation);
             Assert.Equal(TiffPhotometricInterpretation.PaletteColor, frame1.Metadata.GetTiffMetadata().PhotometricInterpretation);

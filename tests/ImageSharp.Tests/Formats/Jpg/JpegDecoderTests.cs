@@ -41,23 +41,6 @@ public partial class JpegDecoderTests
         return ImageComparer.Tolerant(tolerance);
     }
 
-    private static bool SkipTest(ITestImageProvider provider)
-    {
-        string[] largeImagesToSkipOn32Bit =
-        [
-            TestImages.Jpeg.Baseline.Jpeg420Exif,
-                TestImages.Jpeg.Issues.MissingFF00ProgressiveBedroom159,
-                TestImages.Jpeg.Issues.BadZigZagProgressive385,
-                TestImages.Jpeg.Issues.NoEoiProgressive517,
-                TestImages.Jpeg.Issues.BadRstProgressive518,
-                TestImages.Jpeg.Issues.InvalidEOI695,
-                TestImages.Jpeg.Issues.ExifResizeOutOfRange696,
-                TestImages.Jpeg.Issues.ExifGetString750Transform
-        ];
-
-        return !TestEnvironment.Is64BitProcess && largeImagesToSkipOn32Bit.Contains(provider.SourceFileOrDescription);
-    }
-
     public JpegDecoderTests(ITestOutputHelper output) => this.Output = output;
 
     private ITestOutputHelper Output { get; }

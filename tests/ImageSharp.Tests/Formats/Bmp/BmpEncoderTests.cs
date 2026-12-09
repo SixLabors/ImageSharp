@@ -57,7 +57,7 @@ public partial class BmpEncoderTests
         TestFile testFile = TestFile.Create(imagePath);
         using Image<Rgba32> input = testFile.CreateRgba32Image();
         BmpMetadata inputMetadata = input.Metadata.GetBmpMetadata();
-        using Image<Rgba32> output = input.EncodeAndDecode<Rgba32>(BmpEncoder);
+        using Image<Rgba32> output = input.RoundTripThroughEncoder<Rgba32>(BmpEncoder);
         BmpMetadata outputMetadata = output.Metadata.GetBmpMetadata();
 
         // The output table has one entry for each index value, and the source entries come first in the same order.
@@ -73,7 +73,7 @@ public partial class BmpEncoderTests
     {
         TestFile testFile = TestFile.Create(imagePath);
         using Image<Rgba32> input = testFile.CreateRgba32Image();
-        using Image<Rgba32> output = input.EncodeAndDecode<Rgba32>(BmpEncoder);
+        using Image<Rgba32> output = input.RoundTripThroughEncoder<Rgba32>(BmpEncoder);
         ImageMetadata meta = output.Metadata;
         Assert.Equal(xResolution, meta.HorizontalResolution);
         Assert.Equal(yResolution, meta.VerticalResolution);
@@ -86,7 +86,7 @@ public partial class BmpEncoderTests
     {
         TestFile testFile = TestFile.Create(imagePath);
         using Image<Rgba32> input = testFile.CreateRgba32Image();
-        using Image<Rgba32> output = input.EncodeAndDecode<Rgba32>(BmpEncoder);
+        using Image<Rgba32> output = input.RoundTripThroughEncoder<Rgba32>(BmpEncoder);
         BmpMetadata meta = output.Metadata.GetBmpMetadata();
 
         Assert.Equal(bmpBitsPerPixel, meta.BitsPerPixel);
@@ -108,7 +108,7 @@ public partial class BmpEncoderTests
         metadata.BitsPerPixel = bitsPerPixel;
         metadata.ColorTable = NearColorPalette.Palette;
 
-        using Image<Rgba32> output = image.EncodeAndDecode<Rgba32>(BmpEncoder);
+        using Image<Rgba32> output = image.RoundTripThroughEncoder<Rgba32>(BmpEncoder);
 
         ImageComparer.Exact.VerifySimilarity(image, output);
     }
@@ -123,7 +123,7 @@ public partial class BmpEncoderTests
     {
         TestFile testFile = TestFile.Create(imagePath);
         using Image<Rgba32> input = testFile.CreateRgba32Image();
-        using Image<Rgba32> output = input.EncodeAndDecode<Rgba32>(new BmpEncoder { ColorType = encoderColorType });
+        using Image<Rgba32> output = input.RoundTripThroughEncoder<Rgba32>(new BmpEncoder { ColorType = encoderColorType });
         BmpMetadata meta = output.Metadata.GetBmpMetadata();
 
         Assert.Equal(BmpBitsPerPixel.Bit16, meta.BitsPerPixel);
@@ -144,7 +144,7 @@ public partial class BmpEncoderTests
         // As in the PNG encoder, the color type takes precedence. A depth that does not fit the color type falls back to
         // the default depth of the color type.
         using Image<Rgba32> input = TestFile.Create(Car).CreateRgba32Image();
-        using Image<Rgba32> output = input.EncodeAndDecode<Rgba32>(new BmpEncoder { ColorType = colorType, BitsPerPixel = bitsPerPixel });
+        using Image<Rgba32> output = input.RoundTripThroughEncoder<Rgba32>(new BmpEncoder { ColorType = colorType, BitsPerPixel = bitsPerPixel });
         BmpMetadata meta = output.Metadata.GetBmpMetadata();
 
         Assert.Equal(colorType, meta.ColorType);
@@ -247,16 +247,7 @@ public partial class BmpEncoderTests
     public void Encode_4Bit_Works<TPixel>(
         TestImageProvider<TPixel> provider,
         BmpBitsPerPixel bitsPerPixel)
-        where TPixel : unmanaged, IPixel<TPixel>
-    {
-        // Oddly the difference only happens locally but we'll not test for that.
-        // I suspect the issue is with the reference codec.
-        ImageComparer comparer = TestEnvironment.IsFramework
-            ? ImageComparer.TolerantPercentage(0.0161F)
-            : ImageComparer.Exact;
-
-        TestBmpEncoderCore(provider, bitsPerPixel, BmpColorType.Palette, null, comparer);
-    }
+        where TPixel : unmanaged, IPixel<TPixel> => TestBmpEncoderCore(provider, bitsPerPixel, BmpColorType.Palette);
 
     [Theory]
     [WithFile(Bit2, PixelTypes.Rgba32, BmpBitsPerPixel.Bit2)]
@@ -267,15 +258,12 @@ public partial class BmpEncoderTests
     {
         // arrange
         BmpEncoder encoder = new() { BitsPerPixel = bitsPerPixel, ColorType = BmpColorType.Palette };
-        using MemoryStream memoryStream = new();
         using Image<TPixel> input = provider.GetImage(BmpDecoder.Instance);
 
         // act
-        encoder.Encode(input, memoryStream);
-        memoryStream.Position = 0;
+        using Image<TPixel> actual = input.RoundTripThroughEncoder<TPixel>(encoder);
 
         // assert
-        using Image<TPixel> actual = Image.Load<TPixel>(memoryStream);
         ImageSimilarityReport similarityReport = ImageComparer.Exact.CompareImagesOrFrames(input, actual);
         Assert.True(similarityReport.IsEmpty, "encoded image does not match reference image");
     }
@@ -401,7 +389,7 @@ public partial class BmpEncoderTests
     {
         using Image<Rgba32> decoded = Image.Load<Rgba32>(TestFile.Create(imagePath).Bytes);
 
-        using Image<Rgba32> output = decoded.EncodeAndDecode<Rgba32>(new BmpEncoder());
+        using Image<Rgba32> output = decoded.RoundTripThroughEncoder<Rgba32>(new BmpEncoder());
 
         ImageComparer.Exact.VerifySimilarity(decoded, output);
     }
@@ -445,7 +433,8 @@ public partial class BmpEncoderTests
         using Image<Rgba32> decoded = Image.Load<Rgba32>(TestFile.Create(IccProfile).Bytes);
         Assert.NotNull(decoded.Metadata.IccProfile);
 
-        using Image<Rgba32> output = decoded.EncodeAndDecode<Rgba32>(new BmpEncoder { BitsPerPixel = BmpBitsPerPixel.Bit32, ColorType = BmpColorType.Bgr });
+        using Image<Rgba32> output = decoded.RoundTripThroughEncoder<Rgba32>(
+            new BmpEncoder { BitsPerPixel = BmpBitsPerPixel.Bit32, ColorType = BmpColorType.Bgr });
 
         // The decoder and the encoder convert the colors through the ICC profile, so the test compares the alpha channel
         // only. Each pixel is opaque.
@@ -633,11 +622,6 @@ public partial class BmpEncoderTests
     public void Encode_8BitColor_WithWuQuantizer<TPixel>(TestImageProvider<TPixel> provider)
         where TPixel : unmanaged, IPixel<TPixel>
     {
-        if (!TestEnvironment.Is64BitProcess)
-        {
-            return;
-        }
-
         using Image<TPixel> image = provider.GetImage();
         BmpEncoder encoder = new()
         {
@@ -666,11 +650,6 @@ public partial class BmpEncoderTests
     public void Encode_8BitColor_WithHexadecatreeQuantizer<TPixel>(TestImageProvider<TPixel> provider)
         where TPixel : unmanaged, IPixel<TPixel>
     {
-        if (!TestEnvironment.Is64BitProcess)
-        {
-            return;
-        }
-
         using Image<TPixel> image = provider.GetImage();
         BmpEncoder encoder = new()
         {
@@ -708,7 +687,7 @@ public partial class BmpEncoderTests
         ImageSharp.Metadata.Profiles.Icc.IccProfile expectedProfile = input.Metadata.IccProfile;
         byte[] expectedProfileBytes = expectedProfile.ToByteArray();
 
-        using Image<Rgba32> output = input.EncodeAndDecode<Rgba32>(new BmpEncoder());
+        using Image<Rgba32> output = input.RoundTripThroughEncoder<Rgba32>(new BmpEncoder());
         ImageSharp.Metadata.Profiles.Icc.IccProfile actualProfile = output.Metadata.IccProfile;
         byte[] actualProfileBytes = actualProfile.ToByteArray();
 
@@ -748,17 +727,14 @@ public partial class BmpEncoderTests
     {
         using Image<TPixel> image = provider.GetImage();
 
-        using MemoryStream reencodedStream = new();
         BmpEncoder encoder = new()
         {
             BitsPerPixel = bitsPerPixel,
             ColorType = BmpColorType.Palette,
             Quantizer = KnownQuantizers.Hexadecatree
         };
-        image.SaveAsBmp(reencodedStream, encoder);
-        reencodedStream.Seek(0, SeekOrigin.Begin);
 
-        using Image<TPixel> reencodedImage = Image.Load<TPixel>(reencodedStream);
+        using Image<TPixel> reencodedImage = image.RoundTripThroughEncoder<TPixel>(encoder);
 
         reencodedImage.DebugSave(provider);
 
@@ -797,12 +773,9 @@ public partial class BmpEncoderTests
         });
 
         // act
-        using MemoryStream memStream = new();
-        image.Save(memStream, encoder);
+        using Image<Rgba32> actual = image.RoundTripThroughEncoder<Rgba32>(encoder);
 
         // assert
-        memStream.Position = 0;
-        using Image<Rgba32> actual = Image.Load<Rgba32>(memStream);
         Rgba32 expectedColor = Color.Blue.ToPixel<Rgba32>();
 
         actual.ProcessPixelRows(accessor =>

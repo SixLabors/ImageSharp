@@ -14,9 +14,9 @@ on:
     types: [ opened, synchronize, reopened ]
 
 # A new push to a pull request cancels the older run of that pull request, because the new run tests the newer code.
-# Pushes to branches and tags use one group per commit, so their runs never cancel.
+# Each push to a branch or tag uses its run ID as the group, so these runs never share a group, wait or cancel.
 concurrency:
-  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.sha }}
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.run_id }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
@@ -245,16 +245,6 @@ jobs:
         env:
           SIXLABORS_TESTING_PREVIEW: True
 
-      # Record the memory, swap and CPU load of the macOS runner every 15 seconds while the tests run.
-      # The sampler keeps running after this step. The runner stops it when the job ends.
-      - name: Start macOS Resource Sampler
-        if: ${{ runner.os == 'macOS' }}
-        shell: bash
-        run: |
-          mkdir -p tests/TestTimings
-          sysctl hw.memsize hw.ncpu hw.perflevel0.physicalcpu hw.perflevel1.physicalcpu > tests/TestTimings/macos_resources.txt 2>&1 || true
-          nohup bash -c 'while true; do echo "=== $(date -u +%H:%M:%S)"; sysctl vm.swapusage; memory_pressure -Q; vm_stat | head -8; uptime; sleep 15; done' >> tests/TestTimings/macos_resources.txt 2>&1 &
-
       - name: DotNet Test
         if: ${{ matrix.options.sdk-preview != true }}
         shell: pwsh
@@ -287,12 +277,12 @@ jobs:
         with:
           name: actual_output_${{ runner.os }}_${{ runner.arch }}_${{ matrix.options.framework }}${{ matrix.options.runtime }}.zip
           # ActualOutput holds the images that the tests write and the test runner log from ci-test.ps1.
-          # TestResults is the default results folder of dotnet test. When the test process crashes, --blame
-          # writes a sequence file there that lists the tests that ran before the crash.
+          # TestTimings is the results folder that ci-test.ps1 gives to dotnet test. When the test process crashes, --blame
+          # writes a sequence file under this folder that lists the tests that ran before the crash.
           # Runtime dumps and crash reports record the failing native and managed frames of child processes.
           path: |
             tests/Images/ActualOutput/
-            tests/ImageSharp.Tests/TestResults/
+            tests/TestTimings/
             ${{ runner.temp }}/imagesharp-*
 
       - name: Export Test Timings

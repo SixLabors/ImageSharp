@@ -98,9 +98,7 @@ public class PbmDecoderTests
     {
         using Image<TPixel> image = provider.GetImage();
         image.DebugSave(provider, extension: extension);
-
-        bool isGrayscale = extension is "pgm" or "pbm";
-        image.CompareToReferenceOutput(provider, grayscale: isGrayscale);
+        image.CompareToReferenceOutput(provider);
     }
 
     [Theory]

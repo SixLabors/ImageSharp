@@ -1014,11 +1014,7 @@ public class GifDecoderTests
             third[i, 0] = green;
         }
 
-        using MemoryStream stream = new();
-        image.Save(stream, new GifEncoder());
-        stream.Position = 0;
-
-        using Image<Rgba32> output = Image.Load<Rgba32>(stream);
+        using Image<Rgba32> output = image.RoundTripThroughEncoder<Rgba32>(new GifEncoder());
         Assert.Equal(3, output.Frames.Count);
         Assert.Equal(blue, output.Frames[1][0, 3]);
         Assert.Equal(0, output.Frames[1][3, 3].A);

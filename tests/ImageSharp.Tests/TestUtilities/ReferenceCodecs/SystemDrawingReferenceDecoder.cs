@@ -32,6 +32,7 @@ public class SystemDrawingReferenceDecoder : ImageDecoder
         };
     }
 
+    /// <inheritdoc/>
     protected override Image<TPixel> Decode<TPixel>(DecoderOptions options, Stream stream, CancellationToken cancellationToken)
     {
         // Bitmap(Stream) leaves embedded ICC color correction disabled. Its RGB values then belong to the source profile.
@@ -40,7 +41,9 @@ public class SystemDrawingReferenceDecoder : ImageDecoder
         using SDBitmap sourceBitmap = new(stream, useIcm: true);
         if (sourceBitmap.PixelFormat == System.Drawing.Imaging.PixelFormat.Format32bppArgb)
         {
-            return SystemDrawingBridge.From32bppArgbSystemDrawingBitmap<TPixel>(sourceBitmap);
+            return ReferenceCodecUtilities.EnsureDecodedMetadata(
+                SystemDrawingBridge.From32bppArgbSystemDrawingBitmap<TPixel>(sourceBitmap),
+                this.imageFormat);
         }
 
         using SDBitmap convertedBitmap = new(

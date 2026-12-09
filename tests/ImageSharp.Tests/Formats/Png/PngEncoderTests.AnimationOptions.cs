@@ -47,8 +47,7 @@ public partial class PngEncoderTests
 
         using MemoryStream expected = new();
         reference.Save(expected, referenceEncoder);
-        using MemoryStream encoded = new(File.ReadAllBytes(provider.Utility.SaveTestOutputFile(source, "png", encoder, $"{colorType}_{animateRootFrame}")));
-        byte[] file = encoded.ToArray();
+        byte[] file = File.ReadAllBytes(provider.Utility.SaveTestOutputFile(source, "png", encoder, $"{colorType}_{animateRootFrame}"));
 
         // Encoder options must produce the same file as matching metadata with the options unset.
         Assert.Equal(expected.ToArray(), file);

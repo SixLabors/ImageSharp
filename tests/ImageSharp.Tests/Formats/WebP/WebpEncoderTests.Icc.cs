@@ -59,11 +59,11 @@ public partial class WebpEncoderTests
 
         using MemoryStream reference = new();
         expected.Save(reference, encoder);
-        using MemoryStream encoded = new(File.ReadAllBytes(provider.Utility.SaveTestOutputFile(source, "webp", encoder, $"{fileFormat}_{skipMetadata}")));
+        byte[] encoded = File.ReadAllBytes(provider.Utility.SaveTestOutputFile(source, "webp", encoder, $"{fileFormat}_{skipMetadata}"));
 
-        ImageInfo info = Image.Identify(encoded.ToArray());
+        ImageInfo info = Image.Identify(encoded);
         using Image<RgbaVector> expectedPixels = DecodeProfileReference(reference, profile, provider.Configuration);
-        using Image<RgbaVector> actual = Image.Load<RgbaVector>(encoded.ToArray());
+        using Image<RgbaVector> actual = Image.Load<RgbaVector>(encoded);
 
         Assert.Equal(profile.ToByteArray(), Assert.IsType<IccProfile>(info.Metadata.IccProfile).ToByteArray());
         ImageComparer.Exact.VerifySimilarity(expectedPixels, actual);
@@ -71,7 +71,7 @@ public partial class WebpEncoderTests
         using MemoryStream repeated = new();
         source.Save(repeated, encoder);
 
-        Assert.Equal(encoded.ToArray(), repeated.ToArray());
+        Assert.Equal(encoded, repeated.ToArray());
         ImageComparer.Exact.VerifySimilarity(unchanged, source);
         Assert.Same(profile, source.Frames.RootFrame.Metadata.IccProfile);
         Assert.Same(imageProfile, source.Metadata.IccProfile);
@@ -132,9 +132,9 @@ public partial class WebpEncoderTests
 
         using MemoryStream reference = new();
         expected.Save(reference, referenceEncoder);
-        using MemoryStream encoded = new(File.ReadAllBytes(provider.Utility.SaveTestOutputFile(source, "webp", encoder, $"{fileFormat}_{overrideBackground}")));
+        byte[] encoded = File.ReadAllBytes(provider.Utility.SaveTestOutputFile(source, "webp", encoder, $"{fileFormat}_{overrideBackground}"));
         using Image<RgbaVector> expectedPixels = DecodeProfileReference(reference, profile, provider.Configuration);
-        using Image<RgbaVector> actual = Image.Load<RgbaVector>(encoded.ToArray());
+        using Image<RgbaVector> actual = Image.Load<RgbaVector>(encoded);
 
         Assert.Equal(source.Frames.Count, actual.Frames.Count);
         Assert.Equal(profile.ToByteArray(), Assert.IsType<IccProfile>(actual.Metadata.IccProfile).ToByteArray());

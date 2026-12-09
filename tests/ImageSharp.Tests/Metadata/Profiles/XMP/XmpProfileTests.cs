@@ -3,7 +3,6 @@
 
 using System.Text;
 using System.Xml.Linq;
-using SixLabors.ImageSharp.Formats;
 using SixLabors.ImageSharp.Formats.Gif;
 using SixLabors.ImageSharp.Formats.Jpeg;
 using SixLabors.ImageSharp.Formats.Png;
@@ -135,7 +134,7 @@ public class XmpProfileTests
         GifEncoder encoder = new();
 
         // act
-        using Image<Rgba32> reloadedImage = image.EncodeAndDecode<Rgba32>(encoder);
+        using Image<Rgba32> reloadedImage = image.RoundTripThroughEncoder<Rgba32>(encoder);
 
         // assert
         XmpProfile actual = reloadedImage.Metadata.XmpProfile ?? reloadedImage.Frames.RootFrame.Metadata.XmpProfile;
@@ -153,7 +152,7 @@ public class XmpProfileTests
         JpegEncoder encoder = new();
 
         // act
-        using Image<Rgba32> reloadedImage = image.EncodeAndDecode<Rgba32>(encoder);
+        using Image<Rgba32> reloadedImage = image.RoundTripThroughEncoder<Rgba32>(encoder);
 
         // assert
         XmpProfile actual = reloadedImage.Metadata.XmpProfile ?? reloadedImage.Frames.RootFrame.Metadata.XmpProfile;
@@ -171,7 +170,7 @@ public class XmpProfileTests
         JpegEncoder encoder = new();
 
         // act
-        using Image<Rgba32> reloadedImage = image.EncodeAndDecode<Rgba32>(encoder);
+        using Image<Rgba32> reloadedImage = image.RoundTripThroughEncoder<Rgba32>(encoder);
 
         // assert
         XmpProfile actual = reloadedImage.Metadata.XmpProfile ?? reloadedImage.Frames.RootFrame.Metadata.XmpProfile;
@@ -189,7 +188,7 @@ public class XmpProfileTests
         PngEncoder encoder = new();
 
         // act
-        using Image<Rgba32> reloadedImage = image.EncodeAndDecode<Rgba32>(encoder);
+        using Image<Rgba32> reloadedImage = image.RoundTripThroughEncoder<Rgba32>(encoder);
 
         // assert
         XmpProfile actual = reloadedImage.Metadata.XmpProfile ?? reloadedImage.Frames.RootFrame.Metadata.XmpProfile;
@@ -207,7 +206,7 @@ public class XmpProfileTests
         TiffEncoder encoder = new();
 
         // act
-        using Image<Rgba32> reloadedImage = image.EncodeAndDecode<Rgba32>(encoder);
+        using Image<Rgba32> reloadedImage = image.RoundTripThroughEncoder<Rgba32>(encoder);
 
         // assert
         XmpProfile actual = reloadedImage.Metadata.XmpProfile ?? reloadedImage.Frames.RootFrame.Metadata.XmpProfile;
@@ -225,7 +224,7 @@ public class XmpProfileTests
         WebpEncoder encoder = new();
 
         // act
-        using Image<Rgba32> reloadedImage = image.EncodeAndDecode<Rgba32>(encoder);
+        using Image<Rgba32> reloadedImage = image.RoundTripThroughEncoder<Rgba32>(encoder);
 
         // assert
         XmpProfile actual = reloadedImage.Metadata.XmpProfile ?? reloadedImage.Frames.RootFrame.Metadata.XmpProfile;

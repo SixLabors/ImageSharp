@@ -1604,7 +1604,7 @@ public abstract class PixelOperationsTests<TPixel> : MeasureFixture
             {
                 Span<Vector4> expected = MemoryMarshal.Cast<TDest, Vector4>(this.ExpectedDestBuffer.AsSpan());
                 Span<Vector4> actual = MemoryMarshal.Cast<TDest, Vector4>(this.ActualDestBuffer.GetSpan());
-                ApproximateFloatComparer comparer = new(TestEnvironment.Is64BitProcess ? 0.0001F : 0.001F);
+                ApproximateFloatComparer comparer = new(0.0001F);
 
                 for (int i = 0; i < count; i++)
                 {
@@ -1618,7 +1618,7 @@ public abstract class PixelOperationsTests<TPixel> : MeasureFixture
 
                 if (IsComplexPixel())
                 {
-                    ApproximateFloatComparer comparer = new(TestEnvironment.Is64BitProcess ? 0.0001F : 0.001F);
+                    ApproximateFloatComparer comparer = new(0.0001F);
 
                     for (int i = 0; i < count; i++)
                     {

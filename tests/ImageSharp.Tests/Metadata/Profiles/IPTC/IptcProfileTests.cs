@@ -11,17 +11,7 @@ namespace SixLabors.ImageSharp.Tests.Metadata.Profiles.IPTC;
 
 public class IptcProfileTests
 {
-    public static TheoryData<IptcTag> AllIptcTags()
-    {
-        TheoryData<IptcTag> data = new();
-
-        foreach (IptcTag tag in Enum.GetValues<IptcTag>())
-        {
-            data.Add(tag);
-        }
-
-        return data;
-    }
+    public static TheoryData<IptcTag> AllIptcTags() => new(Enum.GetValues<IptcTag>());
 
     [Fact]
     public void IptcProfile_WithUtf8Data_WritesEnvelopeRecord_Works()
@@ -110,10 +100,10 @@ public class IptcProfileTests
 
         // act
         using Image<Rgba32> firstClone = image.Clone();
-        using Image<Rgba32> once = WriteAndReadJpeg(firstClone);
+        using Image<Rgba32> once = firstClone.RoundTripThroughEncoder<Rgba32>(new JpegEncoder());
 
         using Image<Rgba32> secondClone = once.Clone();
-        using Image<Rgba32> twice = WriteAndReadJpeg(secondClone);
+        using Image<Rgba32> twice = secondClone.RoundTripThroughEncoder<Rgba32>(new JpegEncoder());
 
         // assert
         IptcProfile actual = twice.Metadata.IptcProfile;
@@ -320,7 +310,7 @@ public class IptcProfileTests
         image.Metadata.IptcProfile = iptcProfile;
 
         // act
-        using Image<Rgba32> reloadedImage = WriteAndReadJpeg(image);
+        using Image<Rgba32> reloadedImage = image.RoundTripThroughEncoder<Rgba32>(new JpegEncoder());
 
         // assert
         IptcProfile actual = reloadedImage.Metadata.IptcProfile;
@@ -468,19 +458,5 @@ public class IptcProfileTests
         Assert.True(
             values.Contains(new IptcValue(tag, System.Text.Encoding.UTF8.GetBytes(value), false)),
             $"expected iptc value '{value}' was not found for tag '{tag}'");
-    }
-
-    /// <summary>
-    /// Saves a JPEG and decodes it without disposing the caller's source image.
-    /// </summary>
-    /// <param name="image">The source image. The caller retains ownership.</param>
-    /// <returns>The decoded image. The caller must dispose it.</returns>
-    private static Image<Rgba32> WriteAndReadJpeg(Image<Rgba32> image)
-    {
-        using MemoryStream memStream = new();
-        image.SaveAsJpeg(memStream);
-
-        memStream.Position = 0;
-        return Image.Load<Rgba32>(memStream);
     }
 }

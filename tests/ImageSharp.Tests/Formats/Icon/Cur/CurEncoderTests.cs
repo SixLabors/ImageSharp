@@ -26,16 +26,12 @@ public partial class CurEncoderTests
         where TPixel : unmanaged, IPixel<TPixel>
     {
         using Image<TPixel> image = provider.GetImage(CurDecoder.Instance);
-        using MemoryStream memStream = new();
         image.DebugSaveMultiFrame(provider);
 
-        image.Save(memStream, Encoder);
-        memStream.Seek(0, SeekOrigin.Begin);
-
-        using Image<TPixel> encoded = Image.Load<TPixel>(memStream);
+        using Image<TPixel> encoded = image.RoundTripThroughEncoder<TPixel>(Encoder);
         encoded.DebugSaveMultiFrame(provider, appendPixelTypeToFileName: false);
 
-        encoded.CompareToOriginalMultiFrame(provider, ImageComparer.Exact, CurDecoder.Instance);
+        encoded.CompareToOriginal(provider, ImageComparer.Exact, CurDecoder.Instance);
     }
 
     [Theory]
@@ -44,16 +40,12 @@ public partial class CurEncoderTests
         where TPixel : unmanaged, IPixel<TPixel>
     {
         using Image<TPixel> image = provider.GetImage(IcoDecoder.Instance);
-        using MemoryStream memStream = new();
 
-        image.Save(memStream, Encoder);
-        memStream.Seek(0, SeekOrigin.Begin);
-
-        using Image<TPixel> encoded = Image.Load<TPixel>(memStream);
+        using Image<TPixel> encoded = image.RoundTripThroughEncoder<TPixel>(Encoder);
         encoded.DebugSaveMultiFrame(provider);
 
         // Color palettes are not preserved when transcoding.
-        encoded.CompareToOriginalMultiFrame(provider, ImageComparer.TolerantPercentage(.05F), IcoDecoder.Instance);
+        encoded.CompareToOriginal(provider, ImageComparer.TolerantPercentage(.05F), IcoDecoder.Instance);
 
         for (int i = 0; i < image.Frames.Count; i++)
         {
@@ -98,12 +90,9 @@ public partial class CurEncoderTests
         });
 
         // act
-        using MemoryStream memStream = new();
-        image.Save(memStream, encoder);
+        using Image<Rgba32> actual = image.RoundTripThroughEncoder<Rgba32>(encoder);
 
         // assert
-        memStream.Position = 0;
-        using Image<Rgba32> actual = Image.Load<Rgba32>(memStream);
         Rgba32 expectedColor = Color.Blue.ToPixel<Rgba32>();
 
         actual.ProcessPixelRows(accessor =>
@@ -146,11 +135,7 @@ public partial class CurEncoderTests
             Quantizer = new WuQuantizer(new QuantizerOptions { MaxColors = 2 })
         };
 
-        using MemoryStream stream = new();
-        image.Save(stream, encoder);
-        stream.Position = 0;
-
-        using Image<Rgba32> decoded = Image.Load<Rgba32>(stream);
+        using Image<Rgba32> decoded = image.RoundTripThroughEncoder<Rgba32>(encoder);
         HashSet<Rgba32> colors = [];
         for (int x = 0; x < decoded.Width; x++)
         {

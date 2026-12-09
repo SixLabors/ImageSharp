@@ -137,7 +137,7 @@ public partial class TiffEncoderTests
 
                 using MemoryStream encoded = new(File.ReadAllBytes(provider.Utility.SaveTestOutputFile(
                     source, "tiff", encoder, $"Output_Cmyk_{depth}_{compression}")));
-                encoded.Position = 0;
+
                 using Image<RgbaVector> expected = ReferenceDecoder.Decode<RgbaVector>(DecoderOptions.Default, encoded);
                 encoded.Position = 0;
                 using Image<RgbaVector> actual = Image.Load<RgbaVector>(encoded);

@@ -125,8 +125,8 @@ public class TestEnvironmentTests
             Assert.False(true);
         }
 
-        // The remote process fails on purpose. CI enables a crash dump for every failing process. On the macOS runners this test
-        // took 61 s, the remote timeout, and 1 s on Linux. Disable the dump for this expected failure only.
+        // The remote process fails on purpose. CI enables a crash dump for every failing process. On macOS the dump can take
+        // longer than the remote timeout, so the test waits for the full timeout. Disable the dump for this expected failure only.
         ProcessStartInfo startInfo = new();
         startInfo.Environment["DOTNET_DbgEnableMiniDump"] = "0";
         startInfo.Environment["DOTNET_EnableCrashReport"] = "0";

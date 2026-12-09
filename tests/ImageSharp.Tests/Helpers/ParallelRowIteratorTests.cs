@@ -3,7 +3,6 @@
 
 using System.Numerics;
 using System.Runtime.CompilerServices;
-using Castle.Core.Configuration;
 using SixLabors.ImageSharp.Advanced;
 using SixLabors.ImageSharp.Memory;
 using SixLabors.ImageSharp.PixelFormats;
@@ -528,9 +527,6 @@ public class ParallelRowIteratorTests
 
         public TestRowIntervalOperation(Action<RowInterval> action)
             => this.action = action;
-
-        public static int GetRequiredBufferLength(Rectangle bounds)
-            => bounds.Width;
 
         public void Invoke(in RowInterval rows) => this.action(rows);
     }

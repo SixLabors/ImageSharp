@@ -58,12 +58,12 @@ public partial class BmpEncoderTests
             using MemoryStream reference = new();
             expected.Save(reference, encoder);
 
-            using MemoryStream encoded = new(File.ReadAllBytes(provider.Utility.SaveTestOutputFile(source, "bmp", encoder, $"{bitsPerPixel}_{skipMetadata}")));
+            byte[] encoded = File.ReadAllBytes(provider.Utility.SaveTestOutputFile(source, "bmp", encoder, $"{bitsPerPixel}_{skipMetadata}"));
 
-            ImageInfo info = Image.Identify(encoded.ToArray());
+            ImageInfo info = Image.Identify(encoded);
             using Image<RgbaVector> expectedSamples = Image.Load<RgbaVector>(reference.ToArray());
             decodeConverter.Convert(expectedSamples);
-            using Image<RgbaVector> actual = Image.Load<RgbaVector>(encoded.ToArray());
+            using Image<RgbaVector> actual = Image.Load<RgbaVector>(encoded);
 
             Assert.Equal(profile.ToByteArray(), info.Metadata.IccProfile.ToByteArray());
             Assert.Equal(BmpInfoHeaderType.WinVersion5, info.Metadata.GetBmpMetadata().InfoHeaderType);
@@ -72,7 +72,7 @@ public partial class BmpEncoderTests
 
             using MemoryStream repeated = new();
             source.Save(repeated, encoder);
-            Assert.Equal(encoded.ToArray(), repeated.ToArray());
+            Assert.Equal(encoded, repeated.ToArray());
 
             ImageComparer.Exact.VerifySimilarity(unchanged, source);
             Assert.Same(profile, source.Frames.RootFrame.Metadata.IccProfile);
@@ -124,10 +124,9 @@ public partial class BmpEncoderTests
         decodeConverter.Convert(expected);
         source.Metadata.IccProfile = profile;
 
-        using MemoryStream encoded = new(File.ReadAllBytes(provider.Utility.SaveTestOutputFile(source, "bmp", encoder, bitsPerPixel)));
+        byte[] encodedBytes = File.ReadAllBytes(provider.Utility.SaveTestOutputFile(source, "bmp", encoder, bitsPerPixel));
 
         byte[] referenceBytes = unprofiled.ToArray();
-        byte[] encodedBytes = encoded.ToArray();
         BmpFileHeader referenceHeader = BmpFileHeader.Parse(referenceBytes);
         BmpFileHeader encodedHeader = BmpFileHeader.Parse(encodedBytes);
         ImageInfo info = Image.Identify(encodedBytes);

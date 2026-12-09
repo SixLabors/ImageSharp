@@ -53,23 +53,11 @@ public class DitherTests
 
     private static IDither DefaultErrorDiffuser => KnownDitherings.Atkinson;
 
-    /// <summary>
-    /// The output is visually correct old 32bit runtime,
-    /// but it is very different because of floating point inaccuracies.
-    /// </summary>
-    private static readonly bool SkipAllDitherTests =
-        !TestEnvironment.Is64BitProcess && TestEnvironment.NetCoreVersion == null;
-
     [Theory]
     [WithFile(TestImages.Png.CalliphoraPartial, PixelTypes.Rgba32)]
     public void ApplyDiffusionFilterInBox<TPixel>(TestImageProvider<TPixel> provider)
         where TPixel : unmanaged, IPixel<TPixel>
     {
-        if (SkipAllDitherTests)
-        {
-            return;
-        }
-
         provider.RunRectangleConstrainedValidatingProcessorTest(
             (x, rect) => x.Dither(DefaultErrorDiffuser, rect),
             comparer: ValidatorComparer);
@@ -80,11 +68,6 @@ public class DitherTests
     public void ApplyDitherFilterInBox<TPixel>(TestImageProvider<TPixel> provider)
         where TPixel : unmanaged, IPixel<TPixel>
     {
-        if (SkipAllDitherTests)
-        {
-            return;
-        }
-
         provider.RunRectangleConstrainedValidatingProcessorTest(
             (x, rect) => x.Dither(DefaultDitherer, rect),
             comparer: ValidatorComparer);
@@ -95,12 +78,6 @@ public class DitherTests
     public void DiffusionFilter_ShouldNotDependOnSinglePixelType<TPixel>(TestImageProvider<TPixel> provider)
         where TPixel : unmanaged, IPixel<TPixel>
     {
-        if (SkipAllDitherTests)
-        {
-            return;
-        }
-
-        // Increased tolerance because of compatibility issues on .NET 4.6.2:
         ImageComparer comparer = ImageComparer.TolerantPercentage(1f);
         provider.RunValidatingProcessorTest(x => x.Dither(DefaultErrorDiffuser), comparer: comparer);
     }
@@ -126,11 +103,6 @@ public class DitherTests
         string name)
         where TPixel : unmanaged, IPixel<TPixel>
     {
-        if (SkipAllDitherTests)
-        {
-            return;
-        }
-
         provider.RunValidatingProcessorTest(
             x => x.Dither(diffuser),
             testOutputDetails: name,
@@ -143,11 +115,6 @@ public class DitherTests
     public void DitherFilter_ShouldNotDependOnSinglePixelType<TPixel>(TestImageProvider<TPixel> provider)
         where TPixel : unmanaged, IPixel<TPixel>
     {
-        if (SkipAllDitherTests)
-        {
-            return;
-        }
-
         provider.RunValidatingProcessorTest(
             x => x.Dither(DefaultDitherer),
             comparer: ValidatorComparer);
@@ -161,11 +128,6 @@ public class DitherTests
         string name)
         where TPixel : unmanaged, IPixel<TPixel>
     {
-        if (SkipAllDitherTests)
-        {
-            return;
-        }
-
         provider.RunValidatingProcessorTest(
             x => x.Dither(ditherer),
             testOutputDetails: name,
@@ -182,11 +144,6 @@ public class DitherTests
         where TPixel : unmanaged, IPixel<TPixel>
     {
         IDither dither = TestUtils.GetDither(name);
-        if (SkipAllDitherTests)
-        {
-            return;
-        }
-
         provider.RunBufferCapacityLimitProcessorTest(
             41,
             c => c.Dither(dither),

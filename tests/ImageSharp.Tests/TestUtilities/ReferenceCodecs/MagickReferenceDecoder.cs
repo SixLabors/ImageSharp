@@ -172,8 +172,8 @@ public class MagickReferenceDecoder : ImageDecoder
 
             using IUnsafePixelCollection<float> pixels = magicFrame.GetPixelsUnsafe();
 
-            // HEIF needs the ushort export below to recover its left-aligned ten- and twelve-bit samples.
-            // Other formats retain this branch's existing byte-reference path at those depths.
+            // A transformed frame and a JXL frame use the float path below at every depth. For other frames, HEIF needs the ushort
+            // export below to recover its left-aligned ten- and twelve-bit samples, and other formats use the byte path at those depths.
             bool isHighDepthHeif = this.imageFormat is HeifFormat && sourceDepth is 10 or 12;
             bool isLowDepth = !isHighDepthHeif && sourceDepth is 12 or 10 or 8 or 6 or 5 or 4 or 3 or 2 or 1;
             bool isHighDepth = isHighDepthHeif || sourceDepth is 14 or 16 or 32;

@@ -267,7 +267,7 @@ public partial class AniEncoderTests
         image.Frames.AddFrame(image.Frames.RootFrame);
         image.Frames[1].Metadata.GetAniMetadata().SequenceNumber = 1;
 
-        using Image<Rgba32> decoded = image.EncodeAndDecode<Rgba32>(new AniEncoder());
+        using Image<Rgba32> decoded = image.RoundTripThroughEncoder<Rgba32>(new AniEncoder());
 
         Assert.Equal(2, decoded.Frames.Count);
         Assert.Equal(1, decoded.Frames[0].Metadata.GetAniMetadata().SequenceNumber);
@@ -324,7 +324,7 @@ public partial class AniEncoderTests
             frameMetadata.ColorTable = palettes[i];
         }
 
-        using Image<Rgba32> decoded = image.EncodeAndDecode<Rgba32>(new AniEncoder());
+        using Image<Rgba32> decoded = image.RoundTripThroughEncoder<Rgba32>(new AniEncoder());
 
         Assert.Equal(image.Frames.Count, decoded.Frames.Count);
         for (int i = 0; i < decoded.Frames.Count; i++)

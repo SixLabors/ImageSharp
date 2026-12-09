@@ -16,7 +16,9 @@ public class LzwTiffCompressionTests
 {
     // The codes are Clear, 1, 2, 42, 260, 261, 262, 3, 4 and EOI. Ten 9-bit codes use 90 bits, so the output is 12 bytes.
     [Theory]
-    [InlineData(new byte[] { 1, 2, 42, 42, 42, 42, 42, 42, 42, 42, 42, 42, 3, 4 }, new byte[] { 128, 0, 64, 66, 168, 36, 22, 12, 3, 2, 64, 64 })] // Repeated bytes
+    [InlineData(
+        new byte[] { 1, 2, 42, 42, 42, 42, 42, 42, 42, 42, 42, 42, 3, 4 },
+        new byte[] { 128, 0, 64, 66, 168, 36, 22, 12, 3, 2, 64, 64 })] // Repeated bytes
     public void Compress_Works(byte[] inputData, byte[] expectedCompressedData)
     {
         using BufferedReadStream stream = CreateCompressedStream(inputData);

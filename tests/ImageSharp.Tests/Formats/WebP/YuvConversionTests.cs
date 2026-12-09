@@ -1,7 +1,6 @@
 // Copyright (c) Six Labors.
 // Licensed under the Six Labors Split License.
 
-using System.Buffers;
 using SixLabors.ImageSharp.Formats.Webp;
 using SixLabors.ImageSharp.Formats.Webp.Lossy;
 using SixLabors.ImageSharp.Memory;
@@ -16,29 +15,41 @@ public class YuvConversionTests
 {
     private static MagickReferenceDecoder ReferenceDecoder => MagickReferenceDecoder.WebP;
 
-    private static string TestImageLossyFullPath => Path.Combine(TestEnvironment.InputImagesDirectoryFullPath, TestImages.Webp.Lossy.NoFilter06);
-
-    public static void RunUpSampleYuvToRgbTest()
+    /// <summary>
+    /// Decodes the lossy fixture and compares it with the reference decoder.
+    /// </summary>
+    /// <param name="providerDump">The serialized Rgba32 fixture provider.</param>
+    private static void RunUpSampleYuvToRgbTest(string providerDump)
     {
-        TestImageProvider<Rgba32> provider = TestImageProvider<Rgba32>.File(TestImageLossyFullPath);
+        TestImageProvider<Rgba32> provider = FeatureTestRunner.DeserializeForXunit<TestImageProvider<Rgba32>>(providerDump);
         using Image<Rgba32> image = provider.GetImage(WebpDecoder.Instance);
+        image.DebugSave(provider);
         image.CompareToOriginal(provider, ReferenceDecoder);
     }
 
-    [Fact]
-    public void UpSampleYuvToRgb_Works() => RunUpSampleYuvToRgbTest();
+    [Theory]
+    [WithFile(TestImages.Webp.Lossy.NoFilter06, PixelTypes.Rgba32)]
+    public void UpSampleYuvToRgb_Works(TestImageProvider<Rgba32> provider)
+        => RunUpSampleYuvToRgbTest(BasicSerializer.Serialize(provider));
 
-    [Fact]
-    public void UpSampleYuvToRgb_WithHardwareIntrinsics_Works() => FeatureTestRunner.RunWithHwIntrinsicsFeature(RunUpSampleYuvToRgbTest, HwIntrinsics.AllowAll);
+    [Theory]
+    [WithFile(TestImages.Webp.Lossy.NoFilter06, PixelTypes.Rgba32)]
+    public void UpSampleYuvToRgb_WithHardwareIntrinsics_Works(TestImageProvider<Rgba32> provider)
+        => FeatureTestRunner.RunWithHwIntrinsicsFeature(RunUpSampleYuvToRgbTest, HwIntrinsics.AllowAll, provider);
 
     // Disabling AVX512v2 keeps AVX512BW available without VBMI, exercising the BW-only byte packing path.
-    [Fact]
-    public void UpSampleYuvToRgb_WithNarrowerHardwareIntrinsics_Works() => FeatureTestRunner.RunWithHwIntrinsicsFeature(
-        RunUpSampleYuvToRgbTest,
-        HwIntrinsics.AllowAll | HwIntrinsics.DisableAVX512v2 | HwIntrinsics.DisableAVX512F | HwIntrinsics.DisableAVX | HwIntrinsics.DisableHWIntrinsic);
+    [Theory]
+    [WithFile(TestImages.Webp.Lossy.NoFilter06, PixelTypes.Rgba32)]
+    public void UpSampleYuvToRgb_WithNarrowerHardwareIntrinsics_Works(TestImageProvider<Rgba32> provider)
+        => FeatureTestRunner.RunWithHwIntrinsicsFeature(
+            RunUpSampleYuvToRgbTest,
+            HwIntrinsics.AllowAll | HwIntrinsics.DisableAVX512v2 | HwIntrinsics.DisableAVX512F | HwIntrinsics.DisableAVX | HwIntrinsics.DisableHWIntrinsic,
+            provider);
 
-    [Fact]
-    public void UpSampleYuvToRgb_WithoutSSE2_Works() => FeatureTestRunner.RunWithHwIntrinsicsFeature(RunUpSampleYuvToRgbTest, HwIntrinsics.DisableHWIntrinsic);
+    [Theory]
+    [WithFile(TestImages.Webp.Lossy.NoFilter06, PixelTypes.Rgba32)]
+    public void UpSampleYuvToRgb_WithoutSSE2_Works(TestImageProvider<Rgba32> provider)
+        => FeatureTestRunner.RunWithHwIntrinsicsFeature(RunUpSampleYuvToRgbTest, HwIntrinsics.DisableHWIntrinsic, provider);
 
     /// <summary>
     /// Checks the established YUV fixture across the scalar and supported SIMD paths.

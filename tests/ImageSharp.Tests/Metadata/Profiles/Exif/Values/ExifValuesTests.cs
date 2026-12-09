@@ -626,10 +626,8 @@ public class ExifValuesTests
     [MemberData(nameof(EncodedStringTags))]
     public void ExifEncodedStringTests(ExifTag tag)
     {
-        foreach (object code in Enum.GetValues<EncodedString.CharacterCode>())
+        foreach (EncodedString.CharacterCode charCode in Enum.GetValues<EncodedString.CharacterCode>())
         {
-            EncodedString.CharacterCode charCode = (EncodedString.CharacterCode)code;
-
             Assert.Equal(ExifEncodedStringHelpers.CharacterCodeBytesLength, ExifEncodedStringHelpers.GetCodeBytes(charCode).Length);
 
             const string expectedText = "test string";

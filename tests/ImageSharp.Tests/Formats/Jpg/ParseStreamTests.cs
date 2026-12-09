@@ -115,7 +115,7 @@ public class ParseStreamTests
 
         if (componentCount == 4)
         {
-            IJpegComponent c3 = decoder.Components[2];
+            IJpegComponent c3 = decoder.Components[3];
             VerifyJpeg.VerifyComponent(c3, expectedLumaSizeInBlocks, fLuma, uniform1);
         }
     }

@@ -42,7 +42,4 @@ public sealed class ConditionalTheoryAttribute : TheoryAttribute
         this.CalleeType = typeof(object);
         this.ConditionMemberNames = [];
     }
-
-    [Obsolete("Use the overload that takes a Type parameter: ConditionalTheory(typeof(MyClass), nameof(MyCondition)).")]
-    public ConditionalTheoryAttribute(params string[] conditionMemberNames) => this.ConditionMemberNames = conditionMemberNames;
 }

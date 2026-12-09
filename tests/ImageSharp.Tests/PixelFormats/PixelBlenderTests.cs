@@ -11,6 +11,9 @@ namespace SixLabors.ImageSharp.Tests.PixelFormats;
 [Trait("Category", "PixelFormats")]
 public class PixelBlenderTests
 {
+    /// <summary>
+    /// Gets the color blending modes from Normal to HardLight with the type of the default <see cref="Rgba32"/> source-over blender of each mode.
+    /// </summary>
     public static readonly TheoryData<TestPixel<Rgba32>, Type, PixelColorBlendingMode> BlenderMappings = new()
     {
         { new TestPixel<Rgba32>(), DefaultPixelBlenders<Rgba32>.NormalSrcOver.GetType(), PixelColorBlendingMode.Normal },
@@ -24,6 +27,9 @@ public class PixelBlenderTests
         { new TestPixel<Rgba32>(), DefaultPixelBlenders<Rgba32>.MultiplySrcOver.GetType(), PixelColorBlendingMode.Multiply },
     };
 
+    /// <summary>
+    /// Gets the color blending modes from Normal to HardLight with the type of the default <see cref="RgbaVector"/> source-over blender of each mode.
+    /// </summary>
     public static readonly TheoryData<TestPixel<RgbaVector>, Type, PixelColorBlendingMode> BlenderMappingsRgbaVector = new()
     {
         { new TestPixel<RgbaVector>(), DefaultPixelBlenders<RgbaVector>.NormalSrcOver.GetType(), PixelColorBlendingMode.Normal },

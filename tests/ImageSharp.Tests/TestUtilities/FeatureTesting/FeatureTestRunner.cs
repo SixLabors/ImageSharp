@@ -272,73 +272,45 @@ public static class FeatureTestRunner
             return;
         }
 
-        foreach (KeyValuePair<HwIntrinsics, string> intrinsic in intrinsics.ToRunnableFeatureKeyValueCollection())
+        // A switch that disables an instruction set the processor does not have has no effect. The child process then runs the
+        // same code as HwIntrinsics.AllowAll. For example, the x86 switches have no effect on Arm64. The default features need no
+        // runtime switch, so a child process adds cost and no coverage. Run that code once in this process instead.
+        bool ranInProcess = false;
+        foreach (KeyValuePair<HwIntrinsics, string> intrinsic in intrinsics.ToFeatureKeyValueCollection())
         {
-            string name = intrinsic.Key.ToString();
-            if (intrinsic.Key == HwIntrinsics.AllowAll)
+            // Switches without a single matching instruction set always run in a child process.
+            bool isSupportedByProcessor = intrinsic.Key switch
             {
-                // The default features need no runtime switch, so a child process adds cost and no coverage.
-                runInProcess(name);
+                HwIntrinsics.DisableSSE42 => Sse42.IsSupported,
+                HwIntrinsics.DisableAVX => Avx.IsSupported,
+                HwIntrinsics.DisableAVX2 => Avx2.IsSupported,
+                HwIntrinsics.DisableAVX512F => Avx512F.IsSupported,
+                HwIntrinsics.DisableAES => System.Runtime.Intrinsics.X86.Aes.IsSupported,
+                HwIntrinsics.DisableArm64Aes => System.Runtime.Intrinsics.Arm.Aes.IsSupported,
+                HwIntrinsics.DisableArm64Crc32 => Crc32.IsSupported,
+                HwIntrinsics.DisableArm64Dp => Dp.IsSupported,
+                HwIntrinsics.DisableArm64Rdm => Rdm.IsSupported,
+                HwIntrinsics.DisableArm64Sha1 => Sha1.IsSupported,
+                HwIntrinsics.DisableArm64Sha256 => Sha256.IsSupported,
+                _ => true
+            };
+
+            if (intrinsic.Key == HwIntrinsics.AllowAll || !isSupportedByProcessor)
+            {
+                if (!ranInProcess)
+                {
+                    ranInProcess = true;
+                    runInProcess(nameof(HwIntrinsics.AllowAll));
+                }
+
                 continue;
             }
 
             ProcessStartInfo processStartInfo = new();
             processStartInfo.Environment[$"DOTNET_{intrinsic.Value}"] = "0";
-            runInChild(name, new RemoteInvokeOptions { StartInfo = processStartInfo }).Dispose();
+            runInChild(intrinsic.Key.ToString(), new RemoteInvokeOptions { StartInfo = processStartInfo }).Dispose();
         }
     }
-
-    /// <summary>
-    /// Gets the feature runs that change the code paths on the current processor.
-    /// </summary>
-    /// <param name="intrinsics">The requested features.</param>
-    /// <returns>The runtime switch of each run, or <see cref="HwIntrinsics.AllowAll"/> for a run in this process.</returns>
-    /// <remarks>
-    /// A switch that disables an instruction set the processor does not have has no effect. The child process then runs the same
-    /// code as <see cref="HwIntrinsics.AllowAll"/>. For example, the x86 switches have no effect on Arm64. Run that code once in this
-    /// process instead of starting a child process for each such switch.
-    /// </remarks>
-    private static Dictionary<HwIntrinsics, string> ToRunnableFeatureKeyValueCollection(this HwIntrinsics intrinsics)
-    {
-        Dictionary<HwIntrinsics, string> runs = [];
-        foreach (KeyValuePair<HwIntrinsics, string> feature in intrinsics.ToFeatureKeyValueCollection())
-        {
-            if (IsSupportedByProcessor(feature.Key))
-            {
-                runs.TryAdd(feature.Key, feature.Value);
-            }
-            else
-            {
-                runs.TryAdd(HwIntrinsics.AllowAll, nameof(HwIntrinsics.AllowAll));
-            }
-        }
-
-        return runs;
-    }
-
-    /// <summary>
-    /// Gets a value indicating whether the processor has the instruction set that a disable switch turns off.
-    /// </summary>
-    /// <param name="intrinsic">One requested feature.</param>
-    /// <returns>
-    /// <see langword="false"/> when the switch has no effect on this processor; otherwise, <see langword="true"/>.
-    /// Switches without a single matching instruction set return <see langword="true"/>, so they always run.
-    /// </returns>
-    private static bool IsSupportedByProcessor(HwIntrinsics intrinsic) => intrinsic switch
-    {
-        HwIntrinsics.DisableSSE42 => Sse42.IsSupported,
-        HwIntrinsics.DisableAVX => Avx.IsSupported,
-        HwIntrinsics.DisableAVX2 => Avx2.IsSupported,
-        HwIntrinsics.DisableAVX512F => Avx512F.IsSupported,
-        HwIntrinsics.DisableAES => System.Runtime.Intrinsics.X86.Aes.IsSupported,
-        HwIntrinsics.DisableArm64Aes => System.Runtime.Intrinsics.Arm.Aes.IsSupported,
-        HwIntrinsics.DisableArm64Crc32 => Crc32.IsSupported,
-        HwIntrinsics.DisableArm64Dp => Dp.IsSupported,
-        HwIntrinsics.DisableArm64Rdm => Rdm.IsSupported,
-        HwIntrinsics.DisableArm64Sha1 => Sha1.IsSupported,
-        HwIntrinsics.DisableArm64Sha256 => Sha256.IsSupported,
-        _ => true
-    };
 }
 
 /// <summary>

@@ -25,12 +25,6 @@ public class ImageDifferenceIsOverThresholdException : ImagesSimilarityException
         sb.AppendFormat(CultureInfo.InvariantCulture, "Test Environment is CI : {0}", TestEnvironment.RunsOnCI);
         sb.Append(Environment.NewLine);
 
-        sb.AppendFormat(CultureInfo.InvariantCulture, "Test Environment is .NET Core : {0}", !TestEnvironment.IsFramework);
-        sb.Append(Environment.NewLine);
-
-        sb.AppendFormat(CultureInfo.InvariantCulture, "Test Environment is Mono : {0}", TestEnvironment.IsMono);
-        sb.Append(Environment.NewLine);
-
         sb.AppendFormat(CultureInfo.InvariantCulture, "Test Environment OS Architecture : {0}", TestEnvironment.OSArchitecture);
         sb.Append(Environment.NewLine);
 

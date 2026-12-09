@@ -362,45 +362,41 @@ public class ChunkedMemoryStreamTests
     [Fact]
     public void MemoryStream_WriteByteTests()
     {
-        using (ChunkedMemoryStream ms2 = new(this.allocator))
+        using ChunkedMemoryStream ms2 = new(this.allocator);
+        byte[] bytArrRet;
+        byte[] bytArr = [byte.MinValue, byte.MaxValue, 1, 2, 3, 4, 5, 6, 128, 250];
+
+        for (int i = 0; i < bytArr.Length; i++)
         {
-            byte[] bytArrRet;
-            byte[] bytArr = [byte.MinValue, byte.MaxValue, 1, 2, 3, 4, 5, 6, 128, 250];
+            ms2.WriteByte(bytArr[i]);
+        }
 
-            for (int i = 0; i < bytArr.Length; i++)
-            {
-                ms2.WriteByte(bytArr[i]);
-            }
-
-            using ChunkedMemoryStream readonlyStream = new(this.allocator);
-            ms2.WriteTo(readonlyStream);
-            readonlyStream.Flush();
-            readonlyStream.Position = 0;
-            bytArrRet = new byte[(int)readonlyStream.Length];
-            Assert.Equal(bytArrRet.Length, readonlyStream.Read(bytArrRet, 0, (int)readonlyStream.Length));
-            for (int i = 0; i < bytArr.Length; i++)
-            {
-                Assert.Equal(bytArr[i], bytArrRet[i]);
-            }
+        using ChunkedMemoryStream readonlyStream = new(this.allocator);
+        ms2.WriteTo(readonlyStream);
+        readonlyStream.Flush();
+        readonlyStream.Position = 0;
+        bytArrRet = new byte[(int)readonlyStream.Length];
+        Assert.Equal(bytArrRet.Length, readonlyStream.Read(bytArrRet, 0, (int)readonlyStream.Length));
+        for (int i = 0; i < bytArr.Length; i++)
+        {
+            Assert.Equal(bytArr[i], bytArrRet[i]);
         }
     }
 
     [Fact]
     public void MemoryStream_WriteToTests_Negative()
     {
-        using (ChunkedMemoryStream ms2 = new(this.allocator))
-        {
-            Assert.Throws<ArgumentNullException>(() => ms2.WriteTo(null));
+        using ChunkedMemoryStream ms2 = new(this.allocator);
+        Assert.Throws<ArgumentNullException>(() => ms2.WriteTo(null));
 
-            ms2.Write([1], 0, 1);
-            MemoryStream readonlyStream = new(new byte[1028], false);
-            Assert.Throws<NotSupportedException>(() => ms2.WriteTo(readonlyStream));
+        ms2.Write([1], 0, 1);
+        MemoryStream readonlyStream = new(new byte[1028], false);
+        Assert.Throws<NotSupportedException>(() => ms2.WriteTo(readonlyStream));
 
-            readonlyStream.Dispose();
+        readonlyStream.Dispose();
 
-            // [] Pass in a closed stream
-            Assert.Throws<ObjectDisposedException>(() => ms2.WriteTo(readonlyStream));
-        }
+        // [] Pass in a closed stream
+        Assert.Throws<ObjectDisposedException>(() => ms2.WriteTo(readonlyStream));
     }
 
     [Fact]
@@ -469,11 +465,6 @@ public class ChunkedMemoryStreamTests
     public void DecoderIntegrationTest<TPixel>(TestImageProvider<TPixel> provider)
         where TPixel : unmanaged, IPixel<TPixel>
     {
-        if (!TestEnvironment.Is64BitProcess)
-        {
-            return;
-        }
-
         Image<TPixel> expected;
         try
         {
@@ -503,11 +494,6 @@ public class ChunkedMemoryStreamTests
     public void EncoderIntegrationTest<TPixel>(TestImageProvider<TPixel> provider)
         where TPixel : unmanaged, IPixel<TPixel>
     {
-        if (!TestEnvironment.Is64BitProcess)
-        {
-            return;
-        }
-
         Image<TPixel> expected;
         try
         {

@@ -78,7 +78,7 @@ public sealed unsafe class LibJxlReferenceDecoder : ImageDecoder
 
         try
         {
-            runner = JxlThreads.JxlThreadParallelRunnerCreate(null, JxlThreads.JxlThreadParallelRunnerDefaultNumWorkerThreads());
+            runner = JxlThreads.JxlThreadParallelRunnerCreate(null, (nuint)Environment.ProcessorCount);
             if (runner is null)
             {
                 throw new InvalidOperationException("libjxl could not allocate a thread runner.");

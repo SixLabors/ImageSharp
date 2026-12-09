@@ -1069,7 +1069,7 @@ public class JxlEncoderTests
         JxlEncoder encoder = new() { Distance = distance, TransparentColorMode = TransparentColorMode.Preserve, SkipMetadata = true };
 
         // Lossless rows keep the encoding name as the output name. Lossy rows add the distance, because one encoding has both.
-        string details = distance == 0F ? encoding : FormattableString.Invariant($"{encoding}_{distance}");
+        string details = distance > 0F ? FormattableString.Invariant($"{encoding}_{distance}") : encoding;
         string path = provider.Utility.SaveTestOutputFile(source, "jxl", encoder, details);
 
         using Image<RgbaVector> actual = Image.Load<RgbaVector>(options, path);

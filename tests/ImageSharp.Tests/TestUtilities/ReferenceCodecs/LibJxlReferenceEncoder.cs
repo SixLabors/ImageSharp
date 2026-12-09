@@ -107,7 +107,7 @@ public sealed unsafe class LibJxlReferenceEncoder : ImageEncoder
         {
             // The source and output buffers stay pinned until the encoder output is complete, and the native encoder never owns either
             // buffer.
-            runner = JxlThreads.JxlThreadParallelRunnerCreate(null, JxlThreads.JxlThreadParallelRunnerDefaultNumWorkerThreads());
+            runner = JxlThreads.JxlThreadParallelRunnerCreate(null, (nuint)Environment.ProcessorCount);
             if (runner is null)
             {
                 throw new InvalidOperationException("libjxl could not allocate a reference thread runner.");

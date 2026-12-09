@@ -13,6 +13,32 @@ namespace SixLabors.ImageSharp.Processing.Processors.Transforms;
 internal static class TransformUtilities
 {
     /// <summary>
+    /// Selects the nearest source pixel. At a tie, selects the lower index.
+    /// </summary>
+    /// <param name="coordinate">The source coordinate. Pixel centers are at integer positions.</param>
+    /// <returns>The source pixel index.</returns>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public static int GetNearestNeighborIndex(float coordinate)
+        => (int)Math.Ceiling(coordinate - 0.5);
+
+    /// <summary>
+    /// Selects the nearest source pixel for a resize. At a tie, selects the lower index.
+    /// </summary>
+    /// <param name="destinationIndex">The destination index relative to its rectangle.</param>
+    /// <param name="sourceLength">The source length along the axis.</param>
+    /// <param name="destinationLength">The destination length along the axis.</param>
+    /// <param name="remainder">The remainder to carry to the next index.</param>
+    /// <returns>The source pixel index relative to its rectangle.</returns>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public static int GetNearestNeighborIndex(int destinationIndex, int sourceLength, int destinationLength, out long remainder)
+    {
+        // The mapped center, measured from the source edge, is (2i + 1) * sourceLength / (2 * destinationLength).
+        // Subtract one from the numerator before division so an exact boundary selects the lower index.
+        long numerator = (((2L * destinationIndex) + 1) * sourceLength) - 1;
+        return (int)Math.DivRem(numerator, 2L * destinationLength, out remainder);
+    }
+
+    /// <summary>
     /// Returns a value that indicates whether the specified matrix is degenerate
     /// containing one or more values equivalent to <see cref="float.NaN"/> or a
     /// zero determinant and therefore cannot be used for linear transforms.

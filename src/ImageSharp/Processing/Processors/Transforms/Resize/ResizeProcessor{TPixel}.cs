@@ -111,13 +111,17 @@ internal class ResizeProcessor<TPixel> : TransformProcessor<TPixel>, IResampling
                     destinationFrame.Clear(fillColor);
                 }
 
-                ApplyNNResizeFrameTransform(
-                    configuration,
-                    sourceFrame,
-                    destinationFrame,
+                NNRowOperation operation = new(
                     sourceRectangle,
                     destinationRectangle,
-                    interest);
+                    interest,
+                    sourceFrame.PixelBuffer,
+                    destinationFrame.PixelBuffer);
+
+                ParallelRowIterator.IterateRows(
+                    configuration,
+                    interest,
+                    in operation);
             }
 
             return;
@@ -167,33 +171,6 @@ internal class ResizeProcessor<TPixel> : TransformProcessor<TPixel>, IResampling
         }
     }
 
-    private static void ApplyNNResizeFrameTransform(
-        Configuration configuration,
-        ImageFrame<TPixel> source,
-        ImageFrame<TPixel> destination,
-        Rectangle sourceRectangle,
-        Rectangle destinationRectangle,
-        Rectangle interest)
-    {
-        // Scaling factors
-        float widthFactor = sourceRectangle.Width / (float)destinationRectangle.Width;
-        float heightFactor = sourceRectangle.Height / (float)destinationRectangle.Height;
-
-        NNRowOperation operation = new(
-            sourceRectangle,
-            destinationRectangle,
-            interest,
-            widthFactor,
-            heightFactor,
-            source.PixelBuffer,
-            destination.PixelBuffer);
-
-        ParallelRowIterator.IterateRows(
-            configuration,
-            interest,
-            in operation);
-    }
-
     private static void ApplyResizeFrameTransform(
         Configuration configuration,
         ImageFrame<TPixel> source,
@@ -232,48 +209,76 @@ internal class ResizeProcessor<TPixel> : TransformProcessor<TPixel>, IResampling
         private readonly Rectangle sourceBounds;
         private readonly Rectangle destinationBounds;
         private readonly Rectangle interest;
-        private readonly float widthFactor;
-        private readonly float heightFactor;
+        private readonly int firstSourceColumn;
+        private readonly long firstColumnRemainder;
+        private readonly int columnStep;
+        private readonly long columnRemainderStep;
+        private readonly long columnDivisor;
         private readonly Buffer2D<TPixel> source;
         private readonly Buffer2D<TPixel> destination;
 
+        /// <summary>
+        /// Initializes a new instance of the <see cref="NNRowOperation"/> struct.
+        /// </summary>
+        /// <param name="sourceBounds">The source rectangle.</param>
+        /// <param name="destinationBounds">The destination rectangle before clipping.</param>
+        /// <param name="interest">The destination rectangle after clipping.</param>
+        /// <param name="source">The source pixels.</param>
+        /// <param name="destination">The destination pixels.</param>
         [MethodImpl(InliningOptions.ShortMethod)]
         public NNRowOperation(
             Rectangle sourceBounds,
             Rectangle destinationBounds,
             Rectangle interest,
-            float widthFactor,
-            float heightFactor,
             Buffer2D<TPixel> source,
             Buffer2D<TPixel> destination)
         {
             this.sourceBounds = sourceBounds;
             this.destinationBounds = destinationBounds;
             this.interest = interest;
-            this.widthFactor = widthFactor;
-            this.heightFactor = heightFactor;
             this.source = source;
             this.destination = destination;
+
+            this.firstSourceColumn = sourceBounds.Left + TransformUtilities.GetNearestNeighborIndex(
+                interest.Left - destinationBounds.Left,
+                sourceBounds.Width,
+                destinationBounds.Width,
+                out this.firstColumnRemainder);
+
+            // Each output column adds twice the source width to the numerator.
+            // Split that step into a whole index and a remainder so the pixel loop needs no division.
+            this.columnStep = Math.DivRem(sourceBounds.Width, destinationBounds.Width, out int remainder);
+            this.columnRemainderStep = 2L * remainder;
+            this.columnDivisor = 2L * destinationBounds.Width;
         }
 
+        /// <inheritdoc />
         [MethodImpl(InliningOptions.ShortMethod)]
         public void Invoke(int y)
         {
-            int sourceX = this.sourceBounds.X;
-            int sourceY = this.sourceBounds.Y;
-            int destOriginX = this.destinationBounds.X;
-            int destOriginY = this.destinationBounds.Y;
-            int destLeft = this.interest.Left;
-            int destRight = this.interest.Right;
+            int sourceY = this.sourceBounds.Top + TransformUtilities.GetNearestNeighborIndex(
+                y - this.destinationBounds.Top,
+                this.sourceBounds.Height,
+                this.destinationBounds.Height,
+                out _);
 
-            // Y coordinates of source points
-            Span<TPixel> sourceRow = this.source.DangerousGetRowSpan((int)(((y - destOriginY) * this.heightFactor) + sourceY));
-            Span<TPixel> targetRow = this.destination.DangerousGetRowSpan(y);
+            int sourceX = this.firstSourceColumn;
+            long remainder = this.firstColumnRemainder;
+            Span<TPixel> sourceRow = this.source.DangerousGetRowSpan(sourceY);
+            Span<TPixel> targetRow = this.destination.DangerousGetRowSpan(y).Slice(this.interest.Left, this.interest.Width);
 
-            for (int x = destLeft; x < destRight; x++)
+            for (int i = 0; i < targetRow.Length; i++)
             {
-                // X coordinates of source points
-                targetRow[x] = sourceRow[(int)(((x - destOriginX) * this.widthFactor) + sourceX)];
+                targetRow[i] = sourceRow[sourceX];
+                sourceX += this.columnStep;
+                remainder += this.columnRemainderStep;
+
+                // Carry one source column when the remainder reaches the divisor.
+                if (remainder >= this.columnDivisor)
+                {
+                    remainder -= this.columnDivisor;
+                    sourceX++;
+                }
             }
         }
     }

@@ -133,8 +133,8 @@ internal class ProjectiveTransformProcessor<TPixel> : TransformProcessor<TPixel>
             for (int x = 0; x < destinationRowSpan.Length; x++)
             {
                 Vector2 point = TransformUtilities.ProjectiveTransform2D(x, y, this.matrix);
-                int px = (int)MathF.Round(point.X);
-                int py = (int)MathF.Round(point.Y);
+                int px = TransformUtilities.GetNearestNeighborIndex(point.X);
+                int py = TransformUtilities.GetNearestNeighborIndex(point.Y);
 
                 if (this.bounds.Contains(px, py))
                 {

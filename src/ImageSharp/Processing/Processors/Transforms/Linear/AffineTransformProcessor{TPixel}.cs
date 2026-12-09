@@ -135,8 +135,8 @@ internal class AffineTransformProcessor<TPixel> : TransformProcessor<TPixel>, IR
             for (int x = 0; x < destinationRowSpan.Length; x++)
             {
                 Vector2 point = Vector2.Transform(new Vector2(x, y), this.matrix);
-                int px = (int)MathF.Round(point.X);
-                int py = (int)MathF.Round(point.Y);
+                int px = TransformUtilities.GetNearestNeighborIndex(point.X);
+                int py = TransformUtilities.GetNearestNeighborIndex(point.Y);
 
                 if (this.bounds.Contains(px, py))
                 {

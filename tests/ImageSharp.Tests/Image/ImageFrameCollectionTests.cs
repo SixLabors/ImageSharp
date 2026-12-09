@@ -25,5 +25,6 @@ public abstract partial class ImageFrameCollectionTests : IDisposable
     {
         this.Image.Dispose();
         this.Collection.Dispose();
+        GC.SuppressFinalize(this);
     }
 }

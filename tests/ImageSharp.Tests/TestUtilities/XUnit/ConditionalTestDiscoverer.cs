@@ -1,12 +1,8 @@
-// Licensed to the .NET Foundation under one or more agreements.
-// The .NET Foundation licenses this file to you under the MIT license.
+// Copyright (c) Six Labors.
+// Licensed under the Six Labors Split License.
 
-using System;
-using System.Collections.Generic;
 using System.Diagnostics.CodeAnalysis;
-using System.Linq;
 using System.Reflection;
-using Xunit.Sdk;
 
 namespace Microsoft.DotNet.XUnitExtensions;
 
@@ -105,52 +101,5 @@ internal static class ConditionalTestDiscoverer
         }
 
         return LookupConditionalMember(ti.BaseType, name);
-    }
-
-    internal static bool CheckInputToSkipExecution(
-        object[] conditionArguments,
-        ref Type calleeType,
-        ref string[] conditionMemberNames,
-        object testMethod = null)
-    {
-        // A null or empty list of conditionArguments is treated as "no conditions".
-        // and the test cases will be executed.
-        // Example: [ConditionalClass()]
-        if (conditionArguments == null || conditionArguments.Length == 0)
-        {
-            return true;
-        }
-
-        calleeType = conditionArguments[0] as Type;
-        if (calleeType != null)
-        {
-            if (conditionArguments.Length < 2)
-            {
-                // [ConditionalFact(typeof(x))] no provided methods.
-                return true;
-            }
-
-            // [ConditionalFact(typeof(x), "MethodName")]
-            conditionMemberNames = conditionArguments[1] as string[];
-        }
-        else
-        {
-            // For [ConditionalClass], unable to get the Type info. All test cases will be executed.
-            if (testMethod == null)
-            {
-                return true;
-            }
-
-            // [ConditionalFact("MethodName")]
-            conditionMemberNames = conditionArguments[0] as string[];
-        }
-
-        // [ConditionalFact((string[]) null)]
-        if (conditionMemberNames == null || conditionMemberNames.Count() == 0)
-        {
-            return true;
-        }
-
-        return false;
     }
 }

@@ -46,6 +46,22 @@ public abstract class BufferTestSuite
             return obj is CustomStruct other && this.Equals(other);
         }
 
+        /// <summary>
+        /// Compares two values with <see cref="Equals(CustomStruct)"/>.
+        /// </summary>
+        /// <param name="left">The first value.</param>
+        /// <param name="right">The second value.</param>
+        /// <returns><see langword="true"/> when the values are equal.</returns>
+        public static bool operator ==(CustomStruct left, CustomStruct right) => left.Equals(right);
+
+        /// <summary>
+        /// Compares two values with <see cref="Equals(CustomStruct)"/>.
+        /// </summary>
+        /// <param name="left">The first value.</param>
+        /// <param name="right">The second value.</param>
+        /// <returns><see langword="true"/> when the values are not equal.</returns>
+        public static bool operator !=(CustomStruct left, CustomStruct right) => !left.Equals(right);
+
         public override int GetHashCode()
         {
             unchecked
@@ -84,10 +100,8 @@ public abstract class BufferTestSuite
     private void TestHasCorrectLength<T>(int desiredLength)
         where T : struct
     {
-        using (IMemoryOwner<T> buffer = this.MemoryAllocator.Allocate<T>(desiredLength))
-        {
-            Assert.Equal(desiredLength, buffer.GetSpan().Length);
-        }
+        using IMemoryOwner<T> buffer = this.MemoryAllocator.Allocate<T>(desiredLength);
+        Assert.Equal(desiredLength, buffer.GetSpan().Length);
     }
 
     [Theory]
@@ -118,10 +132,8 @@ public abstract class BufferTestSuite
 
         for (int i = 0; i < 10; i++)
         {
-            using (IMemoryOwner<T> buffer = this.MemoryAllocator.Allocate<T>(desiredLength, AllocationOptions.Clean))
-            {
-                Assert.True(buffer.GetSpan().SequenceEqual(expected));
-            }
+            using IMemoryOwner<T> buffer = this.MemoryAllocator.Allocate<T>(desiredLength, AllocationOptions.Clean);
+            Assert.True(buffer.GetSpan().SequenceEqual(expected));
         }
     }
 
@@ -142,15 +154,13 @@ public abstract class BufferTestSuite
     private void TestSpanPropertyIsAlwaysTheSame<T>(int desiredLength)
         where T : struct
     {
-        using (IMemoryOwner<T> buffer = this.MemoryAllocator.Allocate<T>(desiredLength, AllocationOptions.None))
-        {
-            ref T a = ref MemoryMarshal.GetReference(buffer.GetSpan());
-            ref T b = ref MemoryMarshal.GetReference(buffer.GetSpan());
-            ref T c = ref MemoryMarshal.GetReference(buffer.GetSpan());
+        using IMemoryOwner<T> buffer = this.MemoryAllocator.Allocate<T>(desiredLength, AllocationOptions.None);
+        ref T a = ref MemoryMarshal.GetReference(buffer.GetSpan());
+        ref T b = ref MemoryMarshal.GetReference(buffer.GetSpan());
+        ref T c = ref MemoryMarshal.GetReference(buffer.GetSpan());
 
-            Assert.True(Unsafe.AreSame(ref a, ref b));
-            Assert.True(Unsafe.AreSame(ref b, ref c));
-        }
+        Assert.True(Unsafe.AreSame(ref a, ref b));
+        Assert.True(Unsafe.AreSame(ref b, ref c));
     }
 
     [Theory]
@@ -170,22 +180,20 @@ public abstract class BufferTestSuite
     private void TestWriteAndReadElements<T>(int desiredLength, Func<int, T> getExpectedValue)
         where T : struct
     {
-        using (IMemoryOwner<T> buffer = this.MemoryAllocator.Allocate<T>(desiredLength))
+        using IMemoryOwner<T> buffer = this.MemoryAllocator.Allocate<T>(desiredLength);
+        T[] expectedVals = new T[buffer.Length()];
+
+        for (int i = 0; i < buffer.Length(); i++)
         {
-            T[] expectedVals = new T[buffer.Length()];
+            Span<T> span = buffer.GetSpan();
+            expectedVals[i] = getExpectedValue(i);
+            span[i] = expectedVals[i];
+        }
 
-            for (int i = 0; i < buffer.Length(); i++)
-            {
-                Span<T> span = buffer.GetSpan();
-                expectedVals[i] = getExpectedValue(i);
-                span[i] = expectedVals[i];
-            }
-
-            for (int i = 0; i < buffer.Length(); i++)
-            {
-                Span<T> span = buffer.GetSpan();
-                Assert.Equal(expectedVals[i], span[i]);
-            }
+        for (int i = 0; i < buffer.Length(); i++)
+        {
+            Span<T> span = buffer.GetSpan();
+            Assert.Equal(expectedVals[i], span[i]);
         }
     }
 
@@ -245,35 +253,29 @@ public abstract class BufferTestSuite
     [Fact]
     public void GetMemory_ReturnsValidMemory()
     {
-        using (IMemoryOwner<CustomStruct> buffer = this.MemoryAllocator.Allocate<CustomStruct>(42))
-        {
-            Span<CustomStruct> span0 = buffer.GetSpan();
-            span0[10].A = 30;
-            Memory<CustomStruct> memory = buffer.Memory;
+        using IMemoryOwner<CustomStruct> buffer = this.MemoryAllocator.Allocate<CustomStruct>(42);
+        Span<CustomStruct> span0 = buffer.GetSpan();
+        span0[10].A = 30;
+        Memory<CustomStruct> memory = buffer.Memory;
 
-            Assert.Equal(42, memory.Length);
-            Span<CustomStruct> span1 = memory.Span;
+        Assert.Equal(42, memory.Length);
+        Span<CustomStruct> span1 = memory.Span;
 
-            Assert.Equal(42, span1.Length);
-            Assert.Equal(30, span1[10].A);
-        }
+        Assert.Equal(42, span1.Length);
+        Assert.Equal(30, span1[10].A);
     }
 
     [Fact]
     public unsafe void GetMemory_ResultIsPinnable()
     {
-        using (IMemoryOwner<int> buffer = this.MemoryAllocator.Allocate<int>(42))
-        {
-            Span<int> span0 = buffer.GetSpan();
-            span0[10] = 30;
+        using IMemoryOwner<int> buffer = this.MemoryAllocator.Allocate<int>(42);
+        Span<int> span0 = buffer.GetSpan();
+        span0[10] = 30;
 
-            Memory<int> memory = buffer.Memory;
+        Memory<int> memory = buffer.Memory;
 
-            using (MemoryHandle h = memory.Pin())
-            {
-                int* ptr = (int*)h.Pointer;
-                Assert.Equal(30, ptr[10]);
-            }
-        }
+        using MemoryHandle h = memory.Pin();
+        int* ptr = (int*)h.Pointer;
+        Assert.Equal(30, ptr[10]);
     }
 }

@@ -2,7 +2,6 @@
 // Licensed under the Six Labors Split License.
 
 using System.Runtime.CompilerServices;
-using System.Runtime.InteropServices;
 using Microsoft.DotNet.RemoteExecutor;
 using SixLabors.ImageSharp.Memory.Internals;
 
@@ -18,33 +17,69 @@ public partial class UniformUnmanagedMemoryPoolTests
         {
         }
 
+        /// <summary>
+        /// A high-pressure threshold rate that the machine memory load cannot reach.
+        /// </summary>
+        /// <remarks>
+        /// When the memory load is at or above the GC high-load threshold times this rate, the pool frees all retained buffers.
+        /// The pool does this check on each timer tick and after each gen 2 collection. The threshold times positive infinity is
+        /// positive infinity, or NaN when the threshold is zero. No memory load is equal to or more than either value. The period
+        /// tests use this rate, so that the memory load of the machine cannot change their result.
+        /// <see cref="GC_Collect_OnHighLoad_TrimsEntirePool"/> tests the high-pressure trim.
+        /// </remarks>
+        private const float UnreachablePressureRate = float.PositiveInfinity;
+
         [Fact]
         public void TrimPeriodElapsed_TrimsHalfOfUnusedArrays()
         {
             RemoteExecutor.Invoke(RunTest).Dispose();
             static void RunTest()
             {
-                UniformUnmanagedMemoryPool.TrimSettings trimSettings = new() { TrimPeriodMilliseconds = 5_000 };
+                UniformUnmanagedMemoryPool.TrimSettings trimSettings = new()
+                {
+                    TrimPeriodMilliseconds = 1_000,
+                    HighPressureThresholdRate = UnreachablePressureRate
+                };
                 UniformUnmanagedMemoryPool pool = new(128, 256, trimSettings);
 
                 UnmanagedMemoryHandle[] a = pool.Rent(64);
                 UnmanagedMemoryHandle[] b = pool.Rent(64);
                 pool.Return(a);
                 Assert.Equal(128, UnmanagedMemoryHandle.TotalOutstandingHandles);
-                Thread.Sleep(15_000);
 
-                // We expect at least 2 Trim actions, first trim 32, then 16 arrays.
-                // 128 - 32 - 16 = 80
-                Assert.True(
-                    UnmanagedMemoryHandle.TotalOutstandingHandles <= 80,
-                    $"UnmanagedMemoryHandle.TotalOutstandingHandles={UnmanagedMemoryHandle.TotalOutstandingHandles} > 80");
+                // The pool retains the 64 returned buffers. Each trim frees half of the retained buffers: first 32, then 16.
+                // After two trims, 128 - 32 - 16 = 80 handles remain.
+                int handles = WaitForTrim(80);
+                Assert.True(handles <= 80, $"UnmanagedMemoryHandle.TotalOutstandingHandles={handles} > 80");
                 pool.Return(b);
             }
         }
 
-        // Complicated Xunit ceremony to disable parallel execution of an individual test,
-        // MultiplePoolInstances_TrimPeriodElapsed_AllAreTrimmed,
-        // which is strongly timing-sensitive, and might be flaky under high load.
+        /// <summary>
+        /// Waits until the trim timer releases enough retained handles, or until the time limit elapses.
+        /// </summary>
+        /// <remarks>
+        /// Trimming runs on a timer. A poll ends the wait when the expected trims are done, so the test does not always wait for
+        /// the worst case. The time limit is 15 s.
+        /// </remarks>
+        /// <param name="maximumHandles">The outstanding handle count that the trims must reach.</param>
+        /// <returns>The last outstanding handle count.</returns>
+        private static int WaitForTrim(int maximumHandles)
+        {
+            long deadline = Environment.TickCount64 + 15_000;
+            int handles = UnmanagedMemoryHandle.TotalOutstandingHandles;
+
+            while (handles > maximumHandles && Environment.TickCount64 < deadline)
+            {
+                Thread.Sleep(50);
+                handles = UnmanagedMemoryHandle.TotalOutstandingHandles;
+            }
+
+            return handles;
+        }
+
+        // MultiplePoolInstances_TrimPeriodElapsed_AllAreTrimmed depends on timer periods. This collection runs it apart from
+        // the other tests, so that a busy thread pool does not delay the timer callbacks.
         [CollectionDefinition(nameof(NonParallelCollection), DisableParallelization = true)]
         public class NonParallelCollection
         {
@@ -53,50 +88,46 @@ public partial class UniformUnmanagedMemoryPoolTests
         [Collection(nameof(NonParallelCollection))]
         public class NonParallel
         {
-            public static readonly bool IsNotMacOS = !TestEnvironment.IsMacOS;
-
-            // TODO: Investigate failures on macOS. All handles are released after GC.
-            // (It seems to happen more consistently on .NET 6.)
-            [ConditionalFact(nameof(IsNotMacOS))]
+            [Fact]
             public void MultiplePoolInstances_TrimPeriodElapsed_AllAreTrimmed()
             {
-                if (!TestEnvironment.RunsOnCI)
-                {
-                    // This may fail in local runs resulting in high memory load.
-                    // Remove the condition for local debugging!
-                    return;
-                }
-
-                if (TestEnvironment.OSArchitecture == Architecture.Arm64)
-                {
-                    // Skip on ARM64: https://github.com/SixLabors/ImageSharp/issues/2342
-                    return;
-                }
-
                 RemoteExecutor.Invoke(RunTest).Dispose();
 
                 static void RunTest()
                 {
-                    UniformUnmanagedMemoryPool.TrimSettings trimSettings1 = new() { TrimPeriodMilliseconds = 6_000 };
+                    UniformUnmanagedMemoryPool.TrimSettings trimSettings1 = new()
+                    {
+                        TrimPeriodMilliseconds = 6_000,
+                        HighPressureThresholdRate = UnreachablePressureRate
+                    };
                     UniformUnmanagedMemoryPool pool1 = new(128, 256, trimSettings1);
-                    Thread.Sleep(8_000); // Let some callbacks fire already
-                    UniformUnmanagedMemoryPool.TrimSettings trimSettings2 = new() { TrimPeriodMilliseconds = 3_000 };
+
+                    // All pools share one timer. Its tick is a quarter of the shortest trim period, here 1.5 s. Let the timer
+                    // tick with this period before pool2 changes the tick to 0.75 s.
+                    Thread.Sleep(8_000);
+                    UniformUnmanagedMemoryPool.TrimSettings trimSettings2 = new()
+                    {
+                        TrimPeriodMilliseconds = 3_000,
+                        HighPressureThresholdRate = UnreachablePressureRate
+                    };
                     UniformUnmanagedMemoryPool pool2 = new(128, 256, trimSettings2);
 
                     pool1.Return(pool1.Rent(64));
                     pool2.Return(pool2.Rent(64));
                     Assert.Equal(128, UnmanagedMemoryHandle.TotalOutstandingHandles);
 
-                    // This exercises pool weak reference list trimming:
+                    // The leaked pool is finalized, and its weak reference in the shared pool list becomes dead. The next timer
+                    // tick must remove that reference and still trim the live pools. The live pools keep all their buffers here,
+                    // because no trim period has elapsed.
                     LeakPoolInstance();
                     GC.Collect();
                     GC.WaitForPendingFinalizers();
                     Assert.Equal(128, UnmanagedMemoryHandle.TotalOutstandingHandles);
 
-                    Thread.Sleep(15_000);
-                    Assert.True(
-                        UnmanagedMemoryHandle.TotalOutstandingHandles <= 64,
-                        $"UnmanagedMemoryHandle.TotalOutstandingHandles={UnmanagedMemoryHandle.TotalOutstandingHandles} > 64");
+                    // Each pool retains 64 buffers. A pool that does not trim keeps 64 handles, and in the wait time the other
+                    // pool keeps at least one. Thus a total of 64 or fewer proves that both pools trimmed.
+                    int handles = WaitForTrim(64);
+                    Assert.True(handles <= 64, $"UnmanagedMemoryHandle.TotalOutstandingHandles={handles} > 64");
                     GC.KeepAlive(pool1);
                     GC.KeepAlive(pool2);
                 }
@@ -104,69 +135,42 @@ public partial class UniformUnmanagedMemoryPoolTests
                 [MethodImpl(MethodImplOptions.NoInlining)]
                 static void LeakPoolInstance()
                 {
-                    UniformUnmanagedMemoryPool.TrimSettings trimSettings = new() { TrimPeriodMilliseconds = 4_000 };
+                    UniformUnmanagedMemoryPool.TrimSettings trimSettings = new()
+                    {
+                        TrimPeriodMilliseconds = 4_000,
+                        HighPressureThresholdRate = UnreachablePressureRate
+                    };
                     _ = new UniformUnmanagedMemoryPool(128, 256, trimSettings);
                 }
             }
         }
 
-        public static readonly bool Is32BitProcess = !Environment.Is64BitProcess;
-        private static readonly List<byte[]> PressureArrays = [];
-
         [Fact]
         public static void GC_Collect_OnHighLoad_TrimsEntirePool()
         {
-            if (!Is32BitProcess)
-            {
-                // This test is only relevant for 32-bit processes.
-                return;
-            }
-
             RemoteExecutor.Invoke(RunTest).Dispose();
 
             static void RunTest()
             {
-                Assert.False(Environment.Is64BitProcess);
-                const int oneMb = 1 << 20;
+                // The pool is under high pressure when the memory load is at or above the GC high-load threshold times this
+                // rate. A rate of 0 makes every check high pressure, with any memory load and on every platform.
+                UniformUnmanagedMemoryPool.TrimSettings trimSettings = new() { HighPressureThresholdRate = 0F };
 
-                UniformUnmanagedMemoryPool.TrimSettings trimSettings = new() { HighPressureThresholdRate = 0.2f };
-
-                GCMemoryInfo memInfo = GC.GetGCMemoryInfo();
-                int highLoadThreshold = (int)(memInfo.HighMemoryLoadThresholdBytes / oneMb);
-                highLoadThreshold = (int)(trimSettings.HighPressureThresholdRate * highLoadThreshold);
-
-                UniformUnmanagedMemoryPool pool = new(oneMb, 16, trimSettings);
+                UniformUnmanagedMemoryPool pool = new(1 << 20, 16, trimSettings);
                 pool.Return(pool.Rent(16));
                 Assert.Equal(16, UnmanagedMemoryHandle.TotalOutstandingHandles);
 
-                for (int i = 0; i < highLoadThreshold; i++)
-                {
-                    byte[] array = new byte[oneMb];
-                    TouchPage(array);
-                    PressureArrays.Add(array);
-                }
-
+                // A gen 2 collection makes the pool check the memory pressure. Under high pressure, the pool frees all
+                // retained buffers.
                 GC.Collect();
                 GC.WaitForPendingFinalizers();
                 GC.Collect();
-                GC.WaitForPendingFinalizers(); // The pool should be fully trimmed after this point
+                GC.WaitForPendingFinalizers();
 
                 Assert.Equal(0, UnmanagedMemoryHandle.TotalOutstandingHandles);
 
-                // Prevent eager collection of the pool:
+                // Keep the pool alive, so that its finalizer does not free the buffers instead.
                 GC.KeepAlive(pool);
-
-                static void TouchPage(byte[] b)
-                {
-                    uint size = (uint)b.Length;
-                    const uint pageSize = 4096;
-                    uint numPages = size / pageSize;
-
-                    for (uint i = 0; i < numPages; i++)
-                    {
-                        b[i * pageSize] = (byte)(i % 256);
-                    }
-                }
             }
         }
     }

@@ -58,14 +58,12 @@ public partial class BmpEncoderTests
             using MemoryStream reference = new();
             expected.Save(reference, encoder);
 
-            using MemoryStream encoded = new();
-            source.Save(encoded, encoder);
+            byte[] encoded = File.ReadAllBytes(provider.Utility.SaveTestOutputFile(source, "bmp", encoder, $"{bitsPerPixel}_{skipMetadata}"));
 
-            ImageInfo info = Image.Identify(encoded.ToArray());
+            ImageInfo info = Image.Identify(encoded);
             using Image<RgbaVector> expectedSamples = Image.Load<RgbaVector>(reference.ToArray());
             decodeConverter.Convert(expectedSamples);
-            using Image<RgbaVector> actual = Image.Load<RgbaVector>(encoded.ToArray());
-            source.DebugSave(provider, testOutputDetails: $"{bitsPerPixel}_{skipMetadata}", extension: "bmp", encoder: encoder);
+            using Image<RgbaVector> actual = Image.Load<RgbaVector>(encoded);
 
             Assert.Equal(profile.ToByteArray(), info.Metadata.IccProfile.ToByteArray());
             Assert.Equal(BmpInfoHeaderType.WinVersion5, info.Metadata.GetBmpMetadata().InfoHeaderType);
@@ -74,7 +72,7 @@ public partial class BmpEncoderTests
 
             using MemoryStream repeated = new();
             source.Save(repeated, encoder);
-            Assert.Equal(encoded.ToArray(), repeated.ToArray());
+            Assert.Equal(encoded, repeated.ToArray());
 
             ImageComparer.Exact.VerifySimilarity(unchanged, source);
             Assert.Same(profile, source.Frames.RootFrame.Metadata.IccProfile);
@@ -126,11 +124,9 @@ public partial class BmpEncoderTests
         decodeConverter.Convert(expected);
         source.Metadata.IccProfile = profile;
 
-        using MemoryStream encoded = new();
-        source.Save(encoded, encoder);
+        byte[] encodedBytes = File.ReadAllBytes(provider.Utility.SaveTestOutputFile(source, "bmp", encoder, bitsPerPixel));
 
         byte[] referenceBytes = unprofiled.ToArray();
-        byte[] encodedBytes = encoded.ToArray();
         BmpFileHeader referenceHeader = BmpFileHeader.Parse(referenceBytes);
         BmpFileHeader encodedHeader = BmpFileHeader.Parse(encodedBytes);
         ImageInfo info = Image.Identify(encodedBytes);
@@ -141,7 +137,6 @@ public partial class BmpEncoderTests
             encodedBytes.AsSpan(encodedHeader.Offset, referenceBytes.Length - referenceHeader.Offset).ToArray());
 
         using Image<Rgba32> actual = Image.Load<Rgba32>(encodedBytes);
-        source.DebugSave(provider, testOutputDetails: bitsPerPixel, extension: "bmp", encoder: encoder);
         ImageComparer.Exact.VerifySimilarity(expected, actual);
 
         Assert.Equal(originalPalette, source.Metadata.GetBmpMetadata().ColorTable?.ToArray());

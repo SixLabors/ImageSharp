@@ -55,6 +55,10 @@ internal class AsyncStreamWrapper : Stream
         return this.inner.ReadAsync(buffer, offset, count, cancellationToken);
     }
 
+    /// <inheritdoc/>
+    public override ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken cancellationToken = default)
+        => this.inner.ReadAsync(buffer, cancellationToken);
+
     public override IAsyncResult BeginRead(byte[] buffer, int offset, int count, AsyncCallback callback, object state)
     {
         return this.inner.BeginRead(buffer, offset, count, callback, state);
@@ -100,6 +104,10 @@ internal class AsyncStreamWrapper : Stream
         return this.inner.WriteAsync(buffer, offset, count, cancellationToken);
     }
 
+    /// <inheritdoc/>
+    public override ValueTask WriteAsync(ReadOnlyMemory<byte> buffer, CancellationToken cancellationToken = default)
+        => this.inner.WriteAsync(buffer, cancellationToken);
+
     public override void Close()
     {
         // Don't dispose the inner stream, we don't want to impact the client stream
@@ -108,5 +116,6 @@ internal class AsyncStreamWrapper : Stream
     protected override void Dispose(bool disposing)
     {
         // Don't dispose the inner stream, we don't want to impact the client stream
+        base.Dispose(disposing);
     }
 }

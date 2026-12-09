@@ -13,9 +13,9 @@ public class OilPaintTest
 {
     public static readonly TheoryData<int, int> OilPaintValues = new()
     {
-                                                                         { 15, 10 },
-                                                                         { 6, 5 }
-                                                                     };
+        { 15, 10 },
+        { 6, 5 }
+    };
 
     public static readonly string[] InputImages =
     [

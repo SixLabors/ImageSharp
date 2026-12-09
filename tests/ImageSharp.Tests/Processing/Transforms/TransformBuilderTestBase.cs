@@ -2,7 +2,6 @@
 // Licensed under the Six Labors Split License.
 
 using System.Numerics;
-using SixLabors.ImageSharp.Processing;
 using SixLabors.ImageSharp.Processing.Processors.Transforms;
 
 namespace SixLabors.ImageSharp.Tests.Processing.Transforms;
@@ -15,12 +14,12 @@ public abstract class TransformBuilderTestBase<TBuilder>
     public static readonly TheoryData<Vector2, Vector2, Vector2, Vector2> ScaleTranslate_Data =
         new()
         {
-                // scale, translate, source, expectedDest
-                { Vector2.One, Vector2.Zero, Vector2.Zero, Vector2.Zero },
-                { Vector2.One, Vector2.Zero, new Vector2(10, 20), new Vector2(10, 20) },
-                { Vector2.One, new Vector2(3, 1), new Vector2(10, 20), new Vector2(13, 21) },
-                { new Vector2(2, 0.5f), new Vector2(3, 1), new Vector2(10, 20), new Vector2(23, 11) },
-            };
+            // scale, translate, source, expectedDest
+            { Vector2.One, Vector2.Zero, Vector2.Zero, Vector2.Zero },
+            { Vector2.One, Vector2.Zero, new Vector2(10, 20), new Vector2(10, 20) },
+            { Vector2.One, new Vector2(3, 1), new Vector2(10, 20), new Vector2(13, 21) },
+            { new Vector2(2, 0.5f), new Vector2(3, 1), new Vector2(10, 20), new Vector2(23, 11) },
+        };
 
     [Theory]
     [MemberData(nameof(ScaleTranslate_Data))]
@@ -42,11 +41,11 @@ public abstract class TransformBuilderTestBase<TBuilder>
     public static readonly TheoryData<Vector2, Vector2, Vector2, Vector2> TranslateScale_Data =
         new()
         {
-                // translate, scale, source, expectedDest
-                { Vector2.Zero, Vector2.One, Vector2.Zero, Vector2.Zero },
-                { Vector2.Zero, Vector2.One, new Vector2(10, 20), new Vector2(10, 20) },
-                { new Vector2(3, 1), new Vector2(2, 0.5f), new Vector2(10, 20), new Vector2(26, 10.5f) },
-            };
+            // translate, scale, source, expectedDest
+            { Vector2.Zero, Vector2.One, Vector2.Zero, Vector2.Zero },
+            { Vector2.Zero, Vector2.One, new Vector2(10, 20), new Vector2(10, 20) },
+            { new Vector2(3, 1), new Vector2(2, 0.5f), new Vector2(10, 20), new Vector2(26, 10.5f) },
+        };
 
     [Theory]
     [MemberData(nameof(TranslateScale_Data))]

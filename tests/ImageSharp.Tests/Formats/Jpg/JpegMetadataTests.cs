@@ -13,11 +13,15 @@ public class JpegMetadataTests
     public void CloneIsDeep()
     {
         JpegMetadata meta = new() { ColorType = JpegColorType.Luminance };
+        meta.Comments.Add(JpegComData.FromString("original"));
         JpegMetadata clone = (JpegMetadata)meta.DeepClone();
 
         clone.ColorType = JpegColorType.YCbCrRatio420;
+        clone.Comments.Add(JpegComData.FromString("clone"));
 
         Assert.False(meta.ColorType.Equals(clone.ColorType));
+        Assert.Equal("original", Assert.Single(meta.Comments).ToString());
+        Assert.Equal(2, clone.Comments.Count);
     }
 
     [Fact]
@@ -25,7 +29,7 @@ public class JpegMetadataTests
     {
         JpegMetadata meta = new();
 
-        Assert.Equal(meta.Quality, ImageSharp.Formats.Jpeg.Components.Quantization.DefaultQualityFactor);
+        Assert.Equal(ImageSharp.Formats.Jpeg.Components.Quantization.DefaultQualityFactor, meta.Quality);
     }
 
     [Fact]
@@ -76,7 +80,6 @@ public class JpegMetadataTests
         JpegMetadata meta = new();
         meta.Comments.Add(JpegComData.FromString(comment));
 
-        Assert.Equal(1, meta.Comments.Count);
-        Assert.True(expectedCollection.FirstOrDefault() == meta.Comments.FirstOrDefault().ToString());
+        Assert.Equal(expectedCollection.Single(), Assert.Single(meta.Comments).ToString());
     }
 }

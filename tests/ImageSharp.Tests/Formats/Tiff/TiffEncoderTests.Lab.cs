@@ -57,16 +57,12 @@ public partial class TiffEncoderTests
         foreach (TiffBitsPerPixel depth in new[] { TiffBitsPerPixel.Bit24, TiffBitsPerPixel.Bit48 })
         {
             // Check stored components before decoding, then require every lossless mode to match this decoded result.
-            using MemoryStream uncompressed = new();
-            source.Save(uncompressed, new TiffEncoder
+            using Image<Rgba64> expected = source.RoundTripThroughEncoder<Rgba64>(new TiffEncoder
             {
                 BitsPerPixel = depth,
                 PhotometricInterpretation = TiffPhotometricInterpretation.CieLab,
                 Compression = TiffCompression.None
             });
-
-            uncompressed.Position = 0;
-            using Image<Rgba64> expected = Image.Load<Rgba64>(uncompressed);
 
             foreach (TiffCompression compression in new[] { TiffCompression.None, TiffCompression.PackBits, TiffCompression.Lzw, TiffCompression.Deflate })
             {
@@ -78,11 +74,9 @@ public partial class TiffEncoderTests
                     HorizontalPredictor = TiffPredictor.Horizontal
                 };
 
-                using MemoryStream encoded = new();
-                source.Save(encoded, encoder);
-                source.DebugSave(provider, testOutputDetails: $"{depth}_{compression}_{intrinsics}", extension: "tiff", encoder: encoder);
+                using MemoryStream encoded = new(File.ReadAllBytes(provider.Utility.SaveTestOutputFile(
+                    source, "tiff", encoder, $"{depth}_{compression}_{intrinsics}")));
 
-                encoded.Position = 0;
                 using Image<Rgba64> actual = Image.Load<Rgba64>(encoded);
                 TiffFrameMetadata metadata = actual.Frames.RootFrame.Metadata.GetTiffMetadata();
                 ushort bits = depth == TiffBitsPerPixel.Bit24 ? (ushort)8 : (ushort)16;

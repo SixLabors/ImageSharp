@@ -11,6 +11,7 @@ using SixLabors.ImageSharp.Memory;
 using SixLabors.ImageSharp.PixelFormats;
 using SixLabors.ImageSharp.Tests.Common;
 using SixLabors.ImageSharp.Tests.TestUtilities;
+using Xunit.Sdk;
 
 namespace SixLabors.ImageSharp.Tests.PixelFormats.PixelOperations;
 
@@ -715,8 +716,8 @@ public abstract class PixelOperationsTests<TPixel> : MeasureFixture
             (s, d) => this.Operations.ToVector4(this.Configuration, s, d.GetSpan()));
     }
 
-    public static readonly TheoryData<object> Generic_To_Data = new(
-        new object[]
+    public static readonly TheoryData<IXunitSerializable> Generic_To_Data = new(
+        new IXunitSerializable[]
         {
             new TestPixel<A8>(),
             new TestPixel<Abgr32>(),
@@ -760,9 +761,13 @@ public abstract class PixelOperationsTests<TPixel> : MeasureFixture
             new TestPixel<Short4>(),
         });
 
+    // xUnit infers TDestPixel from the TestPixel<TDestPixel> value in each row.
+    // The analyzer cannot infer a type argument from IXunitSerializable, so it reports that the types do not match.
     [Theory]
     [MemberData(nameof(Generic_To_Data))]
+#pragma warning disable xUnit1039 // The type argument to theory data is not compatible with the type of the corresponding test method parameter
     public void Generic_To<TDestPixel>(TestPixel<TDestPixel> _)
+#pragma warning restore xUnit1039 // The type argument to theory data is not compatible with the type of the corresponding test method parameter
         where TDestPixel : unmanaged, IPixel<TDestPixel>
     {
         const int count = 2134;
@@ -1496,11 +1501,9 @@ public abstract class PixelOperationsTests<TPixel> : MeasureFixture
         where TSource : struct
         where TDest : struct
     {
-        using (TestBuffers<TSource, TDest> buffers = new(source, expected, preferExactComparison))
-        {
-            action(buffers.SourceBuffer, buffers.ActualDestBuffer);
-            buffers.Verify();
-        }
+        using TestBuffers<TSource, TDest> buffers = new(source, expected, preferExactComparison);
+        action(buffers.SourceBuffer, buffers.ActualDestBuffer);
+        buffers.Verify();
     }
 
     internal static Vector4[] CreateVector4TestData(int length, RefAction<Vector4> vectorModifier = null)
@@ -1601,7 +1604,7 @@ public abstract class PixelOperationsTests<TPixel> : MeasureFixture
             {
                 Span<Vector4> expected = MemoryMarshal.Cast<TDest, Vector4>(this.ExpectedDestBuffer.AsSpan());
                 Span<Vector4> actual = MemoryMarshal.Cast<TDest, Vector4>(this.ActualDestBuffer.GetSpan());
-                ApproximateFloatComparer comparer = new(TestEnvironment.Is64BitProcess ? 0.0001F : 0.001F);
+                ApproximateFloatComparer comparer = new(0.0001F);
 
                 for (int i = 0; i < count; i++)
                 {
@@ -1615,7 +1618,7 @@ public abstract class PixelOperationsTests<TPixel> : MeasureFixture
 
                 if (IsComplexPixel())
                 {
-                    ApproximateFloatComparer comparer = new(TestEnvironment.Is64BitProcess ? 0.0001F : 0.001F);
+                    ApproximateFloatComparer comparer = new(0.0001F);
 
                     for (int i = 0; i < count; i++)
                     {

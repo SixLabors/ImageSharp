@@ -82,8 +82,8 @@ public partial class PngEncoderTests
             {
                 AnimationControl control = AnimationControl.Parse(bytesSpan[8..]);
                 foundAcTl = true;
-                Assert.True(control.NumberFrames == correctFrameCount);
-                Assert.True(control.NumberPlays == metadata.RepeatCount);
+                Assert.Equal((uint)correctFrameCount, control.NumberFrames);
+                Assert.Equal(metadata.RepeatCount, control.NumberPlays);
             }
 
             bytesSpan = bytesSpan[(4 + 4 + length + 4)..];

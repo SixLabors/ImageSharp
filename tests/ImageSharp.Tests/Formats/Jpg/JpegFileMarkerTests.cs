@@ -1,6 +1,7 @@
 // Copyright (c) Six Labors.
 // Licensed under the Six Labors Split License.
 
+using System.Globalization;
 using SixLabors.ImageSharp.Formats.Jpeg;
 using SixLabors.ImageSharp.Formats.Jpeg.Components.Decoder;
 
@@ -18,6 +19,6 @@ public class JpegFileMarkerTests
 
         Assert.Equal(app1, marker.Marker);
         Assert.Equal(position, marker.Position);
-        Assert.Equal(app1.ToString("X"), marker.ToString());
+        Assert.Equal(app1.ToString("X", CultureInfo.InvariantCulture), marker.ToString());
     }
 }

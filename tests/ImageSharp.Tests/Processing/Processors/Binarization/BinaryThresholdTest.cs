@@ -4,7 +4,6 @@
 using System.Numerics;
 using SixLabors.ImageSharp.PixelFormats;
 using SixLabors.ImageSharp.Processing;
-using SixLabors.ImageSharp.Processing.Processors.Binarization;
 using SixLabors.ImageSharp.Tests.TestUtilities.ImageComparison;
 
 namespace SixLabors.ImageSharp.Tests.Processing.Processors.Binarization;
@@ -134,9 +133,9 @@ public class BinaryThresholdTest
     public static readonly TheoryData<float> BinaryThresholdValues
         = new()
         {
-        .25F,
-        .75F
-    };
+            .25F,
+            .75F
+        };
 
     public static readonly string[] CommonTestImages =
     [
@@ -151,11 +150,9 @@ public class BinaryThresholdTest
     public void ImageShouldApplyBinaryThresholdFilter<TPixel>(TestImageProvider<TPixel> provider, float value)
         where TPixel : unmanaged, IPixel<TPixel>
     {
-        using (Image<TPixel> image = provider.GetImage())
-        {
-            image.Mutate(x => x.BinaryThreshold(value));
-            image.DebugSave(provider, value);
-        }
+        using Image<TPixel> image = provider.GetImage();
+        image.Mutate(x => x.BinaryThreshold(value));
+        image.DebugSave(provider, value);
     }
 
     [Theory]
@@ -163,16 +160,14 @@ public class BinaryThresholdTest
     public void ImageShouldApplyBinaryThresholdInBox<TPixel>(TestImageProvider<TPixel> provider, float value)
         where TPixel : unmanaged, IPixel<TPixel>
     {
-        using (Image<TPixel> source = provider.GetImage())
-        using (Image<TPixel> image = source.Clone())
-        {
-            Rectangle bounds = new(image.Width / 8, image.Height / 8, 6 * image.Width / 8, 6 * image.Width / 8);
+        using Image<TPixel> source = provider.GetImage();
+        using Image<TPixel> image = source.Clone();
+        Rectangle bounds = new(image.Width / 8, image.Height / 8, 6 * image.Width / 8, 6 * image.Width / 8);
 
-            image.Mutate(x => x.BinaryThreshold(value, bounds));
-            image.DebugSave(provider, value);
+        image.Mutate(x => x.BinaryThreshold(value, bounds));
+        image.DebugSave(provider, value);
 
-            ImageComparer.Tolerant().VerifySimilarityIgnoreRegion(source, image, bounds);
-        }
+        ImageComparer.Tolerant().VerifySimilarityIgnoreRegion(source, image, bounds);
     }
 
     [Theory]
@@ -180,13 +175,11 @@ public class BinaryThresholdTest
     public void ImageShouldApplyBinarySaturationThresholdFilter<TPixel>(TestImageProvider<TPixel> provider, float value)
         where TPixel : unmanaged, IPixel<TPixel>
     {
-        using (Image<TPixel> source = provider.GetImage())
-        using (Image<TPixel> image = source.Clone())
-        {
-            image.Mutate(x => x.BinaryThreshold(value, BinaryThresholdMode.Saturation));
-            image.DebugSave(provider, value);
-            AssertObservedRangeThreshold(source, image, source.Bounds, value, BinaryThresholdMode.Saturation);
-        }
+        using Image<TPixel> source = provider.GetImage();
+        using Image<TPixel> image = source.Clone();
+        image.Mutate(x => x.BinaryThreshold(value, BinaryThresholdMode.Saturation));
+        image.DebugSave(provider, value);
+        AssertObservedRangeThreshold(source, image, source.Bounds, value, BinaryThresholdMode.Saturation);
     }
 
     [Theory]
@@ -194,15 +187,13 @@ public class BinaryThresholdTest
     public void ImageShouldApplyBinarySaturationThresholdInBox<TPixel>(TestImageProvider<TPixel> provider, float value)
         where TPixel : unmanaged, IPixel<TPixel>
     {
-        using (Image<TPixel> source = provider.GetImage())
-        using (Image<TPixel> image = source.Clone())
-        {
-            Rectangle bounds = new(image.Width / 8, image.Height / 8, 6 * image.Width / 8, 6 * image.Width / 8);
+        using Image<TPixel> source = provider.GetImage();
+        using Image<TPixel> image = source.Clone();
+        Rectangle bounds = new(image.Width / 8, image.Height / 8, 6 * image.Width / 8, 6 * image.Width / 8);
 
-            image.Mutate(x => x.BinaryThreshold(value, BinaryThresholdMode.Saturation, bounds));
-            image.DebugSave(provider, value);
-            AssertObservedRangeThreshold(source, image, bounds, value, BinaryThresholdMode.Saturation);
-        }
+        image.Mutate(x => x.BinaryThreshold(value, BinaryThresholdMode.Saturation, bounds));
+        image.DebugSave(provider, value);
+        AssertObservedRangeThreshold(source, image, bounds, value, BinaryThresholdMode.Saturation);
     }
 
     [Theory]
@@ -210,13 +201,11 @@ public class BinaryThresholdTest
     public void ImageShouldApplyBinaryMaxChromaThresholdFilter<TPixel>(TestImageProvider<TPixel> provider, float value)
         where TPixel : unmanaged, IPixel<TPixel>
     {
-        using (Image<TPixel> source = provider.GetImage())
-        using (Image<TPixel> image = source.Clone())
-        {
-            image.Mutate(x => x.BinaryThreshold(value, BinaryThresholdMode.MaxChroma));
-            image.DebugSave(provider, value);
-            AssertObservedRangeThreshold(source, image, source.Bounds, value, BinaryThresholdMode.MaxChroma);
-        }
+        using Image<TPixel> source = provider.GetImage();
+        using Image<TPixel> image = source.Clone();
+        image.Mutate(x => x.BinaryThreshold(value, BinaryThresholdMode.MaxChroma));
+        image.DebugSave(provider, value);
+        AssertObservedRangeThreshold(source, image, source.Bounds, value, BinaryThresholdMode.MaxChroma);
     }
 
     [Theory]
@@ -224,15 +213,13 @@ public class BinaryThresholdTest
     public void ImageShouldApplyBinaryMaxChromaThresholdInBox<TPixel>(TestImageProvider<TPixel> provider, float value)
         where TPixel : unmanaged, IPixel<TPixel>
     {
-        using (Image<TPixel> source = provider.GetImage())
-        using (Image<TPixel> image = source.Clone())
-        {
-            Rectangle bounds = new(image.Width / 8, image.Height / 8, 6 * image.Width / 8, 6 * image.Width / 8);
+        using Image<TPixel> source = provider.GetImage();
+        using Image<TPixel> image = source.Clone();
+        Rectangle bounds = new(image.Width / 8, image.Height / 8, 6 * image.Width / 8, 6 * image.Width / 8);
 
-            image.Mutate(x => x.BinaryThreshold(value, BinaryThresholdMode.MaxChroma, bounds));
-            image.DebugSave(provider, value);
-            AssertObservedRangeThreshold(source, image, bounds, value, BinaryThresholdMode.MaxChroma);
-        }
+        image.Mutate(x => x.BinaryThreshold(value, BinaryThresholdMode.MaxChroma, bounds));
+        image.DebugSave(provider, value);
+        AssertObservedRangeThreshold(source, image, bounds, value, BinaryThresholdMode.MaxChroma);
     }
 
     /// <summary>

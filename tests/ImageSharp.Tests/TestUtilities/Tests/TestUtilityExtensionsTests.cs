@@ -120,8 +120,9 @@ public class TestUtilityExtensionsTests
     {
         KeyValuePair<PixelTypes, Type>[] expanded = [.. PixelTypes.All.ExpandAllTypes()];
 
-        Assert.True(expanded.Length >= TestUtils.GetAllPixelTypes().Length - 2);
+        // Every value except Undefined and All selects one pixel format.
+        Assert.Equal(TestUtils.GetAllPixelTypes().Length - 2, expanded.Length);
         AssertContainsPixelType<Rgba32>(PixelTypes.Rgba32, expanded);
-        AssertContainsPixelType<Rgba32>(PixelTypes.Rgba32, expanded);
+        AssertContainsPixelType<RgbaHalfP>(PixelTypes.RgbaHalfP, expanded);
     }
 }

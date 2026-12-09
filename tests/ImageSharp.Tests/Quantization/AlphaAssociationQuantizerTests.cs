@@ -10,16 +10,16 @@ namespace SixLabors.ImageSharp.Tests.Quantization;
 
 public class AlphaAssociationQuantizerTests
 {
-    public static TheoryData<IDither?> Dithers { get; } = new()
+    public static TheoryData<IDither> Dithers { get; } = new()
     {
-        (IDither?)null,
+        (IDither)null,
         KnownDitherings.Bayer4x4,
         KnownDitherings.FloydSteinberg
     };
 
     [Theory]
     [MemberData(nameof(Dithers))]
-    public void WuQuantizerProducesEquivalentResultsForAssociatedPixels(IDither? dither)
+    public void WuQuantizerProducesEquivalentResultsForAssociatedPixels(IDither dither)
     {
         byte[] alphaValues = [0, 1, 63, 64, 65, 127, 128, 254, 255];
         Rgba32[] source = new Rgba32[alphaValues.Length * 4];

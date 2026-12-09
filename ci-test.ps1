@@ -36,5 +36,9 @@ else {
   # The workflow uploads tests/Images/ActualOutput when a job fails, so the diagnostic log must be written there.
   # Join-Path keeps the path valid on Linux and macOS, where a backslash is part of the file name.
   $diagLog = Join-Path $PSScriptRoot 'tests' 'Images' 'ActualOutput' 'diaglog.txt'
-  dotnet test --no-build -c Release -f $targetFramework --blame --diag $diagLog
+
+  # The TRX log records the duration of each test. The workflow uploads it to find slow tests.
+  # --blame also writes its sequence file under this results folder. The workflow uploads the folder when a job fails.
+  $timingResults = Join-Path $PSScriptRoot 'tests' 'TestTimings'
+  dotnet test --no-build -c Release -f $targetFramework --blame --diag $diagLog --logger trx --results-directory $timingResults
 }

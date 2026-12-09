@@ -39,7 +39,7 @@ public class DeflateTiffCompressionTests
             SegmentIntegrityHandling.Strict);
 
         // These codecs return raw TIFF samples; no final pixel region is needed.
-        decompressor.Decompress<Rgba32>(stream, 0, (uint)stream.Length, 1, buffer, default, default);
+        decompressor.Decompress<Rgba32>(stream, 0, (uint)stream.Length, 1, buffer, default, TestContext.Current.CancellationToken);
 
         Assert.Equal(data, buffer);
     }
@@ -73,11 +73,19 @@ public class DeflateTiffCompressionTests
 
         if (integrity != SegmentIntegrityHandling.IgnoreImageData)
         {
-            Assert.Throws<InvalidImageContentException>(() => decompressor.Decompress<Rgba32>(stream, 0, (uint)stream.Length, 1, buffer, default, default));
+            Assert.Throws<InvalidImageContentException>(() => decompressor.Decompress<Rgba32>(
+                stream,
+                0,
+                (uint)stream.Length,
+                1,
+                buffer,
+                default,
+                TestContext.Current.CancellationToken));
+
             return;
         }
 
-        decompressor.Decompress<Rgba32>(stream, 0, (uint)stream.Length, 1, buffer, default, default);
+        decompressor.Decompress<Rgba32>(stream, 0, (uint)stream.Length, 1, buffer, default, TestContext.Current.CancellationToken);
 
         Assert.Equal(new byte[] { 1, 2, 3, 0, 0 }, buffer);
     }

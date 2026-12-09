@@ -13,7 +13,7 @@ public class IccDataReaderMatrixTests
     [MemberData(nameof(IccTestDataMatrix.Matrix2DFloatArrayTestData), MemberType = typeof(IccTestDataMatrix))]
     public void ReadMatrix2D(byte[] data, int xCount, int yCount, bool isSingle, float[,] expected)
     {
-        IccDataReader reader = CreateReader(data);
+        IccDataReader reader = new(data);
 
         float[,] output = reader.ReadMatrix(xCount, yCount, isSingle);
 
@@ -24,12 +24,10 @@ public class IccDataReaderMatrixTests
     [MemberData(nameof(IccTestDataMatrix.Matrix1DArrayTestData), MemberType = typeof(IccTestDataMatrix))]
     public void ReadMatrix1D(byte[] data, int yCount, bool isSingle, float[] expected)
     {
-        IccDataReader reader = CreateReader(data);
+        IccDataReader reader = new(data);
 
         float[] output = reader.ReadMatrix(yCount, isSingle);
 
         Assert.Equal(expected, output);
     }
-
-    private static IccDataReader CreateReader(byte[] data) => new(data);
 }

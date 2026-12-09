@@ -195,5 +195,9 @@ public class ImageProcessingContextTests : IDisposable
             .Returns(this.cloningProcessorImpl.Object);
     }
 
-    public void Dispose() => this.image?.Dispose();
+    public void Dispose()
+    {
+        this.image?.Dispose();
+        GC.SuppressFinalize(this);
+    }
 }

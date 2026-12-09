@@ -111,7 +111,7 @@ public partial class ColorTests
         Assert.True(c1.Equals(c2));
         Assert.True(c1 == c2);
         Assert.False(c1 != c2);
-        Assert.True(c1.GetHashCode() == c2.GetHashCode());
+        Assert.Equal(c1.GetHashCode(), c2.GetHashCode());
     }
 
     [Theory]

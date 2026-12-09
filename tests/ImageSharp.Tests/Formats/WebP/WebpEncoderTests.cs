@@ -5,7 +5,6 @@ using System.Buffers.Binary;
 using SixLabors.ImageSharp.Formats;
 using SixLabors.ImageSharp.Formats.Gif;
 using SixLabors.ImageSharp.Formats.Heif;
-using SixLabors.ImageSharp.Formats.Jpeg;
 using SixLabors.ImageSharp.Formats.Png;
 using SixLabors.ImageSharp.Formats.Webp;
 using SixLabors.ImageSharp.Metadata;
@@ -101,10 +100,6 @@ public partial class WebpEncoderTests
             Quality = 100
         };
 
-        // Always save as we need to compare the encoded output.
-        provider.Utility.SaveTestOutputFile(image, "webp", encoder);
-
-        // Compare encoded result
         image.VerifyEncoder(provider, "webp", string.Empty, encoder);
     }
 
@@ -130,11 +125,7 @@ public partial class WebpEncoderTests
             TransparentColorMode = TransparentColorMode.Preserve
         };
 
-        using MemoryStream stream = new();
-        image.Save(stream, encoder);
-        stream.Position = 0;
-
-        using Image<TPixel> output = Image.Load<TPixel>(stream);
+        using Image<TPixel> output = image.RoundTripThroughEncoder<TPixel>(encoder);
         Assert.Equal(image.Frames.Count, output.Frames.Count);
         ImageComparer.Exact.VerifySimilarity(image, output);
 
@@ -161,12 +152,11 @@ public partial class WebpEncoderTests
         };
 
         // Always save as we need to compare the encoded output.
-        provider.Utility.SaveTestOutputFile(image, "webp", encoder);
+        string path = provider.Utility.SaveTestOutputFile(image, "webp", encoder);
 
         // Compare encoded result
         // The reference decoder seems to produce differences up to 0.1% but the input/output have been
         // checked to be correct.
-        string path = provider.Utility.GetTestOutputFileName("webp", null, true);
         using Image<Rgba32> encoded = Image.Load<Rgba32>(path);
         encoded.CompareToReferenceOutput(ImageComparer.Tolerant(0.01f), provider, null, "webp");
     }
@@ -182,12 +172,8 @@ public partial class WebpEncoderTests
         }
 
         using Image<TPixel> image = provider.GetImage(GifDecoder.Instance);
-        using MemoryStream memStream = new();
 
-        image.Save(memStream, new WebpEncoder());
-        memStream.Position = 0;
-
-        using Image<TPixel> output = Image.Load<TPixel>(memStream);
+        using Image<TPixel> output = image.RoundTripThroughEncoder<TPixel>(new WebpEncoder());
 
         ImageComparer.Exact.VerifySimilarity(output, image);
 
@@ -289,15 +275,12 @@ public partial class WebpEncoderTests
 
         using Image<TPixel> image = provider.GetImage(PngDecoder.Instance);
 
-        using MemoryStream memStream = new();
-        image.Save(memStream, new WebpEncoder());
-        memStream.Position = 0;
+        using Image<TPixel> output = image.RoundTripThroughEncoder<TPixel>(new WebpEncoder());
 
         provider.Utility.SaveTestOutputFile(image, "gif", new GifEncoder());
         provider.Utility.SaveTestOutputFile(image, "png", new PngEncoder());
         provider.Utility.SaveTestOutputFile(image, "webp", new WebpEncoder());
 
-        using Image<TPixel> output = Image.Load<TPixel>(memStream);
         ImageComparer.Exact.VerifySimilarity(output, image);
         PngMetadata png = image.Metadata.GetPngMetadata();
         WebpMetadata webp = output.Metadata.GetWebpMetadata();
@@ -384,11 +367,7 @@ public partial class WebpEncoderTests
     {
         WebpEncoder options = new();
         using Image<TPixel> input = provider.GetImage();
-        using MemoryStream memoryStream = new();
-        input.Save(memoryStream, options);
-
-        memoryStream.Position = 0;
-        using Image<Rgba32> output = Image.Load<Rgba32>(memoryStream);
+        using Image<Rgba32> output = input.RoundTripThroughEncoder<Rgba32>(options);
 
         ImageMetadata meta = output.Metadata;
         WebpMetadata webpMetaData = meta.GetWebpMetadata();
@@ -582,10 +561,8 @@ public partial class WebpEncoderTests
         // Just make sure, encoding 1 pixel by 1 pixel does not throw an exception.
         using Image<Rgba32> image = new(1, 1);
         WebpEncoder encoder = new() { FileFormat = WebpFileFormatType.Lossless };
-        using (MemoryStream memStream = new())
-        {
-            image.SaveAsWebp(memStream, encoder);
-        }
+        using MemoryStream memStream = new();
+        image.SaveAsWebp(memStream, encoder);
     }
 
     [Theory]
@@ -818,10 +795,7 @@ public partial class WebpEncoderTests
         using Image<TPixel> expected = image.Clone();
         EncodingUtilities.ReplaceTransparentPixels(expected.Frames.RootFrame);
 
-        using MemoryStream stream = new();
-        image.Save(stream, encoder);
-        stream.Position = 0;
-        using Image<TPixel> actual = Image.Load<TPixel>(stream);
+        using Image<TPixel> actual = image.RoundTripThroughEncoder<TPixel>(encoder);
 
         ImageComparer.TolerantPercentage(0.0994F).VerifySimilarity(expected, actual);
     }
@@ -838,15 +812,11 @@ public partial class WebpEncoderTests
         using Image<TPixel> expected = source.Clone();
         EncodingUtilities.ReplaceTransparentPixels(expected.Frames.RootFrame);
 
-        using MemoryStream reference = new();
-        expected.Save(reference, new WebpEncoder { FileFormat = WebpFileFormatType.Lossy, TransparentColorMode = TransparentColorMode.Preserve });
-        reference.Position = 0;
-        using Image<Rgba32> expectedPixels = Image.Load<Rgba32>(reference);
+        using Image<Rgba32> expectedPixels = expected.RoundTripThroughEncoder<Rgba32>(
+            new WebpEncoder { FileFormat = WebpFileFormatType.Lossy, TransparentColorMode = TransparentColorMode.Preserve });
 
-        using MemoryStream encoded = new();
-        source.Save(encoded, new WebpEncoder { FileFormat = WebpFileFormatType.Lossy, TransparentColorMode = TransparentColorMode.Clear });
-        encoded.Position = 0;
-        using Image<Rgba32> actual = Image.Load<Rgba32>(encoded);
+        using Image<Rgba32> actual = source.RoundTripThroughEncoder<Rgba32>(
+            new WebpEncoder { FileFormat = WebpFileFormatType.Lossy, TransparentColorMode = TransparentColorMode.Clear });
 
         ImageComparer.Exact.VerifySimilarity(expectedPixels, actual);
 
@@ -982,10 +952,7 @@ public partial class WebpEncoderTests
         image.Frames.RootFrame.Metadata.GetWebpMetadata().FrameDelay = 1U << 25;
         image.Frames[1].Metadata.GetWebpMetadata().FrameDelay = 100;
 
-        using MemoryStream stream = new();
-        image.Save(stream, new WebpEncoder { FileFormat = WebpFileFormatType.Lossless });
-        stream.Position = 0;
-        using Image<Rgba32> decoded = Image.Load<Rgba32>(stream);
+        using Image<Rgba32> decoded = image.RoundTripThroughEncoder<Rgba32>(new WebpEncoder { FileFormat = WebpFileFormatType.Lossless });
 
         Assert.Equal((1U << 24) - 1, decoded.Frames.RootFrame.Metadata.GetWebpMetadata().FrameDelay);
         Assert.Equal(100U, decoded.Frames[1].Metadata.GetWebpMetadata().FrameDelay);

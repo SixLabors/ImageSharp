@@ -89,13 +89,9 @@ public class TiffFloatRowTests
                 .5F);
         }
 
-        using MemoryStream stream = new();
-        input.Save(
-            stream,
+        using Image<RgbaVector> output = input.RoundTripThroughEncoder<RgbaVector>(
             new TiffEncoder { SampleFormat = TiffSampleFormat.Float, BitsPerPixel = TiffBitsPerPixel.Bit96, Compression = TiffCompression.None });
 
-        stream.Position = 0;
-        using Image<RgbaVector> output = Image.Load<RgbaVector>(stream);
         for (int x = 0; x < Width; x++)
         {
             RgbaVector expected = input[x, 0];
@@ -121,13 +117,9 @@ public class TiffFloatRowTests
             input[x, 0] = new RgbaVectorP(2.5F + (x * .125F), -.5F, .25F, x % 2 == 0 ? 0F : .5F);
         }
 
-        using MemoryStream stream = new();
-        input.Save(
-            stream,
+        using Image<RgbaVectorP> output = input.RoundTripThroughEncoder<RgbaVectorP>(
             new TiffEncoder { SampleFormat = TiffSampleFormat.Float, BitsPerPixel = TiffBitsPerPixel.Bit128, Compression = TiffCompression.None });
 
-        stream.Position = 0;
-        using Image<RgbaVectorP> output = Image.Load<RgbaVectorP>(stream);
         for (int x = 0; x < Width; x++)
         {
             RgbaVectorP expected = input[x, 0];
@@ -157,9 +149,7 @@ public class TiffFloatRowTests
             input[x, 0] = new HalfSingle(samples[x % samples.Length]);
         }
 
-        using MemoryStream stream = new();
-        input.Save(
-            stream,
+        using Image<RgbaVector> output = input.RoundTripThroughEncoder<RgbaVector>(
             new TiffEncoder
             {
                 SampleFormat = TiffSampleFormat.Float,
@@ -168,8 +158,6 @@ public class TiffFloatRowTests
                 Compression = TiffCompression.None
             });
 
-        stream.Position = 0;
-        using Image<RgbaVector> output = Image.Load<RgbaVector>(stream);
         for (int x = 0; x < Width; x++)
         {
             Assert.Equal(BitConverter.SingleToInt32Bits(input[x, 0].ToSingle()), BitConverter.SingleToInt32Bits(output[x, 0].R));
@@ -197,9 +185,7 @@ public class TiffFloatRowTests
             };
         }
 
-        using MemoryStream stream = new();
-        input.Save(
-            stream,
+        using Image<RgbaVector> output = input.RoundTripThroughEncoder<RgbaVector>(
             new TiffEncoder
             {
                 SampleFormat = TiffSampleFormat.Float,
@@ -208,8 +194,6 @@ public class TiffFloatRowTests
                 Compression = TiffCompression.None
             });
 
-        stream.Position = 0;
-        using Image<RgbaVector> output = Image.Load<RgbaVector>(stream);
         for (int x = 0; x < Width; x++)
         {
             float expected = (x % 3) switch
@@ -297,7 +281,7 @@ public class TiffFloatRowTests
             TiffColorDecoder<RgbaVector, TiffFloat32Source, TiffFloatRgbOperator> rgb = new(
                 configuration,
                 new TiffFloat32Source(isBigEndian, hasAlpha: false),
-                new TiffFloatRgbOperator());
+                default(TiffFloatRgbOperator));
 
             rgb.Decode(packedTriplets, pixels, 0, 0, count, 1);
             for (int i = 0; i < count; i++)

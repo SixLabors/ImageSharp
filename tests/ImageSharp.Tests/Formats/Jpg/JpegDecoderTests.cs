@@ -41,23 +41,6 @@ public partial class JpegDecoderTests
         return ImageComparer.Tolerant(tolerance);
     }
 
-    private static bool SkipTest(ITestImageProvider provider)
-    {
-        string[] largeImagesToSkipOn32Bit =
-        [
-            TestImages.Jpeg.Baseline.Jpeg420Exif,
-                TestImages.Jpeg.Issues.MissingFF00ProgressiveBedroom159,
-                TestImages.Jpeg.Issues.BadZigZagProgressive385,
-                TestImages.Jpeg.Issues.NoEoiProgressive517,
-                TestImages.Jpeg.Issues.BadRstProgressive518,
-                TestImages.Jpeg.Issues.InvalidEOI695,
-                TestImages.Jpeg.Issues.ExifResizeOutOfRange696,
-                TestImages.Jpeg.Issues.ExifGetString750Transform
-        ];
-
-        return !TestEnvironment.Is64BitProcess && largeImagesToSkipOn32Bit.Contains(provider.SourceFileOrDescription);
-    }
-
     public JpegDecoderTests(ITestOutputHelper output) => this.Output = output;
 
     private ITestOutputHelper Output { get; }
@@ -70,7 +53,7 @@ public partial class JpegDecoderTests
         byte[] bytes = TestFile.Create(TestImages.Jpeg.Progressive.Progress).Bytes;
         using MemoryStream ms = new(bytes);
         using JpegDecoderCore decoder = new(options);
-        using Image<Rgba32> image = decoder.Decode<Rgba32>(configuration, ms, cancellationToken: default);
+        using Image<Rgba32> image = decoder.Decode<Rgba32>(configuration, ms, TestContext.Current.CancellationToken);
 
         // I don't know why these numbers are different. All I know is that the decoder works
         // and spectral data is exactly correct also.
@@ -92,7 +75,7 @@ public partial class JpegDecoderTests
     public async Task DecodeAsync_NonGeneric_CreatesRgb24Image()
     {
         string file = Path.Combine(TestEnvironment.InputImagesDirectoryFullPath, TestImages.Jpeg.Baseline.Jpeg420Small);
-        using Image image = await Image.LoadAsync(file);
+        using Image image = await Image.LoadAsync(file, TestContext.Current.CancellationToken);
         Assert.IsType<Image<Rgb24>>(image);
     }
 

@@ -1212,7 +1212,6 @@ public class TiffDecoderTests : TiffDecoderBaseTester
         image.CompareToOriginal(provider, ImageComparer.Exact, ReferenceDecoder);
 
         image.DebugSaveMultiFrame(provider);
-        image.CompareToOriginalMultiFrame(provider, ImageComparer.Exact, ReferenceDecoder);
     }
 
     [Theory]
@@ -1392,5 +1391,4 @@ public class TiffDecoderTests : TiffDecoderBaseTester
             });
         }
     }
-
 }

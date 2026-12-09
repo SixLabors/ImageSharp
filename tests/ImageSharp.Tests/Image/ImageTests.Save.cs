@@ -62,6 +62,7 @@ public partial class ImageTests
         /// Checks that synchronous and asynchronous buffering preserve the bytes written by each encoder.
         /// </summary>
         /// <param name="filename">The filename used to select the encoder.</param>
+        /// <returns>A <see cref="Task"/> that completes when the test finishes.</returns>
         [Theory]
         [InlineData("test.ani")]
         [InlineData("test.bmp")]

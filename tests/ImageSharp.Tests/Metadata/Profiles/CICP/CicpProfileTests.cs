@@ -1,7 +1,6 @@
 // Copyright (c) Six Labors.
 // Licensed under the Six Labors Split License.
 
-using SixLabors.ImageSharp.Formats;
 using SixLabors.ImageSharp.Formats.Png;
 using SixLabors.ImageSharp.Metadata.Profiles.Cicp;
 using SixLabors.ImageSharp.PixelFormats;
@@ -31,7 +30,7 @@ public class CicpProfileTests
         PngEncoder encoder = new();
 
         // act
-        using Image<Rgba32> reloadedImage = WriteAndRead(image, encoder);
+        using Image<Rgba32> reloadedImage = image.RoundTripThroughEncoder<Rgba32>(encoder);
 
         // assert
         CicpProfile actual = reloadedImage.Metadata.CicpProfile ?? reloadedImage.Frames.RootFrame.Metadata.CicpProfile;
@@ -66,17 +65,5 @@ public class CicpProfileTests
         Assert.Equal(actual.TransferCharacteristics, original.TransferCharacteristics);
         Assert.Equal(actual.MatrixCoefficients, original.MatrixCoefficients);
         Assert.Equal(actual.FullRange, original.FullRange);
-    }
-
-    private static Image<Rgba32> WriteAndRead(Image<Rgba32> image, IImageEncoder encoder)
-    {
-        using (MemoryStream memStream = new())
-        {
-            image.Save(memStream, encoder);
-            image.Dispose();
-
-            memStream.Position = 0;
-            return Image.Load<Rgba32>(memStream);
-        }
     }
 }

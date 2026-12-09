@@ -7,7 +7,6 @@ using SixLabors.ImageSharp.Metadata;
 using SixLabors.ImageSharp.Metadata.Profiles.Exif;
 using SixLabors.ImageSharp.PixelFormats;
 using SixLabors.ImageSharp.Tests.TestUtilities;
-using SixLabors.ImageSharp.Tests.TestUtilities.ImageComparison;
 using static SixLabors.ImageSharp.Tests.TestImages.BigTiff;
 
 namespace SixLabors.ImageSharp.Tests.Formats.Tiff;
@@ -119,7 +118,7 @@ public class BigTiffDecoderTests : TiffDecoderBaseTester
 
         ExifProfile meta = image.Frames.RootFrame.Metadata.ExifProfile;
 
-        Assert.Equal(0, meta.InvalidTags.Count);
+        Assert.Empty(meta.InvalidTags);
         Assert.Equal(6, meta.Values.Count);
         Assert.Equal(64, (int)meta.GetValue(ExifTag.ImageWidth).Value);
         Assert.Equal(64, (int)meta.GetValue(ExifTag.ImageLength).Value);

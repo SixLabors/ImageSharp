@@ -60,7 +60,7 @@ public class Av1WienerFilterTests
                     byte[] byteActual = new byte[actual.Length];
                     byte[] byteExpected = new byte[expected.Length];
                     int intermediateLength = Av1WienerFilter.GetIntermediateRowLength(width, height);
-                    ushort[] intermediateRows =new ushort[intermediateLength + 2];
+                    ushort[] intermediateRows = new ushort[intermediateLength + 2];
                     for (int pattern = 0; pattern < 4; pattern++)
                     {
                         for (int row = 0; row < height + 7; row++)

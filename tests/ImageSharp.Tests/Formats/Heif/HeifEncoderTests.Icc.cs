@@ -7,7 +7,6 @@ using SixLabors.ImageSharp.Formats;
 using SixLabors.ImageSharp.Formats.Heif;
 using SixLabors.ImageSharp.Formats.Heif.Av1;
 using SixLabors.ImageSharp.Formats.Heif.Av1.Color;
-using SixLabors.ImageSharp.Formats.Heif.Av1.Pipeline;
 using SixLabors.ImageSharp.Memory;
 using SixLabors.ImageSharp.Metadata.Profiles.Cicp;
 using SixLabors.ImageSharp.Metadata.Profiles.Icc;
@@ -51,9 +50,7 @@ public partial class HeifEncoderTests
             Speed = HeifEncodingSpeed.Level9
         };
 
-        using MemoryStream encoded = new();
-        source.Save(encoded, encoder);
-        byte[] file = encoded.ToArray();
+        byte[] file = File.ReadAllBytes(provider.Utility.SaveTestOutputFile(source, "avif", encoder, $"{bitDepth}"));
         using Image<RgbaVector> stored = DecodeStoredAv1Colors(file, provider.Configuration);
 
         // Lossless identity coding rounds each RGB channel once to the selected depth.
@@ -74,7 +71,6 @@ public partial class HeifEncoderTests
         ImageComparer.Exact.VerifySimilarity(unchanged, source);
         Assert.Same(profile, source.Frames.RootFrame.Metadata.IccProfile);
         Assert.Same(CompactSrgbV4Profile.Profile, source.Metadata.IccProfile);
-        source.DebugSave(provider, testOutputDetails: $"{bitDepth}", extension: "avif", encoder: encoder);
     }
 
     /// <summary>
@@ -119,12 +115,8 @@ public partial class HeifEncoderTests
             Speed = HeifEncodingSpeed.Level9
         };
 
-        using MemoryStream encoded = new();
-        source.Save(encoded, encoder);
-        using MemoryStream referenceStream = new();
-        reference.Save(referenceStream, encoder);
-        referenceStream.Position = 0;
-        using Image<RgbaVector> expected = Image.Load<RgbaVector>(referenceStream);
+        byte[] encoded = File.ReadAllBytes(provider.Utility.SaveTestOutputFile(source, "avif", encoder, $"{animateRootFrame}"));
+        using Image<RgbaVector> expected = reference.RoundTripThroughEncoder<RgbaVector>(encoder);
 
         // Retain the decoded sRGB primary while the whole-image reference converter processes the track frames.
         using Image<RgbaVector> primary = animateRootFrame ? null : expected.Frames.CloneFrame(0);
@@ -146,7 +138,7 @@ public partial class HeifEncoderTests
             primary.Frames.RootFrame.CopyPixelsTo(expected.Frames.RootFrame.PixelBuffer);
         }
 
-        using Image<RgbaVector> actual = Image.Load<RgbaVector>(encoded.ToArray());
+        using Image<RgbaVector> actual = Image.Load<RgbaVector>(encoded);
 
         ImageComparer.Exact.VerifySimilarity(expected, actual);
         Assert.Equal(source.Frames.Count, actual.Frames.Count);
@@ -155,7 +147,6 @@ public partial class HeifEncoderTests
         ImageComparer.Exact.VerifySimilarity(unchanged, source);
         Assert.Same(trackProfile, source.Metadata.IccProfile);
         Assert.Same(primaryProfile, source.Frames.RootFrame.Metadata.IccProfile);
-        source.DebugSave(provider, testOutputDetails: $"{animateRootFrame}", extension: "avif", encoder: encoder);
     }
 
     /// <summary>
@@ -200,9 +191,7 @@ public partial class HeifEncoderTests
             Layers = layered ? [new HeifLayer { Scale = HeifLayerScale.Half }, new HeifLayer()] : null
         };
 
-        using MemoryStream encoded = new();
-        source.Save(encoded, encoder);
-        byte[] file = encoded.ToArray();
+        byte[] file = File.ReadAllBytes(provider.Utility.SaveTestOutputFile(source, "avif", encoder, $"{layered}_{matrix}"));
         CicpProfile codingProfile = Image.Identify(file).Metadata.CicpProfile;
 
         // A chromaticity-derived matrix cannot use unspecified ICC primaries. The fixed matrix remains fully described.
@@ -233,7 +222,6 @@ public partial class HeifEncoderTests
         Assert.Null(converted.Metadata.IccProfile);
         ImageComparer.Exact.VerifySimilarity(unchanged, source);
         Assert.Same(profile, source.Metadata.IccProfile);
-        source.DebugSave(provider, testOutputDetails: $"{layered}_{matrix}", extension: "avif", encoder: encoder);
     }
 
     /// <summary>

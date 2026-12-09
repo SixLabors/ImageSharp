@@ -2,6 +2,7 @@
 // Licensed under the Six Labors Split License.
 
 using System.Buffers;
+using System.Globalization;
 using Microsoft.DotNet.RemoteExecutor;
 using SixLabors.ImageSharp.Memory;
 using SixLabors.ImageSharp.Memory.Internals;
@@ -58,11 +59,11 @@ public class UnmanagedBufferTests
     [InlineData(12)]
     public void BufferFinalization_TracksAllocations(int count)
     {
-        RemoteExecutor.Invoke(RunTest, count.ToString()).Dispose();
+        RemoteExecutor.Invoke(RunTest, count.ToString(CultureInfo.InvariantCulture)).Dispose();
 
         static void RunTest(string countStr)
         {
-            int countInner = int.Parse(countStr);
+            int countInner = int.Parse(countStr, CultureInfo.InvariantCulture);
             List<UnmanagedBuffer<byte>> l = FillList(countInner);
 
             l.RemoveRange(0, l.Count / 2);

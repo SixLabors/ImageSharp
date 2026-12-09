@@ -13,6 +13,12 @@ on:
       - release/*
     types: [ opened, synchronize, reopened ]
 
+# A new push to a pull request cancels the older run of that pull request, because the new run tests the newer code.
+# Each push to a branch or tag uses its run ID as the group, so these runs never share a group, wait or cancel.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
   # Prime a single LFS cache and expose the exact key for the matrix
   WarmLFS:
@@ -239,6 +245,14 @@ jobs:
         env:
           SIXLABORS_TESTING_PREVIEW: True
 
+      # The arm64 JIT can crash the test process with SIGSEGV when it aligns loops in a Tier 1 compile.
+      # See https://github.com/SixLabors/ImageSharp/issues/3292 and https://github.com/dotnet/runtime/issues/135395.
+      # Remove this step when the runtime fix ships. GITHUB_ENV also applies the setting to the test child processes.
+      - name: Disable JIT Loop Alignment on Arm64
+        if: ${{ runner.arch == 'ARM64' }}
+        shell: bash
+        run: echo "DOTNET_JitAlignLoops=0" >> "$GITHUB_ENV"
+
       - name: DotNet Test
         if: ${{ matrix.options.sdk-preview != true }}
         shell: pwsh
@@ -271,13 +285,20 @@ jobs:
         with:
           name: actual_output_${{ runner.os }}_${{ runner.arch }}_${{ matrix.options.framework }}${{ matrix.options.runtime }}.zip
           # ActualOutput holds the images that the tests write and the test runner log from ci-test.ps1.
-          # TestResults is the default results folder of dotnet test. When the test process crashes, --blame
-          # writes a sequence file there that lists the tests that ran before the crash.
+          # TestTimings is the results folder that ci-test.ps1 gives to dotnet test. When the test process crashes, --blame
+          # writes a sequence file under this folder that lists the tests that ran before the crash.
           # Runtime dumps and crash reports record the failing native and managed frames of child processes.
           path: |
             tests/Images/ActualOutput/
-            tests/ImageSharp.Tests/TestResults/
+            tests/TestTimings/
             ${{ runner.temp }}/imagesharp-*
+
+      - name: Export Test Timings
+        uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: test_timings_${{ runner.os }}_${{ runner.arch }}_${{ matrix.options.framework }}${{ matrix.options.runtime }}
+          path: tests/TestTimings/
 
   Publish:
     needs: [Build]

@@ -4,7 +4,6 @@
 using System.Buffers;
 using System.Drawing;
 using System.Drawing.Imaging;
-using SixLabors.ImageSharp.Advanced;
 using SixLabors.ImageSharp.Memory;
 using SixLabors.ImageSharp.PixelFormats;
 
@@ -107,19 +106,17 @@ public static class SystemDrawingBridge
             Configuration configuration = image.Configuration;
             Buffer2D<TPixel> imageBuffer = image.Frames.RootFrame.PixelBuffer;
 
-            using (IMemoryOwner<Bgr24> workBuffer = Configuration.Default.MemoryAllocator.Allocate<Bgr24>(w))
+            using IMemoryOwner<Bgr24> workBuffer = Configuration.Default.MemoryAllocator.Allocate<Bgr24>(w);
+            fixed (Bgr24* destPtr = &workBuffer.GetReference())
             {
-                fixed (Bgr24* destPtr = &workBuffer.GetReference())
+                for (int y = 0; y < h; y++)
                 {
-                    for (int y = 0; y < h; y++)
-                    {
-                        Span<TPixel> row = imageBuffer.DangerousGetRowSpan(y);
+                    Span<TPixel> row = imageBuffer.DangerousGetRowSpan(y);
 
-                        byte* sourcePtr = sourcePtrBase + (data.Stride * y);
+                    byte* sourcePtr = sourcePtrBase + (data.Stride * y);
 
-                        Buffer.MemoryCopy(sourcePtr, destPtr, destRowByteCount, sourceRowByteCount);
-                        PixelOperations<TPixel>.Instance.FromBgr24(configuration, workBuffer.GetSpan().Slice(0, w), row);
-                    }
+                    Buffer.MemoryCopy(sourcePtr, destPtr, destRowByteCount, sourceRowByteCount);
+                    PixelOperations<TPixel>.Instance.FromBgr24(configuration, workBuffer.GetSpan().Slice(0, w), row);
                 }
             }
         }

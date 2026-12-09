@@ -107,8 +107,7 @@ public class GifMetadataTests
 
         using Image<Rgba32> image = testFile.CreateRgba32Image(GifDecoder.Instance);
         GifMetadata metadata = image.Metadata.GetGifMetadata();
-        Assert.Equal(1, metadata.Comments.Count);
-        Assert.Equal("ImageSharp", metadata.Comments[0]);
+        Assert.Equal("ImageSharp", Assert.Single(metadata.Comments));
     }
 
     [Fact]
@@ -123,7 +122,7 @@ public class GifMetadataTests
 
         using Image<Rgba32> image = testFile.CreateRgba32Image(GifDecoder.Instance, options);
         GifMetadata metadata = image.Metadata.GetGifMetadata();
-        Assert.Equal(0, metadata.Comments.Count);
+        Assert.Empty(metadata.Comments);
     }
 
     [Fact]
@@ -175,7 +174,7 @@ public class GifMetadataTests
     {
         TestFile testFile = TestFile.Create(imagePath);
         await using MemoryStream stream = new(testFile.Bytes, false);
-        ImageInfo image = await GifDecoder.Instance.IdentifyAsync(DecoderOptions.Default, stream);
+        ImageInfo image = await GifDecoder.Instance.IdentifyAsync(DecoderOptions.Default, stream, TestContext.Current.CancellationToken);
         ImageMetadata meta = image.Metadata;
         Assert.Equal(xResolution, meta.HorizontalResolution);
         Assert.Equal(yResolution, meta.VerticalResolution);
@@ -201,7 +200,7 @@ public class GifMetadataTests
     {
         TestFile testFile = TestFile.Create(imagePath);
         await using MemoryStream stream = new(testFile.Bytes, false);
-        using Image<Rgba32> image = await GifDecoder.Instance.DecodeAsync<Rgba32>(DecoderOptions.Default, stream);
+        using Image<Rgba32> image = await GifDecoder.Instance.DecodeAsync<Rgba32>(DecoderOptions.Default, stream, TestContext.Current.CancellationToken);
         ImageMetadata meta = image.Metadata;
         Assert.Equal(xResolution, meta.HorizontalResolution);
         Assert.Equal(yResolution, meta.VerticalResolution);

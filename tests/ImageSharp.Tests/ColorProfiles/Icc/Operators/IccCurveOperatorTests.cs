@@ -1,6 +1,7 @@
 // Copyright (c) Six Labors.
 // Licensed under the Six Labors Split License.
 
+using System.Globalization;
 using System.Runtime.InteropServices;
 using System.Runtime.Intrinsics;
 using SixLabors.ImageSharp.Metadata.Profiles.Icc;
@@ -73,12 +74,13 @@ public class IccCurveOperatorTests(ITestOutputHelper testOutputHelper)
         Span<float> samples = input;
         Span<float> actual = output;
 
-        foreach (object[] testCase in IccConversionDataTrc.ParametricCurveConversionTestData)
+        foreach (ITheoryDataRow row in IccConversionDataTrc.ParametricCurveConversionTestData)
         {
+            object[] testCase = row.GetData();
             IccParametricCurveTagDataEntry entry = (IccParametricCurveTagDataEntry)testCase[0];
             bool inverted = (bool)testCase[1];
-            float value = Convert.ToSingle(testCase[2]);
-            float expected = Convert.ToSingle(testCase[3]);
+            float value = Convert.ToSingle(testCase[2], CultureInfo.InvariantCulture);
+            float expected = Convert.ToSingle(testCase[3], CultureInfo.InvariantCulture);
             CurveOperator curve = new(entry, inverted);
             samples.Fill(value);
 
@@ -138,7 +140,6 @@ public class IccCurveOperatorTests(ITestOutputHelper testOutputHelper)
 
                         // Report float steps for diagnostics. Native power agreement, rather than MathF.Pow's one-step
                         // rounding, defines the selected approximation's accuracy at every width.
-
                         float scalarPower = MathF.Pow(samples[lane], exponent);
                         int scalarPowerUlps = Math.Abs(BitConverter.SingleToInt32Bits(scalarPower) - BitConverter.SingleToInt32Bits(expected));
                         ref (int Width, double Absolute, double Relative, int Ulps, int ScalarPowerUlps) maximum = ref measurements[path];

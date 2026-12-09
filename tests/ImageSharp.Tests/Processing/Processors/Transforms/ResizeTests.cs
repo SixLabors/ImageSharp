@@ -61,11 +61,6 @@ public class ResizeTests
     public void LargeImage<TPixel>(TestImageProvider<TPixel> provider, int destSize, int workingBufferSizeHintInKilobytes)
         where TPixel : unmanaged, IPixel<TPixel>
     {
-        if (!TestEnvironment.Is64BitProcess)
-        {
-            return;
-        }
-
         provider.Configuration.WorkingBufferSizeHintInBytes = workingBufferSizeHintInKilobytes * 1024;
 
         using Image<TPixel> image = provider.GetImage();
@@ -330,7 +325,8 @@ public class ResizeTests
             BitsPerPixel = TiffBitsPerPixel.Bit128,
             Compression = TiffCompression.Deflate,
             TransparentColorMode = TransparentColorMode.Preserve
-        } : null;
+        }
+        : null;
 
         image.DebugSave(provider, extension: extension, encoder: encoder);
 
@@ -408,16 +404,7 @@ public class ResizeTests
     {
         IResampler sampler = TestUtils.GetResampler(samplerName);
 
-        // NearestNeighbourResampler is producing slightly different results With classic .NET framework on 32bit
-        // most likely because of differences in numeric behavior.
-        // The difference is well visible when comparing output for
-        // Resize_WorksWithAllResamplers_TestPattern301x1180_NearestNeighbor-300x480.png
-        // TODO: Should we investigate this?
-        bool allowHigherInaccuracy = !TestEnvironment.Is64BitProcess
-                                     && TestEnvironment.NetCoreVersion == null
-                                     && sampler is NearestNeighborResampler;
-
-        ImageComparer comparer = ImageComparer.TolerantPercentage(allowHigherInaccuracy ? 0.3f : 0.017f);
+        ImageComparer comparer = ImageComparer.TolerantPercentage(0.017f);
 
         // Let's make the working buffer size non-default:
         provider.Configuration.WorkingBufferSizeHintInBytes = 16 * 1024 * SizeOfVector4;
@@ -666,12 +653,6 @@ public class ResizeTests
     public void CanResizeExifIssueImages<TPixel>(TestImageProvider<TPixel> provider)
         where TPixel : unmanaged, IPixel<TPixel>
     {
-        // Test images are large so skip on 32bit for now.
-        if (!TestEnvironment.Is64BitProcess)
-        {
-            return;
-        }
-
         using Image<TPixel> image = provider.GetImage();
 
         // Don't bother saving, we're testing the EXIF metadata updates.

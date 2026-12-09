@@ -187,6 +187,7 @@ public partial class ColorProfileConverterTests(ITestOutputHelper testOutputHelp
             Assert.Equal(expected, scalar);
             Assert.Equal(scalar, bulk[i]);
             Assert.Equal(associated ? PixelAlphaRepresentation.Associated : PixelAlphaRepresentation.Unassociated, scalar.AlphaRepresentation);
+
             // Target pixel packing retains valid opacity and bounds the over-range input to one.
             Assert.Equal(Math.Clamp(source.W, 0F, 1F), scalar.ToScaledVector4(PixelAlphaRepresentation.Unassociated).W);
         }
@@ -364,8 +365,8 @@ public partial class ColorProfileConverterTests(ITestOutputHelper testOutputHelp
         bool isTargetPerceptualV2 = targetConfig.Icc.Intent == Intent.Perceptual && targetConfig.Icc.Profile!.Header.ProfileVersion.Major == 2;
         if (isSourcePerceptualV2 && isTargetPerceptualV2)
         {
-            sourceConfig = GetUnicolourConfigAsV4Header(sourceProfile);
-            targetConfig = GetUnicolourConfigAsV4Header(targetProfile);
+            sourceConfig = TestIccProfiles.GetUnicolourConfigurationAsV4(sourceProfile);
+            targetConfig = TestIccProfiles.GetUnicolourConfigurationAsV4(targetProfile);
         }
 
         Channels channels = new([.. input.Select(value => (double)value)]);
@@ -377,29 +378,6 @@ public partial class ColorProfileConverterTests(ITestOutputHelper testOutputHelp
         }
 
         return target.Icc.Values;
-    }
-
-    private static Wacton.Unicolour.Configuration GetUnicolourConfigAsV4Header(string profileFile)
-    {
-        string profilePath = TestIccProfiles.GetFullPath(profileFile);
-        string modifiedFilename = $"{Path.GetFileNameWithoutExtension(profilePath)}_modified.icc";
-        string modifiedProfile = Path.Combine(Path.GetDirectoryName(profilePath)!, modifiedFilename);
-
-        Wacton.Unicolour.Configuration modifiedConfig;
-        if (!TestIccProfiles.HasUnicolourConfiguration(modifiedProfile))
-        {
-            byte[] bytes = File.ReadAllBytes(profilePath);
-            bytes[8] = 4; // byte 8 of profile is major version
-            File.WriteAllBytes(modifiedProfile, bytes);
-            modifiedConfig = TestIccProfiles.GetUnicolourConfiguration(modifiedProfile);
-            File.Delete(modifiedProfile);
-        }
-        else
-        {
-            modifiedConfig = TestIccProfiles.GetUnicolourConfiguration(modifiedProfile);
-        }
-
-        return modifiedConfig;
     }
 
     /// <summary>

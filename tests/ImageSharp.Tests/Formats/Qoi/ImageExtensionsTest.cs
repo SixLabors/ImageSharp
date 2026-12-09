@@ -32,7 +32,7 @@ public class ImageExtensionsTest
 
         using (Image<L8> image = new(10, 10))
         {
-            await image.SaveAsQoiAsync(file);
+            await image.SaveAsQoiAsync(file, TestContext.Current.CancellationToken);
         }
 
         IImageFormat format = Image.DetectFormat(file);
@@ -62,7 +62,7 @@ public class ImageExtensionsTest
 
         using (Image<L8> image = new(10, 10))
         {
-            await image.SaveAsQoiAsync(file, new QoiEncoder());
+            await image.SaveAsQoiAsync(file, new QoiEncoder(), TestContext.Current.CancellationToken);
         }
 
         IImageFormat format = Image.DetectFormat(file);
@@ -92,7 +92,7 @@ public class ImageExtensionsTest
 
         using (Image<L8> image = new(10, 10))
         {
-            await image.SaveAsQoiAsync(memoryStream);
+            await image.SaveAsQoiAsync(memoryStream, TestContext.Current.CancellationToken);
         }
 
         memoryStream.Position = 0;
@@ -124,7 +124,7 @@ public class ImageExtensionsTest
 
         using (Image<L8> image = new(10, 10))
         {
-            await image.SaveAsQoiAsync(memoryStream, new QoiEncoder());
+            await image.SaveAsQoiAsync(memoryStream, new QoiEncoder(), TestContext.Current.CancellationToken);
         }
 
         memoryStream.Position = 0;

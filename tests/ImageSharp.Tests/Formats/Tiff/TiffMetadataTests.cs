@@ -486,13 +486,9 @@ public class TiffMetadataTests
 
         // Save to Tiff
         TiffEncoder tiffEncoder = new() { PhotometricInterpretation = TiffPhotometricInterpretation.Rgb };
-        using MemoryStream ms = new();
-        image.Save(ms, tiffEncoder);
+        using Image<Rgba32> encodedImage = image.RoundTripThroughEncoder<Rgba32>(tiffEncoder);
 
         // Assert
-        ms.Position = 0;
-        using Image<Rgba32> encodedImage = Image.Load<Rgba32>(ms);
-
         ImageMetadata encodedImageMetaData = encodedImage.Metadata;
         ImageFrame<Rgba32> rootFrameEncodedImage = encodedImage.Frames.RootFrame;
         TiffFrameMetadata tiffMetaDataEncodedRootFrame = rootFrameEncodedImage.Metadata.GetTiffMetadata();
@@ -564,13 +560,9 @@ public class TiffMetadataTests
 
         // Save to Tiff
         TiffEncoder tiffEncoder = new() { PhotometricInterpretation = TiffPhotometricInterpretation.Rgb };
-        using MemoryStream ms = new();
-        image.Save(ms, tiffEncoder);
+        using Image<Rgba32> encodedImage = image.RoundTripThroughEncoder<Rgba32>(tiffEncoder);
 
         // Assert
-        ms.Position = 0;
-        using Image<Rgba32> encodedImage = Image.Load<Rgba32>(ms);
-
         ImageMetadata encodedImageMetaData = encodedImage.Metadata;
         ImageFrame<Rgba32> rootFrameEncodedImage = encodedImage.Frames.RootFrame;
         TiffFrameMetadata tiffMetaDataEncodedRootFrame = rootFrameEncodedImage.Metadata.GetTiffMetadata();

@@ -26,27 +26,27 @@ public class DetectEdgesTest
     public static readonly TheoryData<EdgeDetectorKernel, string> DetectEdgesFilters
         = new()
         {
-        { KnownEdgeDetectorKernels.Laplacian3x3, nameof(KnownEdgeDetectorKernels.Laplacian3x3) },
-        { KnownEdgeDetectorKernels.Laplacian5x5, nameof(KnownEdgeDetectorKernels.Laplacian5x5) },
-        { KnownEdgeDetectorKernels.LaplacianOfGaussian, nameof(KnownEdgeDetectorKernels.LaplacianOfGaussian) },
-    };
+            { KnownEdgeDetectorKernels.Laplacian3x3, nameof(KnownEdgeDetectorKernels.Laplacian3x3) },
+            { KnownEdgeDetectorKernels.Laplacian5x5, nameof(KnownEdgeDetectorKernels.Laplacian5x5) },
+            { KnownEdgeDetectorKernels.LaplacianOfGaussian, nameof(KnownEdgeDetectorKernels.LaplacianOfGaussian) },
+        };
 
     public static readonly TheoryData<EdgeDetector2DKernel, string> DetectEdges2DFilters
         = new()
         {
-        { KnownEdgeDetectorKernels.Kayyali, nameof(KnownEdgeDetectorKernels.Kayyali) },
-        { KnownEdgeDetectorKernels.Prewitt, nameof(KnownEdgeDetectorKernels.Prewitt) },
-        { KnownEdgeDetectorKernels.RobertsCross, nameof(KnownEdgeDetectorKernels.RobertsCross) },
-        { KnownEdgeDetectorKernels.Scharr, nameof(KnownEdgeDetectorKernels.Scharr) },
-        { KnownEdgeDetectorKernels.Sobel, nameof(KnownEdgeDetectorKernels.Sobel) },
-    };
+            { KnownEdgeDetectorKernels.Kayyali, nameof(KnownEdgeDetectorKernels.Kayyali) },
+            { KnownEdgeDetectorKernels.Prewitt, nameof(KnownEdgeDetectorKernels.Prewitt) },
+            { KnownEdgeDetectorKernels.RobertsCross, nameof(KnownEdgeDetectorKernels.RobertsCross) },
+            { KnownEdgeDetectorKernels.Scharr, nameof(KnownEdgeDetectorKernels.Scharr) },
+            { KnownEdgeDetectorKernels.Sobel, nameof(KnownEdgeDetectorKernels.Sobel) },
+        };
 
     public static readonly TheoryData<EdgeDetectorCompassKernel, string> DetectEdgesCompassFilters
         = new()
         {
-        { KnownEdgeDetectorKernels.Kirsch, nameof(KnownEdgeDetectorKernels.Kirsch) },
-        { KnownEdgeDetectorKernels.Robinson, nameof(KnownEdgeDetectorKernels.Robinson) },
-    };
+            { KnownEdgeDetectorKernels.Kirsch, nameof(KnownEdgeDetectorKernels.Kirsch) },
+            { KnownEdgeDetectorKernels.Robinson, nameof(KnownEdgeDetectorKernels.Robinson) },
+        };
 
     [Theory]
     [WithFileCollection(nameof(TestImages), PixelTypes.Rgba32)]
@@ -75,12 +75,10 @@ public class DetectEdgesTest
     {
         bool hasAlpha = provider.SourceFileOrDescription.Contains("TestPattern");
         ImageComparer comparer = hasAlpha ? TransparentComparer : OpaqueComparer;
-        using (Image<TPixel> image = provider.GetImage())
-        {
-            image.Mutate(x => x.DetectEdges(detector));
-            image.DebugSave(provider, name);
-            image.CompareToReferenceOutput(comparer, provider, name);
-        }
+        using Image<TPixel> image = provider.GetImage();
+        image.Mutate(x => x.DetectEdges(detector));
+        image.DebugSave(provider, name);
+        image.CompareToReferenceOutput(comparer, provider, name);
     }
 
     [Theory]
@@ -94,12 +92,10 @@ public class DetectEdgesTest
     {
         bool hasAlpha = provider.SourceFileOrDescription.Contains("TestPattern");
         ImageComparer comparer = hasAlpha ? TransparentComparer : OpaqueComparer;
-        using (Image<TPixel> image = provider.GetImage())
-        {
-            image.Mutate(x => x.DetectEdges(detector));
-            image.DebugSave(provider, name);
-            image.CompareToReferenceOutput(comparer, provider, name);
-        }
+        using Image<TPixel> image = provider.GetImage();
+        image.Mutate(x => x.DetectEdges(detector));
+        image.DebugSave(provider, name);
+        image.CompareToReferenceOutput(comparer, provider, name);
     }
 
     [Theory]
@@ -113,12 +109,10 @@ public class DetectEdgesTest
     {
         bool hasAlpha = provider.SourceFileOrDescription.Contains("TestPattern");
         ImageComparer comparer = hasAlpha ? TransparentComparer : OpaqueComparer;
-        using (Image<TPixel> image = provider.GetImage())
-        {
-            image.Mutate(x => x.DetectEdges(detector));
-            image.DebugSave(provider, name);
-            image.CompareToReferenceOutput(comparer, provider, name);
-        }
+        using Image<TPixel> image = provider.GetImage();
+        image.Mutate(x => x.DetectEdges(detector));
+        image.DebugSave(provider, name);
+        image.CompareToReferenceOutput(comparer, provider, name);
     }
 
     [Theory]
@@ -130,16 +124,14 @@ public class DetectEdgesTest
             ImageComparer.TolerantPercentage(1f) :
             OpaqueComparer;
 
-        using (Image<TPixel> image = provider.GetImage())
-        {
-            image.Mutate(x => x.DetectEdges());
+        using Image<TPixel> image = provider.GetImage();
+        image.Mutate(x => x.DetectEdges());
 
-            // Sobel magnitudes can exceed 1. Float EXR retains those values so the reference checks the full gradient.
-            bool floatingPoint = typeof(TPixel) == typeof(RgbaVector);
-            string extension = floatingPoint ? "exr" : "png";
-            image.DebugSave(provider, extension: extension, encoder: floatingPoint ? new ExrEncoder { PixelType = ExrPixelType.Float } : null);
-            image.CompareToReferenceOutput(comparer, provider, extension: extension);
-        }
+        // Sobel magnitudes can exceed 1. Float EXR retains those values so the reference checks the full gradient.
+        bool floatingPoint = typeof(TPixel) == typeof(RgbaVector);
+        string extension = floatingPoint ? "exr" : "png";
+        image.DebugSave(provider, extension: extension, encoder: floatingPoint ? new ExrEncoder { PixelType = ExrPixelType.Float } : null);
+        image.CompareToReferenceOutput(comparer, provider, extension: extension);
     }
 
     [Theory]
@@ -147,11 +139,9 @@ public class DetectEdgesTest
     public void DetectEdges_IsAppliedToAllFrames<TPixel>(TestImageProvider<TPixel> provider)
         where TPixel : unmanaged, IPixel<TPixel>
     {
-        using (Image<TPixel> image = provider.GetImage())
-        {
-            image.Mutate(x => x.DetectEdges());
-            image.DebugSave(provider, extension: "gif");
-        }
+        using Image<TPixel> image = provider.GetImage();
+        image.Mutate(x => x.DetectEdges());
+        image.DebugSave(provider, extension: "gif");
     }
 
     [Theory]
@@ -159,14 +149,12 @@ public class DetectEdgesTest
     public void DetectEdges_InBox<TPixel>(TestImageProvider<TPixel> provider)
         where TPixel : unmanaged, IPixel<TPixel>
     {
-        using (Image<TPixel> image = provider.GetImage())
-        {
-            Rectangle bounds = new(10, 10, image.Width / 2, image.Height / 2);
+        using Image<TPixel> image = provider.GetImage();
+        Rectangle bounds = new(10, 10, image.Width / 2, image.Height / 2);
 
-            image.Mutate(x => x.DetectEdges(bounds));
-            image.DebugSave(provider);
-            image.CompareToReferenceOutput(OpaqueComparer, provider);
-        }
+        image.Mutate(x => x.DetectEdges(bounds));
+        image.DebugSave(provider);
+        image.CompareToReferenceOutput(OpaqueComparer, provider);
     }
 
     [Theory]

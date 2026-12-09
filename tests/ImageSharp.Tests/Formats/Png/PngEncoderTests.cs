@@ -196,12 +196,6 @@ public partial class PngEncoderTests
     public void WorksWithAllBitDepths<TPixel>(TestImageProvider<TPixel> provider, PngColorType pngColorType, PngBitDepth pngBitDepth)
         where TPixel : unmanaged, IPixel<TPixel>
     {
-        // TODO: Investigate WuQuantizer to see if we can reduce memory pressure.
-        if (TestEnvironment.RunsOnCI && !TestEnvironment.Is64BitProcess)
-        {
-            return;
-        }
-
         foreach (TheoryDataRow<PngFilterMethod> filterMethod in PngFilterMethods)
         {
             foreach (PngInterlaceMode interlaceMode in InterlaceMode)
@@ -261,12 +255,6 @@ public partial class PngEncoderTests
     public void PaletteColorType_WuQuantizer<TPixel>(TestImageProvider<TPixel> provider, int paletteSize)
         where TPixel : unmanaged, IPixel<TPixel>
     {
-        // TODO: Investigate WuQuantizer to see if we can reduce memory pressure.
-        if (TestEnvironment.RunsOnCI && !TestEnvironment.Is64BitProcess)
-        {
-            return;
-        }
-
         foreach (PngInterlaceMode interlaceMode in InterlaceMode)
         {
             TestPngEncoderCore(
@@ -311,11 +299,7 @@ public partial class PngEncoderTests
     {
         TestFile testFile = TestFile.Create(imagePath);
         using Image<Rgba32> input = testFile.CreateRgba32Image();
-        using MemoryStream memStream = new();
-        input.Save(memStream, PngEncoder);
-
-        memStream.Position = 0;
-        using Image<Rgba32> output = Image.Load<Rgba32>(memStream);
+        using Image<Rgba32> output = input.RoundTripThroughEncoder<Rgba32>(PngEncoder);
         ImageMetadata meta = output.Metadata;
         Assert.Equal(xResolution, meta.HorizontalResolution);
         Assert.Equal(yResolution, meta.VerticalResolution);
@@ -328,11 +312,7 @@ public partial class PngEncoderTests
     {
         TestFile testFile = TestFile.Create(imagePath);
         using Image<Rgba32> input = testFile.CreateRgba32Image();
-        using MemoryStream memStream = new();
-        input.Save(memStream, PngEncoder);
-
-        memStream.Position = 0;
-        using Image<Rgba32> output = Image.Load<Rgba32>(memStream);
+        using Image<Rgba32> output = input.RoundTripThroughEncoder<Rgba32>(PngEncoder);
         PngMetadata meta = output.Metadata.GetPngMetadata();
 
         Assert.Equal(pngBitDepth, meta.BitDepth);
@@ -372,12 +352,9 @@ public partial class PngEncoderTests
         });
 
         // act
-        using MemoryStream memStream = new();
-        image.Save(memStream, encoder);
+        using Image<Rgba32> actual = image.RoundTripThroughEncoder<Rgba32>(encoder);
 
         // assert
-        memStream.Position = 0;
-        using Image<Rgba32> actual = Image.Load<Rgba32>(memStream);
         Rgba32 expectedColor = Color.Blue.ToPixel<Rgba32>();
         if (colorType is PngColorType.Grayscale or PngColorType.GrayscaleWithAlpha)
         {
@@ -414,11 +391,7 @@ public partial class PngEncoderTests
         where TPixel : unmanaged, IPixel<TPixel>
     {
         using Image<TPixel> image = provider.GetImage(PngDecoder.Instance);
-        using MemoryStream memStream = new();
-        image.Save(memStream, PngEncoder);
-        memStream.Position = 0;
-
-        image.DebugSave(provider: provider, encoder: PngEncoder, null, false);
+        using MemoryStream memStream = new(File.ReadAllBytes(provider.Utility.SaveTestOutputFile(image, null, PngEncoder, null, false)));
 
         using Image<Rgba32> output = Image.Load<Rgba32>(memStream);
 
@@ -493,11 +466,7 @@ public partial class PngEncoderTests
         // The fixture widths are multiples of the vector widths. One column less makes the rows end with a scalar remainder.
         image.Mutate(x => x.Crop(new Rectangle(0, 0, image.Width - 1, image.Height)));
 
-        using MemoryStream stream = new();
-        image.Save(stream, new PngEncoder { ColorType = PngColorType.RgbWithAlpha, BitDepth = bitDepth });
-        stream.Position = 0;
-
-        using Image<TPixel> output = Image.Load<TPixel>(stream);
+        using Image<TPixel> output = image.RoundTripThroughEncoder<TPixel>(new PngEncoder { ColorType = PngColorType.RgbWithAlpha, BitDepth = bitDepth });
         Assert.Equal(image.Frames.Count, output.Frames.Count);
         comparer.VerifySimilarity(image, output);
 
@@ -587,9 +556,6 @@ public partial class PngEncoderTests
 
         using Image<TPixel> image = provider.GetImage(GifDecoder.Instance);
 
-        // Save the image for visual inspection.
-        provider.Utility.SaveTestOutputFile(image, "png", PngEncoder, "animated");
-
         // Now compare the debug output with the reference output.
         // We do this because the transcoding encoding is lossy and encoding will lead to differences.
         // From the unencoded image, we can see that the image is visually the same.
@@ -597,9 +563,7 @@ public partial class PngEncoderTests
         image.CompareDebugOutputToReferenceOutputMultiFrame(provider, ImageComparer.Exact, extension: "png", encoder: PngEncoder, predicate: Predicate);
 
         // Now save the image and load it again to compare the metadata.
-        using MemoryStream memStream = new();
-        image.Save(memStream, PngEncoder);
-        memStream.Position = 0;
+        using MemoryStream memStream = new(File.ReadAllBytes(provider.Utility.SaveTestOutputFile(image, "png", PngEncoder, "animated")));
 
         using Image<TPixel> encoded = Image.Load<TPixel>(memStream);
         GifMetadata gif = image.Metadata.GetGifMetadata();
@@ -643,11 +607,7 @@ public partial class PngEncoderTests
 
         using Image<TPixel> image = provider.GetImage(WebpDecoder.Instance);
 
-        using MemoryStream memStream = new();
-        image.Save(memStream, PngEncoder);
-        memStream.Position = 0;
-
-        using Image<TPixel> output = Image.Load<TPixel>(memStream);
+        using Image<TPixel> output = image.RoundTripThroughEncoder<TPixel>(PngEncoder);
         ImageComparer.Exact.VerifySimilarity(output, image);
 
         WebpMetadata webp = image.Metadata.GetWebpMetadata();
@@ -734,10 +694,7 @@ public partial class PngEncoderTests
         PngMetadata inMeta = input.Metadata.GetPngMetadata();
         Assert.True(inMeta.TransparentColor.HasValue);
 
-        using MemoryStream memStream = new();
-        input.Save(memStream, PngEncoder);
-        memStream.Position = 0;
-        using Image<Rgba32> output = Image.Load<Rgba32>(memStream);
+        using Image<Rgba32> output = input.RoundTripThroughEncoder<Rgba32>(PngEncoder);
         PngMetadata outMeta = output.Metadata.GetPngMetadata();
         Assert.True(outMeta.TransparentColor.HasValue);
         Assert.Equal(inMeta.TransparentColor, outMeta.TransparentColor);
@@ -853,17 +810,13 @@ public partial class PngEncoderTests
             palette.Select(Color.FromPixel).ToArray(),
             new QuantizerOptions { ColorMatchingMode = ColorMatchingMode.Exact });
 
-        using MemoryStream ms = new();
-        image.Save(ms, new PngEncoder
+        using Image<Rgba32> encoded = image.RoundTripThroughEncoder<Rgba32>(new PngEncoder
         {
             ColorType = PngColorType.Palette,
             BitDepth = PngBitDepth.Bit8,
             Quantizer = quantizer
         });
 
-        ms.Position = 0;
-
-        using Image<Rgba32> encoded = Image.Load<Rgba32>(ms);
         ImageComparer.Exact.VerifySimilarity(image, encoded);
     }
 
@@ -934,10 +887,7 @@ public partial class PngEncoderTests
         metadata.BitDepth = PngBitDepth.Bit8;
         metadata.ColorTable = NearColorPalette.Palette;
 
-        using MemoryStream stream = new();
-        image.Save(stream, new PngEncoder());
-        stream.Position = 0;
-        using Image<Rgba32> output = Image.Load<Rgba32>(stream);
+        using Image<Rgba32> output = image.RoundTripThroughEncoder<Rgba32>(new PngEncoder());
 
         ImageComparer.Exact.VerifySimilarity(image, output);
     }
@@ -957,10 +907,7 @@ public partial class PngEncoderTests
         // 1/100000 second times 65535 is 0.65535, which rounds to 1. Thus the nearest fraction is 1/65535.
         image.Frames[1].Metadata.GetPngMetadata().FrameDelay = new Rational(1, 100000);
 
-        using MemoryStream stream = new();
-        image.Save(stream, new PngEncoder());
-        stream.Position = 0;
-        using Image<Rgba32> decoded = Image.Load<Rgba32>(stream);
+        using Image<Rgba32> decoded = image.RoundTripThroughEncoder<Rgba32>(new PngEncoder());
 
         Assert.Equal(new Rational(ushort.MaxValue, 1), decoded.Frames.RootFrame.Metadata.GetPngMetadata().FrameDelay);
         Assert.Equal(new Rational(1, ushort.MaxValue), decoded.Frames[1].Metadata.GetPngMetadata().FrameDelay);

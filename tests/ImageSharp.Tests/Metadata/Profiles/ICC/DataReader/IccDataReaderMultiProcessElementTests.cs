@@ -13,7 +13,7 @@ public class IccDataReaderMultiProcessElementTests
     [MemberData(nameof(IccTestDataMultiProcessElements.MultiProcessElementTestData), MemberType = typeof(IccTestDataMultiProcessElements))]
     internal void ReadMultiProcessElement(byte[] data, IccMultiProcessElement expected)
     {
-        IccDataReader reader = CreateReader(data);
+        IccDataReader reader = new(data);
 
         IccMultiProcessElement output = reader.ReadMultiProcessElement();
 
@@ -24,7 +24,7 @@ public class IccDataReaderMultiProcessElementTests
     [MemberData(nameof(IccTestDataMultiProcessElements.CurveSetTestData), MemberType = typeof(IccTestDataMultiProcessElements))]
     internal void ReadCurveSetProcessElement(byte[] data, IccCurveSetProcessElement expected, int inChannelCount, int outChannelCount)
     {
-        IccDataReader reader = CreateReader(data);
+        IccDataReader reader = new(data);
 
         IccCurveSetProcessElement output = reader.ReadCurveSetProcessElement(inChannelCount, outChannelCount);
 
@@ -35,7 +35,7 @@ public class IccDataReaderMultiProcessElementTests
     [MemberData(nameof(IccTestDataMultiProcessElements.MatrixTestData), MemberType = typeof(IccTestDataMultiProcessElements))]
     internal void ReadMatrixProcessElement(byte[] data, IccMatrixProcessElement expected, int inChannelCount, int outChannelCount)
     {
-        IccDataReader reader = CreateReader(data);
+        IccDataReader reader = new(data);
 
         IccMatrixProcessElement output = reader.ReadMatrixProcessElement(inChannelCount, outChannelCount);
 
@@ -46,15 +46,10 @@ public class IccDataReaderMultiProcessElementTests
     [MemberData(nameof(IccTestDataMultiProcessElements.ClutTestData), MemberType = typeof(IccTestDataMultiProcessElements))]
     internal void ReadClutProcessElement(byte[] data, IccClutProcessElement expected, int inChannelCount, int outChannelCount)
     {
-        IccDataReader reader = CreateReader(data);
+        IccDataReader reader = new(data);
 
         IccClutProcessElement output = reader.ReadClutProcessElement(inChannelCount, outChannelCount);
 
         Assert.Equal(expected, output);
-    }
-
-    private static IccDataReader CreateReader(byte[] data)
-    {
-        return new IccDataReader(data);
     }
 }

@@ -53,10 +53,10 @@ public partial class IcoEncoderTests
                 }
 
                 IImageEncoder encoder = new IcoEncoder { SkipMetadata = skipMetadata };
-                using MemoryStream encoded = new();
-                source.Save(encoded, encoder);
+                byte[] encoded = File.ReadAllBytes(provider.Utility.SaveTestOutputFile(
+                    source, "ico", encoder, $"{compression}_{width}_{skipMetadata}"));
 
-                using Image<Rgb24> actual = Image.Load<Rgb24>(encoded.ToArray());
+                using Image<Rgb24> actual = Image.Load<Rgb24>(encoded);
 
                 Assert.Equal(source.Frames.Count, actual.Frames.Count);
 
@@ -83,8 +83,6 @@ public partial class IcoEncoderTests
 
                     ImageComparer.Exact.VerifySimilarity(expected, actualFrame);
                 }
-
-                source.DebugSave(provider, testOutputDetails: $"{compression}_{width}_{skipMetadata}", extension: "ico", encoder: encoder);
             }
         }
 

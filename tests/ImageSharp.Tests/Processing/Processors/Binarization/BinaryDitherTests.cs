@@ -50,11 +50,9 @@ public class BinaryDitherTests
     public void BinaryDitherFilter_WorksWithAllDitherers<TPixel>(TestImageProvider<TPixel> provider, string name, IDither ditherer)
         where TPixel : unmanaged, IPixel<TPixel>
     {
-        using (Image<TPixel> image = provider.GetImage())
-        {
-            image.Mutate(x => x.BinaryDither(ditherer));
-            image.DebugSave(provider, name);
-        }
+        using Image<TPixel> image = provider.GetImage();
+        image.Mutate(x => x.BinaryDither(ditherer));
+        image.DebugSave(provider, name);
     }
 
     [Theory]
@@ -63,11 +61,9 @@ public class BinaryDitherTests
     public void DiffusionFilter_WorksWithAllErrorDiffusers<TPixel>(TestImageProvider<TPixel> provider, string name, IDither diffuser)
         where TPixel : unmanaged, IPixel<TPixel>
     {
-        using (Image<TPixel> image = provider.GetImage())
-        {
-            image.Mutate(x => x.BinaryDither(diffuser));
-            image.DebugSave(provider, name);
-        }
+        using Image<TPixel> image = provider.GetImage();
+        image.Mutate(x => x.BinaryDither(diffuser));
+        image.DebugSave(provider, name);
     }
 
     [Theory]
@@ -75,11 +71,9 @@ public class BinaryDitherTests
     public void BinaryDitherFilter_ShouldNotDependOnSinglePixelType<TPixel>(TestImageProvider<TPixel> provider)
         where TPixel : unmanaged, IPixel<TPixel>
     {
-        using (Image<TPixel> image = provider.GetImage())
-        {
-            image.Mutate(x => x.BinaryDither(DefaultDitherer));
-            image.DebugSave(provider);
-        }
+        using Image<TPixel> image = provider.GetImage();
+        image.Mutate(x => x.BinaryDither(DefaultDitherer));
+        image.DebugSave(provider);
     }
 
     [Theory]
@@ -87,11 +81,9 @@ public class BinaryDitherTests
     public void DiffusionFilter_ShouldNotDependOnSinglePixelType<TPixel>(TestImageProvider<TPixel> provider)
         where TPixel : unmanaged, IPixel<TPixel>
     {
-        using (Image<TPixel> image = provider.GetImage())
-        {
-            image.Mutate(x => x.BinaryDither(DefaultErrorDiffuser));
-            image.DebugSave(provider);
-        }
+        using Image<TPixel> image = provider.GetImage();
+        image.Mutate(x => x.BinaryDither(DefaultErrorDiffuser));
+        image.DebugSave(provider);
     }
 
     [Theory]
@@ -99,16 +91,14 @@ public class BinaryDitherTests
     public void ApplyDitherFilterInBox<TPixel>(TestImageProvider<TPixel> provider)
         where TPixel : unmanaged, IPixel<TPixel>
     {
-        using (Image<TPixel> source = provider.GetImage())
-        using (Image<TPixel> image = source.Clone())
-        {
-            Rectangle bounds = new(10, 10, image.Width / 2, image.Height / 2);
+        using Image<TPixel> source = provider.GetImage();
+        using Image<TPixel> image = source.Clone();
+        Rectangle bounds = new(10, 10, image.Width / 2, image.Height / 2);
 
-            image.Mutate(x => x.BinaryDither(DefaultDitherer, bounds));
-            image.DebugSave(provider);
+        image.Mutate(x => x.BinaryDither(DefaultDitherer, bounds));
+        image.DebugSave(provider);
 
-            ImageComparer.Tolerant().VerifySimilarityIgnoreRegion(source, image, bounds);
-        }
+        ImageComparer.Tolerant().VerifySimilarityIgnoreRegion(source, image, bounds);
     }
 
     [Theory]
@@ -116,15 +106,13 @@ public class BinaryDitherTests
     public void ApplyDiffusionFilterInBox<TPixel>(TestImageProvider<TPixel> provider)
         where TPixel : unmanaged, IPixel<TPixel>
     {
-        using (Image<TPixel> source = provider.GetImage())
-        using (Image<TPixel> image = source.Clone())
-        {
-            Rectangle bounds = new(10, 10, image.Width / 2, image.Height / 2);
+        using Image<TPixel> source = provider.GetImage();
+        using Image<TPixel> image = source.Clone();
+        Rectangle bounds = new(10, 10, image.Width / 2, image.Height / 2);
 
-            image.Mutate(x => x.BinaryDither(DefaultErrorDiffuser, bounds));
-            image.DebugSave(provider);
+        image.Mutate(x => x.BinaryDither(DefaultErrorDiffuser, bounds));
+        image.DebugSave(provider);
 
-            ImageComparer.Tolerant().VerifySimilarityIgnoreRegion(source, image, bounds);
-        }
+        ImageComparer.Tolerant().VerifySimilarityIgnoreRegion(source, image, bounds);
     }
 }

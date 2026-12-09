@@ -26,16 +26,12 @@ public class QoiEncoderTests
         where TPixel : unmanaged, IPixel<TPixel>
     {
         using Image<TPixel> image = provider.GetImage(new MagickReferenceDecoder(QoiFormat.Instance));
-        using MemoryStream stream = new();
         QoiEncoder encoder = new()
         {
             Channels = channels,
             ColorSpace = colorSpace
         };
-        image.Save(stream, encoder);
-        stream.Position = 0;
-
-        using Image<TPixel> encodedImage = Image.Load<TPixel>(stream);
+        using Image<TPixel> encodedImage = image.RoundTripThroughEncoder<TPixel>(encoder);
         QoiMetadata qoiMetadata = encodedImage.Metadata.GetQoiMetadata();
 
         ImageComparer.Exact.CompareImages(image, encodedImage);
@@ -73,12 +69,9 @@ public class QoiEncoderTests
         });
 
         // act
-        using MemoryStream memStream = new();
-        image.Save(memStream, encoder);
+        using Image<Rgba32> actual = image.RoundTripThroughEncoder<Rgba32>(encoder);
 
         // assert
-        memStream.Position = 0;
-        using Image<Rgba32> actual = Image.Load<Rgba32>(memStream);
         Rgba32 expectedColor = Color.Blue.ToPixel<Rgba32>();
 
         actual.ProcessPixelRows(accessor =>

@@ -57,9 +57,7 @@ public partial class GifEncoderTests
             SkipMetadata = true
         };
 
-        using MemoryStream encoded = new();
-        preserved.Save(encoded, encoder);
-        byte[] file = encoded.ToArray();
+        byte[] file = File.ReadAllBytes(provider.Utility.SaveTestOutputFile(preserved, "gif", encoder, $"{colorTableMode}_Icc"));
         IccProfile encodedProfile = Assert.IsType<IccProfile>(Image.Identify(preserveOptions, file).Metadata.IccProfile);
         Assert.Equal(originalProfileData, encodedProfile.ToByteArray());
         Assert.Equal(originalProfileData, preserved.Metadata.IccProfile.ToByteArray());
@@ -68,8 +66,6 @@ public partial class GifEncoderTests
         using Image<TPixel> actual = Image.Load<TPixel>(convertOptions, file);
 
         Assert.Null(actual.Metadata.IccProfile);
-
-        preserved.DebugSave(provider, testOutputDetails: $"{colorTableMode}_Icc", extension: "gif", encoder: encoder);
 
         // GIF rounds palette RGB to eight bits. Allow a total error of three eight-bit codes per pixel after the ICC round trip.
         // The comparer uses sixteen-bit units: 65535 / 255 = 257. No pixel may exceed this bound.
@@ -83,6 +79,7 @@ public partial class GifEncoderTests
     /// <param name="provider">The existing opaque GIF fixture.</param>
     /// <param name="colorTableMode">The output color-table mode.</param>
     /// <param name="skipMetadata">Whether optional metadata is omitted.</param>
+    /// <returns>A <see cref="Task"/> that completes when the test finishes.</returns>
     [Theory]
     [WithFile(TestImages.Gif.StaticNontransparent, PixelTypes.Rgba32 | PixelTypes.RgbaVector | PixelTypes.RgbaVectorP, FrameColorTableMode.Global, true)]
     [WithFile(TestImages.Gif.StaticNontransparent, PixelTypes.Rgba32 | PixelTypes.RgbaVector | PixelTypes.RgbaVectorP, FrameColorTableMode.Local, false)]
@@ -144,9 +141,8 @@ public partial class GifEncoderTests
         Assert.Same(profile, source.Frames.RootFrame.Metadata.IccProfile);
         Assert.Same(CompactSrgbV4Profile.Profile, source.Metadata.IccProfile);
 
-        using MemoryStream repeated = new();
-        source.Save(repeated, encoder);
-        Assert.Equal(file, repeated.ToArray());
+        byte[] repeated = File.ReadAllBytes(provider.Utility.SaveTestOutputFile(source, "gif", encoder, $"{colorTableMode}_{skipMetadata}"));
+        Assert.Equal(file, repeated);
 
         // This fixture is opaque and has one complete frame, so the independent decoder needs no animation composition.
         encoded.Position = 0;
@@ -163,7 +159,6 @@ public partial class GifEncoderTests
             ? 3 * 257
             : (int)MathF.Ceiling(3F * ushort.MaxValue * 5E-4F);
         ImageComparer.Tolerant(0F, independentError).VerifySimilarity(independent, stored);
-        source.DebugSave(provider, testOutputDetails: $"{colorTableMode}_{skipMetadata}", extension: "gif", encoder: encoder);
     }
 
     /// <summary>
@@ -212,9 +207,8 @@ public partial class GifEncoderTests
         source.Metadata.IccProfile = profile;
         using Image<TPixel> unchanged = source.Clone();
 
-        using MemoryStream encoded = new();
-        source.Save(encoded, encoder);
-        using Image<TPixel> actual = Image.Load<TPixel>(encoded.ToArray());
+        byte[] encoded = File.ReadAllBytes(provider.Utility.SaveTestOutputFile(source, "gif", encoder, colorTableMode));
+        using Image<TPixel> actual = Image.Load<TPixel>(encoded);
 
         // Normal decoding checks the complete animation and embedded profile without rewriting the encoded file.
         ImageComparer.Exact.VerifySimilarity(expected, actual);
@@ -257,7 +251,6 @@ public partial class GifEncoderTests
         }
 
         Assert.Same(profile, source.Metadata.IccProfile);
-        source.DebugSave(provider, testOutputDetails: colorTableMode, extension: "gif", encoder: encoder);
     }
 
     /// <summary>
@@ -290,9 +283,7 @@ public partial class GifEncoderTests
         GifEncoder referenceEncoder = new() { Quantizer = quantizer };
         using MemoryStream expected = new();
         reference.Save(expected, referenceEncoder);
-        using MemoryStream encoded = new();
-        source.Save(encoded, encoder);
-        byte[] file = encoded.ToArray();
+        byte[] file = File.ReadAllBytes(provider.Utility.SaveTestOutputFile(source, "gif", encoder));
 
         // Explicit options must match equivalent metadata with the reference encoder's options unset.
         Assert.Equal(expected.ToArray(), file);
@@ -304,7 +295,6 @@ public partial class GifEncoderTests
         Assert.Equal(metadataBackground, source.Metadata.GetGifMetadata().BackgroundColor);
         Assert.Equal(metadataRepeatCount, source.Metadata.GetGifMetadata().RepeatCount);
         Assert.Same(profile, source.Metadata.IccProfile);
-        source.DebugSave(provider, extension: "gif", encoder: encoder);
     }
 
     /// <summary>

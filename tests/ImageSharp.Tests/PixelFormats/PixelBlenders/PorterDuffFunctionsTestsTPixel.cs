@@ -24,13 +24,13 @@ public class PorterDuffFunctionsTestsTPixel
         return values;
     }
 
-    public static TheoryData<object, object, float, object> NormalBlendFunctionData = new()
+    public static readonly TheoryData<TestPixel<Rgba32>, TestPixel<Rgba32>, float, TestPixel<Rgba32>> NormalBlendFunctionData = new()
     {
         { new TestPixel<Rgba32>(1, 1, 1, 1), new TestPixel<Rgba32>(1, 1, 1, 1), 1, new TestPixel<Rgba32>(1, 1, 1, 1) },
         { new TestPixel<Rgba32>(1, 1, 1, 1), new TestPixel<Rgba32>(0, 0, 0, .8f), .5f, new TestPixel<Rgba32>(0.6f, 0.6f, 0.6f, 1) }
     };
 
-    private Configuration Configuration => Configuration.Default;
+    private static Configuration Configuration => Configuration.Default;
 
     [Theory]
     [MemberData(nameof(NormalBlendFunctionData))]
@@ -57,7 +57,7 @@ public class PorterDuffFunctionsTestsTPixel
     {
         TPixel[] dest = new TPixel[BulkBlendCount];
         DefaultPixelBlenders<TPixel>.NormalSrcOver
-            .Blend(this.Configuration, dest, CreateFilledArray(back.AsPixel()), CreateFilledArray(source.AsPixel()), CreateFilledArray(amount));
+            .Blend(Configuration, dest, CreateFilledArray(back.AsPixel()), CreateFilledArray(source.AsPixel()), CreateFilledArray(amount));
 
         TPixel expectedPixel = expected.AsPixel();
         foreach (TPixel pixel in dest)
@@ -66,7 +66,7 @@ public class PorterDuffFunctionsTestsTPixel
         }
     }
 
-    public static TheoryData<object, object, float, object> MultiplyFunctionData = new()
+    public static readonly TheoryData<TestPixel<Rgba32>, TestPixel<Rgba32>, float, TestPixel<Rgba32>> MultiplyFunctionData = new()
     {
         { new TestPixel<Rgba32>(1, 1, 1, 1), new TestPixel<Rgba32>(1, 1, 1, 1), 1, new TestPixel<Rgba32>(1, 1, 1, 1) },
         { new TestPixel<Rgba32>(1, 1, 1, 1), new TestPixel<Rgba32>(0, 0, 0, .8f), .5f, new TestPixel<Rgba32>(0.6f, 0.6f, 0.6f, 1) },
@@ -103,7 +103,7 @@ public class PorterDuffFunctionsTestsTPixel
     {
         TPixel[] dest = new TPixel[BulkBlendCount];
         DefaultPixelBlenders<TPixel>.MultiplySrcOver
-            .Blend(this.Configuration, dest, CreateFilledArray(back.AsPixel()), CreateFilledArray(source.AsPixel()), CreateFilledArray(amount));
+            .Blend(Configuration, dest, CreateFilledArray(back.AsPixel()), CreateFilledArray(source.AsPixel()), CreateFilledArray(amount));
 
         TPixel expectedPixel = expected.AsPixel();
         foreach (TPixel pixel in dest)
@@ -112,7 +112,7 @@ public class PorterDuffFunctionsTestsTPixel
         }
     }
 
-    public static TheoryData<object, object, float, object> AddFunctionData = new()
+    public static readonly TheoryData<TestPixel<Rgba32>, TestPixel<Rgba32>, float, TestPixel<Rgba32>> AddFunctionData = new()
     {
         {
             new TestPixel<Rgba32>(1, 1, 1, 1),
@@ -159,7 +159,7 @@ public class PorterDuffFunctionsTestsTPixel
     {
         TPixel[] dest = new TPixel[BulkBlendCount];
         DefaultPixelBlenders<TPixel>.AddSrcOver
-            .Blend(this.Configuration, dest, CreateFilledArray(back.AsPixel()), CreateFilledArray(source.AsPixel()), CreateFilledArray(amount));
+            .Blend(Configuration, dest, CreateFilledArray(back.AsPixel()), CreateFilledArray(source.AsPixel()), CreateFilledArray(amount));
 
         TPixel expectedPixel = expected.AsPixel();
         foreach (TPixel pixel in dest)
@@ -168,7 +168,7 @@ public class PorterDuffFunctionsTestsTPixel
         }
     }
 
-    public static TheoryData<object, object, float, object> SubtractFunctionData = new()
+    public static readonly TheoryData<TestPixel<Rgba32>, TestPixel<Rgba32>, float, TestPixel<Rgba32>> SubtractFunctionData = new()
     {
         { new TestPixel<Rgba32>(1, 1, 1, 1), new TestPixel<Rgba32>(1, 1, 1, 1), 1, new TestPixel<Rgba32>(0, 0, 0, 1) },
         { new TestPixel<Rgba32>(1, 1, 1, 1), new TestPixel<Rgba32>(0, 0, 0, .8f), .5f, new TestPixel<Rgba32>(1, 1, 1, 1f) },
@@ -205,7 +205,7 @@ public class PorterDuffFunctionsTestsTPixel
     {
         TPixel[] dest = new TPixel[BulkBlendCount];
         DefaultPixelBlenders<TPixel>.SubtractSrcOver
-            .Blend(this.Configuration, dest, CreateFilledArray(back.AsPixel()), CreateFilledArray(source.AsPixel()), CreateFilledArray(amount));
+            .Blend(Configuration, dest, CreateFilledArray(back.AsPixel()), CreateFilledArray(source.AsPixel()), CreateFilledArray(amount));
 
         TPixel expectedPixel = expected.AsPixel();
         foreach (TPixel pixel in dest)
@@ -214,7 +214,7 @@ public class PorterDuffFunctionsTestsTPixel
         }
     }
 
-    public static TheoryData<object, object, float, object> ScreenFunctionData = new()
+    public static readonly TheoryData<TestPixel<Rgba32>, TestPixel<Rgba32>, float, TestPixel<Rgba32>> ScreenFunctionData = new()
     {
         { new TestPixel<Rgba32>(1, 1, 1, 1), new TestPixel<Rgba32>(1, 1, 1, 1), 1, new TestPixel<Rgba32>(1, 1, 1, 1) },
         { new TestPixel<Rgba32>(1, 1, 1, 1), new TestPixel<Rgba32>(0, 0, 0, .8f), .5f, new TestPixel<Rgba32>(1, 1, 1, 1f) },
@@ -251,7 +251,7 @@ public class PorterDuffFunctionsTestsTPixel
     {
         TPixel[] dest = new TPixel[BulkBlendCount];
         DefaultPixelBlenders<TPixel>.ScreenSrcOver
-            .Blend(this.Configuration, dest, CreateFilledArray(back.AsPixel()), CreateFilledArray(source.AsPixel()), CreateFilledArray(amount));
+            .Blend(Configuration, dest, CreateFilledArray(back.AsPixel()), CreateFilledArray(source.AsPixel()), CreateFilledArray(amount));
 
         TPixel expectedPixel = expected.AsPixel();
         foreach (TPixel pixel in dest)
@@ -260,7 +260,7 @@ public class PorterDuffFunctionsTestsTPixel
         }
     }
 
-    public static TheoryData<object, object, float, object> DarkenFunctionData = new()
+    public static readonly TheoryData<TestPixel<Rgba32>, TestPixel<Rgba32>, float, TestPixel<Rgba32>> DarkenFunctionData = new()
     {
         { new TestPixel<Rgba32>(1, 1, 1, 1), new TestPixel<Rgba32>(1, 1, 1, 1), 1, new TestPixel<Rgba32>(1, 1, 1, 1) },
         { new TestPixel<Rgba32>(1, 1, 1, 1), new TestPixel<Rgba32>(0, 0, 0, .8f), .5f, new TestPixel<Rgba32>(.6f, .6f, .6f, 1f) },
@@ -297,7 +297,7 @@ public class PorterDuffFunctionsTestsTPixel
     {
         TPixel[] dest = new TPixel[BulkBlendCount];
         DefaultPixelBlenders<TPixel>.DarkenSrcOver
-            .Blend(this.Configuration, dest, CreateFilledArray(back.AsPixel()), CreateFilledArray(source.AsPixel()), CreateFilledArray(amount));
+            .Blend(Configuration, dest, CreateFilledArray(back.AsPixel()), CreateFilledArray(source.AsPixel()), CreateFilledArray(amount));
 
         TPixel expectedPixel = expected.AsPixel();
         foreach (TPixel pixel in dest)
@@ -306,7 +306,7 @@ public class PorterDuffFunctionsTestsTPixel
         }
     }
 
-    public static TheoryData<object, object, float, object> LightenFunctionData = new()
+    public static readonly TheoryData<TestPixel<Rgba32>, TestPixel<Rgba32>, float, TestPixel<Rgba32>> LightenFunctionData = new()
     {
         { new TestPixel<Rgba32>(1, 1, 1, 1), new TestPixel<Rgba32>(1, 1, 1, 1), 1, new TestPixel<Rgba32>(1, 1, 1, 1) },
         { new TestPixel<Rgba32>(1, 1, 1, 1), new TestPixel<Rgba32>(0, 0, 0, .8f), .5f, new TestPixel<Rgba32>(1, 1, 1, 1f) },
@@ -343,7 +343,7 @@ public class PorterDuffFunctionsTestsTPixel
     {
         TPixel[] dest = new TPixel[BulkBlendCount];
         DefaultPixelBlenders<TPixel>.LightenSrcOver
-            .Blend(this.Configuration, dest, CreateFilledArray(back.AsPixel()), CreateFilledArray(source.AsPixel()), CreateFilledArray(amount));
+            .Blend(Configuration, dest, CreateFilledArray(back.AsPixel()), CreateFilledArray(source.AsPixel()), CreateFilledArray(amount));
 
         TPixel expectedPixel = expected.AsPixel();
         foreach (TPixel pixel in dest)
@@ -352,7 +352,7 @@ public class PorterDuffFunctionsTestsTPixel
         }
     }
 
-    public static TheoryData<object, object, float, object> OverlayFunctionData = new()
+    public static readonly TheoryData<TestPixel<Rgba32>, TestPixel<Rgba32>, float, TestPixel<Rgba32>> OverlayFunctionData = new()
     {
         { new TestPixel<Rgba32>(1, 1, 1, 1), new TestPixel<Rgba32>(1, 1, 1, 1), 1, new TestPixel<Rgba32>(1, 1, 1, 1) },
         { new TestPixel<Rgba32>(1, 1, 1, 1), new TestPixel<Rgba32>(0, 0, 0, .8f), .5f, new TestPixel<Rgba32>(1, 1, 1, 1f) },
@@ -389,7 +389,7 @@ public class PorterDuffFunctionsTestsTPixel
     {
         TPixel[] dest = new TPixel[BulkBlendCount];
         DefaultPixelBlenders<TPixel>.OverlaySrcOver
-            .Blend(this.Configuration, dest, CreateFilledArray(back.AsPixel()), CreateFilledArray(source.AsPixel()), CreateFilledArray(amount));
+            .Blend(Configuration, dest, CreateFilledArray(back.AsPixel()), CreateFilledArray(source.AsPixel()), CreateFilledArray(amount));
 
         TPixel expectedPixel = expected.AsPixel();
         foreach (TPixel pixel in dest)
@@ -398,7 +398,7 @@ public class PorterDuffFunctionsTestsTPixel
         }
     }
 
-    public static TheoryData<object, object, float, object> HardLightFunctionData = new()
+    public static readonly TheoryData<TestPixel<Rgba32>, TestPixel<Rgba32>, float, TestPixel<Rgba32>> HardLightFunctionData = new()
     {
         { new TestPixel<Rgba32>(1, 1, 1, 1), new TestPixel<Rgba32>(1, 1, 1, 1), 1, new TestPixel<Rgba32>(1, 1, 1, 1) },
         { new TestPixel<Rgba32>(1, 1, 1, 1), new TestPixel<Rgba32>(0, 0, 0, .8f), .5f, new TestPixel<Rgba32>(0.6f, 0.6f, 0.6f, 1f) },
@@ -435,7 +435,7 @@ public class PorterDuffFunctionsTestsTPixel
     {
         TPixel[] dest = new TPixel[BulkBlendCount];
         DefaultPixelBlenders<TPixel>.HardLightSrcOver
-            .Blend(this.Configuration, dest, CreateFilledArray(back.AsPixel()), CreateFilledArray(source.AsPixel()), CreateFilledArray(amount));
+            .Blend(Configuration, dest, CreateFilledArray(back.AsPixel()), CreateFilledArray(source.AsPixel()), CreateFilledArray(amount));
 
         TPixel expectedPixel = expected.AsPixel();
         foreach (TPixel pixel in dest)

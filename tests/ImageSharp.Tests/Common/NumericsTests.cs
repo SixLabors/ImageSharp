@@ -9,7 +9,7 @@ public class NumericsTests
 
     public NumericsTests(ITestOutputHelper output) => this.Output = output;
 
-    public static TheoryData<int> IsOutOfRangeTestData = new() { int.MinValue, -1, 0, 1, 6, 7, 8, 91, 92, 93, int.MaxValue };
+    public static readonly TheoryData<int> IsOutOfRangeTestData = new() { int.MinValue, -1, 0, 1, 6, 7, 8, 91, 92, 93, int.MaxValue };
 
     private static uint DivideCeil_ReferenceImplementation(uint value, uint divisor) => (uint)MathF.Ceiling((float)value / divisor);
 
@@ -53,5 +53,4 @@ public class NumericsTests
 
         Assert.True(expected == actual, $"IsOutOfRange({value}, {min}, {max})");
     }
-
 }

@@ -8,6 +8,20 @@ namespace SixLabors.ImageSharp.Tests.TestUtilities.ImageComparison;
 
 public static class ImageComparingUtils
 {
+    /// <summary>
+    /// Decodes the source file of a file provider with Magick.NET and compares the result with the image.
+    /// </summary>
+    /// <typeparam name="TPixel">The pixel format.</typeparam>
+    /// <param name="provider">The file provider.</param>
+    /// <param name="image">The image to compare.</param>
+    /// <param name="useExactComparer">
+    /// A value indicating whether to use <see cref="ImageComparer.Exact"/>. When <see langword="false"/>, the method uses a tolerant comparer.
+    /// </param>
+    /// <param name="compareTolerance">The image threshold of the tolerant comparer.</param>
+    /// <exception cref="InvalidOperationException">The provider is not a file provider.</exception>
+    /// <exception cref="ImagesSimilarityException">
+    /// The size or the frame count of the images is not equal, or the pixel difference is more than the comparer allows.
+    /// </exception>
     public static void CompareWithReferenceDecoder<TPixel>(
         TestImageProvider<TPixel> provider,
         Image<TPixel> image,
@@ -16,7 +30,7 @@ public static class ImageComparingUtils
         where TPixel : unmanaged, ImageSharp.PixelFormats.IPixel<TPixel>
     {
         string path = TestImageProvider<TPixel>.GetFilePathOrNull(provider)
-            ?? throw new InvalidOperationException("CompareToOriginal() works only with file providers!");
+            ?? throw new InvalidOperationException("CompareWithReferenceDecoder() works only with file providers!");
 
         TestFile testFile = TestFile.Create(path);
         using Image<Rgba32> magickImage = DecodeWithMagick<Rgba32>(new FileInfo(testFile.FullPath));

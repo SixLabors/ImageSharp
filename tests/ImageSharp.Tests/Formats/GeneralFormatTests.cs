@@ -75,11 +75,11 @@ public partial class GeneralFormatTests
     public async Task ChainedReadOriginIsRespectedForSeekableStreamsOnLoadAsync()
     {
         using FileStream stream = File.OpenRead(TestFile.GetInputFileFullPath(TestImages.Png.Issue2259));
-        using Image<Rgb24> i = await Image.LoadAsync<Rgb24>(stream);
+        using Image<Rgb24> i = await Image.LoadAsync<Rgb24>(stream, TestContext.Current.CancellationToken);
         long position1 = stream.Position;
         Assert.NotEqual(0, position1);
 
-        using Image<Rgb24> j = await Image.LoadAsync<Rgb24>(stream);
+        using Image<Rgb24> j = await Image.LoadAsync<Rgb24>(stream, TestContext.Current.CancellationToken);
         long position2 = stream.Position;
         Assert.True(position2 > position1);
 
@@ -91,10 +91,13 @@ public partial class GeneralFormatTests
     {
         using FileStream stream = File.OpenRead(TestFile.GetInputFileFullPath(TestImages.Png.Issue2259));
         using NonSeekableStream wrapper = new(stream);
-        using Image<Rgb24> i = await Image.LoadAsync<Rgb24>(wrapper);
+        using Image<Rgb24> i = await Image.LoadAsync<Rgb24>(wrapper, TestContext.Current.CancellationToken);
 
         Assert.Equal(stream.Length, stream.Position);
-        await Assert.ThrowsAsync<UnknownImageFormatException>(async () => { using Image<Rgb24> j = await Image.LoadAsync<Rgb24>(wrapper); });
+        await Assert.ThrowsAsync<UnknownImageFormatException>(async () =>
+        {
+            using Image<Rgb24> j = await Image.LoadAsync<Rgb24>(wrapper, TestContext.Current.CancellationToken);
+        });
     }
 
     [Fact]
@@ -141,7 +144,7 @@ public partial class GeneralFormatTests
 
         using (Image<TPixel> image = provider.GetImage())
         {
-            image.DebugSave(provider, new PngEncoder { ColorType = PngColorType.Palette, Quantizer = quantizer }, testOutputDetails: quantizerName);
+            image.DebugSave(provider, quantizerName, "png", true, true, new PngEncoder { ColorType = PngColorType.Palette, Quantizer = quantizer });
         }
 
         provider.Configuration.MemoryAllocator.ReleaseRetainedResources();

@@ -14,7 +14,7 @@ using Xunit.Sdk;
 namespace SixLabors.ImageSharp.Tests.Processing.Processors.Convolution;
 
 [Trait("Category", "Processors")]
-public class BokehBlurTest
+public partial class BokehBlurTest
 {
     private static readonly string Components10x2 = @"
         [[ 0.00451261+0.0165137j   0.02161237-0.00299122j  0.00387479-0.02682816j
@@ -122,14 +122,14 @@ public class BokehBlurTest
     {
         // Get the saved components
         List<Complex64[]> components = [];
-        foreach (Match match in Regex.Matches(Components10x2, @"\[\[(.*?)\]\]", RegexOptions.Singleline))
+        foreach (Match match in ComponentRegex().Matches(Components10x2))
         {
             string[] values = match.Groups[1].Value.Trim().Split([' '], StringSplitOptions.RemoveEmptyEntries);
             Complex64[] component =
             [
                 .. values.Select(value =>
                 {
-                    Match pair = Regex.Match(value, @"([+-]?\d+\.\d+)([+-]?\d+\.\d+)j");
+                    Match pair = ComplexValueRegex().Match(value);
                     return new Complex64(
                         float.Parse(pair.Groups[1].Value, CultureInfo.InvariantCulture),
                         float.Parse(pair.Groups[2].Value, CultureInfo.InvariantCulture));
@@ -258,4 +258,18 @@ public class BokehBlurTest
     public void WorksWithDiscoBuffers<TPixel>(TestImageProvider<TPixel> provider)
         where TPixel : unmanaged, IPixel<TPixel>
         => provider.RunBufferCapacityLimitProcessorTest(260, c => c.BokehBlur());
+
+    /// <summary>
+    /// Matches one saved kernel component, written as <c>[[values]]</c>.
+    /// </summary>
+    /// <returns>The component pattern.</returns>
+    [GeneratedRegex(@"\[\[(.*?)\]\]", RegexOptions.Singleline)]
+    private static partial Regex ComponentRegex();
+
+    /// <summary>
+    /// Matches one saved complex value, written as <c>real+imaginaryj</c>.
+    /// </summary>
+    /// <returns>The complex value pattern.</returns>
+    [GeneratedRegex(@"([+-]?\d+\.\d+)([+-]?\d+\.\d+)j")]
+    private static partial Regex ComplexValueRegex();
 }

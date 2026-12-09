@@ -124,12 +124,10 @@ public class AutoLevelProcessorTests
     public void SeparateChannels_CompareToReferenceOutput<TPixel>(TestImageProvider<TPixel> provider)
         where TPixel : unmanaged, IPixel<TPixel>
     {
-        using (Image<TPixel> image = provider.GetImage())
-        {
-            image.Mutate(x => x.ApplyProcessor(new AutoLevelProcessor(256, false, 350, false)));
-            image.DebugSave(provider);
-            image.CompareToReferenceOutput(ValidatorComparer, provider, extension: "png");
-        }
+        using Image<TPixel> image = provider.GetImage();
+        image.Mutate(x => x.ApplyProcessor(new AutoLevelProcessor(256, false, 350, false)));
+        image.DebugSave(provider);
+        image.CompareToReferenceOutput(ValidatorComparer, provider, extension: "png");
     }
 
     [Theory]
@@ -137,11 +135,9 @@ public class AutoLevelProcessorTests
     public void SynchronizedChannels_CompareToReferenceOutput<TPixel>(TestImageProvider<TPixel> provider)
         where TPixel : unmanaged, IPixel<TPixel>
     {
-        using (Image<TPixel> image = provider.GetImage())
-        {
-            image.Mutate(x => x.AutoLevel());
-            image.DebugSave(provider);
-            image.CompareToReferenceOutput(ValidatorComparer, provider, extension: "png");
-        }
+        using Image<TPixel> image = provider.GetImage();
+        image.Mutate(x => x.AutoLevel());
+        image.DebugSave(provider);
+        image.CompareToReferenceOutput(ValidatorComparer, provider, extension: "png");
     }
 }

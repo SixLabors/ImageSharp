@@ -28,16 +28,12 @@ public abstract class TiffEncoderBaseTester
         // arrange
         TiffEncoder tiffEncoder = new() { PhotometricInterpretation = photometricInterpretation, Compression = compression };
         using Image<TPixel> input = provider.GetImage();
-        using MemoryStream memStream = new();
         TiffFrameMetadata inputMeta = input.Frames.RootFrame.Metadata.GetTiffMetadata();
-        TiffCompression inputCompression = inputMeta.Compression;
 
         // act
-        input.Save(memStream, tiffEncoder);
+        using Image<Rgba32> output = input.RoundTripThroughEncoder<Rgba32>(tiffEncoder);
 
         // assert
-        memStream.Position = 0;
-        using Image<Rgba32> output = Image.Load<Rgba32>(memStream);
         ExifProfile exifProfileOutput = output.Frames.RootFrame.Metadata.ExifProfile;
         TiffFrameMetadata outputMeta = output.Frames.RootFrame.Metadata.GetTiffMetadata();
         ImageFrame<Rgba32> rootFrame = output.Frames.RootFrame;
@@ -75,7 +71,7 @@ public abstract class TiffEncoderBaseTester
            provider,
            inputMeta.BitsPerPixel,
            photometricInterpretation,
-           inputCompression,
+           compression,
            useExactComparer: useExactComparer,
            compareTolerance: compareTolerance);
     }
@@ -100,11 +96,10 @@ public abstract class TiffEncoderBaseTester
             HorizontalPredictor = predictor
         };
 
-        // Does DebugSave & load reference CompareToReferenceInput():
         image.VerifyEncoder(
             provider,
             "tiff",
-            bitsPerPixel,
+            $"{bitsPerPixel}_{compression}",
             encoder,
             useExactComparer ? ImageComparer.Exact : ImageComparer.Tolerant(compareTolerance),
             referenceDecoder: imageDecoder ?? ReferenceDecoder);

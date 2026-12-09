@@ -62,7 +62,7 @@ public partial class ImageTests
         public async Task Async_Stream_OutFormat_Agnostic()
         {
             this.AllowSynchronousIO = false;
-            Image image = await Image.LoadAsync(this.Stream);
+            Image image = await Image.LoadAsync(this.Stream, TestContext.Current.CancellationToken);
             using (image)
             {
                 VerifyDecodedImage(image);
@@ -74,7 +74,7 @@ public partial class ImageTests
         public async Task Async_Stream_Specific()
         {
             this.AllowSynchronousIO = false;
-            using Image<Rgba32> img = await Image.LoadAsync<Rgba32>(this.Stream);
+            using Image<Rgba32> img = await Image.LoadAsync<Rgba32>(this.Stream, TestContext.Current.CancellationToken);
             VerifyDecodedImage(img);
         }
 
@@ -82,7 +82,7 @@ public partial class ImageTests
         public async Task Async_Stream_Agnostic()
         {
             this.AllowSynchronousIO = false;
-            using Image img = await Image.LoadAsync(this.Stream);
+            using Image img = await Image.LoadAsync(this.Stream, TestContext.Current.CancellationToken);
             VerifyDecodedImage(img);
         }
 
@@ -90,7 +90,7 @@ public partial class ImageTests
         public async Task Async_Stream_OutFormat_Specific()
         {
             this.AllowSynchronousIO = false;
-            Image<Rgba32> image = await Image.LoadAsync<Rgba32>(this.Stream);
+            Image<Rgba32> image = await Image.LoadAsync<Rgba32>(this.Stream, TestContext.Current.CancellationToken);
             using (image)
             {
                 VerifyDecodedImage(image);
@@ -98,6 +98,10 @@ public partial class ImageTests
             }
         }
 
-        public void Dispose() => this.BaseStream?.Dispose();
+        public void Dispose()
+        {
+            this.BaseStream?.Dispose();
+            GC.SuppressFinalize(this);
+        }
     }
 }

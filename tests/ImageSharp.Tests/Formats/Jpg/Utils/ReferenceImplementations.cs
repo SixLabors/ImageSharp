@@ -58,7 +58,7 @@ internal static partial class ReferenceImplementations
     /// <summary>
     /// Transpose 8x8 block stored linearly in a  <see cref="Span{T}"/>
     /// </summary>
-    internal static void Transpose8x8(Span<float> src, Span<float> dest)
+    internal static void Transpose8x8(ReadOnlySpan<float> src, Span<float> dest)
     {
         for (int i = 0; i < 8; i++)
         {

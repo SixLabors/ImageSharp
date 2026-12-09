@@ -1,6 +1,7 @@
 ﻿// Copyright (c) Six Labors.
 // Licensed under the Six Labors Split License.
 
+using System.Globalization;
 using Microsoft.DotNet.RemoteExecutor;
 using SixLabors.ImageSharp.Memory.Internals;
 
@@ -42,11 +43,11 @@ public class UnmanagedMemoryHandleTests
     [InlineData(13)]
     public void Create_Free_AllocationsAreTracked(int count)
     {
-        RemoteExecutor.Invoke(RunTest, count.ToString()).Dispose();
+        RemoteExecutor.Invoke(RunTest, count.ToString(CultureInfo.InvariantCulture)).Dispose();
 
         static void RunTest(string countStr)
         {
-            int countInner = int.Parse(countStr);
+            int countInner = int.Parse(countStr, CultureInfo.InvariantCulture);
             List<UnmanagedMemoryHandle> l = [];
             for (int i = 0; i < countInner; i++)
             {
@@ -75,7 +76,7 @@ public class UnmanagedMemoryHandleTests
         Assert.True(h2.Equals(h1));
         Assert.True(h1 == h2);
         Assert.False(h1 != h2);
-        Assert.True(h1.GetHashCode() == h2.GetHashCode());
+        Assert.Equal(h1.GetHashCode(), h2.GetHashCode());
         h1.Free();
     }
 

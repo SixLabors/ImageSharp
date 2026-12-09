@@ -3,6 +3,9 @@
 
 using System.Buffers.Binary;
 using System.Text;
+using SixLabors.ImageSharp.Formats;
+using SixLabors.ImageSharp.Formats.Jpeg;
+using SixLabors.ImageSharp.Formats.Png;
 using SixLabors.ImageSharp.Formats.Webp;
 using SixLabors.ImageSharp.Metadata;
 using SixLabors.ImageSharp.Metadata.Profiles.Exif;
@@ -70,7 +73,7 @@ public class ExifProfileTests
         image = WriteAndRead(image, imageFormat);
 
         Assert.NotNull(image.Metadata.ExifProfile);
-        Assert.Equal(1, image.Metadata.ExifProfile.Values.Count);
+        Assert.Single(image.Metadata.ExifProfile.Values);
 
         IExifValue<string> value = image.Metadata.ExifProfile.GetValue(ExifTag.Copyright);
 
@@ -82,8 +85,8 @@ public class ExifProfileTests
     [Fact]
     public void ConstructorEmpty()
     {
-        new ExifProfile(null);
-        new ExifProfile([]);
+        Assert.Empty(new ExifProfile(null).Values);
+        Assert.Empty(new ExifProfile([]).Values);
     }
 
     [Fact]
@@ -167,7 +170,7 @@ public class ExifProfileTests
         Image<Rgba32> image = TestFile.Create(TestImages.Jpeg.Baseline.Floorplan).CreateRgba32Image();
         image.Metadata.ExifProfile.SetValue(ExifTag.ExposureBiasValue, new SignedRational(double.PositiveInfinity));
 
-        image = WriteAndReadJpeg(image);
+        image = WriteAndRead(image, TestImageWriteFormat.Jpeg);
         IExifValue<SignedRational> value = image.Metadata.ExifProfile.GetValue(ExifTag.ExposureBiasValue);
         Assert.NotNull(value);
         Assert.Equal(new SignedRational(double.PositiveInfinity), value.Value);
@@ -285,7 +288,7 @@ public class ExifProfileTests
         Assert.Equal(7, image.Metadata.ExifProfile.Values.Count);
         foreach (IExifValue exifProfileValue in image.Metadata.ExifProfile.Values)
         {
-            Assert.True(ExifTags.GetPart(exifProfileValue.Tag) == ExifParts.ExifTags);
+            Assert.Equal(ExifParts.ExifTags, ExifTags.GetPart(exifProfileValue.Tag));
         }
 
         image.Dispose();
@@ -570,51 +573,26 @@ public class ExifProfileTests
         return profile;
     }
 
+    /// <summary>
+    /// Encodes the image in the requested format, disposes it, and returns the decoded result.
+    /// </summary>
+    /// <param name="image">The image to encode. This method disposes it, so callers can reassign their variable.</param>
+    /// <param name="imageFormat">The format to encode.</param>
+    /// <returns>The decoded image. The caller owns it.</returns>
     private static Image<Rgba32> WriteAndRead(Image<Rgba32> image, TestImageWriteFormat imageFormat)
     {
-        switch (imageFormat)
+        IImageEncoder encoder = imageFormat switch
         {
-            case TestImageWriteFormat.Jpeg:
-                return WriteAndReadJpeg(image);
-            case TestImageWriteFormat.Png:
-                return WriteAndReadPng(image);
-            case TestImageWriteFormat.WebpLossless:
-                return WriteAndReadWebp(image, WebpFileFormatType.Lossless);
-            case TestImageWriteFormat.WebpLossy:
-                return WriteAndReadWebp(image, WebpFileFormatType.Lossy);
-            default:
-                throw new ArgumentException("Unexpected test image format, only Jpeg and Png are allowed");
-        }
-    }
+            TestImageWriteFormat.Jpeg => new JpegEncoder(),
+            TestImageWriteFormat.Png => new PngEncoder(),
+            TestImageWriteFormat.WebpLossless => new WebpEncoder { FileFormat = WebpFileFormatType.Lossless },
+            TestImageWriteFormat.WebpLossy => new WebpEncoder { FileFormat = WebpFileFormatType.Lossy },
+            _ => throw new ArgumentException("Unexpected test image format.", nameof(imageFormat))
+        };
 
-    private static Image<Rgba32> WriteAndReadJpeg(Image<Rgba32> image)
-    {
-        using MemoryStream memStream = new();
-        image.SaveAsJpeg(memStream);
+        Image<Rgba32> result = image.RoundTripThroughEncoder<Rgba32>(encoder);
         image.Dispose();
-
-        memStream.Position = 0;
-        return Image.Load<Rgba32>(memStream);
-    }
-
-    private static Image<Rgba32> WriteAndReadPng(Image<Rgba32> image)
-    {
-        using MemoryStream memStream = new();
-        image.SaveAsPng(memStream);
-        image.Dispose();
-
-        memStream.Position = 0;
-        return Image.Load<Rgba32>(memStream);
-    }
-
-    private static Image<Rgba32> WriteAndReadWebp(Image<Rgba32> image, WebpFileFormatType fileFormat)
-    {
-        using MemoryStream memStream = new();
-        image.SaveAsWebp(memStream, new WebpEncoder { FileFormat = fileFormat });
-        image.Dispose();
-
-        memStream.Position = 0;
-        return Image.Load<Rgba32>(memStream);
+        return result;
     }
 
     private static void TestProfile(ExifProfile profile)

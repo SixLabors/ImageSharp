@@ -73,7 +73,7 @@ internal static partial class ReferenceImplementations
         /// <summary>
         /// https://github.com/norishigefukushima/dct_simd/blob/master/dct/dct8x8_simd.cpp#L200
         /// </summary>
-        private static void IDCT1Dllm_32f(Span<float> y, Span<float> x)
+        private static void IDCT1Dllm_32f(ReadOnlySpan<float> y, Span<float> x)
         {
             float a0, a1, a2, a3, b0, b1, b2, b3;
             float z0, z1, z2, z3, z4;
@@ -128,7 +128,7 @@ internal static partial class ReferenceImplementations
         /// Original: https://github.com/norishigefukushima/dct_simd/blob/master/dct/dct8x8_simd.cpp#L239
         /// Applies IDCT transformation on "s" copying transformed values to "d", using temporary block "temp"
         /// </summary>
-        internal static void IDCT2D_llm(Span<float> s, Span<float> d, Span<float> temp)
+        internal static void IDCT2D_llm(ReadOnlySpan<float> s, Span<float> d, Span<float> temp)
         {
             int j;
 
@@ -160,7 +160,7 @@ internal static partial class ReferenceImplementations
         /// </summary>
         /// <param name="s">Source</param>
         /// <param name="d">Destination</param>
-        public static void FDCT2D8x4_32f(Span<float> s, Span<float> d)
+        public static void FDCT2D8x4_32f(ReadOnlySpan<float> s, Span<float> d)
         {
             Vector4 c0 = _mm_load_ps(s, 0);
             Vector4 c1 = _mm_load_ps(s, 56);
@@ -256,7 +256,7 @@ internal static partial class ReferenceImplementations
             }*/
         }
 
-        public static void FDCT8x8_llm_sse(Span<float> s, Span<float> d, Span<float> temp)
+        public static void FDCT8x8_llm_sse(ReadOnlySpan<float> s, Span<float> d, Span<float> temp)
         {
             Transpose8x8(s, temp);
 
@@ -294,7 +294,7 @@ internal static partial class ReferenceImplementations
 
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
 #pragma warning disable SA1300 // Element should begin with upper-case letter
-        private static Vector4 _mm_load_ps(Span<float> src, int offset)
+        private static Vector4 _mm_load_ps(ReadOnlySpan<float> src, int offset)
 #pragma warning restore SA1300 // Element should begin with upper-case letter
         {
             src = src.Slice(offset);
@@ -346,7 +346,7 @@ internal static partial class ReferenceImplementations
         /// https://github.com/norishigefukushima/dct_simd/blob/master/dct/dct8x8_simd.cpp#L261
         /// Does a part of the IDCT job on the given parts of the blocks
         /// </summary>
-        internal static void IDCT2D8x4_32f(Span<float> y, Span<float> x)
+        internal static void IDCT2D8x4_32f(ReadOnlySpan<float> y, Span<float> x)
         {
             /*
             float a0,a1,a2,a3,b0,b1,b2,b3; float z0,z1,z2,z3,z4; float r[8]; int i;
@@ -458,7 +458,7 @@ internal static partial class ReferenceImplementations
             */
         }
 
-        internal static void FDCT1Dllm_32f(Span<float> x, Span<float> y)
+        internal static void FDCT1Dllm_32f(ReadOnlySpan<float> x, Span<float> y)
         {
             float t0, t1, t2, t3, t4, t5, t6, t7;
             float c0, c1, c2, c3;

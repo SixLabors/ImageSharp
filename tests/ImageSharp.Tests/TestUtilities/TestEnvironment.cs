@@ -1,7 +1,6 @@
 // Copyright (c) Six Labors.
 // Licensed under the Six Labors Split License.
 
-using System.Diagnostics;
 using System.Reflection;
 using System.Runtime.InteropServices;
 
@@ -20,15 +19,6 @@ public static partial class TestEnvironment
     private const string ToolsDirectoryRelativePath = @"tests\Images\External\tools";
 
     private static readonly Lazy<string> SolutionDirectoryFullPathLazy = new(GetSolutionDirectoryFullPathImpl);
-
-    private static readonly Lazy<Version> NetCoreVersionLazy = new(GetNetCoreVersion);
-
-    static TestEnvironment() => PrepareRemoteExecutor();
-
-    /// <summary>
-    /// Gets the .NET Core version, if running on .NET Core, otherwise returns an empty string.
-    /// </summary>
-    internal static Version NetCoreVersion => NetCoreVersionLazy.Value;
 
     // ReSharper disable once InconsistentNaming
 
@@ -108,13 +98,7 @@ public static partial class TestEnvironment
 
     internal static bool IsMacOS => RuntimeInformation.IsOSPlatform(OSPlatform.OSX);
 
-    internal static bool IsMono => Type.GetType("Mono.Runtime") != null; // https://stackoverflow.com/a/721194
-
     internal static bool IsWindows => RuntimeInformation.IsOSPlatform(OSPlatform.Windows);
-
-    internal static bool Is64BitProcess => IntPtr.Size == 8;
-
-    internal static bool IsFramework => NetCoreVersion == null;
 
     internal static Architecture OSArchitecture => RuntimeInformation.OSArchitecture;
 
@@ -141,7 +125,7 @@ public static partial class TestEnvironment
 
         if (pathParts != null && pathParts.Length > 0)
         {
-            path = Path.Combine(path, Path.Combine(pathParts));
+            path = Path.Combine([path, .. pathParts]);
         }
 
         if (!Directory.Exists(path))
@@ -150,135 +134,5 @@ public static partial class TestEnvironment
         }
 
         return path;
-    }
-
-    /// <summary>
-    /// Creates Microsoft.DotNet.RemoteExecutor.exe.config for .NET framework,
-    /// When running in 32 bits, enforces 32 bit execution of Microsoft.DotNet.RemoteExecutor.exe
-    /// with the help of CorFlags.exe found in Windows SDK.
-    /// </summary>
-    private static void PrepareRemoteExecutor()
-    {
-        if (!IsFramework || !Environment.Is64BitProcess)
-        {
-            return;
-        }
-
-        string remoteExecutorConfigPath =
-            Path.Combine(TestAssemblyFile.DirectoryName, "Microsoft.DotNet.RemoteExecutor.exe.config");
-
-        if (File.Exists(remoteExecutorConfigPath))
-        {
-            // Already initialized
-            return;
-        }
-
-        string testProjectConfigPath = TestAssemblyFile.FullName + ".config";
-        if (File.Exists(testProjectConfigPath))
-        {
-            File.Copy(testProjectConfigPath, remoteExecutorConfigPath);
-        }
-
-        if (Is64BitProcess)
-        {
-            return;
-        }
-
-        EnsureRemoteExecutorIs32Bit();
-    }
-
-    /// <summary>
-    /// Locate and run CorFlags.exe /32Bit+
-    /// https://docs.microsoft.com/en-us/dotnet/framework/tools/corflags-exe-corflags-conversion-tool
-    /// </summary>
-    private static void EnsureRemoteExecutorIs32Bit()
-    {
-        string windowsSdksDir = Path.Combine(
-            Environment.GetEnvironmentVariable("PROGRAMFILES(x86)"),
-            "Microsoft SDKs",
-            "Windows");
-
-        FileInfo corFlagsFile = Find(new DirectoryInfo(windowsSdksDir), "CorFlags.exe");
-
-        string remoteExecutorPath = Path.Combine(TestAssemblyFile.DirectoryName, "Microsoft.DotNet.RemoteExecutor.exe");
-
-        string remoteExecutorTmpPath = $"{remoteExecutorPath}._tmp";
-
-        if (File.Exists(remoteExecutorTmpPath))
-        {
-            // Already initialized
-            return;
-        }
-
-        File.Copy(remoteExecutorPath, remoteExecutorTmpPath);
-
-        string args = $"{remoteExecutorTmpPath} /32Bit+ /Force";
-
-        ProcessStartInfo si = new()
-        {
-            FileName = corFlagsFile.FullName,
-            Arguments = args,
-            UseShellExecute = false,
-            RedirectStandardOutput = true,
-            RedirectStandardError = true
-        };
-
-        using Process proc = Process.Start(si);
-        proc.WaitForExit();
-        string standardOutput = proc.StandardOutput.ReadToEnd();
-        string standardError = proc.StandardError.ReadToEnd();
-
-        if (proc.ExitCode != 0)
-        {
-            throw new Exception(
-                $@"Failed to run {si.FileName} {si.Arguments}:\n STDOUT: {standardOutput}\n STDERR: {standardError}");
-        }
-
-        File.Delete(remoteExecutorPath);
-        File.Copy(remoteExecutorTmpPath, remoteExecutorPath);
-
-        static FileInfo Find(DirectoryInfo root, string name)
-        {
-            FileInfo fi = root.EnumerateFiles(name).FirstOrDefault();
-            if (fi != null)
-            {
-                return fi;
-            }
-
-            foreach (DirectoryInfo dir in root.EnumerateDirectories())
-            {
-                fi = Find(dir, name);
-                if (fi != null)
-                {
-                    return fi;
-                }
-            }
-
-            return null;
-        }
-    }
-
-    /// <summary>
-    /// Solution borrowed from:
-    /// https://github.com/dotnet/BenchmarkDotNet/issues/448#issuecomment-308424100
-    /// </summary>
-    private static Version GetNetCoreVersion()
-    {
-        Assembly assembly = typeof(System.Runtime.GCSettings).GetTypeInfo().Assembly;
-        string[] assemblyPath = assembly.Location.Split(['/', '\\'], StringSplitOptions.RemoveEmptyEntries);
-        int netCoreAppIndex = Array.IndexOf(assemblyPath, "Microsoft.NETCore.App");
-        if (netCoreAppIndex > 0 && netCoreAppIndex < assemblyPath.Length - 2)
-        {
-            string runtimeFolderStr = assemblyPath[netCoreAppIndex + 1];
-            int previewSuffix = runtimeFolderStr.IndexOf('-');
-            if (previewSuffix > 0)
-            {
-                runtimeFolderStr = runtimeFolderStr.Substring(0, previewSuffix);
-            }
-
-            return Version.Parse(runtimeFolderStr);
-        }
-
-        return null;
     }
 }

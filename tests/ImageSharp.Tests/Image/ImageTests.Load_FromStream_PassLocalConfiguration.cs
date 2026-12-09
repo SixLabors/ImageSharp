@@ -58,7 +58,7 @@ public partial class ImageTests
             DecoderOptions options = new(this.TopLevelConfiguration);
 
             NonSeekableStream stream = new(this.DataStream);
-            using (Image<Rgba32> img = await Image.LoadAsync<Rgba32>(options, stream))
+            using (Image<Rgba32> img = await Image.LoadAsync<Rgba32>(options, stream, TestContext.Current.CancellationToken))
             {
                 Assert.NotNull(img);
             }

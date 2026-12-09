@@ -22,17 +22,17 @@ public class AffineTransformTests
     public static readonly TheoryData<float, float, float, float, float> TransformValues
         = new()
         {
-                  { 0, 1, 1, 0, 0 },
-                  { 50, 1, 1, 0, 0 },
-                  { 0, 1, 1, 20, 10 },
-                  { 50, 1, 1, 20, 10 },
-                  { 0, 1, 1, -20, -10 },
-                  { 50, 1, 1, -20, -10 },
-                  { 50, 1.5f, 1.5f, 0, 0 },
-                  { 50, 1.1F, 1.3F, 30, -20 },
-                  { 0, 2f, 1f, 0, 0 },
-                  { 0, 1f, 2f, 0, 0 },
-              };
+            { 0, 1, 1, 0, 0 },
+            { 50, 1, 1, 0, 0 },
+            { 0, 1, 1, 20, 10 },
+            { 50, 1, 1, 20, 10 },
+            { 0, 1, 1, -20, -10 },
+            { 50, 1, 1, -20, -10 },
+            { 50, 1.5f, 1.5f, 0, 0 },
+            { 50, 1.1F, 1.3F, 30, -20 },
+            { 0, 2f, 1f, 0, 0 },
+            { 0, 1f, 2f, 0, 0 },
+        };
 
     public static readonly TheoryData<string> ResamplerNames = new()
     {
@@ -56,11 +56,11 @@ public class AffineTransformTests
     public static readonly TheoryData<string> Transform_DoesNotCreateEdgeArtifacts_ResamplerNames =
         new()
         {
-                nameof(KnownResamplers.NearestNeighbor),
-                nameof(KnownResamplers.Triangle),
-                nameof(KnownResamplers.Bicubic),
-                nameof(KnownResamplers.Lanczos8),
-            };
+            nameof(KnownResamplers.NearestNeighbor),
+            nameof(KnownResamplers.Triangle),
+            nameof(KnownResamplers.Bicubic),
+            nameof(KnownResamplers.Lanczos8),
+        };
 
     public AffineTransformTests(ITestOutputHelper output) => this.output = output;
 
@@ -96,7 +96,8 @@ public class AffineTransformTests
         where TPixel : unmanaged, IPixel<TPixel>
     {
         using Image<TPixel> image = provider.GetImage();
-        image.DebugSave(provider, $"_original");
+        FormattableString testOutputDetails = $"R({angleDeg})_S({sx},{sy})_T({tx},{ty})";
+        image.DebugSave(provider, $"{testOutputDetails}_original");
         AffineTransformBuilder builder = new AffineTransformBuilder()
             .AppendRotationDegrees(angleDeg)
             .AppendScale(new SizeF(sx, sy))
@@ -106,7 +107,6 @@ public class AffineTransformTests
 
         image.Mutate(i => i.Transform(builder, KnownResamplers.Bicubic));
 
-        FormattableString testOutputDetails = $"R({angleDeg})_S({sx},{sy})_T({tx},{ty})";
         image.DebugSave(provider, testOutputDetails);
         image.CompareToReferenceOutput(ValidatorComparer, provider, testOutputDetails);
     }
@@ -131,12 +131,12 @@ public class AffineTransformTests
     public static readonly TheoryData<int, int, int, int> Transform_IntoRectangle_Data =
         new()
         {
-                { 0, 0, 10, 10 },
-                { 0, 0, 5, 10 },
-                { 0, 0, 10, 5 },
-                { 5, 0, 5, 10 },
-                { -5, -5, 20, 20 }
-            };
+            { 0, 0, 10, 10 },
+            { 0, 0, 5, 10 },
+            { 0, 0, 10, 5 },
+            { 5, 0, 5, 10 },
+            { -5, -5, 20, 20 }
+        };
 
     /// <summary>
     /// Testing transforms using custom source rectangles:

@@ -202,7 +202,7 @@ public abstract partial class ImageFrameCollectionTests
             Assert.Equal(2, img.Frames.Count);
             Assert.True(img.DangerousTryGetSinglePixelMemory(out Memory<TPixel> imgMem));
 
-            cloned.ComparePixelBufferTo(imgMem);
+            cloned.ComparePixelBufferTo(imgMem.Span);
         }
 
         [Theory]

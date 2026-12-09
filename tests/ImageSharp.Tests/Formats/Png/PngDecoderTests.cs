@@ -108,7 +108,7 @@ public partial class PngDecoderTests
     public async Task DecodeAsync_NonGeneric_CreatesCorrectImageType(string path, Type type)
     {
         string file = Path.Combine(TestEnvironment.InputImagesDirectoryFullPath, path);
-        using Image image = await Image.LoadAsync(file);
+        using Image image = await Image.LoadAsync(file, TestContext.Current.CancellationToken);
         Assert.IsType(type, image);
     }
 
@@ -619,11 +619,7 @@ public partial class PngDecoderTests
             image.Frames.AddFrame(frame);
         }
 
-        using MemoryStream stream = new();
-        image.Save(stream, new PngEncoder());
-        stream.Position = 0;
-
-        using Image<Rgba32> decoded = Image.Load<Rgba32>(stream);
+        using Image<Rgba32> decoded = image.RoundTripThroughEncoder<Rgba32>(new PngEncoder());
 
         Assert.Equal(frameCount, decoded.Frames.Count);
     }

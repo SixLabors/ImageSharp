@@ -2,7 +2,6 @@
 // Licensed under the Six Labors Split License.
 
 using System.Buffers;
-using System.Numerics;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using SixLabors.ImageSharp.Memory;
@@ -50,9 +49,10 @@ internal class TestMemoryAllocator : MemoryAllocator
     public int AllocationAttemptCount => this.nextAllocationId;
 
     public IReadOnlyList<AllocationRequest> AllocationLog
-        => this.allocationLog ?? throw new InvalidOperationException("Call TestMemoryAllocator.EnableLogging() first!");
+        => this.allocationLog ?? throw new InvalidOperationException("Call TestMemoryAllocator.EnableNonThreadSafeLogging() first!");
 
-    public IReadOnlyList<ReturnRequest> ReturnLog => this.returnLog ?? throw new InvalidOperationException("Call TestMemoryAllocator.EnableLogging() first!");
+    public IReadOnlyList<ReturnRequest> ReturnLog
+        => this.returnLog ?? throw new InvalidOperationException("Call TestMemoryAllocator.EnableNonThreadSafeLogging() first!");
 
     protected internal override int GetBufferCapacityInBytes() => this.BufferCapacityInBytes;
 
@@ -78,10 +78,12 @@ internal class TestMemoryAllocator : MemoryAllocator
     private T[] AllocateArray<T>(int length, AllocationOptions options, int allocationId)
         where T : struct
     {
-        T[] array = new T[length + 42];
-        this.allocationLog?.Add(AllocationRequest.Create<T>(options, length, array, allocationId));
+        // A dirty request is filled with the dirty value below, so it does not need the zeroed memory of a new array.
+        T[] array = options == AllocationOptions.None ? GC.AllocateUninitializedArray<T>(length + 42) : new T[length + 42];
         if (this.allocationLog is not null)
         {
+            this.allocationLog.Add(AllocationRequest.Create<T>(options, length, array, allocationId));
+
             // These counters share the existing logging contract: callers enable them only for serial diagnostics.
             this.liveBufferBytes += (long)length * Unsafe.SizeOf<T>();
             this.peakBufferBytes = Math.Max(this.peakBufferBytes, this.liveBufferBytes);
@@ -99,9 +101,10 @@ internal class TestMemoryAllocator : MemoryAllocator
     private void Return<T>(BasicArrayBuffer<T> buffer)
         where T : struct
     {
-        this.returnLog?.Add(new ReturnRequest(buffer.AllocationId, buffer.Array.GetHashCode()));
         if (this.returnLog is not null)
         {
+            this.returnLog.Add(new ReturnRequest(buffer.AllocationId, buffer.Array.GetHashCode()));
+
             this.liveBufferBytes -= (long)buffer.Length * Unsafe.SizeOf<T>();
         }
     }
@@ -122,10 +125,6 @@ internal class TestMemoryAllocator : MemoryAllocator
             this.LengthInBytes = lengthInBytes;
             this.AllocationId = allocationId;
             this.HashCodeOfBuffer = hashCodeOfBuffer;
-
-            if (elementType == typeof(Vector4))
-            {
-            }
         }
 
         public static AllocationRequest Create<T>(AllocationOptions allocationOptions, int length, T[] buffer, int allocationId)
@@ -162,7 +161,7 @@ internal class TestMemoryAllocator : MemoryAllocator
     }
 
     /// <summary>
-    /// Wraps an array as an <see cref="IManagedByteBuffer"/> instance.
+    /// Wraps an array as a tracked memory buffer that returns itself to the allocator when it is disposed.
     /// </summary>
     private class BasicArrayBuffer<T> : AllocationTrackedMemoryManager<T>
         where T : struct
@@ -177,11 +176,6 @@ internal class TestMemoryAllocator : MemoryAllocator
             this.Array = array;
             this.Length = length;
             this.AllocationId = allocationId;
-        }
-
-        public BasicArrayBuffer(T[] array, TestMemoryAllocator allocator)
-            : this(array, array.Length, allocator, 0)
-        {
         }
 
         /// <summary>
@@ -225,14 +219,6 @@ internal class TestMemoryAllocator : MemoryAllocator
             {
                 this.allocator.Return(this);
             }
-        }
-    }
-
-    private class ManagedByteBuffer : BasicArrayBuffer<byte>, IMemoryOwner<byte>
-    {
-        public ManagedByteBuffer(byte[] array, TestMemoryAllocator allocator)
-            : base(array, allocator)
-        {
         }
     }
 }

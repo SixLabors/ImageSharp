@@ -47,6 +47,23 @@ public static class ImageComparerExtensions
         where TPixelA : unmanaged, IPixel<TPixelA>
         where TPixelB : unmanaged, IPixel<TPixelB> => comparer.CompareImagesOrFrames(0, expected.Frames.RootFrame, actual.Frames.RootFrame);
 
+    /// <summary>
+    /// Compares each selected frame of the actual image with the next frame of the expected image.
+    /// </summary>
+    /// <typeparam name="TPixelA">The pixel format of the expected image.</typeparam>
+    /// <typeparam name="TPixelB">The pixel format of the actual image.</typeparam>
+    /// <param name="comparer">The comparer that sets the allowed difference.</param>
+    /// <param name="expected">The expected image. It holds one frame for each selected frame of the actual image, in the same order.</param>
+    /// <param name="actual">The actual image.</param>
+    /// <param name="predicate">
+    /// Selects the frames of the actual image from the frame index and frame count, or <see langword="null"/> for all frames.
+    /// </param>
+    /// <returns>
+    /// One report for each compared frame that the comparer does not accept. The report index is the frame index in the actual image.
+    /// </returns>
+    /// <exception cref="ImagesSimilarityException">
+    /// The frame count of the expected image is not equal to the count of selected frames of the actual image.
+    /// </exception>
     public static IEnumerable<ImageSimilarityReport<TPixelA, TPixelB>> CompareImages<TPixelA, TPixelB>(
         this ImageComparer comparer,
         Image<TPixelA> expected,
@@ -75,14 +92,20 @@ public static class ImageComparerExtensions
             throw new ImagesSimilarityException("Frame count does not match!");
         }
 
-        for (int i = 0; i < expected.Frames.Count; i++)
+        // The expected image holds only the selected frames of the actual image, in the same order. The predicate selects
+        // frames by their index in the actual image, so walk the actual frames and pair each selected frame with the next
+        // expected frame. The report carries the index of the actual frame.
+        int expectedIndex = 0;
+        for (int i = 0; i < actual.Frames.Count; i++)
         {
-            if (predicate != null && !predicate(i, expected.Frames.Count))
+            if (predicate != null && !predicate(i, actual.Frames.Count))
             {
                 continue;
             }
 
-            ImageSimilarityReport<TPixelA, TPixelB> report = comparer.CompareImagesOrFrames(i, expected.Frames[i], actual.Frames[i]);
+            ImageSimilarityReport<TPixelA, TPixelB> report = comparer.CompareImagesOrFrames(i, expected.Frames[expectedIndex], actual.Frames[i]);
+            expectedIndex++;
+
             if (!report.IsEmpty)
             {
                 result.Add(report);
@@ -92,6 +115,23 @@ public static class ImageComparerExtensions
         return result;
     }
 
+    /// <summary>
+    /// Checks that the size of the images is equal, and that each selected frame of the actual image is similar to the next frame
+    /// of the expected image.
+    /// </summary>
+    /// <typeparam name="TPixelA">The pixel format of the expected image.</typeparam>
+    /// <typeparam name="TPixelB">The pixel format of the actual image.</typeparam>
+    /// <param name="comparer">The comparer that sets the allowed difference.</param>
+    /// <param name="expected">The expected image. It holds one frame for each selected frame of the actual image, in the same order.</param>
+    /// <param name="actual">The actual image.</param>
+    /// <param name="predicate">
+    /// Selects the frames of the actual image from the frame index and frame count, or <see langword="null"/> for all frames.
+    /// </param>
+    /// <exception cref="ImageDimensionsMismatchException">The size of the images is not equal.</exception>
+    /// <exception cref="ImagesSimilarityException">
+    /// The frame count of the expected image is not equal to the count of selected frames of the actual image.
+    /// </exception>
+    /// <exception cref="ImageDifferenceIsOverThresholdException">The comparer does not accept one or more compared frames.</exception>
     public static void VerifySimilarity<TPixelA, TPixelB>(
         this ImageComparer comparer,
         Image<TPixelA> expected,
@@ -103,24 +143,6 @@ public static class ImageComparerExtensions
         if (expected.Size != actual.Size)
         {
             throw new ImageDimensionsMismatchException(expected.Size, actual.Size);
-        }
-
-        int expectedFrameCount = actual.Frames.Count;
-        if (predicate != null)
-        {
-            expectedFrameCount = 0;
-            for (int i = 0; i < actual.Frames.Count; i++)
-            {
-                if (predicate(i, actual.Frames.Count))
-                {
-                    expectedFrameCount++;
-                }
-            }
-        }
-
-        if (expected.Frames.Count != expectedFrameCount)
-        {
-            throw new ImagesSimilarityException("Image frame count does not match!");
         }
 
         IEnumerable<ImageSimilarityReport> reports = comparer.CompareImages(expected, actual, predicate);
@@ -141,11 +163,6 @@ public static class ImageComparerExtensions
         if (expected.Size != actual.Size)
         {
             throw new ImageDimensionsMismatchException(expected.Size, actual.Size);
-        }
-
-        if (expected.Frames.Count != actual.Frames.Count)
-        {
-            throw new ImagesSimilarityException("Image frame count does not match!");
         }
 
         IEnumerable<ImageSimilarityReport<TPixelA, TPixelB>> reports = comparer.CompareImages(expected, actual);

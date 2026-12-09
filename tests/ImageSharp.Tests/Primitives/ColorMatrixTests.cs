@@ -131,7 +131,6 @@ public class ColorMatrixTests
         hash.Add(w);
         hash.Add(v);
 
-
         Assert.Equal(hash.ToHashCode(), m.GetHashCode());
     }
 

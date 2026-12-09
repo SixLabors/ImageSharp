@@ -61,7 +61,7 @@ public partial class ImageTests
         [Fact]
         public async Task FromFileSystemPathAsync_GlobalConfiguration()
         {
-            IImageFormat format = await Image.DetectFormatAsync(ActualImagePath);
+            IImageFormat format = await Image.DetectFormatAsync(ActualImagePath, TestContext.Current.CancellationToken);
             Assert.Equal(ExpectedGlobalFormat, format);
         }
 
@@ -79,7 +79,7 @@ public partial class ImageTests
         {
             DecoderOptions options = new(this.LocalConfiguration);
 
-            IImageFormat format = await Image.DetectFormatAsync(options, this.MockFilePath);
+            IImageFormat format = await Image.DetectFormatAsync(options, this.MockFilePath, TestContext.Current.CancellationToken);
             Assert.Equal(this.LocalImageFormat, format);
         }
 
@@ -113,7 +113,7 @@ public partial class ImageTests
         public async Task FromStreamAsync_GlobalConfiguration()
         {
             using MemoryStream stream = new(ActualImageBytes);
-            IImageFormat format = await Image.DetectFormatAsync(new AsyncStreamWrapper(stream, () => false));
+            IImageFormat format = await Image.DetectFormatAsync(new AsyncStreamWrapper(stream, () => false), TestContext.Current.CancellationToken);
             Assert.Equal(ExpectedGlobalFormat, format);
         }
 
@@ -122,7 +122,11 @@ public partial class ImageTests
         {
             DecoderOptions options = new(this.LocalConfiguration);
 
-            IImageFormat format = await Image.DetectFormatAsync(options, new AsyncStreamWrapper(this.DataStream, () => false));
+            IImageFormat format = await Image.DetectFormatAsync(
+                options,
+                new AsyncStreamWrapper(this.DataStream, () => false),
+                TestContext.Current.CancellationToken);
+
             Assert.Equal(this.LocalImageFormat, format);
         }
 
@@ -132,7 +136,10 @@ public partial class ImageTests
             DecoderOptions options = new(new Configuration());
 
             return Assert.ThrowsAsync<UnknownImageFormatException>(
-                async () => await Image.DetectFormatAsync(options, new AsyncStreamWrapper(this.DataStream, () => false)));
+                async () => await Image.DetectFormatAsync(
+                    options,
+                    new AsyncStreamWrapper(this.DataStream, () => false),
+                    TestContext.Current.CancellationToken));
         }
     }
 }

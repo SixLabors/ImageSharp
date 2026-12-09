@@ -84,10 +84,10 @@ public class AdvancedImageExtensionsTests
         {
             Assert.True(memoryGroup.IsValid);
             Assert.Equal(size.Width * size.Height, memoryGroup.TotalLength);
-            Assert.True(memoryGroup.BufferLength % size.Width == 0);
+            Assert.Equal(0, memoryGroup.BufferLength % size.Width);
 
             int cnt = 0;
-            for (MemoryGroupIndex i = memoryGroup.MaxIndex(); i < memoryGroup.MaxIndex(); i += 1, cnt++)
+            for (MemoryGroupIndex i = memoryGroup.MinIndex(); i < memoryGroup.MaxIndex(); i += 1, cnt++)
             {
                 int y = cnt / size.Width;
                 int x = cnt % size.Width;

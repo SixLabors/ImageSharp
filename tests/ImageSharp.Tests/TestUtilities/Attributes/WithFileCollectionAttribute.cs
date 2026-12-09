@@ -55,8 +55,8 @@ public class WithFileCollectionAttribute : ImageDataAttributeBase
     /// <returns>The <see cref="IEnumerable{T}"/></returns>
     protected override IEnumerable<object[]> GetAllFactoryMethodArgs(MethodInfo testMethod, Type factoryType)
     {
-        Func<object> accessor = this.GetPropertyAccessor(testMethod.DeclaringType, this.fileEnumeratorMemberName);
-        accessor = accessor ?? this.GetFieldAccessor(testMethod.DeclaringType, this.fileEnumeratorMemberName);
+        Func<object> accessor = GetPropertyAccessor(testMethod.DeclaringType, this.fileEnumeratorMemberName);
+        accessor = accessor ?? GetFieldAccessor(testMethod.DeclaringType, this.fileEnumeratorMemberName);
 
         IEnumerable<string> files = (IEnumerable<string>)accessor();
         return files.Select(f => new object[] { f });

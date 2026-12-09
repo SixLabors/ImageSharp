@@ -8,6 +8,7 @@ using System;
 /// <summary>
 /// The output produced by this test class should be grouped into the specified subfolder.
 /// </summary>
+[AttributeUsage(AttributeTargets.Class)]
 public class GroupOutputAttribute : Attribute
 {
     public GroupOutputAttribute(string subfolder)

@@ -175,10 +175,7 @@ public partial class GeneralFormatTests
         Assert.NotEqual(background.ToPixel<Bgra32>(), storedBackground.ToPixel<Bgra32>());
         Color expectedBackground = toWorking.Convert<Rgba32>(storedBackground);
 
-        using MemoryStream encoded = new();
-        source.Save(encoded, new WebpEncoder { FileFormat = WebpFileFormatType.Lossless, SkipMetadata = true });
-        encoded.Position = 0;
-        using Image<Rgba32P> webp = Image.Load<Rgba32P>(encoded);
+        using Image<Rgba32P> webp = source.RoundTripThroughEncoder<Rgba32P>(new WebpEncoder { FileFormat = WebpFileFormatType.Lossless, SkipMetadata = true });
         Color actualBackground = webp.Metadata.GetWebpMetadata().BackgroundColor;
         Assert.Equal(expectedBackground.ToPixel<Rgba32>(), actualBackground.ToPixel<Rgba32>());
         Assert.Equal(profile.ToByteArray(), webp.Metadata.IccProfile.ToByteArray());
@@ -195,10 +192,7 @@ public partial class GeneralFormatTests
             SkipMetadata = true
         };
 
-        using MemoryStream gifEncoded = new();
-        webp.Save(gifEncoded, gifEncoder);
-        gifEncoded.Position = 0;
-        using Image<Rgba32P> gif = Image.Load<Rgba32P>(gifEncoded);
+        using Image<Rgba32P> gif = webp.RoundTripThroughEncoder<Rgba32P>(gifEncoder);
 
         Color expectedGifBackground = toWorking.Convert<Rgba32>(toDevice.Convert<Rgb24>(paletteBackground));
         Assert.Equal(expectedGifBackground.ToPixel<Rgba32>(), gif.Metadata.GetGifMetadata().BackgroundColor.Value.ToPixel<Rgba32>());

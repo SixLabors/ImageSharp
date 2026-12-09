@@ -256,6 +256,7 @@ public partial class SimdUtilsTests
         {
             float value = (i % 258) - .5F;
             source[i] = value;
+
             // Each value is an exact midpoint. It rounds to the even integer, then clamps to the byte range.
             expected[i] = (byte)Math.Clamp(Math.Round(value, MidpointRounding.ToEven), 0, byte.MaxValue);
         }

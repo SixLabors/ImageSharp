@@ -68,15 +68,18 @@ public partial class JxlHeaderTests
         {
             Vector4 actual = image[x, y].ToVector4();
             Vector4 expected = new(
-                BitConverter.UInt32BitsToSingle(r), BitConverter.UInt32BitsToSingle(g),
-                BitConverter.UInt32BitsToSingle(b), BitConverter.UInt32BitsToSingle(a));
+                BitConverter.UInt32BitsToSingle(r),
+                BitConverter.UInt32BitsToSingle(g),
+                BitConverter.UInt32BitsToSingle(b),
+                BitConverter.UInt32BitsToSingle(a));
 
             // The shared power approximation has the same established bound as CompandingTests.
             // Alpha bypasses that approximation, so its bound permits only float normalization rounding.
             for (int component = 0; component < 3; component++)
             {
                 float bound = 0.0005F * MathF.Max(1F, MathF.Abs(expected[component]));
-                Assert.True(MathF.Abs(actual[component] - expected[component]) <= bound,
+                Assert.True(
+                    MathF.Abs(actual[component] - expected[component]) <= bound,
                     $"{file}, ({x},{y}), component {component}: {actual[component]:R}, native {expected[component]:R}.");
             }
 
@@ -332,8 +335,9 @@ public partial class JxlHeaderTests
                         // CompandingTests establishes this shared power bound from 524,424 native input/exponent pairs.
                         // Scale it by magnitude for extended RGB. Earlier component checks use their tighter arithmetic bounds.
                         float bound = 0.0005F * MathF.Max(1F, MathF.Abs(reference));
-                        Assert.True(MathF.Abs(actual[component] - reference) <= bound,
-                            $"{file}, ({sample / 3 % image.Width},{y}), component {component}: {actual[component]:R}, native {reference:R}.");
+                        Assert.True(
+                            MathF.Abs(actual[component] - reference) <= bound,
+                            $"{file}, ({(sample / 3) % image.Width},{y}), component {component}: {actual[component]:R}, native {reference:R}.");
                     }
 
                     Assert.Equal(1F, actual.W);

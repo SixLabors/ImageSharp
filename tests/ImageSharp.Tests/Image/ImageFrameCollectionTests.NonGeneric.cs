@@ -134,7 +134,7 @@ public abstract partial class ImageFrameCollectionTests
             Image<TPixel> expectedClone = (Image<TPixel>)cloned;
 
             Assert.True(img.DangerousTryGetSinglePixelMemory(out Memory<TPixel> imgMem));
-            expectedClone.ComparePixelBufferTo(imgMem);
+            expectedClone.ComparePixelBufferTo(imgMem.Span);
         }
 
         [Theory]

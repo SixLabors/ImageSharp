@@ -1,7 +1,7 @@
 // Copyright (c) Six Labors.
 // Licensed under the Six Labors Split License.
 
-using System.Globalization;
+using System.Collections.Concurrent;
 using System.Reflection;
 using SixLabors.ImageSharp.Formats;
 using SixLabors.ImageSharp.PixelFormats;
@@ -14,6 +14,11 @@ namespace SixLabors.ImageSharp.Tests;
 /// </summary>
 public class ImagingTestCaseUtility
 {
+    /// <summary>
+    /// Maps each written output path to the display name of the test case that wrote it.
+    /// </summary>
+    private static readonly ConcurrentDictionary<string, string> OutputOwners = new(StringComparer.OrdinalIgnoreCase);
+
     /// <summary>
     /// Gets or sets the name of the TPixel in the owner <see cref="TestImageProvider{TPixel}"/>
     /// </summary>
@@ -31,6 +36,9 @@ public class ImagingTestCaseUtility
     /// </summary>
     public string TestGroupName { get; set; } = string.Empty;
 
+    /// <summary>
+    /// Gets or sets the optional folder between the output root and the test group folder.
+    /// </summary>
     public string OutputSubfolderName { get; set; } = string.Empty;
 
     /// <summary>
@@ -147,7 +155,7 @@ public class ImagingTestCaseUtility
     }
 
     /// <summary>
-    /// Encodes image by the format matching the required extension, than saves it to the recommended output file.
+    /// Encodes image by the format matching the required extension, then saves it to the recommended output file.
     /// </summary>
     /// <param name="image">The image instance.</param>
     /// <param name="extension">The requested extension.</param>
@@ -172,6 +180,7 @@ public class ImagingTestCaseUtility
 
         encoder ??= TestEnvironment.GetReferenceEncoder(path);
 
+        ClaimOutputPath(path);
         using (FileStream stream = File.Create(path))
         {
             image.Save(stream, encoder);
@@ -180,6 +189,18 @@ public class ImagingTestCaseUtility
         return path;
     }
 
+    /// <summary>
+    /// Gets one output file name for each selected frame. The files are in a folder. The folder path is the output file name
+    /// for the same arguments and an empty extension, so the folder name ends with the extension of the source file, or with
+    /// ".bmp" when the source has no extension. The enumeration makes the folder if it does not exist.
+    /// </summary>
+    /// <param name="frameCount">The frame count of the image.</param>
+    /// <param name="extension">The file extension, without the dot.</param>
+    /// <param name="testOutputDetails">The test parameters in the folder name.</param>
+    /// <param name="appendPixelTypeToFileName">A value indicating whether the folder name contains the pixel type.</param>
+    /// <param name="appendSourceFileOrDescription">A value indicating whether the folder name contains the provider source.</param>
+    /// <param name="predicate">Selects the frames from the frame index and frame count, or <see langword="null"/> for all frames.</param>
+    /// <returns>The frame index and the file name of each selected frame.</returns>
     public IEnumerable<(int Index, string FileName)> GetTestOutputFileNamesMultiFrame(
         int frameCount,
         string extension = null,
@@ -206,6 +227,17 @@ public class ImagingTestCaseUtility
         }
     }
 
+    /// <summary>
+    /// Saves each selected frame of the image to its own output file.
+    /// </summary>
+    /// <typeparam name="TPixel">The pixel format.</typeparam>
+    /// <param name="image">The image.</param>
+    /// <param name="extension">The file extension, without the dot.</param>
+    /// <param name="encoder">The encoder, or <see langword="null"/> to select the test encoder for the extension.</param>
+    /// <param name="testOutputDetails">The test parameters in the folder name.</param>
+    /// <param name="appendPixelTypeToFileName">A value indicating whether the folder name contains the pixel type.</param>
+    /// <param name="predicate">Selects the frames from the frame index and frame count, or <see langword="null"/> for all frames.</param>
+    /// <returns>The frame index and the file name of each saved frame.</returns>
     public (int Index, string FileName)[] SaveTestOutputFileMultiFrame<TPixel>(
         Image<TPixel> image,
         string extension = "png",
@@ -224,13 +256,15 @@ public class ImagingTestCaseUtility
                 extension,
                 testOutputDetails,
                 appendPixelTypeToFileName,
-                predicate: predicate)
+                true,
+                predicate)
         ];
 
         foreach ((int Index, string FileName) file in files)
         {
             using Image<TPixel> frameImage = image.Frames.CloneFrame(file.Index);
             string filePath = file.FileName;
+            ClaimOutputPath(filePath);
             using FileStream stream = File.Create(filePath);
             frameImage.Save(stream, encoder);
         }
@@ -238,6 +272,34 @@ public class ImagingTestCaseUtility
         return files;
     }
 
+    /// <summary>
+    /// Records the current test case as the owner of an output path.
+    /// </summary>
+    /// <remarks>
+    /// Each test case must write its own output files. When two cases write the same path, the second write replaces
+    /// the first output, and parallel cases can write the same file at the same time. The check fails on the second
+    /// writer every time, so the collision shows in a serial run too.
+    /// </remarks>
+    /// <param name="path">The output path to write.</param>
+    private static void ClaimOutputPath(string path)
+    {
+        string testCase = TestContext.Current.Test?.TestDisplayName ?? string.Empty;
+        string owner = OutputOwners.GetOrAdd(Path.GetFullPath(path), testCase);
+
+        if (owner != testCase)
+        {
+            Assert.Fail($"The test output '{path}' is also written by '{owner}'. Give each test case its own output name.");
+        }
+    }
+
+    /// <summary>
+    /// Gets the reference output file name that matches the test output file name for the same arguments.
+    /// </summary>
+    /// <param name="extension">The file extension.</param>
+    /// <param name="testOutputDetails">The test parameters in the file name.</param>
+    /// <param name="appendPixelTypeToFileName">A value indicating whether the file name contains the pixel type.</param>
+    /// <param name="appendSourceFileOrDescription">A value indicating whether the file name contains the provider source.</param>
+    /// <returns>The full path of the reference output file.</returns>
     internal string GetReferenceOutputFileName(
         string extension,
         object testOutputDetails,
@@ -246,19 +308,12 @@ public class ImagingTestCaseUtility
         => TestEnvironment.GetReferenceOutputFileName(
             this.GetTestOutputFileName(extension, testOutputDetails, appendPixelTypeToFileName, appendSourceFileOrDescription));
 
-    public (int Index, string FileName)[] GetReferenceOutputFileNamesMultiFrame(
-        int frameCount,
-        string extension,
-        object testOutputDetails,
-        bool appendPixelTypeToFileName = true,
-        Func<int, int, bool> predicate = null)
-        =>
-        [
-            .. this.GetTestOutputFileNamesMultiFrame(frameCount, extension, testOutputDetails,
-                    appendPixelTypeToFileName, predicate: predicate)
-                .Select(x => (x.Index, TestEnvironment.GetReferenceOutputFileName(x.FileName)))
-        ];
-
+    /// <summary>
+    /// Sets the names that the output file names use.
+    /// </summary>
+    /// <param name="typeName">The test group name.</param>
+    /// <param name="methodName">The test name.</param>
+    /// <param name="outputSubfolderName">The optional output subfolder name.</param>
     internal void Init(string typeName, string methodName, string outputSubfolderName)
     {
         this.TestGroupName = typeName;
@@ -266,6 +321,10 @@ public class ImagingTestCaseUtility
         this.OutputSubfolderName = outputSubfolderName;
     }
 
+    /// <summary>
+    /// Gets the output folder of the test group, and makes the folder if it does not exist.
+    /// </summary>
+    /// <returns>The full path of the output folder.</returns>
     internal string GetTestOutputDir()
     {
         string testGroupName = Path.GetFileNameWithoutExtension(this.TestGroupName);
@@ -278,52 +337,44 @@ public class ImagingTestCaseUtility
         return TestEnvironment.CreateOutputDirectory(testGroupName);
     }
 
+    /// <summary>
+    /// Changes the pixel in the root frame of the image in the same way as
+    /// <see cref="ModifyPixel{TPixel}(ImageFrame{TPixel}, int, int, byte)"/>.
+    /// </summary>
+    /// <typeparam name="TPixel">The pixel format.</typeparam>
+    /// <param name="img">The image.</param>
+    /// <param name="x">The x coordinate of the pixel.</param>
+    /// <param name="y">The y coordinate of the pixel.</param>
+    /// <param name="perChannelChange">The change of each channel in 8-bit units.</param>
     public static void ModifyPixel<TPixel>(Image<TPixel> img, int x, int y, byte perChannelChange)
         where TPixel : unmanaged, IPixel<TPixel> => ModifyPixel(img.Frames.RootFrame, x, y, perChannelChange);
 
+    /// <summary>
+    /// Converts the pixel to <see cref="Rgba64"/> and changes each channel by the given amount in 8-bit units. A channel goes up
+    /// when the result is not more than the maximum channel value, and goes down in the other case. When the amount is more
+    /// than 127, a channel that goes down can wrap. The pixel format stores the result, so the stored change can be different:
+    /// for example, a format without alpha drops the alpha change, and a format with fewer than 8 bits per channel rounds it.
+    /// </summary>
+    /// <typeparam name="TPixel">The pixel format.</typeparam>
+    /// <param name="img">The frame.</param>
+    /// <param name="x">The x coordinate of the pixel.</param>
+    /// <param name="y">The y coordinate of the pixel.</param>
+    /// <param name="perChannelChange">The change of each channel in 8-bit units.</param>
     public static void ModifyPixel<TPixel>(ImageFrame<TPixel> img, int x, int y, byte perChannelChange)
-    where TPixel : unmanaged, IPixel<TPixel>
+        where TPixel : unmanaged, IPixel<TPixel>
     {
-        TPixel pixel = img[x, y];
-        Rgba64 rgbaPixel = Rgba64.FromUnassociatedScaledVector4(pixel.ToUnassociatedScaledVector4());
-        ushort change = (ushort)Math.Round((perChannelChange / 255F) * 65535F);
+        Rgba64 rgbaPixel = Rgba64.FromUnassociatedScaledVector4(img[x, y].ToUnassociatedScaledVector4());
 
-        if (rgbaPixel.R + perChannelChange <= 255)
-        {
-            rgbaPixel.R += change;
-        }
-        else
-        {
-            rgbaPixel.R -= change;
-        }
-
-        if (rgbaPixel.G + perChannelChange <= 255)
-        {
-            rgbaPixel.G += change;
-        }
-        else
-        {
-            rgbaPixel.G -= change;
-        }
-
-        if (rgbaPixel.B + perChannelChange <= 255)
-        {
-            rgbaPixel.B += perChannelChange;
-        }
-        else
-        {
-            rgbaPixel.B -= perChannelChange;
-        }
-
-        if (rgbaPixel.A + perChannelChange <= 255)
-        {
-            rgbaPixel.A += perChannelChange;
-        }
-        else
-        {
-            rgbaPixel.A -= perChannelChange;
-        }
+        // The channels are 16-bit. One 8-bit unit is 257 sixteen-bit units, so the change is exact for each 8-bit format.
+        ushort change = (ushort)(perChannelChange * 257);
+        rgbaPixel.R = Modify(rgbaPixel.R, change);
+        rgbaPixel.G = Modify(rgbaPixel.G, change);
+        rgbaPixel.B = Modify(rgbaPixel.B, change);
+        rgbaPixel.A = Modify(rgbaPixel.A, change);
 
         img[x, y] = TPixel.FromRgba64(rgbaPixel);
+
+        static ushort Modify(ushort value, ushort change)
+            => value + change <= ushort.MaxValue ? (ushort)(value + change) : (ushort)(value - change);
     }
 }

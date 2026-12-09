@@ -1,6 +1,7 @@
 // Copyright (c) Six Labors.
 // Licensed under the Six Labors Split License.
 
+using System.Globalization;
 using System.Text;
 using SixLabors.ImageSharp.Metadata.Profiles.Exif;
 
@@ -343,7 +344,7 @@ public class ExifValuesTests
         const byte expected = byte.MaxValue;
         ExifValue value = ExifValues.Create(tag);
 
-        Assert.False(value.TrySetValue(expected.ToString()));
+        Assert.False(value.TrySetValue(expected.ToString(CultureInfo.InvariantCulture)));
         Assert.True(value.TrySetValue((int)expected));
         Assert.True(value.TrySetValue(expected));
 
@@ -386,7 +387,7 @@ public class ExifValuesTests
         const uint expected = uint.MaxValue;
         ExifValue value = ExifValues.Create(tag);
 
-        Assert.False(value.TrySetValue(expected.ToString()));
+        Assert.False(value.TrySetValue(expected.ToString(CultureInfo.InvariantCulture)));
         Assert.True(value.TrySetValue(expected));
 
         ExifLong typed = (ExifLong)value;
@@ -429,7 +430,7 @@ public class ExifValuesTests
         Assert.True(value1 >= value2);
 
         Assert.True(value1.Equals(value2));
-        Assert.True(value1.GetHashCode() == value2.GetHashCode());
+        Assert.Equal(value1.GetHashCode(), value2.GetHashCode());
 
         value1 = 1;
         Assert.False(value1.Equals(value2));
@@ -442,7 +443,7 @@ public class ExifValuesTests
         Number expected = ushort.MaxValue;
         ExifValue value = ExifValues.Create(tag);
 
-        Assert.False(value.TrySetValue(expected.ToString()));
+        Assert.False(value.TrySetValue(expected.ToString(CultureInfo.InvariantCulture)));
         Assert.True(value.TrySetValue((uint)expected));
         Assert.True(value.TrySetValue((int)expected));
         Assert.True(value.TrySetValue(expected));
@@ -484,7 +485,7 @@ public class ExifValuesTests
         Rational expected = new(21, 42);
         ExifValue value = ExifValues.Create(tag);
 
-        Assert.False(value.TrySetValue(expected.ToString()));
+        Assert.False(value.TrySetValue(expected.ToString(CultureInfo.InvariantCulture)));
         Assert.True(value.TrySetValue(new SignedRational(expected.ToDouble())));
         Assert.True(value.TrySetValue(expected));
 
@@ -513,7 +514,7 @@ public class ExifValuesTests
         const ushort expected = (ushort)short.MaxValue;
         ExifValue value = ExifValues.Create(tag);
 
-        Assert.False(value.TrySetValue(expected.ToString()));
+        Assert.False(value.TrySetValue(expected.ToString(CultureInfo.InvariantCulture)));
         Assert.True(value.TrySetValue((int)expected));
         Assert.True(value.TrySetValue((short)expected));
         Assert.True(value.TrySetValue(expected));
@@ -543,7 +544,7 @@ public class ExifValuesTests
         SignedRational expected = new(21, 42);
         ExifValue value = ExifValues.Create(tag);
 
-        Assert.False(value.TrySetValue(expected.ToString()));
+        Assert.False(value.TrySetValue(expected.ToString(CultureInfo.InvariantCulture)));
         Assert.True(value.TrySetValue(expected));
 
         ExifSignedRational typed = (ExifSignedRational)value;
@@ -563,7 +564,6 @@ public class ExifValuesTests
         ExifSignedRationalArray typed = (ExifSignedRationalArray)value;
         Assert.Equal(expected, typed.Value);
     }
-
 
     [Theory]
     [MemberData(nameof(SignedShortArrayTags))]
@@ -600,7 +600,7 @@ public class ExifValuesTests
         const byte expected = byte.MaxValue;
         ExifValue value = ExifValues.Create(tag);
 
-        Assert.False(value.TrySetValue(expected.ToString()));
+        Assert.False(value.TrySetValue(expected.ToString(CultureInfo.InvariantCulture)));
         Assert.True(value.TrySetValue((int)expected));
         Assert.True(value.TrySetValue(expected));
 
@@ -626,10 +626,8 @@ public class ExifValuesTests
     [MemberData(nameof(EncodedStringTags))]
     public void ExifEncodedStringTests(ExifTag tag)
     {
-        foreach (object code in Enum.GetValues(typeof(EncodedString.CharacterCode)))
+        foreach (EncodedString.CharacterCode charCode in Enum.GetValues<EncodedString.CharacterCode>())
         {
-            EncodedString.CharacterCode charCode = (EncodedString.CharacterCode)code;
-
             Assert.Equal(ExifEncodedStringHelpers.CharacterCodeBytesLength, ExifEncodedStringHelpers.GetCodeBytes(charCode).Length);
 
             const string expectedText = "test string";

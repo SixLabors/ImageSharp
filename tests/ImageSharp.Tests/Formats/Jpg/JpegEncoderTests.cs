@@ -111,9 +111,8 @@ public partial class JpegEncoderTests
 
         ImageComparer comparer = new TolerantImageComparer(tolerance);
 
-        // Does DebugSave & load reference CompareToReferenceInput():
         image.DebugSave(provider, testOutputDetails: $"{info}_Input", extension: "png");
-        image.VerifyEncoder(provider, "jpeg", info, encoder, comparer, referenceImageExtension: "jpg");
+        image.VerifyEncoder(provider, "jpeg", info, encoder, comparer);
     }
 
     [Theory]
@@ -204,9 +203,8 @@ public partial class JpegEncoderTests
 
         ImageComparer comparer = new TolerantImageComparer(tolerance);
 
-        // Does DebugSave & load reference CompareToReferenceInput():
         image.DebugSave(provider, testOutputDetails: $"{info}_Input", extension: "png");
-        image.VerifyEncoder(provider, "jpeg", info, encoder, comparer, referenceImageExtension: "jpg");
+        image.VerifyEncoder(provider, "jpeg", info, encoder, comparer);
     }
 
     [Theory]
@@ -231,17 +229,14 @@ public partial class JpegEncoderTests
         };
         string info = $"{colorType}-Q{quality}";
 
-        using MemoryStream ms = new();
-        image.SaveAsJpeg(ms, encoder);
-        ms.Position = 0;
+        using Image<TPixel> image2 = image.RoundTripThroughEncoder<TPixel>(encoder);
 
         // TEMP: Save decoded output as PNG so we can do a pixel compare.
-        using Image<TPixel> image2 = Image.Load<TPixel>(ms);
         image2.DebugSave(provider, testOutputDetails: info, extension: "png");
 
         ImageComparer comparer = new TolerantImageComparer(tolerance);
         image.DebugSave(provider, testOutputDetails: $"{info}_Input", extension: "png");
-        image.VerifyEncoder(provider, "jpeg", info, encoder, comparer, referenceImageExtension: "jpg");
+        image.VerifyEncoder(provider, "jpeg", info, encoder, comparer);
     }
 
     [Theory]
@@ -341,8 +336,7 @@ public partial class JpegEncoderTests
         };
         string info = $"{colorType}-Q{quality}";
 
-        // Does DebugSave & load reference CompareToReferenceInput():
         image.DebugSave(provider, testOutputDetails: $"{info}_Input", extension: "png");
-        image.VerifyEncoder(provider, "jpeg", info, encoder, comparer, referenceImageExtension: "png");
+        image.VerifyEncoder(provider, "jpeg", info, encoder, comparer);
     }
 }

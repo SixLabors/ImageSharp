@@ -1,6 +1,7 @@
 // Copyright (c) Six Labors.
 // Licensed under the Six Labors Split License.
 
+using SixLabors.ImageSharp.Formats;
 using SixLabors.ImageSharp.Formats.Bmp;
 using SixLabors.ImageSharp.PixelFormats;
 
@@ -31,21 +32,23 @@ public partial class ImageTests
         [Fact]
         public async Task Path_Agnostic_Async()
         {
-            using Image img = await Image.LoadAsync(this.Path);
+            using Image img = await Image.LoadAsync(this.Path, TestContext.Current.CancellationToken);
             VerifyDecodedImage(img);
         }
 
         [Fact]
         public async Task Path_Specific_Async()
         {
-            using Image<Rgb24> img = await Image.LoadAsync<Rgb24>(this.Path);
+            using Image<Rgb24> img = await Image.LoadAsync<Rgb24>(this.Path, TestContext.Current.CancellationToken);
             VerifyDecodedImage(img);
         }
 
         [Fact]
         public async Task Path_Agnostic_Configuration_Async()
         {
-            using Image img = await Image.LoadAsync(this.Path);
+            DecoderOptions options = new(Configuration.Default);
+
+            using Image img = await Image.LoadAsync(options, this.Path, TestContext.Current.CancellationToken);
             VerifyDecodedImage(img);
         }
 
@@ -75,10 +78,10 @@ public partial class ImageTests
 
         [Fact]
         public Task Async_WhenFileNotFound_Throws()
-            => Assert.ThrowsAsync<FileNotFoundException>(() => Image.LoadAsync<Rgba32>(Guid.NewGuid().ToString()));
+            => Assert.ThrowsAsync<FileNotFoundException>(() => Image.LoadAsync<Rgba32>(Guid.NewGuid().ToString(), TestContext.Current.CancellationToken));
 
         [Fact]
         public Task Async_WhenPathIsNull_Throws()
-            => Assert.ThrowsAsync<ArgumentNullException>(() => Image.LoadAsync<Rgba32>((string)null));
+            => Assert.ThrowsAsync<ArgumentNullException>(() => Image.LoadAsync<Rgba32>((string)null, TestContext.Current.CancellationToken));
     }
 }

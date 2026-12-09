@@ -78,18 +78,13 @@ public partial class TiffEncoderTests
             SkipMetadata = true
         });
 
-        using MemoryStream uncompressed = new();
-
         // Check stored components before decoding, then require every lossless mode to match this decoded result.
-        source.Save(uncompressed, new TiffEncoder
+        using Image<Rgba64> expected = source.RoundTripThroughEncoder<Rgba64>(new TiffEncoder
         {
             BitsPerPixel = TiffBitsPerPixel.Bit24,
             PhotometricInterpretation = TiffPhotometricInterpretation.YCbCr,
             Compression = TiffCompression.None
         });
-
-        uncompressed.Position = 0;
-        using Image<Rgba64> expected = Image.Load<Rgba64>(uncompressed);
 
         foreach (TiffCompression compression in new[] { TiffCompression.None, TiffCompression.PackBits, TiffCompression.Lzw, TiffCompression.Deflate })
         {
@@ -102,11 +97,8 @@ public partial class TiffEncoderTests
                 SkipMetadata = true
             };
 
-            using MemoryStream encoded = new();
-            source.Save(encoded, encoder);
-            source.DebugSave(provider, testOutputDetails: compression, extension: "tiff", encoder: encoder);
+            using MemoryStream encoded = new(File.ReadAllBytes(provider.Utility.SaveTestOutputFile(source, "tiff", encoder, compression)));
 
-            encoded.Position = 0;
             using Image<Rgba64> actual = Image.Load<Rgba64>(encoded);
             TiffFrameMetadata metadata = actual.Frames.RootFrame.Metadata.GetTiffMetadata();
             ExifProfile exif = actual.Frames.RootFrame.Metadata.ExifProfile;

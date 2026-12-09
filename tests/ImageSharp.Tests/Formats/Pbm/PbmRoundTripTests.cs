@@ -1,6 +1,7 @@
 // Copyright (c) Six Labors.
 // Licensed under the Six Labors Split License.
 
+using SixLabors.ImageSharp.Formats.Pbm;
 using SixLabors.ImageSharp.PixelFormats;
 using SixLabors.ImageSharp.Tests.TestUtilities.ImageComparison;
 using static SixLabors.ImageSharp.Tests.TestImages.Pbm;
@@ -27,7 +28,7 @@ public class PbmRoundTripTests
         // Act
         using Image originalImage = Image.Load(stream);
         using Image<Rgb24> colorImage = originalImage.CloneAs<Rgb24>();
-        using Image<Rgb24> encodedImage = this.RoundTrip(colorImage);
+        using Image<Rgb24> encodedImage = colorImage.RoundTripThroughEncoder<Rgb24>(new PbmEncoder());
 
         // Assert
         Assert.NotNull(encodedImage);
@@ -47,7 +48,7 @@ public class PbmRoundTripTests
 
         // Act
         using Image<Rgb24> originalImage = Image.Load<Rgb24>(stream);
-        using Image<Rgb24> encodedImage = this.RoundTrip(originalImage);
+        using Image<Rgb24> encodedImage = originalImage.RoundTripThroughEncoder<Rgb24>(new PbmEncoder());
 
         // Assert
         Assert.NotNull(encodedImage);
@@ -64,7 +65,7 @@ public class PbmRoundTripTests
 
         // Act
         using Image<L16> originalImage = Image.Load<L16>(stream);
-        using Image<L16> encodedImage = this.RoundTrip(originalImage);
+        using Image<L16> encodedImage = originalImage.RoundTripThroughEncoder<L16>(new PbmEncoder());
 
         // Assert
         Assert.NotNull(encodedImage);
@@ -81,20 +82,10 @@ public class PbmRoundTripTests
 
         // Act
         using Image<Rgb48> originalImage = Image.Load<Rgb48>(stream);
-        using Image<Rgb48> encodedImage = this.RoundTrip(originalImage);
+        using Image<Rgb48> encodedImage = originalImage.RoundTripThroughEncoder<Rgb48>(new PbmEncoder());
 
         // Assert
         Assert.NotNull(encodedImage);
         ImageComparer.Exact.VerifySimilarity(originalImage, encodedImage);
-    }
-
-    private Image<TPixel> RoundTrip<TPixel>(Image<TPixel> originalImage)
-        where TPixel : unmanaged, IPixel<TPixel>
-    {
-        using MemoryStream decodedStream = new();
-        originalImage.SaveAsPbm(decodedStream);
-        decodedStream.Seek(0, SeekOrigin.Begin);
-        Image<TPixel> encodedImage = Image.Load<TPixel>(decodedStream);
-        return encodedImage;
     }
 }

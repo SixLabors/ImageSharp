@@ -13,7 +13,7 @@ public partial class MemoryGroupTests
     public class Allocate : MemoryGroupTestsBase
     {
 #pragma warning disable SA1509
-        public static TheoryData<object, int, int, long, int, int, int> AllocateData = new()
+        public static readonly TheoryData<S5, int, int, long, int, int, int> AllocateDataS5 = new()
             {
                 { default(S5), 22, 4, 4, 1, 4, 4 },
                 { default(S5), 22, 4, 7, 2, 4, 3 },
@@ -23,7 +23,10 @@ public partial class MemoryGroupTests
                 // empty:
                 { default(S5), 22, 0, 0, 1, -1, 0 },
                 { default(S5), 22, 4, 0, 1, -1, 0 },
+            };
 
+        public static readonly TheoryData<S4, int, int, long, int, int, int> AllocateDataS4 = new()
+            {
                 { default(S4), 50, 12, 12, 1, 12, 12 },
                 { default(S4), 50, 7, 12, 2, 7, 5 },
                 { default(S4), 50, 6, 12, 1, 12, 12 },
@@ -38,14 +41,24 @@ public partial class MemoryGroupTests
                 { default(S4), 50, 7, 23, 4, 7, 2 },
                 { default(S4), 50, 6, 13, 2, 12, 1 },
                 { default(S4), 1024, 20, 800, 4, 240, 80 },
+            };
 
+        public static readonly TheoryData<short, int, int, long, int, int, int> AllocateDataInt16 = new()
+            {
                 { default(short), 200, 50, 49, 1, 49, 49 },
                 { default(short), 200, 50, 1, 1, 1, 1 },
-                { default(byte), 1000, 512, 2047, 4, 512, 511 }
+            };
+
+        public static readonly TheoryData<byte, int, int, long, int, int, int> AllocateDataByte = new()
+            {
+                { default(byte), 1000, 512, 2047, 4, 512, 511 },
             };
 
         [Theory]
-        [MemberData(nameof(AllocateData))]
+        [MemberData(nameof(AllocateDataS5))]
+        [MemberData(nameof(AllocateDataS4))]
+        [MemberData(nameof(AllocateDataInt16))]
+        [MemberData(nameof(AllocateDataByte))]
         public void Allocate_FromMemoryAllocator_BufferSizesAreCorrect<T>(
             T dummy,
             int bufferCapacity,
@@ -66,7 +79,10 @@ public partial class MemoryGroupTests
         }
 
         [Theory]
-        [MemberData(nameof(AllocateData))]
+        [MemberData(nameof(AllocateDataS5))]
+        [MemberData(nameof(AllocateDataS4))]
+        [MemberData(nameof(AllocateDataInt16))]
+        [MemberData(nameof(AllocateDataByte))]
         public void Allocate_FromPool_BufferSizesAreCorrect<T>(
             T dummy,
             int bufferCapacity,
@@ -200,7 +216,7 @@ public partial class MemoryGroupTests
                 Assert.Equal(g[i].Length, expectedBufferSize);
             }
 
-            Assert.Equal(g.Last().Length, expectedSizeOfLastBuffer);
+            Assert.Equal(g[g.Count - 1].Length, expectedSizeOfLastBuffer);
         }
 
         [Fact]
@@ -231,7 +247,7 @@ public partial class MemoryGroupTests
                 Assert.Equal(expectedBlockCount, allocationLog.Count);
                 bufferHashes = [.. allocationLog.Select(l => l.HashCodeOfBuffer)];
                 Assert.Equal(expectedBlockCount, bufferHashes.Count);
-                Assert.Equal(0, this.MemoryAllocator.ReturnLog.Count);
+                Assert.Empty(this.MemoryAllocator.ReturnLog);
 
                 for (int i = 0; i < expectedBlockCount; i++)
                 {
@@ -248,13 +264,13 @@ public partial class MemoryGroupTests
 }
 
 [StructLayout(LayoutKind.Sequential, Size = 5)]
-internal struct S5
+public struct S5
 {
     public override readonly string ToString() => nameof(S5);
 }
 
 [StructLayout(LayoutKind.Sequential, Size = 4)]
-internal struct S4
+public struct S4
 {
     public override readonly string ToString() => nameof(S4);
 }

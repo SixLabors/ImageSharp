@@ -592,8 +592,11 @@ public partial class CompandingTests
                             Vector3 input = NativeTransferInputs[i % NativeTransferInputs.Length];
                             rgba[i] = new Vector4(input, TransferAlpha(i));
                             Vector4 scalar = ApplyNativeCurve(curve, compress, rgba[i], peaks[peakIndex]);
-                            AssertNativeComponents(expected[i % expected.Length], scalar,
+                            AssertNativeComponents(
+                                expected[i % expected.Length],
+                                scalar,
                                 $"curve={curve}, compress={compress}, peak={peaks[peakIndex]}, input={input}, scalar");
+
                             Assert.Equal(BitConverter.SingleToInt32Bits(rgba[i].W), BitConverter.SingleToInt32Bits(scalar.W));
                         }
 
@@ -604,8 +607,11 @@ public partial class CompandingTests
                         {
                             Vector3 reference = expected[i % expected.Length];
                             Vector3 input = NativeTransferInputs[i % NativeTransferInputs.Length];
-                            AssertNativeComponents(reference, rgba[i],
+                            AssertNativeComponents(
+                                reference,
+                                rgba[i],
                                 $"curve={curve}, compress={compress}, peak={peaks[peakIndex]}, input={input}, RGBA");
+
                             Assert.Equal(BitConverter.SingleToInt32Bits(TransferAlpha(i)), BitConverter.SingleToInt32Bits(rgba[i].W));
                         }
 

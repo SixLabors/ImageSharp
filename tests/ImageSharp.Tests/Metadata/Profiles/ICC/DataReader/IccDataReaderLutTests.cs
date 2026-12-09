@@ -47,7 +47,7 @@ public class IccDataReaderLutTests
     [MemberData(nameof(IccTestDataLut.ClutTestData), MemberType = typeof(IccTestDataLut))]
     internal void ReadClut(byte[] data, IccClut expected, int inChannelCount, int outChannelCount, bool isFloat)
     {
-        IccDataReader reader = CreateReader(data);
+        IccDataReader reader = new(data);
 
         IccClut output = reader.ReadClut(inChannelCount, outChannelCount, isFloat);
 
@@ -58,7 +58,7 @@ public class IccDataReaderLutTests
     [MemberData(nameof(IccTestDataLut.Clut8TestData), MemberType = typeof(IccTestDataLut))]
     internal void ReadClut8(byte[] data, IccClut expected, int inChannelCount, int outChannelCount, byte[] gridPointCount)
     {
-        IccDataReader reader = CreateReader(data);
+        IccDataReader reader = new(data);
 
         IccClut output = reader.ReadClut8(inChannelCount, outChannelCount, gridPointCount);
 
@@ -69,7 +69,7 @@ public class IccDataReaderLutTests
     [MemberData(nameof(IccTestDataLut.Clut16TestData), MemberType = typeof(IccTestDataLut))]
     internal void ReadClut16(byte[] data, IccClut expected, int inChannelCount, int outChannelCount, byte[] gridPointCount)
     {
-        IccDataReader reader = CreateReader(data);
+        IccDataReader reader = new(data);
 
         IccClut output = reader.ReadClut16(inChannelCount, outChannelCount, gridPointCount);
 
@@ -80,7 +80,7 @@ public class IccDataReaderLutTests
     [MemberData(nameof(IccTestDataLut.ClutF32TestData), MemberType = typeof(IccTestDataLut))]
     internal void ReadClutF32(byte[] data, IccClut expected, int inChannelCount, int outChannelCount, byte[] gridPointCount)
     {
-        IccDataReader reader = CreateReader(data);
+        IccDataReader reader = new(data);
 
         IccClut output = reader.ReadClutF32(inChannelCount, outChannelCount, gridPointCount);
 
@@ -92,9 +92,9 @@ public class IccDataReaderLutTests
     {
         byte[] gridPointCount = Enumerable.Repeat((byte)3, 15).ToArray();
 
-        Assert.Throws<InvalidIccProfileException>(() => CreateReader(new byte[8]).ReadClut8(15, 15, gridPointCount));
-        Assert.Throws<InvalidIccProfileException>(() => CreateReader(new byte[8]).ReadClut16(15, 15, gridPointCount));
-        Assert.Throws<InvalidIccProfileException>(() => CreateReader(new byte[8]).ReadClutF32(15, 15, gridPointCount));
+        Assert.Throws<InvalidIccProfileException>(() => new IccDataReader(new byte[8]).ReadClut8(15, 15, gridPointCount));
+        Assert.Throws<InvalidIccProfileException>(() => new IccDataReader(new byte[8]).ReadClut16(15, 15, gridPointCount));
+        Assert.Throws<InvalidIccProfileException>(() => new IccDataReader(new byte[8]).ReadClutF32(15, 15, gridPointCount));
     }
 
     /// <summary>
@@ -121,7 +121,7 @@ public class IccDataReaderLutTests
     [MemberData(nameof(IccTestDataLut.Lut8TestData), MemberType = typeof(IccTestDataLut))]
     internal void ReadLut8(byte[] data, IccLut expected)
     {
-        IccDataReader reader = CreateReader(data);
+        IccDataReader reader = new(data);
 
         IccLut output = reader.ReadLut8();
 
@@ -132,16 +132,11 @@ public class IccDataReaderLutTests
     [MemberData(nameof(IccTestDataLut.Lut16TestData), MemberType = typeof(IccTestDataLut))]
     internal void ReadLut16(byte[] data, IccLut expected, int count)
     {
-        IccDataReader reader = CreateReader(data);
+        IccDataReader reader = new(data);
 
         IccLut output = reader.ReadLut16(count);
 
         Assert.Equal(expected, output);
-    }
-
-    private static IccDataReader CreateReader(byte[] data)
-    {
-        return new IccDataReader(data);
     }
 
     /// <summary>

@@ -13,6 +13,12 @@ on:
       - release/*
     types: [ opened, synchronize, reopened ]
 
+# A new push to a pull request cancels the older run of that pull request, because the new run tests the newer code.
+# Pushes to branches and tags use one group per commit, so their runs never cancel.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.sha }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
   # Prime a single LFS cache and expose the exact key for the matrix
   WarmLFS:

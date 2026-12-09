@@ -74,19 +74,11 @@ public sealed unsafe class LibJxlReferenceDecoder : ImageDecoder
         bool grayscale = false;
         bool usesOriginalProfile = false;
         Image<TPixel> image = null;
-        void* runner = null;
-
         try
         {
-            runner = JxlThreads.JxlThreadParallelRunnerCreate(null, (nuint)Environment.ProcessorCount);
-            if (runner is null)
-            {
-                throw new InvalidOperationException("libjxl could not allocate a thread runner.");
-            }
-
-            Check(NativeJxl.JxlDecoderSetParallelRunner(decoder, NativeJxl.JxlThreadParallelRunner, runner));
-
-            // The native CMS handles embedded profiles, including device encodings that need more than RGB.
+            // A null runner keeps this reference decode on the calling thread. The native CMS
+            // handles embedded profiles, including device encodings that need more than RGB.
+            Check(NativeJxl.JxlDecoderSetParallelRunner(decoder, IntPtr.Zero, null));
             Check(NativeJxl.JxlDecoderSetCms(decoder, *JxlCms.JxlGetDefaultCms()));
             Check(NativeJxl.JxlDecoderSetKeepOrientation(decoder, 1));
             Check(NativeJxl.JxlDecoderSetUnpremultiplyAlpha(decoder, 1));
@@ -242,10 +234,8 @@ public sealed unsafe class LibJxlReferenceDecoder : ImageDecoder
         }
         finally
         {
-            // libjxl borrows the output allocation and the runner. Release the decoder before freeing either.
-            // JxlThreadParallelRunnerDestroy accepts a null runner.
+            // libjxl borrows the output allocation. Release the decoder before freeing that allocation.
             NativeJxl.JxlDecoderDestroy(decoder);
-            JxlThreads.JxlThreadParallelRunnerDestroy(runner);
             NativeMemory.Free(extraPixels);
             NativeMemory.Free(pixels);
         }

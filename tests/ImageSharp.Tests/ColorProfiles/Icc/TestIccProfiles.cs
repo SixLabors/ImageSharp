@@ -12,6 +12,7 @@ internal static class TestIccProfiles
 {
     private static readonly ConcurrentDictionary<string, IccProfile> ProfileCache = new();
     private static readonly ConcurrentDictionary<string, Wacton.Unicolour.Configuration> UnicolourConfigurationCache = new();
+    private static readonly ConcurrentDictionary<string, Wacton.Unicolour.Configuration> UnicolourV4ConfigurationCache = new();
 
     /// <summary>
     /// v2 CMYK -> LAB, output, lut16
@@ -71,8 +72,36 @@ internal static class TestIccProfiles
             file,
             f => new Wacton.Unicolour.Configuration(iccConfig: new IccConfiguration(GetFullPath(f), Intent.Unspecified, f)));
 
-    public static bool HasUnicolourConfiguration(string file)
-        => UnicolourConfigurationCache.ContainsKey(file);
+    /// <summary>
+    /// Gets the Unicolour configuration for a copy of the profile whose header states major version 4.
+    /// </summary>
+    /// <remarks>
+    /// Unicolour reads the profile from a file when it creates the configuration. Each build writes its own temporary copy, so tests
+    /// that run in parallel do not share a file. The cache keeps one configuration for each profile.
+    /// </remarks>
+    /// <param name="file">The profile filename.</param>
+    /// <returns>The cached configuration of the version 4 copy.</returns>
+    public static Wacton.Unicolour.Configuration GetUnicolourConfigurationAsV4(string file)
+        => UnicolourV4ConfigurationCache.GetOrAdd(
+            file,
+            f =>
+            {
+                byte[] bytes = File.ReadAllBytes(GetFullPath(f));
+
+                // Byte 8 of the profile header is the major version.
+                bytes[8] = 4;
+                string path = Path.Combine(Path.GetTempPath(), $"{Path.GetFileNameWithoutExtension(f)}_{Guid.NewGuid():N}.icc");
+                File.WriteAllBytes(path, bytes);
+
+                try
+                {
+                    return new Wacton.Unicolour.Configuration(iccConfig: new IccConfiguration(path, Intent.Unspecified, f));
+                }
+                finally
+                {
+                    File.Delete(path);
+                }
+            });
 
     /// <summary>
     /// Gets the absolute path of an existing ICC test fixture.

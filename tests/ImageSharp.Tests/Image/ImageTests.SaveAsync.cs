@@ -23,7 +23,7 @@ public partial class ImageTests
 
             using (Image<Rgba32> image = new(10, 10))
             {
-                await image.SaveAsync(file);
+                await image.SaveAsync(file, TestContext.Current.CancellationToken);
             }
 
             IImageFormat format = Image.DetectFormat(file);
@@ -40,7 +40,7 @@ public partial class ImageTests
                 async () =>
                     {
                         using Image<Rgba32> image = new(10, 10);
-                        await image.SaveAsync(file);
+                        await image.SaveAsync(file, TestContext.Current.CancellationToken);
                     });
         }
 
@@ -52,7 +52,7 @@ public partial class ImageTests
 
             using (Image<Rgba32> image = new(10, 10))
             {
-                await image.SaveAsync(file, new PngEncoder());
+                await image.SaveAsync(file, new PngEncoder(), TestContext.Current.CancellationToken);
             }
 
             IImageFormat format = Image.DetectFormat(file);
@@ -75,7 +75,7 @@ public partial class ImageTests
 
             using MemoryStream stream = new();
             AsyncStreamWrapper asyncStream = new(stream, () => false);
-            await image.SaveAsync(asyncStream, format);
+            await image.SaveAsync(asyncStream, format, TestContext.Current.CancellationToken);
 
             stream.Position = 0;
 
@@ -90,7 +90,7 @@ public partial class ImageTests
             image.Dispose();
             IImageEncoder encoder = Mock.Of<IImageEncoder>();
             using MemoryStream stream = new();
-            await Assert.ThrowsAsync<ObjectDisposedException>(async () => await image.SaveAsync(stream, encoder));
+            await Assert.ThrowsAsync<ObjectDisposedException>(async () => await image.SaveAsync(stream, encoder, TestContext.Current.CancellationToken));
         }
 
         [Theory]
@@ -106,7 +106,7 @@ public partial class ImageTests
             IImageEncoder encoder = image.DetectEncoder(filename);
             using MemoryStream stream = new();
             AsyncStreamWrapper asyncStream = new(stream, () => false);
-            await image.SaveAsync(asyncStream, encoder);
+            await image.SaveAsync(asyncStream, encoder, TestContext.Current.CancellationToken);
         }
 
         [Fact]

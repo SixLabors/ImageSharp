@@ -9,13 +9,13 @@ namespace SixLabors.ImageSharp.Tests.Formats.Webp;
 [Trait("Format", "Webp")]
 public class Vp8HistogramTests
 {
-    public static IEnumerable<object[]> Data
+    public static TheoryData<byte[], byte[]> Data
     {
         get
         {
-            List<object[]> result =
-            [
-                [
+            TheoryData<byte[], byte[]> result = new()
+            {
+                {
                     new byte[]
                     {
                         16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 19, 16, 128, 128, 128, 128, 128,
@@ -64,8 +64,9 @@ public class Vp8HistogramTests
                         204, 204, 204, 129, 129, 129, 129, 129, 129, 129, 129, 204, 204, 204, 204, 204, 204,
                         204, 204, 204, 204, 204, 204, 204, 204, 204, 204, 204, 204, 204, 204, 204, 204, 204, 204
                     }
-                ]
-            ];
+                }
+            };
+
             return result;
         }
     }

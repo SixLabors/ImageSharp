@@ -1,7 +1,6 @@
 // Copyright (c) Six Labors.
 // Licensed under the Six Labors Split License.
 
-
 using SixLabors.ImageSharp.ColorProfiles;
 using SixLabors.ImageSharp.ColorProfiles.Icc;
 using SixLabors.ImageSharp.Formats;
@@ -122,12 +121,10 @@ public partial class PngEncoderTests
                     SkipMetadata = skipMetadata,
                 };
 
-                using MemoryStream encoded = new();
-                source.Save(encoded, encoder);
+                using MemoryStream encoded = new(File.ReadAllBytes(provider.Utility.SaveTestOutputFile(source, "png", encoder, $"{interlace}_{skipMetadata}")));
 
                 ImageInfo info = Image.Identify(encoded.ToArray());
                 using Image<TPixel> actual = Image.Load<TPixel>(encoded.ToArray());
-                source.DebugSave(provider, testOutputDetails: $"{interlace}_{skipMetadata}", extension: "png", encoder: encoder);
 
                 Assert.Equal(profile.ToByteArray(), info.Metadata.IccProfile.ToByteArray());
 
@@ -193,12 +190,10 @@ public partial class PngEncoderTests
         {
             encoder = new PngEncoder { ColorType = PngColorType.Palette, BitDepth = PngBitDepth.Bit8, InterlaceMethod = interlace, SkipMetadata = true };
 
-            using MemoryStream encoded = new();
-            source.Save(encoded, encoder);
+            using MemoryStream encoded = new(File.ReadAllBytes(provider.Utility.SaveTestOutputFile(source, "png", encoder, interlace)));
 
             ImageInfo info = Image.Identify(encoded.ToArray());
             using Image<Rgba32> actual = Image.Load<Rgba32>(encoded.ToArray());
-            source.DebugSave(provider, testOutputDetails: interlace, extension: "png", encoder: encoder);
 
             Assert.Equal(profile.ToByteArray(), info.Metadata.IccProfile.ToByteArray());
             ImageComparer.Exact.VerifySimilarity(expected, actual);
@@ -257,6 +252,4 @@ public partial class PngEncoderTests
             ImageComparer.Exact.VerifySimilarity(source, actual);
         }
     }
-
-
 }

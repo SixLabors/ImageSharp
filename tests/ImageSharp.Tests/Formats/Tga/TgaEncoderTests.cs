@@ -243,9 +243,7 @@ public class TgaEncoderTests
         using Image<TPixel> image = provider.GetImage();
         TgaEncoder encoder = new() { BitsPerPixel = bitsPerPixel, Compression = compression };
 
-        using MemoryStream memStream = new();
-        image.DebugSave(provider, encoder);
-        image.Save(memStream, encoder);
+        using MemoryStream memStream = new(File.ReadAllBytes(provider.Utility.SaveTestOutputFile(image, null, encoder)));
         memStream.Position = 0;
 
         using Image<TPixel> encodedImage = (Image<TPixel>)Image.Load(memStream);

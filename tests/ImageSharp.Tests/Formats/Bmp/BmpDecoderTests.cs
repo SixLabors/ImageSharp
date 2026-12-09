@@ -536,7 +536,7 @@ public class BmpDecoderTests
 
         BmpDecoderOptions options = new(new DecoderOptions(Configuration.Default)) { RleSkippedPixelHandling = RleSkippedPixelHandling.FirstColorOfPalette };
         using Image<TPixel> image = provider.GetImage(BmpDecoder.Instance, options);
-        image.DebugSave(provider);
+        image.DebugSave(provider, enforceDiscontiguousBuffers);
         image.CompareToOriginal(provider, MagickReferenceDecoder.Png);
     }
 
@@ -553,7 +553,7 @@ public class BmpDecoderTests
 
         BmpDecoderOptions options = new(new DecoderOptions(Configuration.Default)) { RleSkippedPixelHandling = RleSkippedPixelHandling.FirstColorOfPalette };
         using Image<TPixel> image = provider.GetImage(BmpDecoder.Instance, options);
-        image.DebugSave(provider);
+        image.DebugSave(provider, enforceDiscontiguousBuffers);
 
         // The Reference decoder does not support decoding compressed bmp which are inverted (with negative height).
         image.CompareToReferenceOutput(provider);
@@ -576,7 +576,7 @@ public class BmpDecoderTests
 
         BmpDecoderOptions options = new(new DecoderOptions(Configuration.Default)) { RleSkippedPixelHandling = RleSkippedPixelHandling.Black };
         using Image<TPixel> image = provider.GetImage(BmpDecoder.Instance, options);
-        image.DebugSave(provider);
+        image.DebugSave(provider, enforceNonContiguous);
 
         // Neither System.Drawing nor MagickReferenceDecoder decode this file.
         // Compare to reference output instead.
@@ -806,10 +806,7 @@ public class BmpDecoderTests
         TestFile testFile = TestFile.Create(imagePath);
         using MemoryStream stream = new(testFile.Bytes, false);
 
-        // The only Decode overload that takes a CancellationToken is protected. https://github.com/xunit/xunit/issues/3673
-#pragma warning disable xUnit1051
         using Image<Rgba32> image = BmpDecoder.Instance.Decode<Rgba32>(DecoderOptions.Default, stream);
-#pragma warning restore xUnit1051
         ImageMetadata meta = image.Metadata;
         Assert.Equal(xResolution, meta.HorizontalResolution);
         Assert.Equal(yResolution, meta.VerticalResolution);
@@ -1042,10 +1039,7 @@ public class BmpDecoderTests
 
         Assert.Throws<InvalidImageContentException>(() =>
         {
-            // The only Decode overload that takes a CancellationToken is protected. https://github.com/xunit/xunit/issues/3673
-#pragma warning disable xUnit1051
             using Image image = BmpDecoder.Instance.Decode(DecoderOptions.Default, stream);
-#pragma warning restore xUnit1051
         });
     }
 

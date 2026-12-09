@@ -41,10 +41,10 @@ internal static class IccTestDataCurves
         IccTestDataNonPrimitives.ResponseNumber5,
         IccTestDataNonPrimitives.ResponseNumber6);
 
-    public static readonly object[][] ResponseCurveTestData =
-    [
-        [ResponseGrad, ResponseValGrad, 3]
-    ];
+    public static readonly TheoryData<byte[], IccResponseCurve, int> ResponseCurveTestData = new()
+    {
+        { ResponseGrad, ResponseValGrad, 3 }
+    };
 
     public static readonly IccParametricCurve ParametricValVar1 = new(1);
     public static readonly IccParametricCurve ParametricValVar2 = new(1, 2, 3);
@@ -107,14 +107,14 @@ internal static class IccTestDataCurves
         IccTestDataPrimitives.Fix166,
         IccTestDataPrimitives.Fix167);
 
-    public static readonly object[][] ParametricCurveTestData =
-    [
-        [ParametricVar1, ParametricValVar1],
-        [ParametricVar2, ParametricValVar2],
-        [ParametricVar3, ParametricValVar3],
-        [ParametricVar4, ParametricValVar4],
-        [ParametricVar5, ParametricValVar5]
-    ];
+    public static readonly TheoryData<byte[], IccParametricCurve> ParametricCurveTestData = new()
+    {
+        { ParametricVar1, ParametricValVar1 },
+        { ParametricVar2, ParametricValVar2 },
+        { ParametricVar3, ParametricValVar3 },
+        { ParametricVar4, ParametricValVar4 },
+        { ParametricVar5, ParametricValVar5 }
+    };
 
     // Formula Segment
     public static readonly IccFormulaCurveElement FormulaValVar1 = new(IccFormulaCurveType.Type1, 1, 2, 3, 4, 0, 0);
@@ -156,12 +156,12 @@ internal static class IccTestDataCurves
         IccTestDataPrimitives.Single5,
         IccTestDataPrimitives.Single6);
 
-    public static readonly object[][] FormulaCurveSegmentTestData =
-    [
-        [FormulaVar1, FormulaValVar1],
-        [FormulaVar2, FormulaValVar2],
-        [FormulaVar3, FormulaValVar3]
-    ];
+    public static readonly TheoryData<byte[], IccFormulaCurveElement> FormulaCurveSegmentTestData = new()
+    {
+        { FormulaVar1, FormulaValVar1 },
+        { FormulaVar2, FormulaValVar2 },
+        { FormulaVar3, FormulaValVar3 }
+    };
 
     // Sampled Segment
     public static readonly IccSampledCurveElement SampledValGrad1 = new([1, 2, 3, 4, 5, 6, 7, 8, 9]);
@@ -191,11 +191,11 @@ internal static class IccTestDataCurves
         IccTestDataPrimitives.Single2,
         IccTestDataPrimitives.Single1);
 
-    public static readonly object[][] SampledCurveSegmentTestData =
-    [
-        [SampledGrad1, SampledValGrad1],
-        [SampledGrad2, SampledValGrad2]
-    ];
+    public static readonly TheoryData<byte[], IccSampledCurveElement> SampledCurveSegmentTestData = new()
+    {
+        { SampledGrad1, SampledValGrad1 },
+        { SampledGrad2, SampledValGrad2 }
+    };
 
     public static readonly IccCurveSegment SegmentValFormula1 = FormulaValVar1;
     public static readonly IccCurveSegment SegmentValFormula2 = FormulaValVar2;
@@ -243,14 +243,14 @@ internal static class IccTestDataCurves
         },
         SampledGrad2);
 
-    public static readonly object[][] CurveSegmentTestData =
-    [
-        [SegmentFormula1, SegmentValFormula1],
-        [SegmentFormula2, SegmentValFormula2],
-        [SegmentFormula3, SegmentValFormula3],
-        [SegmentSampled1, SegmentValSampled1],
-        [SegmentSampled2, SegmentValSampled2]
-    ];
+    public static readonly TheoryData<byte[], IccCurveSegment> CurveSegmentTestData = new()
+    {
+        { SegmentFormula1, SegmentValFormula1 },
+        { SegmentFormula2, SegmentValFormula2 },
+        { SegmentFormula3, SegmentValFormula3 },
+        { SegmentSampled1, SegmentValSampled1 },
+        { SegmentSampled2, SegmentValSampled2 }
+    };
 
     public static readonly IccOneDimensionalCurve OneDimensionalValFormula1 = new(
         [0, 1],
@@ -300,10 +300,10 @@ internal static class IccTestDataCurves
         SegmentSampled2,
         SegmentSampled1);
 
-    public static readonly object[][] OneDimensionalCurveTestData =
-    [
-        [OneDimensionalFormula1, OneDimensionalValFormula1],
-        [OneDimensionalFormula2, OneDimensionalValFormula2],
-        [OneDimensionalSampled, OneDimensionalValSampled]
-    ];
+    public static readonly TheoryData<byte[], IccOneDimensionalCurve> OneDimensionalCurveTestData = new()
+    {
+        { OneDimensionalFormula1, OneDimensionalValFormula1 },
+        { OneDimensionalFormula2, OneDimensionalValFormula2 },
+        { OneDimensionalSampled, OneDimensionalValSampled }
+    };
 }

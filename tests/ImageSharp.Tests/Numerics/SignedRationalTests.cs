@@ -1,6 +1,8 @@
 // Copyright (c) Six Labors.
 // Licensed under the Six Labors Split License.
 
+using System.Globalization;
+
 namespace SixLabors.ImageSharp.Tests;
 
 /// <summary>
@@ -115,21 +117,21 @@ public class SignedRationalTests
     public void ToStringRepresentation()
     {
         SignedRational rational = new(0, 0);
-        Assert.Equal("[ Indeterminate ]", rational.ToString());
+        Assert.Equal("[ Indeterminate ]", rational.ToString(CultureInfo.InvariantCulture));
 
         rational = new SignedRational(double.PositiveInfinity);
-        Assert.Equal("[ PositiveInfinity ]", rational.ToString());
+        Assert.Equal("[ PositiveInfinity ]", rational.ToString(CultureInfo.InvariantCulture));
 
         rational = new SignedRational(double.NegativeInfinity);
-        Assert.Equal("[ NegativeInfinity ]", rational.ToString());
+        Assert.Equal("[ NegativeInfinity ]", rational.ToString(CultureInfo.InvariantCulture));
 
         rational = new SignedRational(0, 1);
-        Assert.Equal("0", rational.ToString());
+        Assert.Equal("0", rational.ToString(CultureInfo.InvariantCulture));
 
         rational = new SignedRational(2, 1);
-        Assert.Equal("2", rational.ToString());
+        Assert.Equal("2", rational.ToString(CultureInfo.InvariantCulture));
 
         rational = new SignedRational(1, 2);
-        Assert.Equal("1/2", rational.ToString());
+        Assert.Equal("1/2", rational.ToString(CultureInfo.InvariantCulture));
     }
 }

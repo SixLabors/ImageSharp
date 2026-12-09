@@ -105,12 +105,10 @@ public class AdaptiveThresholdTests : BaseImageOperationsExtensionTest
     public void AdaptiveThreshold_Works<TPixel>(TestImageProvider<TPixel> provider)
         where TPixel : unmanaged, IPixel<TPixel>
     {
-        using (Image<TPixel> image = provider.GetImage())
-        {
-            image.Mutate(img => img.AdaptiveThreshold());
-            image.DebugSave(provider);
-            image.CompareToReferenceOutput(ImageComparer.Exact, provider);
-        }
+        using Image<TPixel> image = provider.GetImage();
+        image.Mutate(img => img.AdaptiveThreshold());
+        image.DebugSave(provider);
+        image.CompareToReferenceOutput(ImageComparer.Exact, provider);
     }
 
     /// <summary>
@@ -188,12 +186,10 @@ public class AdaptiveThresholdTests : BaseImageOperationsExtensionTest
     public void AdaptiveThreshold_WithRectangle_Works<TPixel>(TestImageProvider<TPixel> provider)
         where TPixel : unmanaged, IPixel<TPixel>
     {
-        using (Image<TPixel> image = provider.GetImage())
-        {
-            image.Mutate(img => img.AdaptiveThreshold(Color.White, Color.Black, new Rectangle(60, 90, 200, 30)));
-            image.DebugSave(provider);
-            image.CompareToReferenceOutput(ImageComparer.Exact, provider);
-        }
+        using Image<TPixel> image = provider.GetImage();
+        image.Mutate(img => img.AdaptiveThreshold(Color.White, Color.Black, new Rectangle(60, 90, 200, 30)));
+        image.DebugSave(provider);
+        image.CompareToReferenceOutput(ImageComparer.Exact, provider);
     }
 
     /// <summary>

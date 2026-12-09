@@ -50,19 +50,6 @@ public class TestFormat : IImageFormatConfigurationModule, IImageFormat
         return ms;
     }
 
-    public Stream CreateAsyncSemaphoreStream(
-        SemaphoreSlim notifyWaitPositionReachedSemaphore,
-        SemaphoreSlim continueSemaphore,
-        bool seeakable,
-        int size = 1024,
-        int waitAfterPosition = 512)
-    {
-        byte[] buffer = new byte[size];
-        this.header.CopyTo(buffer, 0);
-        SemaphoreReadMemoryStream semaphoreStream = new(buffer, waitAfterPosition, notifyWaitPositionReachedSemaphore, continueSemaphore);
-        return seeakable ? semaphoreStream : new AsyncStreamWrapper(semaphoreStream, () => false);
-    }
-
     public void VerifySpecificDecodeCall<TPixel>(byte[] marker, Configuration config)
         where TPixel : unmanaged, IPixel<TPixel>
     {
@@ -105,21 +92,21 @@ public class TestFormat : IImageFormatConfigurationModule, IImageFormat
 
     public Image SampleAgnostic() => this.Sample<TestPixelForAgnosticDecode>();
 
-    public string MimeType => "img/test";
+    public static string MimeType => "img/test";
 
-    public string Extension => "test_ext";
+    public static string Extension => "test_ext";
 
-    public IEnumerable<string> SupportedExtensions => ["test_ext"];
+    public static IEnumerable<string> SupportedExtensions => ["test_ext"];
 
     public int HeaderSize => this.header.Length;
 
-    public string Name => this.Extension;
+    public string Name => Extension;
 
-    public string DefaultMimeType => this.MimeType;
+    public string DefaultMimeType => MimeType;
 
-    public IEnumerable<string> MimeTypes => [this.MimeType];
+    public IEnumerable<string> MimeTypes => [MimeType];
 
-    public IEnumerable<string> FileExtensions => this.SupportedExtensions;
+    public IEnumerable<string> FileExtensions => SupportedExtensions;
 
     public bool IsSupportedFileFormat(ReadOnlySpan<byte> fileHeader)
     {
@@ -183,7 +170,7 @@ public class TestFormat : IImageFormatConfigurationModule, IImageFormat
 
         public int HeaderSize => this.testFormat.HeaderSize;
 
-        public bool TryDetectFormat(ReadOnlySpan<byte> header, [NotNullWhen(true)] out IImageFormat? format)
+        public bool TryDetectFormat(ReadOnlySpan<byte> header, [NotNullWhen(true)] out IImageFormat format)
         {
             format = this.testFormat.IsSupportedFileFormat(header) ? this.testFormat : null;
 
@@ -198,10 +185,6 @@ public class TestFormat : IImageFormatConfigurationModule, IImageFormat
         private readonly TestFormat testFormat;
 
         public TestDecoder(TestFormat testFormat) => this.testFormat = testFormat;
-
-        public IEnumerable<string> MimeTypes => [this.testFormat.MimeType];
-
-        public IEnumerable<string> FileExtensions => this.testFormat.SupportedExtensions;
 
         public int HeaderSize => this.testFormat.HeaderSize;
 
@@ -266,10 +249,6 @@ public class TestFormat : IImageFormatConfigurationModule, IImageFormat
 
         public TestEncoder(TestFormat testFormat) => this.testFormat = testFormat;
 
-        public IEnumerable<string> MimeTypes => [this.testFormat.MimeType];
-
-        public IEnumerable<string> FileExtensions => this.testFormat.SupportedExtensions;
-
         public bool SkipMetadata { get; init; }
 
         public void Encode<TPixel>(Image<TPixel> image, Stream stream)
@@ -327,9 +306,9 @@ public class TestFormat : IImageFormatConfigurationModule, IImageFormat
 
         public static PixelOperations<TestPixelForAgnosticDecode> CreatePixelOperations() => new();
 
-        public static TestPixelForAgnosticDecode FromScaledVector4(Vector4 vector) => default;
+        public static TestPixelForAgnosticDecode FromScaledVector4(Vector4 source) => default;
 
-        public static TestPixelForAgnosticDecode FromVector4(Vector4 vector) => default;
+        public static TestPixelForAgnosticDecode FromVector4(Vector4 source) => default;
 
         /// <inheritdoc />
         public static TestPixelForAgnosticDecode FromUnassociatedScaledVector4(Vector4 source) => default;
@@ -373,5 +352,34 @@ public class TestFormat : IImageFormatConfigurationModule, IImageFormat
         public static TestPixelForAgnosticDecode FromRgba64(Rgba64 source) => default;
 
         public bool Equals(TestPixelForAgnosticDecode other) => false;
+
+        /// <summary>
+        /// Matches <see cref="Equals(TestPixelForAgnosticDecode)"/>, which treats no two values as equal.
+        /// </summary>
+        /// <param name="obj">The object to compare.</param>
+        /// <returns>Always <see langword="false"/>.</returns>
+        public override readonly bool Equals(object obj) => false;
+
+        /// <summary>
+        /// Returns a constant hash code because the pixel stores no data.
+        /// </summary>
+        /// <returns>Always zero.</returns>
+        public override readonly int GetHashCode() => 0;
+
+        /// <summary>
+        /// Compares two values with <see cref="Equals(TestPixelForAgnosticDecode)"/>.
+        /// </summary>
+        /// <param name="left">The first value.</param>
+        /// <param name="right">The second value.</param>
+        /// <returns>Always <see langword="false"/>.</returns>
+        public static bool operator ==(TestPixelForAgnosticDecode left, TestPixelForAgnosticDecode right) => left.Equals(right);
+
+        /// <summary>
+        /// Compares two values with <see cref="Equals(TestPixelForAgnosticDecode)"/>.
+        /// </summary>
+        /// <param name="left">The first value.</param>
+        /// <param name="right">The second value.</param>
+        /// <returns>Always <see langword="true"/>.</returns>
+        public static bool operator !=(TestPixelForAgnosticDecode left, TestPixelForAgnosticDecode right) => !left.Equals(right);
     }
 }

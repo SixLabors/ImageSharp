@@ -89,26 +89,26 @@ internal static class IccTestDataMatrix
         IccTestDataPrimitives.Single6,
         IccTestDataPrimitives.Single9);
 
-    public static readonly object[][] Matrix2DFloatArrayTestData =
-    [
-        [Fix162DGrad, 3, 3, false, Single2DArrayValGrad],
-        [Fix162DIdentity, 3, 3, false, Single2DArrayValIdentity],
-        [Single2DGrad, 3, 3, true, Single2DArrayValGrad]
-    ];
+    public static readonly TheoryData<byte[], int, int, bool, float[,]> Matrix2DFloatArrayTestData = new()
+    {
+        { Fix162DGrad, 3, 3, false, Single2DArrayValGrad },
+        { Fix162DIdentity, 3, 3, false, Single2DArrayValIdentity },
+        { Single2DGrad, 3, 3, true, Single2DArrayValGrad }
+    };
 
-    public static readonly object[][] Matrix2DDenseMatrixTestData =
-    [
-        [Fix162DGrad, 3, 3, false, SingleDenseMatrixValGrad],
-        [Fix162DIdentity, 3, 3, false, SingleDenseMatrixValIdentity],
-        [Single2DGrad, 3, 3, true, SingleDenseMatrixValGrad]
-    ];
+    public static readonly TheoryData<byte[], int, int, bool, DenseMatrix<float>> Matrix2DDenseMatrixTestData = new()
+    {
+        { Fix162DGrad, 3, 3, false, SingleDenseMatrixValGrad },
+        { Fix162DIdentity, 3, 3, false, SingleDenseMatrixValIdentity },
+        { Single2DGrad, 3, 3, true, SingleDenseMatrixValGrad }
+    };
 
-    public static readonly object[][] Matrix2DMatrix4X4TestData =
-    [
-        [Fix162DGrad, 3, 3, false, SingleMatrix4X4ValGrad],
-        [Fix162DIdentity, 3, 3, false, SingleMatrix4X4ValIdentity],
-        [Single2DGrad, 3, 3, true, SingleMatrix4X4ValGrad]
-    ];
+    public static readonly TheoryData<byte[], int, int, bool, Matrix4x4> Matrix2DMatrix4X4TestData = new()
+    {
+        { Fix162DGrad, 3, 3, false, SingleMatrix4X4ValGrad },
+        { Fix162DIdentity, 3, 3, false, SingleMatrix4X4ValIdentity },
+        { Single2DGrad, 3, 3, true, SingleMatrix4X4ValGrad }
+    };
 
     /// <summary>
     /// 3x1 Matrix
@@ -136,15 +136,15 @@ internal static class IccTestDataMatrix
         IccTestDataPrimitives.Single4,
         IccTestDataPrimitives.Single7);
 
-    public static readonly object[][] Matrix1DArrayTestData =
-    [
-        [Fix161DGrad, 3, false, Single1DArrayValGrad],
-        [Single1DGrad, 3, true, Single1DArrayValGrad]
-    ];
+    public static readonly TheoryData<byte[], int, bool, float[]> Matrix1DArrayTestData = new()
+    {
+        { Fix161DGrad, 3, false, Single1DArrayValGrad },
+        { Single1DGrad, 3, true, Single1DArrayValGrad }
+    };
 
-    public static readonly object[][] Matrix1DVector3TestData =
-    [
-        [Fix161DGrad, 3, false, SingleVector3ValGrad],
-        [Single1DGrad, 3, true, SingleVector3ValGrad]
-    ];
+    public static readonly TheoryData<byte[], int, bool, Vector3> Matrix1DVector3TestData = new()
+    {
+        { Fix161DGrad, 3, false, SingleVector3ValGrad },
+        { Single1DGrad, 3, true, SingleVector3ValGrad }
+    };
 }

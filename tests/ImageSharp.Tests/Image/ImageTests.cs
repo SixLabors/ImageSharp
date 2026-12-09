@@ -46,16 +46,14 @@ public partial class ImageTests
         [Fact]
         public void Width_Height()
         {
-            using (Image<Rgba32> image = new(11, 23))
-            {
-                Assert.Equal(11, image.Width);
-                Assert.Equal(23, image.Height);
-                Assert.True(image.DangerousTryGetSinglePixelMemory(out Memory<Rgba32> imageMem));
-                Assert.Equal(11 * 23, imageMem.Length);
-                image.ComparePixelBufferTo(default(Rgba32));
+            using Image<Rgba32> image = new(11, 23);
+            Assert.Equal(11, image.Width);
+            Assert.Equal(23, image.Height);
+            Assert.True(image.DangerousTryGetSinglePixelMemory(out Memory<Rgba32> imageMem));
+            Assert.Equal(11 * 23, imageMem.Length);
+            image.ComparePixelBufferTo(default(Rgba32));
 
-                Assert.Equal(Configuration.Default, image.Configuration);
-            }
+            Assert.Equal(Configuration.Default, image.Configuration);
         }
 
         [Fact]
@@ -67,16 +65,14 @@ public partial class ImageTests
         {
             Configuration configuration = Configuration.Default.Clone();
 
-            using (Image<Rgba32> image = new(configuration, 11, 23))
-            {
-                Assert.Equal(11, image.Width);
-                Assert.Equal(23, image.Height);
-                Assert.True(image.DangerousTryGetSinglePixelMemory(out Memory<Rgba32> imageMem));
-                Assert.Equal(11 * 23, imageMem.Length);
-                image.ComparePixelBufferTo(default(Rgba32));
+            using Image<Rgba32> image = new(configuration, 11, 23);
+            Assert.Equal(11, image.Width);
+            Assert.Equal(23, image.Height);
+            Assert.True(image.DangerousTryGetSinglePixelMemory(out Memory<Rgba32> imageMem));
+            Assert.Equal(11 * 23, imageMem.Length);
+            image.ComparePixelBufferTo(default(Rgba32));
 
-                Assert.Equal(configuration, image.Configuration);
-            }
+            Assert.Equal(configuration, image.Configuration);
         }
 
         [Fact]
@@ -85,16 +81,14 @@ public partial class ImageTests
             Configuration configuration = Configuration.Default.Clone();
             Rgba32 color = Color.Aquamarine.ToPixel<Rgba32>();
 
-            using (Image<Rgba32> image = new(configuration, 11, 23, color))
-            {
-                Assert.Equal(11, image.Width);
-                Assert.Equal(23, image.Height);
-                Assert.True(image.DangerousTryGetSinglePixelMemory(out Memory<Rgba32> imageMem));
-                Assert.Equal(11 * 23, imageMem.Length);
-                image.ComparePixelBufferTo(color);
+            using Image<Rgba32> image = new(configuration, 11, 23, color);
+            Assert.Equal(11, image.Width);
+            Assert.Equal(23, image.Height);
+            Assert.True(image.DangerousTryGetSinglePixelMemory(out Memory<Rgba32> imageMem));
+            Assert.Equal(11 * 23, imageMem.Length);
+            image.ComparePixelBufferTo(color);
 
-                Assert.Equal(configuration, image.Configuration);
-            }
+            Assert.Equal(configuration, image.Configuration);
         }
 
         [Fact]
@@ -106,15 +100,13 @@ public partial class ImageTests
             configuration.MemoryAllocator = new TestMemoryAllocator(dirtyValue);
             ImageMetadata metadata = new();
 
-            using (Image<L8> image = Image.CreateUninitialized<L8>(configuration, 21, 22, metadata))
-            {
-                Assert.Equal(21, image.Width);
-                Assert.Equal(22, image.Height);
-                Assert.Same(configuration, image.Configuration);
-                Assert.Same(metadata, image.Metadata);
+            using Image<L8> image = Image.CreateUninitialized<L8>(configuration, 21, 22, metadata);
+            Assert.Equal(21, image.Width);
+            Assert.Equal(22, image.Height);
+            Assert.Same(configuration, image.Configuration);
+            Assert.Same(metadata, image.Metadata);
 
-                Assert.Equal(dirtyValue, image[5, 5].PackedValue);
-            }
+            Assert.Equal(dirtyValue, image[5, 5].PackedValue);
         }
     }
 
@@ -143,7 +135,7 @@ public partial class ImageTests
             Assert.Equal(Color.Red.ToPixel<Rgba32>(), val);
         }
 
-        public static TheoryData<bool, int> OutOfRangeData = new()
+        public static readonly TheoryData<bool, int> OutOfRangeData = new()
         {
             { false, -1 },
             { false, 10 },
@@ -376,7 +368,7 @@ public partial class ImageTests
             configuration.ImageFormatsManager.AddImageFormatDetector(new MockImageFormatDetector(format));
 
             using Image<L8> image = new(configuration, 1, 1);
-            Assert.Throws<UnknownImageFormatException>(() => image.DetectEncoder($"dummy.{format.Extension}"));
+            Assert.Throws<UnknownImageFormatException>(() => image.DetectEncoder($"dummy.{TestFormat.Extension}"));
         }
     }
 }

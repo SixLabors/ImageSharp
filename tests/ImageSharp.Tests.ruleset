@@ -5,9 +5,23 @@
     <Rule Id="SA1313" Action="None" />
   </Rules>
   <Rules AnalyzerId="xunit.analyzers" RuleNamespace="xunit.analyzers">
+    <!-- Some tests are skipped on purpose, for example visual checks such as GifEncoderTests.Encode_Animated_VisualTest. -->
     <Rule Id="xUnit1004" Action="None" />
+    <!-- Test base classes expose public helpers, such as BaseImageOperationsExtensionTest.Verify<T>, that are not tests. -->
     <Rule Id="xUnit1013" Action="None" />
+    <!-- Some theory parameters only select a generic type argument, such as TestType<T> in ColorBlindnessTest. -->
     <Rule Id="xUnit1026" Action="None" />
-    <Rule Id="xUnit2013" Action="None" />
+  </Rules>
+  <Rules AnalyzerId="Microsoft.CodeAnalysis.NetAnalyzers" RuleNamespace="Microsoft.CodeAnalysis.NetAnalyzers">
+    <!-- runtimeconfig.template.json sets System.Drawing.EnableUnixSupport, so the System.Drawing reference codecs run on every test platform. -->
+    <Rule Id="CA1416" Action="None" />
+    <!-- TestImageProvider<TPixel> and the other generic test helpers expose their factories as static members of the generic type. -->
+    <Rule Id="CA1000" Action="None" />
+    <!-- sixlabors.tests.ruleset turns off SA1401, so test types can expose fields. CA1051 is the same rule. -->
+    <Rule Id="CA1051" Action="None" />
+    <!-- Tests declare base types on purpose to call the base API, so the concrete type suggestion does not apply. -->
+    <Rule Id="CA1859" Action="None" />
+    <!-- Tests pass literal arrays as expected values. The allocation cost does not apply to test code. -->
+    <Rule Id="CA1861" Action="None" />
   </Rules>
 </RuleSet>

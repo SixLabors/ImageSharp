@@ -26,10 +26,10 @@ internal static class IccTestDataMultiProcessElements
         IccTestDataCurves.OneDimensionalFormula2,
         IccTestDataCurves.OneDimensionalFormula1);
 
-    public static readonly object[][] CurveSetTestData =
-    [
-        [CurvePeGrad, CurvePeValGrad, 3, 3]
-    ];
+    public static readonly TheoryData<byte[], IccCurveSetProcessElement, int, int> CurveSetTestData = new()
+    {
+        { CurvePeGrad, CurvePeValGrad, 3, 3 }
+    };
 
     /// <summary>
     /// <para>Input Channel Count: 3</para>
@@ -47,10 +47,10 @@ internal static class IccTestDataMultiProcessElements
         IccTestDataMatrix.Single2DGrad,
         IccTestDataMatrix.Single1DGrad);
 
-    public static readonly object[][] MatrixTestData =
-    [
-        [MatrixPeGrad, MatrixPeValGrad, 3, 3]
-    ];
+    public static readonly TheoryData<byte[], IccMatrixProcessElement, int, int> MatrixTestData = new()
+    {
+        { MatrixPeGrad, MatrixPeValGrad, 3, 3 }
+    };
 
     /// <summary>
     /// <para>Input Channel Count: 2</para>
@@ -64,10 +64,10 @@ internal static class IccTestDataMultiProcessElements
     /// </summary>
     public static readonly byte[] ClutpeGrad = IccTestDataLut.ClutF32;
 
-    public static readonly object[][] ClutTestData =
-    [
-        [ClutpeGrad, ClutpeValGrad, 2, 3]
-    ];
+    public static readonly TheoryData<byte[], IccClutProcessElement, int, int> ClutTestData = new()
+    {
+        { ClutpeGrad, ClutpeValGrad, 2, 3 }
+    };
 
     public static readonly IccMultiProcessElement MpeValMatrix = MatrixPeValGrad;
     public static readonly IccMultiProcessElement MpeValClut = ClutpeValGrad;
@@ -118,12 +118,12 @@ internal static class IccTestDataMultiProcessElements
         0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00
     ];
 
-    public static readonly object[][] MultiProcessElementTestData =
-    [
-        [MpeMatrix, MpeValMatrix],
-        [MpeClut, MpeValClut],
-        [MpeCurve, MpeValCurve],
-        [MpeBAcs, MpeValbAcs],
-        [MpeEAcs, MpeValeAcs]
-    ];
+    public static readonly TheoryData<byte[], IccMultiProcessElement> MultiProcessElementTestData = new()
+    {
+        { MpeMatrix, MpeValMatrix },
+        { MpeClut, MpeValClut },
+        { MpeCurve, MpeValCurve },
+        { MpeBAcs, MpeValbAcs },
+        { MpeEAcs, MpeValeAcs }
+    };
 }

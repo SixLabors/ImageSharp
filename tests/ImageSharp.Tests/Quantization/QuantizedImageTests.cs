@@ -8,7 +8,7 @@ namespace SixLabors.ImageSharp.Tests;
 
 public class QuantizedImageTests
 {
-    private Configuration Configuration => Configuration.Default;
+    private static Configuration Configuration => Configuration.Default;
 
     [Fact]
     public void QuantizersDitherByDefault()
@@ -23,22 +23,22 @@ public class QuantizedImageTests
         Assert.NotNull(hexadecatree.Options.Dither);
         Assert.NotNull(wu.Options.Dither);
 
-        using (IQuantizer<Rgba32> quantizer = werner.CreatePixelSpecificQuantizer<Rgba32>(this.Configuration))
+        using (IQuantizer<Rgba32> quantizer = werner.CreatePixelSpecificQuantizer<Rgba32>(Configuration))
         {
             Assert.NotNull(quantizer.Options.Dither);
         }
 
-        using (IQuantizer<Rgba32> quantizer = webSafe.CreatePixelSpecificQuantizer<Rgba32>(this.Configuration))
+        using (IQuantizer<Rgba32> quantizer = webSafe.CreatePixelSpecificQuantizer<Rgba32>(Configuration))
         {
             Assert.NotNull(quantizer.Options.Dither);
         }
 
-        using (IQuantizer<Rgba32> quantizer = hexadecatree.CreatePixelSpecificQuantizer<Rgba32>(this.Configuration))
+        using (IQuantizer<Rgba32> quantizer = hexadecatree.CreatePixelSpecificQuantizer<Rgba32>(Configuration))
         {
             Assert.NotNull(quantizer.Options.Dither);
         }
 
-        using (IQuantizer<Rgba32> quantizer = wu.CreatePixelSpecificQuantizer<Rgba32>(this.Configuration))
+        using (IQuantizer<Rgba32> quantizer = wu.CreatePixelSpecificQuantizer<Rgba32>(Configuration))
         {
             Assert.NotNull(quantizer.Options.Dither);
         }
@@ -64,7 +64,7 @@ public class QuantizedImageTests
 
         foreach (ImageFrame<TPixel> frame in image.Frames)
         {
-            using IQuantizer<TPixel> frameQuantizer = quantizer.CreatePixelSpecificQuantizer<TPixel>(this.Configuration);
+            using IQuantizer<TPixel> frameQuantizer = quantizer.CreatePixelSpecificQuantizer<TPixel>(Configuration);
             using IndexedImageFrame<TPixel> quantized = frameQuantizer.BuildPaletteAndQuantizeFrame(frame, frame.Bounds);
             int index = this.GetTransparentIndex(quantized);
             Assert.Equal(index, quantized.DangerousGetRowSpan(0)[0]);
@@ -89,7 +89,7 @@ public class QuantizedImageTests
 
         foreach (ImageFrame<TPixel> frame in image.Frames)
         {
-            using IQuantizer<TPixel> frameQuantizer = quantizer.CreatePixelSpecificQuantizer<TPixel>(this.Configuration);
+            using IQuantizer<TPixel> frameQuantizer = quantizer.CreatePixelSpecificQuantizer<TPixel>(Configuration);
             using IndexedImageFrame<TPixel> quantized = frameQuantizer.BuildPaletteAndQuantizeFrame(frame, frame.Bounds);
             int index = this.GetTransparentIndex(quantized);
             Assert.Equal(index, quantized.DangerousGetRowSpan(0)[0]);

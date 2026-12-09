@@ -82,11 +82,7 @@ public partial class JpegEncoderTests
         IccProfile expected = input.Metadata.IccProfile;
         Assert.NotNull(expected);
 
-        using MemoryStream memStream = new();
-        input.Save(memStream, JpegEncoder);
-
-        memStream.Position = 0;
-        using Image<Rgba32> output = Image.Load<Rgba32>(memStream);
+        using Image<Rgba32> output = input.EncodeAndDecode<Rgba32>(JpegEncoder);
         IccProfile actual = output.Metadata.IccProfile;
         Assert.NotNull(actual);
 
@@ -116,11 +112,7 @@ public partial class JpegEncoderTests
     {
         TestFile testFile = TestFile.Create(imagePath);
         using Image<Rgba32> input = testFile.CreateRgba32Image();
-        using MemoryStream memStream = new();
-        input.Save(memStream, JpegEncoder);
-
-        memStream.Position = 0;
-        using Image<Rgba32> output = Image.Load<Rgba32>(memStream);
+        using Image<Rgba32> output = input.EncodeAndDecode<Rgba32>(JpegEncoder);
         ImageMetadata meta = output.Metadata;
         Assert.Equal(xResolution, meta.HorizontalResolution);
         Assert.Equal(yResolution, meta.VerticalResolution);
@@ -133,11 +125,7 @@ public partial class JpegEncoderTests
     {
         TestFile testFile = TestFile.Create(imagePath);
         using Image<Rgba32> input = testFile.CreateRgba32Image();
-        using MemoryStream memStream = new();
-        input.Save(memStream, JpegEncoder);
-
-        memStream.Position = 0;
-        using Image<Rgba32> output = Image.Load<Rgba32>(memStream);
+        using Image<Rgba32> output = input.EncodeAndDecode<Rgba32>(JpegEncoder);
         JpegMetadata meta = output.Metadata.GetJpegMetadata();
         Assert.Equal(quality, meta.Quality);
     }
@@ -159,8 +147,7 @@ public partial class JpegEncoderTests
         using Image<Rgba32> output = Image.Load<Rgba32>(memStream);
         JpegMetadata actual = output.Metadata.GetJpegMetadata();
         Assert.NotEmpty(actual.Comments);
-        Assert.Equal(1, actual.Comments.Count);
-        Assert.Equal("TEST COMMENT", actual.Comments[0].ToString());
+        Assert.Equal("TEST COMMENT", Assert.Single(actual.Comments).ToString());
     }
 
     [Fact]

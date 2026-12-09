@@ -40,7 +40,7 @@ public class ImageFrameTests
             Assert.Equal(Color.Red.ToPixel<Rgba32>(), val);
         }
 
-        public static TheoryData<bool, int> OutOfRangeData = new()
+        public static readonly TheoryData<bool, int> OutOfRangeData = new()
         {
             { false, -1 },
             { false, 10 },

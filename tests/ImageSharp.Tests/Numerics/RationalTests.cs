@@ -1,6 +1,8 @@
 // Copyright (c) Six Labors.
 // Licensed under the Six Labors Split License.
 
+using System.Globalization;
+
 namespace SixLabors.ImageSharp.Tests;
 
 /// <summary>
@@ -186,21 +188,21 @@ public class RationalTests
     public void ToStringRepresentation()
     {
         Rational rational = new(0, 0);
-        Assert.Equal("[ Indeterminate ]", rational.ToString());
+        Assert.Equal("[ Indeterminate ]", rational.ToString(CultureInfo.InvariantCulture));
 
         rational = new Rational(double.PositiveInfinity);
-        Assert.Equal("[ PositiveInfinity ]", rational.ToString());
+        Assert.Equal("[ PositiveInfinity ]", rational.ToString(CultureInfo.InvariantCulture));
 
         rational = new Rational(double.NegativeInfinity);
-        Assert.Equal("[ PositiveInfinity ]", rational.ToString());
+        Assert.Equal("[ PositiveInfinity ]", rational.ToString(CultureInfo.InvariantCulture));
 
         rational = new Rational(0, 1);
-        Assert.Equal("0", rational.ToString());
+        Assert.Equal("0", rational.ToString(CultureInfo.InvariantCulture));
 
         rational = new Rational(2, 1);
-        Assert.Equal("2", rational.ToString());
+        Assert.Equal("2", rational.ToString(CultureInfo.InvariantCulture));
 
         rational = new Rational(1, 2);
-        Assert.Equal("1/2", rational.ToString());
+        Assert.Equal("1/2", rational.ToString(CultureInfo.InvariantCulture));
     }
 }

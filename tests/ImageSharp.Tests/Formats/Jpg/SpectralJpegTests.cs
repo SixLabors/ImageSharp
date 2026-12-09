@@ -56,7 +56,7 @@ public class SpectralJpegTests
         using HuffmanScanDecoder scanDecoder = new(bufferedStream, debugConverter, Configuration.Default.MemoryAllocator, cancellationToken: default);
 
         // This would parse entire image
-        decoder.ParseStream(bufferedStream, debugConverter, cancellationToken: default);
+        decoder.ParseStream(bufferedStream, debugConverter, cancellationToken: TestContext.Current.CancellationToken);
         VerifyJpeg.SaveSpectralImage(provider, debugConverter.SpectralData);
     }
 
@@ -85,7 +85,7 @@ public class SpectralJpegTests
         DebugSpectralConverter<TPixel> debugConverter = new();
 
         // This would parse entire image
-        decoder.ParseStream(bufferedStream, debugConverter, cancellationToken: default);
+        decoder.ParseStream(bufferedStream, debugConverter, cancellationToken: TestContext.Current.CancellationToken);
 
         // Actual verification
         this.VerifySpectralCorrectnessImpl(libJpegData, debugConverter.SpectralData);
@@ -101,7 +101,7 @@ public class SpectralJpegTests
         int componentCount = imageSharpData.ComponentCount;
         if (libJpegData.ComponentCount != componentCount)
         {
-            throw new Exception("libJpegData.ComponentCount != componentCount");
+            throw new InvalidOperationException("libJpegData.ComponentCount != componentCount");
         }
 
         double averageDifference = 0;

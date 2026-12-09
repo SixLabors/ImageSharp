@@ -142,11 +142,11 @@ public class QuantizerTests
         (IQuantizer)new WuQuantizer(OrderedDitherOptions),
     };
 
-    public static readonly TheoryData<IDither> DefaultInstanceDitherers
+    public static readonly TheoryData<Type> DefaultInstanceDitherers
         = new()
         {
-            (IDither)default(ErrorDither),
-            (IDither)default(OrderedDither)
+            typeof(ErrorDither),
+            typeof(OrderedDither)
         };
 
     private static readonly ImageComparer ValidatorComparer = ImageComparer.TolerantPercentage(0.05F);
@@ -202,8 +202,11 @@ public class QuantizerTests
 
     [Theory]
     [MemberData(nameof(DefaultInstanceDitherers))]
-    public void ShouldThrowForDefaultDitherInstance(IDither dither)
+    public void ShouldThrowForDefaultDitherInstance(Type ditherType)
     {
+        // Activator.CreateInstance returns the default value of the dither struct.
+        IDither dither = (IDither)Activator.CreateInstance(ditherType);
+
         void Command()
         {
             using Image<Rgba32> image = new(10, 10);

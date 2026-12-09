@@ -24,22 +24,43 @@ public partial class UniformUnmanagedMemoryPoolTests
             RemoteExecutor.Invoke(RunTest).Dispose();
             static void RunTest()
             {
-                UniformUnmanagedMemoryPool.TrimSettings trimSettings = new() { TrimPeriodMilliseconds = 5_000 };
+                UniformUnmanagedMemoryPool.TrimSettings trimSettings = new() { TrimPeriodMilliseconds = 1_000 };
                 UniformUnmanagedMemoryPool pool = new(128, 256, trimSettings);
 
                 UnmanagedMemoryHandle[] a = pool.Rent(64);
                 UnmanagedMemoryHandle[] b = pool.Rent(64);
                 pool.Return(a);
                 Assert.Equal(128, UnmanagedMemoryHandle.TotalOutstandingHandles);
-                Thread.Sleep(15_000);
 
                 // We expect at least 2 Trim actions, first trim 32, then 16 arrays.
                 // 128 - 32 - 16 = 80
-                Assert.True(
-                    UnmanagedMemoryHandle.TotalOutstandingHandles <= 80,
-                    $"UnmanagedMemoryHandle.TotalOutstandingHandles={UnmanagedMemoryHandle.TotalOutstandingHandles} > 80");
+                int handles = WaitForTrim(80);
+                Assert.True(handles <= 80, $"UnmanagedMemoryHandle.TotalOutstandingHandles={handles} > 80");
                 pool.Return(b);
             }
+        }
+
+        /// <summary>
+        /// Waits until the trim timer releases enough retained handles, or until the time limit elapses.
+        /// </summary>
+        /// <remarks>
+        /// Trimming runs on a timer. A poll ends the wait when the expected trims are done,
+        /// so the test does not always sleep for the worst case. The limit is the old fixed sleep.
+        /// </remarks>
+        /// <param name="maximumHandles">The outstanding handle count that the trims must reach.</param>
+        /// <returns>The last outstanding handle count.</returns>
+        private static int WaitForTrim(int maximumHandles)
+        {
+            long deadline = Environment.TickCount64 + 15_000;
+            int handles = UnmanagedMemoryHandle.TotalOutstandingHandles;
+
+            while (handles > maximumHandles && Environment.TickCount64 < deadline)
+            {
+                Thread.Sleep(50);
+                handles = UnmanagedMemoryHandle.TotalOutstandingHandles;
+            }
+
+            return handles;
         }
 
         // Complicated Xunit ceremony to disable parallel execution of an individual test,
@@ -57,7 +78,7 @@ public partial class UniformUnmanagedMemoryPoolTests
 
             // TODO: Investigate failures on macOS. All handles are released after GC.
             // (It seems to happen more consistently on .NET 6.)
-            [ConditionalFact(nameof(IsNotMacOS))]
+            [ConditionalFact(typeof(NonParallel), nameof(IsNotMacOS))]
             public void MultiplePoolInstances_TrimPeriodElapsed_AllAreTrimmed()
             {
                 if (!TestEnvironment.RunsOnCI)
@@ -93,10 +114,8 @@ public partial class UniformUnmanagedMemoryPoolTests
                     GC.WaitForPendingFinalizers();
                     Assert.Equal(128, UnmanagedMemoryHandle.TotalOutstandingHandles);
 
-                    Thread.Sleep(15_000);
-                    Assert.True(
-                        UnmanagedMemoryHandle.TotalOutstandingHandles <= 64,
-                        $"UnmanagedMemoryHandle.TotalOutstandingHandles={UnmanagedMemoryHandle.TotalOutstandingHandles} > 64");
+                    int handles = WaitForTrim(64);
+                    Assert.True(handles <= 64, $"UnmanagedMemoryHandle.TotalOutstandingHandles={handles} > 64");
                     GC.KeepAlive(pool1);
                     GC.KeepAlive(pool2);
                 }

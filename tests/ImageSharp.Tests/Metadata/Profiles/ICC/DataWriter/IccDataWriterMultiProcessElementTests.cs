@@ -13,7 +13,7 @@ public class IccDataWriterMultiProcessElementTests
     [MemberData(nameof(IccTestDataMultiProcessElements.MultiProcessElementTestData), MemberType = typeof(IccTestDataMultiProcessElements))]
     internal void WriteMultiProcessElement(byte[] expected, IccMultiProcessElement data)
     {
-        using IccDataWriter writer = CreateWriter();
+        using IccDataWriter writer = new();
 
         writer.WriteMultiProcessElement(data);
         byte[] output = writer.GetData();
@@ -25,7 +25,7 @@ public class IccDataWriterMultiProcessElementTests
     [MemberData(nameof(IccTestDataMultiProcessElements.CurveSetTestData), MemberType = typeof(IccTestDataMultiProcessElements))]
     internal void WriteCurveSetProcessElement(byte[] expected, IccCurveSetProcessElement data, int inChannelCount, int outChannelCount)
     {
-        using IccDataWriter writer = CreateWriter();
+        using IccDataWriter writer = new();
 
         writer.WriteCurveSetProcessElement(data);
         byte[] output = writer.GetData();
@@ -37,7 +37,7 @@ public class IccDataWriterMultiProcessElementTests
     [MemberData(nameof(IccTestDataMultiProcessElements.MatrixTestData), MemberType = typeof(IccTestDataMultiProcessElements))]
     internal void WriteMatrixProcessElement(byte[] expected, IccMatrixProcessElement data, int inChannelCount, int outChannelCount)
     {
-        using IccDataWriter writer = CreateWriter();
+        using IccDataWriter writer = new();
 
         writer.WriteMatrixProcessElement(data);
         byte[] output = writer.GetData();
@@ -49,13 +49,11 @@ public class IccDataWriterMultiProcessElementTests
     [MemberData(nameof(IccTestDataMultiProcessElements.ClutTestData), MemberType = typeof(IccTestDataMultiProcessElements))]
     internal void WriteClutProcessElement(byte[] expected, IccClutProcessElement data, int inChannelCount, int outChannelCount)
     {
-        using IccDataWriter writer = CreateWriter();
+        using IccDataWriter writer = new();
 
         writer.WriteClutProcessElement(data);
         byte[] output = writer.GetData();
 
         Assert.Equal(expected, output);
     }
-
-    private static IccDataWriter CreateWriter() => new();
 }

@@ -168,7 +168,7 @@ public partial class ImageTests
             using MemoryStream stream = new(ActualImageBytes);
             AsyncStreamWrapper asyncStream = new(stream, () => false);
 
-            ImageInfo info = await Image.IdentifyAsync(asyncStream);
+            ImageInfo info = await Image.IdentifyAsync(asyncStream, TestContext.Current.CancellationToken);
             Assert.NotNull(info);
         }
 
@@ -177,7 +177,7 @@ public partial class ImageTests
         {
             using MemoryStream stream = new(ActualImageBytes);
             AsyncStreamWrapper asyncStream = new(stream, () => false);
-            ImageInfo info = await Image.IdentifyAsync(asyncStream);
+            ImageInfo info = await Image.IdentifyAsync(asyncStream, TestContext.Current.CancellationToken);
 
             Assert.Equal(ExpectedImageSize, info.Size);
             Assert.Equal(ExpectedGlobalFormat, info.Metadata.DecodedImageFormat);
@@ -190,7 +190,7 @@ public partial class ImageTests
             using NonSeekableStream nonSeekableStream = new(stream);
 
             AsyncStreamWrapper asyncStream = new(nonSeekableStream, () => false);
-            ImageInfo info = await Image.IdentifyAsync(asyncStream);
+            ImageInfo info = await Image.IdentifyAsync(asyncStream, TestContext.Current.CancellationToken);
 
             Assert.NotNull(info);
         }
@@ -202,7 +202,7 @@ public partial class ImageTests
             using NonSeekableStream nonSeekableStream = new(stream);
 
             AsyncStreamWrapper asyncStream = new(nonSeekableStream, () => false);
-            ImageInfo info = await Image.IdentifyAsync(asyncStream);
+            ImageInfo info = await Image.IdentifyAsync(asyncStream, TestContext.Current.CancellationToken);
 
             Assert.Equal(ExpectedImageSize, info.Size);
             Assert.Equal(ExpectedGlobalFormat, info.Metadata.DecodedImageFormat);
@@ -227,7 +227,7 @@ public partial class ImageTests
             ]));
             using Stream stream = zipFile.Entries[0].Open();
 
-            await Assert.ThrowsAsync<UnknownImageFormatException>(async () => await Image.IdentifyAsync(stream));
+            await Assert.ThrowsAsync<UnknownImageFormatException>(async () => await Image.IdentifyAsync(stream, TestContext.Current.CancellationToken));
         }
 
         [Fact]
@@ -235,7 +235,7 @@ public partial class ImageTests
         {
             DecoderOptions options = new(this.LocalConfiguration);
 
-            ImageInfo info = await Image.IdentifyAsync(options, this.MockFilePath);
+            ImageInfo info = await Image.IdentifyAsync(options, this.MockFilePath, TestContext.Current.CancellationToken);
 
             Assert.Equal(this.LocalImageInfo, info);
         }
@@ -245,7 +245,7 @@ public partial class ImageTests
         {
             DecoderOptions options = new(this.LocalConfiguration);
 
-            ImageInfo info = await Image.IdentifyAsync(options, this.MockFilePath);
+            ImageInfo info = await Image.IdentifyAsync(options, this.MockFilePath, TestContext.Current.CancellationToken);
 
             Assert.NotNull(info);
         }
@@ -253,7 +253,7 @@ public partial class ImageTests
         [Fact]
         public async Task IdentifyWithFormatAsync_FromPath_GlobalConfiguration()
         {
-            ImageInfo info = await Image.IdentifyAsync(ActualImagePath);
+            ImageInfo info = await Image.IdentifyAsync(ActualImagePath, TestContext.Current.CancellationToken);
 
             Assert.Equal(ExpectedImageSize, info.Size);
             Assert.Equal(ExpectedGlobalFormat, info.Metadata.DecodedImageFormat);
@@ -262,7 +262,7 @@ public partial class ImageTests
         [Fact]
         public async Task FromPathAsync_GlobalConfiguration()
         {
-            ImageInfo info = await Image.IdentifyAsync(ActualImagePath);
+            ImageInfo info = await Image.IdentifyAsync(ActualImagePath, TestContext.Current.CancellationToken);
 
             Assert.Equal(ExpectedImageSize, info.Size);
         }
@@ -273,7 +273,7 @@ public partial class ImageTests
             DecoderOptions options = new(this.LocalConfiguration);
 
             AsyncStreamWrapper asyncStream = new(this.DataStream, () => false);
-            ImageInfo info = await Image.IdentifyAsync(options, asyncStream);
+            ImageInfo info = await Image.IdentifyAsync(options, asyncStream, TestContext.Current.CancellationToken);
 
             Assert.Equal(this.LocalImageInfo, info);
         }
@@ -284,7 +284,10 @@ public partial class ImageTests
             DecoderOptions options = new(new Configuration());
 
             AsyncStreamWrapper asyncStream = new(this.DataStream, () => false);
-            return Assert.ThrowsAsync<UnknownImageFormatException>(async () => await Image.IdentifyAsync(options, asyncStream));
+            return Assert.ThrowsAsync<UnknownImageFormatException>(async () => await Image.IdentifyAsync(
+                options,
+                asyncStream,
+                TestContext.Current.CancellationToken));
         }
     }
 }

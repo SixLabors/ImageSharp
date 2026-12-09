@@ -810,7 +810,7 @@ public partial class JpegColorConverterTests
     /// </remarks>
     /// <param name="expected">The expected normalized colors.</param>
     /// <param name="actual">The converted bytes.</param>
-    private static void CompareBytes(Span<float> expected, byte[] actual)
+    private static void CompareBytes(ReadOnlySpan<float> expected, byte[] actual)
     {
         Assert.Equal(expected.Length, actual.Length);
 
@@ -828,7 +828,7 @@ public partial class JpegColorConverterTests
     /// <param name="expected">The scalar reference values.</param>
     /// <param name="actual">The adaptive traversal values.</param>
     /// <param name="tolerance">The maximum permitted absolute difference.</param>
-    private static void CompareSequence(Span<float> expected, Span<float> actual, float tolerance)
+    private static void CompareSequence(ReadOnlySpan<float> expected, ReadOnlySpan<float> actual, float tolerance)
     {
         Assert.Equal(expected.Length, actual.Length);
 

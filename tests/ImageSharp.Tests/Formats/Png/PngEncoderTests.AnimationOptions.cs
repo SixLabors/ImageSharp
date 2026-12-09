@@ -47,8 +47,7 @@ public partial class PngEncoderTests
 
         using MemoryStream expected = new();
         reference.Save(expected, referenceEncoder);
-        using MemoryStream encoded = new();
-        source.Save(encoded, encoder);
+        using MemoryStream encoded = new(File.ReadAllBytes(provider.Utility.SaveTestOutputFile(source, "png", encoder, $"{colorType}_{animateRootFrame}")));
         byte[] file = encoded.ToArray();
 
         // Encoder options must produce the same file as matching metadata with the options unset.
@@ -63,6 +62,5 @@ public partial class PngEncoderTests
         // Overrides apply to the output. The source must retain its conflicting metadata values.
         Assert.Equal(!animateRootFrame, metadata.AnimateRootFrame);
         Assert.Equal((uint)metadataRepeatCount, metadata.RepeatCount);
-        source.DebugSave(provider, testOutputDetails: $"{colorType}_{animateRootFrame}", extension: "png", encoder: encoder);
     }
 }

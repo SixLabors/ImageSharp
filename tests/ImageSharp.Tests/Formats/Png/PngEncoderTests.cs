@@ -311,11 +311,7 @@ public partial class PngEncoderTests
     {
         TestFile testFile = TestFile.Create(imagePath);
         using Image<Rgba32> input = testFile.CreateRgba32Image();
-        using MemoryStream memStream = new();
-        input.Save(memStream, PngEncoder);
-
-        memStream.Position = 0;
-        using Image<Rgba32> output = Image.Load<Rgba32>(memStream);
+        using Image<Rgba32> output = input.EncodeAndDecode<Rgba32>(PngEncoder);
         ImageMetadata meta = output.Metadata;
         Assert.Equal(xResolution, meta.HorizontalResolution);
         Assert.Equal(yResolution, meta.VerticalResolution);
@@ -328,11 +324,7 @@ public partial class PngEncoderTests
     {
         TestFile testFile = TestFile.Create(imagePath);
         using Image<Rgba32> input = testFile.CreateRgba32Image();
-        using MemoryStream memStream = new();
-        input.Save(memStream, PngEncoder);
-
-        memStream.Position = 0;
-        using Image<Rgba32> output = Image.Load<Rgba32>(memStream);
+        using Image<Rgba32> output = input.EncodeAndDecode<Rgba32>(PngEncoder);
         PngMetadata meta = output.Metadata.GetPngMetadata();
 
         Assert.Equal(pngBitDepth, meta.BitDepth);
@@ -414,11 +406,7 @@ public partial class PngEncoderTests
         where TPixel : unmanaged, IPixel<TPixel>
     {
         using Image<TPixel> image = provider.GetImage(PngDecoder.Instance);
-        using MemoryStream memStream = new();
-        image.Save(memStream, PngEncoder);
-        memStream.Position = 0;
-
-        image.DebugSave(provider: provider, encoder: PngEncoder, null, false);
+        using MemoryStream memStream = new(File.ReadAllBytes(provider.Utility.SaveTestOutputFile(image, null, PngEncoder, null, false)));
 
         using Image<Rgba32> output = Image.Load<Rgba32>(memStream);
 
@@ -588,7 +576,6 @@ public partial class PngEncoderTests
         using Image<TPixel> image = provider.GetImage(GifDecoder.Instance);
 
         // Save the image for visual inspection.
-        provider.Utility.SaveTestOutputFile(image, "png", PngEncoder, "animated");
 
         // Now compare the debug output with the reference output.
         // We do this because the transcoding encoding is lossy and encoding will lead to differences.
@@ -597,8 +584,7 @@ public partial class PngEncoderTests
         image.CompareDebugOutputToReferenceOutputMultiFrame(provider, ImageComparer.Exact, extension: "png", encoder: PngEncoder, predicate: Predicate);
 
         // Now save the image and load it again to compare the metadata.
-        using MemoryStream memStream = new();
-        image.Save(memStream, PngEncoder);
+        using MemoryStream memStream = new(File.ReadAllBytes(provider.Utility.SaveTestOutputFile(image, "png", PngEncoder, "animated")));
         memStream.Position = 0;
 
         using Image<TPixel> encoded = Image.Load<TPixel>(memStream);
@@ -734,10 +720,7 @@ public partial class PngEncoderTests
         PngMetadata inMeta = input.Metadata.GetPngMetadata();
         Assert.True(inMeta.TransparentColor.HasValue);
 
-        using MemoryStream memStream = new();
-        input.Save(memStream, PngEncoder);
-        memStream.Position = 0;
-        using Image<Rgba32> output = Image.Load<Rgba32>(memStream);
+        using Image<Rgba32> output = input.EncodeAndDecode<Rgba32>(PngEncoder);
         PngMetadata outMeta = output.Metadata.GetPngMetadata();
         Assert.True(outMeta.TransparentColor.HasValue);
         Assert.Equal(inMeta.TransparentColor, outMeta.TransparentColor);
@@ -934,10 +917,7 @@ public partial class PngEncoderTests
         metadata.BitDepth = PngBitDepth.Bit8;
         metadata.ColorTable = NearColorPalette.Palette;
 
-        using MemoryStream stream = new();
-        image.Save(stream, new PngEncoder());
-        stream.Position = 0;
-        using Image<Rgba32> output = Image.Load<Rgba32>(stream);
+        using Image<Rgba32> output = image.EncodeAndDecode<Rgba32>(new PngEncoder());
 
         ImageComparer.Exact.VerifySimilarity(image, output);
     }
@@ -957,10 +937,7 @@ public partial class PngEncoderTests
         // 1/100000 second times 65535 is 0.65535, which rounds to 1. Thus the nearest fraction is 1/65535.
         image.Frames[1].Metadata.GetPngMetadata().FrameDelay = new Rational(1, 100000);
 
-        using MemoryStream stream = new();
-        image.Save(stream, new PngEncoder());
-        stream.Position = 0;
-        using Image<Rgba32> decoded = Image.Load<Rgba32>(stream);
+        using Image<Rgba32> decoded = image.EncodeAndDecode<Rgba32>(new PngEncoder());
 
         Assert.Equal(new Rational(ushort.MaxValue, 1), decoded.Frames.RootFrame.Metadata.GetPngMetadata().FrameDelay);
         Assert.Equal(new Rational(1, ushort.MaxValue), decoded.Frames[1].Metadata.GetPngMetadata().FrameDelay);

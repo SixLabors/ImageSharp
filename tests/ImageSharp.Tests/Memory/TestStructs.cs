@@ -32,6 +32,22 @@ public static class TestStructs
 
         public bool Equals(Foo other) => this.A.Equals(other.A) && this.B.Equals(other.B);
 
+        /// <summary>
+        /// Compares two values with <see cref="Equals(Foo)"/>.
+        /// </summary>
+        /// <param name="left">The first value.</param>
+        /// <param name="right">The second value.</param>
+        /// <returns><see langword="true"/> when the values are equal.</returns>
+        public static bool operator ==(Foo left, Foo right) => left.Equals(right);
+
+        /// <summary>
+        /// Compares two values with <see cref="Equals(Foo)"/>.
+        /// </summary>
+        /// <param name="left">The first value.</param>
+        /// <param name="right">The second value.</param>
+        /// <returns><see langword="true"/> when the values are not equal.</returns>
+        public static bool operator !=(Foo left, Foo right) => !left.Equals(right);
+
         public override int GetHashCode()
         {
             int hashCode = -1817952719;
@@ -55,7 +71,7 @@ public static class TestStructs
 
         static AlignedFoo()
         {
-            Assert.Equal(sizeof(AlignedFoo), sizeof(long));
+            Assert.Equal(sizeof(long), sizeof(AlignedFoo));
         }
 
         public AlignedFoo(int a, int b)
@@ -67,6 +83,22 @@ public static class TestStructs
         public override bool Equals(object obj) => obj is AlignedFoo foo && this.Equals(foo);
 
         public bool Equals(AlignedFoo other) => this.A.Equals(other.A) && this.B.Equals(other.B);
+
+        /// <summary>
+        /// Compares two values with <see cref="Equals(AlignedFoo)"/>.
+        /// </summary>
+        /// <param name="left">The first value.</param>
+        /// <param name="right">The second value.</param>
+        /// <returns><see langword="true"/> when the values are equal.</returns>
+        public static bool operator ==(AlignedFoo left, AlignedFoo right) => left.Equals(right);
+
+        /// <summary>
+        /// Compares two values with <see cref="Equals(AlignedFoo)"/>.
+        /// </summary>
+        /// <param name="left">The first value.</param>
+        /// <param name="right">The second value.</param>
+        /// <returns><see langword="true"/> when the values are not equal.</returns>
+        public static bool operator !=(AlignedFoo left, AlignedFoo right) => !left.Equals(right);
 
         internal static AlignedFoo[] CreateArray(int size)
         {

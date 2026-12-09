@@ -278,18 +278,10 @@ public partial class TiffEncoderTests : TiffEncoderBaseTester
             input[x, 0] = new RgbaVector(2.5F + (x * .25F), -.5F, .25F, 1F);
         }
 
-        using MemoryStream first = new();
-        input.Save(first, new TiffEncoder { SampleFormat = TiffSampleFormat.Float });
-
-        first.Position = 0;
-        using Image decoded = Image.Load(first);
+        using Image decoded = input.EncodeAndDecode(new TiffEncoder { SampleFormat = TiffSampleFormat.Float });
         Assert.IsType<Image<RgbaVector>>(decoded);
 
-        using MemoryStream second = new();
-        decoded.Save(second, new TiffEncoder());
-
-        second.Position = 0;
-        using Image<RgbaVector> output = Image.Load<RgbaVector>(second);
+        using Image<RgbaVector> output = decoded.EncodeAndDecode<RgbaVector>(new TiffEncoder());
         TiffFrameMetadata metadata = output.Frames.RootFrame.Metadata.GetTiffMetadata();
 
         Assert.Equal(TiffSampleFormat.Float, metadata.SampleFormat);
@@ -315,11 +307,7 @@ public partial class TiffEncoderTests : TiffEncoderBaseTester
             input[x, 0] = pixel;
         }
 
-        using MemoryStream stream = new();
-        input.Save(stream, new TiffEncoder { SampleFormat = TiffSampleFormat.Float, Compression = TiffCompression.Deflate });
-
-        stream.Position = 0;
-        using Image decoded = Image.Load(stream);
+        using Image decoded = input.EncodeAndDecode(new TiffEncoder { SampleFormat = TiffSampleFormat.Float, Compression = TiffCompression.Deflate });
         Image<RgbaVectorP> output = Assert.IsType<Image<RgbaVectorP>>(decoded);
 
         // Color conversion bounds RGB to [-65504,65504]. Zero alpha retains the associated RGB after applying these bounds.
@@ -577,11 +565,9 @@ public partial class TiffEncoderTests : TiffEncoderBaseTester
         Assert.Equal(new Rgb96(0x0D0D0D0DU, 0x0D0D0D0DU, 0x0F0F0F0FU), input[0, 0]);
         Assert.Equal(new Rgb96(0xB1B1B1B1U, 0xA9A9A9A9U, 0x9E9E9E9EU), input[65, 97]);
 
-        using MemoryStream stream = new();
-        input.Save(stream, new TiffEncoder { BitsPerPixel = TiffBitsPerPixel.Bit96, Compression = TiffCompression.Deflate });
+        using Image<Rgb96> output = input.EncodeAndDecode<Rgb96>(
+            new TiffEncoder { BitsPerPixel = TiffBitsPerPixel.Bit96, Compression = TiffCompression.Deflate });
 
-        stream.Position = 0;
-        using Image<Rgb96> output = Image.Load<Rgb96>(stream);
         for (int y = 0; y < input.Height; y++)
         {
             for (int x = 0; x < input.Width; x++)
@@ -605,11 +591,9 @@ public partial class TiffEncoderTests : TiffEncoderBaseTester
         Assert.Equal(new Rgba128(0x0D0D0D0DU, 0x0D0D0D0DU, 0x0F0F0F0FU, uint.MaxValue), input[0, 0]);
         Assert.Equal(new Rgba128(0xB1B1B1B1U, 0xA9A9A9A9U, 0x9E9E9E9EU, uint.MaxValue), input[65, 97]);
 
-        using MemoryStream stream = new();
-        input.Save(stream, new TiffEncoder { BitsPerPixel = TiffBitsPerPixel.Bit128, Compression = TiffCompression.Deflate });
+        using Image<Rgba128> output = input.EncodeAndDecode<Rgba128>(
+            new TiffEncoder { BitsPerPixel = TiffBitsPerPixel.Bit128, Compression = TiffCompression.Deflate });
 
-        stream.Position = 0;
-        using Image<Rgba128> output = Image.Load<Rgba128>(stream);
         for (int y = 0; y < input.Height; y++)
         {
             for (int x = 0; x < input.Width; x++)
@@ -631,11 +615,9 @@ public partial class TiffEncoderTests : TiffEncoderBaseTester
         Assert.Equal(new Rgb96(0x58CC576BU, 0x58A64DD6U, 0x47713036U), input[0, 0]);
         Assert.Equal(new Rgb96(0x44B8137EU, 0x4650DF9BU, 0x3C3B4613U), input[72, 42]);
 
-        using MemoryStream stream = new();
-        input.Save(stream, new TiffEncoder { BitsPerPixel = TiffBitsPerPixel.Bit96, Compression = TiffCompression.Deflate });
+        using Image<Rgb96> output = input.EncodeAndDecode<Rgb96>(
+            new TiffEncoder { BitsPerPixel = TiffBitsPerPixel.Bit96, Compression = TiffCompression.Deflate });
 
-        stream.Position = 0;
-        using Image<Rgb96> output = Image.Load<Rgb96>(stream);
         for (int y = 0; y < input.Height; y++)
         {
             for (int x = 0; x < input.Width; x++)
@@ -658,11 +640,9 @@ public partial class TiffEncoderTests : TiffEncoderBaseTester
         Assert.Equal(new Rgba128(0xB2B2B2B2U, 0xB2B2B2B2U, 0xFEFEFEFEU, 0U), input[78, 7]);
         Assert.Equal(new Rgba128(0xD2D2D2D2U, 0xA0A0A0A0U, 0xA0A0A0A0U, 0xF7F7F7F7U), input[140, 105]);
 
-        using MemoryStream stream = new();
-        input.Save(stream, new TiffEncoder { BitsPerPixel = TiffBitsPerPixel.Bit128, Compression = TiffCompression.Deflate });
+        using Image<Rgba128> output = input.EncodeAndDecode<Rgba128>(
+            new TiffEncoder { BitsPerPixel = TiffBitsPerPixel.Bit128, Compression = TiffCompression.Deflate });
 
-        stream.Position = 0;
-        using Image<Rgba128> output = Image.Load<Rgba128>(stream);
         for (int y = 0; y < input.Height; y++)
         {
             for (int x = 0; x < input.Width; x++)
@@ -843,6 +823,7 @@ public partial class TiffEncoderTests : TiffEncoderBaseTester
     /// <summary>
     /// Checks that backpatching multiple frame directories produces identical seekable and buffered output.
     /// </summary>
+    /// <returns>A <see cref="Task"/> that completes when the test finishes.</returns>
     [Fact]
     public async Task TiffEncoder_ToNonSeekableStream_MatchesSeekableStream()
     {
@@ -1248,11 +1229,7 @@ public partial class TiffEncoderTests : TiffEncoderBaseTester
         metadata.BitsPerPixel = TiffBitsPerPixel.Bit1;
         metadata.Compression = TiffCompression.CcittGroup3Fax;
 
-        using MemoryStream output = new();
-        image.Save(output, new TiffEncoder());
-
-        output.Position = 0;
-        using Image<L8> decoded = Image.Load<L8>(output);
+        using Image<L8> decoded = image.EncodeAndDecode<L8>(new TiffEncoder());
         Assert.Equal(image.Size, decoded.Size);
 
         for (int y = 0; y < image.Height; y++)
@@ -1293,11 +1270,7 @@ public partial class TiffEncoderTests : TiffEncoderBaseTester
             "egAAABUBAwABAAAAAQAAABYBBAABAAAAAQAAABcBBAABAAAABAAAAAAAAACACACA");
 
         using Image<L8> image = Image.Load<L8>(data);
-        using MemoryStream output = new();
-        image.Save(output, new TiffEncoder());
-
-        output.Position = 0;
-        using Image<L8> decoded = Image.Load<L8>(output);
+        using Image<L8> decoded = image.EncodeAndDecode<L8>(new TiffEncoder());
         Assert.Equal(new Size(1, 1), decoded.Size);
         Assert.Equal(image[0, 0], decoded[0, 0]);
     }
@@ -1370,6 +1343,6 @@ public partial class TiffEncoderTests : TiffEncoderBaseTester
         using Image<TPixel> image = provider.GetImage();
 
         TiffEncoder encoder = new() { PhotometricInterpretation = photometricInterpretation };
-        image.DebugSave(provider, encoder);
+        image.DebugSave(provider, photometricInterpretation, "tiff", true, true, encoder);
     }
 }

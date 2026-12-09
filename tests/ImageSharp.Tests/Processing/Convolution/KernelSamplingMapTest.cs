@@ -24,7 +24,8 @@ public class KernelSamplingMapTest
             3, 4, 5, 6, 6,
             4, 5, 6, 6, 6
         ];
-        this.AssertOffsets(kernelSize, bounds, mode, mode, expected, expected);
+
+        AssertOffsets(kernelSize, bounds, mode, mode, expected, expected);
     }
 
     [Fact]
@@ -43,7 +44,8 @@ public class KernelSamplingMapTest
             3, 4, 5, 6, 5,
             4, 5, 6, 5, 4
         ];
-        this.AssertOffsets(kernelSize, bounds, mode, mode, expected, expected);
+
+        AssertOffsets(kernelSize, bounds, mode, mode, expected, expected);
     }
 
     [Fact]
@@ -62,7 +64,8 @@ public class KernelSamplingMapTest
             3, 4, 5, 6, 6,
             4, 5, 6, 6, 5
         ];
-        this.AssertOffsets(kernelSize, bounds, mode, mode, expected, expected);
+
+        AssertOffsets(kernelSize, bounds, mode, mode, expected, expected);
     }
 
     [Fact]
@@ -81,7 +84,8 @@ public class KernelSamplingMapTest
             3, 4, 5, 6, 0,
             4, 5, 6, 0, 1
         ];
-        this.AssertOffsets(kernelSize, bounds, mode, mode, expected, expected);
+
+        AssertOffsets(kernelSize, bounds, mode, mode, expected, expected);
     }
 
     [Fact]
@@ -102,7 +106,8 @@ public class KernelSamplingMapTest
             6, 7, 8, 9, 8,
             7, 8, 9, 8, 7
         ];
-        this.AssertOffsets(kernelSize, bounds, mode, mode, expected, expected);
+
+        AssertOffsets(kernelSize, bounds, mode, mode, expected, expected);
     }
 
     [Fact]
@@ -123,7 +128,8 @@ public class KernelSamplingMapTest
             6, 7, 8, 9, 9,
             7, 8, 9, 9, 8
         ];
-        this.AssertOffsets(kernelSize, bounds, mode, mode, expected, expected);
+
+        AssertOffsets(kernelSize, bounds, mode, mode, expected, expected);
     }
 
     [Fact]
@@ -144,7 +150,8 @@ public class KernelSamplingMapTest
             6, 7, 8, 9, 1,
             7, 8, 9, 1, 2
         ];
-        this.AssertOffsets(kernelSize, bounds, mode, mode, expected, expected);
+
+        AssertOffsets(kernelSize, bounds, mode, mode, expected, expected);
     }
 
     [Fact]
@@ -163,7 +170,8 @@ public class KernelSamplingMapTest
             5, 6, 7, 8, 8,
             6, 7, 8, 8, 8
         ];
-        this.AssertOffsets(kernelSize, bounds, mode, mode, expected, expected);
+
+        AssertOffsets(kernelSize, bounds, mode, mode, expected, expected);
     }
 
     [Fact]
@@ -182,7 +190,8 @@ public class KernelSamplingMapTest
             5, 6, 7, 8, 7,
             6, 7, 8, 7, 6
         ];
-        this.AssertOffsets(kernelSize, bounds, mode, mode, expected, expected);
+
+        AssertOffsets(kernelSize, bounds, mode, mode, expected, expected);
     }
 
     [Fact]
@@ -201,7 +210,8 @@ public class KernelSamplingMapTest
             5, 6, 7, 8, 8,
             6, 7, 8, 8, 7
         ];
-        this.AssertOffsets(kernelSize, bounds, mode, mode, expected, expected);
+
+        AssertOffsets(kernelSize, bounds, mode, mode, expected, expected);
     }
 
     [Fact]
@@ -220,7 +230,8 @@ public class KernelSamplingMapTest
             5, 6, 7, 8, 2,
             6, 7, 8, 2, 3
         ];
-        this.AssertOffsets(kernelSize, bounds, mode, mode, expected, expected);
+
+        AssertOffsets(kernelSize, bounds, mode, mode, expected, expected);
     }
 
     [Fact]
@@ -239,7 +250,8 @@ public class KernelSamplingMapTest
             4, 5, 6,
             5, 6, 6
         ];
-        this.AssertOffsets(kernelSize, bounds, mode, mode, expected, expected);
+
+        AssertOffsets(kernelSize, bounds, mode, mode, expected, expected);
     }
 
     [Fact]
@@ -258,7 +270,8 @@ public class KernelSamplingMapTest
             4, 5, 6,
             5, 6, 5
         ];
-        this.AssertOffsets(kernelSize, bounds, mode, mode, expected, expected);
+
+        AssertOffsets(kernelSize, bounds, mode, mode, expected, expected);
     }
 
     [Fact]
@@ -277,7 +290,8 @@ public class KernelSamplingMapTest
             4, 5, 6,
             5, 6, 6
         ];
-        this.AssertOffsets(kernelSize, bounds, mode, mode, expected, expected);
+
+        AssertOffsets(kernelSize, bounds, mode, mode, expected, expected);
     }
 
     [Fact]
@@ -296,7 +310,8 @@ public class KernelSamplingMapTest
             4, 5, 6,
             5, 6, 0
         ];
-        this.AssertOffsets(kernelSize, bounds, mode, mode, expected, expected);
+
+        AssertOffsets(kernelSize, bounds, mode, mode, expected, expected);
     }
 
     [Fact]
@@ -315,7 +330,8 @@ public class KernelSamplingMapTest
             6, 7, 8,
             7, 8, 8
         ];
-        this.AssertOffsets(kernelSize, bounds, mode, mode, expected, expected);
+
+        AssertOffsets(kernelSize, bounds, mode, mode, expected, expected);
     }
 
     [Fact]
@@ -334,7 +350,8 @@ public class KernelSamplingMapTest
             6, 7, 8,
             7, 8, 7
         ];
-        this.AssertOffsets(kernelSize, bounds, mode, mode, expected, expected);
+
+        AssertOffsets(kernelSize, bounds, mode, mode, expected, expected);
     }
 
     [Fact]
@@ -353,7 +370,8 @@ public class KernelSamplingMapTest
             6, 7, 8,
             7, 8, 8
         ];
-        this.AssertOffsets(kernelSize, bounds, mode, mode, expected, expected);
+
+        AssertOffsets(kernelSize, bounds, mode, mode, expected, expected);
     }
 
     [Fact]
@@ -372,7 +390,8 @@ public class KernelSamplingMapTest
             6, 7, 8,
             7, 8, 2
         ];
-        this.AssertOffsets(kernelSize, bounds, mode, mode, expected, expected);
+
+        AssertOffsets(kernelSize, bounds, mode, mode, expected, expected);
     }
 
     [Fact]
@@ -399,10 +418,11 @@ public class KernelSamplingMapTest
             4, 5, 6,
             5, 6, 2
         ];
-        this.AssertOffsets(kernelSize, bounds, mode, mode, xExpected, yExpected);
+
+        AssertOffsets(kernelSize, bounds, mode, mode, xExpected, yExpected);
     }
 
-    private void AssertOffsets(
+    private static void AssertOffsets(
         Size kernelSize,
         Rectangle bounds,
         BorderWrappingMode xBorderMode,

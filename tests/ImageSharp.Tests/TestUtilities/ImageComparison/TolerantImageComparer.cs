@@ -67,6 +67,36 @@ public class TolerantImageComparer : ImageComparer
             throw new InvalidOperationException("Calling ImageComparer is invalid when dimensions mismatch!");
         }
 
+        // Most comparisons pass. Sum the differences first without recording them; a lossy comparison of a large image can
+        // otherwise record one entry for nearly every pixel. Only a failing comparison repeats the pass to record its differences.
+        float totalDifference = this.SumDifferences(expected, actual, null);
+        float normalizedDifference = totalDifference / (actual.Width * (float)actual.Height);
+        normalizedDifference /= 4F * 65535F;
+
+        // A non-finite difference must also fail; comparing only with '>' would silently accept NaN.
+        if (normalizedDifference <= this.ImageThreshold)
+        {
+            return ImageSimilarityReport<TPixelA, TPixelB>.Empty;
+        }
+
+        List<PixelDifference> differences = [];
+        this.SumDifferences(expected, actual, differences);
+        return new ImageSimilarityReport<TPixelA, TPixelB>(index, expected, actual, differences, normalizedDifference);
+    }
+
+    /// <summary>
+    /// Sums the pixel differences above the per-pixel threshold and optionally records each of them.
+    /// </summary>
+    /// <typeparam name="TPixelA">The expected pixel format.</typeparam>
+    /// <typeparam name="TPixelB">The actual pixel format.</typeparam>
+    /// <param name="expected">The expected frame.</param>
+    /// <param name="actual">The actual frame with the same size.</param>
+    /// <param name="differences">The list that receives each counted difference, or <see langword="null"/> to only sum them.</param>
+    /// <returns>The total Manhattan difference in sixteen-bit component units.</returns>
+    private float SumDifferences<TPixelA, TPixelB>(ImageFrame<TPixelA> expected, ImageFrame<TPixelB> actual, List<PixelDifference> differences)
+        where TPixelA : unmanaged, IPixel<TPixelA>
+        where TPixelB : unmanaged, IPixel<TPixelB>
+    {
         int width = actual.Width;
 
         // Reuse floating-point rows so comparison does not quantize or clip the decoded components.
@@ -76,8 +106,6 @@ public class TolerantImageComparer : ImageComparer
         Span<Vector4> bVectors = MemoryMarshal.Cast<RgbaVector, Vector4>(bBuffer.AsSpan());
 
         float totalDifference = 0F;
-
-        List<PixelDifference> differences = [];
         Configuration configuration = expected.Configuration;
         Buffer2D<TPixelA> expectedBuffer = expected.PixelBuffer;
         Buffer2D<TPixelB> actualBuffer = actual.PixelBuffer;
@@ -114,26 +142,13 @@ public class TolerantImageComparer : ImageComparer
 
                 if (!(d <= this.PerPixelManhattanThreshold))
                 {
-                    PixelDifference diff = new(new Point(x, y), aBuffer[x], bBuffer[x]);
-                    differences.Add(diff);
-
+                    differences?.Add(new PixelDifference(new Point(x, y), aBuffer[x], bBuffer[x]));
                     totalDifference += d;
                 }
             }
         }
 
-        float normalizedDifference = totalDifference / (actual.Width * (float)actual.Height);
-        normalizedDifference /= 4F * 65535F;
-
-        // A non-finite difference must also fail; comparing only with '>' would silently accept NaN.
-        if (!(normalizedDifference <= this.ImageThreshold))
-        {
-            return new ImageSimilarityReport<TPixelA, TPixelB>(index, expected, actual, differences, normalizedDifference);
-        }
-        else
-        {
-            return ImageSimilarityReport<TPixelA, TPixelB>.Empty;
-        }
+        return totalDifference;
     }
 
     /// <summary>

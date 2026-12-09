@@ -14,21 +14,31 @@ namespace SixLabors.ImageSharp.Tests;
 
 public class TestImageProviderTests
 {
-    public static readonly TheoryData<object> BasicData = new(
-        new object[]
+    public static readonly TheoryData<TestImageProvider<Rgba32>> BasicData = new(
+        new[]
         {
             TestImageProvider<Rgba32>.Blank(10, 20),
+        });
+
+    public static readonly TheoryData<TestImageProvider<HalfVector4>> BasicDataHalfVector4 = new(
+        new[]
+        {
             TestImageProvider<HalfVector4>.Blank(10, 20),
         });
 
-    public static readonly TheoryData<object> FileData = new(
-        new object[]
+    public static readonly TheoryData<TestImageProvider<Rgba32>> FileData = new(
+        new[]
         {
             TestImageProvider<Rgba32>.File(TestImages.Bmp.Car),
+        });
+
+    public static readonly TheoryData<TestImageProvider<HalfVector4>> FileDataHalfVector4 = new(
+        new[]
+        {
             TestImageProvider<HalfVector4>.File(TestImages.Bmp.F),
         });
 
-    public static string[] AllBmpFiles = [TestImages.Bmp.F, TestImages.Bmp.Bit8];
+    public static readonly string[] AllBmpFiles = [TestImages.Bmp.F, TestImages.Bmp.Bit8];
 
     public TestImageProviderTests(ITestOutputHelper output) => this.Output = output;
 
@@ -45,6 +55,7 @@ public class TestImageProviderTests
 
     [Theory]
     [MemberData(nameof(BasicData))]
+    [MemberData(nameof(BasicDataHalfVector4))]
     public void Blank_MemberData<TPixel>(TestImageProvider<TPixel> provider)
         where TPixel : unmanaged, IPixel<TPixel>
     {
@@ -55,6 +66,7 @@ public class TestImageProviderTests
 
     [Theory]
     [MemberData(nameof(FileData))]
+    [MemberData(nameof(FileDataHalfVector4))]
     public void File_MemberData<TPixel>(TestImageProvider<TPixel> provider)
         where TPixel : unmanaged, IPixel<TPixel>
     {

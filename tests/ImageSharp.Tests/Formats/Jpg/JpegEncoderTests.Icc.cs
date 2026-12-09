@@ -38,11 +38,9 @@ public partial class JpegEncoderTests
         JpegEncoder baselineEncoder = new() { Quality = 100, ColorType = colorType };
         JpegEncoder progressiveEncoder = new() { Quality = 100, ColorType = colorType, Progressive = true, SkipMetadata = true };
 
-        using MemoryStream baselineStream = new();
-        using MemoryStream progressiveStream = new();
-
-        source.Save(baselineStream, baselineEncoder);
-        source.Save(progressiveStream, progressiveEncoder);
+        using MemoryStream baselineStream = new(File.ReadAllBytes(provider.Utility.SaveTestOutputFile(source, "jpg", baselineEncoder, colorType)));
+        using MemoryStream progressiveStream = new(File.ReadAllBytes(provider.Utility.SaveTestOutputFile(
+            source, "jpg", progressiveEncoder, $"{colorType}_Progressive")));
 
         baselineStream.Position = 0;
         progressiveStream.Position = 0;
@@ -73,8 +71,5 @@ public partial class JpegEncoderTests
 
         ImageComparer.Exact.VerifySimilarity(unchanged, source);
         Assert.Same(profile, source.Metadata.IccProfile);
-
-        source.DebugSave(provider, testOutputDetails: colorType, extension: "jpg", encoder: baselineEncoder);
-        source.DebugSave(provider, testOutputDetails: $"{colorType}_Progressive", extension: "jpg", encoder: progressiveEncoder);
     }
 }

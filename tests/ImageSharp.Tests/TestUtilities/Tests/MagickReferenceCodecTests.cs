@@ -43,7 +43,7 @@ public class MagickReferenceCodecTests
 
         ImageSimilarityReport<TPixel, TPixel> report = comparer.CompareImagesOrFrames(mImage, sdImage);
 
-        mImage.DebugSave(dummyProvider);
+        mImage.DebugSave(dummyProvider, Path.GetFileNameWithoutExtension(testImage));
 
         if (TestEnvironment.IsWindows)
         {
@@ -73,7 +73,7 @@ public class MagickReferenceCodecTests
         using Image<TPixel> sdImage = sdDecoder.Decode<TPixel>(DecoderOptions.Default, sdStream);
         ImageSimilarityReport<TPixel, TPixel> report = comparer.CompareImagesOrFrames(mImage, sdImage);
 
-        mImage.DebugSave(dummyProvider);
+        mImage.DebugSave(dummyProvider, Path.GetFileNameWithoutExtension(testImage));
 
         if (TestEnvironment.IsWindows)
         {

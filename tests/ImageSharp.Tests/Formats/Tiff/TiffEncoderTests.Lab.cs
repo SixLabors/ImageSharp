@@ -78,9 +78,8 @@ public partial class TiffEncoderTests
                     HorizontalPredictor = TiffPredictor.Horizontal
                 };
 
-                using MemoryStream encoded = new();
-                source.Save(encoded, encoder);
-                source.DebugSave(provider, testOutputDetails: $"{depth}_{compression}_{intrinsics}", extension: "tiff", encoder: encoder);
+                using MemoryStream encoded = new(File.ReadAllBytes(provider.Utility.SaveTestOutputFile(
+                    source, "tiff", encoder, $"{depth}_{compression}_{intrinsics}")));
 
                 encoded.Position = 0;
                 using Image<Rgba64> actual = Image.Load<Rgba64>(encoded);

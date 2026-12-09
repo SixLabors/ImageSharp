@@ -9,7 +9,7 @@ namespace SixLabors.ImageSharp.Tests;
 [AttributeUsage(AttributeTargets.Class | AttributeTargets.Method, AllowMultiple = false, Inherited = true)]
 public class ValidateDisposedMemoryAllocationsAttribute : BeforeAfterTestAttribute
 {
-    private readonly int expected = 0;
+    private readonly int expected;
 
     public ValidateDisposedMemoryAllocationsAttribute()
         : this(0)

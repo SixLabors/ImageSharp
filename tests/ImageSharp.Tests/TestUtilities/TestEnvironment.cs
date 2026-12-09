@@ -141,7 +141,7 @@ public static partial class TestEnvironment
 
         if (pathParts != null && pathParts.Length > 0)
         {
-            path = Path.Combine(path, Path.Combine(pathParts));
+            path = Path.Combine([path, .. pathParts]);
         }
 
         if (!Directory.Exists(path))
@@ -230,7 +230,7 @@ public static partial class TestEnvironment
 
         if (proc.ExitCode != 0)
         {
-            throw new Exception(
+            throw new InvalidOperationException(
                 $@"Failed to run {si.FileName} {si.Arguments}:\n STDOUT: {standardOutput}\n STDERR: {standardError}");
         }
 

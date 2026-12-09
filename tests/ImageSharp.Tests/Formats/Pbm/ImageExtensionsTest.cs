@@ -32,7 +32,7 @@ public class ImageExtensionsTest
 
         using (Image<L8> image = new(10, 10))
         {
-            await image.SaveAsPbmAsync(file);
+            await image.SaveAsPbmAsync(file, TestContext.Current.CancellationToken);
         }
 
         IImageFormat format = Image.DetectFormat(file);
@@ -62,7 +62,7 @@ public class ImageExtensionsTest
 
         using (Image<L8> image = new(10, 10))
         {
-            await image.SaveAsPbmAsync(file, new PbmEncoder());
+            await image.SaveAsPbmAsync(file, new PbmEncoder(), TestContext.Current.CancellationToken);
         }
 
         IImageFormat format = Image.DetectFormat(file);
@@ -92,7 +92,7 @@ public class ImageExtensionsTest
 
         using (Image<L8> image = new(10, 10))
         {
-            await image.SaveAsPbmAsync(memoryStream);
+            await image.SaveAsPbmAsync(memoryStream, TestContext.Current.CancellationToken);
         }
 
         memoryStream.Position = 0;
@@ -124,7 +124,7 @@ public class ImageExtensionsTest
 
         using (Image<L8> image = new(10, 10))
         {
-            await image.SaveAsPbmAsync(memoryStream, new PbmEncoder());
+            await image.SaveAsPbmAsync(memoryStream, new PbmEncoder(), TestContext.Current.CancellationToken);
         }
 
         memoryStream.Position = 0;

@@ -13,7 +13,7 @@ public class IccDataReaderCurvesTests
     [MemberData(nameof(IccTestDataCurves.OneDimensionalCurveTestData), MemberType = typeof(IccTestDataCurves))]
     internal void ReadOneDimensionalCurve(byte[] data, IccOneDimensionalCurve expected)
     {
-        IccDataReader reader = CreateReader(data);
+        IccDataReader reader = new(data);
 
         IccOneDimensionalCurve output = reader.ReadOneDimensionalCurve();
 
@@ -24,7 +24,7 @@ public class IccDataReaderCurvesTests
     [MemberData(nameof(IccTestDataCurves.ResponseCurveTestData), MemberType = typeof(IccTestDataCurves))]
     internal void ReadResponseCurve(byte[] data, IccResponseCurve expected, int channelCount)
     {
-        IccDataReader reader = CreateReader(data);
+        IccDataReader reader = new(data);
 
         IccResponseCurve output = reader.ReadResponseCurve(channelCount);
 
@@ -35,7 +35,7 @@ public class IccDataReaderCurvesTests
     [MemberData(nameof(IccTestDataCurves.ParametricCurveTestData), MemberType = typeof(IccTestDataCurves))]
     internal void ReadParametricCurve(byte[] data, IccParametricCurve expected)
     {
-        IccDataReader reader = CreateReader(data);
+        IccDataReader reader = new(data);
 
         IccParametricCurve output = reader.ReadParametricCurve();
 
@@ -46,7 +46,7 @@ public class IccDataReaderCurvesTests
     [MemberData(nameof(IccTestDataCurves.CurveSegmentTestData), MemberType = typeof(IccTestDataCurves))]
     internal void ReadCurveSegment(byte[] data, IccCurveSegment expected)
     {
-        IccDataReader reader = CreateReader(data);
+        IccDataReader reader = new(data);
 
         IccCurveSegment output = reader.ReadCurveSegment();
 
@@ -57,7 +57,7 @@ public class IccDataReaderCurvesTests
     [MemberData(nameof(IccTestDataCurves.FormulaCurveSegmentTestData), MemberType = typeof(IccTestDataCurves))]
     internal void ReadFormulaCurveElement(byte[] data, IccFormulaCurveElement expected)
     {
-        IccDataReader reader = CreateReader(data);
+        IccDataReader reader = new(data);
 
         IccFormulaCurveElement output = reader.ReadFormulaCurveElement();
 
@@ -68,15 +68,10 @@ public class IccDataReaderCurvesTests
     [MemberData(nameof(IccTestDataCurves.SampledCurveSegmentTestData), MemberType = typeof(IccTestDataCurves))]
     internal void ReadSampledCurveElement(byte[] data, IccSampledCurveElement expected)
     {
-        IccDataReader reader = CreateReader(data);
+        IccDataReader reader = new(data);
 
         IccSampledCurveElement output = reader.ReadSampledCurveElement();
 
         Assert.Equal(expected, output);
-    }
-
-    private static IccDataReader CreateReader(byte[] data)
-    {
-        return new IccDataReader(data);
     }
 }

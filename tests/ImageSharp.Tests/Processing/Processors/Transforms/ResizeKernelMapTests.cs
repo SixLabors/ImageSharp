@@ -1,6 +1,7 @@
 // Copyright (c) Six Labors.
 // Licensed under the Six Labors Split License.
 
+using System.Globalization;
 using System.Runtime.CompilerServices;
 using System.Text;
 using SixLabors.ImageSharp.Processing;
@@ -77,7 +78,7 @@ public partial class ResizeKernelMapTests
             { KnownResamplers.Bicubic, 207773, 51943 }
         };
 
-    public static TheoryData<string, int, int> GeneratedImageResizeData = GenerateImageResizeData();
+    public static readonly TheoryData<string, int, int> GeneratedImageResizeData = GenerateImageResizeData();
 
     [Theory(Skip = "Only for debugging and development")]
     [MemberData(nameof(KernelMapData))]
@@ -121,8 +122,9 @@ public partial class ResizeKernelMapTests
         ReferenceKernelMap referenceMap = ReferenceKernelMap.Calculate(in resampler, destSize, srcSize);
         using ResizeKernelMap kernelMap = ResizeKernelMap.Calculate(in resampler, destSize, srcSize, Configuration.Default.MemoryAllocator, alignKernelStarts);
 
-#if DEBUG
+        // The map info is one short line. The full maps are large, so only Debug builds write them.
         this.Output.WriteLine(kernelMap.Info);
+#if DEBUG
         this.Output.WriteLine($"Expected KernelMap:\n{PrintKernelMap(referenceMap)}\n");
         this.Output.WriteLine($"Actual KernelMap:\n{PrintKernelMap(kernelMap)}\n");
 #endif
@@ -204,7 +206,10 @@ public partial class ResizeKernelMapTests
         => (uint)index < (uint)values.Length ? values[index] : 0F;
 
     private static string PrintKernelMap(ResizeKernelMap kernelMap)
-        => PrintKernelMap(kernelMap, km => km.DestinationLength, (km, i) => new ReferenceKernel(km.GetKernel((uint)i).StartIndex, ToWeights(km, km.GetKernel((uint)i))));
+        => PrintKernelMap(
+            kernelMap,
+            km => km.DestinationLength,
+            (km, i) => new ReferenceKernel(km.GetKernel((uint)i).StartIndex, ToWeights(km, km.GetKernel((uint)i))));
 
     private static string PrintKernelMap(ReferenceKernelMap kernelMap)
         => PrintKernelMap(kernelMap, km => km.DestinationSize, (km, i) => km.GetKernel(i));
@@ -226,13 +231,13 @@ public partial class ResizeKernelMapTests
         for (int i = 0; i < destinationSize; i++)
         {
             ReferenceKernel kernel = getKernel(kernelMap, i);
-            bld.Append($"[{i:D3}] (L{kernel.Left:D3}) || ");
+            bld.Append(CultureInfo.InvariantCulture, $"[{i:D3}] (L{kernel.Left:D3}) || ");
             Span<float> span = kernel.Values;
 
             for (int j = 0; j < kernel.Length; j++)
             {
                 float value = span[j];
-                bld.Append($"{value,8:F5}");
+                bld.Append(CultureInfo.InvariantCulture, $"{value,8:F5}");
                 bld.Append(" | ");
             }
 

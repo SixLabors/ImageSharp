@@ -330,7 +330,8 @@ public class ResizeTests
             BitsPerPixel = TiffBitsPerPixel.Bit128,
             Compression = TiffCompression.Deflate,
             TransparentColorMode = TransparentColorMode.Preserve
-        } : null;
+        }
+        : null;
 
         image.DebugSave(provider, extension: extension, encoder: encoder);
 

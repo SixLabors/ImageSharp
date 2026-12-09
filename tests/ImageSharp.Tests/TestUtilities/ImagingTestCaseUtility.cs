@@ -1,6 +1,7 @@
 // Copyright (c) Six Labors.
 // Licensed under the Six Labors Split License.
 
+using System.Collections.Concurrent;
 using System.Globalization;
 using System.Reflection;
 using SixLabors.ImageSharp.Formats;
@@ -14,6 +15,11 @@ namespace SixLabors.ImageSharp.Tests;
 /// </summary>
 public class ImagingTestCaseUtility
 {
+    /// <summary>
+    /// Maps each written output path to the display name of the test case that wrote it.
+    /// </summary>
+    private static readonly ConcurrentDictionary<string, string> OutputOwners = new(StringComparer.OrdinalIgnoreCase);
+
     /// <summary>
     /// Gets or sets the name of the TPixel in the owner <see cref="TestImageProvider{TPixel}"/>
     /// </summary>
@@ -172,6 +178,7 @@ public class ImagingTestCaseUtility
 
         encoder ??= TestEnvironment.GetReferenceEncoder(path);
 
+        ClaimOutputPath(path);
         using (FileStream stream = File.Create(path))
         {
             image.Save(stream, encoder);
@@ -231,11 +238,32 @@ public class ImagingTestCaseUtility
         {
             using Image<TPixel> frameImage = image.Frames.CloneFrame(file.Index);
             string filePath = file.FileName;
+            ClaimOutputPath(filePath);
             using FileStream stream = File.Create(filePath);
             frameImage.Save(stream, encoder);
         }
 
         return files;
+    }
+
+    /// <summary>
+    /// Records the current test case as the owner of an output path.
+    /// </summary>
+    /// <remarks>
+    /// Each test case must write its own output files. When two cases write the same path, the second write replaces
+    /// the first output, and parallel cases can write the same file at the same time. The check fails on the second
+    /// writer every time, so the collision shows in a serial run too.
+    /// </remarks>
+    /// <param name="path">The output path to write.</param>
+    private static void ClaimOutputPath(string path)
+    {
+        string testCase = TestContext.Current.Test?.TestDisplayName ?? string.Empty;
+        string owner = OutputOwners.GetOrAdd(Path.GetFullPath(path), testCase);
+
+        if (owner != testCase)
+        {
+            Assert.Fail($"The test output '{path}' is also written by '{owner}'. Give each test case its own output name.");
+        }
     }
 
     internal string GetReferenceOutputFileName(
@@ -254,8 +282,7 @@ public class ImagingTestCaseUtility
         Func<int, int, bool> predicate = null)
         =>
         [
-            .. this.GetTestOutputFileNamesMultiFrame(frameCount, extension, testOutputDetails,
-                    appendPixelTypeToFileName, predicate: predicate)
+            .. this.GetTestOutputFileNamesMultiFrame(frameCount, extension, testOutputDetails, appendPixelTypeToFileName, true, predicate)
                 .Select(x => (x.Index, TestEnvironment.GetReferenceOutputFileName(x.FileName)))
         ];
 

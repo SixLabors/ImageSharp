@@ -357,7 +357,13 @@ public partial class JxlHeaderTests
             Assert.Equal(frame.OutputSize, frame.CodingSize);
             Assert.Equal(i == 2 ? JxlFrameHeader.FrameType.Regular : JxlFrameHeader.FrameType.LowFrequency, frame.Type);
             Assert.Equal(i == 2, frame.IsLast);
-            Assert.True(JxlFrameSections.Skip(ref reader, allocator, frame.SectionCount, SegmentIntegrityHandling.Strict, false, default));
+            Assert.True(JxlFrameSections.Skip(
+                ref reader,
+                allocator,
+                frame.SectionCount,
+                SegmentIntegrityHandling.Strict,
+                false,
+                TestContext.Current.CancellationToken));
         }
     }
 
@@ -380,7 +386,13 @@ public partial class JxlHeaderTests
         JxlHeader header = JxlHeader.Read(ref reader, Configuration.Default.MemoryAllocator, SegmentIntegrityHandling.Strict, CancellationToken.None);
         JxlFrameHeader frame = JxlFrameHeader.Read(ref reader, header, false, SegmentIntegrityHandling.Strict, false)!;
         using JxlFrameSections sections = JxlFrameSections.Read(
-            ref reader, Configuration.Default.MemoryAllocator, frame.SectionCount, SegmentIntegrityHandling.Strict, false, default)!;
+            ref reader,
+            Configuration.Default.MemoryAllocator,
+            frame.SectionCount,
+            SegmentIntegrityHandling.Strict,
+            false,
+            TestContext.Current.CancellationToken)!;
+
         Assert.False(frame.Modular);
         Assert.Equal(1, sections.Sizes.Length);
         long start = reader.Position;
@@ -415,9 +427,15 @@ public partial class JxlHeaderTests
 
         // These VarDCT files have no extra channels. The global modular tree is present, but no
         // global channel header follows it. The same owner then decodes the DC samples in Y, X, B order.
-        using JxlModularDecoder modular = JxlModularDecoder.Read(ref reader, header, frame, Configuration.Default.MemoryAllocator, default);
+        using JxlModularDecoder modular = JxlModularDecoder.Read(
+            ref reader,
+            header,
+            frame,
+            Configuration.Default.MemoryAllocator,
+            TestContext.Current.CancellationToken);
+
         Assert.Equal(start + modularBits, reader.Position);
-        varDct.ReadDcGroup(ref reader, modular, 0, default);
+        varDct.ReadDcGroup(ref reader, modular, 0, TestContext.Current.CancellationToken);
         Assert.Equal(start + (file == TestImages.Jxl.Square ? 326 : 368), reader.Position);
 
         // libjxl produces these exact single-precision results. The nonzero fixture
@@ -435,7 +453,7 @@ public partial class JxlHeaderTests
 
         // This group has no modular extra channels. AC metadata follows the DC samples without byte alignment.
         // Native decoding selects strategy 12 / quantizer 11 for Square, and strategy 2 / quantizer 60 for LossyRgb3x3.
-        varDct.ReadAcMetadata(ref reader, modular, 0, SegmentIntegrityHandling.Strict, false, default);
+        varDct.ReadAcMetadata(ref reader, modular, 0, SegmentIntegrityHandling.Strict, false, TestContext.Current.CancellationToken);
         int strategy = file == TestImages.Jxl.Square ? 12 : 2;
         Assert.Equal(start + (file == TestImages.Jxl.Square ? 342 : 396), reader.Position);
         Assert.Equal((byte)((strategy << 1) | 1), varDct.Strategies.DangerousGetRowSpan(0)[0]);
@@ -447,7 +465,7 @@ public partial class JxlHeaderTests
 
         // Both references consume the complete AC-global description at these bit offsets. The remaining
         // bits belong to the AC coefficient group, not to padding between the global and group descriptions.
-        varDct.ReadGlobalAc(ref reader, frame, modular, Configuration.Default.MemoryAllocator, default);
+        varDct.ReadGlobalAc(ref reader, frame, modular, Configuration.Default.MemoryAllocator, TestContext.Current.CancellationToken);
         varDct.PrepareReconstruction(Configuration.Default.MemoryAllocator, header, frame);
         Assert.Equal(start + (file == TestImages.Jxl.Square ? 360 : 618), reader.Position);
         Assert.Equal(1U, varDct.AcHistogramSetCount);
@@ -485,7 +503,7 @@ public partial class JxlHeaderTests
 
         // libjxl consumes these complete group payloads and validates their final ANS states.
         // Square has no nonzero AC values. The other file has 28, 18, 23 nonzeros in encoded Y, X, B component order.
-        varDct.ReadAcGroup(ref reader, 0, 0, default);
+        varDct.ReadAcGroup(ref reader, 0, 0, TestContext.Current.CancellationToken);
         Assert.Equal(start + (file == TestImages.Jxl.Square ? 360 : 1472), reader.Position);
         for (int component = 0; component < 3; component++)
         {
@@ -574,10 +592,16 @@ public partial class JxlHeaderTests
         Assert.Equal((ReadOnlySpan<byte>)[2, 0], frame.PassShifts);
         Vector3 factors = JxlDecoderCore.ReadDcQuantization(ref reader);
         using JxlVarDctDecoder varDct = JxlVarDctDecoder.ReadGlobal(ref reader, header, frame, Configuration.Default.MemoryAllocator, factors, []);
-        using JxlModularDecoder modular = JxlModularDecoder.Read(ref reader, header, frame, Configuration.Default.MemoryAllocator, default);
-        varDct.ReadDcGroup(ref reader, modular, 0, default);
-        varDct.ReadAcMetadata(ref reader, modular, 0, SegmentIntegrityHandling.Strict, false, default);
-        varDct.ReadGlobalAc(ref reader, frame, modular, Configuration.Default.MemoryAllocator, default);
+        using JxlModularDecoder modular = JxlModularDecoder.Read(
+            ref reader,
+            header,
+            frame,
+            Configuration.Default.MemoryAllocator,
+            TestContext.Current.CancellationToken);
+
+        varDct.ReadDcGroup(ref reader, modular, 0, TestContext.Current.CancellationToken);
+        varDct.ReadAcMetadata(ref reader, modular, 0, SegmentIntegrityHandling.Strict, false, TestContext.Current.CancellationToken);
+        varDct.ReadGlobalAc(ref reader, frame, modular, Configuration.Default.MemoryAllocator, TestContext.Current.CancellationToken);
         varDct.PrepareReconstruction(Configuration.Default.MemoryAllocator, header, frame);
         Assert.Equal(363, reader.Position);
 
@@ -592,7 +616,7 @@ public partial class JxlHeaderTests
         reader.AlignToByte();
         for (int pass = 0; pass < frame.PassCount; pass++)
         {
-            varDct.ReadAcGroup(ref reader, 0, pass, default);
+            varDct.ReadAcGroup(ref reader, 0, pass, TestContext.Current.CancellationToken);
             Assert.Equal(pass == 0 ? 635 : 751, reader.Position);
             ReadOnlySpan<int> expected = pass == 0 ? [20, -20, 20] : [23, -23, 21];
             for (int component = 0; component < 3; component++)
@@ -620,10 +644,16 @@ public partial class JxlHeaderTests
         JxlFrameHeader frame = JxlFrameHeader.Read(ref reader, header, false, SegmentIntegrityHandling.Strict, false)!;
         Vector3 factors = JxlDecoderCore.ReadDcQuantization(ref reader);
         using JxlVarDctDecoder varDct = JxlVarDctDecoder.ReadGlobal(ref reader, header, frame, Configuration.Default.MemoryAllocator, factors, []);
-        using JxlModularDecoder modular = JxlModularDecoder.Read(ref reader, header, frame, Configuration.Default.MemoryAllocator, default);
-        varDct.ReadDcGroup(ref reader, modular, 0, default);
-        varDct.ReadAcMetadata(ref reader, modular, 0, SegmentIntegrityHandling.Strict, false, default);
-        varDct.ReadGlobalAc(ref reader, frame, modular, Configuration.Default.MemoryAllocator, default);
+        using JxlModularDecoder modular = JxlModularDecoder.Read(
+            ref reader,
+            header,
+            frame,
+            Configuration.Default.MemoryAllocator,
+            TestContext.Current.CancellationToken);
+
+        varDct.ReadDcGroup(ref reader, modular, 0, TestContext.Current.CancellationToken);
+        varDct.ReadAcMetadata(ref reader, modular, 0, SegmentIntegrityHandling.Strict, false, TestContext.Current.CancellationToken);
+        varDct.ReadGlobalAc(ref reader, frame, modular, Configuration.Default.MemoryAllocator, TestContext.Current.CancellationToken);
         varDct.PrepareReconstruction(Configuration.Default.MemoryAllocator, header, frame);
         Assert.Equal(272, reader.Position);
         Assert.Equal(32, varDct.MaximumAcValueBits);
@@ -631,7 +661,7 @@ public partial class JxlHeaderTests
 
         // The original native decoder preserves both signs outside the short range and the complete uint32 zigzag endpoint.
         // All other positions, including the LF prefix, remain zero. This fixture contains component fields without a TOC.
-        varDct.ReadAcGroup(ref reader, 0, 0, default);
+        varDct.ReadAcGroup(ref reader, 0, 0, TestContext.Current.CancellationToken);
         Assert.Equal(407, reader.Position);
         ReadOnlySpan<int> indices = [1, 8, 63];
         ReadOnlySpan<int> values = [32768, -32769, int.MinValue];
@@ -664,17 +694,23 @@ public partial class JxlHeaderTests
         // Its four block quantizers are [1, 2, 200, 1], with threshold 100. X/B at block two use reduced coordinate one.
         Vector3 factors = JxlDecoderCore.ReadDcQuantization(ref reader);
         using JxlVarDctDecoder varDct = JxlVarDctDecoder.ReadGlobal(ref reader, header, frame, Configuration.Default.MemoryAllocator, factors, []);
-        using JxlModularDecoder modular = JxlModularDecoder.Read(ref reader, header, frame, Configuration.Default.MemoryAllocator, default);
-        varDct.ReadDcGroup(ref reader, modular, 0, default);
-        varDct.ReadAcMetadata(ref reader, modular, 0, SegmentIntegrityHandling.Strict, false, default);
-        varDct.ReadGlobalAc(ref reader, frame, modular, Configuration.Default.MemoryAllocator, default);
+        using JxlModularDecoder modular = JxlModularDecoder.Read(
+            ref reader,
+            header,
+            frame,
+            Configuration.Default.MemoryAllocator,
+            TestContext.Current.CancellationToken);
+
+        varDct.ReadDcGroup(ref reader, modular, 0, TestContext.Current.CancellationToken);
+        varDct.ReadAcMetadata(ref reader, modular, 0, SegmentIntegrityHandling.Strict, false, TestContext.Current.CancellationToken);
+        varDct.ReadGlobalAc(ref reader, frame, modular, Configuration.Default.MemoryAllocator, TestContext.Current.CancellationToken);
         varDct.PrepareReconstruction(Configuration.Default.MemoryAllocator, header, frame);
         Assert.Equal(590, reader.Position);
         Assert.True(varDct.Uses16BitCoefficients);
 
         // The original native encoder and decoder agree on one Y coefficient and zero X/B coefficients.
         // Singleton histograms consume no group bits. Reading QF at full-grid x would select a different X/B histogram.
-        varDct.ReadAcGroup(ref reader, 0, 0, default);
+        varDct.ReadAcGroup(ref reader, 0, 0, TestContext.Current.CancellationToken);
         Assert.Equal(590, reader.Position);
         for (int component = 0; component < 3; component++)
         {
@@ -892,7 +928,12 @@ public partial class JxlHeaderTests
         JxlHeader header = JxlHeader.Read(ref reader, Configuration.Default.MemoryAllocator, SegmentIntegrityHandling.Strict, CancellationToken.None);
         JxlFrameHeader frame = JxlFrameHeader.Read(ref reader, header, false, SegmentIntegrityHandling.Strict, false)!;
         using JxlFrameSections sections = JxlFrameSections.Read(
-            ref reader, Configuration.Default.MemoryAllocator, frame.SectionCount, SegmentIntegrityHandling.Strict, false, default)!;
+            ref reader,
+            Configuration.Default.MemoryAllocator,
+            frame.SectionCount,
+            SegmentIntegrityHandling.Strict,
+            false,
+            TestContext.Current.CancellationToken)!;
 
         // The jxl-rs tests record these values for this unchanged file.
         // Forty-nine sections exercise a non-power-of-two rank tree, including selections at its final entries.

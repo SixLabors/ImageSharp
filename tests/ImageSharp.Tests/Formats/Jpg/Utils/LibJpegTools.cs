@@ -18,12 +18,12 @@ internal static partial class LibJpegTools
         BigInteger totalDiff = 0;
         if (actual.WidthInBlocks < expected.WidthInBlocks)
         {
-            throw new Exception("actual.WidthInBlocks < expected.WidthInBlocks");
+            throw new InvalidOperationException("actual.WidthInBlocks < expected.WidthInBlocks");
         }
 
         if (actual.HeightInBlocks < expected.HeightInBlocks)
         {
-            throw new Exception("actual.HeightInBlocks < expected.HeightInBlocks");
+            throw new InvalidOperationException("actual.HeightInBlocks < expected.HeightInBlocks");
         }
 
         int w = expected.WidthInBlocks;
@@ -95,40 +95,38 @@ internal static partial class LibJpegTools
         {
             RunDumpJpegCoeffsTool(testFile.FullPath, coeffFileFullPath);
 
-            using (FileStream dumpStream = new(coeffFileFullPath, FileMode.Open))
-            using (BinaryReader rdr = new(dumpStream))
+            using FileStream dumpStream = new(coeffFileFullPath, FileMode.Open);
+            using BinaryReader rdr = new(dumpStream);
+            int componentCount = rdr.ReadInt16();
+            ComponentData[] result = new ComponentData[componentCount];
+
+            for (int i = 0; i < componentCount; i++)
             {
-                int componentCount = rdr.ReadInt16();
-                ComponentData[] result = new ComponentData[componentCount];
+                int widthInBlocks = rdr.ReadInt16();
+                int heightInBlocks = rdr.ReadInt16();
+                ComponentData resultComponent = new(widthInBlocks, heightInBlocks, i);
+                result[i] = resultComponent;
+            }
 
-                for (int i = 0; i < componentCount; i++)
+            byte[] buffer = new byte[64 * sizeof(short)];
+
+            for (int i = 0; i < result.Length; i++)
+            {
+                ComponentData c = result[i];
+
+                for (int y = 0; y < c.HeightInBlocks; y++)
                 {
-                    int widthInBlocks = rdr.ReadInt16();
-                    int heightInBlocks = rdr.ReadInt16();
-                    ComponentData resultComponent = new(widthInBlocks, heightInBlocks, i);
-                    result[i] = resultComponent;
-                }
-
-                byte[] buffer = new byte[64 * sizeof(short)];
-
-                for (int i = 0; i < result.Length; i++)
-                {
-                    ComponentData c = result[i];
-
-                    for (int y = 0; y < c.HeightInBlocks; y++)
+                    for (int x = 0; x < c.WidthInBlocks; x++)
                     {
-                        for (int x = 0; x < c.WidthInBlocks; x++)
-                        {
-                            rdr.Read(buffer, 0, buffer.Length);
+                        rdr.Read(buffer, 0, buffer.Length);
 
-                            short[] block = [.. MemoryMarshal.Cast<byte, short>(buffer.AsSpan())];
-                            c.MakeBlock(block, y, x);
-                        }
+                        short[] block = [.. MemoryMarshal.Cast<byte, short>(buffer.AsSpan())];
+                        c.MakeBlock(block, y, x);
                     }
                 }
-
-                return new SpectralData(result);
             }
+
+            return new SpectralData(result);
         }
         finally
         {

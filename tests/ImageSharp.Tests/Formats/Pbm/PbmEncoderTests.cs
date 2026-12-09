@@ -42,19 +42,10 @@ public class PbmEncoderTests
         PbmEncoder options = new();
 
         TestFile testFile = TestFile.Create(imagePath);
-        using (Image<Rgba32> input = testFile.CreateRgba32Image())
-        {
-            using (MemoryStream memStream = new())
-            {
-                input.Save(memStream, options);
-                memStream.Position = 0;
-                using (Image<Rgba32> output = Image.Load<Rgba32>(memStream))
-                {
-                    PbmMetadata meta = output.Metadata.GetPbmMetadata();
-                    Assert.Equal(pbmColorType, meta.ColorType);
-                }
-            }
-        }
+        using Image<Rgba32> input = testFile.CreateRgba32Image();
+        using Image<Rgba32> output = input.EncodeAndDecode<Rgba32>(options);
+        PbmMetadata meta = output.Metadata.GetPbmMetadata();
+        Assert.Equal(pbmColorType, meta.ColorType);
     }
 
     [Theory]
@@ -67,25 +58,19 @@ public class PbmEncoderTests
         };
 
         TestFile testFile = TestFile.Create(imagePath);
-        using (Image<Rgba32> input = testFile.CreateRgba32Image())
-        {
-            using (MemoryStream memStream = new())
-            {
-                input.Save(memStream, options);
+        using Image<Rgba32> input = testFile.CreateRgba32Image();
+        using MemoryStream memStream = new();
+        input.Save(memStream, options);
 
-                // EOF indicator for plain is a Space.
-                memStream.Seek(-1, SeekOrigin.End);
-                int lastByte = memStream.ReadByte();
-                Assert.Equal(0x20, lastByte);
+        // EOF indicator for plain is a Space.
+        memStream.Seek(-1, SeekOrigin.End);
+        int lastByte = memStream.ReadByte();
+        Assert.Equal(0x20, lastByte);
 
-                memStream.Seek(0, SeekOrigin.Begin);
-                using (Image<Rgba32> output = Image.Load<Rgba32>(memStream))
-                {
-                    PbmMetadata meta = output.Metadata.GetPbmMetadata();
-                    Assert.Equal(pbmColorType, meta.ColorType);
-                }
-            }
-        }
+        memStream.Seek(0, SeekOrigin.Begin);
+        using Image<Rgba32> output = Image.Load<Rgba32>(memStream);
+        PbmMetadata meta = output.Metadata.GetPbmMetadata();
+        Assert.Equal(pbmColorType, meta.ColorType);
     }
 
     [Theory]
@@ -197,19 +182,13 @@ public class PbmEncoderTests
         float compareTolerance = 0.01f)
         where TPixel : unmanaged, IPixel<TPixel>
     {
-        using (Image<TPixel> image = provider.GetImage())
-        {
-            PbmEncoder encoder = new() { ColorType = colorType, Encoding = encoding };
+        using Image<TPixel> image = provider.GetImage();
+        PbmEncoder encoder = new() { ColorType = colorType, Encoding = encoding };
 
-            using (MemoryStream memStream = new())
-            {
-                image.Save(memStream, encoder);
-                memStream.Position = 0;
-                using (Image<TPixel> encodedImage = (Image<TPixel>)Image.Load(memStream))
-                {
-                    ImageComparingUtils.CompareWithReferenceDecoder(provider, encodedImage, useExactComparer, compareTolerance);
-                }
-            }
-        }
+        using MemoryStream memStream = new();
+        image.Save(memStream, encoder);
+        memStream.Position = 0;
+        using Image<TPixel> encodedImage = (Image<TPixel>)Image.Load(memStream);
+        ImageComparingUtils.CompareWithReferenceDecoder(provider, encodedImage, useExactComparer, compareTolerance);
     }
 }

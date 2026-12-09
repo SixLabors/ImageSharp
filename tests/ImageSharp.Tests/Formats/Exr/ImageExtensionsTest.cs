@@ -33,7 +33,7 @@ public class ImageExtensionsTest
 
         using (Image<Rgba32> image = new(10, 10))
         {
-            await image.SaveAsExrAsync(file);
+            await image.SaveAsExrAsync(file, TestContext.Current.CancellationToken);
         }
 
         IImageFormat format = Image.DetectFormat(file);
@@ -63,7 +63,7 @@ public class ImageExtensionsTest
 
         using (Image<Rgba32> image = new(10, 10))
         {
-            await image.SaveAsExrAsync(file, new ExrEncoder());
+            await image.SaveAsExrAsync(file, new ExrEncoder(), TestContext.Current.CancellationToken);
         }
 
         IImageFormat format = Image.DetectFormat(file);
@@ -93,7 +93,7 @@ public class ImageExtensionsTest
 
         using (Image<Rgba32> image = new(10, 10))
         {
-            await image.SaveAsExrAsync(memoryStream);
+            await image.SaveAsExrAsync(memoryStream, TestContext.Current.CancellationToken);
         }
 
         memoryStream.Position = 0;
@@ -125,7 +125,7 @@ public class ImageExtensionsTest
 
         using (Image<Rgba32> image = new(10, 10))
         {
-            await image.SaveAsExrAsync(memoryStream, new ExrEncoder());
+            await image.SaveAsExrAsync(memoryStream, new ExrEncoder(), TestContext.Current.CancellationToken);
         }
 
         memoryStream.Position = 0;

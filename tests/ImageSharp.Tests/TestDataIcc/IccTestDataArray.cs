@@ -7,10 +7,10 @@ internal static class IccTestDataArray
 {
     public static readonly byte[] UInt8 = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9];
 
-    public static readonly object[][] UInt8TestData =
-    [
-        [UInt8, UInt8]
-    ];
+    public static readonly TheoryData<byte[], byte[]> UInt8TestData = new()
+    {
+        { UInt8, UInt8 }
+    };
 
     public static readonly ushort[] UInt16Val = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9];
 
@@ -26,10 +26,10 @@ internal static class IccTestDataArray
         IccTestDataPrimitives.UInt168,
         IccTestDataPrimitives.UInt169);
 
-    public static readonly object[][] UInt16TestData =
-    [
-        [UInt16Arr, UInt16Val]
-    ];
+    public static readonly TheoryData<byte[], ushort[]> UInt16TestData = new()
+    {
+        { UInt16Arr, UInt16Val }
+    };
 
     public static readonly short[] Int16Val = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9];
 
@@ -45,10 +45,10 @@ internal static class IccTestDataArray
         IccTestDataPrimitives.Int168,
         IccTestDataPrimitives.Int169);
 
-    public static readonly object[][] Int16TestData =
-    [
-        [Int16Arr, Int16Val]
-    ];
+    public static readonly TheoryData<byte[], short[]> Int16TestData = new()
+    {
+        { Int16Arr, Int16Val }
+    };
 
     public static readonly uint[] UInt32Val = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9];
 
@@ -64,10 +64,10 @@ internal static class IccTestDataArray
         IccTestDataPrimitives.UInt328,
         IccTestDataPrimitives.UInt329);
 
-    public static readonly object[][] UInt32TestData =
-    [
-        [UInt32Arr, UInt32Val]
-    ];
+    public static readonly TheoryData<byte[], uint[]> UInt32TestData = new()
+    {
+        { UInt32Arr, UInt32Val }
+    };
 
     public static readonly int[] Int32Val = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9];
 
@@ -83,10 +83,10 @@ internal static class IccTestDataArray
         IccTestDataPrimitives.Int328,
         IccTestDataPrimitives.Int329);
 
-    public static readonly object[][] Int32TestData =
-    [
-        [Int32Arr, Int32Val]
-    ];
+    public static readonly TheoryData<byte[], int[]> Int32TestData = new()
+    {
+        { Int32Arr, Int32Val }
+    };
 
     public static readonly ulong[] UInt64Val = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9];
 
@@ -102,8 +102,8 @@ internal static class IccTestDataArray
         IccTestDataPrimitives.UInt648,
         IccTestDataPrimitives.UInt649);
 
-    public static readonly object[][] UInt64TestData =
-    [
-        [UInt64Arr, UInt64Val]
-    ];
+    public static readonly TheoryData<byte[], ulong[]> UInt64TestData = new()
+    {
+        { UInt64Arr, UInt64Val }
+    };
 }

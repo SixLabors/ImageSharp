@@ -27,10 +27,8 @@ public class ResizeProfilingBenchmarks : MeasureFixture
             this.ExecutionCount,
             () =>
                 {
-                    using (Image<Rgba32> image = new(this.configuration, width, height))
-                    {
-                        image.Mutate(x => x.Resize(width / 5, height / 5));
-                    }
+                    using Image<Rgba32> image = new(this.configuration, width, height);
+                    image.Mutate(x => x.Resize(width / 5, height / 5));
                 });
     }
 }

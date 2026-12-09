@@ -36,13 +36,11 @@ public partial class Buffer2DTests
     {
         this.MemoryAllocator.BufferCapacityInBytes = sizeof(TestStructs.Foo) * bufferCapacity;
 
-        using (Buffer2D<TestStructs.Foo> buffer = this.MemoryAllocator.Allocate2D<TestStructs.Foo>(width, height))
-        {
-            Assert.Equal(width, buffer.Width);
-            Assert.Equal(height, buffer.Height);
-            Assert.Equal(width * height, buffer.FastMemoryGroup.TotalLength);
-            Assert.True(buffer.FastMemoryGroup.BufferLength % width == 0);
-        }
+        using Buffer2D<TestStructs.Foo> buffer = this.MemoryAllocator.Allocate2D<TestStructs.Foo>(width, height);
+        Assert.Equal(width, buffer.Width);
+        Assert.Equal(height, buffer.Height);
+        Assert.Equal(width * height, buffer.FastMemoryGroup.TotalLength);
+        Assert.Equal(0, buffer.FastMemoryGroup.BufferLength % width);
     }
 
     [Theory]
@@ -72,7 +70,8 @@ public partial class Buffer2DTests
             200,
             200,
             preferContiguosImageBuffers: true);
-        Assert.Equal(1, buffer.FastMemoryGroup.Count);
+
+        Assert.Single(buffer.FastMemoryGroup);
         Assert.Equal(200 * 200, buffer.FastMemoryGroup.TotalLength);
     }
 
@@ -92,13 +91,11 @@ public partial class Buffer2DTests
     [Fact]
     public void CreateClean()
     {
-        using (Buffer2D<int> buffer = this.MemoryAllocator.Allocate2D<int>(42, 42, AllocationOptions.Clean))
+        using Buffer2D<int> buffer = this.MemoryAllocator.Allocate2D<int>(42, 42, AllocationOptions.Clean);
+        Span<int> span = buffer.DangerousGetSingleSpan();
+        for (int j = 0; j < span.Length; j++)
         {
-            Span<int> span = buffer.DangerousGetSingleSpan();
-            for (int j = 0; j < span.Length; j++)
-            {
-                Assert.Equal(0, span[j]);
-            }
+            Assert.Equal(0, span[j]);
         }
     }
 
@@ -114,15 +111,13 @@ public partial class Buffer2DTests
     {
         this.MemoryAllocator.BufferCapacityInBytes = sizeof(TestStructs.Foo) * bufferCapacity;
 
-        using (Buffer2D<TestStructs.Foo> buffer = this.MemoryAllocator.Allocate2D<TestStructs.Foo>(width, height))
-        {
-            Span<TestStructs.Foo> span = buffer.DangerousGetRowSpan(y);
+        using Buffer2D<TestStructs.Foo> buffer = this.MemoryAllocator.Allocate2D<TestStructs.Foo>(width, height);
+        Span<TestStructs.Foo> span = buffer.DangerousGetRowSpan(y);
 
-            Assert.Equal(width, span.Length);
+        Assert.Equal(width, span.Length);
 
-            int expectedSubBufferOffset = (width * y) - (expectedBufferIndex * buffer.FastMemoryGroup.BufferLength);
-            Assert.SpanPointsTo(span, buffer.FastMemoryGroup[expectedBufferIndex], expectedSubBufferOffset);
-        }
+        int expectedSubBufferOffset = (width * y) - (expectedBufferIndex * buffer.FastMemoryGroup.BufferLength);
+        Assert.SpanPointsTo(span, buffer.FastMemoryGroup[expectedBufferIndex], expectedSubBufferOffset);
     }
 
     [Theory]
@@ -202,7 +197,7 @@ public partial class Buffer2DTests
         }
     }
 
-    public static TheoryData<int, int, int, int> GetRowSpanY_OutOfRange_Data = new()
+    public static readonly TheoryData<int, int, int, int> GetRowSpanY_OutOfRange_Data = new()
     {
         { Big, 10, 8, -1 },
         { Big, 10, 8, 8 },
@@ -221,7 +216,7 @@ public partial class Buffer2DTests
         Assert.True(ex is ArgumentOutOfRangeException || ex is IndexOutOfRangeException);
     }
 
-    public static TheoryData<int, int, int, int, int> Indexer_OutOfRange_Data = new()
+    public static readonly TheoryData<int, int, int, int, int> Indexer_OutOfRange_Data = new()
     {
         { Big, 10, 8, 1, -1 },
         { Big, 10, 8, 1, 8 },
@@ -254,19 +249,17 @@ public partial class Buffer2DTests
     {
         this.MemoryAllocator.BufferCapacityInBytes = sizeof(TestStructs.Foo) * bufferCapacity;
 
-        using (Buffer2D<TestStructs.Foo> buffer = this.MemoryAllocator.Allocate2D<TestStructs.Foo>(width, height))
-        {
-            int bufferIndex = (width * y) / buffer.FastMemoryGroup.BufferLength;
-            int subBufferStart = (width * y) - (bufferIndex * buffer.FastMemoryGroup.BufferLength);
+        using Buffer2D<TestStructs.Foo> buffer = this.MemoryAllocator.Allocate2D<TestStructs.Foo>(width, height);
+        int bufferIndex = (width * y) / buffer.FastMemoryGroup.BufferLength;
+        int subBufferStart = (width * y) - (bufferIndex * buffer.FastMemoryGroup.BufferLength);
 
-            Span<TestStructs.Foo> span = buffer.FastMemoryGroup[bufferIndex].Span.Slice(subBufferStart);
+        Span<TestStructs.Foo> span = buffer.FastMemoryGroup[bufferIndex].Span.Slice(subBufferStart);
 
-            ref TestStructs.Foo actual = ref buffer[x, y];
+        ref TestStructs.Foo actual = ref buffer[x, y];
 
-            ref TestStructs.Foo expected = ref span[x];
+        ref TestStructs.Foo expected = ref span[x];
 
-            Assert.True(Unsafe.AreSame(ref expected, ref actual));
-        }
+        Assert.True(Unsafe.AreSame(ref expected, ref actual));
     }
 
     [Theory]
@@ -279,21 +272,19 @@ public partial class Buffer2DTests
     public void CopyColumns(int width, int height, int startIndex, int destIndex, int columnCount)
     {
         Random rnd = new(123);
-        using (Buffer2D<float> b = this.MemoryAllocator.Allocate2D<float>(width, height))
+        using Buffer2D<float> b = this.MemoryAllocator.Allocate2D<float>(width, height);
+        rnd.RandomFill(b.DangerousGetSingleSpan(), 0, 1);
+
+        b.DangerousCopyColumns(startIndex, destIndex, columnCount);
+
+        for (int y = 0; y < b.Height; y++)
         {
-            rnd.RandomFill(b.DangerousGetSingleSpan(), 0, 1);
+            Span<float> row = b.DangerousGetRowSpan(y);
 
-            b.DangerousCopyColumns(startIndex, destIndex, columnCount);
+            Span<float> s = row.Slice(startIndex, columnCount);
+            Span<float> d = row.Slice(destIndex, columnCount);
 
-            for (int y = 0; y < b.Height; y++)
-            {
-                Span<float> row = b.DangerousGetRowSpan(y);
-
-                Span<float> s = row.Slice(startIndex, columnCount);
-                Span<float> d = row.Slice(destIndex, columnCount);
-
-                Xunit.Assert.True(s.SequenceEqual(d));
-            }
+            Xunit.Assert.True(s.SequenceEqual(d));
         }
     }
 
@@ -301,22 +292,20 @@ public partial class Buffer2DTests
     public void CopyColumns_InvokeMultipleTimes()
     {
         Random rnd = new(123);
-        using (Buffer2D<float> b = this.MemoryAllocator.Allocate2D<float>(100, 100))
+        using Buffer2D<float> b = this.MemoryAllocator.Allocate2D<float>(100, 100);
+        rnd.RandomFill(b.DangerousGetSingleSpan(), 0, 1);
+
+        b.DangerousCopyColumns(0, 50, 22);
+        b.DangerousCopyColumns(0, 50, 22);
+
+        for (int y = 0; y < b.Height; y++)
         {
-            rnd.RandomFill(b.DangerousGetSingleSpan(), 0, 1);
+            Span<float> row = b.DangerousGetRowSpan(y);
 
-            b.DangerousCopyColumns(0, 50, 22);
-            b.DangerousCopyColumns(0, 50, 22);
+            Span<float> s = row.Slice(0, 22);
+            Span<float> d = row.Slice(50, 22);
 
-            for (int y = 0; y < b.Height; y++)
-            {
-                Span<float> row = b.DangerousGetRowSpan(y);
-
-                Span<float> s = row.Slice(0, 22);
-                Span<float> d = row.Slice(50, 22);
-
-                Xunit.Assert.True(s.SequenceEqual(d));
-            }
+            Xunit.Assert.True(s.SequenceEqual(d));
         }
     }
 

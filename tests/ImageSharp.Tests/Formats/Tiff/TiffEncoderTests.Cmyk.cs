@@ -135,8 +135,8 @@ public partial class TiffEncoderTests
                     SkipMetadata = true
                 };
 
-                using MemoryStream encoded = new();
-                source.Save(encoded, encoder);
+                using MemoryStream encoded = new(File.ReadAllBytes(provider.Utility.SaveTestOutputFile(
+                    source, "tiff", encoder, $"Output_Cmyk_{depth}_{compression}")));
                 encoded.Position = 0;
                 using Image<RgbaVector> expected = ReferenceDecoder.Decode<RgbaVector>(DecoderOptions.Default, encoded);
                 encoded.Position = 0;
@@ -158,8 +158,6 @@ public partial class TiffEncoderTests
                     // Inspect the stored inks too. Two decoders could agree even if the encoder skipped its return transform.
                     AssertCmykSamples(source, encoded.ToArray(), exif, depth, profile);
                 }
-
-                source.DebugSave(provider, testOutputDetails: $"Output_Cmyk_{depth}_{compression}", extension: "tiff", encoder: encoder);
             }
         }
 

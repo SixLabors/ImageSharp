@@ -241,7 +241,7 @@ public partial class UniformUnmanagedMemoryPoolTests
     public static readonly bool IsNotMacOS = !TestEnvironment.IsMacOS;
 
     // TODO: Investigate macOS failures
-    [ConditionalTheory(nameof(IsNotMacOS))]
+    [ConditionalTheory(typeof(UniformUnmanagedMemoryPoolTests), nameof(IsNotMacOS))]
     [InlineData(false)]
     [InlineData(true)]
     public void RentReturnRelease_SubsequentRentReturnsDifferentHandles(bool multiple)

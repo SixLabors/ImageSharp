@@ -346,12 +346,16 @@ public class RgbAndXybConversionTest
             // Native values describe the direct linear-RGB kernel checked above. The public converter also
             // applies RGB-to-XYZ and XYZ-to-RGB matrices. Use its existing conversion bound for that complete path.
             Rgb actualScalar = converter.Convert<Xyb, Rgb>(source[i]);
-            Assert.True(ConverterComparer.Equals(expectedColor, actualScalar) || ConverterComparer.Equals(unfusedColor, actualScalar),
-                $"Intensity {transform.IntensityTarget:R}; input {source[i]}; "
-                + $"fused {expectedColor.ToScaledVector4()}; unfused {unfusedColor.ToScaledVector4()}; scalar {actualScalar.ToScaledVector4()}.");
-            Assert.True(ConverterComparer.Equals(expectedColor, destination[i]) || ConverterComparer.Equals(unfusedColor, destination[i]),
-                $"Intensity {transform.IntensityTarget:R}; input {source[i]}; "
-                + $"fused {expectedColor.ToScaledVector4()}; unfused {unfusedColor.ToScaledVector4()}; bulk {destination[i].ToScaledVector4()}.");
+            string context = $"Intensity {transform.IntensityTarget:R}; input {source[i]}; "
+                + $"fused {expectedColor.ToScaledVector4()}; unfused {unfusedColor.ToScaledVector4()}";
+
+            Assert.True(
+                ConverterComparer.Equals(expectedColor, actualScalar) || ConverterComparer.Equals(unfusedColor, actualScalar),
+                $"{context}; scalar {actualScalar.ToScaledVector4()}.");
+
+            Assert.True(
+                ConverterComparer.Equals(expectedColor, destination[i]) || ConverterComparer.Equals(unfusedColor, destination[i]),
+                $"{context}; bulk {destination[i].ToScaledVector4()}.");
         }
 
         Assert.Equal(sentinel, destination[^1]);
@@ -381,7 +385,8 @@ public class RgbAndXybConversionTest
         // Keep the strict component bound here for scalar arithmetic and every available SIMD width.
         operation.Invoke(sample.X, sample.Y, sample.B, out float r, out float g, out float b);
         Rgb scalar = new(r, g, b);
-        Assert.True(ComponentComparer.Equals(expected, scalar) || ComponentComparer.Equals(unfused, scalar),
+        Assert.True(
+            ComponentComparer.Equals(expected, scalar) || ComponentComparer.Equals(unfused, scalar),
             $"Input {sample}; fused {expected}; unfused {unfused}; direct scalar {scalar}.");
 
         // Each register repeats one component across independent pixels. Check every output lane;
@@ -389,13 +394,18 @@ public class RgbAndXybConversionTest
         if (Vector512.IsHardwareAccelerated)
         {
             operation.Invoke(
-                Vector512.Create(sample.X), Vector512.Create(sample.Y), Vector512.Create(sample.B),
-                out Vector512<float> red, out Vector512<float> green, out Vector512<float> blue);
+                Vector512.Create(sample.X),
+                Vector512.Create(sample.Y),
+                Vector512.Create(sample.B),
+                out Vector512<float> red,
+                out Vector512<float> green,
+                out Vector512<float> blue);
 
             for (int lane = 0; lane < Vector512<float>.Count; lane++)
             {
                 Rgb actual = new(red.GetElement(lane), green.GetElement(lane), blue.GetElement(lane));
-                Assert.True(ComponentComparer.Equals(expected, actual) || ComponentComparer.Equals(unfused, actual),
+                Assert.True(
+                    ComponentComparer.Equals(expected, actual) || ComponentComparer.Equals(unfused, actual),
                     $"Input {sample}; fused {expected}; unfused {unfused}; direct Vector512 lane {lane}: {actual}.");
             }
         }
@@ -403,13 +413,18 @@ public class RgbAndXybConversionTest
         if (Vector256.IsHardwareAccelerated)
         {
             operation.Invoke(
-                Vector256.Create(sample.X), Vector256.Create(sample.Y), Vector256.Create(sample.B),
-                out Vector256<float> red, out Vector256<float> green, out Vector256<float> blue);
+                Vector256.Create(sample.X),
+                Vector256.Create(sample.Y),
+                Vector256.Create(sample.B),
+                out Vector256<float> red,
+                out Vector256<float> green,
+                out Vector256<float> blue);
 
             for (int lane = 0; lane < Vector256<float>.Count; lane++)
             {
                 Rgb actual = new(red.GetElement(lane), green.GetElement(lane), blue.GetElement(lane));
-                Assert.True(ComponentComparer.Equals(expected, actual) || ComponentComparer.Equals(unfused, actual),
+                Assert.True(
+                    ComponentComparer.Equals(expected, actual) || ComponentComparer.Equals(unfused, actual),
                     $"Input {sample}; fused {expected}; unfused {unfused}; direct Vector256 lane {lane}: {actual}.");
             }
         }
@@ -417,13 +432,18 @@ public class RgbAndXybConversionTest
         if (Vector128.IsHardwareAccelerated)
         {
             operation.Invoke(
-                Vector128.Create(sample.X), Vector128.Create(sample.Y), Vector128.Create(sample.B),
-                out Vector128<float> red, out Vector128<float> green, out Vector128<float> blue);
+                Vector128.Create(sample.X),
+                Vector128.Create(sample.Y),
+                Vector128.Create(sample.B),
+                out Vector128<float> red,
+                out Vector128<float> green,
+                out Vector128<float> blue);
 
             for (int lane = 0; lane < Vector128<float>.Count; lane++)
             {
                 Rgb actual = new(red.GetElement(lane), green.GetElement(lane), blue.GetElement(lane));
-                Assert.True(ComponentComparer.Equals(expected, actual) || ComponentComparer.Equals(unfused, actual),
+                Assert.True(
+                    ComponentComparer.Equals(expected, actual) || ComponentComparer.Equals(unfused, actual),
                     $"Input {sample}; fused {expected}; unfused {unfused}; direct Vector128 lane {lane}: {actual}.");
             }
         }
@@ -536,8 +556,10 @@ public class RgbAndXybConversionTest
                 Assert.Equal(expectedXyb, forward.Convert<Rgb, Xyb>(rgbSource[i]), ConverterComparer);
                 Assert.Equal(expectedXyb, encoded[i], ConverterComparer);
                 Rgb actualRgb = inverse.Convert<Xyb, Rgb>(xybSource[i]);
-                Assert.True(ConverterComparer.Equals(expectedRgb, actualRgb),
+                Assert.True(
+                    ConverterComparer.Equals(expectedRgb, actualRgb),
                     $"Space {space}; input {xybSource[i]}; expected {expectedRgb.ToScaledVector4()}; scalar {actualRgb.ToScaledVector4()}.");
+
                 Assert.Equal(expectedRgb, decoded[i], ConverterComparer);
             }
 

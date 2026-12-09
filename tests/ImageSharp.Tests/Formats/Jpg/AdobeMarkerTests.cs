@@ -45,8 +45,8 @@ public class AdobeMarkerTests
     [Fact]
     public void MarkerEqualityIsCorrect()
     {
-        AdobeMarker.TryParse(this.bytes, out AdobeMarker marker);
-        AdobeMarker.TryParse(this.bytes, out AdobeMarker marker2);
+        Assert.True(AdobeMarker.TryParse(this.bytes, out AdobeMarker marker));
+        Assert.True(AdobeMarker.TryParse(this.bytes, out AdobeMarker marker2));
 
         Assert.True(marker.Equals(marker2));
     }
@@ -54,8 +54,8 @@ public class AdobeMarkerTests
     [Fact]
     public void MarkerInEqualityIsCorrect()
     {
-        AdobeMarker.TryParse(this.bytes, out AdobeMarker marker);
-        AdobeMarker.TryParse(this.bytes2, out AdobeMarker marker2);
+        Assert.True(AdobeMarker.TryParse(this.bytes, out AdobeMarker marker));
+        Assert.True(AdobeMarker.TryParse(this.bytes2, out AdobeMarker marker2));
 
         Assert.False(marker.Equals(marker2));
     }
@@ -63,8 +63,8 @@ public class AdobeMarkerTests
     [Fact]
     public void MarkerHashCodeIsReplicable()
     {
-        AdobeMarker.TryParse(this.bytes, out AdobeMarker marker);
-        AdobeMarker.TryParse(this.bytes, out AdobeMarker marker2);
+        Assert.True(AdobeMarker.TryParse(this.bytes, out AdobeMarker marker));
+        Assert.True(AdobeMarker.TryParse(this.bytes, out AdobeMarker marker2));
 
         Assert.True(marker.GetHashCode().Equals(marker2.GetHashCode()));
     }
@@ -72,8 +72,8 @@ public class AdobeMarkerTests
     [Fact]
     public void MarkerHashCodeIsUnique()
     {
-        AdobeMarker.TryParse(this.bytes, out AdobeMarker marker);
-        AdobeMarker.TryParse(this.bytes2, out AdobeMarker marker2);
+        Assert.True(AdobeMarker.TryParse(this.bytes, out AdobeMarker marker));
+        Assert.True(AdobeMarker.TryParse(this.bytes2, out AdobeMarker marker2));
 
         Assert.False(marker.GetHashCode().Equals(marker2.GetHashCode()));
     }

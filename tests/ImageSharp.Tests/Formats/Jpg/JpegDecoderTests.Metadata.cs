@@ -105,7 +105,7 @@ public partial class JpegDecoderTests
     {
         TestFile testFile = TestFile.Create(imagePath);
         using MemoryStream stream = new(testFile.Bytes, false);
-        ImageInfo image = await JpegDecoder.Instance.IdentifyAsync(DecoderOptions.Default, stream);
+        ImageInfo image = await JpegDecoder.Instance.IdentifyAsync(DecoderOptions.Default, stream, TestContext.Current.CancellationToken);
         ImageMetadata meta = image.Metadata;
         Assert.Equal(xResolution, meta.HorizontalResolution);
         Assert.Equal(yResolution, meta.VerticalResolution);
@@ -140,7 +140,7 @@ public partial class JpegDecoderTests
     {
         TestFile testFile = TestFile.Create(imagePath);
         using MemoryStream stream = new(testFile.Bytes, false);
-        using Image image = await JpegDecoder.Instance.DecodeAsync(DecoderOptions.Default, stream);
+        using Image image = await JpegDecoder.Instance.DecodeAsync(DecoderOptions.Default, stream, TestContext.Current.CancellationToken);
         JpegMetadata meta = image.Metadata.GetJpegMetadata();
         Assert.Equal(quality, meta.Quality);
     }
@@ -208,7 +208,6 @@ public partial class JpegDecoderTests
                 imageInfo =>
                 {
                     Assert.NotNull(imageInfo);
-                    Assert.NotNull(imageInfo.PixelType);
                     Assert.Equal(expectedPixelSize, imageInfo.PixelType.BitsPerPixel);
 
                     ExifProfile exifProfile = imageInfo.Metadata.ExifProfile;
@@ -244,7 +243,6 @@ public partial class JpegDecoderTests
                 imageInfo =>
                 {
                     Assert.NotNull(imageInfo);
-                    Assert.NotNull(imageInfo.PixelType);
 
                     // When full Image<TPixel> decoding is performed, BitsPerPixel will match TPixel
                     int bpp32 = Unsafe.SizeOf<Rgba32>() * 8;
@@ -440,7 +438,7 @@ public partial class JpegDecoderTests
         using Image<TPixel> image = provider.GetImage(JpegDecoder.Instance);
         JpegMetadata metadata = image.Metadata.GetJpegMetadata();
 
-        Assert.Equal(1, metadata.Comments.Count);
+        Assert.Single(metadata.Comments);
         Assert.Equal(expectedComment, metadata.Comments.ElementAtOrDefault(0).ToString());
         image.DebugSave(provider);
         image.CompareToOriginal(provider);

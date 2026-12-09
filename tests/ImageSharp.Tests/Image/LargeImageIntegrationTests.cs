@@ -68,7 +68,7 @@ public class LargeImageIntegrationTests
 
             using Image<Rgba32> image = Image.Load<Rgba32>(options, path);
             File.Delete(path);
-            Assert.Equal(1, image.GetPixelMemoryGroup().Count);
+            Assert.Single(image.GetPixelMemoryGroup());
         }
     }
 

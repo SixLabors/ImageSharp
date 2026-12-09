@@ -108,7 +108,8 @@ public partial class ImageTests
 
                 if (remainder != 0)
                 {
-                    ThrowHelper.ThrowArgumentException("The input index doesn't result in an aligned item access",
+                    ThrowHelper.ThrowArgumentException(
+                        "The input index doesn't result in an aligned item access",
                         nameof(elementIndex));
                 }
 
@@ -130,15 +131,13 @@ public partial class ImageTests
             Rgba32[] array = new Rgba32[25];
             Memory<Rgba32> memory = new(array);
 
-            using (Image<Rgba32> image = Image.WrapMemory(cfg, memory, 5, 5, metaData))
-            {
-                Assert.True(image.DangerousTryGetSinglePixelMemory(out Memory<Rgba32> imageMem));
-                ref Rgba32 pixel0 = ref imageMem.Span[0];
-                Assert.True(Unsafe.AreSame(ref array[0], ref pixel0));
+            using Image<Rgba32> image = Image.WrapMemory(cfg, memory, 5, 5, metaData);
+            Assert.True(image.DangerousTryGetSinglePixelMemory(out Memory<Rgba32> imageMem));
+            ref Rgba32 pixel0 = ref imageMem.Span[0];
+            Assert.True(Unsafe.AreSame(ref array[0], ref pixel0));
 
-                Assert.Equal(cfg, image.Configuration);
-                Assert.Equal(metaData, image.Metadata);
-            }
+            Assert.Equal(cfg, image.Configuration);
+            Assert.Equal(metaData, image.Metadata);
         }
 
         [Fact]
@@ -252,42 +251,40 @@ public partial class ImageTests
                 return;
             }
 
-            using (Bitmap bmp = new(51, 23))
+            using Bitmap bmp = new(51, 23);
+            using (BitmapMemoryManager memoryManager = new(bmp))
             {
-                using (BitmapMemoryManager memoryManager = new(bmp))
-                {
-                    Memory<Bgra32> memory = memoryManager.Memory;
-                    Bgra32 bg = Color.Red.ToPixel<Bgra32>();
-                    Bgra32 fg = Color.Green.ToPixel<Bgra32>();
+                Memory<Bgra32> memory = memoryManager.Memory;
+                Bgra32 bg = Color.Red.ToPixel<Bgra32>();
+                Bgra32 fg = Color.Green.ToPixel<Bgra32>();
 
-                    using (Image<Bgra32> image = Image.WrapMemory(memory, bmp.Width, bmp.Height))
+                using (Image<Bgra32> image = Image.WrapMemory(memory, bmp.Width, bmp.Height))
+                {
+                    Assert.Equal(memory, image.GetRootFramePixelBuffer().DangerousGetSingleMemory());
+                    image.GetPixelMemoryGroup().Fill(bg);
+
+                    image.ProcessPixelRows(accessor =>
                     {
-                        Assert.Equal(memory, image.GetRootFramePixelBuffer().DangerousGetSingleMemory());
-                        image.GetPixelMemoryGroup().Fill(bg);
-
-                        image.ProcessPixelRows(accessor =>
+                        for (int i = 10; i < 20; i++)
                         {
-                            for (int i = 10; i < 20; i++)
-                            {
-                                accessor.GetRowSpan(i).Slice(10, 10).Fill(fg);
-                            }
-                        });
-                    }
-
-                    Assert.False(memoryManager.IsDisposed);
+                            accessor.GetRowSpan(i).Slice(10, 10).Fill(fg);
+                        }
+                    });
                 }
 
-                if (!Directory.Exists(TestEnvironment.ActualOutputDirectoryFullPath))
-                {
-                    Directory.CreateDirectory(TestEnvironment.ActualOutputDirectoryFullPath);
-                }
-
-                string fn = System.IO.Path.Combine(
-                    TestEnvironment.ActualOutputDirectoryFullPath,
-                    $"{nameof(this.WrapSystemDrawingBitmap_WhenObserved)}.bmp");
-
-                bmp.Save(fn, ImageFormat.Bmp);
+                Assert.False(memoryManager.IsDisposed);
             }
+
+            if (!Directory.Exists(TestEnvironment.ActualOutputDirectoryFullPath))
+            {
+                Directory.CreateDirectory(TestEnvironment.ActualOutputDirectoryFullPath);
+            }
+
+            string fn = System.IO.Path.Combine(
+                TestEnvironment.ActualOutputDirectoryFullPath,
+                $"{nameof(this.WrapSystemDrawingBitmap_WhenObserved)}.bmp");
+
+            bmp.Save(fn, ImageFormat.Bmp);
         }
 
         [Fact]
@@ -298,33 +295,31 @@ public partial class ImageTests
                 return;
             }
 
-            using (Bitmap bmp = new(51, 23))
+            using Bitmap bmp = new(51, 23);
+            BitmapMemoryManager memoryManager = new(bmp);
+            Bgra32 bg = Color.Red.ToPixel<Bgra32>();
+            Bgra32 fg = Color.Green.ToPixel<Bgra32>();
+
+            using (Image<Bgra32> image = Image.WrapMemory(memoryManager, bmp.Width, bmp.Height))
             {
-                BitmapMemoryManager memoryManager = new(bmp);
-                Bgra32 bg = Color.Red.ToPixel<Bgra32>();
-                Bgra32 fg = Color.Green.ToPixel<Bgra32>();
-
-                using (Image<Bgra32> image = Image.WrapMemory(memoryManager, bmp.Width, bmp.Height))
+                Assert.Equal(memoryManager.Memory, image.GetRootFramePixelBuffer().DangerousGetSingleMemory());
+                image.GetPixelMemoryGroup().Fill(bg);
+                image.ProcessPixelRows(accessor =>
                 {
-                    Assert.Equal(memoryManager.Memory, image.GetRootFramePixelBuffer().DangerousGetSingleMemory());
-                    image.GetPixelMemoryGroup().Fill(bg);
-                    image.ProcessPixelRows(accessor =>
+                    for (int i = 10; i < 20; i++)
                     {
-                        for (int i = 10; i < 20; i++)
-                        {
-                            accessor.GetRowSpan(i).Slice(10, 10).Fill(fg);
-                        }
-                    });
-                }
-
-                Assert.True(memoryManager.IsDisposed);
-
-                string fn = System.IO.Path.Combine(
-                    TestEnvironment.ActualOutputDirectoryFullPath,
-                    $"{nameof(this.WrapSystemDrawingBitmap_WhenOwned)}.bmp");
-
-                bmp.Save(fn, ImageFormat.Bmp);
+                        accessor.GetRowSpan(i).Slice(10, 10).Fill(fg);
+                    }
+                });
             }
+
+            Assert.True(memoryManager.IsDisposed);
+
+            string fn = System.IO.Path.Combine(
+                TestEnvironment.ActualOutputDirectoryFullPath,
+                $"{nameof(this.WrapSystemDrawingBitmap_WhenOwned)}.bmp");
+
+            bmp.Save(fn, ImageFormat.Bmp);
         }
 
         [Fact]
@@ -336,15 +331,13 @@ public partial class ImageTests
             byte[] array = new byte[25 * Unsafe.SizeOf<Rgba32>()];
             Memory<byte> memory = new(array);
 
-            using (Image<Rgba32> image = Image.WrapMemory<Rgba32>(cfg, memory, 5, 5, metaData))
-            {
-                Assert.True(image.DangerousTryGetSinglePixelMemory(out Memory<Rgba32> imageMem));
-                ref Rgba32 pixel0 = ref imageMem.Span[0];
-                Assert.True(Unsafe.AreSame(ref Unsafe.As<byte, Rgba32>(ref array[0]), ref pixel0));
+            using Image<Rgba32> image = Image.WrapMemory<Rgba32>(cfg, memory, 5, 5, metaData);
+            Assert.True(image.DangerousTryGetSinglePixelMemory(out Memory<Rgba32> imageMem));
+            ref Rgba32 pixel0 = ref imageMem.Span[0];
+            Assert.True(Unsafe.AreSame(ref Unsafe.As<byte, Rgba32>(ref array[0]), ref pixel0));
 
-                Assert.Equal(cfg, image.Configuration);
-                Assert.Equal(metaData, image.Metadata);
-            }
+            Assert.Equal(cfg, image.Configuration);
+            Assert.Equal(metaData, image.Metadata);
         }
 
         [Fact]
@@ -355,46 +348,45 @@ public partial class ImageTests
                 return;
             }
 
-            using (Bitmap bmp = new(51, 23))
+            using Bitmap bmp = new(51, 23);
+            using (BitmapMemoryManager memoryManager = new(bmp))
             {
-                using (BitmapMemoryManager memoryManager = new(bmp))
+                Memory<Bgra32> pixelMemory = memoryManager.Memory;
+                Memory<byte> byteMemory = new CastMemoryManager<Bgra32, byte>(pixelMemory).Memory;
+                Bgra32 bg = Color.Red.ToPixel<Bgra32>();
+                Bgra32 fg = Color.Green.ToPixel<Bgra32>();
+
+                using (Image<Bgra32> image = Image.WrapMemory<Bgra32>(byteMemory, bmp.Width, bmp.Height))
                 {
-                    Memory<Bgra32> pixelMemory = memoryManager.Memory;
-                    Memory<byte> byteMemory = new CastMemoryManager<Bgra32, byte>(pixelMemory).Memory;
-                    Bgra32 bg = Color.Red.ToPixel<Bgra32>();
-                    Bgra32 fg = Color.Green.ToPixel<Bgra32>();
+                    Span<Bgra32> pixelSpan = pixelMemory.Span;
+                    Span<Bgra32> imageSpan = image.GetRootFramePixelBuffer().DangerousGetSingleMemory().Span;
 
-                    using (Image<Bgra32> image = Image.WrapMemory<Bgra32>(byteMemory, bmp.Width, bmp.Height))
+                    // We can't compare the two Memory<T> instances directly as they wrap different memory managers.
+                    // To check that the underlying data matches, we can just manually check their lenth, and the
+                    // fact that a reference to the first pixel in both spans is actually the same memory location.
+                    Assert.Equal(pixelSpan.Length, imageSpan.Length);
+                    Assert.True(Unsafe.AreSame(
+                        ref pixelSpan.GetPinnableReference(),
+                        ref imageSpan.GetPinnableReference()));
+
+                    image.GetPixelMemoryGroup().Fill(bg);
+                    image.ProcessPixelRows(accessor =>
                     {
-                        Span<Bgra32> pixelSpan = pixelMemory.Span;
-                        Span<Bgra32> imageSpan = image.GetRootFramePixelBuffer().DangerousGetSingleMemory().Span;
-
-                        // We can't compare the two Memory<T> instances directly as they wrap different memory managers.
-                        // To check that the underlying data matches, we can just manually check their lenth, and the
-                        // fact that a reference to the first pixel in both spans is actually the same memory location.
-                        Assert.Equal(pixelSpan.Length, imageSpan.Length);
-                        Assert.True(Unsafe.AreSame(ref pixelSpan.GetPinnableReference(),
-                            ref imageSpan.GetPinnableReference()));
-
-                        image.GetPixelMemoryGroup().Fill(bg);
-                        image.ProcessPixelRows(accessor =>
+                        for (int i = 10; i < 20; i++)
                         {
-                            for (int i = 10; i < 20; i++)
-                            {
-                                accessor.GetRowSpan(i).Slice(10, 10).Fill(fg);
-                            }
-                        });
-                    }
-
-                    Assert.False(memoryManager.IsDisposed);
+                            accessor.GetRowSpan(i).Slice(10, 10).Fill(fg);
+                        }
+                    });
                 }
 
-                string fn = System.IO.Path.Combine(
-                    TestEnvironment.ActualOutputDirectoryFullPath,
-                    $"{nameof(this.WrapSystemDrawingBitmap_WhenObserved)}.bmp");
-
-                bmp.Save(fn, ImageFormat.Bmp);
+                Assert.False(memoryManager.IsDisposed);
             }
+
+            string fn = System.IO.Path.Combine(
+                TestEnvironment.ActualOutputDirectoryFullPath,
+                $"{nameof(this.WrapSystemDrawingBitmap_WhenObserved)}.bmp");
+
+            bmp.Save(fn, ImageFormat.Bmp);
         }
 
         [Theory]
@@ -438,19 +430,17 @@ public partial class ImageTests
 
             fixed (void* ptr = array)
             {
-                using (Image<Rgba32> image = Image.WrapMemory<Rgba32>(cfg, ptr, size * sizeof(Rgba32), width, height, metaData))
-                {
-                    Assert.True(image.DangerousTryGetSinglePixelMemory(out Memory<Rgba32> imageMem));
-                    Span<Rgba32> imageSpan = imageMem.Span;
-                    Span<Rgba32> sourceSpan = array.AsSpan(0, width * height);
-                    ref Rgba32 pixel0 = ref imageSpan[0];
-                    Assert.True(Unsafe.AreSame(ref sourceSpan[0], ref pixel0));
-                    ref Rgba32 pixel_1 = ref imageSpan[imageSpan.Length - 1];
-                    Assert.True(Unsafe.AreSame(ref sourceSpan[sourceSpan.Length - 1], ref pixel_1));
+                using Image<Rgba32> image = Image.WrapMemory<Rgba32>(cfg, ptr, size * sizeof(Rgba32), width, height, metaData);
+                Assert.True(image.DangerousTryGetSinglePixelMemory(out Memory<Rgba32> imageMem));
+                Span<Rgba32> imageSpan = imageMem.Span;
+                Span<Rgba32> sourceSpan = array.AsSpan(0, width * height);
+                ref Rgba32 pixel0 = ref imageSpan[0];
+                Assert.True(Unsafe.AreSame(ref sourceSpan[0], ref pixel0));
+                ref Rgba32 pixel_1 = ref imageSpan[imageSpan.Length - 1];
+                Assert.True(Unsafe.AreSame(ref sourceSpan[sourceSpan.Length - 1], ref pixel_1));
 
-                    Assert.Equal(cfg, image.Configuration);
-                    Assert.Equal(metaData, image.Metadata);
-                }
+                Assert.Equal(cfg, image.Configuration);
+                Assert.Equal(metaData, image.Metadata);
             }
         }
 
@@ -462,45 +452,44 @@ public partial class ImageTests
                 return;
             }
 
-            using (Bitmap bmp = new(51, 23))
+            using Bitmap bmp = new(51, 23);
+            using (BitmapMemoryManager memoryManager = new(bmp))
             {
-                using (BitmapMemoryManager memoryManager = new(bmp))
+                Memory<Bgra32> pixelMemory = memoryManager.Memory;
+                Bgra32 bg = Color.Red.ToPixel<Bgra32>();
+                Bgra32 fg = Color.Green.ToPixel<Bgra32>();
+
+                fixed (void* p = pixelMemory.Span)
                 {
-                    Memory<Bgra32> pixelMemory = memoryManager.Memory;
-                    Bgra32 bg = Color.Red.ToPixel<Bgra32>();
-                    Bgra32 fg = Color.Green.ToPixel<Bgra32>();
-
-                    fixed (void* p = pixelMemory.Span)
+                    using (Image<Bgra32> image = Image.WrapMemory<Bgra32>(p, pixelMemory.Length, bmp.Width, bmp.Height))
                     {
-                        using (Image<Bgra32> image = Image.WrapMemory<Bgra32>(p, pixelMemory.Length, bmp.Width, bmp.Height))
+                        Span<Bgra32> pixelSpan = pixelMemory.Span;
+                        Span<Bgra32> imageSpan = image.GetRootFramePixelBuffer().DangerousGetSingleMemory().Span;
+
+                        Assert.Equal(pixelSpan.Length, imageSpan.Length);
+                        Assert.True(Unsafe.AreSame(
+                            ref pixelSpan.GetPinnableReference(),
+                            ref imageSpan.GetPinnableReference()));
+
+                        image.GetPixelMemoryGroup().Fill(bg);
+                        image.ProcessPixelRows(accessor =>
                         {
-                            Span<Bgra32> pixelSpan = pixelMemory.Span;
-                            Span<Bgra32> imageSpan = image.GetRootFramePixelBuffer().DangerousGetSingleMemory().Span;
-
-                            Assert.Equal(pixelSpan.Length, imageSpan.Length);
-                            Assert.True(Unsafe.AreSame(ref pixelSpan.GetPinnableReference(),
-                                ref imageSpan.GetPinnableReference()));
-
-                            image.GetPixelMemoryGroup().Fill(bg);
-                            image.ProcessPixelRows(accessor =>
+                            for (int i = 10; i < 20; i++)
                             {
-                                for (int i = 10; i < 20; i++)
-                                {
-                                    accessor.GetRowSpan(i).Slice(10, 10).Fill(fg);
-                                }
-                            });
-                        }
-
-                        Assert.False(memoryManager.IsDisposed);
+                                accessor.GetRowSpan(i).Slice(10, 10).Fill(fg);
+                            }
+                        });
                     }
+
+                    Assert.False(memoryManager.IsDisposed);
                 }
-
-                string fn = System.IO.Path.Combine(
-                    TestEnvironment.ActualOutputDirectoryFullPath,
-                    $"{nameof(this.WrapSystemDrawingBitmap_WhenObserved)}.bmp");
-
-                bmp.Save(fn, ImageFormat.Bmp);
             }
+
+            string fn = System.IO.Path.Combine(
+                TestEnvironment.ActualOutputDirectoryFullPath,
+                $"{nameof(this.WrapSystemDrawingBitmap_WhenObserved)}.bmp");
+
+            bmp.Save(fn, ImageFormat.Bmp);
         }
 
         [Theory]

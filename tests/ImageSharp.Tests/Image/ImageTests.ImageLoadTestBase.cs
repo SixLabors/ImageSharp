@@ -139,6 +139,8 @@ public partial class ImageTests
             {
                 this.dataStreamLazy.Value.Dispose();
             }
+
+            GC.SuppressFinalize(this);
         }
 
         protected virtual Stream CreateStream() => this.TestFormat.CreateStream(this.Marker);

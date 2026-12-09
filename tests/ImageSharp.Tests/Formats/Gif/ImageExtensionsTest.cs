@@ -32,7 +32,7 @@ public class ImageExtensionsTest
 
         using (Image<Rgba32> image = new(10, 10))
         {
-            await image.SaveAsGifAsync(file);
+            await image.SaveAsGifAsync(file, TestContext.Current.CancellationToken);
         }
 
         IImageFormat format = Image.DetectFormat(file);
@@ -62,7 +62,7 @@ public class ImageExtensionsTest
 
         using (Image<Rgba32> image = new(10, 10))
         {
-            await image.SaveAsGifAsync(file, new GifEncoder());
+            await image.SaveAsGifAsync(file, new GifEncoder(), TestContext.Current.CancellationToken);
         }
 
         IImageFormat format = Image.DetectFormat(file);
@@ -92,7 +92,7 @@ public class ImageExtensionsTest
 
         using (Image<Rgba32> image = new(10, 10))
         {
-            await image.SaveAsGifAsync(memoryStream);
+            await image.SaveAsGifAsync(memoryStream, TestContext.Current.CancellationToken);
         }
 
         memoryStream.Position = 0;
@@ -124,7 +124,7 @@ public class ImageExtensionsTest
 
         using (Image<Rgba32> image = new(10, 10))
         {
-            await image.SaveAsGifAsync(memoryStream, new GifEncoder());
+            await image.SaveAsGifAsync(memoryStream, new GifEncoder(), TestContext.Current.CancellationToken);
         }
 
         memoryStream.Position = 0;

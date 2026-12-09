@@ -92,5 +92,6 @@ public class ImageSaveTests : IDisposable
     public void Dispose()
     {
         this.image.Dispose();
+        GC.SuppressFinalize(this);
     }
 }

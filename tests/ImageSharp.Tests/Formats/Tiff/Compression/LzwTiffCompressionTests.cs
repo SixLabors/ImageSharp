@@ -14,14 +14,14 @@ namespace SixLabors.ImageSharp.Tests.Formats.Tiff.Compression;
 [Trait("Format", "Tiff")]
 public class LzwTiffCompressionTests
 {
+    // The codes are Clear, 1, 2, 42, 260, 261, 262, 3, 4 and EOI. Ten 9-bit codes use 90 bits, so the output is 12 bytes.
     [Theory]
-    [InlineData(new byte[] { 1, 2, 42, 42, 42, 42, 42, 42, 42, 42, 42, 42, 3, 4 }, new byte[] { 128, 0, 64, 66, 168, 36, 22, 12, 3, 2, 64, 64, 0, 0 })] // Repeated bytes
-
+    [InlineData(new byte[] { 1, 2, 42, 42, 42, 42, 42, 42, 42, 42, 42, 42, 3, 4 }, new byte[] { 128, 0, 64, 66, 168, 36, 22, 12, 3, 2, 64, 64 })] // Repeated bytes
     public void Compress_Works(byte[] inputData, byte[] expectedCompressedData)
     {
-        byte[] compressedData = new byte[expectedCompressedData.Length];
-        Stream streamData = CreateCompressedStream(inputData);
-        streamData.Read(compressedData, 0, expectedCompressedData.Length);
+        using BufferedReadStream stream = CreateCompressedStream(inputData);
+        byte[] compressedData = new byte[stream.Length];
+        stream.ReadExactly(compressedData);
 
         Assert.Equal(expectedCompressedData, compressedData);
     }
@@ -52,7 +52,7 @@ public class LzwTiffCompressionTests
             SegmentIntegrityHandling.Strict);
 
         // These codecs return raw TIFF samples; no final pixel region is needed.
-        decompressor.Decompress<Rgba32>(stream, 0, (uint)stream.Length, 1, buffer, default, default);
+        decompressor.Decompress<Rgba32>(stream, 0, (uint)stream.Length, 1, buffer, default, TestContext.Current.CancellationToken);
 
         Assert.Equal(data, buffer);
     }
@@ -86,11 +86,19 @@ public class LzwTiffCompressionTests
 
         if (integrity != SegmentIntegrityHandling.IgnoreImageData)
         {
-            Assert.Throws<InvalidImageContentException>(() => decompressor.Decompress<Rgba32>(stream, 0, (uint)stream.Length, 1, buffer, default, default));
+            Assert.Throws<InvalidImageContentException>(() => decompressor.Decompress<Rgba32>(
+                stream,
+                0,
+                (uint)stream.Length,
+                1,
+                buffer,
+                default,
+                TestContext.Current.CancellationToken));
+
             return;
         }
 
-        decompressor.Decompress<Rgba32>(stream, 0, (uint)stream.Length, 1, buffer, default, default);
+        decompressor.Decompress<Rgba32>(stream, 0, (uint)stream.Length, 1, buffer, default, TestContext.Current.CancellationToken);
 
         Assert.Equal(new byte[] { 1, 2, 3, 0, 0 }, buffer);
     }

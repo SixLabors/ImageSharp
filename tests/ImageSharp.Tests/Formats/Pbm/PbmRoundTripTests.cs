@@ -27,7 +27,7 @@ public class PbmRoundTripTests
         // Act
         using Image originalImage = Image.Load(stream);
         using Image<Rgb24> colorImage = originalImage.CloneAs<Rgb24>();
-        using Image<Rgb24> encodedImage = this.RoundTrip(colorImage);
+        using Image<Rgb24> encodedImage = RoundTrip(colorImage);
 
         // Assert
         Assert.NotNull(encodedImage);
@@ -47,7 +47,7 @@ public class PbmRoundTripTests
 
         // Act
         using Image<Rgb24> originalImage = Image.Load<Rgb24>(stream);
-        using Image<Rgb24> encodedImage = this.RoundTrip(originalImage);
+        using Image<Rgb24> encodedImage = RoundTrip(originalImage);
 
         // Assert
         Assert.NotNull(encodedImage);
@@ -64,7 +64,7 @@ public class PbmRoundTripTests
 
         // Act
         using Image<L16> originalImage = Image.Load<L16>(stream);
-        using Image<L16> encodedImage = this.RoundTrip(originalImage);
+        using Image<L16> encodedImage = RoundTrip(originalImage);
 
         // Assert
         Assert.NotNull(encodedImage);
@@ -81,14 +81,14 @@ public class PbmRoundTripTests
 
         // Act
         using Image<Rgb48> originalImage = Image.Load<Rgb48>(stream);
-        using Image<Rgb48> encodedImage = this.RoundTrip(originalImage);
+        using Image<Rgb48> encodedImage = RoundTrip(originalImage);
 
         // Assert
         Assert.NotNull(encodedImage);
         ImageComparer.Exact.VerifySimilarity(originalImage, encodedImage);
     }
 
-    private Image<TPixel> RoundTrip<TPixel>(Image<TPixel> originalImage)
+    private static Image<TPixel> RoundTrip<TPixel>(Image<TPixel> originalImage)
         where TPixel : unmanaged, IPixel<TPixel>
     {
         using MemoryStream decodedStream = new();

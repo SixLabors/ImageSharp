@@ -58,8 +58,8 @@ public partial class AniEncoderTests
                 }
 
                 IImageEncoder encoder = new AniEncoder { SkipMetadata = skipMetadata };
-                using MemoryStream encoded = new();
-                source.Save(encoded, encoder);
+                using MemoryStream encoded = new(File.ReadAllBytes(provider.Utility.SaveTestOutputFile(
+                    source, "ani", encoder, $"{format}_{compression}_{width}_{skipMetadata}")));
 
                 using Image<Rgb24> actual = Image.Load<Rgb24>(encoded.ToArray());
 
@@ -88,8 +88,6 @@ public partial class AniEncoderTests
 
                     ImageComparer.Exact.VerifySimilarity(expected, actualFrame);
                 }
-
-                source.DebugSave(provider, testOutputDetails: $"{format}_{compression}_{width}_{skipMetadata}", extension: "ani", encoder: encoder);
             }
         }
 

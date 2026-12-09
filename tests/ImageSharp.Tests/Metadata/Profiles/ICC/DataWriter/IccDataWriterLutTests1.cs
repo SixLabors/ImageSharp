@@ -13,7 +13,7 @@ public class IccDataWriterLutTests1
     [MemberData(nameof(IccTestDataLut.ClutTestData), MemberType = typeof(IccTestDataLut))]
     internal void WriteClutAll(byte[] expected, IccClut data, int inChannelCount, int outChannelCount, bool isFloat)
     {
-        using IccDataWriter writer = CreateWriter();
+        using IccDataWriter writer = new();
 
         writer.WriteClut(data);
         byte[] output = writer.GetData();
@@ -25,7 +25,7 @@ public class IccDataWriterLutTests1
     [MemberData(nameof(IccTestDataLut.Clut8TestData), MemberType = typeof(IccTestDataLut))]
     internal void WriteClut8(byte[] expected, IccClut data, int inChannelCount, int outChannelCount, byte[] gridPointCount)
     {
-        using IccDataWriter writer = CreateWriter();
+        using IccDataWriter writer = new();
 
         writer.WriteClut8(data);
         byte[] output = writer.GetData();
@@ -37,7 +37,7 @@ public class IccDataWriterLutTests1
     [MemberData(nameof(IccTestDataLut.Clut16TestData), MemberType = typeof(IccTestDataLut))]
     internal void WriteClut16(byte[] expected, IccClut data, int inChannelCount, int outChannelCount, byte[] gridPointCount)
     {
-        using IccDataWriter writer = CreateWriter();
+        using IccDataWriter writer = new();
 
         writer.WriteClut16(data);
         byte[] output = writer.GetData();
@@ -49,7 +49,7 @@ public class IccDataWriterLutTests1
     [MemberData(nameof(IccTestDataLut.ClutF32TestData), MemberType = typeof(IccTestDataLut))]
     internal void WriteClutF32(byte[] expected, IccClut data, int inChannelCount, int outChannelCount, byte[] gridPointCount)
     {
-        using IccDataWriter writer = CreateWriter();
+        using IccDataWriter writer = new();
 
         writer.WriteClutF32(data);
         byte[] output = writer.GetData();
@@ -61,7 +61,7 @@ public class IccDataWriterLutTests1
     [MemberData(nameof(IccTestDataLut.Lut8TestData), MemberType = typeof(IccTestDataLut))]
     internal void WriteLut8(byte[] expected, IccLut data)
     {
-        using IccDataWriter writer = CreateWriter();
+        using IccDataWriter writer = new();
 
         writer.WriteLut8(data);
         byte[] output = writer.GetData();
@@ -73,13 +73,11 @@ public class IccDataWriterLutTests1
     [MemberData(nameof(IccTestDataLut.Lut16TestData), MemberType = typeof(IccTestDataLut))]
     internal void WriteLut16(byte[] expected, IccLut data, int count)
     {
-        using IccDataWriter writer = CreateWriter();
+        using IccDataWriter writer = new();
 
         writer.WriteLut16(data);
         byte[] output = writer.GetData();
 
         Assert.Equal(expected, output);
     }
-
-    private static IccDataWriter CreateWriter() => new();
 }

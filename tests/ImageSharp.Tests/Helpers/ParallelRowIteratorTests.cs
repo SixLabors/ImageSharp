@@ -26,7 +26,7 @@ public class ParallelRowIteratorTests
     /// <summary>
     /// maxDegreeOfParallelism, minY, maxY, expectedStepLength, expectedLastStepLength
     /// </summary>
-    public static TheoryData<int, int, int, int, int, int> IterateRows_OverMinimumPixelsLimit_Data =
+    public static readonly TheoryData<int, int, int, int, int, int> IterateRows_OverMinimumPixelsLimit_Data =
         new()
         {
             { 1, 0, 100, -1, 100, 1 },
@@ -224,7 +224,7 @@ public class ParallelRowIteratorTests
         Assert.Equal(Enumerable.Repeat(1, rectangle.Height), actualData);
     }
 
-    public static TheoryData<int, int, int, int, int, int, int> IterateRows_WithEffectiveMinimumPixelsLimit_Data =
+    public static readonly TheoryData<int, int, int, int, int, int, int> IterateRows_WithEffectiveMinimumPixelsLimit_Data =
         new()
         {
             { 2, 200, 50, 2, 1, -1, 2 },
@@ -372,47 +372,45 @@ public class ParallelRowIteratorTests
     {
         MemoryAllocator memoryAllocator = Configuration.Default.MemoryAllocator;
 
-        using (Buffer2D<Point> expected = memoryAllocator.Allocate2D<Point>(bufferWidth, bufferHeight, AllocationOptions.Clean))
-        using (Buffer2D<Point> actual = memoryAllocator.Allocate2D<Point>(bufferWidth, bufferHeight, AllocationOptions.Clean))
+        using Buffer2D<Point> expected = memoryAllocator.Allocate2D<Point>(bufferWidth, bufferHeight, AllocationOptions.Clean);
+        using Buffer2D<Point> actual = memoryAllocator.Allocate2D<Point>(bufferWidth, bufferHeight, AllocationOptions.Clean);
+        Rectangle rect = new(rectX, rectY, rectWidth, rectHeight);
+
+        void FillRow(int y, Buffer2D<Point> buffer)
         {
-            Rectangle rect = new(rectX, rectY, rectWidth, rectHeight);
-
-            void FillRow(int y, Buffer2D<Point> buffer)
+            for (int x = rect.Left; x < rect.Right; x++)
             {
-                for (int x = rect.Left; x < rect.Right; x++)
-                {
-                    buffer[x, y] = new Point(x, y);
-                }
+                buffer[x, y] = new Point(x, y);
             }
-
-            // Fill Expected data:
-            for (int y = rectY; y < rect.Bottom; y++)
-            {
-                FillRow(y, expected);
-            }
-
-            // Fill actual data using IterateRows:
-            ParallelExecutionSettings settings = new(maxDegreeOfParallelism, memoryAllocator);
-
-            void RowAction(RowInterval rows)
-            {
-                this.output.WriteLine(rows.ToString());
-                for (int y = rows.Min; y < rows.Max; y++)
-                {
-                    FillRow(y, actual);
-                }
-            }
-
-            TestRowIntervalOperation operation = new(RowAction);
-
-            ParallelRowIterator.IterateRowIntervals(
-                rect,
-                settings,
-                in operation);
-
-            // Assert:
-            TestImageExtensions.CompareBuffers(expected, actual);
         }
+
+        // Fill Expected data:
+        for (int y = rectY; y < rect.Bottom; y++)
+        {
+            FillRow(y, expected);
+        }
+
+        // Fill actual data using IterateRows:
+        ParallelExecutionSettings settings = new(maxDegreeOfParallelism, memoryAllocator);
+
+        void RowAction(RowInterval rows)
+        {
+            this.output.WriteLine(rows.ToString());
+            for (int y = rows.Min; y < rows.Max; y++)
+            {
+                FillRow(y, actual);
+            }
+        }
+
+        TestRowIntervalOperation operation = new(RowAction);
+
+        ParallelRowIterator.IterateRowIntervals(
+            rect,
+            settings,
+            in operation);
+
+        // Assert:
+        TestImageExtensions.CompareBuffers(expected, actual);
     }
 
     [Theory]
@@ -531,7 +529,7 @@ public class ParallelRowIteratorTests
         public TestRowIntervalOperation(Action<RowInterval> action)
             => this.action = action;
 
-        public int GetRequiredBufferLength(Rectangle bounds)
+        public static int GetRequiredBufferLength(Rectangle bounds)
             => bounds.Width;
 
         public void Invoke(in RowInterval rows) => this.action(rows);

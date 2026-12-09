@@ -297,7 +297,7 @@ public class TiffFloatRowTests
             TiffColorDecoder<RgbaVector, TiffFloat32Source, TiffFloatRgbOperator> rgb = new(
                 configuration,
                 new TiffFloat32Source(isBigEndian, hasAlpha: false),
-                new TiffFloatRgbOperator());
+                default(TiffFloatRgbOperator));
 
             rgb.Decode(packedTriplets, pixels, 0, 0, count, 1);
             for (int i = 0; i < count; i++)

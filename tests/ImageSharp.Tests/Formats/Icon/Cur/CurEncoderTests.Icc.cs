@@ -53,8 +53,8 @@ public partial class CurEncoderTests
                 }
 
                 IImageEncoder encoder = new CurEncoder { SkipMetadata = skipMetadata };
-                using MemoryStream encoded = new();
-                source.Save(encoded, encoder);
+                using MemoryStream encoded = new(File.ReadAllBytes(provider.Utility.SaveTestOutputFile(
+                    source, "cur", encoder, $"{compression}_{width}_{skipMetadata}")));
 
                 using Image<Rgb24> actual = Image.Load<Rgb24>(encoded.ToArray());
 
@@ -83,8 +83,6 @@ public partial class CurEncoderTests
 
                     ImageComparer.Exact.VerifySimilarity(expected, actualFrame);
                 }
-
-                source.DebugSave(provider, testOutputDetails: $"{compression}_{width}_{skipMetadata}", extension: "cur", encoder: encoder);
             }
         }
 

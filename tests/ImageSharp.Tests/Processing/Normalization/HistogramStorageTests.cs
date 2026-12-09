@@ -58,37 +58,36 @@ public class HistogramStorageTests(ITestOutputHelper output)
         output.WriteLine("| Size | Caller | Peak buffer bytes | Requested bytes | Buffer rents |");
         output.WriteLine("| ---: | --- | ---: | ---: | ---: |");
 
-        // Measure the benchmark dimensions. The shorter images below check SIMD remainders.
-        foreach (int size in new[] { 512, 1024 })
+        // Measure the smaller benchmark dimension. The buffer checks do not depend on the size, and a 1024-pixel image takes four
+        // times as long for the same code paths. The shorter images in the other tests check SIMD remainders.
+        const int size = 512;
+        using Image<RgbaVector> resized = source.Clone();
+        resized.Mutate(x => x.Resize(size, size));
+
+        foreach (IImageProcessor processor in CreateProcessors(resized.Width))
         {
-            using Image<RgbaVector> resized = source.Clone();
-            resized.Mutate(x => x.Resize(size, size));
+            TestMemoryAllocator allocator = new();
+            allocator.EnableNonThreadSafeLogging();
+            Configuration configuration = Configuration.CreateDefaultInstance();
+            configuration.MaxDegreeOfParallelism = 1;
+            configuration.MemoryAllocator = allocator;
 
-            foreach (IImageProcessor processor in CreateProcessors(resized.Width))
+            using (Image<RgbaVector> image = resized.Clone(configuration))
             {
-                TestMemoryAllocator allocator = new();
-                allocator.EnableNonThreadSafeLogging();
-                Configuration configuration = Configuration.CreateDefaultInstance();
-                configuration.MaxDegreeOfParallelism = 1;
-                configuration.MemoryAllocator = allocator;
+                long initialBytes = allocator.LiveBufferBytes;
+                int initialRents = allocator.AllocationLog.Count;
+                image.Mutate(x => x.ApplyProcessor(processor));
 
-                using (Image<RgbaVector> image = resized.Clone(configuration))
-                {
-                    long initialBytes = allocator.LiveBufferBytes;
-                    int initialRents = allocator.AllocationLog.Count;
-                    image.Mutate(x => x.ApplyProcessor(processor));
+                long peakBuffers = allocator.PeakBufferBytes - initialBytes;
+                long requested = allocator.AllocationLog.Skip(initialRents).Sum(x => (long)x.LengthInBytes);
+                int rents = allocator.AllocationLog.Count - initialRents;
+                output.WriteLine($"| {size} | {processor.GetType().Name} | {peakBuffers} | {requested} | {rents} |");
 
-                    long peakBuffers = allocator.PeakBufferBytes - initialBytes;
-                    long requested = allocator.AllocationLog.Skip(initialRents).Sum(x => (long)x.LengthInBytes);
-                    int rents = allocator.AllocationLog.Count - initialRents;
-                    output.WriteLine($"| {size} | {processor.GetType().Name} | {peakBuffers} | {requested} | {rents} |");
-
-                    // Temporary buffers must be returned while the result image remains alive.
-                    Assert.Equal(initialBytes, allocator.LiveBufferBytes);
-                }
-
-                Assert.Equal(0, allocator.LiveBufferBytes);
+                // Temporary buffers must be returned while the result image remains alive.
+                Assert.Equal(initialBytes, allocator.LiveBufferBytes);
             }
+
+            Assert.Equal(0, allocator.LiveBufferBytes);
         }
     }
 

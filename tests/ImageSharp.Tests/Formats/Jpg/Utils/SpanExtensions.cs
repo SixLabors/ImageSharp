@@ -17,7 +17,7 @@ internal static class SpanExtensions
     /// <param name="data">The data</param>
     /// <param name="v">The vector to save to</param>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    public static void SaveTo(this Span<float> data, ref Vector4 v)
+    public static void SaveTo(this ReadOnlySpan<float> data, ref Vector4 v)
     {
         v.X = data[0];
         v.Y = data[1];
@@ -31,7 +31,7 @@ internal static class SpanExtensions
     /// <param name="data">The data</param>
     /// <param name="v">The vector to save to</param>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    public static void SaveTo(this Span<int> data, ref Vector4 v)
+    public static void SaveTo(this ReadOnlySpan<int> data, ref Vector4 v)
     {
         v.X = data[0];
         v.Y = data[1];
@@ -89,7 +89,7 @@ internal static class SpanExtensions
     /// <param name="src">The source</param>
     /// <param name="scalar">The scalar value to add</param>
     /// <returns>A new instance of <see cref="Span{T}"/></returns>
-    public static Span<float> AddScalarToAllValues(this Span<float> src, float scalar)
+    public static Span<float> AddScalarToAllValues(this ReadOnlySpan<float> src, float scalar)
     {
         float[] result = new float[src.Length];
         for (int i = 0; i < src.Length; i++)
@@ -106,7 +106,7 @@ internal static class SpanExtensions
     /// <param name="src">The source</param>
     /// <param name="scalar">The scalar value to add</param>
     /// <returns>A new instance of <see cref="Span{T}"/></returns>
-    public static Span<int> AddScalarToAllValues(this Span<int> src, int scalar)
+    public static Span<int> AddScalarToAllValues(this ReadOnlySpan<int> src, int scalar)
     {
         int[] result = new int[src.Length];
         for (int i = 0; i < src.Length; i++)

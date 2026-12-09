@@ -135,11 +135,7 @@ public partial class IcoEncoderTests
         image.Metadata.ExifProfile = exifProfile;
         image.Frames.RootFrame.Metadata.GetIcoMetadata().Compression = IconFrameCompression.Png;
 
-        using MemoryStream stream = new();
-        image.Save(stream, Encoder);
-
-        stream.Position = 0;
-        using Image<Rgba32> decoded = Image.Load<Rgba32>(stream);
+        using Image<Rgba32> decoded = image.EncodeAndDecode<Rgba32>(Encoder);
 
         Assert.NotNull(decoded.Metadata.ExifProfile);
         Assert.Equal(image.Metadata.ExifProfile.Values, decoded.Metadata.ExifProfile.Values);
@@ -197,10 +193,7 @@ public partial class IcoEncoderTests
         metadata.Compression = IconFrameCompression.Bmp;
         metadata.BmpBitsPerPixel = bitsPerPixel;
 
-        using MemoryStream stream = new();
-        image.Save(stream, new IcoEncoder());
-        stream.Position = 0;
-        using Image<Rgba32> output = Image.Load<Rgba32>(stream);
+        using Image<Rgba32> output = image.EncodeAndDecode<Rgba32>(new IcoEncoder());
 
         Assert.Equal(bitsPerPixel, output.Frames.RootFrame.Metadata.GetIcoMetadata().BmpBitsPerPixel);
         ImageComparer.Exact.VerifySimilarity(image, output);
@@ -218,10 +211,7 @@ public partial class IcoEncoderTests
         metadata.BmpBitsPerPixel = BmpBitsPerPixel.Bit8;
         metadata.ColorTable = NearColorPalette.Palette;
 
-        using MemoryStream stream = new();
-        image.Save(stream, new IcoEncoder());
-        stream.Position = 0;
-        using Image<Rgba32> output = Image.Load<Rgba32>(stream);
+        using Image<Rgba32> output = image.EncodeAndDecode<Rgba32>(new IcoEncoder());
 
         ImageComparer.Exact.VerifySimilarity(image, output);
     }
@@ -237,10 +227,7 @@ public partial class IcoEncoderTests
         using Image<Rgba32> source = IcoDecoderTests.CreateGradient();
         using Image<Rgba32> decoded = Image.Load<Rgba32>(IcoDecoderTests.CreateIconWithRgb565Bitmap(1, source));
 
-        using MemoryStream stream = new();
-        decoded.Save(stream, new IcoEncoder());
-        stream.Position = 0;
-        using Image<Rgba32> output = Image.Load<Rgba32>(stream);
+        using Image<Rgba32> output = decoded.EncodeAndDecode<Rgba32>(new IcoEncoder());
         IcoFrameMetadata metadata = output.Frames.RootFrame.Metadata.GetIcoMetadata();
 
         Assert.Equal(BmpBitsPerPixel.Bit24, metadata.BmpBitsPerPixel);
@@ -261,10 +248,7 @@ public partial class IcoEncoderTests
         metadata.BmpBitsPerPixel = BmpBitsPerPixel.Bit16;
         metadata.BmpColorType = BmpColorType.Bgr565;
 
-        using MemoryStream stream = new();
-        image.Save(stream, new IcoEncoder());
-        stream.Position = 0;
-        using Image<Rgba32> output = Image.Load<Rgba32>(stream);
+        using Image<Rgba32> output = image.EncodeAndDecode<Rgba32>(new IcoEncoder());
         IcoFrameMetadata written = output.Frames.RootFrame.Metadata.GetIcoMetadata();
 
         // The green channel is the second component: 5 bits in the 5-5-5 layout, 6 bits in the 5-6-5 layout. A 16-bit

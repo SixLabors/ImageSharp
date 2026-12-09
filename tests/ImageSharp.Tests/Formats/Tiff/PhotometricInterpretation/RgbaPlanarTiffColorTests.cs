@@ -194,6 +194,7 @@ public class RgbaPlanarTiffColorTests
 
         using Image<Rgba64P> associatedImage = new(width, 1);
         using Image<Rgba32> straightImage = new(width, 1);
+
         // Both decoders read associated TIFF samples. Only the destination alpha representation differs.
         using TiffRgba64PlanarDecoder<Rgba64P> associatedDecoder = new(Configuration.Default, bigEndian, true);
         using TiffRgba64PlanarDecoder<Rgba32> straightDecoder = new(Configuration.Default, bigEndian, true);

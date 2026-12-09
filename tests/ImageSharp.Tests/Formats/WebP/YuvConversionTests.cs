@@ -22,7 +22,6 @@ public class YuvConversionTests
     {
         TestImageProvider<Rgba32> provider = TestImageProvider<Rgba32>.File(TestImageLossyFullPath);
         using Image<Rgba32> image = provider.GetImage(WebpDecoder.Instance);
-        image.DebugSave(provider);
         image.CompareToOriginal(provider, ReferenceDecoder);
     }
 

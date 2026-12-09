@@ -83,5 +83,4 @@ public class ImageInfoTests
 
         Assert.Equal(width * height * 4 * frameMetadata.Count, info.GetPixelMemorySize());
     }
-
 }

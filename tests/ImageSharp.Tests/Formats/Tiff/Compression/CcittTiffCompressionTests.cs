@@ -132,7 +132,10 @@ public class CcittTiffCompressionTests
         // Each 12-byte entry has its tag at byte 0 and a SHORT value at byte 8. PhotometricInterpretation is tag 262.
         int ifd = BinaryPrimitives.ReadInt32LittleEndian(blackIsZero.AsSpan(4));
         int count = BinaryPrimitives.ReadUInt16LittleEndian(blackIsZero.AsSpan(ifd));
-        int entry = Enumerable.Range(0, count).Select(i => ifd + 2 + (i * 12)).Single(e => BinaryPrimitives.ReadUInt16LittleEndian(blackIsZero.AsSpan(e)) == 262);
+        int entry = Enumerable.Range(0, count)
+            .Select(i => ifd + 2 + (i * 12))
+            .Single(e => BinaryPrimitives.ReadUInt16LittleEndian(blackIsZero.AsSpan(e)) == 262);
+
         Assert.Equal(0, BinaryPrimitives.ReadUInt16LittleEndian(blackIsZero.AsSpan(entry + 8)));
         BinaryPrimitives.WriteUInt16LittleEndian(blackIsZero.AsSpan(entry + 8), 1);
 

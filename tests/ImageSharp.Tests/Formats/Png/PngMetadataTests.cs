@@ -47,8 +47,8 @@ public class PngMetadataTests
         Assert.True(meta.Gamma.Equals(clone.Gamma));
         Assert.False(meta.TextData.Equals(clone.TextData));
         Assert.True(meta.TextData.SequenceEqual(clone.TextData));
-        Assert.True(meta.RepeatCount == clone.RepeatCount);
-        Assert.True(meta.AnimateRootFrame == clone.AnimateRootFrame);
+        Assert.Equal(meta.RepeatCount, clone.RepeatCount);
+        Assert.Equal(meta.AnimateRootFrame, clone.AnimateRootFrame);
 
         clone.BitDepth = PngBitDepth.Bit2;
         clone.ColorType = PngColorType.Palette;
@@ -62,7 +62,7 @@ public class PngMetadataTests
         Assert.False(meta.Gamma.Equals(clone.Gamma));
         Assert.False(meta.TextData.Equals(clone.TextData));
         Assert.True(meta.TextData.SequenceEqual(clone.TextData));
-        Assert.False(meta.RepeatCount == clone.RepeatCount);
+        Assert.NotEqual(meta.RepeatCount, clone.RepeatCount);
     }
 
     [Theory]
@@ -228,9 +228,9 @@ public class PngMetadataTests
         using Image<Rgba32> image = testFile.CreateRgba32Image(PngDecoder.Instance, options);
         PngMetadata meta = image.Metadata.GetFormatMetadata(PngFormat.Instance);
 
-        Assert.Equal(1, meta.TextData.Count);
-        Assert.Equal("Software", meta.TextData[0].Keyword);
-        Assert.Equal("paint.net 4.0.6", meta.TextData[0].Value);
+        PngTextData text = Assert.Single(meta.TextData);
+        Assert.Equal("Software", text.Keyword);
+        Assert.Equal("paint.net 4.0.6", text.Value);
         Assert.Equal(0.4545d, meta.Gamma, precision: 4);
     }
 
@@ -246,7 +246,7 @@ public class PngMetadataTests
 
         using Image<Rgba32> image = testFile.CreateRgba32Image(PngDecoder.Instance, options);
         PngMetadata meta = image.Metadata.GetFormatMetadata(PngFormat.Instance);
-        Assert.Equal(0, meta.TextData.Count);
+        Assert.Empty(meta.TextData);
     }
 
     [Theory]
@@ -273,11 +273,7 @@ public class PngMetadataTests
 
         byte[] expectedProfileBytes = expectedProfile.ToByteArray();
 
-        using MemoryStream memStream = new();
-        input.Save(memStream, new PngEncoder());
-
-        memStream.Position = 0;
-        using Image<Rgba32> output = Image.Load<Rgba32>(memStream);
+        using Image<Rgba32> output = input.EncodeAndDecode<Rgba32>(new PngEncoder());
         IccProfile actualProfile = output.Metadata.IccProfile;
         Assert.NotNull(actualProfile);
 
@@ -355,7 +351,7 @@ public class PngMetadataTests
 
     private static void VerifyExifDataIsPresent(ExifProfile exif)
     {
-        Assert.Equal(1, exif.Values.Count);
+        Assert.Single(exif.Values);
         IExifValue<string> software = exif.GetValue(ExifTag.Software);
         Assert.NotNull(software);
         Assert.Equal("ImageSharp", software.Value);
@@ -397,7 +393,7 @@ public class PngMetadataTests
         Assert.DoesNotContain(meta.TextData, t => t.Keyword.Equals("Raw profile type exif", StringComparison.OrdinalIgnoreCase));
 
         ExifProfile exif = imageInfo.Metadata.ExifProfile;
-        Assert.Equal(0, exif.InvalidTags.Count);
+        Assert.Empty(exif.InvalidTags);
         Assert.Equal(3, exif.Values.Count);
 
         Assert.Equal(
@@ -451,7 +447,7 @@ public class PngMetadataTests
     [InlineData("abcd", 3, false)]
     public void Decode_LegacyHexText_RequiresExactByteCount(string text, int count, bool expected)
     {
-        bool result = HexConverter.TryDecodeLines(text, count, out byte[]? data);
+        bool result = HexConverter.TryDecodeLines(text, count, out byte[] data);
         Assert.Equal(expected, result);
         if (expected)
         {

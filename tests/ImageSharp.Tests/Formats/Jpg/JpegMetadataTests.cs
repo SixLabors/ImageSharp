@@ -13,11 +13,15 @@ public class JpegMetadataTests
     public void CloneIsDeep()
     {
         JpegMetadata meta = new() { ColorType = JpegColorType.Luminance };
+        meta.Comments.Add(JpegComData.FromString("original"));
         JpegMetadata clone = (JpegMetadata)meta.DeepClone();
 
         clone.ColorType = JpegColorType.YCbCrRatio420;
+        clone.Comments.Add(JpegComData.FromString("clone"));
 
         Assert.False(meta.ColorType.Equals(clone.ColorType));
+        Assert.Equal("original", Assert.Single(meta.Comments).ToString());
+        Assert.Equal(2, clone.Comments.Count);
     }
 
     [Fact]

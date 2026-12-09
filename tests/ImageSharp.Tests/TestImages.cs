@@ -1917,6 +1917,7 @@ public static class TestImages
         public const string Lz77Flower = "Jxl/lz77_flower.jxl";
         public const string OpsinInverse = "Jxl/opsin_inverse.jxl";
         public const string Progressive = "Jxl/progressive.jxl";
+        public const string ProgressiveCrop = "Jxl/progressive_crop.jxl";
         public const string SunsetLogo = "Jxl/sunset_logo.jxl";
     }
 

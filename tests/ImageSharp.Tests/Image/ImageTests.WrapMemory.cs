@@ -246,11 +246,6 @@ public partial class ImageTests
         [Fact]
         public void WrapSystemDrawingBitmap_WhenObserved()
         {
-            if (ShouldSkipBitmapTest)
-            {
-                return;
-            }
-
             using Bitmap bmp = new(51, 23);
             using (BitmapMemoryManager memoryManager = new(bmp))
             {
@@ -284,11 +279,6 @@ public partial class ImageTests
         [Fact]
         public void WrapSystemDrawingBitmap_WhenOwned()
         {
-            if (ShouldSkipBitmapTest)
-            {
-                return;
-            }
-
             using Bitmap bmp = new(51, 23);
             BitmapMemoryManager memoryManager = new(bmp);
             Bgra32 bg = Color.Red.ToPixel<Bgra32>();
@@ -336,11 +326,6 @@ public partial class ImageTests
         [Fact]
         public void WrapSystemDrawingBitmap_FromBytes_WhenObserved()
         {
-            if (ShouldSkipBitmapTest)
-            {
-                return;
-            }
-
             using Bitmap bmp = new(51, 23);
             using (BitmapMemoryManager memoryManager = new(bmp))
             {
@@ -439,11 +424,6 @@ public partial class ImageTests
         [Fact]
         public unsafe void WrapSystemDrawingBitmap_FromPointer()
         {
-            if (ShouldSkipBitmapTest)
-            {
-                return;
-            }
-
             using Bitmap bmp = new(51, 23);
             using (BitmapMemoryManager memoryManager = new(bmp))
             {
@@ -453,7 +433,7 @@ public partial class ImageTests
 
                 fixed (void* p = pixelMemory.Span)
                 {
-                    using (Image<Bgra32> image = Image.WrapMemory<Bgra32>(p, pixelMemory.Length, bmp.Width, bmp.Height))
+                    using (Image<Bgra32> image = Image.WrapMemory<Bgra32>(p, pixelMemory.Length * sizeof(Bgra32), bmp.Width, bmp.Height))
                     {
                         Span<Bgra32> pixelSpan = pixelMemory.Span;
                         Span<Bgra32> imageSpan = image.GetRootFramePixelBuffer().DangerousGetSingleMemory().Span;
@@ -651,9 +631,5 @@ public partial class ImageTests
         {
             Assert.Throws<ArgumentException>(() => Image.WrapMemory<Rgba32>((void*)null, size, height, width));
         }
-
-        private static bool ShouldSkipBitmapTest =>
-            !TestEnvironment.Is64BitProcess || (TestHelpers.ImageSharpBuiltAgainst != "netcoreapp3.1" &&
-                                                TestHelpers.ImageSharpBuiltAgainst != "netcoreapp2.1");
     }
 }

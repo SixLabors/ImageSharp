@@ -275,14 +275,8 @@ public partial class ImageTests
                 Assert.False(memoryManager.IsDisposed);
             }
 
-            if (!Directory.Exists(TestEnvironment.ActualOutputDirectoryFullPath))
-            {
-                Directory.CreateDirectory(TestEnvironment.ActualOutputDirectoryFullPath);
-            }
-
-            string fn = System.IO.Path.Combine(
-                TestEnvironment.ActualOutputDirectoryFullPath,
-                $"{nameof(this.WrapSystemDrawingBitmap_WhenObserved)}.bmp");
+            string dir = TestEnvironment.CreateOutputDirectory(nameof(ImageTests));
+            string fn = System.IO.Path.Join(dir, $"{nameof(this.WrapSystemDrawingBitmap_WhenObserved)}.bmp");
 
             bmp.Save(fn, ImageFormat.Bmp);
         }
@@ -315,9 +309,8 @@ public partial class ImageTests
 
             Assert.True(memoryManager.IsDisposed);
 
-            string fn = System.IO.Path.Combine(
-                TestEnvironment.ActualOutputDirectoryFullPath,
-                $"{nameof(this.WrapSystemDrawingBitmap_WhenOwned)}.bmp");
+            string dir = TestEnvironment.CreateOutputDirectory(nameof(ImageTests));
+            string fn = System.IO.Path.Join(dir, $"{nameof(this.WrapSystemDrawingBitmap_WhenOwned)}.bmp");
 
             bmp.Save(fn, ImageFormat.Bmp);
         }
@@ -382,9 +375,8 @@ public partial class ImageTests
                 Assert.False(memoryManager.IsDisposed);
             }
 
-            string fn = System.IO.Path.Combine(
-                TestEnvironment.ActualOutputDirectoryFullPath,
-                $"{nameof(this.WrapSystemDrawingBitmap_WhenObserved)}.bmp");
+            string dir = TestEnvironment.CreateOutputDirectory(nameof(ImageTests));
+            string fn = System.IO.Path.Join(dir, $"{nameof(this.WrapSystemDrawingBitmap_FromBytes_WhenObserved)}.bmp");
 
             bmp.Save(fn, ImageFormat.Bmp);
         }
@@ -485,9 +477,8 @@ public partial class ImageTests
                 }
             }
 
-            string fn = System.IO.Path.Combine(
-                TestEnvironment.ActualOutputDirectoryFullPath,
-                $"{nameof(this.WrapSystemDrawingBitmap_WhenObserved)}.bmp");
+            string dir = TestEnvironment.CreateOutputDirectory(nameof(ImageTests));
+            string fn = System.IO.Path.Join(dir, $"{nameof(this.WrapSystemDrawingBitmap_FromPointer)}.bmp");
 
             bmp.Save(fn, ImageFormat.Bmp);
         }

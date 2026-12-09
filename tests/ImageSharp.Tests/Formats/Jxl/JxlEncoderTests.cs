@@ -1218,53 +1218,63 @@ public class JxlEncoderTests
     {
         provider.Configuration = new(new JxlConfigurationModule());
         DecoderOptions options = new(provider.Configuration) { MaxFrames = 1, ColorProfileHandling = ColorProfileHandling.Convert, SkipMetadata = true };
-
-        using Image<RgbaVector> source = provider.GetImage(LibJxlReferenceDecoder.Instance, options);
-
-        if (provider.SourceFileOrDescription == TestImages.Jxl.LosslessFloat)
-        {
-            // An odd width leaves scalar samples after the widest SIMD conversion.
-            source.Mutate(x => x.Crop(source.Width - 1, source.Height));
-        }
-
-        using Image<RgbaVector> original = source.Clone();
-        JxlMetadata metadata = source.Metadata.GetFormatMetadata(JxlFormat.Instance);
-        JxlColorType sourceColorType = metadata.ColorType;
-        JxlBitDepth sourceBitDepth = metadata.BitDepth;
         JxlEncoder encoder = new() { Distance = distance, Effort = effort, Progressive = progressive, BitDepth = new JxlBitDepth(32, 8), SkipMetadata = true };
-        MemoryAllocator allocator = source.Configuration.MemoryAllocator;
         string details = FormattableString.Invariant($"{distance}_{progressive}_{bufferCapacity}_{effort}");
         string path;
+        using MemoryStream referenceStream = new();
 
-        // Prepare the source with its normal allocator. Restrict only encoding so the whole-frame planes must cross allocator
-        // segments even when the original pixel rows are contiguous. A Buffer2D row is contiguous, so one row must fit a segment.
-        source.Configuration.MemoryAllocator = new TestMemoryAllocator { BufferCapacityInBytes = bufferCapacity };
+        // The source and its copy are full-size float images. Release them before the decodes, so at most two decoded images are
+        // live at the same time.
+        using (Image<RgbaVector> source = provider.GetImage(LibJxlReferenceDecoder.Instance, options))
+        {
+            if (provider.SourceFileOrDescription == TestImages.Jxl.LosslessFloat)
+            {
+                // An odd width leaves scalar samples after the widest SIMD conversion.
+                source.Mutate(x => x.Crop(source.Width - 1, source.Height));
+            }
 
-        try
-        {
-            path = provider.Utility.SaveTestOutputFile(source, "jxl", encoder, testOutputDetails: details);
-        }
-        finally
-        {
-            source.Configuration.MemoryAllocator = allocator;
+            JxlMetadata metadata = source.Metadata.GetFormatMetadata(JxlFormat.Instance);
+            JxlColorType sourceColorType = metadata.ColorType;
+            JxlBitDepth sourceBitDepth = metadata.BitDepth;
+            MemoryAllocator allocator = source.Configuration.MemoryAllocator;
+
+            using (Image<RgbaVector> original = source.Clone())
+            {
+                // Prepare the source with its normal allocator. Restrict only encoding so the whole-frame planes must cross allocator
+                // segments even when the original pixel rows are contiguous. A Buffer2D row is contiguous, so one row must fit a segment.
+                source.Configuration.MemoryAllocator = new TestMemoryAllocator { BufferCapacityInBytes = bufferCapacity };
+
+                try
+                {
+                    path = provider.Utility.SaveTestOutputFile(source, "jxl", encoder, testOutputDetails: details);
+                }
+                finally
+                {
+                    source.Configuration.MemoryAllocator = allocator;
+                }
+
+                // The encoder must leave the source pixels and metadata unchanged.
+                ImageComparer.Exact.VerifySimilarity(original, source);
+                Assert.Equal(sourceColorType, metadata.ColorType);
+                Assert.Equal(sourceBitDepth, metadata.BitDepth);
+            }
+
+            LibJxlReferenceEncoder referenceEncoder = new()
+            {
+                BitDepth = new JxlBitDepth(32, 8),
+                Distance = distance,
+                Progressive = progressive,
+                Effort = effort,
+                KeepInvisible = false
+            };
+
+            source.Save(referenceStream, referenceEncoder);
         }
 
         VerifyPassCount(path, provider.Configuration, progressive, distance);
 
         using FileStream stream = File.OpenRead(path);
         using Image<RgbaVector> native = LibJxlReferenceDecoder.Instance.Decode<RgbaVector>(options, stream);
-        using Image<RgbaVector> actual = Image.Load<RgbaVector>(options, path);
-        using MemoryStream referenceStream = new();
-        LibJxlReferenceEncoder referenceEncoder = new()
-        {
-            BitDepth = new JxlBitDepth(32, 8),
-            Distance = distance,
-            Progressive = progressive,
-            Effort = effort,
-            KeepInvisible = false
-        };
-
-        source.Save(referenceStream, referenceEncoder);
         referenceStream.Position = 0;
 
         if (provider.SourceFileOrDescription is TestImages.Jxl.LosslessFloat or TestImages.Jxl.Patches or TestImages.Jxl.GrayscalePatchesVarDct)
@@ -1287,13 +1297,14 @@ public class JxlEncoderTests
             ImageComparer.Tolerant(0.00052F).VerifySimilarity(expected, native);
         }
 
-        ImageComparer.Tolerant(0.00052F).VerifySimilarity(native, actual);
-        ImageComparer.Exact.VerifySimilarity(original, source);
+        using (Image<RgbaVector> actual = Image.Load<RgbaVector>(options, path))
+        {
+            ImageComparer.Tolerant(0.00052F).VerifySimilarity(native, actual);
+            Assert.Equal(JxlColorType.Xyb, actual.Metadata.GetFormatMetadata(JxlFormat.Instance).ColorType);
+        }
+
         referenceStream.Position = 0;
         VerifyFramesMatchNative(path, referenceStream, provider.Configuration);
-        Assert.Equal(JxlColorType.Xyb, actual.Metadata.GetFormatMetadata(JxlFormat.Instance).ColorType);
-        Assert.Equal(sourceColorType, metadata.ColorType);
-        Assert.Equal(sourceBitDepth, metadata.BitDepth);
     }
 
     /// <summary>

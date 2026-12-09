@@ -27,7 +27,7 @@ public class JpegMetadata : IFormatMetadata<JpegMetadata>
     {
         this.ColorType = other.ColorType;
 
-        this.Comments = other.Comments;
+        this.Comments = [.. other.Comments];
         this.LuminanceQuality = other.LuminanceQuality;
         this.ChrominanceQuality = other.ChrominanceQuality;
     }

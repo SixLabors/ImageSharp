@@ -245,6 +245,14 @@ jobs:
         env:
           SIXLABORS_TESTING_PREVIEW: True
 
+      # The arm64 JIT can crash the test process with SIGSEGV when it aligns loops in a Tier 1 compile.
+      # See https://github.com/SixLabors/ImageSharp/issues/3292 and https://github.com/dotnet/runtime/issues/135395.
+      # Remove this step when the runtime fix ships. GITHUB_ENV also applies the setting to the test child processes.
+      - name: Disable JIT Loop Alignment on Arm64
+        if: ${{ runner.arch == 'ARM64' }}
+        shell: bash
+        run: echo "DOTNET_JitAlignLoops=0" >> "$GITHUB_ENV"
+
       - name: DotNet Test
         if: ${{ matrix.options.sdk-preview != true }}
         shell: pwsh

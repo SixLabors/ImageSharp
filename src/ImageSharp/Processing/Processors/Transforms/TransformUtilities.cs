@@ -13,6 +13,118 @@ namespace SixLabors.ImageSharp.Processing.Processors.Transforms;
 internal static class TransformUtilities
 {
     /// <summary>
+    /// The lower limit for the denominator W in a perspective projection.
+    /// </summary>
+    public const float MinimumProjectiveW = 0.0000001F;
+
+    /// <summary>
+    /// Gets the nearest source indices with scalar arithmetic when the sample lies inside the source rectangle.
+    /// </summary>
+    /// <param name="sourceX">The horizontal source coordinate measured from the image edge.</param>
+    /// <param name="sourceY">The vertical source coordinate measured from the image edge.</param>
+    /// <param name="bounds">The source rectangle within the image.</param>
+    /// <param name="x">The source column.</param>
+    /// <param name="y">The source row.</param>
+    /// <returns>True if the coordinates select a pixel inside the source rectangle.</returns>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public static bool TryGetNearestNeighborIndices(double sourceX, double sourceY, Rectangle bounds, out int x, out int y)
+    {
+        if (!(sourceX >= bounds.Left && sourceX < bounds.Right && sourceY >= bounds.Top && sourceY < bounds.Bottom))
+        {
+            x = 0;
+            y = 0;
+            return false;
+        }
+
+        // Truncation selects the containing pixel because source coordinates inside the image are nonnegative.
+        x = double.ConvertToIntegerNative<int>(sourceX);
+        y = double.ConvertToIntegerNative<int>(sourceY);
+        return true;
+    }
+
+    /// <summary>
+    /// Selects the nearest source pixel for a resize. At a tie, selects the higher index.
+    /// </summary>
+    /// <param name="destinationIndex">The destination index relative to its rectangle.</param>
+    /// <param name="sourceLength">The source length along the axis.</param>
+    /// <param name="destinationLength">The destination length along the axis.</param>
+    /// <param name="remainder">The remainder to carry to the next index.</param>
+    /// <returns>The source pixel index relative to its rectangle.</returns>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public static int GetNearestNeighborIndex(int destinationIndex, int sourceLength, int destinationLength, out long remainder)
+    {
+        // The mapped center, measured from the source edge, is (2i + 1) * sourceLength / (2 * destinationLength).
+        // Integer division selects the pixel that starts at or before that center.
+        long numerator = ((2L * destinationIndex) + 1) * sourceLength;
+        return (int)Math.DivRem(numerator, 2L * destinationLength, out remainder);
+    }
+
+    /// <summary>
+    /// Tests whether the matrix scales each axis independently in the positive direction and shrinks at least one axis.
+    /// </summary>
+    /// <param name="matrix">The transform matrix.</param>
+    /// <returns>True if both scale factors are positive and at least one is less than one, with no rotation or shear.</returns>
+    public static bool IsPositiveAxisAlignedDownscale(Matrix3x2 matrix)
+        => matrix.M12 == 0F && matrix.M21 == 0F
+        && matrix.M11 > 0F && matrix.M22 > 0F
+        && (matrix.M11 < 1F || matrix.M22 < 1F);
+
+    /// <summary>
+    /// Finds the destination rectangle of a transform that has the same sample positions as Resize.
+    /// </summary>
+    /// <param name="matrix">The transform from source edges to destination edges.</param>
+    /// <param name="source">The source rectangle.</param>
+    /// <param name="target">The mapped destination rectangle.</param>
+    /// <returns>True if the grid is axis-aligned, in source order, and has whole-pixel bounds.</returns>
+    public static bool TryGetResizeGrid(Matrix3x2 matrix, Rectangle source, out Rectangle target)
+    {
+        target = default;
+        if (matrix.M12 != 0F || matrix.M21 != 0F || !(matrix.M11 > 0F && matrix.M22 > 0F))
+        {
+            return false;
+        }
+
+        double x = (source.X * (double)matrix.M11) + matrix.M31;
+        double y = (source.Y * (double)matrix.M22) + matrix.M32;
+        double width = Math.Round(source.Width * (double)matrix.M11);
+        double height = Math.Round(source.Height * (double)matrix.M22);
+
+        // Resize maps output center i to (i + 0.5) * sourceLength / targetLength from the source edge.
+        // The scale must match that ratio. A fractional origin shifts every sample center.
+        if (!(x >= int.MinValue && y >= int.MinValue
+            && width >= 1 && width <= int.MaxValue && height >= 1 && height <= int.MaxValue
+            && x + width <= int.MaxValue && y + height <= int.MaxValue)
+            || x != Math.Truncate(x) || y != Math.Truncate(y)
+            || matrix.M11 != (float)width / source.Width || matrix.M22 != (float)height / source.Height)
+        {
+            return false;
+        }
+
+        target = new((int)x, (int)y, (int)width, (int)height);
+        return true;
+    }
+
+    /// <summary>
+    /// Extracts a two-dimensional affine transform when the matrix keeps the image plane at z = 0.
+    /// </summary>
+    /// <param name="matrix">The four-dimensional transform.</param>
+    /// <param name="affine">The transform of points in the image plane.</param>
+    /// <returns>True when the matrix maps the image plane to itself without perspective.</returns>
+    public static bool TryGetAffineTransform(Matrix4x4 matrix, out Matrix3x2 affine)
+    {
+        // Image points have z = 0, so M34 does not affect their homogeneous denominator.
+        if (matrix.M14 == 0F && matrix.M24 == 0F && matrix.M44 == 1F
+            && matrix.M13 == 0F && matrix.M23 == 0F && matrix.M43 == 0F)
+        {
+            affine = new Matrix3x2(matrix.M11, matrix.M12, matrix.M21, matrix.M22, matrix.M41, matrix.M42);
+            return true;
+        }
+
+        affine = default;
+        return false;
+    }
+
+    /// <summary>
     /// Returns a value that indicates whether the specified matrix is degenerate
     /// containing one or more values equivalent to <see cref="float.NaN"/> or a
     /// zero determinant and therefore cannot be used for linear transforms.
@@ -64,6 +176,18 @@ internal static class TransformUtilities
     /// <returns>The <see cref="Vector2"/>.</returns>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public static Vector2 ProjectiveTransform2D(float x, float y, Matrix4x4 matrix)
+        => ProjectiveTransform2D(x, y, matrix, out _);
+
+    /// <summary>
+    /// Maps a point through a projective transform and returns the denominator used for the divide.
+    /// </summary>
+    /// <param name="x">The horizontal position.</param>
+    /// <param name="y">The vertical position.</param>
+    /// <param name="matrix">The transform matrix.</param>
+    /// <param name="divisor">The homogeneous W coordinate, limited to <see cref="MinimumProjectiveW"/>.</param>
+    /// <returns>The projected point.</returns>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public static Vector2 ProjectiveTransform2D(float x, float y, Matrix4x4 matrix, out float divisor)
     {
         // Transforms the 2D point (x, y) as the homogeneous coordinate (x, y, 0, 1) and
         // performs the perspective divide (X/W, Y/W) to project back into Cartesian 2D space.
@@ -76,9 +200,9 @@ internal static class TransformUtilities
         // is essential for correct perspective mapping. W <= 0 means the point has crossed the
         // vanishing line of the projection; clamping to epsilon avoids division by zero or
         // negative values that would flip/mirror the output.
-        const float epsilon = 0.0000001F;
         Vector4 v4 = Vector4.Transform(new Vector4(x, y, 0, 1F), matrix);
-        return new Vector2(v4.X, v4.Y) / MathF.Max(v4.W, epsilon);
+        divisor = MathF.Max(v4.W, MinimumProjectiveW);
+        return new Vector2(v4.X, v4.Y) / divisor;
     }
 
     /// <summary>
@@ -661,7 +785,7 @@ internal static class TransformUtilities
         const float dx = 0.5f, dy = 0.5f;
 
         // Fast path: affine (no perspective)
-        if (matrix.M14 == 0f && matrix.M24 == 0f && matrix.M34 == 0f && matrix.M44 == 1f)
+        if (HasUnitProjectiveW(matrix))
         {
             // t' = t + (-d + d·L)
             matrix.M41 += (-dx) + ((dx * matrix.M11) + (dy * matrix.M21));
@@ -677,4 +801,12 @@ internal static class TransformUtilities
         tNeg.M42 = -dy;
         return tPos * matrix * tNeg;
     }
+
+    /// <summary>
+    /// Tests whether the homogeneous denominator is one for every point.
+    /// </summary>
+    /// <param name="matrix">The transform matrix.</param>
+    /// <returns>True if the perspective divide has no effect.</returns>
+    private static bool HasUnitProjectiveW(Matrix4x4 matrix)
+        => matrix.M14 == 0F && matrix.M24 == 0F && matrix.M34 == 0F && matrix.M44 == 1F;
 }

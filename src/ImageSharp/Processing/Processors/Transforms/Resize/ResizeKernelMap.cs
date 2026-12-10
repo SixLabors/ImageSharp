@@ -65,9 +65,9 @@ internal partial class ResizeKernelMap : IDisposable
         // so the weights of N pixels have the layout of N pixels. The kernels store the offsets of their rows, so the
         // buffer must be contiguous. Each row has PaddedLength weights. The clean buffer gives the weight zero to
         // the taps after the length of each kernel.
-        this.data = memoryAllocator.Allocate2D<float>(this.PaddedLength * 4, bufferHeight, true, AllocationOptions.Clean);
         this.kernels = new ResizeKernel[destinationLength];
         this.tempValues = new float[this.PaddedLength];
+        this.data = memoryAllocator.Allocate2D<float>(this.PaddedLength * 4, bufferHeight, true, AllocationOptions.Clean);
     }
 
     /// <summary>
@@ -199,6 +199,90 @@ internal partial class ResizeKernelMap : IDisposable
         MemoryAllocator memoryAllocator,
         bool alignKernelStarts)
         where TResampler : struct, IResampler
+        => CreateKernelMap<TResampler, TransformSampling.ScalarWeightOperator<TResampler>>(
+            in sampler,
+            destinationSize,
+            sourceSize,
+            memoryAllocator,
+            alignKernelStarts,
+            false)!;
+
+    /// <summary>
+    /// Computes the weights to apply at each pixel when resizing using the specified weight operator.
+    /// </summary>
+    /// <typeparam name="TResampler">The type of sampler.</typeparam>
+    /// <typeparam name="TWeights">The weight operator.</typeparam>
+    /// <param name="sampler">The <see cref="IResampler"/>.</param>
+    /// <param name="destinationSize">The destination size.</param>
+    /// <param name="sourceSize">The source size.</param>
+    /// <param name="memoryAllocator">The <see cref="MemoryAllocator"/> to use for buffer allocations.</param>
+    /// <param name="alignKernelStarts">Whether each kernel starts at a multiple of 4 source samples.</param>
+    /// <returns>The <see cref="ResizeKernelMap"/>.</returns>
+    public static ResizeKernelMap Calculate<TResampler, TWeights>(
+        in TResampler sampler,
+        int destinationSize,
+        int sourceSize,
+        MemoryAllocator memoryAllocator,
+        bool alignKernelStarts)
+        where TResampler : struct, IResampler
+        where TWeights : struct, TransformSampling.IWeightOperator<TResampler>
+        => CreateKernelMap<TResampler, TWeights>(
+            in sampler,
+            destinationSize,
+            sourceSize,
+            memoryAllocator,
+            alignKernelStarts,
+            false)!;
+
+    /// <summary>
+    /// Builds a kernel map for a transform that can also sample without a cache.
+    /// </summary>
+    /// <typeparam name="TResampler">The resampler type.</typeparam>
+    /// <typeparam name="TWeights">The weight operator.</typeparam>
+    /// <param name="sampler">The resampler.</param>
+    /// <param name="destinationSize">The destination length along the axis.</param>
+    /// <param name="sourceSize">The source length along the axis.</param>
+    /// <param name="memoryAllocator">The allocator for the weights.</param>
+    /// <param name="alignKernelStarts">Whether to align source starts for horizontal convolution.</param>
+    /// <returns>An initialized map, or null if the allocator rejects the cache or the kernel has no taps.</returns>
+    public static ResizeKernelMap? TryCalculate<TResampler, TWeights>(
+        in TResampler sampler,
+        int destinationSize,
+        int sourceSize,
+        MemoryAllocator memoryAllocator,
+        bool alignKernelStarts)
+        where TResampler : struct, IResampler
+        where TWeights : struct, TransformSampling.IWeightOperator<TResampler>
+        => CreateKernelMap<TResampler, TWeights>(
+            in sampler,
+            destinationSize,
+            sourceSize,
+            memoryAllocator,
+            alignKernelStarts,
+            true);
+
+    /// <summary>
+    /// Builds a kernel map and fills it with filter weights.
+    /// </summary>
+    /// <typeparam name="TResampler">The resampler type.</typeparam>
+    /// <typeparam name="TWeights">The weight operator.</typeparam>
+    /// <param name="sampler">The resampler.</param>
+    /// <param name="destinationSize">The destination length along the axis.</param>
+    /// <param name="sourceSize">The source length along the axis.</param>
+    /// <param name="memoryAllocator">The allocator for the weights.</param>
+    /// <param name="alignKernelStarts">Whether to align source starts for horizontal convolution.</param>
+    /// <param name="optional">Whether the caller can continue without a map.</param>
+    /// <returns>An initialized map, or null if an optional map has no taps or cannot fit in the allocator.</returns>
+    /// <remarks>The caller owns the map after initialization succeeds. This method disposes the map if the sampler throws.</remarks>
+    private static ResizeKernelMap? CreateKernelMap<TResampler, TWeights>(
+        in TResampler sampler,
+        int destinationSize,
+        int sourceSize,
+        MemoryAllocator memoryAllocator,
+        bool alignKernelStarts,
+        bool optional)
+        where TResampler : struct, IResampler
+        where TWeights : struct, TransformSampling.IWeightOperator<TResampler>
     {
         double ratio = (double)sourceSize / destinationSize;
         double scale = ratio;
@@ -244,8 +328,8 @@ internal partial class ResizeKernelMap : IDisposable
         int kernelLength = 0;
         for (int i = 0; i < destinationSize; i++)
         {
-            GetKernelBounds(i, ratio, radius, sourceSize, out _, out int left, out int right);
-            kernelLength = Math.Max(kernelLength, right - left + 1);
+            ResamplingKernel kernel = ResamplingKernel.AtResizePosition(i, ratio, radius, sourceSize);
+            kernelLength = Math.Max(kernelLength, kernel.Length);
         }
 
         // A kernel whose window passes the end of the source moves to the left (see BuildKernel). The periodic copies
@@ -254,8 +338,8 @@ internal partial class ResizeKernelMap : IDisposable
         int movedKernels = 0;
         for (int i = destinationSize - 1; i >= 0; i--)
         {
-            GetKernelBounds(i, ratio, radius, sourceSize, out _, out int left, out _);
-            if (left + kernelLength <= sourceSize)
+            ResamplingKernel kernel = ResamplingKernel.AtResizePosition(i, ratio, radius, sourceSize);
+            if (kernel.Start + kernelLength <= sourceSize)
             {
                 break;
             }
@@ -280,8 +364,8 @@ internal partial class ResizeKernelMap : IDisposable
             int maxShift = 0;
             for (int i = 0; i < destinationSize && maxShift < 3; i++)
             {
-                GetKernelBounds(i, ratio, radius, sourceSize, out _, out int left, out _);
-                maxShift = Math.Max(maxShift, Math.Min(left, sourceSize - kernelLength) & 3);
+                ResamplingKernel kernel = ResamplingKernel.AtResizePosition(i, ratio, radius, sourceSize);
+                maxShift = Math.Max(maxShift, Math.Min(kernel.Start, sourceSize - kernelLength) & 3);
             }
 
             paddedLength = ((long)kernelLength + maxShift + 3) & ~3L;
@@ -298,6 +382,11 @@ internal partial class ResizeKernelMap : IDisposable
         // A kernel is at most as long as the source, but each weight row stores 4 floats for each tap in one int length.
         // A very wide source can make the row longer, so the row length is checked before the allocation.
         long rowLength = paddedLength * 4;
+        if (optional && (kernelLength == 0 || rowLength > int.MaxValue))
+        {
+            return null;
+        }
+
         if (rowLength > int.MaxValue)
         {
             InvalidMemoryOperationException.ThrowAllocationOverLimitException((ulong)rowLength, int.MaxValue);
@@ -315,47 +404,77 @@ internal partial class ResizeKernelMap : IDisposable
             shiftVariants = Math.Min(shiftVariants, periodCount);
         }
 
-        ResizeKernelMap result = hasAtLeast2Periods
-        ? new PeriodicKernelMap(
-            memoryAllocator,
-            sourceSize,
-            destinationSize,
-            ratio,
-            scale,
-            radius,
-            kernelLength,
-            (int)paddedLength,
-            alignKernelStarts,
-            period,
-            cornerInterval,
-            sourcePeriod,
-            shiftVariants)
-        : new ResizeKernelMap(
-            memoryAllocator,
-            sourceSize,
-            destinationSize,
-            destinationSize,
-            ratio,
-            scale,
-            radius,
-            kernelLength,
-            (int)paddedLength,
-            alignKernelStarts);
+        int rows = hasAtLeast2Periods ? (cornerInterval * 2) + (period * shiftVariants) : destinationSize;
 
-        result.Initialize(in sampler);
+        // A map needs one contiguous allocation. A very large Allocate2D request
+        // can use discontiguous storage, which the convolution cannot use.
+        if (optional && rowLength * rows > memoryAllocator.SingleBufferAllocationLimitBytes / sizeof(float))
+        {
+            return null;
+        }
 
-        return result;
+        ResizeKernelMap result;
+        try
+        {
+            result = hasAtLeast2Periods
+                ? new PeriodicKernelMap(
+                    memoryAllocator,
+                    sourceSize,
+                    destinationSize,
+                    ratio,
+                    scale,
+                    radius,
+                    kernelLength,
+                    (int)paddedLength,
+                    alignKernelStarts,
+                    period,
+                    cornerInterval,
+                    sourcePeriod,
+                    shiftVariants)
+                : new ResizeKernelMap(
+                    memoryAllocator,
+                    sourceSize,
+                    destinationSize,
+                    destinationSize,
+                    ratio,
+                    scale,
+                    radius,
+                    kernelLength,
+                    (int)paddedLength,
+                    alignKernelStarts);
+        }
+        catch (InvalidMemoryOperationException) when (optional)
+        {
+            // The allocator can reject the cache when other buffers are live.
+            return null;
+        }
+
+        try
+        {
+            result.Initialize<TResampler, TWeights>(in sampler);
+            return result;
+        }
+        catch
+        {
+            // The caller owns the map only after the sampler has supplied all the weights.
+            result.Dispose();
+            throw;
+        }
     }
 
     /// <summary>
     /// Initializes the kernel map.
     /// </summary>
-    protected virtual void Initialize<TResampler>(in TResampler sampler)
+    /// <typeparam name="TResampler">The resampler type.</typeparam>
+    /// <typeparam name="TWeights">The weight operator.</typeparam>
+    /// <param name="sampler">The resampler.</param>
+    protected virtual void Initialize<TResampler, TWeights>(in TResampler sampler)
         where TResampler : struct, IResampler
+        where TWeights : struct, TransformSampling.IWeightOperator<TResampler>
     {
         for (int i = 0; i < this.DestinationLength; i++)
         {
-            this.kernels[i] = this.BuildKernel(in sampler, i, i);
+            this.kernels[i] = this.BuildKernel<TResampler, TWeights>(in sampler, i, i);
         }
     }
 
@@ -364,17 +483,23 @@ internal partial class ResizeKernelMap : IDisposable
     /// referencing the data at row <paramref name="dataRowIndex"/> within <see cref="data"/>,
     /// so the data reusable by other data rows.
     /// </summary>
-    private ResizeKernel BuildKernel<TResampler>(in TResampler sampler, int destRowIndex, int dataRowIndex)
+    /// <typeparam name="TResampler">The resampler type.</typeparam>
+    /// <typeparam name="TWeights">The weight operator.</typeparam>
+    /// <param name="sampler">The resampler.</param>
+    /// <param name="destRowIndex">The destination kernel index.</param>
+    /// <param name="dataRowIndex">The weight row index in <see cref="data"/>.</param>
+    /// <returns>The constructed kernel.</returns>
+    private ResizeKernel BuildKernel<TResampler, TWeights>(in TResampler sampler, int destRowIndex, int dataRowIndex)
         where TResampler : struct, IResampler
+        where TWeights : struct, TransformSampling.IWeightOperator<TResampler>
     {
-        GetKernelBounds(destRowIndex, this.ratio, this.radius, this.sourceLength, out double center, out int left, out int right);
-        double scale = this.scale;
+        ResamplingKernel samples = ResamplingKernel.AtResizePosition(destRowIndex, this.ratio, this.radius, this.sourceLength);
 
         // Every kernel covers MaxDiameter samples from start, so the convolution loops do the same number of steps for
         // every kernel. The weights of the samples from left to right go to their own positions in the kernel. The
         // other positions have the weight zero. A kernel near the end of the source starts before left, so that the
         // kernel stays in the source. Then start + MaxDiameter <= sourceLength for every kernel.
-        int start = Math.Min(left, this.sourceLength - this.MaxDiameter);
+        int start = Math.Min(samples.Start, this.sourceLength - this.MaxDiameter);
 
         // With aligned starts, the kernel starts shift samples earlier, at a multiple of 4. The shift samples have the
         // weight zero, so the products do not change. start - shift >= 0, because shift = start % 4 <= start.
@@ -385,20 +510,9 @@ internal partial class ResizeKernelMap : IDisposable
         Span<float> kernelValues = this.tempValues.AsSpan(0, length);
         kernelValues.Clear();
 
-        Span<float> weights = kernelValues.Slice(left - start + shift, right - left + 1);
-        ref float weight = ref MemoryMarshal.GetReference(weights);
-        float sum = 0;
-
-        for (int j = left; j <= right; j++)
-        {
-            float value = sampler.GetValue((float)((j - center) / scale));
-            sum += value;
-            weight = value;
-            weight = ref Unsafe.Add(ref weight, 1);
-        }
-
-        // Normalize, best to do it here rather than in the pixel loop later on.
-        if (sum > 0)
+        Span<float> weights = kernelValues.Slice(samples.Start - start + shift, samples.Length);
+        float sum = TWeights.WriteWeights(samples, in sampler, this.scale, weights, true);
+        if (sum > 0F)
         {
             TensorPrimitives.Divide(weights, sum, weights);
         }
@@ -411,34 +525,6 @@ internal partial class ResizeKernelMap : IDisposable
         }
 
         return kernel;
-    }
-
-    /// <summary>
-    /// Gets the center and the first and last source samples of the kernel of one destination sample.
-    /// </summary>
-    /// <param name="destinationIndex">The index of the destination sample.</param>
-    /// <param name="ratio">The ratio of the source length to the destination length.</param>
-    /// <param name="radius">The radius of the kernel in source samples.</param>
-    /// <param name="sourceLength">The length of the source.</param>
-    /// <param name="center">The center of the kernel in source coordinates.</param>
-    /// <param name="left">The first source sample of the kernel.</param>
-    /// <param name="right">The last source sample of the kernel.</param>
-    private static void GetKernelBounds(int destinationIndex, double ratio, double radius, int sourceLength, out double center, out int left, out int right)
-    {
-        center = ((destinationIndex + .5) * ratio) - .5;
-
-        // Keep inside bounds.
-        left = (int)TolerantMath.Ceiling(center - radius);
-        if (left < 0)
-        {
-            left = 0;
-        }
-
-        right = (int)TolerantMath.Floor(center + radius);
-        if (right > sourceLength - 1)
-        {
-            right = sourceLength - 1;
-        }
     }
 
     /// <summary>

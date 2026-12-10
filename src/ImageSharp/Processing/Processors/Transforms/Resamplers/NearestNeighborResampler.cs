@@ -7,8 +7,8 @@ using SixLabors.ImageSharp.PixelFormats;
 namespace SixLabors.ImageSharp.Processing.Processors.Transforms;
 
 /// <summary>
-/// The function implements the nearest neighbor algorithm. This uses an unscaled filter
-/// which will select the closest pixel to the new pixels position.
+/// Selects the source pixel nearest the sample position.
+/// If two pixels are equally near, the resampler selects the pixel to the right or below.
 /// </summary>
 public readonly struct NearestNeighborResampler : IResampler
 {

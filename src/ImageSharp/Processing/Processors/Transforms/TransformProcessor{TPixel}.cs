@@ -32,6 +32,34 @@ internal abstract class TransformProcessor<TPixel> : CloningImageProcessor<TPixe
     /// </returns>
     protected abstract Matrix4x4 GetTransformMatrix();
 
+    /// <summary>
+    /// Applies a resampling transform using a resampler that implements <see cref="IResamplerOperator"/>.
+    /// </summary>
+    /// <typeparam name="TResampler">The resampler type.</typeparam>
+    /// <param name="sampler">The resampler instance.</param>
+    internal virtual void ApplyTransformOperator<TResampler>(in TResampler sampler)
+        where TResampler : struct, IResamplerOperator
+    {
+    }
+
+    /// <summary>
+    /// Dispatches <paramref name="resampler"/> through <see cref="IResamplerOperator"/> when supported.
+    /// Otherwise, dispatches through <see cref="IResampler.ApplyTransform{TPixel}(IResamplingTransformImageProcessor{TPixel})"/>.
+    /// </summary>
+    /// <param name="resampler">The resampler to dispatch.</param>
+    /// <param name="processor">The resampling processor instance.</param>
+    protected void DispatchResampler(IResampler resampler, IResamplingTransformImageProcessor<TPixel> processor)
+    {
+        if (resampler is IResamplerOperator resamplerOperator)
+        {
+            resamplerOperator.ApplyTransform(this);
+        }
+        else
+        {
+            resampler.ApplyTransform(processor);
+        }
+    }
+
     /// <inheritdoc/>
     protected override void AfterFrameApply(ImageFrame<TPixel> source, ImageFrame<TPixel> destination)
         => destination.Metadata.AfterFrameApply(source, destination, this.GetTransformMatrix());

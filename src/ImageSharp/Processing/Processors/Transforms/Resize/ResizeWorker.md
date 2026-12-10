@@ -34,7 +34,9 @@ The resize is separable. It has two passes:
 The worker does not store the full first pass. It keeps only a window of first-pass rows. The window moves down the
 source as the vertical pass needs new rows.
 
-All pixel values in both passes are `Vector4` scaled vectors: 4 floats, RGBA, in the range of the pixel format.
+The worker converts each source row to `Vector4` values before the horizontal filter. The four lanes contain scaled RGBA.
+If the options specify premultiplied alpha, both filters use associated RGBA. In this form, each RGB channel includes the alpha factor.
+The vertical filter produces one row of vectors. The worker converts that row to the destination pixel format.
 
 ## 2. Kernels and weights
 
@@ -108,8 +110,8 @@ The window holds `workerHeight` first-pass rows. Window row Y holds the first-pa
 `currentWindow.Min + Y`. The rows are contiguous and row-major: a first-pass row is `destinationWidth` pixels.
 
 - `windowBandHeight` is the `MaxDiameter` of the vertical map. One band holds all rows of the longest vertical kernel.
-- `workerHeight` is a whole number of bands, at least 2. `Configuration.WorkingBufferSizeHintInBytes` sets the
-  upper limit. If the source has fewer rows, `workerHeight` is the source height.
+- The worker uses `Configuration.WorkingBufferSizeHintInBytes` to choose a whole number of bands.
+  It needs at least two bands, even if they exceed the hint. If the source has fewer rows, the window holds all source rows.
 
 ```
  first-pass buffer (workerHeight x destinationWidth Vector4)

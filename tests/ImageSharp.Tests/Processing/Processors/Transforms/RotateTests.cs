@@ -5,6 +5,7 @@ using SixLabors.ImageSharp.Metadata.Profiles.Exif;
 using SixLabors.ImageSharp.PixelFormats;
 using SixLabors.ImageSharp.Processing;
 using SixLabors.ImageSharp.Tests.TestUtilities;
+using SixLabors.ImageSharp.Tests.TestUtilities.ImageComparison;
 
 namespace SixLabors.ImageSharp.Tests.Processing.Processors.Transforms;
 
@@ -28,7 +29,15 @@ public class RotateTests
     [WithTestPatternImages(nameof(RotateAngles), 50, 100, PixelTypes.Rgba32)]
     public void Rotate_WithAngle<TPixel>(TestImageProvider<TPixel> provider, float value)
         where TPixel : unmanaged, IPixel<TPixel>
-        => provider.RunValidatingProcessorTest(ctx => ctx.Rotate(value), value, appendPixelTypeToFileName: false);
+    {
+        // .NET 11 vectorizes Matrix3x2 multiplication with FMA, shifting rotation matrices by 1 ULP relative to .NET 10.
+        // At 170 degrees that flips unassociated RGB on one transparent (A == 0) border pixel (0.0102% in RGBA space).
+        provider.RunValidatingProcessorTest(
+            ctx => ctx.Rotate(value),
+            value,
+            ImageComparer.TolerantPercentage(0.02F),
+            appendPixelTypeToFileName: false);
+    }
 
     [Theory]
     [WithTestPatternImages(nameof(RotateEnumValues), 100, 50, PixelTypes.Rgba32)]

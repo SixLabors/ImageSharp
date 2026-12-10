@@ -2,7 +2,6 @@
 // Licensed under the Six Labors Split License.
 
 using System.Numerics;
-using System.Runtime.CompilerServices;
 using SixLabors.ImageSharp.Advanced;
 using SixLabors.ImageSharp.Memory;
 using SixLabors.ImageSharp.PixelFormats;
@@ -39,6 +38,7 @@ internal class AffineTransformProcessor<TPixel> : TransformProcessor<TPixel>, IR
         this.resampler = definition.Sampler;
     }
 
+    /// <inheritdoc/>
     protected override Size GetDestinationSize() => this.destinationSize;
 
     /// <inheritdoc/>
@@ -46,15 +46,63 @@ internal class AffineTransformProcessor<TPixel> : TransformProcessor<TPixel>, IR
     {
         this.source = source;
         this.destination = destination;
-        this.resampler.ApplyTransform(this);
+        this.DispatchResampler(this.resampler, this);
     }
 
     /// <inheritdoc/>
     protected override Matrix4x4 GetTransformMatrix() => this.transformMatrix4x4;
 
+    /// <summary>
+    /// Applies a nearest-neighbor affine transform. Projective transforms with an affine image plane use this path.
+    /// </summary>
+    /// <param name="configuration">The processing configuration.</param>
+    /// <param name="source">The source pixels.</param>
+    /// <param name="bounds">The source rectangle to sample.</param>
+    /// <param name="destination">The destination pixels.</param>
+    /// <param name="matrix">The transform from source edges to destination edges.</param>
+    public static void ApplyNearestNeighbor(
+        Configuration configuration,
+        Buffer2D<TPixel> source,
+        Rectangle bounds,
+        Buffer2D<TPixel> destination,
+        Matrix3x2 matrix)
+    {
+        Rectangle destinationBounds = destination.Bounds;
+        if (TransformUtilities.TryGetResizeGrid(matrix, bounds, out Rectangle target))
+        {
+            Rectangle interest = Rectangle.Intersect(target, destinationBounds);
+            if (interest.Width > 0 && interest.Height > 0)
+            {
+                // Clipping limits the pixels to write. The full grid still defines their source positions.
+                ResizeNearestNeighborOperation<TPixel> gridOperation = new(bounds, target, interest, source, destination);
+                ParallelRowIterator.IterateRows(configuration, interest, in gridOperation);
+            }
+
+            return;
+        }
+
+        NearestNeighborOperation<TPixel> operation = new(source, bounds, destination, new TransformProjection(matrix));
+        ParallelRowIterator.IterateRows(configuration, destinationBounds, in operation);
+    }
+
     /// <inheritdoc/>
     public void ApplyTransform<TResampler>(in TResampler sampler)
         where TResampler : struct, IResampler
+        => this.ApplyTransformCore<TResampler, TransformSampling.ScalarWeightOperator<TResampler>>(in sampler);
+
+    /// <inheritdoc/>
+    internal override void ApplyTransformOperator<TResampler>(in TResampler sampler)
+        => this.ApplyTransformCore<TResampler, TransformSampling.SimdWeightOperator<TResampler>>(in sampler);
+
+    /// <summary>
+    /// Applies the affine transform with the selected weight operator.
+    /// </summary>
+    /// <typeparam name="TResampler">The resampler type.</typeparam>
+    /// <typeparam name="TWeights">The weight operator.</typeparam>
+    /// <param name="sampler">The resampler instance.</param>
+    private void ApplyTransformCore<TResampler, TWeights>(in TResampler sampler)
+        where TResampler : struct, IResampler
+        where TWeights : struct, TransformSampling.IWeightOperator<TResampler>
     {
         Configuration configuration = this.Configuration;
         ImageFrame<TPixel> source = this.source!;
@@ -72,174 +120,42 @@ internal class AffineTransformProcessor<TPixel> : TransformProcessor<TPixel>, IR
             return;
         }
 
-        // All matrices are defined in normalized coordinate space so we need to convert to pixel space.
-        // After normalization we need to invert the matrix for correct sampling.
-        matrix = TransformUtilities.NormalizeToPixel(matrix);
-        Matrix3x2.Invert(matrix, out matrix);
-
+        Rectangle bounds = Rectangle.Intersect(this.SourceRectangle, source.Bounds);
         if (sampler is NearestNeighborResampler)
         {
-            NNAffineOperation nnOperation = new(
+            ApplyNearestNeighbor(
+                configuration,
                 source.PixelBuffer,
-                Rectangle.Intersect(this.SourceRectangle, source.Bounds),
+                bounds,
                 destination.PixelBuffer,
                 matrix);
-
-            ParallelRowIterator.IterateRows(
-                configuration,
-                destination.Bounds,
-                in nnOperation);
 
             return;
         }
 
-        AffineOperation<TResampler> operation = new(
+        if (TransformSampling.TrySampleResizeGrid<TPixel, TResampler, TWeights>(
             configuration,
             source.PixelBuffer,
-            Rectangle.Intersect(this.SourceRectangle, source.Bounds),
+            bounds,
+            destination.PixelBuffer,
+            matrix,
+            in sampler))
+        {
+            return;
+        }
+
+        FilteredTransformOperation<TPixel, TResampler, TWeights> operation = new(
+            configuration,
+            source.PixelBuffer,
+            bounds,
             destination.PixelBuffer,
             in sampler,
-            matrix);
+            new TransformProjection(matrix),
+            destination.Bounds);
 
-        ParallelRowIterator.IterateRowIntervals<AffineOperation<TResampler>, Vector4>(
+        ParallelRowIterator.IterateRowIntervals<FilteredTransformOperation<TPixel, TResampler, TWeights>, Vector4>(
             configuration,
             destination.Bounds,
             in operation);
-    }
-
-    private readonly struct NNAffineOperation : IRowOperation
-    {
-        private readonly Buffer2D<TPixel> source;
-        private readonly Buffer2D<TPixel> destination;
-        private readonly Rectangle bounds;
-        private readonly Matrix3x2 matrix;
-
-        [MethodImpl(InliningOptions.ShortMethod)]
-        public NNAffineOperation(
-            Buffer2D<TPixel> source,
-            Rectangle bounds,
-            Buffer2D<TPixel> destination,
-            Matrix3x2 matrix)
-        {
-            this.source = source;
-            this.bounds = bounds;
-            this.destination = destination;
-            this.matrix = matrix;
-        }
-
-        [MethodImpl(InliningOptions.ShortMethod)]
-        public void Invoke(int y)
-        {
-            Span<TPixel> destinationRowSpan = this.destination.DangerousGetRowSpan(y);
-
-            for (int x = 0; x < destinationRowSpan.Length; x++)
-            {
-                Vector2 point = Vector2.Transform(new Vector2(x, y), this.matrix);
-                int px = (int)MathF.Round(point.X);
-                int py = (int)MathF.Round(point.Y);
-
-                if (this.bounds.Contains(px, py))
-                {
-                    destinationRowSpan[x] = this.source.GetElementUnsafe(px, py);
-                }
-            }
-        }
-    }
-
-    private readonly struct AffineOperation<TResampler> : IRowIntervalOperation<Vector4>
-        where TResampler : struct, IResampler
-    {
-        private readonly Configuration configuration;
-        private readonly Buffer2D<TPixel> source;
-        private readonly Rectangle bounds;
-        private readonly Buffer2D<TPixel> destination;
-        private readonly TResampler sampler;
-        private readonly Matrix3x2 matrix;
-        private readonly float yRadius;
-        private readonly float xRadius;
-
-        [MethodImpl(InliningOptions.ShortMethod)]
-        public AffineOperation(
-            Configuration configuration,
-            Buffer2D<TPixel> source,
-            Rectangle bounds,
-            Buffer2D<TPixel> destination,
-            in TResampler sampler,
-            Matrix3x2 matrix)
-        {
-            this.configuration = configuration;
-            this.source = source;
-            this.bounds = bounds;
-            this.destination = destination;
-            this.sampler = sampler;
-            this.matrix = matrix;
-
-            this.yRadius = LinearTransformUtility.GetSamplingRadius(in sampler, source.Height, destination.Height);
-            this.xRadius = LinearTransformUtility.GetSamplingRadius(in sampler, source.Width, destination.Width);
-        }
-
-        /// <inheritdoc/>
-        [MethodImpl(InliningOptions.ShortMethod)]
-        public int GetRequiredBufferLength(Rectangle bounds)
-            => bounds.Width;
-
-        [MethodImpl(InliningOptions.ShortMethod)]
-        public void Invoke(in RowInterval rows, Span<Vector4> span)
-        {
-            Matrix3x2 matrix = this.matrix;
-            TResampler sampler = this.sampler;
-            float yRadius = this.yRadius;
-            float xRadius = this.xRadius;
-            int minY = this.bounds.Y;
-            int maxY = this.bounds.Bottom - 1;
-            int minX = this.bounds.X;
-            int maxX = this.bounds.Right - 1;
-            PixelOperations<TPixel> pixelOperations = PixelOperations<TPixel>.Instance;
-
-            for (int y = rows.Min; y < rows.Max; y++)
-            {
-                Span<TPixel> destinationRowSpan = this.destination.DangerousGetRowSpan(y);
-
-                // The temporary row is reused, so clear values for out-of-bounds samples that skip the resampling loop below.
-                span.Clear();
-
-                for (int x = 0; x < span.Length; x++)
-                {
-                    Vector2 point = Vector2.Transform(new Vector2(x, y), matrix);
-                    float pY = point.Y;
-                    float pX = point.X;
-
-                    int top = LinearTransformUtility.GetRangeStart(yRadius, pY, minY, maxY);
-                    int bottom = LinearTransformUtility.GetRangeEnd(yRadius, pY, minY, maxY);
-                    int left = LinearTransformUtility.GetRangeStart(xRadius, pX, minX, maxX);
-                    int right = LinearTransformUtility.GetRangeEnd(xRadius, pX, minX, maxX);
-
-                    if (bottom == top || right == left)
-                    {
-                        continue;
-                    }
-
-                    // Resampling interpolates color with coverage, so use associated vectors to prevent transparent RGB from bleeding into visible edges.
-                    Vector4 sum = Vector4.Zero;
-                    for (int yK = top; yK <= bottom; yK++)
-                    {
-                        Span<TPixel> sourceRowSpan = this.source.DangerousGetRowSpan(yK);
-                        float yWeight = sampler.GetValue(yK - pY);
-
-                        for (int xK = left; xK <= right; xK++)
-                        {
-                            float xWeight = sampler.GetValue(xK - pX);
-
-                            Vector4 current = sourceRowSpan[xK].ToAssociatedScaledVector4();
-                            sum += current * xWeight * yWeight;
-                        }
-                    }
-
-                    span[x] = sum;
-                }
-
-                pixelOperations.FromAssociatedScaledVector4Destructive(this.configuration, span, destinationRowSpan);
-            }
-        }
     }
 }

@@ -20,12 +20,12 @@ internal readonly struct TiffBitPackedColorOperator
     private readonly Vector4 divisor;
 
     /// <summary>
-    /// The high part of the reciprocal of each divisor, from <see cref="Numerics.GetReciprocalParts"/>.
+    /// The high part of the reciprocal of each divisor, from <see cref="Numerics.GetReciprocalParts(float, out float, out float)"/>.
     /// </summary>
     private readonly Vector4 high;
 
     /// <summary>
-    /// The low part of the reciprocal of each divisor, from <see cref="Numerics.GetReciprocalParts"/>.
+    /// The low part of the reciprocal of each divisor, from <see cref="Numerics.GetReciprocalParts(float, out float, out float)"/>.
     /// </summary>
     private readonly Vector4 low;
 

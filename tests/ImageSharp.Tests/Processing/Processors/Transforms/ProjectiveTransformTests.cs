@@ -7,6 +7,7 @@ using SixLabors.ImageSharp.Metadata.Profiles.Exif;
 using SixLabors.ImageSharp.PixelFormats;
 using SixLabors.ImageSharp.Processing;
 using SixLabors.ImageSharp.Processing.Processors.Transforms;
+using SixLabors.ImageSharp.Tests.Memory;
 using SixLabors.ImageSharp.Tests.TestUtilities;
 using SixLabors.ImageSharp.Tests.TestUtilities.ImageComparison;
 
@@ -263,6 +264,97 @@ public class ProjectiveTransformTests
             image.Metadata.ExifProfile.GetValue(ExifTag.SubjectArea).Value);
     }
 
+    /// <summary>
+    /// Checks that a nearest-neighbor tie selects the right pixel under perspective projection.
+    /// </summary>
+    [Fact]
+    public void Transform_NearestPerspectiveTieSelectsRightPixel()
+    {
+        using Image<Rgba32> image = new(96, 48);
+        image[0, 30] = new Rgba32(255, 0, 0);
+        image[1, 30] = new Rgba32(0, 0, 255);
+
+        // The projection maps source edge x = 1 to x = 0.5.
+        // The center of output row 24 maps to y = 30.625, inside source row 30.
+        Matrix4x4 matrix = Matrix4x4.Identity;
+        matrix.M11 = 0.25F;
+        matrix.M14 = 0.25F;
+        matrix.M41 = 0.375F;
+        Size size = new(8, 32);
+
+        using Image<Rgba32> actual = image.Clone(c => c.Transform(image.Bounds, matrix, size, KnownResamplers.NearestNeighbor));
+        Assert.Equal(image[1, 30], actual[0, 24]);
+    }
+
+    /// <summary>
+    /// Checks that the allocator capacity limits the scratch allocation for perspective sampling.
+    /// </summary>
+    /// <typeparam name="TPixel">The pixel format.</typeparam>
+    /// <param name="provider">The source image provider.</param>
+    [Theory]
+    [WithSolidFilledImages(100, 100, 0, 0, 255, PixelTypes.Rgba32)]
+    public void Transform_PerspectiveLimitsWorkingBuffer<TPixel>(TestImageProvider<TPixel> provider)
+        where TPixel : unmanaged, IPixel<TPixel>
+    {
+        using Image<TPixel> image = provider.GetImage();
+        Matrix4x4 matrix = Matrix4x4.Identity;
+        matrix.M14 = 0.01F;
+        ProjectiveTransformBuilder builder = new ProjectiveTransformBuilder().AppendMatrix(matrix);
+
+        // This capacity leaves space for only part of the output row after the filter weights.
+        const int bufferCapacity = 1008;
+        TestMemoryAllocator allocator = new() { BufferCapacityInBytes = bufferCapacity };
+        allocator.EnableNonThreadSafeLogging();
+        Configuration configuration = new() { MemoryAllocator = allocator, MaxDegreeOfParallelism = 1 };
+
+        using Image<TPixel> expected = image.Clone(c => c.Transform(builder));
+        using Image<TPixel> actual = image.Clone(configuration, c => c.Transform(builder));
+
+        ImageComparer.Exact.VerifySimilarity(expected, actual);
+        TestMemoryAllocator.AllocationRequest scratch = Assert.Single(allocator.AllocationLog, x => x.ElementType == typeof(Vector4));
+        Assert.InRange(scratch.LengthInBytes, 1, bufferCapacity);
+    }
+
+    /// <summary>
+    /// Checks that a small perspective destination fits the single-buffer limit with a large source.
+    /// </summary>
+    /// <param name="workingBufferSize">The working buffer hint in bytes.</param>
+    [Theory]
+    [InlineData(1024)]
+    [InlineData(16)] // One output pixel leaves no space for cached weights.
+    public void Transform_SmallPerspectiveDestinationFitsSingleBufferLimit(int workingBufferSize)
+    {
+        using Image<Rgba32> image = new(2048, 2048);
+        Size size = new(16, 16);
+        for (int y = 0; y < size.Height; y++)
+        {
+            for (int x = 0; x < size.Width; x++)
+            {
+                image[x, y] = new Rgba32((byte)(16 * x), (byte)(16 * y), 0);
+            }
+        }
+
+        Matrix4x4 matrix = Matrix4x4.Identity;
+        matrix.M14 = 1F / 4096F;
+        IResampler sampler = KnownResamplers.Bicubic;
+        const int allocationLimit = 1024;
+        TestMemoryAllocator allocator = new SingleBufferLimitAllocator(allocationLimit);
+        allocator.EnableNonThreadSafeLogging();
+        Configuration configuration = new()
+        {
+            MemoryAllocator = allocator,
+            MaxDegreeOfParallelism = 1,
+            WorkingBufferSizeHintInBytes = workingBufferSize
+        };
+
+        using Image<Rgba32> expected = image.Clone(c => c.Transform(image.Bounds, matrix, size, sampler));
+        using Image<Rgba32> actual = image.Clone(configuration, c => c.Transform(image.Bounds, matrix, size, sampler));
+
+        ImageComparer.Exact.VerifySimilarity(expected, actual);
+        TestMemoryAllocator.AllocationRequest scratch = Assert.Single(allocator.AllocationLog, x => x.ElementType == typeof(Vector4));
+        Assert.InRange(scratch.LengthInBytes, 1, workingBufferSize);
+    }
+
     private static IResampler GetResampler(string name)
     {
         PropertyInfo property = typeof(KnownResamplers).GetTypeInfo().GetProperty(name);
@@ -273,5 +365,17 @@ public class ProjectiveTransformTests
         }
 
         return (IResampler)property.GetValue(null);
+    }
+
+    /// <summary>
+    /// Provides a test allocator with an exact byte limit for each buffer.
+    /// </summary>
+    private sealed class SingleBufferLimitAllocator : TestMemoryAllocator
+    {
+        /// <summary>
+        /// Initializes a new instance of the <see cref="SingleBufferLimitAllocator"/> class.
+        /// </summary>
+        /// <param name="limit">The maximum buffer size in bytes.</param>
+        public SingleBufferLimitAllocator(int limit) => this.SingleBufferAllocationLimitBytes = limit;
     }
 }

@@ -12,12 +12,15 @@ using SixLabors.ImageSharp.PixelFormats;
 namespace SixLabors.ImageSharp.Processing.Processors.Transforms;
 
 /// <summary>
-/// Implements the resize algorithm using a sliding window of size
-/// maximized by <see cref="Configuration.WorkingBufferSizeHintInBytes"/>.
-/// The height of the window is a multiple of the vertical kernel's maximum diameter.
-/// When sliding the window, the contents of the bottom window band are copied to the new top band.
-/// For more details, and diagrams of the buffers and the SIMD operators, see "ResizeWorker.md".
+/// Resamples an image with horizontal and vertical filters.
 /// </summary>
+/// <typeparam name="TPixel">The pixel format.</typeparam>
+/// <remarks>
+/// The worker converts source rows in bulk and stores the horizontally filtered rows in a sliding window.
+/// The vertical filter uses the cached rows to produce an output row. The worker then converts that row to destination pixels.
+/// The working buffer hint controls how many full bands fit in the window. One band holds as many rows as the largest vertical kernel.
+/// The window reuses its bottom band at the top of the next window. See ResizeWorker.md for the buffer and SIMD layouts.
+/// </remarks>
 internal sealed class ResizeWorker<TPixel> : IDisposable
     where TPixel : unmanaged, IPixel<TPixel>
 {
@@ -96,8 +99,7 @@ internal sealed class ResizeWorker<TPixel> : IDisposable
         this.sourceRectangle = source.Bounds;
         this.compand = compand;
 
-        PixelTypeInfo pixelInfo = TPixel.GetPixelTypeInfo();
-        this.colorRange = pixelInfo.ColorRange;
+        this.colorRange = compand ? TPixel.GetPixelTypeInfo().ColorRange : default;
         this.premultiply = premultiplyAlpha;
         this.horizontalKernelMap = horizontalKernelMap;
         this.verticalKernelMap = verticalKernelMap;
@@ -162,6 +164,67 @@ internal sealed class ResizeWorker<TPixel> : IDisposable
         }
 
         this.currentWindow = new RowInterval(0, this.workerHeight);
+    }
+
+    /// <summary>
+    /// Resamples a source region with precomputed horizontal and vertical kernels.
+    /// </summary>
+    /// <param name="configuration">The processing configuration.</param>
+    /// <param name="source">The source region.</param>
+    /// <param name="destination">The destination pixels.</param>
+    /// <param name="horizontalKernelMap">The horizontal kernels.</param>
+    /// <param name="verticalKernelMap">The vertical kernels.</param>
+    /// <param name="targetWorkingRect">The target rectangle after clipping.</param>
+    /// <param name="targetOrigin">The target origin before clipping.</param>
+    /// <param name="compand">Whether to interpolate in linear light.</param>
+    /// <param name="premultiplyAlpha">Whether to interpolate in associated alpha.</param>
+    /// <param name="optional">Whether the caller can sample without the worker if its allocation fails.</param>
+    /// <returns>True if the worker resamples the destination. False if the optional worker cannot allocate its buffers.</returns>
+    /// <remarks>
+    /// The caller owns the kernel maps. This method owns the worker and its buffers.
+    /// If allocation fails for an optional worker, the method returns before it writes any destination pixels.
+    /// </remarks>
+    public static bool Resample(
+        Configuration configuration,
+        Buffer2DRegion<TPixel> source,
+        Buffer2D<TPixel> destination,
+        ResizeKernelMap horizontalKernelMap,
+        ResizeKernelMap verticalKernelMap,
+        Rectangle targetWorkingRect,
+        Point targetOrigin,
+        bool compand,
+        bool premultiplyAlpha,
+        bool optional = false)
+    {
+        // The worker converts source rows once and keeps their horizontal pass in a
+        // sliding window. The vertical pass uses that window to produce each output row.
+        ResizeWorker<TPixel> worker;
+        try
+        {
+            worker = new(
+                configuration,
+                source,
+                compand,
+                premultiplyAlpha,
+                horizontalKernelMap,
+                verticalKernelMap,
+                targetWorkingRect,
+                targetOrigin);
+        }
+        catch (InvalidMemoryOperationException) when (optional)
+        {
+            // The constructor releases any buffers it acquired before the failure.
+            return false;
+        }
+
+        using (worker)
+        {
+            worker.Initialize();
+            RowInterval rows = new(targetWorkingRect.Top, targetWorkingRect.Bottom);
+            worker.FillDestinationPixels(rows, destination);
+        }
+
+        return true;
     }
 
     /// <inheritdoc/>

@@ -5,6 +5,7 @@ using System.Numerics;
 using SixLabors.ImageSharp.Advanced;
 using SixLabors.ImageSharp.Memory;
 using SixLabors.ImageSharp.PixelFormats;
+using SixLabors.ImageSharp.Processing.Processors.Convolution;
 
 namespace SixLabors.ImageSharp.Processing.Processors.Transforms;
 
@@ -18,6 +19,8 @@ internal class ProjectiveTransformProcessor<TPixel> : TransformProcessor<TPixel>
     private readonly Size destinationSize;
     private readonly IResampler resampler;
     private readonly Matrix4x4 transformMatrix;
+    private readonly BorderWrappingMode borderWrapModeX;
+    private readonly BorderWrappingMode borderWrapModeY;
     private ImageFrame<TPixel>? source;
     private ImageFrame<TPixel>? destination;
 
@@ -34,6 +37,8 @@ internal class ProjectiveTransformProcessor<TPixel> : TransformProcessor<TPixel>
         this.destinationSize = definition.DestinationSize;
         this.transformMatrix = definition.TransformMatrix;
         this.resampler = definition.Sampler;
+        this.borderWrapModeX = definition.BorderWrapModeX;
+        this.borderWrapModeY = definition.BorderWrapModeY;
     }
 
     /// <inheritdoc/>
@@ -73,10 +78,19 @@ internal class ProjectiveTransformProcessor<TPixel> : TransformProcessor<TPixel>
         ImageFrame<TPixel> source = this.source!;
         ImageFrame<TPixel> destination = this.destination!;
         Matrix4x4 matrix = this.transformMatrix;
+        BorderWrappingMode wrapX = this.borderWrapModeX;
+        BorderWrappingMode wrapY = this.borderWrapModeY;
+        bool noWrap = wrapX == BorderWrappingMode.None && wrapY == BorderWrappingMode.None;
+
+        Rectangle bounds = Rectangle.Intersect(this.SourceRectangle, source.Bounds);
+        if (bounds.Width <= 0 || bounds.Height <= 0)
+        {
+            return;
+        }
 
         // Handle transforms that result in output identical to the original.
         // Degenerate matrices are already handled in the upstream definition.
-        if (matrix.Equals(Matrix4x4.Identity))
+        if (matrix.Equals(Matrix4x4.Identity) && (noWrap || bounds.Contains(destination.Bounds)))
         {
             // The clone will be blank here copy all the pixel data over
             Rectangle interest = Rectangle.Intersect(this.SourceRectangle, destination.Bounds);
@@ -85,7 +99,6 @@ internal class ProjectiveTransformProcessor<TPixel> : TransformProcessor<TPixel>
             return;
         }
 
-        Rectangle bounds = Rectangle.Intersect(this.SourceRectangle, source.Bounds);
         bool isAffine = TransformUtilities.TryGetAffineTransform(matrix, out Matrix3x2 affine);
         if (sampler is NearestNeighborResampler)
         {
@@ -96,7 +109,9 @@ internal class ProjectiveTransformProcessor<TPixel> : TransformProcessor<TPixel>
                     source.PixelBuffer,
                     bounds,
                     destination.PixelBuffer,
-                    affine);
+                    affine,
+                    wrapX,
+                    wrapY);
 
                 return;
             }
@@ -105,7 +120,9 @@ internal class ProjectiveTransformProcessor<TPixel> : TransformProcessor<TPixel>
                 source.PixelBuffer,
                 bounds,
                 destination.PixelBuffer,
-                new TransformProjection(matrix));
+                new TransformProjection(matrix),
+                wrapX,
+                wrapY);
 
             ParallelRowIterator.IterateRows(
                 configuration,
@@ -115,7 +132,8 @@ internal class ProjectiveTransformProcessor<TPixel> : TransformProcessor<TPixel>
             return;
         }
 
-        if (isAffine
+        if (noWrap
+            && isAffine
             && TransformSampling.TrySampleResizeGrid<TPixel, TResampler, TWeights>(
                 configuration,
                 source.PixelBuffer,
@@ -135,7 +153,10 @@ internal class ProjectiveTransformProcessor<TPixel> : TransformProcessor<TPixel>
             destination.PixelBuffer,
             in sampler,
             projection,
-            destination.Bounds);
+            destination.Bounds,
+            wrapX,
+            wrapY,
+            default);
 
         ParallelRowIterator.IterateRowIntervals<FilteredTransformOperation<TPixel, TResampler, TWeights>, Vector4>(
             configuration,

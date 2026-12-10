@@ -4,7 +4,7 @@
 namespace SixLabors.ImageSharp.Processing.Processors.Convolution;
 
 /// <summary>
-/// Wrapping mode for the border pixels in convolution processing.
+/// Wrapping mode for border pixels during image processing.
 /// </summary>
 public enum BorderWrappingMode : byte
 {
@@ -20,5 +20,8 @@ public enum BorderWrappingMode : byte
 
     /// <summary>Bounce off the border: fedcb|abcdefgh|gfedcb</summary>
     /// <remarks>This Mode is similar to <see cref="Mirror"/>, but here the very border pixel is not repeated.</remarks>
-    Bounce = 3
+    Bounce = 3,
+
+    /// <summary>Do not wrap. Pixels outside the source bounds are transparent.</summary>
+    None = 4
 }

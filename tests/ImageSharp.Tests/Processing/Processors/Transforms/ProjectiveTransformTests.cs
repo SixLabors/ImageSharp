@@ -6,6 +6,7 @@ using System.Reflection;
 using SixLabors.ImageSharp.Metadata.Profiles.Exif;
 using SixLabors.ImageSharp.PixelFormats;
 using SixLabors.ImageSharp.Processing;
+using SixLabors.ImageSharp.Processing.Processors.Convolution;
 using SixLabors.ImageSharp.Processing.Processors.Transforms;
 using SixLabors.ImageSharp.Tests.Memory;
 using SixLabors.ImageSharp.Tests.TestUtilities;
@@ -353,6 +354,77 @@ public class ProjectiveTransformTests
         ImageComparer.Exact.VerifySimilarity(expected, actual);
         TestMemoryAllocator.AllocationRequest scratch = Assert.Single(allocator.AllocationLog, x => x.ElementType == typeof(Vector4));
         Assert.InRange(scratch.LengthInBytes, 1, workingBufferSize);
+    }
+
+    public static readonly TheoryData<BorderWrappingMode, BorderWrappingMode> BorderWrappingModes =
+        new()
+        {
+            { BorderWrappingMode.Repeat, BorderWrappingMode.Repeat },
+            { BorderWrappingMode.Wrap, BorderWrappingMode.Wrap },
+            { BorderWrappingMode.Mirror, BorderWrappingMode.Mirror },
+            { BorderWrappingMode.Bounce, BorderWrappingMode.Bounce },
+        };
+
+    /// <summary>
+    /// Compares projective transforms with border wrapping against reference images.
+    /// </summary>
+    /// <typeparam name="TPixel">The pixel format.</typeparam>
+    /// <param name="provider">The source image provider.</param>
+    /// <param name="modeX">The horizontal border wrapping mode.</param>
+    /// <param name="modeY">The vertical border wrapping mode.</param>
+    [Theory]
+    [WithTestPatternImages(nameof(BorderWrappingModes), 64, 48, PixelTypes.Rgba32)]
+    public void Transform_BorderWrapping<TPixel>(
+        TestImageProvider<TPixel> provider,
+        BorderWrappingMode modeX,
+        BorderWrappingMode modeY)
+        where TPixel : unmanaged, IPixel<TPixel>
+    {
+        using Image<TPixel> image = provider.GetImage();
+        ProjectiveTransformBuilder builder = new ProjectiveTransformBuilder()
+            .AppendTaper(TaperSide.Top, TaperCorner.Both, 0.6F)
+            .AppendTranslation(new PointF(12F, 10F));
+
+        FormattableString testOutputDetails = $"{modeX}_{modeY}";
+        image.Mutate(c => c.Transform(builder, KnownResamplers.Bicubic, modeX, modeY));
+        image.DebugSave(provider, testOutputDetails);
+        image.CompareToReferenceOutput(ValidatorComparer, provider, testOutputDetails);
+    }
+
+    /// <summary>
+    /// Checks that perspective transforms support border wrapping even across the vanishing line without overflow or stalls.
+    /// </summary>
+    /// <param name="mode">The border wrapping mode.</param>
+    /// <param name="samplerName">The name of the resampler.</param>
+    [Theory]
+    [InlineData(BorderWrappingMode.Repeat, nameof(KnownResamplers.NearestNeighbor))]
+    [InlineData(BorderWrappingMode.Wrap, nameof(KnownResamplers.NearestNeighbor))]
+    [InlineData(BorderWrappingMode.Repeat, nameof(KnownResamplers.Triangle))]
+    [InlineData(BorderWrappingMode.Wrap, nameof(KnownResamplers.Bicubic))]
+    [InlineData(BorderWrappingMode.Mirror, nameof(KnownResamplers.Bicubic))]
+    [InlineData(BorderWrappingMode.Bounce, nameof(KnownResamplers.Triangle))]
+    public void Transform_PerspectiveBorderWrapping_PreservesSolidColorAcrossHorizon(BorderWrappingMode mode, string samplerName)
+    {
+        Rgba32 solid = new(90, 140, 210, 255);
+        using Image<Rgba32> source = new(16, 16, solid);
+        IResampler sampler = GetResampler(samplerName);
+
+        // Projective matrix whose inverse denominator crosses zero within the destination canvas.
+        Matrix4x4 matrix = Matrix4x4.Identity;
+        matrix.M24 = 0.08F;
+        matrix.M41 = 2F;
+        matrix.M42 = 2F;
+
+        using Image<Rgba32> actual = source.Clone(
+            c => c.Transform(source.Bounds, matrix, new Size(20, 20), sampler, mode, mode));
+
+        for (int y = 0; y < actual.Height; y++)
+        {
+            for (int x = 0; x < actual.Width; x++)
+            {
+                Assert.Equal(solid, actual[x, y]);
+            }
+        }
     }
 
     private static IResampler GetResampler(string name)

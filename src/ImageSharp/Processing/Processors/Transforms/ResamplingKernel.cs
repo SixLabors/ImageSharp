@@ -55,6 +55,19 @@ internal readonly struct ResamplingKernel
     }
 
     /// <summary>
+    /// Initializes a new instance of the <see cref="ResamplingKernel"/> struct without clipping to source bounds.
+    /// </summary>
+    /// <param name="center">The filter center in single precision, with source sample centers at integer positions.</param>
+    /// <param name="radius">The filter radius in source coordinates.</param>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public ResamplingKernel(float center, float radius)
+    {
+        this.center = center;
+        this.Start = (int)MathF.Ceiling(center - radius);
+        this.End = (int)MathF.Floor(center + radius);
+    }
+
+    /// <summary>
     /// Gets the filter center in source sample-center coordinates.
     /// </summary>
     public double Center => this.center;

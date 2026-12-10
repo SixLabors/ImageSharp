@@ -6,6 +6,7 @@ using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using System.Runtime.Intrinsics;
 using SixLabors.ImageSharp.Common.Helpers;
+using SixLabors.ImageSharp.Processing.Processors.Convolution;
 
 namespace SixLabors.ImageSharp.Processing.Processors.Transforms;
 
@@ -103,6 +104,8 @@ internal static partial class TransformSampling
     /// <param name="edgeX">Projected source X edge coordinates for the row slice.</param>
     /// <param name="edgeY">Projected source Y edge coordinates for the row slice.</param>
     /// <param name="filter">The fixed filter scale and radius for the row.</param>
+    /// <param name="borderWrapModeX">The horizontal border wrapping mode.</param>
+    /// <param name="borderWrapModeY">The vertical border wrapping mode.</param>
     /// <param name="weights">Worker scratch space for weights.</param>
     /// <param name="output">The destination associated RGBA output slice.</param>
     public static void SampleRegionRow<TResampler, TWeights>(
@@ -113,6 +116,8 @@ internal static partial class TransformSampling
         ReadOnlySpan<double> edgeX,
         ReadOnlySpan<double> edgeY,
         in SamplingFilter filter,
+        BorderWrappingMode borderWrapModeX,
+        BorderWrappingMode borderWrapModeY,
         Span<float> weights,
         Span<Vector4> output)
         where TResampler : struct, IResampler
@@ -125,20 +130,54 @@ internal static partial class TransformSampling
         {
             if (filter.Radius.X == 2F && filter.Radius.Y == 2F)
             {
-                SampleRegionRow4x4<TResampler, TWeights>(region, regionBounds, bounds, in sampler, edgeX, edgeY, in filter, weights, output);
+                SampleRegionRow4x4<TResampler, TWeights>(
+                    region,
+                    regionBounds,
+                    bounds,
+                    in sampler,
+                    edgeX,
+                    edgeY,
+                    in filter,
+                    borderWrapModeX,
+                    borderWrapModeY,
+                    weights,
+                    output);
+
                 return;
             }
 
             if (filter.Radius.X == 1F && filter.Radius.Y == 1F)
             {
-                SampleRegionRow2x2<TResampler, TWeights>(region, regionBounds, bounds, in sampler, edgeX, edgeY, in filter, weights, output);
+                SampleRegionRow2x2<TResampler, TWeights>(
+                    region,
+                    regionBounds,
+                    bounds,
+                    in sampler,
+                    edgeX,
+                    edgeY,
+                    in filter,
+                    borderWrapModeX,
+                    borderWrapModeY,
+                    weights,
+                    output);
+
                 return;
             }
         }
 
         for (int i = 0; i < output.Length; i++)
         {
-            output[i] = SampleRegion<TResampler, TWeights>(region, regionBounds, bounds, in sampler, edgeX[i], edgeY[i], in filter, weights);
+            output[i] = SampleRegion<TResampler, TWeights>(
+                region,
+                regionBounds,
+                bounds,
+                in sampler,
+                edgeX[i],
+                edgeY[i],
+                in filter,
+                borderWrapModeX,
+                borderWrapModeY,
+                weights);
         }
     }
 
@@ -154,6 +193,8 @@ internal static partial class TransformSampling
     /// <param name="edgeX">Projected source X edge coordinates.</param>
     /// <param name="edgeY">Projected source Y edge coordinates.</param>
     /// <param name="filter">The fixed unscaled filter.</param>
+    /// <param name="borderWrapModeX">The horizontal border wrapping mode.</param>
+    /// <param name="borderWrapModeY">The vertical border wrapping mode.</param>
     /// <param name="weights">Worker scratch space for non-4x4 fallback samples.</param>
     /// <param name="output">The destination associated RGBA output slice.</param>
     private static void SampleRegionRow4x4<TResampler, TWeights>(
@@ -164,6 +205,8 @@ internal static partial class TransformSampling
         ReadOnlySpan<double> edgeX,
         ReadOnlySpan<double> edgeY,
         in SamplingFilter filter,
+        BorderWrappingMode borderWrapModeX,
+        BorderWrappingMode borderWrapModeY,
         Span<float> weights,
         Span<Vector4> output)
         where TResampler : struct, IResampler
@@ -334,6 +377,8 @@ internal static partial class TransformSampling
                             edgeX[i + k],
                             edgeY[i + k],
                             in filter,
+                            borderWrapModeX,
+                            borderWrapModeY,
                             weights);
                     }
                 }
@@ -439,6 +484,8 @@ internal static partial class TransformSampling
                             edgeX[i + k],
                             edgeY[i + k],
                             in filter,
+                            borderWrapModeX,
+                            borderWrapModeY,
                             weights);
                     }
                 }
@@ -527,6 +574,8 @@ internal static partial class TransformSampling
                             edgeX[i + k],
                             edgeY[i + k],
                             in filter,
+                            borderWrapModeX,
+                            borderWrapModeY,
                             weights);
                     }
                 }
@@ -536,7 +585,17 @@ internal static partial class TransformSampling
         // Remaining 0 to 3 pixels (or full row when hardware SIMD is unavailable).
         for (; i < count; i++)
         {
-            output[i] = SampleRegion<TResampler, TWeights>(region, regionBounds, bounds, in sampler, edgeX[i], edgeY[i], in filter, weights);
+            output[i] = SampleRegion<TResampler, TWeights>(
+                region,
+                regionBounds,
+                bounds,
+                in sampler,
+                edgeX[i],
+                edgeY[i],
+                in filter,
+                borderWrapModeX,
+                borderWrapModeY,
+                weights);
         }
     }
 
@@ -552,6 +611,8 @@ internal static partial class TransformSampling
     /// <param name="edgeX">Projected source X edge coordinates.</param>
     /// <param name="edgeY">Projected source Y edge coordinates.</param>
     /// <param name="filter">The fixed unscaled filter.</param>
+    /// <param name="borderWrapModeX">The horizontal border wrapping mode.</param>
+    /// <param name="borderWrapModeY">The vertical border wrapping mode.</param>
     /// <param name="weights">Worker scratch space for non-2x2 fallback samples.</param>
     /// <param name="output">The destination associated RGBA output slice.</param>
     private static void SampleRegionRow2x2<TResampler, TWeights>(
@@ -562,6 +623,8 @@ internal static partial class TransformSampling
         ReadOnlySpan<double> edgeX,
         ReadOnlySpan<double> edgeY,
         in SamplingFilter filter,
+        BorderWrappingMode borderWrapModeX,
+        BorderWrappingMode borderWrapModeY,
         Span<float> weights,
         Span<Vector4> output)
         where TResampler : struct, IResampler
@@ -700,6 +763,8 @@ internal static partial class TransformSampling
                             edgeX[i + k],
                             edgeY[i + k],
                             in filter,
+                            borderWrapModeX,
+                            borderWrapModeY,
                             weights);
                     }
                 }
@@ -790,6 +855,8 @@ internal static partial class TransformSampling
                             edgeX[i + k],
                             edgeY[i + k],
                             in filter,
+                            borderWrapModeX,
+                            borderWrapModeY,
                             weights);
                     }
                 }
@@ -867,6 +934,8 @@ internal static partial class TransformSampling
                             edgeX[i + k],
                             edgeY[i + k],
                             in filter,
+                            borderWrapModeX,
+                            borderWrapModeY,
                             weights);
                     }
                 }
@@ -876,7 +945,17 @@ internal static partial class TransformSampling
         // Remaining 0 to 3 pixels (or full row when hardware SIMD is unavailable).
         for (; i < count; i++)
         {
-            output[i] = SampleRegion<TResampler, TWeights>(region, regionBounds, bounds, in sampler, edgeX[i], edgeY[i], in filter, weights);
+            output[i] = SampleRegion<TResampler, TWeights>(
+                region,
+                regionBounds,
+                bounds,
+                in sampler,
+                edgeX[i],
+                edgeY[i],
+                in filter,
+                borderWrapModeX,
+                borderWrapModeY,
+                weights);
         }
     }
 

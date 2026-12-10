@@ -454,6 +454,15 @@ public static class TestImages
 
         public const string Issue2696 = "Bmp/issue-2696.bmp";
 
+        public const string TruncatedRgb24LargeImage = "Bmp/headers/truncated-rgb24-4000x4000.bmp";
+        public const string TruncatedRgb24WideRow = "Bmp/headers/truncated-rgb24-100000x1.bmp";
+        public const string TruncatedBitFields16 = "Bmp/headers/truncated-bitfields16.bmp";
+        public const string TruncatedBitFields32 = "Bmp/headers/truncated-bitfields32.bmp";
+        public const string TruncatedAlphaBitFields32 = "Bmp/headers/truncated-alphabitfields32.bmp";
+        public const string TruncatedRgb32MaximumDimensions = "Bmp/headers/truncated-rgb32-max-dimensions.bmp";
+        public const string MissingFinalRowPadding = "Bmp/headers/missing-final-padding.bmp";
+        public const string MissingFinalRowPaddingTopDown = "Bmp/headers/missing-final-padding-top-down.bmp";
+
         public const string BlackWhitePalletDataMatrix = "Bmp/bit1datamatrix.bmp";
 
         public static readonly string[] BitFields =

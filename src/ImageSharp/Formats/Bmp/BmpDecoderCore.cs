@@ -119,6 +119,32 @@ internal sealed class BmpDecoderCore : ImageDecoderCore
         {
             int bytesPerColorMapEntry = this.ReadImageHeaders(stream, out bool inverted, out byte[] palette);
 
+            // Reject RGB and bit-fields dimensions that need more pixel data than the stream has. The row readers accept
+            // a partial row, and their row buffers are not cleared, so a short row would turn old buffer contents into pixels.
+            // The check runs before the image allocation, so a tiny file also cannot request a large pixel buffer.
+            // Match ReadBitFields, which uses 32-bit storage for every depth other than 16.
+            int storedBitsPerPixel = this.infoHeader.Compression switch
+            {
+                BmpCompression.RGB => this.infoHeader.BitsPerPixel,
+                BmpCompression.BitFields or BmpCompression.BI_ALPHABITFIELDS => this.infoHeader.BitsPerPixel is 16 ? 16 : 32,
+                _ => 0
+            };
+
+            if (storedBitsPerPixel > 0)
+            {
+                // Stored rows start on four-byte boundaries. Retain support for missing padding after the final row.
+                // Reserve that row's pixel bytes, then count the complete strides available for the other rows.
+                // Division avoids multiplying width by height, which can overflow even long for 32-bit BMP dimensions.
+                long rowBits = (long)this.infoHeader.Width * storedBitsPerPixel;
+                long stride = (rowBits + 31) / 32 * 4;
+                long finalRowBytes = (rowBits + 7) / 8;
+                long remainingLength = stream.Length - stream.Position;
+                if (remainingLength < finalRowBytes || this.infoHeader.Height - 1 > (remainingLength - finalRowBytes) / stride)
+                {
+                    BmpThrowHelper.ThrowInvalidImageContentException("The bitmap does not contain enough pixel data for its declared dimensions.");
+                }
+            }
+
             image = new Image<TPixel>(this.configuration, this.infoHeader.Width, this.infoHeader.Height, this.metadata);
 
             Buffer2D<TPixel> pixels = image.GetRootFramePixelBuffer();

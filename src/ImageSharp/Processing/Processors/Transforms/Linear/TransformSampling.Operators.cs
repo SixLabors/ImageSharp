@@ -1046,23 +1046,23 @@ internal static partial class TransformSampling
             int count = weights.Length;
             int start = kernel.Start;
             double center = kernel.Center;
-            float invScale = scale == 1D ? 1F : (float)(1D / scale);
+            float floatScale = (float)scale;
             float sum = 0F;
             int i = 0;
 
             // Evaluate 16, 8, and 4 kernel taps in parallel through IResamplerOperator, then finish any
-            // scalar remainder. Compute the initial distance in double so large coordinates keep full precision.
+            // scalar remainder. Compute the initial distance in double and divide by scale to match scalar WriteWeights.
             if (Vector512.IsHardwareAccelerated && count >= Vector512<float>.Count)
             {
                 Vector512<float> offsets = Vector512.Create(0F, 1F, 2F, 3F, 4F, 5F, 6F, 7F, 8F, 9F, 10F, 11F, 12F, 13F, 14F, 15F);
                 Vector512<float> step = Vector512.Create(16F);
                 Vector512<float> baseDist = Vector512.Create((float)(start - center)) + offsets;
-                Vector512<float> vInvScale = Vector512.Create(invScale);
+                Vector512<float> vScale = Vector512.Create(floatScale);
                 Vector512<float> vSum = Vector512<float>.Zero;
 
                 for (; i <= count - Vector512<float>.Count; i += Vector512<float>.Count, baseDist += step)
                 {
-                    Vector512<float> distances = scale == 1D ? baseDist : baseDist * vInvScale;
+                    Vector512<float> distances = scale == 1D ? baseDist : baseDist / vScale;
                     Vector512<float> w = sampler.GetValue(distances);
                     w.CopyTo(weights[i..]);
 
@@ -1083,12 +1083,12 @@ internal static partial class TransformSampling
                 Vector256<float> offsets = Vector256.Create(0F, 1F, 2F, 3F, 4F, 5F, 6F, 7F);
                 Vector256<float> step = Vector256.Create(8F);
                 Vector256<float> baseDist = Vector256.Create((float)((start + i) - center)) + offsets;
-                Vector256<float> vInvScale = Vector256.Create(invScale);
+                Vector256<float> vScale = Vector256.Create(floatScale);
                 Vector256<float> vSum = Vector256<float>.Zero;
 
                 for (; i <= count - Vector256<float>.Count; i += Vector256<float>.Count, baseDist += step)
                 {
-                    Vector256<float> distances = scale == 1D ? baseDist : baseDist * vInvScale;
+                    Vector256<float> distances = scale == 1D ? baseDist : baseDist / vScale;
                     Vector256<float> w = sampler.GetValue(distances);
                     w.CopyTo(weights[i..]);
 
@@ -1109,12 +1109,12 @@ internal static partial class TransformSampling
                 Vector128<float> offsets = Vector128.Create(0F, 1F, 2F, 3F);
                 Vector128<float> step = Vector128.Create(4F);
                 Vector128<float> baseDist = Vector128.Create((float)((start + i) - center)) + offsets;
-                Vector128<float> vInvScale = Vector128.Create(invScale);
+                Vector128<float> vScale = Vector128.Create(floatScale);
                 Vector128<float> vSum = Vector128<float>.Zero;
 
                 for (; i <= count - Vector128<float>.Count; i += Vector128<float>.Count, baseDist += step)
                 {
-                    Vector128<float> distances = scale == 1D ? baseDist : baseDist * vInvScale;
+                    Vector128<float> distances = scale == 1D ? baseDist : baseDist / vScale;
                     Vector128<float> w = sampler.GetValue(distances);
                     w.CopyTo(weights[i..]);
 

@@ -541,13 +541,20 @@ internal abstract class BaseExifReader
             return;
         }
 
-        uint size = numberOfComponents * ExifDataTypes.GetSize(dataType);
+        // Widen before multiplying so a large classic TIFF count cannot wrap into an inline value.
+        ulong size = (ulong)numberOfComponents * ExifDataTypes.GetSize(dataType);
+        if (size > int.MaxValue)
+        {
+            this.AddInvalidTag(new UnkownExifTag(tag));
+            return;
+        }
+
         if (size > 4)
         {
             uint newOffset = this.ConvertToUInt32(offsetBuffer);
 
-            // Ensure that the new index does not overrun the data.
-            if (newOffset > int.MaxValue || (newOffset + size) > this.data.Length)
+            // Check the offset first so the remaining-length subtraction cannot underflow.
+            if (newOffset > int.MaxValue || newOffset > this.data.Length || size > (ulong)(this.data.Length - newOffset))
             {
                 this.AddInvalidTag(new UnkownExifTag(tag));
                 return;
@@ -600,11 +607,21 @@ internal abstract class BaseExifReader
             return;
         }
 
-        ulong size = numberOfComponents * ExifDataTypes.GetSize(dataType);
+        // Division bounds BigTIFF's 64-bit count before multiplication and allocation.
+        uint componentSize = ExifDataTypes.GetSize(dataType);
+        if (numberOfComponents > (ulong)int.MaxValue / componentSize)
+        {
+            this.AddInvalidTag(new UnkownExifTag(tag));
+            return;
+        }
+
+        ulong size = numberOfComponents * componentSize;
         if (size > 8)
         {
             ulong newOffset = this.ConvertToUInt64(offsetBuffer);
-            if (newOffset > ulong.MaxValue || newOffset > ((ulong)this.data.Length - size))
+
+            // The offset check keeps the remaining-length subtraction in range.
+            if (newOffset > (ulong)this.data.Length || size > (ulong)this.data.Length - newOffset)
             {
                 this.AddInvalidTag(new UnkownExifTag(tag));
                 return;

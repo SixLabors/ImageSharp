@@ -599,4 +599,26 @@ public class ExifProfileTests
         IExifValue<Number> xDimension = profile.GetValue(ExifTag.PixelXDimension);
         Assert.Equal(2338U, xDimension.Value);
     }
+
+    /// <summary>
+    /// Reports a tag as invalid when its component count gives a value size that is larger than the EXIF data.
+    /// </summary>
+    [Fact]
+    public void Values_ValueSizeLargerThanData_AddsInvalidTag()
+    {
+        // A little-endian EXIF block with one entry: tag 0x010E (ImageDescription), type ASCII, count 0xFFFFFFF8,
+        // value offset 16. The sum of the offset and the count does not fit in 32 bits.
+        byte[] data =
+        {
+            0x49, 0x49, 0x2A, 0x00, 0x08, 0x00, 0x00, 0x00,
+            0x01, 0x00,
+            0x0E, 0x01, 0x02, 0x00, 0xF8, 0xFF, 0xFF, 0xFF, 0x10, 0x00, 0x00, 0x00,
+            0x00, 0x00, 0x00, 0x00,
+        };
+
+        ExifProfile profile = new(data);
+
+        Assert.Empty(profile.Values);
+        Assert.Single(profile.InvalidTags);
+    }
 }

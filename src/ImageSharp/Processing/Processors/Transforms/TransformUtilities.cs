@@ -3,6 +3,7 @@
 
 using System.Numerics;
 using System.Runtime.CompilerServices;
+using SixLabors.ImageSharp.Processing.Processors.Convolution;
 using SixLabors.ImageSharp.Processing.Processors.Transforms.Linear;
 
 namespace SixLabors.ImageSharp.Processing.Processors.Transforms;
@@ -18,28 +19,137 @@ internal static class TransformUtilities
     public const float MinimumProjectiveW = 0.0000001F;
 
     /// <summary>
-    /// Gets the nearest source indices with scalar arithmetic when the sample lies inside the source rectangle.
+    /// Gets the nearest source indices and applies border wrapping outside the source rectangle.
     /// </summary>
     /// <param name="sourceX">The horizontal source coordinate measured from the image edge.</param>
     /// <param name="sourceY">The vertical source coordinate measured from the image edge.</param>
     /// <param name="bounds">The source rectangle within the image.</param>
-    /// <param name="x">The source column.</param>
-    /// <param name="y">The source row.</param>
-    /// <returns>True if the coordinates select a pixel inside the source rectangle.</returns>
+    /// <param name="borderWrapModeX">The horizontal border wrapping mode.</param>
+    /// <param name="borderWrapModeY">The vertical border wrapping mode.</param>
+    /// <param name="x">The resolved source column.</param>
+    /// <param name="y">The resolved source row.</param>
+    /// <returns>True if both axes resolve to a source pixel. Otherwise, false.</returns>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    public static bool TryGetNearestNeighborIndices(double sourceX, double sourceY, Rectangle bounds, out int x, out int y)
+    public static bool TryGetNearestNeighborIndices(
+        double sourceX,
+        double sourceY,
+        Rectangle bounds,
+        BorderWrappingMode borderWrapModeX,
+        BorderWrappingMode borderWrapModeY,
+        out int x,
+        out int y)
     {
-        if (!(sourceX >= bounds.Left && sourceX < bounds.Right && sourceY >= bounds.Top && sourceY < bounds.Bottom))
+        if (sourceX >= bounds.Left && sourceX < bounds.Right && sourceY >= bounds.Top && sourceY < bounds.Bottom)
         {
-            x = 0;
-            y = 0;
+            // Truncation selects the containing pixel because source coordinates inside the image are nonnegative.
+            x = double.ConvertToIntegerNative<int>(sourceX);
+            y = double.ConvertToIntegerNative<int>(sourceY);
+            return true;
+        }
+
+        if ((borderWrapModeX != BorderWrappingMode.None || borderWrapModeY != BorderWrappingMode.None)
+            && TryWrapNearestNeighborIndex(sourceX, bounds.Left, bounds.Right - 1, bounds.Width, borderWrapModeX, out x)
+            && TryWrapNearestNeighborIndex(sourceY, bounds.Top, bounds.Bottom - 1, bounds.Height, borderWrapModeY, out y))
+        {
+            return true;
+        }
+
+        x = 0;
+        y = 0;
+        return false;
+    }
+
+    /// <summary>
+    /// Maps one continuous source edge coordinate to a pixel index using the specified border wrapping mode.
+    /// </summary>
+    /// <param name="edge">The source coordinate measured from the image edge.</param>
+    /// <param name="min">The first valid pixel index along the axis.</param>
+    /// <param name="max">The last valid pixel index along the axis.</param>
+    /// <param name="extent">The number of valid pixels along the axis.</param>
+    /// <param name="mode">The border wrapping mode.</param>
+    /// <param name="index">The resolved source pixel index.</param>
+    /// <returns>True if the coordinate maps to a source pixel. Otherwise, false.</returns>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static bool TryWrapNearestNeighborIndex(
+        double edge,
+        int min,
+        int max,
+        int extent,
+        BorderWrappingMode mode,
+        out int index)
+    {
+        if (edge >= min && edge < min + extent)
+        {
+            // Truncation matches floor because in-bounds coordinates are nonnegative.
+            index = double.ConvertToIntegerNative<int>(edge);
+            return true;
+        }
+
+        if (mode == BorderWrappingMode.None || !double.IsFinite(edge))
+        {
+            index = 0;
             return false;
         }
 
-        // Truncation selects the containing pixel because source coordinates inside the image are nonnegative.
-        x = double.ConvertToIntegerNative<int>(sourceX);
-        y = double.ConvertToIntegerNative<int>(sourceY);
-        return true;
+        switch (mode)
+        {
+            case BorderWrappingMode.Repeat:
+                index = edge < min ? min : max;
+                return true;
+
+            case BorderWrappingMode.Wrap:
+            {
+                double delta = Math.Floor(edge) - min;
+                double offset = delta % extent;
+                if (offset < 0D)
+                {
+                    offset += extent;
+                }
+
+                index = min + Math.Clamp((int)offset, 0, extent - 1);
+                return true;
+            }
+
+            case BorderWrappingMode.Mirror:
+            {
+                int period = 2 * extent;
+                double delta = Math.Floor(edge) - min;
+                double offset = delta % period;
+                if (offset < 0D)
+                {
+                    offset += period;
+                }
+
+                int folded = Math.Clamp((int)offset, 0, period - 1);
+                index = min + (folded < extent ? folded : period - 1 - folded);
+                return true;
+            }
+
+            case BorderWrappingMode.Bounce:
+            {
+                if (extent == 1)
+                {
+                    index = min;
+                    return true;
+                }
+
+                int period = (2 * extent) - 2;
+                double delta = Math.Floor(edge) - min;
+                double offset = delta % period;
+                if (offset < 0D)
+                {
+                    offset += period;
+                }
+
+                int folded = Math.Clamp((int)offset, 0, period - 1);
+                index = min + (folded < extent ? folded : period - folded);
+                return true;
+            }
+
+            default:
+                index = 0;
+                return false;
+        }
     }
 
     /// <summary>

@@ -5,6 +5,7 @@ using System.Numerics;
 using System.Reflection;
 using SixLabors.ImageSharp.PixelFormats;
 using SixLabors.ImageSharp.Processing;
+using SixLabors.ImageSharp.Processing.Processors.Convolution;
 using SixLabors.ImageSharp.Processing.Processors.Transforms;
 using SixLabors.ImageSharp.Tests.Memory;
 using SixLabors.ImageSharp.Tests.TestUtilities.ImageComparison;
@@ -556,6 +557,343 @@ public class AffineTransformTests
 
         Assert.True(failingAllocator.AllocationAttemptCount >= failureAttempt);
         Assert.Equal(0, failingAllocator.LiveBufferBytes);
+    }
+
+    /// <summary>
+    /// Checks that a filtered transform preserves colors on one-pixel-tall and one-pixel-wide images.
+    /// </summary>
+    /// <param name="width">The source width.</param>
+    /// <param name="height">The source height.</param>
+    /// <param name="samplerName">The name of the resampler.</param>
+    [Theory]
+    [InlineData(2, 1, nameof(KnownResamplers.Bicubic))]
+    [InlineData(1, 2, nameof(KnownResamplers.Bicubic))]
+    [InlineData(2, 1, nameof(KnownResamplers.Triangle))]
+    [InlineData(1, 1, nameof(KnownResamplers.Bicubic))]
+    public void Transform_SinglePixelAxisMatchesResize(int width, int height, string samplerName)
+    {
+        using Image<Rgba32> source = new(width, height);
+        source[0, 0] = new Rgba32(255, 0, 0, 255);
+        if (width > 1)
+        {
+            source[1, 0] = new Rgba32(0, 0, 255, 255);
+        }
+        else if (height > 1)
+        {
+            source[0, 1] = new Rgba32(0, 0, 255, 255);
+        }
+
+        Size targetSize = new(20, 20);
+        Matrix3x2 matrix = Matrix3x2.CreateScale(targetSize.Width / (float)width, targetSize.Height / (float)height);
+        IResampler sampler = GetResampler(samplerName);
+
+        using Image<Rgba32> expected = source.Clone(c => c.Resize(targetSize, sampler, false));
+        using Image<Rgba32> affine = source.Clone(c => c.Transform(source.Bounds, matrix, targetSize, sampler));
+        using Image<Rgba32> projective = source.Clone(c => c.Transform(source.Bounds, new Matrix4x4(matrix), targetSize, sampler));
+
+        ImageComparer.Tolerant(0F, ushort.MaxValue / byte.MaxValue).VerifySimilarity(expected, affine);
+        ImageComparer.Tolerant(0F, ushort.MaxValue / byte.MaxValue).VerifySimilarity(expected, projective);
+    }
+
+    public static readonly TheoryData<BorderWrappingMode, BorderWrappingMode, string> BorderWrappingTestData =
+        new()
+        {
+            { BorderWrappingMode.None, BorderWrappingMode.None, nameof(KnownResamplers.Bicubic) },
+            { BorderWrappingMode.Repeat, BorderWrappingMode.Repeat, nameof(KnownResamplers.Bicubic) },
+            { BorderWrappingMode.Wrap, BorderWrappingMode.Wrap, nameof(KnownResamplers.Bicubic) },
+            { BorderWrappingMode.Mirror, BorderWrappingMode.Mirror, nameof(KnownResamplers.Bicubic) },
+            { BorderWrappingMode.Bounce, BorderWrappingMode.Bounce, nameof(KnownResamplers.Bicubic) },
+            { BorderWrappingMode.Repeat, BorderWrappingMode.None, nameof(KnownResamplers.Bicubic) },
+            { BorderWrappingMode.Wrap, BorderWrappingMode.Mirror, nameof(KnownResamplers.Bicubic) },
+            { BorderWrappingMode.Repeat, BorderWrappingMode.Repeat, nameof(KnownResamplers.NearestNeighbor) },
+            { BorderWrappingMode.Wrap, BorderWrappingMode.Wrap, nameof(KnownResamplers.NearestNeighbor) },
+            { BorderWrappingMode.Mirror, BorderWrappingMode.Mirror, nameof(KnownResamplers.NearestNeighbor) },
+            { BorderWrappingMode.Bounce, BorderWrappingMode.Bounce, nameof(KnownResamplers.NearestNeighbor) },
+            { BorderWrappingMode.Repeat, BorderWrappingMode.Repeat, nameof(KnownResamplers.Triangle) },
+        };
+
+    /// <summary>
+    /// Compares affine transforms with border wrapping against reference images.
+    /// </summary>
+    /// <typeparam name="TPixel">The pixel format.</typeparam>
+    /// <param name="provider">The source image provider.</param>
+    /// <param name="modeX">The horizontal border wrapping mode.</param>
+    /// <param name="modeY">The vertical border wrapping mode.</param>
+    /// <param name="samplerName">The name of the resampler.</param>
+    [Theory]
+    [WithTestPatternImages(nameof(BorderWrappingTestData), 64, 48, PixelTypes.Rgba32)]
+    public void Transform_BorderWrapping<TPixel>(
+        TestImageProvider<TPixel> provider,
+        BorderWrappingMode modeX,
+        BorderWrappingMode modeY,
+        string samplerName)
+        where TPixel : unmanaged, IPixel<TPixel>
+    {
+        using Image<TPixel> image = provider.GetImage();
+        IResampler sampler = GetResampler(samplerName);
+        AffineTransformBuilder builder = new AffineTransformBuilder()
+            .AppendRotationDegrees(25F)
+            .AppendTranslation(new PointF(20F, 15F));
+
+        FormattableString testOutputDetails = $"{modeX}_{modeY}_{samplerName}";
+        image.Mutate(c => c.Transform(builder, sampler, modeX, modeY));
+        image.DebugSave(provider, testOutputDetails);
+        image.CompareToReferenceOutput(ValidatorComparer, provider, testOutputDetails);
+    }
+
+    /// <summary>
+    /// Checks that an identity matrix expands wrapped borders when the destination exceeds the source bounds.
+    /// </summary>
+    /// <param name="samplerName">The name of the resampler.</param>
+    [Theory]
+    [InlineData(nameof(KnownResamplers.NearestNeighbor))]
+    [InlineData(nameof(KnownResamplers.Triangle))]
+    [InlineData(nameof(KnownResamplers.Bicubic))]
+    public void Transform_IdentityWithLargerDestination_AppliesBorderWrapping(string samplerName)
+    {
+        using Image<Rgba32> source = new(4, 3);
+        for (int y = 0; y < source.Height; y++)
+        {
+            for (int x = 0; x < source.Width; x++)
+            {
+                source[x, y] = new Rgba32((byte)(50 * x), (byte)(80 * y), 200, 255);
+            }
+        }
+
+        IResampler sampler = GetResampler(samplerName);
+        using Image<Rgba32> wrapped = source.Clone(
+            c => c.Transform(
+                source.Bounds,
+                Matrix3x2.Identity,
+                new Size(8, 6),
+                sampler,
+                BorderWrappingMode.Wrap,
+                BorderWrappingMode.Wrap));
+
+        for (int y = 0; y < wrapped.Height; y++)
+        {
+            for (int x = 0; x < wrapped.Width; x++)
+            {
+                Assert.Equal(source[x % source.Width, y % source.Height], wrapped[x, y]);
+            }
+        }
+    }
+
+    /// <summary>
+    /// Checks that Repeat border wrapping preserves a solid opaque color across fractional translation, rotation, and skew.
+    /// </summary>
+    /// <param name="samplerName">The name of the resampler.</param>
+    [Theory]
+    [InlineData(nameof(KnownResamplers.Triangle))]
+    [InlineData(nameof(KnownResamplers.Bicubic))]
+    [InlineData(nameof(KnownResamplers.NearestNeighbor))]
+    public void Transform_RepeatSolidColor_HasNoTransparentBorderEdges(string samplerName)
+    {
+        Rgba32 solid = new(180, 90, 45, 255);
+        using Image<Rgba32> source = new(12, 8, solid);
+        IResampler sampler = GetResampler(samplerName);
+
+        Matrix3x2[] matrices =
+        [
+            Matrix3x2.CreateTranslation(0.75F, 0.25F),
+            Matrix3x2.CreateScale(40F / 12F, 40F / 12F) * Matrix3x2.CreateTranslation(0F, 16F + (2F / 3F)),
+            Matrix3x2.CreateRotation(0.3F, new Vector2(6F, 4F)) * Matrix3x2.CreateTranslation(4F, 4F),
+            Matrix3x2.CreateSkew(-0.35F, 0F) * Matrix3x2.CreateTranslation(6F, 2F)
+        ];
+
+        foreach (Matrix3x2 matrix in matrices)
+        {
+            using Image<Rgba32> actual = source.Clone(
+                c => c.Transform(
+                    source.Bounds,
+                    matrix,
+                    new Size(44, 44),
+                    sampler,
+                    BorderWrappingMode.Repeat,
+                    BorderWrappingMode.Repeat));
+
+            for (int y = 0; y < actual.Height; y++)
+            {
+                for (int x = 0; x < actual.Width; x++)
+                {
+                    Assert.Equal(solid, actual[x, y]);
+                }
+            }
+        }
+    }
+
+    /// <summary>
+    /// Checks that filtered Wrap blends opposite edges across the seam and Repeat holds the border pixel value.
+    /// </summary>
+    [Fact]
+    public void Transform_TriangleFilteredWrapping_BlendsEdgesAccordingToMode()
+    {
+        Rgba32 red = new(255, 0, 0, 255);
+        Rgba32 blue = new(0, 0, 255, 255);
+        using Image<Rgba32> source = new(4, 2);
+        for (int y = 0; y < source.Height; y++)
+        {
+            source[0, y] = red;
+            source[1, y] = red;
+            source[2, y] = blue;
+            source[3, y] = blue;
+        }
+
+        // Shift right by 0.5 px: destination pixel x = 0 has center at source edge x = 0.0 (pixel center -0.5),
+        // halfway between source sample -1 and source sample 0.
+        Matrix3x2 shift = Matrix3x2.CreateTranslation(0.5F, 0F);
+
+        using Image<Rgba32> wrapped = source.Clone(
+            c => c.Transform(source.Bounds, shift, source.Size, KnownResamplers.Triangle, BorderWrappingMode.Wrap, BorderWrappingMode.Repeat));
+
+        using Image<Rgba32> repeated = source.Clone(
+            c => c.Transform(source.Bounds, shift, source.Size, KnownResamplers.Triangle, BorderWrappingMode.Repeat, BorderWrappingMode.Repeat));
+
+        using Image<Rgba32> mixed = source.Clone(
+            c => c.Transform(
+                source.Bounds,
+                Matrix3x2.CreateTranslation(0.75F, 2F),
+                new Size(4, 4),
+                KnownResamplers.Triangle,
+                BorderWrappingMode.Repeat,
+                BorderWrappingMode.None));
+
+        // Wrap blends pixel 3 (blue) and pixel 0 (red) equally at x = 0.
+        Assert.InRange(wrapped[0, 0].R, 127, 128);
+        Assert.InRange(wrapped[0, 0].B, 127, 128);
+        Assert.Equal(255, wrapped[0, 0].A);
+
+        // Repeat clamps sample -1 to pixel 0 (red), keeping x = 0 pure red.
+        Assert.Equal(red, repeated[0, 0]);
+
+        // Mixed (Repeat X, None Y) keeps opaque clamped X rows inside Y=[2..3] and transparent outside Y=[0..1].
+        Assert.Equal(default, mixed[0, 0]);
+        Assert.Equal(default, mixed[0, 1]);
+        Assert.Equal(red, mixed[0, 2]);
+        Assert.Equal(red, mixed[0, 3]);
+    }
+
+    /// <summary>
+    /// Checks that downscaling with Repeat or Wrap wraps filter taps instead of taking the clipped resize shortcut.
+    /// </summary>
+    [Fact]
+    public void Transform_DownscaleWithBorderWrapping_WrapsFilterTaps()
+    {
+        Rgba32 black = new(0, 0, 0, 255);
+        Rgba32 white = new(255, 255, 255, 255);
+        using Image<Rgba32> source = new(4, 1);
+        source[0, 0] = black;
+        source[1, 0] = white;
+        source[2, 0] = white;
+        source[3, 0] = black;
+
+        Matrix3x2 halfScale = Matrix3x2.CreateScale(0.5F, 1F);
+
+        using Image<Rgba32> none = source.Clone(
+            c => c.Transform(source.Bounds, halfScale, new Size(2, 1), KnownResamplers.Triangle, BorderWrappingMode.None, BorderWrappingMode.None));
+
+        using Image<Rgba32> repeat = source.Clone(
+            c => c.Transform(source.Bounds, halfScale, new Size(2, 1), KnownResamplers.Triangle, BorderWrappingMode.Repeat, BorderWrappingMode.Repeat));
+
+        // For 4 -> 2 with Triangle (scale 2, radius 2), pixel 0 has center 0.5 and taps [-1, 0, 1, 2]
+        // with weights [0.25, 0.75, 0.75, 0.25].
+        // None drops tap -1 -> (0.75 + 0.25) / 1.75 white = 146.
+        // Repeat clamps tap -1 to pixel 0 (black) -> (0.75 + 0.25) / 2.0 white = 128.
+        Assert.InRange(none[0, 0].R, 145, 147);
+        Assert.InRange(repeat[0, 0].R, 127, 128);
+    }
+
+    /// <summary>
+    /// Checks that pre-converted strip sampling and direct sampling produce identical results for every wrapping mode,
+    /// including on a discontiguous source buffer.
+    /// </summary>
+    /// <param name="mode">The border wrapping mode.</param>
+    /// <param name="samplerName">The name of the resampler.</param>
+    [Theory]
+    [InlineData(BorderWrappingMode.None, nameof(KnownResamplers.Bicubic))]
+    [InlineData(BorderWrappingMode.Repeat, nameof(KnownResamplers.Bicubic))]
+    [InlineData(BorderWrappingMode.Wrap, nameof(KnownResamplers.Bicubic))]
+    [InlineData(BorderWrappingMode.Mirror, nameof(KnownResamplers.Bicubic))]
+    [InlineData(BorderWrappingMode.Bounce, nameof(KnownResamplers.Bicubic))]
+    [InlineData(BorderWrappingMode.Repeat, nameof(KnownResamplers.Triangle))]
+    [InlineData(BorderWrappingMode.Mirror, nameof(KnownResamplers.Triangle))]
+    [InlineData(BorderWrappingMode.Bounce, nameof(KnownResamplers.Triangle))]
+    public void Transform_BorderWrapping_RegionAndDirectPathsMatch(BorderWrappingMode mode, string samplerName)
+    {
+        using Image<Rgba32> source = new(16, 12);
+        for (int y = 0; y < source.Height; y++)
+        {
+            for (int x = 0; x < source.Width; x++)
+            {
+                source[x, y] = new Rgba32((byte)(x * 16), (byte)(y * 20), (byte)((x + y) * 9), 255);
+            }
+        }
+
+        IResampler sampler = GetResampler(samplerName);
+        Matrix3x2 matrix = Matrix3x2.CreateRotation(0.25F, new Vector2(8F, 6F)) * Matrix3x2.CreateTranslation(3.3F, -2.7F);
+        Size targetSize = new(24, 20);
+
+        using Image<Rgba32> regionPath = source.Clone(c => c.Transform(source.Bounds, matrix, targetSize, sampler, mode, mode));
+
+        // Force SampleDirect by leaving too little scratch buffer for pre-converted strip regions.
+        Configuration directConfiguration = new() { WorkingBufferSizeHintInBytes = 256, MaxDegreeOfParallelism = 1 };
+        using Image<Rgba32> directPath = source.Clone(
+            directConfiguration,
+            c => c.Transform(source.Bounds, matrix, targetSize, sampler, mode, mode));
+
+        // Force a segmented (discontiguous) source buffer so segmented direct reads are verified too.
+        Configuration segmentedConfiguration = new()
+        {
+            MemoryAllocator = new TestMemoryAllocator { BufferCapacityInBytes = 128 },
+            WorkingBufferSizeHintInBytes = 256,
+            MaxDegreeOfParallelism = 1
+        };
+
+        using Image<Rgba32> segmentedSource = new(segmentedConfiguration, source.Width, source.Height);
+        for (int y = 0; y < source.Height; y++)
+        {
+            for (int x = 0; x < source.Width; x++)
+            {
+                segmentedSource[x, y] = source[x, y];
+            }
+        }
+
+        using Image<Rgba32> segmentedPath = segmentedSource.Clone(
+            segmentedConfiguration,
+            c => c.Transform(segmentedSource.Bounds, matrix, targetSize, sampler, mode, mode));
+
+        ImageComparer.Exact.VerifySimilarity(regionPath, directPath);
+        ImageComparer.Exact.VerifySimilarity(regionPath, segmentedPath);
+    }
+
+    /// <summary>
+    /// Checks that one-pixel images handle Bounce and all other border wrapping modes without errors.
+    /// </summary>
+    /// <param name="mode">The border wrapping mode.</param>
+    [Theory]
+    [InlineData(BorderWrappingMode.Repeat)]
+    [InlineData(BorderWrappingMode.Wrap)]
+    [InlineData(BorderWrappingMode.Mirror)]
+    [InlineData(BorderWrappingMode.Bounce)]
+    public void Transform_SinglePixelImage_AllWrapModesPreserveColor(BorderWrappingMode mode)
+    {
+        Rgba32 color = new(64, 192, 128, 255);
+        using Image<Rgba32> source = new(1, 1, color);
+        Matrix3x2 matrix = Matrix3x2.CreateTranslation(2.25F, 1.75F);
+
+        foreach (IResampler sampler in new IResampler[] { KnownResamplers.NearestNeighbor, KnownResamplers.Triangle, KnownResamplers.Bicubic })
+        {
+            using Image<Rgba32> actual = source.Clone(
+                c => c.Transform(source.Bounds, matrix, new Size(6, 5), sampler, mode, mode));
+
+            for (int y = 0; y < actual.Height; y++)
+            {
+                for (int x = 0; x < actual.Width; x++)
+                {
+                    Assert.Equal(color, actual[x, y]);
+                }
+            }
+        }
     }
 
     private static IResampler GetResampler(string name)

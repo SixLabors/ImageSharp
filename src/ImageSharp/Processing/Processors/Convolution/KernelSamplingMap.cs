@@ -117,6 +117,8 @@ internal sealed class KernelSamplingMap : IDisposable
         {
             switch (borderMode)
             {
+                // Convolution does not implement transparent borders yet; fall back to Repeat.
+                case BorderWrappingMode.None:
                 case BorderWrappingMode.Repeat:
                     TensorPrimitives.Clamp(span[..affectedSize], min, max, span[..affectedSize]);
                     TensorPrimitives.Clamp(span[^affectedSize..], min, max, span[^affectedSize..]);
@@ -195,6 +197,8 @@ internal sealed class KernelSamplingMap : IDisposable
         int extent = max - min + 1;
         switch (borderMode)
         {
+            // Convolution does not implement transparent borders yet; fall back to Repeat.
+            case BorderWrappingMode.None:
             case BorderWrappingMode.Repeat:
                 TensorPrimitives.Clamp(span, min, max, span);
                 break;

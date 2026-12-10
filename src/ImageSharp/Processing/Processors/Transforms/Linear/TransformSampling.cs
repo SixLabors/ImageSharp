@@ -7,6 +7,7 @@ using System.Runtime.Intrinsics;
 using SixLabors.ImageSharp.Advanced;
 using SixLabors.ImageSharp.Memory;
 using SixLabors.ImageSharp.PixelFormats;
+using SixLabors.ImageSharp.Processing.Processors.Convolution;
 
 namespace SixLabors.ImageSharp.Processing.Processors.Transforms;
 
@@ -73,6 +74,8 @@ internal static partial class TransformSampling
                 in sampler,
                 default,
                 interest,
+                BorderWrappingMode.None,
+                BorderWrappingMode.None,
                 target);
 
             ParallelRowIterator.IterateRowIntervals<FilteredTransformOperation<TPixel, TResampler, TWeights>, Vector4>(
@@ -195,6 +198,8 @@ internal static partial class TransformSampling
     /// <param name="edgeX">The source horizontal coordinate measured from the image edge.</param>
     /// <param name="edgeY">The source vertical coordinate measured from the image edge.</param>
     /// <param name="filter">The filter scale and radius for this position.</param>
+    /// <param name="borderWrapModeX">The horizontal border wrapping mode.</param>
+    /// <param name="borderWrapModeY">The vertical border wrapping mode.</param>
     /// <param name="weights">Worker scratch space for weights.</param>
     /// <returns>The sampled color in associated RGBA.</returns>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
@@ -206,21 +211,37 @@ internal static partial class TransformSampling
         double edgeX,
         double edgeY,
         in SamplingFilter filter,
+        BorderWrappingMode borderWrapModeX,
+        BorderWrappingMode borderWrapModeY,
         Span<float> weights)
         where TResampler : struct, IResampler
         where TWeights : struct, IWeightOperator<TResampler>
-        => TryGetKernels(bounds, edgeX, edgeY, in filter, out ResamplingKernel horizontal, out ResamplingKernel vertical)
+    {
+        return TryGetKernels(
+            bounds,
+            edgeX,
+            edgeY,
+            in filter,
+            borderWrapModeX,
+            borderWrapModeY,
+            out ResamplingKernel horizontal,
+            out ResamplingKernel vertical,
+            out bool normalize)
             ? ConvolveRegion<TResampler, TWeights>(
                 region,
                 regionBounds,
+                bounds,
                 in sampler,
                 horizontal,
                 vertical,
                 filter.Scale.X,
                 filter.Scale.Y,
-                filter.Downsampling,
+                borderWrapModeX,
+                borderWrapModeY,
+                normalize,
                 weights)
             : Vector4.Zero;
+    }
 
     /// <summary>
     /// Samples the source directly when the pre-converted strip buffer cannot hold the source region.
@@ -237,6 +258,8 @@ internal static partial class TransformSampling
     /// <param name="edgeX">The source horizontal coordinate measured from the image edge.</param>
     /// <param name="edgeY">The source vertical coordinate measured from the image edge.</param>
     /// <param name="filter">The filter scale and radius for this position.</param>
+    /// <param name="borderWrapModeX">The horizontal border wrapping mode.</param>
+    /// <param name="borderWrapModeY">The vertical border wrapping mode.</param>
     /// <param name="weights">Worker scratch space for filter weights.</param>
     /// <returns>The sampled color in associated RGBA.</returns>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
@@ -250,35 +273,52 @@ internal static partial class TransformSampling
         double edgeX,
         double edgeY,
         in SamplingFilter filter,
+        BorderWrappingMode borderWrapModeX,
+        BorderWrappingMode borderWrapModeY,
         Span<float> weights)
         where TPixel : unmanaged, IPixel<TPixel>
         where TResampler : struct, IResampler
         where TWeights : struct, IWeightOperator<TResampler>
-        => TryGetKernels(bounds, edgeX, edgeY, in filter, out ResamplingKernel horizontal, out ResamplingKernel vertical)
+        => TryGetKernels(
+            bounds,
+            edgeX,
+            edgeY,
+            in filter,
+            borderWrapModeX,
+            borderWrapModeY,
+            out ResamplingKernel horizontal,
+            out ResamplingKernel vertical,
+            out bool normalize)
             ? ConvolveDirect<TPixel, TResampler, TWeights>(
                 source,
                 isContiguous,
                 sourceSpan,
                 sourceStride,
                 Point.Empty,
+                bounds,
                 in sampler,
                 horizontal,
                 vertical,
                 filter.Scale.X,
                 filter.Scale.Y,
-                filter.Downsampling,
+                borderWrapModeX,
+                borderWrapModeY,
+                normalize,
                 weights)
             : Vector4.Zero;
 
     /// <summary>
-    /// Gets the two filter kernels clipped to the source rectangle at this point.
+    /// Gets the two filter kernels for this point, clipped or unclipped according to the border wrapping modes.
     /// </summary>
     /// <param name="bounds">The source rectangle.</param>
     /// <param name="edgeX">The source horizontal coordinate measured from the image edge.</param>
     /// <param name="edgeY">The source vertical coordinate measured from the image edge.</param>
     /// <param name="filter">The filter scale and radius for this position.</param>
+    /// <param name="borderWrapModeX">The horizontal border wrapping mode.</param>
+    /// <param name="borderWrapModeY">The vertical border wrapping mode.</param>
     /// <param name="horizontalKernel">The kernel for source columns.</param>
     /// <param name="verticalKernel">The kernel for source rows.</param>
+    /// <param name="normalize">True when weights must be normalized by their sum.</param>
     /// <returns>True if the filter can sample the source at this point.</returns>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     private static bool TryGetKernels(
@@ -286,42 +326,253 @@ internal static partial class TransformSampling
         double edgeX,
         double edgeY,
         in SamplingFilter filter,
+        BorderWrappingMode borderWrapModeX,
+        BorderWrappingMode borderWrapModeY,
         out ResamplingKernel horizontalKernel,
-        out ResamplingKernel verticalKernel)
+        out ResamplingKernel verticalKernel,
+        out bool normalize)
     {
         horizontalKernel = default;
         verticalKernel = default;
-        bool normalize = filter.Downsampling;
-        if (normalize)
+
+        // Normalize on downsampling, or when a non-wrapped one-pixel axis keeps only one sample.
+        normalize = filter.Downsampling
+            || (bounds.Width == 1 && borderWrapModeX == BorderWrappingMode.None)
+            || (bounds.Height == 1 && borderWrapModeY == BorderWrappingMode.None);
+
+        return TryBuildAxisKernel(
+                edgeX,
+                filter.Radius.X,
+                filter.RoundedRadius.X,
+                bounds.Left,
+                bounds.Right - 1,
+                bounds.Width,
+                borderWrapModeX,
+                normalize,
+                out horizontalKernel)
+            && TryBuildAxisKernel(
+                edgeY,
+                filter.Radius.Y,
+                filter.RoundedRadius.Y,
+                bounds.Top,
+                bounds.Bottom - 1,
+                bounds.Height,
+                borderWrapModeY,
+                normalize,
+                out verticalKernel);
+    }
+
+    /// <summary>
+    /// Builds one axis kernel using the axis border wrapping mode.
+    /// </summary>
+    /// <param name="edge">The source edge coordinate along the axis.</param>
+    /// <param name="radius">The filter radius along the axis.</param>
+    /// <param name="roundedRadius">The filter radius rounded up to a whole sample.</param>
+    /// <param name="first">The first valid source index along the axis.</param>
+    /// <param name="last">The last valid source index along the axis.</param>
+    /// <param name="extent">The source length along the axis.</param>
+    /// <param name="mode">The border wrapping mode along the axis.</param>
+    /// <param name="normalize">Whether filter weights are normalized.</param>
+    /// <param name="kernel">The resulting kernel on success.</param>
+    /// <returns>True if the axis produces samples. Otherwise, false.</returns>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static bool TryBuildAxisKernel(
+        double edge,
+        float radius,
+        float roundedRadius,
+        int first,
+        int last,
+        int extent,
+        BorderWrappingMode mode,
+        bool normalize,
+        out ResamplingKernel kernel)
+    {
+        if (mode == BorderWrappingMode.None)
         {
-            // If the mapped center lies outside the source rectangle, the output is transparent.
-            // Test edge coordinates directly in double precision so near-boundary samples match nearest neighbor.
-            if (!(edgeX >= bounds.Left && edgeX < bounds.Right
-                && edgeY >= bounds.Top && edgeY < bounds.Bottom))
+            if (normalize && !(edge >= first && edge < first + extent))
             {
+                kernel = default;
                 return false;
             }
+
+            float center = (float)(edge - 0.5D);
+            if (!normalize && !HasMultipleSamples(center, roundedRadius, first, last))
+            {
+                kernel = default;
+                return false;
+            }
+
+            kernel = new(center, radius, first, last);
+            return true;
         }
 
-        // Convert to float pixel-center coordinates after the double boundary check.
-        // Filter kernels evaluate sampler.GetValue(float) in single precision.
-        float centerX = (float)(edgeX - 0.5D);
-        float centerY = (float)(edgeY - 0.5D);
-        int lastX = bounds.Right - 1;
-        int lastY = bounds.Bottom - 1;
-
-        // If an unscaled window touches only the endpoint of a source axis, the output is transparent.
-        if (!normalize
-            && (!HasMultipleSamples(centerX, filter.RoundedRadius.X, bounds.Left, lastX)
-                || !HasMultipleSamples(centerY, filter.RoundedRadius.Y, bounds.Top, lastY)))
+        if (!double.IsFinite(edge))
         {
+            kernel = default;
             return false;
         }
 
-        Vector2 radius = filter.Radius;
-        horizontalKernel = new(centerX, radius.X, bounds.Left, lastX);
-        verticalKernel = new(centerY, radius.Y, bounds.Top, lastY);
+        // Bound wrapped kernel support so extreme projective scales near the vanishing line
+        // cannot overflow integer tap indices or stall on millions of taps.
+        float effectiveRadius = GetEffectiveWrappedRadius(radius, extent);
+        double reducedEdge = ReduceEdgeCoordinate(edge, first, extent, effectiveRadius, mode);
+        kernel = new((float)(reducedEdge - 0.5D), effectiveRadius);
         return true;
+    }
+
+    /// <summary>
+    /// Bounds the unclipped filter radius along a wrapped axis.
+    /// </summary>
+    /// <param name="radius">The filter radius along the axis.</param>
+    /// <param name="extent">The source length along the axis.</param>
+    /// <returns>The bounded filter radius.</returns>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static float GetEffectiveWrappedRadius(float radius, int extent)
+        => MathF.Min(radius, Math.Max(extent, 512));
+
+    /// <summary>
+    /// Reduces a source edge coordinate along a wrapped axis into a small equivalent range before narrowing to float.
+    /// </summary>
+    /// <param name="edge">The source edge coordinate.</param>
+    /// <param name="first">The first valid source index along the axis.</param>
+    /// <param name="extent">The source length along the axis.</param>
+    /// <param name="radius">The effective wrapped filter radius.</param>
+    /// <param name="mode">The non-None border wrapping mode.</param>
+    /// <returns>An equivalent edge coordinate with the same wrapped taps and fractional phase.</returns>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static double ReduceEdgeCoordinate(double edge, int first, int extent, float radius, BorderWrappingMode mode)
+    {
+        if (edge >= first && edge < first + extent)
+        {
+            return edge;
+        }
+
+        switch (mode)
+        {
+            case BorderWrappingMode.Repeat:
+            {
+                // Keep coordinates within one tap beyond the clamped boundary so every tap still clamps
+                // to the border pixel while preserving the exact fractional phase and avoiding int overflow.
+                double low = first - radius - 1D;
+                if (edge < low)
+                {
+                    return Math.Floor(low - 1D) + (edge - Math.Floor(edge));
+                }
+
+                double high = first + extent + radius + 1D;
+                if (edge > high)
+                {
+                    return Math.Ceiling(high + 1D) + (edge - Math.Floor(edge));
+                }
+
+                return edge;
+            }
+
+            case BorderWrappingMode.Wrap:
+            {
+                double rem = (edge - first) % extent;
+                if (rem < 0D)
+                {
+                    rem += extent;
+                }
+
+                return first + rem;
+            }
+
+            case BorderWrappingMode.Mirror:
+            {
+                double period = 2D * extent;
+                double rem = (edge - first) % period;
+                if (rem < 0D)
+                {
+                    rem += period;
+                }
+
+                return first + rem;
+            }
+
+            case BorderWrappingMode.Bounce:
+            {
+                if (extent == 1)
+                {
+                    return first + (edge - Math.Floor(edge));
+                }
+
+                double period = (2D * extent) - 2D;
+                double rem = (edge - first) % period;
+                if (rem < 0D)
+                {
+                    rem += period;
+                }
+
+                return first + rem;
+            }
+
+            default:
+                return edge;
+        }
+    }
+
+    /// <summary>
+    /// Maps an integer tap index back into the valid source range according to <paramref name="mode"/>.
+    /// </summary>
+    /// <param name="index">The raw source tap index.</param>
+    /// <param name="min">The first valid source index along the axis.</param>
+    /// <param name="max">The last valid source index along the axis.</param>
+    /// <param name="extent">The source length along the axis.</param>
+    /// <param name="mode">The border wrapping mode.</param>
+    /// <returns>The wrapped source index inside [<paramref name="min"/>, <paramref name="max"/>].</returns>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static int WrapIndex(int index, int min, int max, int extent, BorderWrappingMode mode)
+    {
+        if ((uint)(index - min) < (uint)extent)
+        {
+            return index;
+        }
+
+        switch (mode)
+        {
+            case BorderWrappingMode.Repeat:
+                return index < min ? min : max;
+
+            case BorderWrappingMode.Wrap:
+                return min + Modulo(index - min, extent);
+
+            case BorderWrappingMode.Mirror:
+            {
+                int period = 2 * extent;
+                int offset = Modulo(index - min, period);
+                return min + (offset < extent ? offset : period - 1 - offset);
+            }
+
+            case BorderWrappingMode.Bounce:
+            {
+                if (extent == 1)
+                {
+                    return min;
+                }
+
+                int period = (2 * extent) - 2;
+                int offset = Modulo(index - min, period);
+                return min + (offset < extent ? offset : period - offset);
+            }
+
+            default:
+                return index;
+        }
+    }
+
+    /// <summary>
+    /// Computes a non-negative remainder modulo <paramref name="period"/>.
+    /// </summary>
+    /// <param name="value">The dividend.</param>
+    /// <param name="period">The positive period.</param>
+    /// <returns>A remainder in [0, <paramref name="period"/> - 1].</returns>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static int Modulo(int value, int period)
+    {
+        int remainder = value % period;
+        return remainder < 0 ? remainder + period : remainder;
     }
 
     /// <summary>
@@ -331,22 +582,28 @@ internal static partial class TransformSampling
     /// <typeparam name="TWeights">The weight operator.</typeparam>
     /// <param name="region">The pre-converted associated RGBA source region.</param>
     /// <param name="regionBounds">The source rectangle covered by <paramref name="region"/>.</param>
+    /// <param name="bounds">The full source rectangle.</param>
     /// <param name="sampler">The resampler.</param>
     /// <param name="horizontalKernel">The horizontal kernel.</param>
     /// <param name="verticalKernel">The vertical kernel.</param>
     /// <param name="horizontalScale">The horizontal filter scale.</param>
     /// <param name="verticalScale">The vertical filter scale.</param>
+    /// <param name="borderWrapModeX">The horizontal border wrapping mode.</param>
+    /// <param name="borderWrapModeY">The vertical border wrapping mode.</param>
     /// <param name="normalize">Whether to normalize weights.</param>
     /// <param name="weights">Worker scratch space for weights.</param>
     /// <returns>The sampled color in associated RGBA.</returns>
     private static Vector4 ConvolveRegion<TResampler, TWeights>(
         ReadOnlySpan<Vector4> region,
         Rectangle regionBounds,
+        Rectangle bounds,
         in TResampler sampler,
         ResamplingKernel horizontalKernel,
         ResamplingKernel verticalKernel,
         double horizontalScale,
         double verticalScale,
+        BorderWrappingMode borderWrapModeX,
+        BorderWrappingMode borderWrapModeY,
         bool normalize,
         Span<float> weights)
         where TResampler : struct, IResampler
@@ -358,10 +615,6 @@ internal static partial class TransformSampling
         {
             return Vector4.Zero;
         }
-
-        int localX = horizontalKernel.Start - regionBounds.Left;
-        int localY = verticalKernel.Start - regionBounds.Top;
-        int stride = regionBounds.Width;
 
         Span<float> horizontalWeights = width <= weights.Length ? weights[..width] : default;
         float horizontalSum = horizontalWeights.IsEmpty
@@ -376,9 +629,8 @@ internal static partial class TransformSampling
 
         Vector4 sum = AccumulateRegion(
             region,
-            stride,
-            localX,
-            localY,
+            regionBounds,
+            bounds,
             width,
             height,
             in sampler,
@@ -386,6 +638,8 @@ internal static partial class TransformSampling
             verticalKernel,
             horizontalScale,
             verticalScale,
+            borderWrapModeX,
+            borderWrapModeY,
             horizontalWeights,
             verticalWeights,
             1F,
@@ -424,9 +678,8 @@ internal static partial class TransformSampling
 
         return AccumulateRegion(
             region,
-            stride,
-            localX,
-            localY,
+            regionBounds,
+            bounds,
             width,
             height,
             in sampler,
@@ -434,6 +687,8 @@ internal static partial class TransformSampling
             verticalKernel,
             horizontalScale,
             verticalScale,
+            borderWrapModeX,
+            borderWrapModeY,
             horizontalWeights,
             verticalWeights,
             horizontalDivisor,
@@ -446,9 +701,8 @@ internal static partial class TransformSampling
     /// </summary>
     /// <typeparam name="TResampler">The resampler type.</typeparam>
     /// <param name="region">The pre-converted associated RGBA source region.</param>
-    /// <param name="stride">The row stride of <paramref name="region"/> in pixels.</param>
-    /// <param name="localX">The leftmost tap column within <paramref name="region"/>.</param>
-    /// <param name="localY">The topmost tap row within <paramref name="region"/>.</param>
+    /// <param name="regionBounds">The source rectangle covered by <paramref name="region"/>.</param>
+    /// <param name="bounds">The full source rectangle.</param>
     /// <param name="width">The horizontal tap count.</param>
     /// <param name="height">The vertical tap count.</param>
     /// <param name="sampler">The resampler.</param>
@@ -456,6 +710,8 @@ internal static partial class TransformSampling
     /// <param name="verticalKernel">The vertical kernel.</param>
     /// <param name="horizontalScale">The horizontal filter scale.</param>
     /// <param name="verticalScale">The vertical filter scale.</param>
+    /// <param name="borderWrapModeX">The horizontal border wrapping mode.</param>
+    /// <param name="borderWrapModeY">The vertical border wrapping mode.</param>
     /// <param name="horizontalWeights">Prepared horizontal weights, or empty when evaluated on the fly.</param>
     /// <param name="verticalWeights">Prepared vertical weights, or empty when evaluated on the fly.</param>
     /// <param name="horizontalDivisor">Divisor for on-the-fly horizontal weights.</param>
@@ -464,9 +720,8 @@ internal static partial class TransformSampling
     /// <returns>The accumulated associated RGBA color.</returns>
     private static Vector4 AccumulateRegion<TResampler>(
         ReadOnlySpan<Vector4> region,
-        int stride,
-        int localX,
-        int localY,
+        Rectangle regionBounds,
+        Rectangle bounds,
         int width,
         int height,
         in TResampler sampler,
@@ -474,6 +729,8 @@ internal static partial class TransformSampling
         ResamplingKernel verticalKernel,
         double horizontalScale,
         double verticalScale,
+        BorderWrappingMode borderWrapModeX,
+        BorderWrappingMode borderWrapModeY,
         ReadOnlySpan<float> horizontalWeights,
         ReadOnlySpan<float> verticalWeights,
         float horizontalDivisor,
@@ -481,26 +738,104 @@ internal static partial class TransformSampling
         ref float verticalSum)
         where TResampler : struct, IResampler
     {
-        Vector128<float> sum = Vector128<float>.Zero;
+        int stride = regionBounds.Width;
+        int regionLeft = regionBounds.Left;
+        int regionTop = regionBounds.Top;
+        int localStartX = horizontalKernel.Start - regionLeft;
+        int localStartY = verticalKernel.Start - regionTop;
+        bool horizontalInBounds = borderWrapModeX == BorderWrappingMode.None
+            || (horizontalKernel.Start >= bounds.Left && horizontalKernel.Start + width <= bounds.Right);
+        bool verticalInBounds = borderWrapModeY == BorderWrappingMode.None
+            || (verticalKernel.Start >= bounds.Top && verticalKernel.Start + height <= bounds.Bottom);
         bool hasHorizontal = !horizontalWeights.IsEmpty;
         bool hasVertical = !verticalWeights.IsEmpty;
 
+        // Precompute wrapped horizontal offsets once per pixel when they fit in the inline scratch array.
+        InlineArray32<int> wrappedLocalXBuffer = default;
+        Span<int> wrappedLocalX = !horizontalInBounds && width <= 32 ? ((Span<int>)wrappedLocalXBuffer)[..width] : default;
+        if (!wrappedLocalX.IsEmpty)
+        {
+            int startX = horizontalKernel.Start;
+            int boundsLeft = bounds.Left;
+            int boundsLastX = bounds.Right - 1;
+            int boundsWidth = bounds.Width;
+            for (int x = 0; x < wrappedLocalX.Length; x++)
+            {
+                wrappedLocalX[x] = WrapIndex(startX + x, boundsLeft, boundsLastX, boundsWidth, borderWrapModeX) - regionLeft;
+            }
+        }
+
+        Vector128<float> sum = Vector128<float>.Zero;
+
         for (int y = 0; y < height; y++)
         {
-            ReadOnlySpan<Vector4> rowSlice = region.Slice(((localY + y) * stride) + localX, width);
+            int rowY = verticalInBounds
+                ? localStartY + y
+                : WrapIndex(verticalKernel.Start + y, bounds.Top, bounds.Bottom - 1, bounds.Height, borderWrapModeY) - regionTop;
+            int rowStart = rowY * stride;
             Vector128<float> rowSum;
 
-            if (hasHorizontal)
+            if (horizontalInBounds)
             {
-                rowSum = ConvolveVector4Row(rowSlice, horizontalWeights);
+                ReadOnlySpan<Vector4> rowSlice = region.Slice(rowStart + localStartX, width);
+                if (hasHorizontal)
+                {
+                    rowSum = ConvolveVector4Row(rowSlice, horizontalWeights);
+                }
+                else
+                {
+                    Vector4 scalarRowSum = Vector4.Zero;
+                    for (int x = 0; x < rowSlice.Length; x++)
+                    {
+                        float wx = horizontalKernel.GetWeight(in sampler, horizontalScale, horizontalKernel.Start + x) / horizontalDivisor;
+                        scalarRowSum = Vector4.MultiplyAddEstimate(rowSlice[x], new Vector4(wx), scalarRowSum);
+                    }
+
+                    rowSum = scalarRowSum.AsVector128();
+                }
             }
             else
             {
                 Vector4 scalarRowSum = Vector4.Zero;
-                for (int x = 0; x < rowSlice.Length; x++)
+                int startX = horizontalKernel.Start;
+                int boundsLeft = bounds.Left;
+                int boundsLastX = bounds.Right - 1;
+                int boundsWidth = bounds.Width;
+
+                if (hasHorizontal)
                 {
-                    float wx = horizontalKernel.GetWeight(in sampler, horizontalScale, horizontalKernel.Start + x) / horizontalDivisor;
-                    scalarRowSum = Vector4.MultiplyAddEstimate(rowSlice[x], new Vector4(wx), scalarRowSum);
+                    if (!wrappedLocalX.IsEmpty)
+                    {
+                        for (int x = 0; x < horizontalWeights.Length; x++)
+                        {
+                            scalarRowSum = Vector4.MultiplyAddEstimate(
+                                region[rowStart + wrappedLocalX[x]],
+                                new Vector4(horizontalWeights[x]),
+                                scalarRowSum);
+                        }
+                    }
+                    else
+                    {
+                        for (int x = 0; x < horizontalWeights.Length; x++)
+                        {
+                            int localX = WrapIndex(startX + x, boundsLeft, boundsLastX, boundsWidth, borderWrapModeX) - regionLeft;
+                            scalarRowSum = Vector4.MultiplyAddEstimate(
+                                region[rowStart + localX],
+                                new Vector4(horizontalWeights[x]),
+                                scalarRowSum);
+                        }
+                    }
+                }
+                else
+                {
+                    for (int x = 0; x < width; x++)
+                    {
+                        int localX = !wrappedLocalX.IsEmpty
+                            ? wrappedLocalX[x]
+                            : WrapIndex(startX + x, boundsLeft, boundsLastX, boundsWidth, borderWrapModeX) - regionLeft;
+                        float wx = horizontalKernel.GetWeight(in sampler, horizontalScale, startX + x) / horizontalDivisor;
+                        scalarRowSum = Vector4.MultiplyAddEstimate(region[rowStart + localX], new Vector4(wx), scalarRowSum);
+                    }
                 }
 
                 rowSum = scalarRowSum.AsVector128();
@@ -535,11 +870,14 @@ internal static partial class TransformSampling
     /// <param name="sourceSpan">The contiguous source buffer span, or empty when segmented.</param>
     /// <param name="sourceStride">The source row stride in pixels.</param>
     /// <param name="origin">The source position of kernel index zero.</param>
+    /// <param name="bounds">The full source rectangle.</param>
     /// <param name="sampler">The resampler.</param>
     /// <param name="horizontalKernel">The horizontal kernel.</param>
     /// <param name="verticalKernel">The vertical kernel.</param>
     /// <param name="horizontalScale">The horizontal filter scale.</param>
     /// <param name="verticalScale">The vertical filter scale.</param>
+    /// <param name="borderWrapModeX">The horizontal border wrapping mode.</param>
+    /// <param name="borderWrapModeY">The vertical border wrapping mode.</param>
     /// <param name="normalize">Whether to normalize weights.</param>
     /// <param name="weights">Worker scratch space for weights.</param>
     /// <returns>The sampled color in associated RGBA.</returns>
@@ -549,11 +887,14 @@ internal static partial class TransformSampling
         ReadOnlySpan<TPixel> sourceSpan,
         int sourceStride,
         Point origin,
+        Rectangle bounds,
         in TResampler sampler,
         ResamplingKernel horizontalKernel,
         ResamplingKernel verticalKernel,
         double horizontalScale,
         double verticalScale,
+        BorderWrappingMode borderWrapModeX,
+        BorderWrappingMode borderWrapModeY,
         bool normalize,
         Span<float> weights)
         where TPixel : unmanaged, IPixel<TPixel>
@@ -588,6 +929,7 @@ internal static partial class TransformSampling
             sourceStride,
             firstX,
             firstY,
+            bounds,
             width,
             height,
             in sampler,
@@ -595,6 +937,8 @@ internal static partial class TransformSampling
             verticalKernel,
             horizontalScale,
             verticalScale,
+            borderWrapModeX,
+            borderWrapModeY,
             horizontalWeights,
             verticalWeights,
             1F,
@@ -637,6 +981,7 @@ internal static partial class TransformSampling
             sourceStride,
             firstX,
             firstY,
+            bounds,
             width,
             height,
             in sampler,
@@ -644,6 +989,8 @@ internal static partial class TransformSampling
             verticalKernel,
             horizontalScale,
             verticalScale,
+            borderWrapModeX,
+            borderWrapModeY,
             horizontalWeights,
             verticalWeights,
             horizontalDivisor,
@@ -662,6 +1009,7 @@ internal static partial class TransformSampling
     /// <param name="sourceStride">The source row stride in pixels.</param>
     /// <param name="firstX">The first source column.</param>
     /// <param name="firstY">The first source row.</param>
+    /// <param name="bounds">The full source rectangle.</param>
     /// <param name="width">The horizontal tap count.</param>
     /// <param name="height">The vertical tap count.</param>
     /// <param name="sampler">The resampler.</param>
@@ -669,6 +1017,8 @@ internal static partial class TransformSampling
     /// <param name="verticalKernel">The vertical kernel.</param>
     /// <param name="horizontalScale">The horizontal filter scale.</param>
     /// <param name="verticalScale">The vertical filter scale.</param>
+    /// <param name="borderWrapModeX">The horizontal border wrapping mode.</param>
+    /// <param name="borderWrapModeY">The vertical border wrapping mode.</param>
     /// <param name="horizontalWeights">Prepared horizontal weights, or empty when evaluated on the fly.</param>
     /// <param name="verticalWeights">Prepared vertical weights, or empty when evaluated on the fly.</param>
     /// <param name="horizontalDivisor">Divisor for on-the-fly horizontal weights.</param>
@@ -682,6 +1032,7 @@ internal static partial class TransformSampling
         int sourceStride,
         int firstX,
         int firstY,
+        Rectangle bounds,
         int width,
         int height,
         in TResampler sampler,
@@ -689,6 +1040,8 @@ internal static partial class TransformSampling
         ResamplingKernel verticalKernel,
         double horizontalScale,
         double verticalScale,
+        BorderWrappingMode borderWrapModeX,
+        BorderWrappingMode borderWrapModeY,
         ReadOnlySpan<float> horizontalWeights,
         ReadOnlySpan<float> verticalWeights,
         float horizontalDivisor,
@@ -697,37 +1050,111 @@ internal static partial class TransformSampling
         where TPixel : unmanaged, IPixel<TPixel>
         where TResampler : struct, IResampler
     {
-        Vector4 sum = Vector4.Zero;
+        bool horizontalInBounds = borderWrapModeX == BorderWrappingMode.None
+            || (firstX >= bounds.Left && firstX + width <= bounds.Right);
+        bool verticalInBounds = borderWrapModeY == BorderWrappingMode.None
+            || (firstY >= bounds.Top && firstY + height <= bounds.Bottom);
         bool hasHorizontal = !horizontalWeights.IsEmpty;
         bool hasVertical = !verticalWeights.IsEmpty;
 
+        InlineArray32<int> wrappedXBuffer = default;
+        Span<int> wrappedX = !horizontalInBounds && width <= 32 ? ((Span<int>)wrappedXBuffer)[..width] : default;
+        if (!wrappedX.IsEmpty)
+        {
+            int boundsLeft = bounds.Left;
+            int boundsLastX = bounds.Right - 1;
+            int boundsWidth = bounds.Width;
+            for (int x = 0; x < wrappedX.Length; x++)
+            {
+                wrappedX[x] = WrapIndex(firstX + x, boundsLeft, boundsLastX, boundsWidth, borderWrapModeX);
+            }
+        }
+
+        Vector4 sum = Vector4.Zero;
+
         for (int y = 0; y < height; y++)
         {
-            ReadOnlySpan<TPixel> sourceRow = isContiguous
-                ? sourceSpan.Slice(((firstY + y) * sourceStride) + firstX, width)
-                : source.DangerousGetRowSpan(firstY + y).Slice(firstX, width);
+            int sy = verticalInBounds
+                ? firstY + y
+                : WrapIndex(firstY + y, bounds.Top, bounds.Bottom - 1, bounds.Height, borderWrapModeY);
 
             Vector4 rowSum = Vector4.Zero;
 
-            if (hasHorizontal)
+            if (horizontalInBounds)
             {
-                for (int x = 0; x < horizontalWeights.Length; x++)
+                ReadOnlySpan<TPixel> sourceRow = isContiguous
+                    ? sourceSpan.Slice((sy * sourceStride) + firstX, width)
+                    : source.DangerousGetRowSpan(sy).Slice(firstX, width);
+
+                if (hasHorizontal)
                 {
-                    rowSum = Vector4.MultiplyAddEstimate(
-                        sourceRow[x].ToAssociatedScaledVector4(),
-                        new Vector4(horizontalWeights[x]),
-                        rowSum);
+                    for (int x = 0; x < horizontalWeights.Length; x++)
+                    {
+                        rowSum = Vector4.MultiplyAddEstimate(
+                            sourceRow[x].ToAssociatedScaledVector4(),
+                            new Vector4(horizontalWeights[x]),
+                            rowSum);
+                    }
+                }
+                else
+                {
+                    for (int x = 0; x < sourceRow.Length; x++)
+                    {
+                        float wx = horizontalKernel.GetWeight(in sampler, horizontalScale, horizontalKernel.Start + x) / horizontalDivisor;
+                        rowSum = Vector4.MultiplyAddEstimate(
+                            sourceRow[x].ToAssociatedScaledVector4(),
+                            new Vector4(wx),
+                            rowSum);
+                    }
                 }
             }
             else
             {
-                for (int x = 0; x < sourceRow.Length; x++)
+                ReadOnlySpan<TPixel> sourceRow = isContiguous
+                    ? sourceSpan.Slice(sy * sourceStride, sourceStride)
+                    : source.DangerousGetRowSpan(sy);
+
+                int boundsLeft = bounds.Left;
+                int boundsLastX = bounds.Right - 1;
+                int boundsWidth = bounds.Width;
+
+                if (hasHorizontal)
                 {
-                    float wx = horizontalKernel.GetWeight(in sampler, horizontalScale, horizontalKernel.Start + x) / horizontalDivisor;
-                    rowSum = Vector4.MultiplyAddEstimate(
-                        sourceRow[x].ToAssociatedScaledVector4(),
-                        new Vector4(wx),
-                        rowSum);
+                    if (!wrappedX.IsEmpty)
+                    {
+                        for (int x = 0; x < horizontalWeights.Length; x++)
+                        {
+                            rowSum = Vector4.MultiplyAddEstimate(
+                                sourceRow[wrappedX[x]].ToAssociatedScaledVector4(),
+                                new Vector4(horizontalWeights[x]),
+                                rowSum);
+                        }
+                    }
+                    else
+                    {
+                        for (int x = 0; x < horizontalWeights.Length; x++)
+                        {
+                            int sx = WrapIndex(firstX + x, boundsLeft, boundsLastX, boundsWidth, borderWrapModeX);
+                            rowSum = Vector4.MultiplyAddEstimate(
+                                sourceRow[sx].ToAssociatedScaledVector4(),
+                                new Vector4(horizontalWeights[x]),
+                                rowSum);
+                        }
+                    }
+                }
+                else
+                {
+                    for (int x = 0; x < width; x++)
+                    {
+                        int sx = !wrappedX.IsEmpty
+                            ? wrappedX[x]
+                            : WrapIndex(firstX + x, boundsLeft, boundsLastX, boundsWidth, borderWrapModeX);
+                        float wx = horizontalKernel.GetWeight(in sampler, horizontalScale, horizontalKernel.Start + x) / horizontalDivisor;
+                        rowSum = Vector4.MultiplyAddEstimate(
+                            sourceRow[sx].ToAssociatedScaledVector4(),
+                            new Vector4(wx),
+                            rowSum);
+                    }
                 }
             }
 
@@ -841,11 +1268,14 @@ internal static partial class TransformSampling
                 sourceSpan,
                 sourceStride,
                 bounds.Location,
+                bounds,
                 in sampler,
                 horizontal,
                 vertical,
                 this.horizontalScale,
                 this.verticalScale,
+                BorderWrappingMode.None,
+                BorderWrappingMode.None,
                 true,
                 weights);
         }
@@ -893,13 +1323,21 @@ internal static partial class TransformSampling
         /// Gets the number of Vector4 elements needed for the weights of this filter.
         /// </summary>
         /// <param name="source">The source rectangle.</param>
+        /// <param name="borderWrapModeX">The horizontal border wrapping mode.</param>
+        /// <param name="borderWrapModeY">The vertical border wrapping mode.</param>
         /// <returns>The number of Vector4 elements to reserve in the worker buffer.</returns>
-        public int GetWeightBufferLength(Rectangle source)
+        public int GetWeightBufferLength(Rectangle source, BorderWrappingMode borderWrapModeX, BorderWrappingMode borderWrapModeY)
         {
             // An interval of length 2 * radius can include at most
             // floor(2 * radius) + 1 integer sample centers.
-            int horizontalTaps = (int)Math.Min(source.Width, (2D * this.Radius.X) + 1);
-            int verticalTaps = (int)Math.Min(source.Height, (2D * this.Radius.Y) + 1);
+            int horizontalTaps = borderWrapModeX == BorderWrappingMode.None
+                ? (int)Math.Min(source.Width, (2D * this.Radius.X) + 1)
+                : (int)Math.Min(int.MaxValue, (2D * GetEffectiveWrappedRadius(this.Radius.X, source.Width)) + 1);
+
+            int verticalTaps = borderWrapModeY == BorderWrappingMode.None
+                ? (int)Math.Min(source.Height, (2D * this.Radius.Y) + 1)
+                : (int)Math.Min(int.MaxValue, (2D * GetEffectiveWrappedRadius(this.Radius.Y, source.Height)) + 1);
+
             return TransformSampling.GetWeightBufferLength(horizontalTaps + verticalTaps);
         }
     }

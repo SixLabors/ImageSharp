@@ -23,6 +23,7 @@ public class KernelSamplingMapTests
         { BorderWrappingMode.Mirror, 30, 30 },
         { BorderWrappingMode.Bounce, 30, 30 },
         { BorderWrappingMode.Wrap, 30, 30 },
+        { BorderWrappingMode.None, 8, 5 },
     };
 
     [Theory]

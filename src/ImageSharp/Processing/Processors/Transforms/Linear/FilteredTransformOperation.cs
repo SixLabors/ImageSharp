@@ -7,6 +7,7 @@ using System.Runtime.InteropServices;
 using SixLabors.ImageSharp.Advanced;
 using SixLabors.ImageSharp.Memory;
 using SixLabors.ImageSharp.PixelFormats;
+using SixLabors.ImageSharp.Processing.Processors.Convolution;
 
 namespace SixLabors.ImageSharp.Processing.Processors.Transforms;
 
@@ -37,6 +38,8 @@ internal readonly struct FilteredTransformOperation<TPixel, TResampler, TWeights
     private readonly Rectangle resizeGrid;
     private readonly TransformSampling.ResizeGridFilter gridFilter;
     private readonly TransformSampling.SamplingFilter filter;
+    private readonly BorderWrappingMode borderWrapModeX;
+    private readonly BorderWrappingMode borderWrapModeY;
     private readonly bool variableFilter;
     private readonly int outputBlockLength;
     private readonly int weightBufferLength;
@@ -53,6 +56,8 @@ internal readonly struct FilteredTransformOperation<TPixel, TResampler, TWeights
     /// <param name="sampler">The resampler.</param>
     /// <param name="projection">The inverse map from destination centers to source positions.</param>
     /// <param name="target">The destination area to write.</param>
+    /// <param name="borderWrapModeX">The horizontal border wrapping mode.</param>
+    /// <param name="borderWrapModeY">The vertical border wrapping mode.</param>
     /// <param name="resizeGrid">The full destination rectangle when sampling a clipped resize grid.</param>
     public FilteredTransformOperation(
         Configuration configuration,
@@ -62,7 +67,9 @@ internal readonly struct FilteredTransformOperation<TPixel, TResampler, TWeights
         in TResampler sampler,
         TransformProjection projection,
         Rectangle target,
-        Rectangle resizeGrid = default)
+        BorderWrappingMode borderWrapModeX,
+        BorderWrappingMode borderWrapModeY,
+        Rectangle resizeGrid)
     {
         this.configuration = configuration;
         this.source = source;
@@ -73,6 +80,8 @@ internal readonly struct FilteredTransformOperation<TPixel, TResampler, TWeights
         this.sampler = sampler;
         this.projection = projection;
         this.target = target;
+        this.borderWrapModeX = borderWrapModeX;
+        this.borderWrapModeY = borderWrapModeY;
         this.resizeGrid = resizeGrid;
 
         int weightLength;
@@ -96,7 +105,7 @@ internal readonly struct FilteredTransformOperation<TPixel, TResampler, TWeights
                 this.filter = new(projection.GetScale(edgeX, edgeY, divisor), sampler.Radius);
             }
 
-            weightLength = this.filter.GetWeightBufferLength(bounds);
+            weightLength = this.filter.GetWeightBufferLength(bounds, borderWrapModeX, borderWrapModeY);
         }
 
         // Partition the single Vector4 scratch buffer into [output | weights | region].
@@ -240,6 +249,8 @@ internal readonly struct FilteredTransformOperation<TPixel, TResampler, TWeights
                                     ex,
                                     ey,
                                     in localFilter,
+                                    this.borderWrapModeX,
+                                    this.borderWrapModeY,
                                     weights);
                             }
                         }
@@ -260,6 +271,8 @@ internal readonly struct FilteredTransformOperation<TPixel, TResampler, TWeights
                                     ex,
                                     ey,
                                     in localFilter,
+                                    this.borderWrapModeX,
+                                    this.borderWrapModeY,
                                     weights);
                             }
                         }
@@ -278,6 +291,8 @@ internal readonly struct FilteredTransformOperation<TPixel, TResampler, TWeights
                                 rowX,
                                 rowY,
                                 in this.filter,
+                                this.borderWrapModeX,
+                                this.borderWrapModeY,
                                 weights,
                                 rowOutput);
                         }
@@ -295,6 +310,8 @@ internal readonly struct FilteredTransformOperation<TPixel, TResampler, TWeights
                                     rowX[rx],
                                     rowY[rx],
                                     in this.filter,
+                                    this.borderWrapModeX,
+                                    this.borderWrapModeY,
                                     weights);
                             }
                         }
@@ -369,28 +386,28 @@ internal readonly struct FilteredTransformOperation<TPixel, TResampler, TWeights
 
         // Match the single-precision pixel-center conversion used by TryGetKernels and SampleRegionRow.
         // Step each endpoint out by one float ULP so interior rounding cannot miss a border tap at any image size.
-        // Clamp in double before casting to int so extreme projections cannot overflow int.
         float minCenterX = MathF.BitDecrement((float)(minEdgeX - 0.5D));
         float maxCenterX = MathF.BitIncrement((float)(maxEdgeX - 0.5D));
         float minCenterY = MathF.BitDecrement((float)(minEdgeY - 0.5D));
         float maxCenterY = MathF.BitIncrement((float)(maxEdgeY - 0.5D));
 
-        Rectangle bounds = this.bounds;
-        double clampedMinX = Math.Max(bounds.Left, Math.Ceiling((double)minCenterX - this.filter.Radius.X));
-        double clampedMaxX = Math.Min(bounds.Right - 1, Math.Floor((double)maxCenterX + this.filter.Radius.X));
-        double clampedMinY = Math.Max(bounds.Top, Math.Ceiling((double)minCenterY - this.filter.Radius.Y));
-        double clampedMaxY = Math.Min(bounds.Bottom - 1, Math.Floor((double)maxCenterY + this.filter.Radius.Y));
+        if (!float.IsFinite(minCenterX) || !float.IsFinite(maxCenterX) || !float.IsFinite(minCenterY) || !float.IsFinite(maxCenterY))
+        {
+            return false;
+        }
 
-        if (clampedMinX > clampedMaxX || clampedMinY > clampedMaxY)
+        Rectangle bounds = this.bounds;
+        double rawMinX = Math.Ceiling((double)minCenterX - this.filter.Radius.X);
+        double rawMaxX = Math.Floor((double)maxCenterX + this.filter.Radius.X);
+        double rawMinY = Math.Ceiling((double)minCenterY - this.filter.Radius.Y);
+        double rawMaxY = Math.Floor((double)maxCenterY + this.filter.Radius.Y);
+
+        if (!TryGetAxisRegionRange(rawMinX, rawMaxX, bounds.Left, bounds.Right - 1, this.borderWrapModeX, out int srcMinX, out int srcMaxX)
+            || !TryGetAxisRegionRange(rawMinY, rawMaxY, bounds.Top, bounds.Bottom - 1, this.borderWrapModeY, out int srcMinY, out int srcMaxY))
         {
             emptySource = true;
             return false;
         }
-
-        int srcMinX = (int)clampedMinX;
-        int srcMaxX = (int)clampedMaxX;
-        int srcMinY = (int)clampedMinY;
-        int srcMaxY = (int)clampedMaxY;
 
         int srcWidth = srcMaxX - srcMinX + 1;
         int srcHeight = srcMaxY - srcMinY + 1;
@@ -415,6 +432,81 @@ internal readonly struct FilteredTransformOperation<TPixel, TResampler, TWeights
         }
 
         return true;
+    }
+
+    /// <summary>
+    /// Computes the source index range to pre-convert along one axis for the active border wrapping mode.
+    /// </summary>
+    /// <param name="rawMin">The lowest unclipped tap coordinate for the strip.</param>
+    /// <param name="rawMax">The highest unclipped tap coordinate for the strip.</param>
+    /// <param name="first">The first valid source index along the axis.</param>
+    /// <param name="last">The last valid source index along the axis.</param>
+    /// <param name="mode">The border wrapping mode along the axis.</param>
+    /// <param name="min">The first source index to pre-convert.</param>
+    /// <param name="max">The last source index to pre-convert.</param>
+    /// <returns>True when at least one source tap contributes to the strip. Otherwise, false.</returns>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static bool TryGetAxisRegionRange(
+        double rawMin,
+        double rawMax,
+        int first,
+        int last,
+        BorderWrappingMode mode,
+        out int min,
+        out int max)
+    {
+        if (rawMin > rawMax)
+        {
+            min = 0;
+            max = 0;
+            return false;
+        }
+
+        switch (mode)
+        {
+            case BorderWrappingMode.None:
+            {
+                double clampedMin = Math.Max(first, rawMin);
+                double clampedMax = Math.Min(last, rawMax);
+                if (clampedMin > clampedMax)
+                {
+                    min = 0;
+                    max = 0;
+                    return false;
+                }
+
+                min = (int)clampedMin;
+                max = (int)clampedMax;
+                return true;
+            }
+
+            case BorderWrappingMode.Repeat:
+            {
+                // Clamping is monotonic, so the clamped image of [rawMin, rawMax] is the contiguous
+                // range [Clamp(rawMin), Clamp(rawMax)].
+                min = (int)Math.Clamp(rawMin, first, last);
+                max = (int)Math.Clamp(rawMax, first, last);
+                return true;
+            }
+
+            default:
+            {
+                // Wrap, Mirror, and Bounce keep the tight range when the strip stays inside bounds.
+                // If any tap crosses a border, expand to the full axis so wrapped taps stay inside regionBounds.
+                if (rawMin >= first && rawMax <= last)
+                {
+                    min = (int)rawMin;
+                    max = (int)rawMax;
+                }
+                else
+                {
+                    min = first;
+                    max = last;
+                }
+
+                return true;
+            }
+        }
     }
 
     /// <summary>

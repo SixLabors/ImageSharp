@@ -5,6 +5,7 @@ using System.Numerics;
 using SixLabors.ImageSharp.Advanced;
 using SixLabors.ImageSharp.Memory;
 using SixLabors.ImageSharp.PixelFormats;
+using SixLabors.ImageSharp.Processing.Processors.Convolution;
 
 namespace SixLabors.ImageSharp.Processing.Processors.Transforms;
 
@@ -19,6 +20,8 @@ internal class AffineTransformProcessor<TPixel> : TransformProcessor<TPixel>, IR
     private readonly Matrix3x2 transformMatrix;
     private readonly Matrix4x4 transformMatrix4x4;
     private readonly IResampler resampler;
+    private readonly BorderWrappingMode borderWrapModeX;
+    private readonly BorderWrappingMode borderWrapModeY;
     private ImageFrame<TPixel>? source;
     private ImageFrame<TPixel>? destination;
 
@@ -36,6 +39,8 @@ internal class AffineTransformProcessor<TPixel> : TransformProcessor<TPixel>, IR
         this.transformMatrix = definition.TransformMatrix;
         this.transformMatrix4x4 = new Matrix4x4(this.transformMatrix);
         this.resampler = definition.Sampler;
+        this.borderWrapModeX = definition.BorderWrapModeX;
+        this.borderWrapModeY = definition.BorderWrapModeY;
     }
 
     /// <inheritdoc/>
@@ -60,15 +65,21 @@ internal class AffineTransformProcessor<TPixel> : TransformProcessor<TPixel>, IR
     /// <param name="bounds">The source rectangle to sample.</param>
     /// <param name="destination">The destination pixels.</param>
     /// <param name="matrix">The transform from source edges to destination edges.</param>
+    /// <param name="borderWrapModeX">The horizontal border wrapping mode.</param>
+    /// <param name="borderWrapModeY">The vertical border wrapping mode.</param>
     public static void ApplyNearestNeighbor(
         Configuration configuration,
         Buffer2D<TPixel> source,
         Rectangle bounds,
         Buffer2D<TPixel> destination,
-        Matrix3x2 matrix)
+        Matrix3x2 matrix,
+        BorderWrappingMode borderWrapModeX,
+        BorderWrappingMode borderWrapModeY)
     {
         Rectangle destinationBounds = destination.Bounds;
-        if (TransformUtilities.TryGetResizeGrid(matrix, bounds, out Rectangle target))
+        if (TransformUtilities.TryGetResizeGrid(matrix, bounds, out Rectangle target)
+            && ((borderWrapModeX == BorderWrappingMode.None && borderWrapModeY == BorderWrappingMode.None)
+                || target.Contains(destinationBounds)))
         {
             Rectangle interest = Rectangle.Intersect(target, destinationBounds);
             if (interest.Width > 0 && interest.Height > 0)
@@ -81,7 +92,14 @@ internal class AffineTransformProcessor<TPixel> : TransformProcessor<TPixel>, IR
             return;
         }
 
-        NearestNeighborOperation<TPixel> operation = new(source, bounds, destination, new TransformProjection(matrix));
+        NearestNeighborOperation<TPixel> operation = new(
+            source,
+            bounds,
+            destination,
+            new TransformProjection(matrix),
+            borderWrapModeX,
+            borderWrapModeY);
+
         ParallelRowIterator.IterateRows(configuration, destinationBounds, in operation);
     }
 
@@ -108,10 +126,19 @@ internal class AffineTransformProcessor<TPixel> : TransformProcessor<TPixel>, IR
         ImageFrame<TPixel> source = this.source!;
         ImageFrame<TPixel> destination = this.destination!;
         Matrix3x2 matrix = this.transformMatrix;
+        BorderWrappingMode wrapX = this.borderWrapModeX;
+        BorderWrappingMode wrapY = this.borderWrapModeY;
+        bool noWrap = wrapX == BorderWrappingMode.None && wrapY == BorderWrappingMode.None;
+
+        Rectangle bounds = Rectangle.Intersect(this.SourceRectangle, source.Bounds);
+        if (bounds.Width <= 0 || bounds.Height <= 0)
+        {
+            return;
+        }
 
         // Handle transforms that result in output identical to the original.
         // Degenerate matrices are already handled in the upstream definition.
-        if (matrix.Equals(Matrix3x2.Identity))
+        if (matrix.Equals(Matrix3x2.Identity) && (noWrap || bounds.Contains(destination.Bounds)))
         {
             // The clone will be blank here copy all the pixel data over
             Rectangle interest = Rectangle.Intersect(this.SourceRectangle, destination.Bounds);
@@ -120,7 +147,6 @@ internal class AffineTransformProcessor<TPixel> : TransformProcessor<TPixel>, IR
             return;
         }
 
-        Rectangle bounds = Rectangle.Intersect(this.SourceRectangle, source.Bounds);
         if (sampler is NearestNeighborResampler)
         {
             ApplyNearestNeighbor(
@@ -128,18 +154,21 @@ internal class AffineTransformProcessor<TPixel> : TransformProcessor<TPixel>, IR
                 source.PixelBuffer,
                 bounds,
                 destination.PixelBuffer,
-                matrix);
+                matrix,
+                wrapX,
+                wrapY);
 
             return;
         }
 
-        if (TransformSampling.TrySampleResizeGrid<TPixel, TResampler, TWeights>(
-            configuration,
-            source.PixelBuffer,
-            bounds,
-            destination.PixelBuffer,
-            matrix,
-            in sampler))
+        if (noWrap
+            && TransformSampling.TrySampleResizeGrid<TPixel, TResampler, TWeights>(
+                configuration,
+                source.PixelBuffer,
+                bounds,
+                destination.PixelBuffer,
+                matrix,
+                in sampler))
         {
             return;
         }
@@ -151,7 +180,10 @@ internal class AffineTransformProcessor<TPixel> : TransformProcessor<TPixel>, IR
             destination.PixelBuffer,
             in sampler,
             new TransformProjection(matrix),
-            destination.Bounds);
+            destination.Bounds,
+            wrapX,
+            wrapY,
+            default);
 
         ParallelRowIterator.IterateRowIntervals<FilteredTransformOperation<TPixel, TResampler, TWeights>, Vector4>(
             configuration,

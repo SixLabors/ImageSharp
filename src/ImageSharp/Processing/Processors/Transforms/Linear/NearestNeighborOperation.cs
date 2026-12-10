@@ -4,6 +4,7 @@
 using SixLabors.ImageSharp.Advanced;
 using SixLabors.ImageSharp.Memory;
 using SixLabors.ImageSharp.PixelFormats;
+using SixLabors.ImageSharp.Processing.Processors.Convolution;
 
 namespace SixLabors.ImageSharp.Processing.Processors.Transforms;
 
@@ -23,6 +24,8 @@ internal readonly struct NearestNeighborOperation<TPixel> : IRowOperation
     private readonly Rectangle bounds;
     private readonly Buffer2D<TPixel> destination;
     private readonly TransformProjection projection;
+    private readonly BorderWrappingMode borderWrapModeX;
+    private readonly BorderWrappingMode borderWrapModeY;
 
     /// <summary>
     /// Initializes a new instance of the <see cref="NearestNeighborOperation{TPixel}"/> struct.
@@ -31,11 +34,15 @@ internal readonly struct NearestNeighborOperation<TPixel> : IRowOperation
     /// <param name="bounds">The source rectangle to sample.</param>
     /// <param name="destination">The destination pixels.</param>
     /// <param name="projection">The inverse map from destination centers to source edge coordinates.</param>
+    /// <param name="borderWrapModeX">The horizontal border wrapping mode.</param>
+    /// <param name="borderWrapModeY">The vertical border wrapping mode.</param>
     public NearestNeighborOperation(
         Buffer2D<TPixel> source,
         Rectangle bounds,
         Buffer2D<TPixel> destination,
-        TransformProjection projection)
+        TransformProjection projection,
+        BorderWrappingMode borderWrapModeX,
+        BorderWrappingMode borderWrapModeY)
     {
         this.source = source;
         this.isContiguous = source.DangerousTryGetSingleMemory(out this.sourceMemory);
@@ -43,6 +50,8 @@ internal readonly struct NearestNeighborOperation<TPixel> : IRowOperation
         this.bounds = bounds;
         this.destination = destination;
         this.projection = projection;
+        this.borderWrapModeX = borderWrapModeX;
+        this.borderWrapModeY = borderWrapModeY;
     }
 
     /// <inheritdoc/>
@@ -52,7 +61,7 @@ internal readonly struct NearestNeighborOperation<TPixel> : IRowOperation
         TransformProjection.Row row = this.projection.GetRow(y);
 
         // Project one cache-resident block of destination columns at a time using the shared
-        // TransformProjection pipeline, then copy each in-bounds source pixel.
+        // TransformProjection pipeline, then copy each resolved source pixel.
         InlineArray64<double> edgeXBuffer = default;
         InlineArray64<double> edgeYBuffer = default;
         Span<double> edgeX = edgeXBuffer;
@@ -83,10 +92,9 @@ internal readonly struct NearestNeighborOperation<TPixel> : IRowOperation
         ReadOnlySpan<TPixel> sourceSpan = this.sourceMemory.Span;
         int width = destinationRow.Length;
         int stride = this.sourceStride;
-        double minX = this.bounds.Left;
-        double maxX = this.bounds.Right;
-        double minY = this.bounds.Top;
-        double maxY = this.bounds.Bottom;
+        Rectangle bounds = this.bounds;
+        BorderWrappingMode wrapX = this.borderWrapModeX;
+        BorderWrappingMode wrapY = this.borderWrapModeY;
 
         for (int x = 0; x < width; x += BlockLength)
         {
@@ -100,14 +108,8 @@ internal readonly struct NearestNeighborOperation<TPixel> : IRowOperation
             // All three spans have length count, so the JIT removes loop bounds checks.
             for (int i = 0; i < destinationBlock.Length; i++)
             {
-                double ex = blockX[i];
-                double ey = blockY[i];
-
-                if (ex >= minX && ex < maxX && ey >= minY && ey < maxY)
+                if (TransformUtilities.TryGetNearestNeighborIndices(blockX[i], blockY[i], bounds, wrapX, wrapY, out int sx, out int sy))
                 {
-                    // Truncation selects the containing pixel because source coordinates inside the image are nonnegative.
-                    int sx = double.ConvertToIntegerNative<int>(ex);
-                    int sy = double.ConvertToIntegerNative<int>(ey);
                     destinationBlock[i] = sourceSpan[(sy * stride) + sx];
                 }
             }
@@ -129,6 +131,8 @@ internal readonly struct NearestNeighborOperation<TPixel> : IRowOperation
     {
         Rectangle bounds = this.bounds;
         int width = destinationRow.Length;
+        BorderWrappingMode wrapX = this.borderWrapModeX;
+        BorderWrappingMode wrapY = this.borderWrapModeY;
 
         for (int x = 0; x < width; x += BlockLength)
         {
@@ -141,7 +145,7 @@ internal readonly struct NearestNeighborOperation<TPixel> : IRowOperation
 
             for (int i = 0; i < destinationBlock.Length; i++)
             {
-                if (TransformUtilities.TryGetNearestNeighborIndices(blockX[i], blockY[i], bounds, out int sx, out int sy))
+                if (TransformUtilities.TryGetNearestNeighborIndices(blockX[i], blockY[i], bounds, wrapX, wrapY, out int sx, out int sy))
                 {
                     destinationBlock[i] = this.source.DangerousGetRowSpan(sy)[sx];
                 }

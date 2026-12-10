@@ -2,6 +2,7 @@
 // Licensed under the Six Labors Split License.
 
 using System.Numerics;
+using SixLabors.ImageSharp.Processing.Processors.Convolution;
 
 namespace SixLabors.ImageSharp.Processing.Processors.Transforms;
 
@@ -16,7 +17,14 @@ public sealed class ProjectiveTransformProcessor : CloningImageProcessor
     /// <param name="matrix">The transform matrix.</param>
     /// <param name="sampler">The sampler to perform the transform operation.</param>
     /// <param name="targetDimensions">The target dimensions.</param>
-    public ProjectiveTransformProcessor(Matrix4x4 matrix, IResampler sampler, Size targetDimensions)
+    /// <param name="borderWrapModeX">The wrapping mode for pixels outside the horizontal source bounds.</param>
+    /// <param name="borderWrapModeY">The wrapping mode for pixels outside the vertical source bounds.</param>
+    public ProjectiveTransformProcessor(
+        Matrix4x4 matrix,
+        IResampler sampler,
+        Size targetDimensions,
+        BorderWrappingMode borderWrapModeX,
+        BorderWrappingMode borderWrapModeY)
     {
         Guard.NotNull(sampler, nameof(sampler));
         Guard.MustBeValueType(sampler);
@@ -29,6 +37,8 @@ public sealed class ProjectiveTransformProcessor : CloningImageProcessor
         this.Sampler = sampler;
         this.TransformMatrix = matrix;
         this.DestinationSize = targetDimensions;
+        this.BorderWrapModeX = borderWrapModeX;
+        this.BorderWrapModeY = borderWrapModeY;
     }
 
     /// <summary>
@@ -45,6 +55,16 @@ public sealed class ProjectiveTransformProcessor : CloningImageProcessor
     /// Gets the destination size to constrain the transformed image to.
     /// </summary>
     public Size DestinationSize { get; }
+
+    /// <summary>
+    /// Gets the wrapping mode for pixels outside the horizontal source bounds.
+    /// </summary>
+    public BorderWrappingMode BorderWrapModeX { get; }
+
+    /// <summary>
+    /// Gets the wrapping mode for pixels outside the vertical source bounds.
+    /// </summary>
+    public BorderWrappingMode BorderWrapModeY { get; }
 
     /// <inheritdoc />
     public override ICloningImageProcessor<TPixel> CreatePixelSpecificCloningProcessor<TPixel>(

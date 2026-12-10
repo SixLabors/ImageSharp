@@ -2,6 +2,7 @@
 // Licensed under the Six Labors Split License.
 
 using System.Numerics;
+using SixLabors.ImageSharp.Processing.Processors.Convolution;
 
 namespace SixLabors.ImageSharp.Processing.Processors.Transforms;
 
@@ -35,7 +36,12 @@ public sealed class RotateProcessor : AffineTransformProcessor
 
     // Helper constructor
     private RotateProcessor(Matrix3x2 rotationMatrix, IResampler sampler, Size sourceSize)
-        : base(rotationMatrix, sampler, TransformUtilities.GetTransformedCanvasSize(rotationMatrix, sourceSize))
+        : base(
+            rotationMatrix,
+            sampler,
+            TransformUtilities.GetTransformedCanvasSize(rotationMatrix, sourceSize),
+            BorderWrappingMode.None,
+            BorderWrappingMode.None)
     {
     }
 

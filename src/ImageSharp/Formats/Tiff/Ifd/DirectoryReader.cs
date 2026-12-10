@@ -78,6 +78,7 @@ internal class DirectoryReader
         // TIFF allows directories at any offset, so a chain that goes backwards in the file is valid.
         // Only a directory offset that has already been read means the chain loops.
         HashSet<ulong> visitedOffsets = new(4);
+        ulong bigValueBytes = 0;
         while (this.nextIfdOffset != 0 && this.nextIfdOffset < (ulong)this.stream.Length)
         {
             if (!visitedOffsets.Add(this.nextIfdOffset))
@@ -87,6 +88,23 @@ internal class DirectoryReader
 
             EntryReader reader = new(this.stream, this.ByteOrder, this.allocator);
             reader.ReadTags(isBigTiff, this.nextIfdOffset);
+
+            // Each out-of-line value becomes a managed array that its profile keeps, and the allocator limits do not count
+            // these arrays. Each value is in the stream, but many directories can point to the same bytes. So the sum of
+            // the value sizes is checked against the stream length before the values are read. A stream cannot hold
+            // more separate value bytes than its own length. The sum never exceeds the stream length, so the subtraction
+            // cannot underflow and the addition cannot overflow.
+            ulong streamLength = (ulong)this.stream.Length;
+            foreach ((ulong Offset, ExifDataType DataType, ulong NumberOfComponents, ExifValue Exif) value in reader.BigValues)
+            {
+                ulong size = value.NumberOfComponents * ExifDataTypes.GetSize(value.DataType);
+                if (size > streamLength - bigValueBytes)
+                {
+                    TiffThrowHelper.ThrowInvalidImageContentException("The TIFF directory values exceed the length of the stream.");
+                }
+
+                bigValueBytes += size;
+            }
 
             if (reader.BigValues.Count > 0)
             {

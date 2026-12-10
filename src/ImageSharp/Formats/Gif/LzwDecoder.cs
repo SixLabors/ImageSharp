@@ -284,7 +284,7 @@ internal sealed class LzwDecoder : IDisposable
     /// </summary>
     /// <param name="length">The resulting index table length.</param>
     /// <exception cref="InvalidImageContentException">The first code addresses an entry outside the LZW code tables.</exception>
-    public void SkipIndices(int length)
+    public void SkipIndices(long length)
     {
         // Get span values from the owners.
         Span<int> prefix = this.prefixOwner.GetSpan();
@@ -310,7 +310,7 @@ internal sealed class LzwDecoder : IDisposable
         int clearCode = this.clearCode;
         int endCode = this.endCode;
 
-        int i = 0;
+        long i = 0;
         while (i < length)
         {
             if (top == 0)

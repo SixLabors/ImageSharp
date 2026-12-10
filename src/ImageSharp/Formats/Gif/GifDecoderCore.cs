@@ -889,7 +889,8 @@ internal sealed class GifDecoderCore : ImageDecoderCore
 
             try
             {
-                lzwDecoder.SkipIndices(this.imageDescriptor.Width * this.imageDescriptor.Height);
+                // Widen before multiplying. The product of two 16-bit dimensions can be larger than int.MaxValue.
+                lzwDecoder.SkipIndices((long)this.imageDescriptor.Width * this.imageDescriptor.Height);
             }
             catch (InvalidImageContentException) when (this.Options.SegmentIntegrityHandling is SegmentIntegrityHandling.IgnoreImageData)
             {

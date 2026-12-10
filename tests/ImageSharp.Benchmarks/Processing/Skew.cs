@@ -20,19 +20,16 @@ public class Skew
     }
 }
 
-// #### 2021-04-06 ####
+// #### 2026-12-10 ####
 //
-// BenchmarkDotNet=v0.12.1, OS=Windows 10.0.19042
-// Intel Core i7-8650U CPU 1.90GHz (Kaby Lake R), 1 CPU, 8 logical and 4 physical cores
-// .NET Core SDK=5.0.201
-//  [Host]     : .NET Core 5.0.4 (CoreCLR 5.0.421.11614, CoreFX 5.0.421.11614), X64 RyuJIT
-//  Job-HQWHDJ : .NET Framework 4.8 (4.8.4341.0), X64 RyuJIT
-//  Job-RPXLFC : .NET Core 2.1.26 (CoreCLR 4.6.29812.02, CoreFX 4.6.29812.01), X64 RyuJIT
-//  Job-YMSKIM : .NET Core 3.1.13 (CoreCLR 4.700.21.11102, CoreFX 4.700.21.11602), X64 RyuJIT
+// BenchmarkDotNet v0.15.8, Windows 11 (10.0.26300.10075)
+// AMD RYZEN AI MAX+ 395 w/ Radeon 8060S 3.00GHz, 1 CPU, 32 logical and 16 physical cores
+// .NET SDK 11.0.100
+//   [Host]     : .NET 10.0.15 (10.0.15, 10.0.1526.53008), X64 RyuJIT x86-64-v4
+//   Job-XVZPDF : .NET 10.0.15 (10.0.15, 10.0.1526.53008), X64 RyuJIT x86-64-v4
 //
+// Arguments=/p:DebugType=portable
 //
-// | Method |        Job |       Runtime |      Mean |     Error |    StdDev | Gen 0 | Gen 1 | Gen 2 | Allocated |
-// |------- |----------- |-------------- |----------:|----------:|----------:|------:|------:|------:|----------:|
-// | DoSkew | Job-YEGFRQ |    .NET 4.7.2 | 23.563 ms | 0.0731 ms | 0.0570 ms |     - |     - |     - |   6.75 KB |
-// | DoSkew | Job-HZHOGR | .NET Core 2.1 | 13.700 ms | 0.2727 ms | 0.5122 ms |     - |     - |     - |   5.25 KB |
-// | DoSkew | Job-LTEUKY | .NET Core 3.1 |  9.971 ms | 0.0254 ms | 0.0225 ms |     - |     - |     - |   6.61 KB |
+// | Method | Mean     | Error    | StdDev  | Gen0   | Allocated |
+// |------- |---------:|---------:|--------:|-------:|----------:|
+// | DoSkew | 535.0 μs | 10.32 μs | 9.65 μs | 0.9766 |  16.75 KB |

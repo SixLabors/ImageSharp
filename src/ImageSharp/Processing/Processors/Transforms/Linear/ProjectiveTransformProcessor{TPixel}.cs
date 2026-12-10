@@ -2,7 +2,6 @@
 // Licensed under the Six Labors Split License.
 
 using System.Numerics;
-using System.Runtime.CompilerServices;
 using SixLabors.ImageSharp.Advanced;
 using SixLabors.ImageSharp.Memory;
 using SixLabors.ImageSharp.PixelFormats;
@@ -37,6 +36,7 @@ internal class ProjectiveTransformProcessor<TPixel> : TransformProcessor<TPixel>
         this.resampler = definition.Sampler;
     }
 
+    /// <inheritdoc/>
     protected override Size GetDestinationSize() => this.destinationSize;
 
     /// <inheritdoc/>
@@ -44,7 +44,7 @@ internal class ProjectiveTransformProcessor<TPixel> : TransformProcessor<TPixel>
     {
         this.source = source;
         this.destination = destination;
-        this.resampler.ApplyTransform(this);
+        this.DispatchResampler(this.resampler, this);
     }
 
     /// <inheritdoc/>
@@ -53,6 +53,21 @@ internal class ProjectiveTransformProcessor<TPixel> : TransformProcessor<TPixel>
     /// <inheritdoc/>
     public void ApplyTransform<TResampler>(in TResampler sampler)
         where TResampler : struct, IResampler
+        => this.ApplyTransformCore<TResampler, TransformSampling.ScalarWeightOperator<TResampler>>(in sampler);
+
+    /// <inheritdoc/>
+    internal override void ApplyTransformOperator<TResampler>(in TResampler sampler)
+        => this.ApplyTransformCore<TResampler, TransformSampling.SimdWeightOperator<TResampler>>(in sampler);
+
+    /// <summary>
+    /// Applies the projective transform with the selected weight operator.
+    /// </summary>
+    /// <typeparam name="TResampler">The resampler type.</typeparam>
+    /// <typeparam name="TWeights">The weight operator.</typeparam>
+    /// <param name="sampler">The resampler instance.</param>
+    private void ApplyTransformCore<TResampler, TWeights>(in TResampler sampler)
+        where TResampler : struct, IResampler
+        where TWeights : struct, TransformSampling.IWeightOperator<TResampler>
     {
         Configuration configuration = this.Configuration;
         ImageFrame<TPixel> source = this.source!;
@@ -70,18 +85,27 @@ internal class ProjectiveTransformProcessor<TPixel> : TransformProcessor<TPixel>
             return;
         }
 
-        // All matrices are defined in normalized coordinate space so we need to convert to pixel space.
-        // After normalization we need to invert the matrix for correct sampling.
-        matrix = TransformUtilities.NormalizeToPixel(matrix);
-        Matrix4x4.Invert(matrix, out matrix);
-
+        Rectangle bounds = Rectangle.Intersect(this.SourceRectangle, source.Bounds);
+        bool isAffine = TransformUtilities.TryGetAffineTransform(matrix, out Matrix3x2 affine);
         if (sampler is NearestNeighborResampler)
         {
-            NNProjectiveOperation nnOperation = new(
+            if (isAffine)
+            {
+                AffineTransformProcessor<TPixel>.ApplyNearestNeighbor(
+                    configuration,
+                    source.PixelBuffer,
+                    bounds,
+                    destination.PixelBuffer,
+                    affine);
+
+                return;
+            }
+
+            NearestNeighborOperation<TPixel> nnOperation = new(
                 source.PixelBuffer,
-                Rectangle.Intersect(this.SourceRectangle, source.Bounds),
+                bounds,
                 destination.PixelBuffer,
-                matrix);
+                new TransformProjection(matrix));
 
             ParallelRowIterator.IterateRows(
                 configuration,
@@ -91,153 +115,31 @@ internal class ProjectiveTransformProcessor<TPixel> : TransformProcessor<TPixel>
             return;
         }
 
-        ProjectiveOperation<TResampler> operation = new(
+        if (isAffine
+            && TransformSampling.TrySampleResizeGrid<TPixel, TResampler, TWeights>(
+                configuration,
+                source.PixelBuffer,
+                bounds,
+                destination.PixelBuffer,
+                affine,
+                in sampler))
+        {
+            return;
+        }
+
+        TransformProjection projection = isAffine ? new TransformProjection(affine) : new TransformProjection(matrix);
+        FilteredTransformOperation<TPixel, TResampler, TWeights> operation = new(
             configuration,
             source.PixelBuffer,
-            Rectangle.Intersect(this.SourceRectangle, source.Bounds),
+            bounds,
             destination.PixelBuffer,
             in sampler,
-            matrix);
+            projection,
+            destination.Bounds);
 
-        ParallelRowIterator.IterateRowIntervals<ProjectiveOperation<TResampler>, Vector4>(
+        ParallelRowIterator.IterateRowIntervals<FilteredTransformOperation<TPixel, TResampler, TWeights>, Vector4>(
             configuration,
             destination.Bounds,
             in operation);
-    }
-
-    private readonly struct NNProjectiveOperation : IRowOperation
-    {
-        private readonly Buffer2D<TPixel> source;
-        private readonly Buffer2D<TPixel> destination;
-        private readonly Rectangle bounds;
-        private readonly Matrix4x4 matrix;
-
-        [MethodImpl(InliningOptions.ShortMethod)]
-        public NNProjectiveOperation(
-            Buffer2D<TPixel> source,
-            Rectangle bounds,
-            Buffer2D<TPixel> destination,
-            Matrix4x4 matrix)
-        {
-            this.source = source;
-            this.bounds = bounds;
-            this.destination = destination;
-            this.matrix = matrix;
-        }
-
-        [MethodImpl(InliningOptions.ShortMethod)]
-        public void Invoke(int y)
-        {
-            Span<TPixel> destinationRowSpan = this.destination.DangerousGetRowSpan(y);
-
-            for (int x = 0; x < destinationRowSpan.Length; x++)
-            {
-                Vector2 point = TransformUtilities.ProjectiveTransform2D(x, y, this.matrix);
-                int px = TransformUtilities.GetNearestNeighborIndex(point.X);
-                int py = TransformUtilities.GetNearestNeighborIndex(point.Y);
-
-                if (this.bounds.Contains(px, py))
-                {
-                    destinationRowSpan[x] = this.source.GetElementUnsafe(px, py);
-                }
-            }
-        }
-    }
-
-    private readonly struct ProjectiveOperation<TResampler> : IRowIntervalOperation<Vector4>
-        where TResampler : struct, IResampler
-    {
-        private readonly Configuration configuration;
-        private readonly Buffer2D<TPixel> source;
-        private readonly Rectangle bounds;
-        private readonly Buffer2D<TPixel> destination;
-        private readonly TResampler sampler;
-        private readonly Matrix4x4 matrix;
-        private readonly float yRadius;
-        private readonly float xRadius;
-
-        [MethodImpl(InliningOptions.ShortMethod)]
-        public ProjectiveOperation(
-            Configuration configuration,
-            Buffer2D<TPixel> source,
-            Rectangle bounds,
-            Buffer2D<TPixel> destination,
-            in TResampler sampler,
-            Matrix4x4 matrix)
-        {
-            this.configuration = configuration;
-            this.source = source;
-            this.bounds = bounds;
-            this.destination = destination;
-            this.sampler = sampler;
-            this.matrix = matrix;
-
-            this.yRadius = LinearTransformUtility.GetSamplingRadius(in sampler, bounds.Height, destination.Height);
-            this.xRadius = LinearTransformUtility.GetSamplingRadius(in sampler, bounds.Width, destination.Width);
-        }
-
-        /// <inheritdoc/>
-        [MethodImpl(InliningOptions.ShortMethod)]
-        public int GetRequiredBufferLength(Rectangle bounds)
-            => bounds.Width;
-
-        [MethodImpl(InliningOptions.ShortMethod)]
-        public void Invoke(in RowInterval rows, Span<Vector4> span)
-        {
-            Matrix4x4 matrix = this.matrix;
-            TResampler sampler = this.sampler;
-            float yRadius = this.yRadius;
-            float xRadius = this.xRadius;
-            int minY = this.bounds.Y;
-            int maxY = this.bounds.Bottom - 1;
-            int minX = this.bounds.X;
-            int maxX = this.bounds.Right - 1;
-            PixelOperations<TPixel> pixelOperations = PixelOperations<TPixel>.Instance;
-
-            for (int y = rows.Min; y < rows.Max; y++)
-            {
-                Span<TPixel> destinationRowSpan = this.destination.DangerousGetRowSpan(y);
-
-                // The temporary row is reused, so clear values for out-of-bounds samples that skip the resampling loop below.
-                span.Clear();
-
-                for (int x = 0; x < span.Length; x++)
-                {
-                    Vector2 point = TransformUtilities.ProjectiveTransform2D(x, y, matrix);
-                    float pY = point.Y;
-                    float pX = point.X;
-
-                    int top = LinearTransformUtility.GetRangeStart(yRadius, pY, minY, maxY);
-                    int bottom = LinearTransformUtility.GetRangeEnd(yRadius, pY, minY, maxY);
-                    int left = LinearTransformUtility.GetRangeStart(xRadius, pX, minX, maxX);
-                    int right = LinearTransformUtility.GetRangeEnd(xRadius, pX, minX, maxX);
-
-                    if (bottom <= top || right <= left)
-                    {
-                        continue;
-                    }
-
-                    // Resampling interpolates color with coverage, so use associated vectors to prevent transparent RGB from bleeding into visible edges.
-                    Vector4 sum = Vector4.Zero;
-                    for (int yK = top; yK <= bottom; yK++)
-                    {
-                        Span<TPixel> sourceRowSpan = this.source.DangerousGetRowSpan(yK);
-                        float yWeight = sampler.GetValue(yK - pY);
-
-                        for (int xK = left; xK <= right; xK++)
-                        {
-                            float xWeight = sampler.GetValue(xK - pX);
-
-                            Vector4 current = sourceRowSpan[xK].ToAssociatedScaledVector4();
-                            sum += current * xWeight * yWeight;
-                        }
-                    }
-
-                    span[x] = sum;
-                }
-
-                pixelOperations.FromAssociatedScaledVector4Destructive(this.configuration, span, destinationRowSpan);
-            }
-        }
     }
 }

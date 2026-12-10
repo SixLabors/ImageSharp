@@ -193,7 +193,7 @@ internal readonly struct HeifColorConversionParameters
     public float RgbSampleMaximum { get; }
 
     /// <summary>
-    /// Gets the high part of the reciprocal of <see cref="RgbScale"/>, from <see cref="Numerics.GetReciprocalParts"/>.
+    /// Gets the high part of the reciprocal of <see cref="RgbScale"/>, from <see cref="Numerics.GetReciprocalParts(float, out float, out float)"/>.
     /// </summary>
     /// <remarks>
     /// <see cref="RgbScale"/> is 2^n - 1, or 219 times a power of two. For each integer code, the vector
@@ -202,12 +202,12 @@ internal readonly struct HeifColorConversionParameters
     public float RgbScaleReciprocalHigh { get; }
 
     /// <summary>
-    /// Gets the low part of the reciprocal of <see cref="RgbScale"/>, from <see cref="Numerics.GetReciprocalParts"/>.
+    /// Gets the low part of the reciprocal of <see cref="RgbScale"/>, from <see cref="Numerics.GetReciprocalParts(float, out float, out float)"/>.
     /// </summary>
     public float RgbScaleReciprocalLow { get; }
 
     /// <summary>
-    /// Gets the high part of the reciprocal of <see cref="LumaSampleMaximum"/>, from <see cref="Numerics.GetReciprocalParts"/>.
+    /// Gets the high part of the reciprocal of <see cref="LumaSampleMaximum"/>, from <see cref="Numerics.GetReciprocalParts(float, out float, out float)"/>.
     /// </summary>
     /// <remarks>
     /// For each integer code, the vector <c>DivideByReciprocalParts</c> methods then give the same float as the division by
@@ -216,7 +216,7 @@ internal readonly struct HeifColorConversionParameters
     public float LumaSampleMaximumReciprocalHigh { get; }
 
     /// <summary>
-    /// Gets the low part of the reciprocal of <see cref="LumaSampleMaximum"/>, from <see cref="Numerics.GetReciprocalParts"/>.
+    /// Gets the low part of the reciprocal of <see cref="LumaSampleMaximum"/>, from <see cref="Numerics.GetReciprocalParts(float, out float, out float)"/>.
     /// </summary>
     public float LumaSampleMaximumReciprocalLow { get; }
 

@@ -73,7 +73,7 @@ internal abstract partial class JpegColorConverterBase
     private float HalfValue { get; }
 
     /// <summary>
-    /// Gets the high part of the reciprocal of <see cref="MaximumValue"/>, from <see cref="Numerics.GetReciprocalParts"/>.
+    /// Gets the high part of the reciprocal of <see cref="MaximumValue"/>, from <see cref="Numerics.GetReciprocalParts(float, out float, out float)"/>.
     /// </summary>
     /// <remarks>
     /// With these parts, the vector <c>DivideByReciprocalParts</c> methods give the same float as <c>x / MaximumValue</c> for each
@@ -82,7 +82,7 @@ internal abstract partial class JpegColorConverterBase
     private float ReciprocalHigh { get; }
 
     /// <summary>
-    /// Gets the low part of the reciprocal of <see cref="MaximumValue"/>, from <see cref="Numerics.GetReciprocalParts"/>.
+    /// Gets the low part of the reciprocal of <see cref="MaximumValue"/>, from <see cref="Numerics.GetReciprocalParts(float, out float, out float)"/>.
     /// </summary>
     private float ReciprocalLow { get; }
 

@@ -169,11 +169,11 @@ public sealed class Configuration
 
     /// <summary>
     /// Gets or sets the working buffer size hint for image processors.
-    /// The default value is 1MB.
+    /// The default value is 1 MiB.
     /// </summary>
     /// <remarks>
-    /// Currently only used by Resize. If the working buffer is expected to be discontiguous,
-    /// min(WorkingBufferSizeHintInBytes, BufferCapacityInBytes) should be used.
+    /// Processors use this hint to choose how much data to process at a time.
+    /// The memory allocator enforces the allocation limits.
     /// </remarks>
     internal int WorkingBufferSizeHintInBytes { get; set; } = 1 * 1024 * 1024;
 

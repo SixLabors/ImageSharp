@@ -98,7 +98,7 @@ internal partial class ResizeKernelMap
         public override string Info => base.Info + $"|period:{this.period}|cornerInterval:{this.cornerInterval}|shiftVariants:{this.shiftVariants}";
 
         /// <inheritdoc/>
-        protected override void Initialize<TResampler>(in TResampler sampler)
+        protected override void Initialize<TResampler, TWeights>(in TResampler sampler)
         {
             // Build top corner data + one period of the mosaic data. These are the only middle kernels whose weights
             // the sampler calculates.
@@ -106,7 +106,7 @@ internal partial class ResizeKernelMap
 
             for (int i = 0; i < startOfFirstRepeatedMosaic; i++)
             {
-                this.kernels[i] = this.BuildKernel(in sampler, i, i);
+                this.kernels[i] = this.BuildKernel<TResampler, TWeights>(in sampler, i, i);
             }
 
             // Copy the mosaics:
@@ -127,7 +127,7 @@ internal partial class ResizeKernelMap
             int bottomStartData = this.cornerInterval + (this.period * this.shiftVariants);
             for (int i = 0; i < this.cornerInterval; i++)
             {
-                this.kernels[bottomStartDest + i] = this.BuildKernel(in sampler, bottomStartDest + i, bottomStartData + i);
+                this.kernels[bottomStartDest + i] = this.BuildKernel<TResampler, TWeights>(in sampler, bottomStartDest + i, bottomStartData + i);
             }
         }
 

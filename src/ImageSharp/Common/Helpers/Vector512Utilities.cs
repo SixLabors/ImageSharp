@@ -112,6 +112,63 @@ internal static class Vector512_
     }
 
     /// <summary>
+    /// Computes the normalized sine cardinal function <c>sin(pi * x) / (pi * x)</c> across sixteen single-precision lanes.
+    /// </summary>
+    /// <remarks>
+    /// Matches <see cref="Numerics.SinC(float)"/>: values with <c>|x| &lt;= Constants.Epsilon</c> return one,
+    /// nonzero integers return zero, and magnitudes below <c>Constants.Epsilon</c> flush to zero.
+    /// </remarks>
+    /// <param name="value">The input values.</param>
+    /// <returns>The normalized sine cardinal of each lane.</returns>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public static Vector512<float> SinC(Vector512<float> value)
+    {
+        // Reduce x to t in [-0.5, 0.5] using the nearest integer k:
+        //   sin(pi * (k + t)) = (-1)^k * sin(pi * t)
+        // Exact nonzero integers give t = 0 and therefore an exact zero result.
+        Vector512<float> k = Vector512.Round(value);
+        Vector512<float> u = (value - k) * Vector512.Create(MathF.PI);
+        Vector512<float> u2 = u * u;
+
+        // Evaluate the odd Taylor series of sin(u) on [-pi/2, pi/2] in Horner form:
+        //   sin(u) = u - u^3/3! + u^5/5! - u^7/7! + u^9/9! - u^11/11!
+        // The first omitted term |u^13 / 13!| is below 6e-8 at |u| = pi/2 (< 0.5 ULP of float).
+        const float InvFactorial3 = -1F / 6F;         // -1 / 3!
+        const float InvFactorial5 = 1F / 120F;        // +1 / 5!
+        const float InvFactorial7 = -1F / 5040F;      // -1 / 7!
+        const float InvFactorial9 = 1F / 362880F;     // +1 / 9!
+        const float InvFactorial11 = -1F / 39916800F; // -1 / 11!
+
+        Vector512<float> poly = Vector512.MultiplyAddEstimate(
+            Vector512.Create(InvFactorial11),
+            u2,
+            Vector512.Create(InvFactorial9));
+
+        poly = Vector512.MultiplyAddEstimate(poly, u2, Vector512.Create(InvFactorial7));
+        poly = Vector512.MultiplyAddEstimate(poly, u2, Vector512.Create(InvFactorial5));
+        poly = Vector512.MultiplyAddEstimate(poly, u2, Vector512.Create(InvFactorial3));
+
+        // Flip the sign bit when k is odd to apply (-1)^k without branching.
+        Vector512<float> sinU = Vector512.MultiplyAddEstimate(poly * u2, u, u);
+        Vector512<int> signFlip = Vector512.ConvertToInt32(k) << 31;
+        Vector512<float> sinPiX = (sinU.AsInt32() ^ signFlip).AsSingle();
+
+        // Divide by pi * x, flush tiny results to zero, and return 1 when |x| <= Constants.Epsilon.
+        Vector512<float> result = sinPiX / (value * Vector512.Create(MathF.PI));
+        Vector512<float> epsilon = Vector512.Create(Constants.Epsilon);
+
+        result = Vector512.ConditionalSelect(
+            Vector512.LessThan(Vector512.Abs(result), epsilon),
+            Vector512<float>.Zero,
+            result);
+
+        return Vector512.ConditionalSelect(
+            Vector512.GreaterThan(Vector512.Abs(value), epsilon),
+            result,
+            Vector512<float>.One);
+    }
+
+    /// <summary>
     /// Approximates base-two logarithms in single-precision SIMD lanes.
     /// </summary>
     /// <param name="value">The positive, normal and finite values.</param>
@@ -1032,6 +1089,28 @@ internal static class Vector512_
     /// <returns>The values divided by the divisor.</returns>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public static Vector512<float> DivideByReciprocalParts(Vector512<float> value, Vector512<float> high, Vector512<float> low)
+        => Vector512.FusedMultiplyAdd(value, high, value * low);
+
+    /// <summary>
+    /// Divides each double lane of <paramref name="value"/> by the constant divisor using two parts of its reciprocal.
+    /// </summary>
+    /// <remarks>
+    /// <para>
+    /// <see cref="Numerics.GetReciprocalParts(double, out double, out double)"/> supplies <paramref name="high"/> and
+    /// <paramref name="low"/>. The sum of <paramref name="high"/> and <paramref name="low"/> represents the reciprocal to
+    /// about 106 significant bits, and the FMA rounds once.
+    /// </para>
+    /// <para>
+    /// Vector512 is hardware accelerated only with AVX-512F, which includes 512-bit double FMA. Thus, this method needs no
+    /// division fallback.
+    /// </para>
+    /// </remarks>
+    /// <param name="value">The values to divide.</param>
+    /// <param name="high">The high part of the reciprocal of the divisor, in each lane.</param>
+    /// <param name="low">The low part of the reciprocal of the divisor, in each lane.</param>
+    /// <returns>The values divided by the divisor.</returns>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public static Vector512<double> DivideByReciprocalParts(Vector512<double> value, Vector512<double> high, Vector512<double> low)
         => Vector512.FusedMultiplyAdd(value, high, value * low);
 
     /// <summary>

@@ -52,7 +52,7 @@ internal class ResizeProcessor<TPixel> : TransformProcessor<TPixel>, IResampling
     protected override void BeforeImageApply(Image<TPixel> destination)
     {
         this.destination = destination;
-        this.resampler.ApplyTransform(this);
+        this.DispatchResampler(this.resampler, this);
 
         base.BeforeImageApply(destination);
     }
@@ -66,8 +66,24 @@ internal class ResizeProcessor<TPixel> : TransformProcessor<TPixel>, IResampling
     /// <inheritdoc/>
     protected override Matrix4x4 GetTransformMatrix() => this.transformMatrix;
 
+    /// <inheritdoc/>
     public void ApplyTransform<TResampler>(in TResampler sampler)
         where TResampler : struct, IResampler
+        => this.ApplyTransformCore<TResampler, TransformSampling.ScalarWeightOperator<TResampler>>(in sampler);
+
+    /// <inheritdoc/>
+    internal override void ApplyTransformOperator<TResampler>(in TResampler sampler)
+        => this.ApplyTransformCore<TResampler, TransformSampling.SimdWeightOperator<TResampler>>(in sampler);
+
+    /// <summary>
+    /// Applies the resize transform using the selected weight operator.
+    /// </summary>
+    /// <typeparam name="TResampler">The resampler type.</typeparam>
+    /// <typeparam name="TWeights">The weight operator.</typeparam>
+    /// <param name="sampler">The resampler instance.</param>
+    private void ApplyTransformCore<TResampler, TWeights>(in TResampler sampler)
+        where TResampler : struct, IResampler
+        where TWeights : struct, TransformSampling.IWeightOperator<TResampler>
     {
         Configuration configuration = this.Configuration;
         Image<TPixel> source = this.Source;
@@ -111,7 +127,7 @@ internal class ResizeProcessor<TPixel> : TransformProcessor<TPixel>, IResampling
                     destinationFrame.Clear(fillColor);
                 }
 
-                NNRowOperation operation = new(
+                ResizeNearestNeighborOperation<TPixel> operation = new(
                     sourceRectangle,
                     destinationRectangle,
                     interest,
@@ -133,14 +149,14 @@ internal class ResizeProcessor<TPixel> : TransformProcessor<TPixel>, IResampling
         // start on a cache line. The vertical operators convolve MaxDiameter rows from each kernel start, so the vertical
         // kernels keep their exact starts.
         MemoryAllocator allocator = configuration.MemoryAllocator;
-        using ResizeKernelMap horizontalKernelMap = ResizeKernelMap.Calculate(
+        using ResizeKernelMap horizontalKernelMap = ResizeKernelMap.Calculate<TResampler, TWeights>(
             in sampler,
             destinationRectangle.Width,
             sourceRectangle.Width,
             allocator,
             true);
 
-        using ResizeKernelMap verticalKernelMap = ResizeKernelMap.Calculate(
+        using ResizeKernelMap verticalKernelMap = ResizeKernelMap.Calculate<TResampler, TWeights>(
             in sampler,
             destinationRectangle.Height,
             sourceRectangle.Height,
@@ -157,129 +173,16 @@ internal class ResizeProcessor<TPixel> : TransformProcessor<TPixel>, IResampling
                 destinationFrame.Clear(fillColor);
             }
 
-            ApplyResizeFrameTransform(
+            _ = ResizeWorker<TPixel>.Resample(
                 configuration,
-                sourceFrame,
-                destinationFrame,
+                sourceFrame.PixelBuffer.GetRegion(sourceRectangle),
+                destinationFrame.PixelBuffer,
                 horizontalKernelMap,
                 verticalKernelMap,
-                sourceRectangle,
-                destinationRectangle,
                 interest,
+                destinationRectangle.Location,
                 compand,
                 premultiplyAlpha);
-        }
-    }
-
-    private static void ApplyResizeFrameTransform(
-        Configuration configuration,
-        ImageFrame<TPixel> source,
-        ImageFrame<TPixel> destination,
-        ResizeKernelMap horizontalKernelMap,
-        ResizeKernelMap verticalKernelMap,
-        Rectangle sourceRectangle,
-        Rectangle destinationRectangle,
-        Rectangle interest,
-        bool compand,
-        bool premultiplyAlpha)
-    {
-        Buffer2DRegion<TPixel> sourceRegion = source.PixelBuffer.GetRegion(sourceRectangle);
-
-        // Resampling uses normalized vectors and interpolates them in the alpha representation selected by the processor options.
-        // To reintroduce parallel processing, we would launch multiple workers
-        // for different row intervals of the image.
-        using ResizeWorker<TPixel> worker = new(
-            configuration,
-            sourceRegion,
-            compand,
-            premultiplyAlpha,
-            horizontalKernelMap,
-            verticalKernelMap,
-            interest,
-            destinationRectangle.Location);
-
-        worker.Initialize();
-
-        RowInterval workingInterval = new(interest.Top, interest.Bottom);
-        worker.FillDestinationPixels(workingInterval, destination.PixelBuffer);
-    }
-
-    private readonly struct NNRowOperation : IRowOperation
-    {
-        private readonly Rectangle sourceBounds;
-        private readonly Rectangle destinationBounds;
-        private readonly Rectangle interest;
-        private readonly int firstSourceColumn;
-        private readonly long firstColumnRemainder;
-        private readonly int columnStep;
-        private readonly long columnRemainderStep;
-        private readonly long columnDivisor;
-        private readonly Buffer2D<TPixel> source;
-        private readonly Buffer2D<TPixel> destination;
-
-        /// <summary>
-        /// Initializes a new instance of the <see cref="NNRowOperation"/> struct.
-        /// </summary>
-        /// <param name="sourceBounds">The source rectangle.</param>
-        /// <param name="destinationBounds">The destination rectangle before clipping.</param>
-        /// <param name="interest">The destination rectangle after clipping.</param>
-        /// <param name="source">The source pixels.</param>
-        /// <param name="destination">The destination pixels.</param>
-        [MethodImpl(InliningOptions.ShortMethod)]
-        public NNRowOperation(
-            Rectangle sourceBounds,
-            Rectangle destinationBounds,
-            Rectangle interest,
-            Buffer2D<TPixel> source,
-            Buffer2D<TPixel> destination)
-        {
-            this.sourceBounds = sourceBounds;
-            this.destinationBounds = destinationBounds;
-            this.interest = interest;
-            this.source = source;
-            this.destination = destination;
-
-            this.firstSourceColumn = sourceBounds.Left + TransformUtilities.GetNearestNeighborIndex(
-                interest.Left - destinationBounds.Left,
-                sourceBounds.Width,
-                destinationBounds.Width,
-                out this.firstColumnRemainder);
-
-            // Each output column adds twice the source width to the numerator.
-            // Split that step into a whole index and a remainder so the pixel loop needs no division.
-            this.columnStep = Math.DivRem(sourceBounds.Width, destinationBounds.Width, out int remainder);
-            this.columnRemainderStep = 2L * remainder;
-            this.columnDivisor = 2L * destinationBounds.Width;
-        }
-
-        /// <inheritdoc />
-        [MethodImpl(InliningOptions.ShortMethod)]
-        public void Invoke(int y)
-        {
-            int sourceY = this.sourceBounds.Top + TransformUtilities.GetNearestNeighborIndex(
-                y - this.destinationBounds.Top,
-                this.sourceBounds.Height,
-                this.destinationBounds.Height,
-                out _);
-
-            int sourceX = this.firstSourceColumn;
-            long remainder = this.firstColumnRemainder;
-            Span<TPixel> sourceRow = this.source.DangerousGetRowSpan(sourceY);
-            Span<TPixel> targetRow = this.destination.DangerousGetRowSpan(y).Slice(this.interest.Left, this.interest.Width);
-
-            for (int i = 0; i < targetRow.Length; i++)
-            {
-                targetRow[i] = sourceRow[sourceX];
-                sourceX += this.columnStep;
-                remainder += this.columnRemainderStep;
-
-                // Carry one source column when the remainder reaches the divisor.
-                if (remainder >= this.columnDivisor)
-                {
-                    remainder -= this.columnDivisor;
-                    sourceX++;
-                }
-            }
         }
     }
 }

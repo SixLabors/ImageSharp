@@ -7,7 +7,8 @@ using SixLabors.ImageSharp.PixelFormats;
 namespace SixLabors.ImageSharp.Processing.Processors.Transforms;
 
 /// <summary>
-/// Selects the source pixel nearest the sample position. At a tie, selects the pixel to the left or above.
+/// Selects the source pixel nearest the sample position.
+/// If two pixels are equally near, the resampler selects the pixel to the right or below.
 /// </summary>
 public readonly struct NearestNeighborResampler : IResampler
 {

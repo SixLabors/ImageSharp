@@ -85,7 +85,7 @@ public abstract class Resize<TPixel>
     {
         this.Configuration.MaxDegreeOfParallelism = maxDegreeOfParallelism;
 
-        using Image<TPixel> clone = this.sourceImage.Clone(this.ExecuteResizeOperation);
+        using Image<TPixel> clone = this.sourceImage.Clone(this.Configuration, this.ExecuteResizeOperation);
         return clone.Width;
     }
 
@@ -97,30 +97,25 @@ public class Resize_Bicubic_Rgba32 : Resize<Rgba32>
     protected override void ExecuteResizeOperation(IImageProcessingContext ctx)
         => ctx.Resize(this.DestSize, this.DestSize, KnownResamplers.Bicubic);
 
-    // RESULTS - 2019 April - ResizeWorker:
+    // RESULTS (2026 December)
+    // ImageSharp uses Bicubic. System.Drawing uses its HighQualityBicubic filter.
+    // Allocated is managed memory. It excludes the native System.Drawing bitmap.
     //
-    // BenchmarkDotNet=v0.11.3, OS=Windows 10.0.17134.706 (1803/April2018Update/Redstone4)
-    // Intel Core i7-7700HQ CPU 2.80GHz (Kaby Lake), 1 CPU, 8 logical and 4 physical cores
-    // Frequency=2742189 Hz, Resolution=364.6722 ns, Timer=TSC
-    // .NET Core SDK=2.2.202
-    //   [Host] : .NET Core 2.1.9 (CoreCLR 4.6.27414.06, CoreFX 4.6.27415.01), 64bit RyuJIT
-    //   Clr    : .NET Framework 4.7.2 (CLR 4.0.30319.42000), 64bit RyuJIT-v4.7.3394.0
-    //   Core   : .NET Core 2.1.9 (CoreCLR 4.6.27414.06, CoreFX 4.6.27415.01), 64bit RyuJIT
+    // BenchmarkDotNet v0.15.8, Windows 11 (10.0.26300.10075)
+    // AMD RYZEN AI MAX+ 395 w/ Radeon 8060S 3.00GHz, 1 CPU, 32 logical and 16 physical cores
+    // .NET SDK 11.0.100
+    //   [Host] : .NET 10.0.15 (10.0.15, 10.0.1526.53008), X64 RyuJIT x86-64-v4
     //
-    // IterationCount=3  LaunchCount=1  WarmupCount=3
+    // Arguments=/p:DebugType=portable  Toolchain=InProcessEmitToolchain
     //
-    //                                    Method |  Job | Runtime | SourceToDest |      Mean |     Error |    StdDev | Ratio | RatioSD | Gen 0/1k Op | Gen 1/1k Op | Gen 2/1k Op | Allocated Memory/Op |
-    // ----------------------------------------- |----- |-------- |------------- |----------:|----------:|----------:|------:|--------:|------------:|------------:|------------:|--------------------:|
-    //                             SystemDrawing |  Clr |     Clr |     3032-400 | 120.11 ms |  1.435 ms | 0.0786 ms |  1.00 |    0.00 |           - |           - |           - |              1638 B |
-    //  'ImageSharp, MaxDegreeOfParallelism = 1' |  Clr |     Clr |     3032-400 |  75.32 ms | 34.143 ms | 1.8715 ms |  0.63 |    0.02 |           - |           - |           - |             16384 B |
-    //                                           |      |         |              |           |           |           |       |         |             |             |             |                     |
-    //                             SystemDrawing | Core |    Core |     3032-400 | 120.33 ms |  6.669 ms | 0.3656 ms |  1.00 |    0.00 |           - |           - |           - |                96 B |
-    //  'ImageSharp, MaxDegreeOfParallelism = 1' | Core |    Core |     3032-400 |  88.56 ms |  1.864 ms | 0.1022 ms |  0.74 |    0.00 |           - |           - |           - |             15568 B |
+    // | Method                                   | Mean     | Error     | StdDev    | Ratio | Gen0   | Gen1   | Gen2   | Allocated | Alloc Ratio |
+    // |----------------------------------------- |---------:|----------:|----------:|------:|-------:|-------:|-------:|----------:|------------:|
+    // | SystemDrawing                            | 4.601 ms | 0.0335 ms | 0.0280 ms |  1.00 |      - |      - |      - |     129 B |        1.00 |
+    // | 'ImageSharp, MaxDegreeOfParallelism = 1' | 1.852 ms | 0.0066 ms | 0.0055 ms |  0.40 | 3.9063 | 1.9531 | 1.9531 |   50742 B |      393.35 |
 }
 
 /// <summary>
-/// Is it worth to set a larger working buffer limit for resize?
-/// Conclusion: It doesn't really have an effect.
+/// Compares the effect of the working buffer size hint on Bicubic Resize.
 /// </summary>
 public class Resize_Bicubic_Rgba32_CompareWorkBufferSizes : Resize_Bicubic_Rgba32
 {
@@ -132,6 +127,30 @@ public class Resize_Bicubic_Rgba32_CompareWorkBufferSizes : Resize_Bicubic_Rgba3
         this.Configuration.WorkingBufferSizeHintInBytes = this.WorkingBufferSizeHintInKilobytes * 1024;
         base.Setup();
     }
+
+    // RESULTS (2026 December)
+    // The buffer size hint applies to ImageSharp. System.Drawing supplies the baseline for each size.
+    //
+    // BenchmarkDotNet v0.15.8, Windows 11 (10.0.26300.10075)
+    // AMD RYZEN AI MAX+ 395 w/ Radeon 8060S 3.00GHz, 1 CPU, 32 logical and 16 physical cores
+    // .NET SDK 11.0.100
+    //   [Host] : .NET 10.0.15 (10.0.15, 10.0.1526.53008), X64 RyuJIT x86-64-v4
+    //
+    // Arguments=/p:DebugType=portable  Toolchain=InProcessEmitToolchain
+    //
+    // | Method                                   | WorkingBufferSizeHintInKilobytes | Mean     | Error     | StdDev    | Ratio | RatioSD | Gen0   | Gen1   | Gen2   | Allocated | Alloc Ratio |
+    // |----------------------------------------- |--------------------------------- |---------:|----------:|----------:|------:|--------:|-------:|-------:|-------:|----------:|------------:|
+    // | SystemDrawing                            | 128                              | 5.596 ms | 0.1099 ms | 0.2696 ms |  1.00 |    0.07 |      - |      - |      - |     150 B |        1.00 |
+    // | 'ImageSharp, MaxDegreeOfParallelism = 1' | 128                              | 2.111 ms | 0.0391 ms | 0.0608 ms |  0.38 |    0.02 |      - |      - |      - |   56562 B |      377.08 |
+    // |                                          |                                  |          |           |           |       |         |        |        |        |           |             |
+    // | SystemDrawing                            | 512                              | 5.763 ms | 0.1143 ms | 0.1446 ms |  1.00 |    0.03 |      - |      - |      - |     111 B |        1.00 |
+    // | 'ImageSharp, MaxDegreeOfParallelism = 1' | 512                              | 2.058 ms | 0.0386 ms | 0.0342 ms |  0.36 |    0.01 | 3.9063 | 3.9063 | 3.9063 |   51852 B |      467.14 |
+    // |                                          |                                  |          |           |           |       |         |        |        |        |           |             |
+    // | SystemDrawing                            | 1024                             | 5.743 ms | 0.1133 ms | 0.1212 ms |  1.00 |    0.03 |      - |      - |      - |     146 B |        1.00 |
+    // | 'ImageSharp, MaxDegreeOfParallelism = 1' | 1024                             | 2.082 ms | 0.0361 ms | 0.0338 ms |  0.36 |    0.01 | 3.9063 | 3.9063 | 3.9063 |   53239 B |      364.65 |
+    // |                                          |                                  |          |           |           |       |         |        |        |        |           |             |
+    // | SystemDrawing                            | 8192                             | 5.756 ms | 0.1135 ms | 0.1436 ms |  1.00 |    0.03 |      - |      - |      - |     135 B |        1.00 |
+    // | 'ImageSharp, MaxDegreeOfParallelism = 1' | 8192                             | 1.958 ms | 0.0385 ms | 0.0443 ms |  0.34 |    0.01 | 7.8125 | 7.8125 | 7.8125 |   48830 B |      361.70 |
 }
 
 public class Resize_Bicubic_Bgra32 : Resize<Bgra32>
@@ -139,25 +158,19 @@ public class Resize_Bicubic_Bgra32 : Resize<Bgra32>
     protected override void ExecuteResizeOperation(IImageProcessingContext ctx)
         => ctx.Resize(this.DestSize, this.DestSize, KnownResamplers.Bicubic);
 
-    // RESULTS (2019 April):
+    // RESULTS (2026 December)
     //
-    // BenchmarkDotNet=v0.11.3, OS=Windows 10.0.17134.648 (1803/April2018Update/Redstone4)
-    // Intel Core i7-7700HQ CPU 2.80GHz (Kaby Lake), 1 CPU, 8 logical and 4 physical cores
-    // Frequency=2742192 Hz, Resolution=364.6718 ns, Timer=TSC
-    // .NET Core SDK=2.1.602
-    //   [Host] : .NET Core 2.1.9 (CoreCLR 4.6.27414.06, CoreFX 4.6.27415.01), 64bit RyuJIT
-    //   Clr    : .NET Framework 4.7.2 (CLR 4.0.30319.42000), 64bit RyuJIT-v4.7.3362.0
-    //   Core   : .NET Core 2.1.9 (CoreCLR 4.6.27414.06, CoreFX 4.6.27415.01), 64bit RyuJIT
+    // BenchmarkDotNet v0.15.8, Windows 11 (10.0.26300.10075)
+    // AMD RYZEN AI MAX+ 395 w/ Radeon 8060S 3.00GHz, 1 CPU, 32 logical and 16 physical cores
+    // .NET SDK 11.0.100
+    //   [Host] : .NET 10.0.15 (10.0.15, 10.0.1526.53008), X64 RyuJIT x86-64-v4
     //
-    // IterationCount=3  LaunchCount=1  WarmupCount=3
+    // Arguments=/p:DebugType=portable  Toolchain=InProcessEmitToolchain
     //
-    //                                    Method |  Job | Runtime | SourceSize | DestSize |      Mean |     Error |    StdDev | Ratio | Gen 0/1k Op | Gen 1/1k Op | Gen 2/1k Op | Allocated Memory/Op |
-    // ----------------------------------------- |----- |-------- |----------- |--------- |----------:|----------:|----------:|------:|------------:|------------:|------------:|--------------------:|
-    //                             SystemDrawing |  Clr |     Clr |       3032 |      400 | 119.01 ms | 18.513 ms | 1.0147 ms |  1.00 |           - |           - |           - |              1638 B |
-    //  'ImageSharp, MaxDegreeOfParallelism = 1' |  Clr |     Clr |       3032 |      400 | 104.71 ms | 16.078 ms | 0.8813 ms |  0.88 |           - |           - |           - |             45056 B |
-    //                                           |      |         |            |          |           |           |           |       |             |             |             |                     |
-    //                             SystemDrawing | Core |    Core |       3032 |      400 | 121.58 ms | 50.084 ms | 2.7453 ms |  1.00 |           - |           - |           - |                96 B |
-    //  'ImageSharp, MaxDegreeOfParallelism = 1' | Core |    Core |       3032 |      400 |  96.96 ms |  7.899 ms | 0.4329 ms |  0.80 |           - |           - |           - |             44512 B |
+    // | Method                                   | Mean     | Error     | StdDev    | Ratio | RatioSD | Gen0   | Allocated | Alloc Ratio |
+    // |----------------------------------------- |---------:|----------:|----------:|------:|--------:|-------:|----------:|------------:|
+    // | SystemDrawing                            | 5.154 ms | 0.0954 ms | 0.1720 ms |  1.00 |    0.05 |      - |      96 B |        1.00 |
+    // | 'ImageSharp, MaxDegreeOfParallelism = 1' | 1.528 ms | 0.0282 ms | 0.0250 ms |  0.30 |    0.01 | 1.9531 |   48261 B |      502.72 |
 }
 
 public class Resize_Bicubic_Rgb24 : Resize<Rgb24>
@@ -165,23 +178,19 @@ public class Resize_Bicubic_Rgb24 : Resize<Rgb24>
     protected override void ExecuteResizeOperation(IImageProcessingContext ctx)
         => ctx.Resize(this.DestSize, this.DestSize, KnownResamplers.Bicubic);
 
-    // RESULTS (2019 April):
+    // RESULTS (2026 December)
     //
-    // BenchmarkDotNet=v0.11.3, OS=Windows 10.0.17134.648 (1803/April2018Update/Redstone4)
-    // Intel Core i7-7700HQ CPU 2.80GHz (Kaby Lake), 1 CPU, 8 logical and 4 physical cores
-    // Frequency=2742192 Hz, Resolution=364.6718 ns, Timer=TSC
-    // .NET Core SDK=2.1.602
-    //   [Host] : .NET Core 2.1.9 (CoreCLR 4.6.27414.06, CoreFX 4.6.27415.01), 64bit RyuJIT
-    //   Clr    : .NET Framework 4.7.2 (CLR 4.0.30319.42000), 64bit RyuJIT-v4.7.3362.0
-    //   Core   : .NET Core 2.1.9 (CoreCLR 4.6.27414.06, CoreFX 4.6.27415.01), 64bit RyuJIT
+    // BenchmarkDotNet v0.15.8, Windows 11 (10.0.26300.10075)
+    // AMD RYZEN AI MAX+ 395 w/ Radeon 8060S 3.00GHz, 1 CPU, 32 logical and 16 physical cores
+    // .NET SDK 11.0.100
+    //   [Host] : .NET 10.0.15 (10.0.15, 10.0.1526.53008), X64 RyuJIT x86-64-v4
     //
-    //                                    Method |  Job | Runtime | SourceSize | DestSize |      Mean |     Error |    StdDev | Ratio | RatioSD | Gen 0/1k Op | Gen 1/1k Op | Gen 2/1k Op | Allocated Memory/Op |
-    // ----------------------------------------- |----- |-------- |----------- |--------- |----------:|----------:|----------:|------:|--------:|------------:|------------:|------------:|--------------------:|
-    //                             SystemDrawing |  Clr |     Clr |       3032 |      400 | 121.37 ms | 48.580 ms | 2.6628 ms |  1.00 |    0.00 |           - |           - |           - |              2048 B |
-    //  'ImageSharp, MaxDegreeOfParallelism = 1' |  Clr |     Clr |       3032 |      400 |  99.36 ms | 11.356 ms | 0.6224 ms |  0.82 |    0.02 |           - |           - |           - |             45056 B |
-    //                                           |      |         |            |          |           |           |           |       |         |             |             |             |                     |
-    //                             SystemDrawing | Core |    Core |       3032 |      400 | 118.06 ms | 15.667 ms | 0.8587 ms |  1.00 |    0.00 |           - |           - |           - |                96 B |
-    //  'ImageSharp, MaxDegreeOfParallelism = 1' | Core |    Core |       3032 |      400 |  92.47 ms |  5.683 ms | 0.3115 ms |  0.78 |    0.01 |           - |           - |           - |             44512 B |
+    // Arguments=/p:DebugType=portable  Toolchain=InProcessEmitToolchain
+    //
+    // | Method                                   | Mean     | Error     | StdDev    | Ratio | RatioSD | Allocated | Alloc Ratio |
+    // |----------------------------------------- |---------:|----------:|----------:|------:|--------:|----------:|------------:|
+    // | SystemDrawing                            | 5.371 ms | 0.1058 ms | 0.1176 ms |  1.00 |    0.03 |      96 B |        1.00 |
+    // | 'ImageSharp, MaxDegreeOfParallelism = 1' | 1.571 ms | 0.0311 ms | 0.0446 ms |  0.29 |    0.01 |   53209 B |      554.26 |
 }
 
 public class Resize_BicubicCompand_Rgba32 : Resize<Rgba32>
@@ -189,25 +198,19 @@ public class Resize_BicubicCompand_Rgba32 : Resize<Rgba32>
     protected override void ExecuteResizeOperation(IImageProcessingContext ctx)
         => ctx.Resize(this.DestSize, this.DestSize, KnownResamplers.Bicubic, true);
 
-    // RESULTS (2019 April):
+    // RESULTS (2026 December)
     //
-    // BenchmarkDotNet=v0.11.3, OS=Windows 10.0.17134.648 (1803/April2018Update/Redstone4)
-    // Intel Core i7-7700HQ CPU 2.80GHz (Kaby Lake), 1 CPU, 8 logical and 4 physical cores
-    // Frequency=2742192 Hz, Resolution=364.6718 ns, Timer=TSC
-    // .NET Core SDK=2.1.602
-    //   [Host] : .NET Core 2.1.9 (CoreCLR 4.6.27414.06, CoreFX 4.6.27415.01), 64bit RyuJIT
-    //   Clr    : .NET Framework 4.7.2 (CLR 4.0.30319.42000), 64bit RyuJIT-v4.7.3362.0
-    //   Core   : .NET Core 2.1.9 (CoreCLR 4.6.27414.06, CoreFX 4.6.27415.01), 64bit RyuJIT
+    // BenchmarkDotNet v0.15.8, Windows 11 (10.0.26300.10075)
+    // AMD RYZEN AI MAX+ 395 w/ Radeon 8060S 3.00GHz, 1 CPU, 32 logical and 16 physical cores
+    // .NET SDK 11.0.100
+    //   [Host] : .NET 10.0.15 (10.0.15, 10.0.1526.53008), X64 RyuJIT x86-64-v4
     //
-    // IterationCount=3  LaunchCount=1  WarmupCount=3
+    // Arguments=/p:DebugType=portable  Toolchain=InProcessEmitToolchain
     //
-    //                                    Method |  Job | Runtime | SourceSize | DestSize |     Mean |     Error |    StdDev | Ratio | RatioSD | Gen 0/1k Op | Gen 1/1k Op | Gen 2/1k Op | Allocated Memory/Op |
-    // ----------------------------------------- |----- |-------- |----------- |--------- |---------:|----------:|----------:|------:|--------:|------------:|------------:|------------:|--------------------:|
-    //                             SystemDrawing |  Clr |     Clr |       3032 |      400 | 120.7 ms | 68.985 ms | 3.7813 ms |  1.00 |    0.00 |           - |           - |           - |              1638 B |
-    //  'ImageSharp, MaxDegreeOfParallelism = 1' |  Clr |     Clr |       3032 |      400 | 132.2 ms | 15.976 ms | 0.8757 ms |  1.10 |    0.04 |           - |           - |           - |             16384 B |
-    //                                           |      |         |            |          |          |           |           |       |         |             |             |             |                     |
-    //                             SystemDrawing | Core |    Core |       3032 |      400 | 118.3 ms |  6.899 ms | 0.3781 ms |  1.00 |    0.00 |           - |           - |           - |                96 B |
-    //  'ImageSharp, MaxDegreeOfParallelism = 1' | Core |    Core |       3032 |      400 | 122.4 ms | 15.069 ms | 0.8260 ms |  1.03 |    0.01 |           - |           - |           - |             15712 B |
+    // | Method                                   | Mean     | Error     | StdDev    | Ratio | RatioSD | Allocated | Alloc Ratio |
+    // |----------------------------------------- |---------:|----------:|----------:|------:|--------:|----------:|------------:|
+    // | SystemDrawing                            | 5.470 ms | 0.1074 ms | 0.1795 ms |  1.00 |    0.05 |      96 B |        1.00 |
+    // | 'ImageSharp, MaxDegreeOfParallelism = 1' | 2.275 ms | 0.0452 ms | 0.0754 ms |  0.42 |    0.02 |   48267 B |      502.78 |
 }
 
 public class Resize_Bicubic_Compare_Rgba32_Rgb24
@@ -239,6 +242,20 @@ public class Resize_Bicubic_Compare_Rgba32_Rgb24
 
     [Benchmark]
     public void Rgb24() => this.rgb24.ImageSharp_P1();
+
+    // RESULTS (2026 December)
+    //
+    // BenchmarkDotNet v0.15.8, Windows 11 (10.0.26300.10075)
+    // AMD RYZEN AI MAX+ 395 w/ Radeon 8060S 3.00GHz, 1 CPU, 32 logical and 16 physical cores
+    // .NET SDK 11.0.100
+    //   [Host]     : .NET 10.0.15 (10.0.15, 10.0.1526.53008), X64 RyuJIT x86-64-v4
+    //   DefaultJob : .NET 10.0.15 (10.0.15, 10.0.1526.53008), X64 RyuJIT x86-64-v4
+    //
+    // | Method        | Mean     | Error     | StdDev    | Ratio | RatioSD |
+    // |-------------- |---------:|----------:|----------:|------:|--------:|
+    // | SystemDrawing | 5.120 ms | 0.0966 ms | 0.1113 ms |  3.27 |    0.08 |
+    // | Rgba32        | 1.566 ms | 0.0185 ms | 0.0164 ms |  1.00 |    0.01 |
+    // | Rgb24         | 1.570 ms | 0.0281 ms | 0.0234 ms |  1.00 |    0.02 |
 }
 
 /// <summary>
@@ -259,4 +276,17 @@ public class Resize_Bicubic_Rgba32_Thumbnail
         image.Mutate(x => x.Resize(150, 99, KnownResamplers.Bicubic));
         return image.Width;
     }
+
+    // RESULTS (2026 December)
+    //
+    // BenchmarkDotNet v0.15.8, Windows 11 (10.0.26300.10075)
+    // AMD RYZEN AI MAX+ 395 w/ Radeon 8060S 3.00GHz, 1 CPU, 32 logical and 16 physical cores
+    // .NET SDK 11.0.100
+    //   [Host] : .NET 10.0.15 (10.0.15, 10.0.1526.53008), X64 RyuJIT x86-64-v4
+    //
+    // Arguments=/p:DebugType=portable  Toolchain=InProcessEmitToolchain
+    //
+    // | Method           | Mean     | Error   | StdDev  | Gen0   | Gen1   | Gen2   | Allocated |
+    // |----------------- |---------:|--------:|--------:|-------:|-------:|-------:|----------:|
+    // | ImageSharpResize | 714.6 μs | 5.72 μs | 5.35 μs | 0.9766 | 0.9766 | 0.9766 |  11.09 KB |
 }

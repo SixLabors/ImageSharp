@@ -5,6 +5,7 @@ using System.Numerics;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using System.Runtime.Intrinsics;
+using System.Runtime.Intrinsics.Arm;
 using System.Runtime.Intrinsics.X86;
 using SixLabors.ImageSharp.Common.Helpers;
 
@@ -155,6 +156,46 @@ internal static class Numerics
         double reciprocal = 1D / divisor;
         high = (float)reciprocal;
         low = (float)(reciprocal - high);
+    }
+
+    /// <summary>
+    /// Gets the reciprocal of a divisor in two double parts for the <c>DivideByReciprocalParts</c> methods.
+    /// </summary>
+    /// <remarks>
+    /// The high part is <c>1 / divisor</c>. The low part is the residual <c>(1 - high * divisor) / divisor</c>,
+    /// computed with a single-rounding FMA so their sum represents the reciprocal to about 106 significant bits.
+    /// </remarks>
+    /// <param name="divisor">The nonzero finite divisor.</param>
+    /// <param name="high">The high part of the reciprocal.</param>
+    /// <param name="low">The low part of the reciprocal.</param>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public static void GetReciprocalParts(double divisor, out double high, out double low)
+    {
+        high = 1D / divisor;
+        low = Math.FusedMultiplyAdd(-high, divisor, 1D) / divisor;
+    }
+
+    /// <summary>
+    /// Divides a double value by a constant divisor using two parts of its reciprocal.
+    /// </summary>
+    /// <remarks>
+    /// With hardware FMA, the multiply and FMA cost less than a division. Without hardware FMA,
+    /// <see cref="Math.FusedMultiplyAdd"/> falls back to software, so this method divides directly.
+    /// </remarks>
+    /// <param name="value">The value to divide.</param>
+    /// <param name="divisor">The divisor.</param>
+    /// <param name="high">The high part of the reciprocal of the divisor.</param>
+    /// <param name="low">The low part of the reciprocal of the divisor.</param>
+    /// <returns>The value divided by the divisor.</returns>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public static double DivideByReciprocalParts(double value, double divisor, double high, double low)
+    {
+        if (Fma.IsSupported || AdvSimd.Arm64.IsSupported)
+        {
+            return Math.FusedMultiplyAdd(value, high, value * low);
+        }
+
+        return value / divisor;
     }
 
     /// <summary>

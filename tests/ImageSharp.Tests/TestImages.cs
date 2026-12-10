@@ -612,6 +612,7 @@ public static class TestImages
         public const string Frame4x4At12x0Sequential = "Gif/frames/4x4-left12-top0-sequential.gif";
         public const string LzwCodeOutsideTable = "Gif/frames/lzw-code-outside-table.gif";
         public const string LzwCodeOutsideTableHiddenRow = "Gif/frames/lzw-code-outside-table-hidden-row.gif";
+        public const string Frame65535x65535LzwCodeOutsideTable = "Gif/frames/65535x65535-lzw-code-outside-table.gif";
         public const string Giphy = "Gif/giphy.gif";
         public const string Cheers = "Gif/cheers.gif";
         public const string Receipt = "Gif/receipt.gif";

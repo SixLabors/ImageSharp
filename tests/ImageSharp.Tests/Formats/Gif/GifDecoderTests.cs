@@ -526,6 +526,31 @@ public class GifDecoderTests
     }
 
     /// <summary>
+    /// Identify reads the LZW data of a frame whose index count is larger than <see cref="int.MaxValue"/>.
+    /// It then applies the same image data policy as full decoding.
+    /// </summary>
+    [Fact]
+    public void Identify_LargeFrameWithLzwCodePastCodeTables_RespectsIntegrityHandling()
+    {
+        // The file has a 1x1 logical screen and one 65535x65535 frame. The first LZW code of the frame is outside the code tables.
+        byte[] data = TestFile.Create(TestImages.Gif.Frame65535x65535LzwCodeOutsideTable).Bytes;
+
+        foreach (SegmentIntegrityHandling integrity in Enum.GetValues<SegmentIntegrityHandling>())
+        {
+            DecoderOptions options = new() { SegmentIntegrityHandling = integrity };
+            if (integrity is not SegmentIntegrityHandling.IgnoreImageData)
+            {
+                Assert.Throws<InvalidImageContentException>(() => Image.Identify(options, data));
+                continue;
+            }
+
+            ImageInfo info = Image.Identify(options, data);
+            Assert.Equal(new Size(1, 1), info.Size);
+            Assert.Equal(1, info.FrameMetadataCollection.Count);
+        }
+    }
+
+    /// <summary>
     /// Clips stored frame rows to the logical screen without changing interlace order or later frame parsing.
     /// </summary>
     /// <param name="path">The stored GIF with a four-color row pattern and a second frame containing one white pixel.</param>

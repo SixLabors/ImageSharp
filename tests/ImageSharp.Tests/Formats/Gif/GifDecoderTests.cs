@@ -634,6 +634,31 @@ public class GifDecoderTests
     }
 
     /// <summary>
+    /// Identify reads the LZW data of a frame whose index count is larger than <see cref="int.MaxValue"/>.
+    /// It then applies the same image data policy as full decoding.
+    /// </summary>
+    [Fact]
+    public void Identify_LargeFrameWithLzwCodePastCodeTables_RespectsIntegrityHandling()
+    {
+        // The file has a 1x1 logical screen and one 65535x65535 frame. The first LZW code of the frame is outside the code tables.
+        byte[] data = TestFile.Create(TestImages.Gif.Frame65535x65535LzwCodeOutsideTable).Bytes;
+
+        foreach (SegmentIntegrityHandling integrity in Enum.GetValues<SegmentIntegrityHandling>())
+        {
+            DecoderOptions options = new(Configuration.Default) { SegmentIntegrityHandling = integrity };
+            if (integrity is not SegmentIntegrityHandling.IgnoreImageData)
+            {
+                Assert.Throws<InvalidImageContentException>(() => Image.Identify(options, data));
+                continue;
+            }
+
+            ImageInfo info = Image.Identify(options, data);
+            Assert.Equal(new Size(1, 1), info.Size);
+            Assert.Equal(1, info.FrameMetadataCollection.Count);
+        }
+    }
+
+    /// <summary>
     /// Keeps the decoded rows by default when the LZW data of a frame ends early.
     /// Throws when the integrity mode does not ignore image data errors.
     /// </summary>

@@ -985,7 +985,16 @@ internal sealed class GifDecoderCore : ImageDecoderCore
         if (LzwDecoder.TryReadMinCodeSize(stream, this.Options.SegmentIntegrityHandling, out int minCodeSize))
         {
             using LzwDecoder lzwDecoder = new(this.configuration.MemoryAllocator, stream, minCodeSize, this.Options.SegmentIntegrityHandling);
-            lzwDecoder.SkipIndices(this.imageDescriptor.Width * this.imageDescriptor.Height);
+
+            // Skip one row at a time. The product of the width and the height can be larger than int.MaxValue,
+            // because each dimension can be 65535.
+            for (int y = 0; y < this.imageDescriptor.Height; y++)
+            {
+                if (!lzwDecoder.SkipIndices(this.imageDescriptor.Width))
+                {
+                    break;
+                }
+            }
         }
 
         ImageFrameMetadata currentFrame = new();

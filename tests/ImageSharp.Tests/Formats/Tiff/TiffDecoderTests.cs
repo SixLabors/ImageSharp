@@ -1185,6 +1185,20 @@ public class TiffDecoderTests : TiffDecoderBaseTester
                 }
             });
 
+    /// <summary>
+    /// Rejects directories whose out-of-line values together are longer than the stream.
+    /// </summary>
+    [Fact]
+    public void Identify_SharedDirectoryValue_ThrowsInvalidImageContentException()
+    {
+        // The file has 162 bytes. Its three directories each have one entry that points to the same 100-byte value.
+        byte[] data = TestFile.Create(SharedDirectoryValue).Bytes;
+
+        InvalidImageContentException exception = Assert.Throws<InvalidImageContentException>(() => Image.Identify(data));
+
+        Assert.Equal("The TIFF directory values exceed the length of the stream.", exception.Message);
+    }
+
     [Theory]
     [WithFile(Tiled0000023664, PixelTypes.Rgba32)]
     public void TiffDecoder_CanDecode_TiledWithBadZlib<TPixel>(TestImageProvider<TPixel> provider)

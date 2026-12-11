@@ -248,6 +248,120 @@ public static partial class ProcessingExtensions
     }
 
     /// <summary>
+    /// Creates a deep clone of the current image in the given pixel format. The clone is then mutated by the given operation.
+    /// </summary>
+    /// <typeparam name="TPixelTo">The target pixel format.</typeparam>
+    /// <param name="source">The image to clone.</param>
+    /// <param name="operation">The operation to perform on the clone.</param>
+    /// <exception cref="ArgumentNullException">The source is null.</exception>
+    /// <exception cref="ArgumentNullException">The operation is null.</exception>
+    /// <exception cref="ObjectDisposedException">The source has been disposed.</exception>
+    /// <exception cref="ImageProcessingException">The processing operation failed.</exception>
+    /// <returns>The new <see cref="Image{TPixelTo}"/>.</returns>
+    public static Image<TPixelTo> CloneAs<TPixelTo>(this Image source, Action<IImageProcessingContext> operation)
+        where TPixelTo : unmanaged, IPixel<TPixelTo>
+    {
+        Guard.NotNull(source, nameof(source));
+        return CloneAs<TPixelTo>(source, source.Configuration, operation);
+    }
+
+    /// <summary>
+    /// Creates a deep clone of the current image in the given pixel format. The clone is then mutated by the given operation.
+    /// </summary>
+    /// <typeparam name="TPixelTo">The target pixel format.</typeparam>
+    /// <param name="source">The image to clone.</param>
+    /// <param name="configuration">The configuration which allows altering default behaviour or extending the library.</param>
+    /// <param name="operation">The operation to perform on the clone.</param>
+    /// <exception cref="ArgumentNullException">The configuration is null.</exception>
+    /// <exception cref="ArgumentNullException">The source is null.</exception>
+    /// <exception cref="ArgumentNullException">The operation is null.</exception>
+    /// <exception cref="ObjectDisposedException">The source has been disposed.</exception>
+    /// <exception cref="ImageProcessingException">The processing operation failed.</exception>
+    /// <returns>The new <see cref="Image{TPixelTo}"/>.</returns>
+    public static Image<TPixelTo> CloneAs<TPixelTo>(this Image source, Configuration configuration, Action<IImageProcessingContext> operation)
+        where TPixelTo : unmanaged, IPixel<TPixelTo>
+    {
+        Guard.NotNull(configuration, nameof(configuration));
+        Guard.NotNull(source, nameof(source));
+        Guard.NotNull(operation, nameof(operation));
+        source.EnsureNotDisposed();
+
+        if (source is Image<TPixelTo> typedSource)
+        {
+            return Clone(typedSource, configuration, operation);
+        }
+
+        Image<TPixelTo> clone = source.CloneAs<TPixelTo>(configuration);
+        try
+        {
+            clone.Mutate(configuration, operation);
+            return clone;
+        }
+        catch
+        {
+            clone.Dispose();
+            throw;
+        }
+    }
+
+    /// <summary>
+    /// Creates a deep clone of the current image in the given pixel format. The clone is then mutated by the given operations.
+    /// </summary>
+    /// <typeparam name="TPixelTo">The target pixel format.</typeparam>
+    /// <param name="source">The image to clone.</param>
+    /// <param name="operations">The operations to perform on the clone.</param>
+    /// <exception cref="ArgumentNullException">The source is null.</exception>
+    /// <exception cref="ArgumentNullException">The operations are null.</exception>
+    /// <exception cref="ObjectDisposedException">The source has been disposed.</exception>
+    /// <exception cref="ImageProcessingException">The processing operation failed.</exception>
+    /// <returns>The new <see cref="Image{TPixelTo}"/>.</returns>
+    public static Image<TPixelTo> CloneAs<TPixelTo>(this Image source, params IImageProcessor[] operations)
+        where TPixelTo : unmanaged, IPixel<TPixelTo>
+    {
+        Guard.NotNull(source, nameof(source));
+        return CloneAs<TPixelTo>(source, source.Configuration, operations);
+    }
+
+    /// <summary>
+    /// Creates a deep clone of the current image in the given pixel format. The clone is then mutated by the given operations.
+    /// </summary>
+    /// <typeparam name="TPixelTo">The target pixel format.</typeparam>
+    /// <param name="source">The image to clone.</param>
+    /// <param name="configuration">The configuration which allows altering default behaviour or extending the library.</param>
+    /// <param name="operations">The operations to perform on the clone.</param>
+    /// <exception cref="ArgumentNullException">The configuration is null.</exception>
+    /// <exception cref="ArgumentNullException">The source is null.</exception>
+    /// <exception cref="ArgumentNullException">The operations are null.</exception>
+    /// <exception cref="ObjectDisposedException">The source has been disposed.</exception>
+    /// <exception cref="ImageProcessingException">The processing operation failed.</exception>
+    /// <returns>The new <see cref="Image{TPixelTo}"/>.</returns>
+    public static Image<TPixelTo> CloneAs<TPixelTo>(this Image source, Configuration configuration, params IImageProcessor[] operations)
+        where TPixelTo : unmanaged, IPixel<TPixelTo>
+    {
+        Guard.NotNull(configuration, nameof(configuration));
+        Guard.NotNull(source, nameof(source));
+        Guard.NotNull(operations, nameof(operations));
+        source.EnsureNotDisposed();
+
+        if (source is Image<TPixelTo> typedSource)
+        {
+            return Clone(typedSource, configuration, operations);
+        }
+
+        Image<TPixelTo> clone = source.CloneAs<TPixelTo>(configuration);
+        try
+        {
+            clone.Mutate(configuration, operations);
+            return clone;
+        }
+        catch
+        {
+            clone.Dispose();
+            throw;
+        }
+    }
+
+    /// <summary>
     /// Applies the given <see cref="IImageProcessor{TPixel}"/> collection against the context
     /// </summary>
     /// <param name="source">The image processing context.</param>

@@ -31,10 +31,10 @@ internal class Vp8Encoder : IDisposable
     private readonly MemoryAllocator memoryAllocator;
 
     /// <summary>
-    /// The scratch copy of the macroblock rows that cross the end of a plane buffer, or null when each plane is one buffer.
-    /// The luma rows come first, then the U rows, then the V rows.
+    /// Reusable scratch buffer for a macroblock strip that crosses a segment boundary, allocated on first use.
+    /// Layout: up to 17 luma rows (Y), then up to 9 U rows, then up to 9 V rows.
     /// </summary>
-    private readonly IMemoryOwner<byte> rowsScratch;
+    private IMemoryOwner<byte> rowsScratch;
 
     /// <summary>
     /// The global configuration.
@@ -289,17 +289,13 @@ internal class Vp8Encoder : IDisposable
         int mbw = (width + 15) >> 4;
         int mbh = (height + 15) >> 4;
 
-        // The planes come from the pool in buffers of whole rows, so a large image causes no unpooled memory. The import reads a
-        // macroblock row that crosses a buffer end from a scratch copy: 17 luma rows and 9 rows of each chroma plane.
+        // The planes come from the pool in buffers of whole rows, so a large image causes no unpooled memory. If a
+        // macroblock row crosses a segment boundary, GetPlaneRows lazily allocates rowsScratch (17 luma rows + 9 rows per chroma plane).
         int uvWidth = (width + 1) >> 1;
         int uvHeight = (height + 1) >> 1;
         this.Y = this.memoryAllocator.Allocate2D<byte>(width, height);
         this.U = this.memoryAllocator.Allocate2D<byte>(uvWidth, uvHeight);
         this.V = this.memoryAllocator.Allocate2D<byte>(uvWidth, uvHeight);
-        if (this.Y.FastMemoryGroup.Count > 1 || this.U.FastMemoryGroup.Count > 1)
-        {
-            this.rowsScratch = this.memoryAllocator.Allocate<byte>((17 * width) + (2 * 9 * uvWidth));
-        }
 
         // The iterator writes the top samples and clears the non-zero patterns before it reads them, so these buffers need no clear.
         this.yTop = this.memoryAllocator.Allocate<byte>(mbw * 16);
@@ -759,37 +755,43 @@ internal class Vp8Encoder : IDisposable
     private void GetMacroblockRows(int mbY, int height, out Span<byte> y, out Span<byte> u, out Span<byte> v, out int yRowsStart, out int uvRowsStart)
     {
         int yFirstRow = mbY > 0 ? (mbY * 16) - 1 : 0;
-        int yLength = (Math.Min(height, (mbY * 16) + 16) - yFirstRow) * this.Y.Width;
+        int yRowCount = Math.Min(height, (mbY * 16) + 16) - yFirstRow;
         int uvFirstRow = mbY > 0 ? (mbY * 8) - 1 : 0;
-        int uvLength = (Math.Min((height + 1) >> 1, (mbY * 8) + 8) - uvFirstRow) * this.U.Width;
+        int uvRowCount = Math.Min((height + 1) >> 1, (mbY * 8) + 8) - uvFirstRow;
+
         yRowsStart = yFirstRow * this.Y.Width;
         uvRowsStart = uvFirstRow * this.U.Width;
 
-        Span<byte> scratch = this.rowsScratch is null ? default : this.rowsScratch.GetSpan();
+        // Each macroblock strip includes one top-neighbor row when mbY > 0: up to 17 luma rows (16 + 1)
+        // and up to 9 rows per 4:2:0 chroma plane (8 + 1).
         int uvScratchLength = 9 * this.U.Width;
-        y = GetPlaneRows(this.Y, yRowsStart, yLength, scratch);
-        u = GetPlaneRows(this.U, uvRowsStart, uvLength, scratch.IsEmpty ? default : scratch[(17 * this.Y.Width)..]);
-        v = GetPlaneRows(this.V, uvRowsStart, uvLength, scratch.IsEmpty ? default : scratch[((17 * this.Y.Width) + uvScratchLength)..]);
+        y = this.GetPlaneRows(this.Y, yFirstRow, yRowCount, 0);
+        u = this.GetPlaneRows(this.U, uvFirstRow, uvRowCount, 17 * this.Y.Width);
+        v = this.GetPlaneRows(this.V, uvFirstRow, uvRowCount, (17 * this.Y.Width) + uvScratchLength);
     }
 
     /// <summary>
-    /// Gets a range of flat positions of a plane as one span. The range is usually in one buffer of the plane. A range that crosses a
-    /// buffer end is copied to the scratch.
+    /// Gets <paramref name="rowCount"/> consecutive rows of <paramref name="plane"/> starting at <paramref name="firstRow"/> as one span.
+    /// If the strip crosses a segment boundary, this method copies the strip into <see cref="rowsScratch"/>.
     /// </summary>
-    /// <param name="plane">The plane.</param>
-    /// <param name="start">The first flat position.</param>
-    /// <param name="length">The number of samples.</param>
-    /// <param name="scratch">The scratch for a range that crosses a buffer end. It is empty when the plane is one buffer.</param>
-    /// <returns>The samples.</returns>
-    private static Span<byte> GetPlaneRows(Buffer2D<byte> plane, int start, int length, Span<byte> scratch)
+    /// <param name="plane">The backing 2D plane.</param>
+    /// <param name="firstRow">The zero-based index of the first row.</param>
+    /// <param name="rowCount">The number of consecutive rows required.</param>
+    /// <param name="scratchOffset">The byte offset in <see cref="rowsScratch"/> reserved for this plane.</param>
+    /// <returns>A contiguous span of <paramref name="rowCount"/> rows.</returns>
+    private Span<byte> GetPlaneRows(Buffer2D<byte> plane, int firstRow, int rowCount, int scratchOffset)
     {
-        if (Buffer2DExtensions.TryGetPlaneRun(plane, start, length, out Span<byte> rows))
+        Span<byte> rows = plane.DangerousGetRows(firstRow, out int availableRows);
+        int width = plane.Width;
+        if (availableRows >= rowCount)
         {
-            return rows;
+            return rows[..(rowCount * width)];
         }
 
-        Span<byte> copy = scratch[..length];
-        Buffer2DExtensions.CopyPlaneRun(plane, start, copy);
+        // The strip crosses a segment boundary. Allocate the reusable scratch buffer on first use and copy the strip into it.
+        this.rowsScratch ??= this.memoryAllocator.Allocate<byte>((17 * this.Y.Width) + (2 * 9 * this.U.Width));
+        Span<byte> copy = this.rowsScratch.GetSpan().Slice(scratchOffset, rowCount * width);
+        plane.CopyTo(firstRow, 0, copy);
         return copy;
     }
 

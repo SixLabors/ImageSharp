@@ -232,6 +232,52 @@ public sealed class Buffer2D<T> : IDisposable
     }
 
     /// <summary>
+    /// Copies <paramref name="destination"/>.Length consecutive logical row-major elements starting at
+    /// (<paramref name="startRow"/>, <paramref name="startColumn"/>) into <paramref name="destination"/>.
+    /// </summary>
+    /// <param name="startRow">The zero-based index of the first row.</param>
+    /// <param name="startColumn">The zero-based column offset on <paramref name="startRow"/>.</param>
+    /// <param name="destination">The destination span. Its length is the number of elements to copy.</param>
+    /// <exception cref="ArgumentOutOfRangeException">
+    /// Thrown when the starting coordinates are out of range or <paramref name="destination"/> extends past the end of the buffer.
+    /// </exception>
+    internal void CopyTo(int startRow, int startColumn, Span<T> destination)
+    {
+        if (destination.IsEmpty)
+        {
+            return;
+        }
+
+        if ((uint)startRow >= (uint)this.Height)
+        {
+            this.ThrowYOutOfRangeException(startRow);
+        }
+
+        Guard.MustBeBetweenOrEqualTo(startColumn, 0, this.Width - 1, nameof(startColumn));
+
+        long availableTotal = ((long)(this.Height - startRow) * this.Width) - startColumn;
+        Guard.MustBeLessThanOrEqualTo((long)destination.Length, availableTotal, nameof(destination));
+
+        // Step across contiguous row blocks so single-segment buffers finish in one copy.
+        int row = startRow;
+        int col = startColumn;
+        int remaining = destination.Length;
+        int dstOffset = 0;
+
+        while (remaining > 0)
+        {
+            Span<T> block = this.DangerousGetRows(row, out int blockRows);
+            int count = Math.Min(remaining, block.Length - col);
+            block.Slice(col, count).CopyTo(destination.Slice(dstOffset, count));
+
+            dstOffset += count;
+            remaining -= count;
+            row += blockRows;
+            col = 0;
+        }
+    }
+
+    /// <summary>
     /// Copies tightly packed row-major data from <paramref name="source"/> into this buffer.
     /// </summary>
     /// <param name="source">The source data.</param>
@@ -273,6 +319,41 @@ public sealed class Buffer2D<T> : IDisposable
         }
 
         this.FastMemoryGroup.Fill(value);
+    }
+
+    /// <summary>
+    /// Sets <paramref name="length"/> consecutive flat row-major elements starting at <paramref name="start"/> to <paramref name="value"/>.
+    /// </summary>
+    /// <param name="start">The zero-based flat row-major index of the first element.</param>
+    /// <param name="length">The number of elements to set.</param>
+    /// <param name="value">The value to write.</param>
+    /// <exception cref="ArgumentOutOfRangeException">
+    /// Thrown when <paramref name="start"/> or <paramref name="length"/> is negative, or the range extends past the end of the buffer.
+    /// </exception>
+    internal void Fill(int start, int length, T value)
+    {
+        Guard.MustBeGreaterThanOrEqualTo(length, 0, nameof(length));
+        if (length == 0)
+        {
+            return;
+        }
+
+        long totalLength = (long)this.Width * this.Height;
+        if (start < 0 || (long)start + length > totalLength)
+        {
+            this.ThrowIndexOutOfRangeException(start);
+        }
+
+        // Fill one contiguous segment slice at a time.
+        while (length > 0)
+        {
+            Span<T> segment = this.DangerousGetSegment(start, out int segmentStart);
+            int offset = start - segmentStart;
+            int count = Math.Min(length, segment.Length - offset);
+            segment.Slice(offset, count).Fill(value);
+            start += count;
+            length -= count;
+        }
     }
 
     /// <summary>
@@ -333,6 +414,63 @@ public sealed class Buffer2D<T> : IDisposable
 
         paddedSpan = slice[..stride];
         return true;
+    }
+
+    /// <summary>
+    /// Gets a contiguous, tightly packed <see cref="Span{T}"/> of one or more consecutive rows starting at <paramref name="startRow"/>.
+    /// </summary>
+    /// <remarks>
+    /// This method returns as many consecutive rows as fit in one backing segment from <paramref name="startRow"/> to <see cref="Height"/>.
+    /// The returned span always has length <c>rowCount * Width</c>, where <c>1 &lt;= rowCount &lt;= Height - startRow</c>.
+    /// For strided buffers (<see cref="RowStride"/> != <see cref="Width"/>), this method returns the single row at <paramref name="startRow"/> (<c>rowCount = 1</c>).
+    /// </remarks>
+    /// <param name="startRow">The zero-based index of the first row.</param>
+    /// <param name="rowCount">Receives the number of consecutive rows in the returned span.</param>
+    /// <returns>A contiguous <see cref="Span{T}"/> of <c>rowCount * Width</c> elements starting at row <paramref name="startRow"/>.</returns>
+    /// <exception cref="ArgumentOutOfRangeException">Thrown when <paramref name="startRow"/> is out of range.</exception>
+    [MethodImpl(InliningOptions.ShortMethod)]
+    internal Span<T> DangerousGetRows(int startRow, out int rowCount)
+    {
+        if ((uint)startRow >= (uint)this.Height)
+        {
+            this.ThrowYOutOfRangeException(startRow);
+        }
+
+        if (this.RowStride == this.Width)
+        {
+            return this.FastMemoryGroup.GetRowsSpanCoreUnsafe(startRow, this.Width, this.Height, out rowCount);
+        }
+
+        // Strided buffers have padding between rows, so only one row is tightly packed at stride Width.
+        rowCount = 1;
+        return this.FastMemoryGroup[0].Span.Slice(startRow * this.RowStride, this.Width);
+    }
+
+    /// <summary>
+    /// Gets a reference to the element at flat row-major <paramref name="index"/> with a caller-cached segment span.
+    /// </summary>
+    /// <remarks>
+    /// Callers that index a large buffer by 1D flat position (such as LZ77 match loops) keep the active backing
+    /// segment in <paramref name="segment"/> and its starting flat index in <paramref name="segmentStart"/>.
+    /// On a single-segment buffer, this method loads <paramref name="segment"/> once and indexes it directly with no division.
+    /// On a multi-segment buffer, this method reloads <paramref name="segment"/> only when <paramref name="index"/> crosses a segment boundary.
+    /// Pass <see cref="Span{T}.Empty"/> and <c>0</c> on the first call.
+    /// </remarks>
+    /// <param name="index">The zero-based flat row-major element index.</param>
+    /// <param name="segment">The cached segment span from the previous call. This method updates it when <paramref name="index"/> falls outside it.</param>
+    /// <param name="segmentStart">The flat row-major index of element 0 in <paramref name="segment"/>.</param>
+    /// <returns>A reference to the element at <paramref name="index"/>.</returns>
+    /// <exception cref="ArgumentOutOfRangeException">Thrown when <paramref name="index"/> is out of range.</exception>
+    [MethodImpl(InliningOptions.ShortMethod)]
+    internal ref T DangerousGetElement(int index, ref Span<T> segment, ref int segmentStart)
+    {
+        // An index before segmentStart wraps to a large unsigned value, so one unsigned check tests both bounds.
+        if ((uint)(index - segmentStart) >= (uint)segment.Length)
+        {
+            segment = this.DangerousGetSegment(index, out segmentStart);
+        }
+
+        return ref segment[index - segmentStart];
     }
 
     [MethodImpl(InliningOptions.ShortMethod)]
@@ -436,9 +574,52 @@ public sealed class Buffer2D<T> : IDisposable
         return false;
     }
 
+    /// <summary>
+    /// Gets the contiguous segment that contains flat row-major element <paramref name="index"/>.
+    /// </summary>
+    /// <remarks>
+    /// For tightly packed buffers, this method returns the backing segment clamped to <c>Width * Height</c>.
+    /// For strided buffers (<see cref="RowStride"/> != <see cref="Width"/>), this method returns the single logical row that contains <paramref name="index"/>.
+    /// </remarks>
+    /// <param name="index">The zero-based flat row-major element index.</param>
+    /// <param name="segmentStart">Receives the flat row-major index of element 0 in the returned span.</param>
+    /// <returns>The contiguous <see cref="Span{T}"/> that contains <paramref name="index"/>.</returns>
+    /// <exception cref="ArgumentOutOfRangeException">Thrown when <paramref name="index"/> is out of range.</exception>
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private Span<T> DangerousGetSegment(int index, out int segmentStart)
+    {
+        long totalLength = (long)this.Width * this.Height;
+        if (index < 0 || index >= totalLength)
+        {
+            this.ThrowIndexOutOfRangeException(index);
+        }
+
+        if (this.RowStride == this.Width)
+        {
+            Span<T> segment = this.FastMemoryGroup.GetSegmentSpanCoreUnsafe(index, out segmentStart);
+
+            // Clamp wrapped external memory larger than Width * Height so callers never read trailing elements.
+            long maxRemaining = totalLength - segmentStart;
+            return segment.Length > maxRemaining ? segment[..(int)maxRemaining] : segment;
+        }
+
+        // Strided buffers have padding between rows, so each logical row is its own contiguous segment of length Width.
+        int row = index / this.Width;
+        segmentStart = row * this.Width;
+        return this.FastMemoryGroup[0].Span.Slice(row * this.RowStride, this.Width);
+    }
+
     [MethodImpl(InliningOptions.ColdPath)]
     private void ThrowYOutOfRangeException(int y)
         => throw new ArgumentOutOfRangeException($"DangerousGetRowSpan({y}). Y was out of range. Height={this.Height}");
+
+    /// <summary>
+    /// Throws an <see cref="ArgumentOutOfRangeException"/> when a flat element index is outside the logical buffer bounds.
+    /// </summary>
+    /// <param name="index">The out-of-range flat element index.</param>
+    [MethodImpl(InliningOptions.ColdPath)]
+    private void ThrowIndexOutOfRangeException(int index)
+        => throw new ArgumentOutOfRangeException(nameof(index), index, $"Index was out of range. TotalLength={(long)this.Width * this.Height}");
 
     // The product of two int values plus an int value always fits in long.
     [MethodImpl(InliningOptions.ShortMethod)]

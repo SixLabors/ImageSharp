@@ -1934,11 +1934,17 @@ internal sealed class JxlModularTreeSamples : IDisposable
     public ref struct SampleRow<T>
         where T : unmanaged
     {
-        /// <summary>The backing storage shared by all property rows of this element type.</summary>
-        private readonly MemoryGroup<T> group;
+        /// <summary>The backing 2D storage shared by all property rows of this element type.</summary>
+        private readonly Buffer2D<T> rows;
 
-        /// <summary>The offset of this property in the group.</summary>
-        private readonly long rowStart;
+        /// <summary>The first physical row owned by this logical property row.</summary>
+        private readonly int firstRow;
+
+        /// <summary>The number of consecutive physical rows owned by this logical property row.</summary>
+        private readonly int physicalRowsPerProperty;
+
+        /// <summary>The number of samples stored in each physical row.</summary>
+        private readonly int rowWidth;
 
         /// <summary>The contiguous run containing the last visited sample.</summary>
         private Span<T> segment;
@@ -1954,10 +1960,16 @@ internal sealed class JxlModularTreeSamples : IDisposable
         /// <param name="rowStride">The number of sample slots between property rows.</param>
         public SampleRow(Buffer2D<T> rows, int row, int rowStride)
         {
-            this.group = rows.FastMemoryGroup;
-            this.rowStart = (long)row * rowStride;
-            this.segment = this.group.GetRemainingSliceOfBuffer(this.rowStart);
+            // GrowRows allocates rows with Width = min(capacity, BatchSize) and sets rowStride = blocks * Width,
+            // so rowStride / Width is always the exact count of physical rows owned by each logical property row.
+            this.rows = rows;
+            this.rowWidth = rows.Width;
+            this.physicalRowsPerProperty = rowStride / this.rowWidth;
+            this.firstRow = row * this.physicalRowsPerProperty;
+            this.segment = default;
             this.segmentStart = 0;
+
+            this.MoveToSegment(0);
         }
 
         /// <summary>
@@ -2013,15 +2025,20 @@ internal sealed class JxlModularTreeSamples : IDisposable
         }
 
         /// <summary>
-        /// Resolves the contiguous run containing the requested sample.
+        /// Loads the contiguous block of physical rows that contains the requested sample.
         /// </summary>
-        /// <param name="sample">The sample that falls outside the cached run.</param>
+        /// <param name="sample">The sample index outside the cached segment.</param>
         private void MoveToSegment(int sample)
         {
-            // A row wider than one batch uses full batch-sized physical rows. Since a physical row cannot
-            // cross a segment, its start is in the same segment as any sample in that batch.
-            this.segmentStart = sample - (sample % BatchSize);
-            this.segment = this.group.GetRemainingSliceOfBuffer(this.rowStart + this.segmentStart);
+            // Convert the sample index to its physical row within this property.
+            // Request all contiguous rows from that physical row, then clamp to this property so the span stops before the next property.
+            int rowOffset = sample / this.rowWidth;
+            int remainingRows = this.physicalRowsPerProperty - rowOffset;
+            Span<T> contiguous = this.rows.DangerousGetRows(this.firstRow + rowOffset, out int availableRows);
+            int clampedRows = Math.Min(availableRows, remainingRows);
+
+            this.segmentStart = rowOffset * this.rowWidth;
+            this.segment = contiguous[..(clampedRows * this.rowWidth)];
         }
     }
 

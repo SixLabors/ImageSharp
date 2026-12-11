@@ -436,14 +436,12 @@ internal sealed class WebpLosslessDecoder
             return startPixel;
         }
 
-        // The loop writes to one buffer of the group at a time. A buffer holds whole rows, so the decode moves to the next buffer only at the end of a row
-        // or after a copy. Each buffer except the last has bufferLength pixels. A single contiguous buffer is the common case, and then the loop never
-        // changes the buffer. The start is before the last pixel, so its buffer exists.
-        MemoryGroup<uint> pixelGroup = pixelData.FastMemoryGroup;
-        int bufferLength = pixelGroup.BufferLength;
-        int bufferIndex = startPixel / bufferLength;
-        Span<uint> buffer = pixelGroup[bufferIndex].Span;
-        int bufferStart = bufferIndex * bufferLength;
+        // Decode into one contiguous block of whole rows at a time.
+        // buffer covers flat pixel indices [bufferStart, bufferEnd), so pixel index p writes to buffer[p - bufferStart].
+        // On a single-segment image, buffer covers all remaining rows and the loop never reloads it.
+        int row = startPixel / width;
+        Span<uint> buffer = pixelData.DangerousGetRows(row, out _);
+        int bufferStart = row * width;
         int bufferEnd = bufferStart + buffer.Length;
 
         Vp8LMetadata metadata = decoder.Metadata;
@@ -471,7 +469,6 @@ internal sealed class WebpLosslessDecoder
         // A call that continues a decode starts with all earlier pixels in the color cache.
         int decodedPixels = startPixel;
         int col = startPixel % width;
-        int row = startPixel / width;
         int lastCached = startPixel;
 
         // The end of the data gives zero bits, so the loop checks for it only at each row end and after each copy. The pixels before the last check that
@@ -563,7 +560,7 @@ internal sealed class WebpLosslessDecoder
                     }
                     else
                     {
-                        CopyBlock(pixelGroup, bufferLength, decodedPixels, dist, length);
+                        CopyBlock(pixelData, decodedPixels, dist, length);
                     }
 
                     decodedPixels += length;
@@ -574,13 +571,13 @@ internal sealed class WebpLosslessDecoder
                         row++;
                     }
 
-                    // A copy is at most 4096 pixels, and a pooled buffer holds many rows, so the copy can end in the next buffer.
-                    while (decodedPixels >= bufferEnd && decodedPixels < totalPixels)
+                    // If the copy ended in a later backing segment, load the contiguous row block starting at the new row.
+                    // The loop above already advanced row to match decodedPixels / width, so row * width is the block start.
+                    if (decodedPixels >= bufferEnd && decodedPixels < totalPixels)
                     {
-                        bufferIndex++;
-                        bufferStart = bufferEnd;
-                        buffer = pixelGroup[bufferIndex].Span;
-                        bufferEnd += buffer.Length;
+                        buffer = pixelData.DangerousGetRows(row, out _);
+                        bufferStart = row * width;
+                        bufferEnd = bufferStart + buffer.Length;
                         pixels = ref MemoryMarshal.GetReference(buffer);
                     }
 
@@ -605,8 +602,9 @@ internal sealed class WebpLosslessDecoder
                     ref uint cache = ref MemoryMarshal.GetReference(cacheColors);
                     if (lastCached < bufferStart)
                     {
-                        // The pixels after the last fill start in an earlier buffer.
-                        FillColorCache(pixelGroup, bufferLength, lastCached, bufferStart, cacheColors, cacheShift);
+                        // Pixels from lastCached up to bufferStart live in an earlier backing segment.
+                        // Fill those pixels into the color cache before scanning the current buffer.
+                        FillColorCache(pixelData, lastCached, bufferStart, cacheColors, cacheShift);
                         lastCached = bufferStart;
                     }
 
@@ -638,13 +636,13 @@ internal sealed class WebpLosslessDecoder
 
                 checkedPixels = decodedPixels;
 
-                // A buffer ends at the end of a row.
+                // Each backing segment holds whole rows, so a segment ends only at a row end.
+                // Load the next contiguous row block when decodedPixels reaches bufferEnd.
                 if (decodedPixels == bufferEnd && decodedPixels < totalPixels)
                 {
-                    bufferIndex++;
-                    bufferStart = bufferEnd;
-                    buffer = pixelGroup[bufferIndex].Span;
-                    bufferEnd += buffer.Length;
+                    buffer = pixelData.DangerousGetRows(row, out _);
+                    bufferStart = row * width;
+                    bufferEnd = bufferStart + buffer.Length;
                     pixels = ref MemoryMarshal.GetReference(buffer);
                 }
             }
@@ -655,7 +653,7 @@ internal sealed class WebpLosslessDecoder
         // A decode that stops at lastRow continues in a later call. That call starts with all earlier pixels in the color cache.
         if (decodedPixels >= lastPixel && decodedPixels < totalPixels && !cacheColors.IsEmpty)
         {
-            FillColorCache(pixelGroup, bufferLength, lastCached, decodedPixels, cacheColors, cacheShift);
+            FillColorCache(pixelData, lastCached, decodedPixels, cacheColors, cacheShift);
         }
 
         // Pixels that used bits after the end of the data are not valid.
@@ -1233,24 +1231,31 @@ internal sealed class WebpLosslessDecoder
         int rowsEnd = width * (1 + WebpConstants.NumArgbCacheRows);
         Span<uint> slot = cache[..width];
 
-        // Without the color indexing transform, each transform keeps the width, so the transforms can work in place on the decoded rows, with no copy.
-        // That is safe only when the entropy decode of all pixels is complete, so that no backward reference reads these rows again. The lossy alpha
-        // decoder applies the transforms while the decode of later rows is not complete, and then each batch uses the cache. The predictor reads the row
-        // above the batch at offset -width, so that row must be in the same buffer as the batch rows. A buffer of the group holds whole rows. The first
-        // batch has no row above, and it uses the cache.
+        // Without color indexing, each transform keeps the image width, so transforms can run in place without a copy.
+        // In-place execution is safe only after entropy decode finishes, so no later backward reference reads overwritten rows.
+        // The lossy alpha decoder runs transforms before later rows are decoded, so it copies each batch into cache.
+        // The predictor transform reads the row above the batch at offset -width, so the first batch uses cache too.
         bool hasColorIndexing = streamWidth != width;
         bool decodeComplete = decoder.LastPixel == streamWidth * decoder.Height;
-        MemoryGroup<uint> group = pixels.FastMemoryGroup;
-        int rowsPerBuffer = group.BufferLength / streamWidth;
         int upperRow = firstRow - 1;
-        bool inPlace = decodeComplete && upperRow >= 0 && !hasColorIndexing && upperRow / rowsPerBuffer == (firstRow + rowCount - 1) / rowsPerBuffer;
 
-        // block is the row above the batch, then the batch rows.
-        Span<uint> block;
+        // In-place inverse transforms need upperRow (for top-neighbor prediction) plus all rowCount batch rows
+        // in one contiguous span of (1 + rowCount) rows.
+        Span<uint> block = default;
         Span<uint> rows;
+        bool inPlace = false;
+        if (decodeComplete && upperRow >= 0 && !hasColorIndexing)
+        {
+            Span<uint> contiguous = pixels.DangerousGetRows(upperRow, out int availableRows);
+            if (availableRows >= 1 + rowCount)
+            {
+                block = contiguous[..(width * (1 + rowCount))];
+                inPlace = true;
+            }
+        }
+
         if (inPlace)
         {
-            block = group[upperRow / rowsPerBuffer].Span.Slice((upperRow % rowsPerBuffer) * width, width * (1 + rowCount));
             rows = block[width..];
             if (transforms.Count == 0)
             {
@@ -1259,7 +1264,7 @@ internal sealed class WebpLosslessDecoder
         }
         else
         {
-            // The batch rows follow the predictor row in the cache. A buffer of the pixel data holds whole rows, so each row is one copy.
+            // Copy the batch rows into cache immediately after the reserved top-neighbor predictor row.
             block = cache[..rowsEnd];
             rows = cache[width..rowsEnd];
             for (int y = 0; y < rowCount; y++)
@@ -1344,13 +1349,12 @@ internal sealed class WebpLosslessDecoder
             return;
         }
 
-        // As in DecodeImageData, the loop writes to one buffer of the group at a time, and each buffer holds whole rows. The start is before the last
-        // value, so its buffer exists.
-        MemoryGroup<byte> valueGroup = vp8LDec.PaletteIndices.FastMemoryGroup;
-        int bufferLength = valueGroup.BufferLength;
-        int bufferIndex = pos / bufferLength;
-        Span<byte> buffer = valueGroup[bufferIndex].Span;
-        int bufferStart = bufferIndex * bufferLength;
+        // Decode into one contiguous block of whole rows at a time, matching DecodeImageData.
+        // buffer covers flat indices [bufferStart, bufferEnd), so index pos writes to buffer[pos - bufferStart].
+        Buffer2D<byte> paletteIndices = vp8LDec.PaletteIndices;
+        int row = pos / width;
+        Span<byte> buffer = paletteIndices.DangerousGetRows(row, out _);
+        int bufferStart = row * width;
         int bufferEnd = bufferStart + buffer.Length;
         Vp8LMetadata hdr = vp8LDec.Metadata;
         int mask = hdr.HuffmanMask;
@@ -1364,7 +1368,6 @@ internal sealed class WebpLosslessDecoder
         this.bitReader.LoadState(out ulong bits, out int bitCount, out int next);
 
         int col = pos % width;
-        int row = pos / width;
 
         // The end of the data gives zero bits, so the loop checks for it only when a row ends. The rows before the last check that passed use only real
         // data. A code that is not valid leaves the loop with break. The rows before the start passed that check in the call before this call.
@@ -1389,13 +1392,12 @@ internal sealed class WebpLosslessDecoder
                     col = 0;
                     row++;
 
-                    // A buffer ends at the end of a row.
+                    // Each backing segment holds whole rows, so load the next contiguous row block when pos reaches bufferEnd.
                     if (pos == bufferEnd && pos < end)
                     {
-                        bufferIndex++;
-                        bufferStart = bufferEnd;
-                        buffer = valueGroup[bufferIndex].Span;
-                        bufferEnd += buffer.Length;
+                        buffer = paletteIndices.DangerousGetRows(row, out _);
+                        bufferStart = row * width;
+                        bufferEnd = bufferStart + buffer.Length;
                     }
                 }
             }
@@ -1420,7 +1422,7 @@ internal sealed class WebpLosslessDecoder
                 }
                 else
                 {
-                    CopyBlock(valueGroup, bufferLength, pos, dist, length);
+                    CopyBlock(paletteIndices, pos, dist, length);
                 }
 
                 pos += length;
@@ -1431,13 +1433,12 @@ internal sealed class WebpLosslessDecoder
                     row++;
                 }
 
-                // A copy is at most 4096 values, and a pooled buffer holds many rows, so the copy can end in the next buffer.
-                while (pos >= bufferEnd && pos < end)
+                // If the copy ended in a later backing segment, load the contiguous row block starting at the new row.
+                if (pos >= bufferEnd && pos < end)
                 {
-                    bufferIndex++;
-                    bufferStart = bufferEnd;
-                    buffer = valueGroup[bufferIndex].Span;
-                    bufferEnd += buffer.Length;
+                    buffer = paletteIndices.DangerousGetRows(row, out _);
+                    bufferStart = row * width;
+                    bufferEnd = bufferStart + buffer.Length;
                 }
 
                 if (pos < end && (col & mask) != 0)
@@ -1706,53 +1707,67 @@ internal sealed class WebpLosslessDecoder
     }
 
     /// <summary>
-    /// Copies 'length' values from the values 'dist' positions before them, when the source or the destination is not in one buffer of the group.
+    /// Copies <paramref name="length"/> values from <paramref name="dist"/> positions earlier in flat row-major order.
+    /// This fallback runs only when the source or destination crosses a backing segment boundary.
     /// </summary>
     /// <remarks>
-    /// Each chunk stays inside one source buffer and one destination buffer, and it is at most 'dist' values. Thus the source and the destination of a chunk
-    /// do not overlap, and the chunks in order give the same result as a copy of one value at a time.
+    /// Each iteration copies the largest chunk that stays inside one contiguous source block, stays inside one
+    /// contiguous destination block, and has length at most <paramref name="dist"/>.
+    /// Limiting each chunk to <paramref name="dist"/> prevents overlap between source and destination, so repeating
+    /// patterns (where <paramref name="dist"/> is less than <paramref name="length"/>) match a value-by-value copy.
     /// </remarks>
     /// <typeparam name="T">The value type: a pixel or a palette index.</typeparam>
-    /// <param name="group">The buffers of the values. Each buffer except the last has <paramref name="bufferLength"/> values.</param>
-    /// <param name="bufferLength">The number of values in each buffer except the last.</param>
-    /// <param name="position">The position of the first value to write.</param>
-    /// <param name="dist">The backward reference distance.</param>
+    /// <param name="plane">The backing 2D plane.</param>
+    /// <param name="position">The flat row-major index of the first value to write.</param>
+    /// <param name="dist">The backward reference distance in elements.</param>
     /// <param name="length">The number of values to copy.</param>
-    private static void CopyBlock<T>(MemoryGroup<T> group, int bufferLength, int position, int dist, int length)
+    private static void CopyBlock<T>(Buffer2D<T> plane, int position, int dist, int length)
         where T : struct
     {
+        int width = plane.Width;
         while (length > 0)
         {
+            // Convert the flat source and destination indices to (row, column).
+            // DangerousGetRows returns all remaining rows in the same backing segment starting at that row,
+            // so a multi-row copy inside one segment finishes in one CopyTo call.
             int source = position - dist;
-            Span<T> sourceBuffer = group[source / bufferLength].Span;
-            Span<T> destinationBuffer = group[position / bufferLength].Span;
-            int sourceOffset = source % bufferLength;
-            int destinationOffset = position % bufferLength;
-            int chunk = Math.Min(Math.Min(length, dist), Math.Min(sourceBuffer.Length - sourceOffset, destinationBuffer.Length - destinationOffset));
-            sourceBuffer.Slice(sourceOffset, chunk).CopyTo(destinationBuffer.Slice(destinationOffset, chunk));
+            int sourceRow = Math.DivRem(source, width, out int sourceCol);
+            int destRow = Math.DivRem(position, width, out int destCol);
+            Span<T> sourceBlock = plane.DangerousGetRows(sourceRow, out _);
+            Span<T> destBlock = plane.DangerousGetRows(destRow, out _);
+
+            // Stop at the earliest of: remaining length, distance dist (to avoid overlap),
+            // the end of sourceBlock, or the end of destBlock.
+            int maxFromSource = sourceBlock.Length - sourceCol;
+            int maxFromDest = destBlock.Length - destCol;
+            int chunk = Math.Min(Math.Min(length, dist), Math.Min(maxFromSource, maxFromDest));
+
+            sourceBlock.Slice(sourceCol, chunk).CopyTo(destBlock.Slice(destCol, chunk));
             position += chunk;
             length -= chunk;
         }
     }
 
     /// <summary>
-    /// Inserts the pixels from <paramref name="start"/> to <paramref name="end"/> into the color cache, in their order.
+    /// Inserts the pixels in the flat row-major range [<paramref name="start"/>, <paramref name="end"/>) into the color cache, in order.
     /// </summary>
-    /// <param name="group">The buffers of the pixels. Each buffer except the last has <paramref name="bufferLength"/> pixels.</param>
-    /// <param name="bufferLength">The number of pixels in each buffer except the last.</param>
-    /// <param name="start">The first pixel to insert.</param>
-    /// <param name="end">The pixel after the last pixel to insert.</param>
+    /// <param name="pixelData">The backing 2D pixel plane.</param>
+    /// <param name="start">The flat row-major index of the first pixel to insert.</param>
+    /// <param name="end">The flat row-major index after the last pixel to insert.</param>
     /// <param name="colors">The color cache.</param>
     /// <param name="shift">The hash shift of the color cache.</param>
-    private static void FillColorCache(MemoryGroup<uint> group, int bufferLength, int start, int end, Span<uint> colors, int shift)
+    private static void FillColorCache(Buffer2D<uint> pixelData, int start, int end, Span<uint> colors, int shift)
     {
+        int width = pixelData.Width;
         while (start < end)
         {
-            int index = start / bufferLength;
-            Span<uint> buffer = group[index].Span;
-            int offset = start - (index * bufferLength);
-            int count = Math.Min(end - start, buffer.Length - offset);
-            foreach (uint pixel in buffer.Slice(offset, count))
+            // Convert the flat pixel index to (row, column).
+            // DangerousGetRows returns all remaining rows in the same backing segment starting at that row.
+            int row = Math.DivRem(start, width, out int col);
+            ReadOnlySpan<uint> block = pixelData.DangerousGetRows(row, out _);
+            int count = Math.Min(end - start, block.Length - col);
+
+            foreach (uint pixel in block.Slice(col, count))
             {
                 colors[ColorCache.HashPix(pixel, shift)] = pixel;
             }

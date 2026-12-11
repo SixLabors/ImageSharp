@@ -80,9 +80,9 @@ internal static class Lz77HashChain
     {
         int position;
 
-        // Each plane read keeps the buffer of its last position, so it gets a new buffer only at a buffer end. The reads of the current
-        // search position, of the match candidates, of the chain links and of the entries of the current search position go to different
-        // places, so each has its own buffer.
+        // LZ77 indexes pixels and hash-chain entries by 1D flat position across rows.
+        // Cache one segment span per cursor for DangerousGetElement so reads stay in the active segment without dividing per pixel.
+        // Current position, match candidates, chain links, and output entries can sit in different segments, so each gets its own cache.
         Span<uint> current = default;
         int currentStart = 0;
         Span<uint> candidates = default;
@@ -94,8 +94,8 @@ internal static class Lz77HashChain
 
         if (count <= 2)
         {
-            Buffer2DExtensions.GetPlaneValue(offsetLength, 0, ref entries, ref entriesStart) = 0;
-            Buffer2DExtensions.GetPlaneValue(offsetLength, count - 1, ref entries, ref entriesStart) = 0;
+            offsetLength.DangerousGetElement(0, ref entries, ref entriesStart) = 0;
+            offsetLength.DangerousGetElement(count - 1, ref entries, ref entriesStart) = 0;
             return;
         }
 
@@ -110,14 +110,14 @@ internal static class Lz77HashChain
         hashToLastPosition.Fill(-1);
 
         // Fill the chain linking positions with the same hash.
-        uint firstValue = Buffer2DExtensions.GetPlaneValue(values, 0, ref current, ref currentStart);
-        bool equalsFollower = firstValue == Buffer2DExtensions.GetPlaneValue(values, 1, ref current, ref currentStart);
+        uint firstValue = values.DangerousGetElement(0, ref current, ref currentStart);
+        bool equalsFollower = firstValue == values.DangerousGetElement(1, ref current, ref currentStart);
         for (position = 0; position < count - 2;)
         {
             uint hashCode;
-            uint value = Buffer2DExtensions.GetPlaneValue(values, position, ref current, ref currentStart);
-            uint nextValue = Buffer2DExtensions.GetPlaneValue(values, position + 1, ref current, ref currentStart);
-            bool nextEqualsFollower = nextValue == Buffer2DExtensions.GetPlaneValue(values, position + 2, ref current, ref currentStart);
+            uint value = values.DangerousGetElement(position, ref current, ref currentStart);
+            uint nextValue = values.DangerousGetElement(position + 1, ref current, ref currentStart);
+            bool nextEqualsFollower = nextValue == values.DangerousGetElement(position + 2, ref current, ref currentStart);
             if (equalsFollower && nextEqualsFollower)
             {
                 // Equal consecutive values give equal pair hashes. Thus a run uses the pair of its value and its remaining length.
@@ -126,17 +126,18 @@ internal static class Lz77HashChain
                 // Find the end of the run. The last value of the run has a different follower, so it gets the normal pair hash, and the
                 // run ends at the last value that is equal to its follower.
                 while (position + (int)run + 2 < count
-                    && Buffer2DExtensions.GetPlaneValue(values, (int)(position + run + 2), ref current, ref currentStart) == value)
+                    && values.DangerousGetElement((int)(position + run + 2), ref current, ref currentStart) == value)
                 {
                     ++run;
                 }
 
                 if (run > MaxLength)
                 {
-                    // Skip the values that match at distance 1 for more than MaxLength values. The search below always tries distance 1,
-                    // so these positions need no chain. A skipped position has no predecessor in the chain, so its entry is -1.
-                    Buffer2DExtensions.FillPlane(offsetLength, position, (int)(run - MaxLength), uint.MaxValue);
-                    position += (int)(run - MaxLength);
+                    // Skip values that match at distance 1 for more than MaxLength positions. The search always tests distance 1,
+                    // so these positions need no chain links. Fill their entries with uint.MaxValue (-1).
+                    int skipCount = (int)(run - MaxLength);
+                    offsetLength.Fill(position, skipCount, uint.MaxValue);
+                    position += skipCount;
                     run = MaxLength;
                 }
 
@@ -144,7 +145,7 @@ internal static class Lz77HashChain
                 while (run > 0)
                 {
                     hashCode = GetPairHash(value, run--);
-                    Buffer2DExtensions.GetPlaneValue(offsetLength, position, ref links, ref linksStart) = (uint)hashToLastPosition[(int)hashCode];
+                    offsetLength.DangerousGetElement(position, ref links, ref linksStart) = (uint)hashToLastPosition[(int)hashCode];
                     hashToLastPosition[(int)hashCode] = position++;
                 }
 
@@ -154,7 +155,7 @@ internal static class Lz77HashChain
             {
                 // Link the position and move one position forward.
                 hashCode = GetPairHash(value, nextValue);
-                Buffer2DExtensions.GetPlaneValue(offsetLength, position, ref links, ref linksStart) = (uint)hashToLastPosition[(int)hashCode];
+                offsetLength.DangerousGetElement(position, ref links, ref linksStart) = (uint)hashToLastPosition[(int)hashCode];
                 hashToLastPosition[(int)hashCode] = position++;
                 equalsFollower = nextEqualsFollower;
             }
@@ -162,15 +163,15 @@ internal static class Lz77HashChain
 
         // Process the penultimate position.
         uint penultimateHash = GetPairHash(
-            Buffer2DExtensions.GetPlaneValue(values, position, ref current, ref currentStart),
-            Buffer2DExtensions.GetPlaneValue(values, position + 1, ref current, ref currentStart));
+            values.DangerousGetElement(position, ref current, ref currentStart),
+            values.DangerousGetElement(position + 1, ref current, ref currentStart));
 
-        Buffer2DExtensions.GetPlaneValue(offsetLength, position, ref links, ref linksStart) = (uint)hashToLastPosition[(int)penultimateHash];
+        offsetLength.DangerousGetElement(position, ref links, ref linksStart) = (uint)hashToLastPosition[(int)penultimateHash];
 
         // Find the longest match at each position as a distance and a length. The last position has no values after it, so its length
         // is 0. The first position has no values before it, so its distance is 0.
         // The entry of position 0 is written after the search, because the search can still read the chain entry of position 0.
-        Buffer2DExtensions.GetPlaneValue(offsetLength, count - 1, ref entries, ref entriesStart) = 0;
+        offsetLength.DangerousGetElement(count - 1, ref entries, ref entriesStart) = 0;
         for (int basePosition = count - 2; basePosition > 0;)
         {
             int limit = MaxFindCopyLength(count - 1 - basePosition);
@@ -180,7 +181,7 @@ internal static class Lz77HashChain
             uint bestDistance = 0;
             int windowStart = basePosition > windowSize ? basePosition - windowSize : 0;
             int goodLength = limit < 256 ? limit : 256;
-            position = (int)Buffer2DExtensions.GetPlaneValue(offsetLength, basePosition, ref entries, ref entriesStart);
+            position = (int)offsetLength.DangerousGetElement(basePosition, ref entries, ref entriesStart);
             int length;
 
             if (!lowEffort)
@@ -236,13 +237,13 @@ internal static class Lz77HashChain
                 }
             }
 
-            uint bestEndValue = Buffer2DExtensions.GetPlaneValue(values, start + bestLength, ref current, ref currentStart);
+            uint bestEndValue = values.DangerousGetElement(start + bestLength, ref current, ref currentStart);
 
             for (;
                 position >= windowStart && (--tries > 0);
-                position = (int)Buffer2DExtensions.GetPlaneValue(offsetLength, position, ref links, ref linksStart))
+                position = (int)offsetLength.DangerousGetElement(position, ref links, ref linksStart))
             {
-                if (Buffer2DExtensions.GetPlaneValue(values, position + bestLength, ref candidates, ref candidatesStart) != bestEndValue)
+                if (values.DangerousGetElement(position + bestLength, ref candidates, ref candidatesStart) != bestEndValue)
                 {
                     continue;
                 }
@@ -252,7 +253,7 @@ internal static class Lz77HashChain
                 {
                     bestLength = length;
                     bestDistance = (uint)(basePosition - position);
-                    bestEndValue = Buffer2DExtensions.GetPlaneValue(values, start + bestLength, ref current, ref currentStart);
+                    bestEndValue = values.DangerousGetElement(start + bestLength, ref current, ref currentStart);
 
                     // Stop at a long enough match.
                     if (bestLength >= goodLength)
@@ -268,7 +269,7 @@ internal static class Lz77HashChain
             while (true)
             {
                 uint entry = (bestDistance << MaxLengthBits) | (uint)bestLength;
-                Buffer2DExtensions.GetPlaneValue(offsetLength, basePosition, ref entries, ref entriesStart) = entry;
+                offsetLength.DangerousGetElement(basePosition, ref entries, ref entriesStart) = entry;
 
                 --basePosition;
 
@@ -280,8 +281,8 @@ internal static class Lz77HashChain
 
                 // Stop when the ranges do not match one more value to the left.
                 if (basePosition < bestDistance
-                    || Buffer2DExtensions.GetPlaneValue(values, (int)(basePosition - bestDistance), ref candidates, ref candidatesStart)
-                    != Buffer2DExtensions.GetPlaneValue(values, basePosition, ref current, ref currentStart))
+                    || values.DangerousGetElement((int)(basePosition - bestDistance), ref candidates, ref candidatesStart)
+                    != values.DangerousGetElement(basePosition, ref current, ref currentStart))
                 {
                     break;
                 }
@@ -301,7 +302,7 @@ internal static class Lz77HashChain
             }
         }
 
-        Buffer2DExtensions.GetPlaneValue(offsetLength, 0, ref entries, ref entriesStart) = 0;
+        offsetLength.DangerousGetElement(0, ref entries, ref entriesStart) = 0;
     }
 
     /// <summary>
@@ -346,9 +347,9 @@ internal static class Lz77HashChain
     /// <param name="position2">The flat position of the second sequence.</param>
     /// <param name="bestLenMatch">The length of the best match found so far.</param>
     /// <param name="maxLimit">The maximum match length. Both sequences have at least this number of values in the plane.</param>
-    /// <param name="buffer1">The buffer of the last read of the first sequence. See <see cref="Buffer2DExtensions.GetPlaneValue{T}"/>.</param>
+    /// <param name="buffer1">The cached segment of the last read of the first sequence. See <see cref="Buffer2D{T}.DangerousGetElement"/>.</param>
     /// <param name="start1">The flat position of the first value of <paramref name="buffer1"/>.</param>
-    /// <param name="buffer2">The buffer of the last read of the second sequence. See <see cref="Buffer2DExtensions.GetPlaneValue{T}"/>.</param>
+    /// <param name="buffer2">The cached segment of the last read of the second sequence. See <see cref="Buffer2D{T}.DangerousGetElement"/>.</param>
     /// <param name="start2">The flat position of the first value of <paramref name="buffer2"/>.</param>
     /// <returns>
     /// The number of equal leading values, up to <paramref name="maxLimit"/>. The result is 0 when the values at <paramref name="bestLenMatch"/> differ.
@@ -365,8 +366,8 @@ internal static class Lz77HashChain
         ref Span<uint> buffer2,
         ref int start2)
     {
-        uint value1 = Buffer2DExtensions.GetPlaneValue(plane, position1 + bestLenMatch, ref buffer1, ref start1);
-        uint value2 = Buffer2DExtensions.GetPlaneValue(plane, position2 + bestLenMatch, ref buffer2, ref start2);
+        uint value1 = plane.DangerousGetElement(position1 + bestLenMatch, ref buffer1, ref start1);
+        uint value2 = plane.DangerousGetElement(position2 + bestLenMatch, ref buffer2, ref start2);
         if (value1 != value2)
         {
             return 0;
@@ -382,9 +383,9 @@ internal static class Lz77HashChain
     /// <param name="position1">The flat position of the first sequence.</param>
     /// <param name="position2">The flat position of the second sequence.</param>
     /// <param name="maxLimit">The maximum length. Both sequences have at least this number of values in the plane.</param>
-    /// <param name="buffer1">The buffer of the last read of the first sequence. See <see cref="Buffer2DExtensions.GetPlaneValue{T}"/>.</param>
+    /// <param name="buffer1">The cached segment of the last read of the first sequence. See <see cref="Buffer2D{T}.DangerousGetElement"/>.</param>
     /// <param name="start1">The flat position of the first value of <paramref name="buffer1"/>.</param>
-    /// <param name="buffer2">The buffer of the last read of the second sequence. See <see cref="Buffer2DExtensions.GetPlaneValue{T}"/>.</param>
+    /// <param name="buffer2">The cached segment of the last read of the second sequence. See <see cref="Buffer2D{T}.DangerousGetElement"/>.</param>
     /// <param name="start2">The flat position of the first value of <paramref name="buffer2"/>.</param>
     /// <returns>The number of equal leading values, up to <paramref name="maxLimit"/>.</returns>
     [MethodImpl(InliningOptions.ShortMethod)]
@@ -433,12 +434,15 @@ internal static class Lz77HashChain
         ref Span<uint> buffer2,
         ref int start2)
     {
-        // Compare one segment at a time. A segment ends at the end of a buffer of either sequence or at the limit.
+        // Compare one segment at a time. A step ends at the end of either segment or at maxLimit.
         int length = 0;
         while (length < maxLimit)
         {
-            Buffer2DExtensions.GetPlaneValue(plane, position1 + length, ref buffer1, ref start1);
-            Buffer2DExtensions.GetPlaneValue(plane, position2 + length, ref buffer2, ref start2);
+            // Refresh the cached segment spans when either position leaves its current segment.
+            // Discard the element references because CommonPrefixLength compares the remaining slices below.
+            _ = plane.DangerousGetElement(position1 + length, ref buffer1, ref start1);
+            _ = plane.DangerousGetElement(position2 + length, ref buffer2, ref start2);
+
             int offset1 = position1 + length - start1;
             int offset2 = position2 + length - start2;
             int count = Math.Min(maxLimit - length, Math.Min(buffer1.Length - offset1, buffer2.Length - offset2));

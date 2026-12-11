@@ -315,7 +315,7 @@ internal static class ColorProfileConverterExtensionsIcc
         // Then the black point is zero.
         double minimum = ramp[0];
         double maximum = ramp[255];
-        if (!(minimum < maximum))
+        if (minimum >= maximum)
         {
             return Vector3.Zero;
         }
@@ -423,14 +423,11 @@ internal static class ColorProfileConverterExtensionsIcc
             return 0D;
         }
 
-        // The matrix holds the normal equations of the least-squares fit in row-major order.
-        // The coefficients are [constant, linear, quadratic].
-        Span<double> matrix = stackalloc double[9] { count, sx, sx2, sx, sx2, sx3, sx2, sx3, sx4 };
-        Span<double> coefficients = stackalloc double[3] { sy, syx, syx2 };
-        if (!GaussianEliminationSolver.TrySolve(matrix, coefficients))
-        {
-            return 0D;
-        }
+        // The matrix holds the normal equations of the least-squares fit. The coefficients are [constant, linear, quadratic].
+        // The system always has a solution: the points have four or more different input values.
+        double[][] matrix = [[count, sx, sx2], [sx, sx2, sx3], [sx2, sx3, sx4]];
+        double[] coefficients = [sy, syx, syx2];
+        GaussianEliminationSolver.Solve(matrix, coefficients);
 
         double qa = coefficients[2];
         double qb = coefficients[1];

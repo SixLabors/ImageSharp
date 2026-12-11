@@ -72,7 +72,7 @@ public class IccColorConverterTests
             HwIntrinsics.AllowAll | HwIntrinsics.DisableAVX512F | HwIntrinsics.DisableAVX | HwIntrinsics.DisableHWIntrinsic);
 
     /// <summary>
-    /// Converts black and a chromatic ink sample through the stored SWOP profile.
+    /// Converts two ink samples from the SWOP profile to sRGB. Then converts three RGB samples from sRGB to the SWOP profile.
     /// </summary>
     /// <param name="compensateBlackDump">The serialized compensation setting.</param>
     private static void CheckBlackPointCompensation(string compensateBlackDump)
@@ -110,6 +110,57 @@ public class IccColorConverterTests
         {
             Assert.Equal(expected[i % expected.Length], actual[i].ToScaledVector4(), comparer);
             Assert.Equal(expected[i % expected.Length], converter.Convert<Cmyk, Rgb>(source[i]).ToScaledVector4(), comparer);
+        }
+
+        // In the direction from sRGB to the SWOP profile, the conversion uses the destination black point of the SWOP profile.
+        ColorProfileConverter returnConverter = new(new ColorConversionOptions
+        {
+            SourceIccProfile = CompactSrgbV4Profile.Profile,
+            TargetIccProfile = sourceProfile,
+            UseBlackPointCompensation = compensateBlack
+        });
+
+        // The transicc tool of LCMS 2.19 gave these ink values, with relative intent and precalculation off.
+        // The eight-bit RGB inputs were (0, 0, 0), (10, 20, 30) and (128, 64, 200).
+        ReadOnlySpan<Rgb> returnSamples = [new(0F, 0F, 0F), new(10F / 255F, 20F / 255F, 30F / 255F), new(128F / 255F, 64F / 255F, 200F / 255F)];
+        ReadOnlySpan<Vector4> returnExpected = compensateBlack
+            ? [new(.712871F, .639658F, .667994F, .997177F), new(.857389F, .690867F, .581918F, .842649F), new(.690455F, .892989F, 0F, .004456F)]
+            : [new(.705638F, .633158F, .661219F, .999954F), new(.950118F, .677424F, .431342F, .932219F), new(.719402F, .934020F, 0F, .004654F)];
+
+        Rgb[] returnSource = new Rgb[31];
+        Cmyk[] returnActual = new Cmyk[returnSource.Length];
+        for (int i = 0; i < returnSource.Length; i++)
+        {
+            returnSource[i] = returnSamples[i % returnSamples.Length];
+        }
+
+        returnConverter.Convert<Rgb, Cmyk>(returnSource, returnActual);
+        for (int i = 0; i < returnActual.Length; i++)
+        {
+            Assert.Equal(returnExpected[i % returnExpected.Length], returnActual[i].ToScaledVector4(), comparer);
+            Assert.Equal(returnExpected[i % returnExpected.Length], returnConverter.Convert<Rgb, Cmyk>(returnSource[i]).ToScaledVector4(), comparer);
+        }
+
+        // An ICC v4 output profile. The transicc tool of LCMS 2.19 gave these RGB values, with relative intent and precalculation off.
+        // The ink inputs were (0, 0, 0, 100) and (60, 40, 40, 100) percent.
+        IccProfile v4Profile = TestIccProfiles.GetProfile(TestIccProfiles.Cgats21).DeepClone();
+        v4Profile.Header.RenderingIntent = IccRenderingIntent.MediaRelativeColorimetric;
+
+        ColorProfileConverter v4Converter = new(new ColorConversionOptions
+        {
+            SourceIccProfile = v4Profile,
+            TargetIccProfile = CompactSrgbV4Profile.Profile,
+            UseBlackPointCompensation = compensateBlack
+        });
+
+        ReadOnlySpan<Cmyk> v4Samples = [new(0F, 0F, 0F, 1F), new(.6F, .4F, .4F, 1F)];
+        ReadOnlySpan<Vector4> v4Expected = compensateBlack
+            ? [new(.116963F, .116804F, .108888F, 1F), new(.026576F, .052471F, .047796F, 1F)]
+            : [new(.146508F, .146382F, .140150F, 1F), new(.086668F, .100939F, .098230F, 1F)];
+
+        for (int i = 0; i < v4Samples.Length; i++)
+        {
+            Assert.Equal(v4Expected[i], v4Converter.Convert<Cmyk, Rgb>(v4Samples[i]).ToScaledVector4(), comparer);
         }
     }
 

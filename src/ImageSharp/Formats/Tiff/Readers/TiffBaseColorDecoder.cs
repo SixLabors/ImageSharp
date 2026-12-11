@@ -5,7 +5,6 @@ using System.Buffers;
 using System.Numerics;
 using System.Runtime.InteropServices;
 using SixLabors.ImageSharp.ColorProfiles;
-using SixLabors.ImageSharp.ColorProfiles.Icc;
 using SixLabors.ImageSharp.Memory;
 using SixLabors.ImageSharp.Metadata.Profiles.Icc;
 using SixLabors.ImageSharp.PixelFormats;
@@ -35,12 +34,7 @@ internal abstract class TiffBaseColorDecoder : IDisposable
     {
         if (IccProfile.TryGetIccProfileForColorConversion(profile, out IccProfile? sourceProfile))
         {
-            this.colorConverter = ColorProfileConverter.CreateIccForDecoding(new ColorConversionOptions
-            {
-                SourceIccProfile = sourceProfile,
-                TargetIccProfile = CompactSrgbV4Profile.Profile,
-                MemoryAllocator = configuration.MemoryAllocator
-            });
+            this.colorConverter = ColorProfileConverter.CreateForDecoding(sourceProfile, configuration.MemoryAllocator, false);
         }
     }
 

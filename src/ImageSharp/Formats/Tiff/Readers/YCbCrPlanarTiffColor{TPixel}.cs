@@ -70,14 +70,7 @@ internal class YCbCrPlanarTiffColor<TPixel> : TiffBasePlanarColorDecoder<TPixel>
 
         if (IccProfile.TryGetIccProfileForColorConversion(metadata.IccProfile, out IccProfile? profile))
         {
-            ColorConversionOptions options = new()
-            {
-                SourceIccProfile = profile,
-                TargetIccProfile = CompactSrgbV4Profile.Profile,
-                MemoryAllocator = allocator
-            };
-
-            this.iccConverter = ColorProfileConverter.CreateIccForDecoding(options);
+            this.iccConverter = ColorProfileConverter.CreateForDecoding(profile, allocator, false);
             if (this.iccConverter is null)
             {
                 return;

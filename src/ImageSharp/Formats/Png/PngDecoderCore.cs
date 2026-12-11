@@ -11,7 +11,6 @@ using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using System.Text;
 using SixLabors.ImageSharp.ColorProfiles;
-using SixLabors.ImageSharp.ColorProfiles.Icc;
 using SixLabors.ImageSharp.Compression.Zlib;
 using SixLabors.ImageSharp.Formats.Png.Chunks;
 using SixLabors.ImageSharp.Formats.Png.Filters;
@@ -1255,14 +1254,7 @@ internal sealed class PngDecoderCore : ImageDecoderCore
 
         if (this.pngColorType == PngColorType.Palette && IccProfile.TryGetIccProfileForColorConversion(profile, out IccProfile? sourceProfile))
         {
-            ColorConversionOptions options = new()
-            {
-                SourceIccProfile = sourceProfile,
-                TargetIccProfile = CompactSrgbV4Profile.Profile,
-                MemoryAllocator = this.memoryAllocator
-            };
-
-            ColorProfileConverter? converter = ColorProfileConverter.CreateIccForDecoding(options);
+            ColorProfileConverter? converter = ColorProfileConverter.CreateForDecoding(sourceProfile, this.memoryAllocator, false);
 
             // tRNS alpha is present before the destination pixel format packs the converted RGB.
             converter?.Convert<TPixel>(colorTable);

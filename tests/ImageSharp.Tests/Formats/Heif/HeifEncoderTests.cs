@@ -304,14 +304,9 @@ public partial class HeifEncoderTests
         if (profile is not null)
         {
             image.Metadata.IccProfile = profile;
-            ColorConversionOptions options = new()
-            {
-                SourceIccProfile = CompactSrgbV4Profile.Profile,
-                TargetIccProfile = profile
-            };
 
             // Identity coding stores eight-bit RGB unchanged, so this reference rounds only at the final sample precision.
-            ColorProfileConverter converter = new(options);
+            ColorProfileConverter converter = IccProfile.CreateEncodingConverter(profile, MemoryAllocator.Default);
             converter.Convert(reference);
         }
 
@@ -352,13 +347,10 @@ public partial class HeifEncoderTests
         using Image<Rgb24> expected = reference.RoundTripThroughEncoder<Rgb24>(encoder);
         if (profile is not null)
         {
-            ColorConversionOptions options = new()
-            {
-                SourceIccProfile = profile,
-                TargetIccProfile = CompactSrgbV4Profile.Profile
-            };
-
-            ColorProfileConverter converter = new(options);
+            ColorProfileConverter converter = ColorProfileConverter.CreateForDecoding(
+                profile,
+                MemoryAllocator.Default,
+                false);
             converter.Convert(expected);
             Assert.Equal(profile.ToByteArray(), Assert.IsType<IccProfile>(decoded.Metadata.IccProfile).ToByteArray());
             Assert.Same(profile, image.Metadata.IccProfile);

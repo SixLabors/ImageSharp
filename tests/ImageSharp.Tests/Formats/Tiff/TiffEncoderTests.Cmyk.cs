@@ -3,7 +3,6 @@
 
 using System.Runtime.InteropServices;
 using SixLabors.ImageSharp.ColorProfiles;
-using SixLabors.ImageSharp.ColorProfiles.Icc;
 using SixLabors.ImageSharp.Formats;
 using SixLabors.ImageSharp.Formats.Tiff;
 using SixLabors.ImageSharp.Formats.Tiff.Constants;
@@ -175,12 +174,7 @@ public partial class TiffEncoderTests
     /// <param name="profile">The retained CMYK profile.</param>
     private static void AssertCmykSamples(Image<RgbaVector> source, byte[] file, ExifProfile exif, TiffBitsPerPixel depth, IccProfile profile)
     {
-        ColorProfileConverter converter = new(new ColorConversionOptions
-        {
-            SourceIccProfile = CompactSrgbV4Profile.Profile,
-            TargetIccProfile = profile,
-            MemoryAllocator = source.Configuration.MemoryAllocator
-        });
+        ColorProfileConverter converter = IccProfile.CreateEncodingConverter(profile, source.Configuration.MemoryAllocator);
 
         Number[] offsets = exif.GetValue(ExifTag.StripOffsets).Value;
         int rowsPerStrip = (int)exif.GetValue(ExifTag.RowsPerStrip).Value;

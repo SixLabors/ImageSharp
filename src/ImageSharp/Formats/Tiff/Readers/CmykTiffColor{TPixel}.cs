@@ -4,7 +4,6 @@
 using System.Numerics;
 using System.Runtime.InteropServices;
 using SixLabors.ImageSharp.ColorProfiles;
-using SixLabors.ImageSharp.ColorProfiles.Icc;
 using SixLabors.ImageSharp.Formats.Tiff.Utils;
 using SixLabors.ImageSharp.Memory;
 using SixLabors.ImageSharp.Metadata;
@@ -35,15 +34,12 @@ internal class CmykTiffColor<TPixel> : TiffBaseColorDecoder<TPixel>
         this.configuration = configuration;
         this.bitsPerSample = bitsPerSample;
         this.isBigEndian = isBigEndian;
-        bool hasProfile = IccProfile.TryGetIccProfileForColorConversion(metadata.IccProfile, out IccProfile? profile);
-        ColorConversionOptions options = new()
-        {
-            SourceIccProfile = profile,
-            TargetIccProfile = hasProfile ? CompactSrgbV4Profile.Profile : null,
-            MemoryAllocator = allocator
-        };
+        ColorProfileConverter? iccConverter = IccProfile.TryGetIccProfileForColorConversion(metadata.IccProfile, out IccProfile? profile)
+            ? ColorProfileConverter.CreateForDecoding(profile, allocator, false)
+            : null;
 
-        this.colorProfileConverter = ColorProfileConverter.CreateForDecoding(options);
+        // If the profile is not usable, the same row conversion runs without ICC.
+        this.colorProfileConverter = iccConverter ?? new ColorProfileConverter(new ColorConversionOptions { MemoryAllocator = allocator });
         this.hasProfile = this.colorProfileConverter.ShouldUseIccProfiles();
     }
 

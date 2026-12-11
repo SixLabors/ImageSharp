@@ -121,7 +121,8 @@ public class MagickReferenceDecoder : ImageDecoder
                 IccProfile sourceProfile = new(sourceColorProfile.ToByteArray());
                 if (sourceProfile.CheckIsValid() && IccProfile.TryGetIccProfileForColorConversion(sourceProfile, out IccProfile profile))
                 {
-                    // Magick's intent values differ from ICC values; use the embedded intent without black point compensation.
+                    // The intent values of Magick are different from the ICC values, so map the embedded intent.
+                    // Use black point compensation, as our decoders do.
                     magicFrame.RenderingIntent = profile.Header.RenderingIntent switch
                     {
                         IccRenderingIntent.Perceptual => RenderingIntent.Perceptual,
@@ -131,7 +132,7 @@ public class MagickReferenceDecoder : ImageDecoder
                         _ => RenderingIntent.Undefined
                     };
 
-                    magicFrame.BlackPointCompensation = false;
+                    magicFrame.BlackPointCompensation = true;
                     transformed = magicFrame.TransformColorSpace(new ImageMagick.ColorProfile(CompactSrgbV4Profile.Profile.ToByteArray()));
                 }
             }

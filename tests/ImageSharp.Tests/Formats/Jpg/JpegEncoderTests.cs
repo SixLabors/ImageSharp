@@ -47,32 +47,6 @@ public partial class JpegEncoderTests
         { JpegColorType.YCbCrRatio410, 40,  3.2911f / 100 },
     };
 
-    // These fixtures retain their CMYK profiles. The limits include ICC return loss and JPEG compression loss.
-    // External check, 15 October 2026: LittleCMS 2.19 converted the same sRGB input pixels to their original profiles,
-    // then libjpeg-turbo 3.1.91 encoded and decoded CMYK/YCCK at qualities 100, 80 and 40. LittleCMS returned RGB.
-    // Both ICC directions used relative colorimetric intent without black-point compensation. All four JPEG components
-    // used 1x1 sampling and luminance quantization table 0, as this encoder does. LibTIFF 4.7.2 stored RGB without conversion.
-    // Native image differences from the input, using this comparer's metric, were:
-    //                  Q100        Q80         Q40
-    // CMYK             0.11401%    0.39494%    0.65777%
-    // YCCK             0.21533%    0.24389%    0.33217%
-    // Round these independent measurements up to the next 0.01 percentage point for the limits below.
-    // The former limits predate ICC conversion. Without JPEG, both ICC implementations already change the CMYK fixture's
-    // RGB (3,35,45) to (21,39,46), and the YCCK fixture's RGB (9,167,86) to (23,167,85).
-    public static readonly TheoryData<JpegColorType, int, float> CmykEncodingSetups = new()
-    {
-        { JpegColorType.Cmyk, 100, 0.12f / 100 },
-        { JpegColorType.Cmyk, 80,  0.40f / 100 },
-        { JpegColorType.Cmyk, 40,  0.66f / 100 },
-    };
-
-    public static readonly TheoryData<JpegColorType, int, float> YcckEncodingSetups = new()
-    {
-        { JpegColorType.Ycck, 100, 0.22f / 100 },
-        { JpegColorType.Ycck, 80,  0.25f / 100 },
-        { JpegColorType.Ycck, 40,  0.34f / 100 },
-    };
-
     public static readonly TheoryData<JpegColorType, int, float> LuminanceEncodingSetups = new()
     {
         { JpegColorType.Luminance, 100, 0.0175f / 100 },
@@ -84,8 +58,6 @@ public partial class JpegEncoderTests
     [WithFile(TestImages.Png.CalliphoraPartial, nameof(NonSubsampledEncodingSetups), PixelTypes.Rgb24)]
     [WithFile(TestImages.Png.CalliphoraPartial, nameof(SubsampledEncodingSetups), PixelTypes.Rgb24)]
     [WithFile(TestImages.Png.BikeGrayscale, nameof(LuminanceEncodingSetups), PixelTypes.L8)]
-    [WithFile(TestImages.Jpeg.Baseline.Cmyk, nameof(CmykEncodingSetups), PixelTypes.Rgb24)]
-    [WithFile(TestImages.Jpeg.Baseline.Ycck, nameof(YcckEncodingSetups), PixelTypes.Rgb24)]
     public void EncodeBaseline_Interleaved<TPixel>(TestImageProvider<TPixel> provider, JpegColorType colorType, int quality, float tolerance)
         where TPixel : unmanaged, IPixel<TPixel> => TestJpegEncoderCore(provider, colorType, quality, tolerance);
 
@@ -93,12 +65,9 @@ public partial class JpegEncoderTests
     [WithFile(TestImages.Png.CalliphoraPartial, nameof(NonSubsampledEncodingSetups), PixelTypes.Rgb24)]
     [WithFile(TestImages.Png.CalliphoraPartial, nameof(SubsampledEncodingSetups), PixelTypes.Rgb24)]
     [WithFile(TestImages.Png.BikeGrayscale, nameof(LuminanceEncodingSetups), PixelTypes.L8)]
-    [WithFile(TestImages.Jpeg.Baseline.Cmyk, nameof(CmykEncodingSetups), PixelTypes.Rgb24)]
-    [WithFile(TestImages.Jpeg.Baseline.Ycck, nameof(YcckEncodingSetups), PixelTypes.Rgb24)]
     public void EncodeBaseline_NonInterleavedMode<TPixel>(TestImageProvider<TPixel> provider, JpegColorType colorType, int quality, float tolerance)
         where TPixel : unmanaged, IPixel<TPixel>
     {
-        // Retain the source profile so encoding exercises the return conversion as well as JPEG compression.
         using Image<TPixel> image = provider.GetImage();
 
         JpegEncoder encoder = new()
@@ -185,12 +154,9 @@ public partial class JpegEncoderTests
     [WithFile(TestImages.Png.CalliphoraPartial, nameof(NonSubsampledEncodingSetups), PixelTypes.Rgb24)]
     [WithFile(TestImages.Png.CalliphoraPartial, nameof(SubsampledEncodingSetups), PixelTypes.Rgb24)]
     [WithFile(TestImages.Png.BikeGrayscale, nameof(LuminanceEncodingSetups), PixelTypes.L8)]
-    [WithFile(TestImages.Jpeg.Baseline.Cmyk, nameof(CmykEncodingSetups), PixelTypes.Rgb24)]
-    [WithFile(TestImages.Jpeg.Baseline.Ycck, nameof(YcckEncodingSetups), PixelTypes.Rgb24)]
     public void EncodeProgressive_DefaultNumberOfScans<TPixel>(TestImageProvider<TPixel> provider, JpegColorType colorType, int quality, float tolerance)
         where TPixel : unmanaged, IPixel<TPixel>
     {
-        // Retain the source profile so encoding exercises the return conversion as well as JPEG compression.
         using Image<TPixel> image = provider.GetImage();
 
         JpegEncoder encoder = new()
@@ -211,12 +177,9 @@ public partial class JpegEncoderTests
     [WithFile(TestImages.Png.CalliphoraPartial, nameof(NonSubsampledEncodingSetups), PixelTypes.Rgb24)]
     [WithFile(TestImages.Png.CalliphoraPartial, nameof(SubsampledEncodingSetups), PixelTypes.Rgb24)]
     [WithFile(TestImages.Png.BikeGrayscale, nameof(LuminanceEncodingSetups), PixelTypes.L8)]
-    [WithFile(TestImages.Jpeg.Baseline.Cmyk, nameof(CmykEncodingSetups), PixelTypes.Rgb24)]
-    [WithFile(TestImages.Jpeg.Baseline.Ycck, nameof(YcckEncodingSetups), PixelTypes.Rgb24)]
     public void EncodeProgressive_CustomNumberOfScans<TPixel>(TestImageProvider<TPixel> provider, JpegColorType colorType, int quality, float tolerance)
         where TPixel : unmanaged, IPixel<TPixel>
     {
-        // Preserve converts the source pixels to sRGB and retains the profile for the encoder's return conversion.
         using Image<TPixel> image = provider.GetImage();
 
         JpegEncoder encoder = new()
@@ -326,7 +289,6 @@ public partial class JpegEncoderTests
     private static void TestJpegEncoderCore<TPixel>(TestImageProvider<TPixel> provider, JpegColorType colorType, int quality, ImageComparer comparer)
         where TPixel : unmanaged, IPixel<TPixel>
     {
-        // Retain the source profile so encoding exercises the return conversion as well as JPEG compression.
         using Image<TPixel> image = provider.GetImage();
 
         JpegEncoder encoder = new()

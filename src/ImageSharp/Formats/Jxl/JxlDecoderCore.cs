@@ -4,7 +4,6 @@
 using System.Buffers;
 using System.Numerics;
 using SixLabors.ImageSharp.ColorProfiles;
-using SixLabors.ImageSharp.ColorProfiles.Icc;
 using SixLabors.ImageSharp.Formats.Jxl.Components.ColorConverters;
 using SixLabors.ImageSharp.Formats.Jxl.Components.Decoder;
 using SixLabors.ImageSharp.Formats.Jxl.Components.Modular;
@@ -211,15 +210,10 @@ internal sealed class JxlDecoderCore : ImageDecoderCore
 
         if (!header.UsesXybTransform && IccProfile.TryGetIccProfileForColorConversion(header.IccProfile, out IccProfile? sourceProfile))
         {
-            // Libjxl's skcms backend applies ICC curves to component magnitudes and restores the input signs.
-            profileConverter = new ColorProfileConverter(new ColorConversionOptions
-            {
-                MemoryAllocator = allocator,
-                SourceIccProfile = sourceProfile,
-                TargetIccProfile = CompactSrgbV4Profile.Profile,
-                UseSymmetricIccCurves = true,
-                UseBlackPointCompensation = true
-            });
+            // The last argument selects how an ICC curve converts a sample below zero.
+            // With true, the curve converts the positive value of the sample, then makes the result negative.
+            // Libjxl is the reference decoder. Its skcms color engine does the same, so true gives the same pixels as libjxl.
+            profileConverter = ColorProfileConverter.CreateForDecoding(sourceProfile, allocator, true);
         }
 
         // LF dependencies and ordinary references use separate four-slot tables. Each slot owns

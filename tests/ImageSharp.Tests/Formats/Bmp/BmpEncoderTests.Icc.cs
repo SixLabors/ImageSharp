@@ -2,7 +2,6 @@
 // Licensed under the Six Labors Split License.
 
 using SixLabors.ImageSharp.ColorProfiles;
-using SixLabors.ImageSharp.ColorProfiles.Icc;
 using SixLabors.ImageSharp.Formats.Bmp;
 using SixLabors.ImageSharp.PixelFormats;
 using SixLabors.ImageSharp.Tests.ColorProfiles.Icc;
@@ -42,12 +41,10 @@ public partial class BmpEncoderTests
         expected.Frames.RootFrame.Metadata.IccProfile = null;
 
         // Decode both files normally. The profile-free reference needs the same profile-to-sRGB transform as the encoded BMP.
-        ColorProfileConverter decodeConverter = new(new ColorConversionOptions
-        {
-            SourceIccProfile = profile,
-            TargetIccProfile = CompactSrgbV4Profile.Profile,
-            MemoryAllocator = provider.Configuration.MemoryAllocator
-        });
+        ColorProfileConverter decodeConverter = ColorProfileConverter.CreateForDecoding(
+            profile,
+            provider.Configuration.MemoryAllocator,
+            false);
 
         foreach (bool skipMetadata in new[] { false, true })
         {
@@ -114,12 +111,10 @@ public partial class BmpEncoderTests
         converter.Convert(expected);
 
         // The reference already has eight-bit profile samples. Return them to sRGB for comparison with normal BMP decoding.
-        ColorProfileConverter decodeConverter = new(new ColorConversionOptions
-        {
-            SourceIccProfile = profile,
-            TargetIccProfile = CompactSrgbV4Profile.Profile,
-            MemoryAllocator = provider.Configuration.MemoryAllocator
-        });
+        ColorProfileConverter decodeConverter = ColorProfileConverter.CreateForDecoding(
+            profile,
+            provider.Configuration.MemoryAllocator,
+            false);
 
         decodeConverter.Convert(expected);
         source.Metadata.IccProfile = profile;

@@ -2,7 +2,6 @@
 // Licensed under the Six Labors Split License.
 
 using SixLabors.ImageSharp.ColorProfiles;
-using SixLabors.ImageSharp.ColorProfiles.Icc;
 using SixLabors.ImageSharp.Formats;
 using SixLabors.ImageSharp.Formats.Png;
 using SixLabors.ImageSharp.Metadata.Profiles.Cicp;
@@ -100,12 +99,10 @@ public partial class PngEncoderTests
 
         // Whole-image conversion rounds to the same eight- or sixteen-bit samples as PNG encoding.
         // Convert those reference samples back to sRGB so the comparison uses normal PNG decoding.
-        ColorProfileConverter decodeConverter = new(new ColorConversionOptions
-        {
-            SourceIccProfile = profile,
-            TargetIccProfile = CompactSrgbV4Profile.Profile,
-            MemoryAllocator = provider.Configuration.MemoryAllocator
-        });
+        ColorProfileConverter decodeConverter = ColorProfileConverter.CreateForDecoding(
+            profile,
+            provider.Configuration.MemoryAllocator,
+            false);
 
         decodeConverter.Convert(expected);
 
@@ -176,12 +173,10 @@ public partial class PngEncoderTests
         converter.Convert(expected);
 
         // Palette entries are rounded to eight bits before the decoder returns them to sRGB.
-        ColorProfileConverter decodeConverter = new(new ColorConversionOptions
-        {
-            SourceIccProfile = profile,
-            TargetIccProfile = CompactSrgbV4Profile.Profile,
-            MemoryAllocator = provider.Configuration.MemoryAllocator
-        });
+        ColorProfileConverter decodeConverter = ColorProfileConverter.CreateForDecoding(
+            profile,
+            provider.Configuration.MemoryAllocator,
+            false);
 
         decodeConverter.Convert(expected);
         source.Metadata.IccProfile = profile;

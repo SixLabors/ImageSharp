@@ -3,7 +3,6 @@
 
 using System.Numerics;
 using SixLabors.ImageSharp.ColorProfiles;
-using SixLabors.ImageSharp.ColorProfiles.Icc;
 using SixLabors.ImageSharp.Metadata.Profiles.Icc;
 using SixLabors.ImageSharp.PixelFormats;
 
@@ -50,14 +49,7 @@ internal abstract partial class WebpColorConverterBase
             return null;
         }
 
-        ColorConversionOptions options = new()
-        {
-            SourceIccProfile = sourceProfile,
-            TargetIccProfile = CompactSrgbV4Profile.Profile,
-            MemoryAllocator = configuration.MemoryAllocator
-        };
-
-        return ColorProfileConverter.CreateIccForDecoding(options);
+        return ColorProfileConverter.CreateForDecoding(sourceProfile, configuration.MemoryAllocator, false);
     }
 
     /// <summary>

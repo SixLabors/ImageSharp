@@ -6,7 +6,6 @@ using System.Numerics;
 using System.Runtime.InteropServices;
 using System.Runtime.Intrinsics;
 using SixLabors.ImageSharp.ColorProfiles;
-using SixLabors.ImageSharp.ColorProfiles.Icc;
 using SixLabors.ImageSharp.Formats.Heif.Components.Alpha;
 using SixLabors.ImageSharp.Memory;
 using SixLabors.ImageSharp.Metadata.Profiles.Icc;
@@ -147,12 +146,7 @@ internal static class HeifPlanarColorConverter
         HeifColorConverterBase colorConverter = HeifColorConverterBase.Create(mode, in parameters, buffer.IsMonochrome);
         ColorProfileConverter? profileConverter = profile is null
             ? null
-            : ColorProfileConverter.CreateIccForDecoding(new ColorConversionOptions
-            {
-                MemoryAllocator = configuration.MemoryAllocator,
-                SourceIccProfile = profile,
-                TargetIccProfile = CompactSrgbV4Profile.Profile,
-            });
+            : ColorProfileConverter.CreateForDecoding(profile, configuration.MemoryAllocator, false);
 
         YuvToRgbRowConverter<TPixel, TBuffer, TSample, TLoader> converter = new(
             configuration,

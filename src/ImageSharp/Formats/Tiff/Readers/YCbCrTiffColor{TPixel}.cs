@@ -76,14 +76,7 @@ internal class YCbCrTiffColor<TPixel> : TiffBaseColorDecoder<TPixel>
 
         if (IccProfile.TryGetIccProfileForColorConversion(metadata.IccProfile, out IccProfile? profile))
         {
-            ColorConversionOptions options = new()
-            {
-                SourceIccProfile = profile,
-                TargetIccProfile = CompactSrgbV4Profile.Profile,
-                MemoryAllocator = memoryAllocator
-            };
-
-            this.iccConverter = ColorProfileConverter.CreateIccForDecoding(options);
+            this.iccConverter = ColorProfileConverter.CreateForDecoding(profile, memoryAllocator, false);
             if (this.iccConverter is null)
             {
                 return;

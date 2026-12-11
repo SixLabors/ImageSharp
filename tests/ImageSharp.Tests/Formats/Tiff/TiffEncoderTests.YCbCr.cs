@@ -2,10 +2,10 @@
 // Licensed under the Six Labors Split License.
 
 using SixLabors.ImageSharp.ColorProfiles;
-using SixLabors.ImageSharp.ColorProfiles.Icc;
 using SixLabors.ImageSharp.Formats.Tiff;
 using SixLabors.ImageSharp.Formats.Tiff.ColorConverters;
 using SixLabors.ImageSharp.Formats.Tiff.Constants;
+using SixLabors.ImageSharp.Memory;
 using SixLabors.ImageSharp.Metadata.Profiles.Exif;
 using SixLabors.ImageSharp.Metadata.Profiles.Icc;
 using SixLabors.ImageSharp.PixelFormats;
@@ -143,11 +143,7 @@ public partial class TiffEncoderTests
     {
         Number[] offsets = exif.GetValue(ExifTag.StripOffsets).Value;
         int rowsPerStrip = (int)exif.GetValue(ExifTag.RowsPerStrip).Value;
-        ColorProfileConverter converter = new(new ColorConversionOptions
-        {
-            SourceIccProfile = profile is null ? null : CompactSrgbV4Profile.Profile,
-            TargetIccProfile = profile
-        });
+        ColorProfileConverter converter = profile is null ? new() : IccProfile.CreateEncodingConverter(profile, MemoryAllocator.Default);
 
         ColorConversionOptions options = new() { YCbCrTransform = new TiffYCbCrOperator().ProfileTransform };
 

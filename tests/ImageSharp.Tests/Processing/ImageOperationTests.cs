@@ -152,6 +152,66 @@ public class ImageOperationTests : IDisposable
             () => img.Clone(x => x.ApplyProcessor(this.processorDefinition)));
     }
 
+    [Fact]
+    public void CloneAs_SamePixelType_Func_ClonesAndAppliesWithoutMutatingSource()
+    {
+        using Image<Rgba32> source = new(4, 4, Color.Red.ToPixel<Rgba32>());
+        source[2, 2] = Color.Blue.ToPixel<Rgba32>();
+
+        using Image<Rgba32> result = ((Image)source).CloneAs<Rgba32>(ctx => ctx.Crop(new Rectangle(2, 2, 2, 2)));
+
+        Assert.Equal(new Size(4, 4), source.Size);
+        Assert.Equal(new Size(2, 2), result.Size);
+        Assert.Equal(new Rgba32(0, 0, 255, 255), result[0, 0]);
+        Assert.Equal(new Rgba32(255, 0, 0, 255), result[1, 1]);
+    }
+
+    [Fact]
+    public void CloneAs_DifferentPixelType_Func_ConvertsAndAppliesWithoutMutatingSource()
+    {
+        using Image<Rgb24> source = new(4, 4, Color.Green.ToPixel<Rgb24>());
+        source[1, 2] = Color.Yellow.ToPixel<Rgb24>();
+
+        using Image<Rgba32> result = ((Image)source).CloneAs<Rgba32>(ctx => ctx.Crop(new Rectangle(1, 2, 2, 2)));
+
+        Assert.Equal(new Size(4, 4), source.Size);
+        Assert.Equal(new Size(2, 2), result.Size);
+        Assert.Equal(Color.Yellow.ToPixel<Rgba32>(), result[0, 0]);
+        Assert.Equal(Color.Green.ToPixel<Rgba32>(), result[1, 1]);
+    }
+
+    [Fact]
+    public void CloneAs_ListOfProcessors_AppliesToClonedFormat()
+    {
+        using Image<Rgb24> source = new(4, 4, Color.Blue.ToPixel<Rgb24>());
+        IImageProcessor crop = new SixLabors.ImageSharp.Processing.Processors.Transforms.CropProcessor(new Rectangle(1, 1, 2, 3), source.Size);
+
+        using Image<Bgra32> result = ((Image)source).CloneAs<Bgra32>(Configuration.Default, crop);
+
+        Assert.Equal(new Size(4, 4), source.Size);
+        Assert.Equal(new Size(2, 3), result.Size);
+        Assert.Equal(Color.Blue.ToPixel<Bgra32>(), result[0, 0]);
+    }
+
+    [Fact]
+    public void CloneAs_WhenNullSource_ThrowsArgumentNullException()
+    {
+        Image source = null;
+
+        Assert.Throws<ArgumentNullException>(() => source.CloneAs<Rgba32>(ctx => { }));
+        Assert.Throws<ArgumentNullException>(() => source.CloneAs<Rgba32>(this.processorDefinition));
+    }
+
+    [Fact]
+    public void CloneAs_WhenDisposed_Throws()
+    {
+        this.image.Dispose();
+        Image img = this.image;
+
+        CheckThrowsCorrectObjectDisposedException(
+            () => img.CloneAs<Bgra32>(x => x.ApplyProcessor(this.processorDefinition)));
+    }
+
     private static string GetExpectedExceptionText()
     {
         try

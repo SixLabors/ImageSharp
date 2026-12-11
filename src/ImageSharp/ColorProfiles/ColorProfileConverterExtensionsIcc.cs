@@ -218,7 +218,8 @@ internal static class ColorProfileConverterExtensionsIcc
         else
         {
             // The transform can fall back to AToB0. Black point detection needs a table for the selected intent or matrix and curve tags.
-            if (!IccConverterBase.SupportsBlackPointIntent(profile, intent))
+            if (!IccConverterBase.SupportsBlackPointIntent(profile, intent)
+                || (existingForward is null && !IccConverterBase.SupportsConversion(profile, true, intent)))
             {
                 black = Vector3.Zero;
                 return false;

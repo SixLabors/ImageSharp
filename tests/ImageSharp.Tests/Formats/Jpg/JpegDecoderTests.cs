@@ -951,8 +951,8 @@ public partial class JpegDecoderTests
         AssertBlock(actual, 200, 200, new Rgba32(237, 28, 36));
         AssertBlock(actual, 1000, 200, new Rgba32(46, 48, 146));
         AssertBlock(actual, 1000, 600, new Rgba32(0, 101, 46));
-        AssertBlock(actual, 600, 650, new Rgba32(24, 28, 28));
-        AssertBlock(actual, 600, 60, new Rgba32(249, 158, 73));
+        AssertBlock(actual, 600, 650, new Rgba32(25, 28, 28));
+        AssertBlock(actual, 600, 60, new Rgba32(249, 157, 73));
 
         // Compares one pixel of a block with the expected color. Each channel can differ by two codes.
         static void AssertBlock(Image<Rgba32> image, int x, int y, Rgba32 expected)

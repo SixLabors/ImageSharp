@@ -50,7 +50,7 @@ internal abstract partial class IccConverterBase
     /// <param name="profile">The device profile.</param>
     /// <param name="toPcs">Whether the transform converts device values to the PCS.</param>
     /// <param name="renderingIntent">The requested rendering intent.</param>
-    /// <returns>Whether the selected transform is a matrix and curve transform, or a table of a supported type.</returns>
+    /// <returns>Whether the selected transform is a matrix and curve transform, a gray curve transform, or a table of a supported type.</returns>
     public static bool SupportsConversion(IccProfile profile, bool toPcs, IccRenderingIntent renderingIntent)
     {
         // The selection of a table method looks at the tags of the two directions. The transform needs the tag of its direction.

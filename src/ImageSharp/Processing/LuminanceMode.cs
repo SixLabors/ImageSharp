@@ -4,9 +4,9 @@
 namespace SixLabors.ImageSharp.Processing;
 
 /// <summary>
-/// Enumerates the various types of defined grayscale filters.
+/// Enumerates the various types of defined luminance filters.
 /// </summary>
-public enum GrayscaleMode
+public enum LuminanceMode
 {
     /// <summary>
     /// ITU-R Recommendation BT.709

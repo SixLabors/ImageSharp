@@ -188,6 +188,26 @@ public static class KnownFilterMatrices
     * CreateSaturateFilter(1.1F) * CreateContrastFilter(1.33F);
 
     /// <summary>
+    /// Gets a filter that maps ITU-R BT.601 luminance to the alpha channel and clears the RGB channels.
+    /// </summary>
+    public static ColorMatrix LuminanceToAlphaBt601Filter { get; } = new()
+    {
+        M14 = .299F,
+        M24 = .587F,
+        M34 = .114F
+    };
+
+    /// <summary>
+    /// Gets a filter that maps ITU-R BT.709 luminance to the alpha channel and clears the RGB channels.
+    /// </summary>
+    public static ColorMatrix LuminanceToAlphaBt709Filter { get; } = new()
+    {
+        M14 = .2126F,
+        M24 = .7152F,
+        M34 = .0722F
+    };
+
+    /// <summary>
     /// Gets a filter recreating an old Polaroid camera effect.
     /// </summary>
     public static ColorMatrix PolaroidFilter { get; } = new()
@@ -259,12 +279,12 @@ public static class KnownFilterMatrices
     }
 
     /// <summary>
-    /// Create a grayscale filter matrix using the given amount using the formula as specified by ITU-R Recommendation BT.601.
+    /// Create a luminance filter matrix using the given amount and the formula specified by ITU-R Recommendation BT.601.
     /// <see href="https://en.wikipedia.org/wiki/Luma_%28video%29#Rec._601_luma_versus_Rec._709_luma_coefficients"/>
     /// </summary>
     /// <param name="amount">The proportion of the conversion. Must be between 0 and 1.</param>
     /// <returns>The <see cref="ColorMatrix"/></returns>
-    public static ColorMatrix CreateGrayscaleBt601Filter(float amount)
+    public static ColorMatrix CreateLuminanceBt601Filter(float amount)
     {
         Guard.MustBeBetweenOrEqualTo(amount, 0, 1F, nameof(amount));
         amount = 1F - amount;
@@ -287,12 +307,12 @@ public static class KnownFilterMatrices
     }
 
     /// <summary>
-    /// Create a grayscale filter matrix using the given amount using the formula as specified by ITU-R Recommendation BT.709.
+    /// Create a luminance filter matrix using the given amount and the formula specified by ITU-R Recommendation BT.709.
     /// <see href="https://en.wikipedia.org/wiki/Rec._709#Luma_coefficients"/>
     /// </summary>
     /// <param name="amount">The proportion of the conversion. Must be between 0 and 1.</param>
     /// <returns>The <see cref="ColorMatrix"/></returns>
-    public static ColorMatrix CreateGrayscaleBt709Filter(float amount)
+    public static ColorMatrix CreateLuminanceBt709Filter(float amount)
     {
         Guard.MustBeBetweenOrEqualTo(amount, 0, 1F, nameof(amount));
         amount = 1F - amount;
@@ -403,14 +423,13 @@ public static class KnownFilterMatrices
     /// </summary>
     /// <remarks>
     /// A value of 0 is completely un-saturated. A value of 1 leaves the input unchanged.
-    /// Other values are linear multipliers on the effect. Values of amount over 1 are allowed, providing super-saturated results
+    /// Other values are linear multipliers on the effect. Values over 1 provide super-saturated results,
+    /// and negative values invert chroma around luminance.
     /// </remarks>
-    /// <param name="amount">The proportion of the conversion. Must be greater than or equal to 0.</param>
+    /// <param name="amount">The proportion of the conversion.</param>
     /// <returns>The <see cref="ColorMatrix"/></returns>
     public static ColorMatrix CreateSaturateFilter(float amount)
     {
-        Guard.MustBeGreaterThanOrEqualTo(amount, 0, nameof(amount));
-
         // See https://cs.chromium.org/chromium/src/cc/paint/render_surface_filters.cc
         ColorMatrix m = default;
         m.M11 = .213F + (.787F * amount);

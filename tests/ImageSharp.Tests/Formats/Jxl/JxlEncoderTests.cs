@@ -1101,7 +1101,7 @@ public class JxlEncoderTests
             {
                 // The managed file is complete, so the source can supply the reference input. The public processing API makes the
                 // grayscale pixels. The reference encoder receives them unchanged; libjxl alone produces the expected output.
-                source.Mutate(x => x.Grayscale());
+                source.Mutate(x => x.Luminance());
             }
 
             // Luminance and lossy output do not reproduce the source pixels, and libjxl owns an independent conversion to the ICC

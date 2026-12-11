@@ -428,9 +428,8 @@ public class TiffDecoderTests : TiffDecoderBaseTester
         using Image<TPixel> image = provider.GetImage(TiffDecoder.Instance, options);
         image.DebugSave(provider);
 
-        // LittleCMS 2.19 generated the reference from the embedded profile to CompactSrgbV4Profile,
-        // using relative colorimetric intent without black-point compensation.
-        // Measured differences are at most one 8-bit channel value, totaling 0.000083% of the image.
+        // The reference converts the embedded profile to CompactSrgbV4Profile with relative colorimetric intent
+        // and black point compensation. It is equal to the LittleCMS 2.19 result of the main branch, except for one channel value.
         image.CompareToReferenceOutput(ImageComparer.TolerantPercentage(0.0001F), provider);
         Assert.Null(image.Metadata.IccProfile);
         Assert.Null(image.Frames.RootFrame.Metadata.IccProfile);

@@ -15,6 +15,11 @@ namespace SixLabors.ImageSharp.Formats.Jpeg.Components;
 internal abstract partial class JpegColorConverterBase
 {
     /// <summary>
+    /// The YCbCr converter of the same precision. The YccK models use it for their three chromatic planes.
+    /// </summary>
+    private JpegColorConverterBase yCbCrConverter;
+
+    /// <summary>
     /// Converts planar JPEG samples in <paramref name="values"/> to RGB in place with the selected ICC transform.
     /// </summary>
     /// <param name="configuration">The configuration instance to use for the conversion.</param>
@@ -86,24 +91,36 @@ internal abstract partial class JpegColorConverterBase
                 break;
 
             case JpegColorSpace.Ycck:
-                // Adobe-style JPEG YccK is inverted before its format-defined YccK-to-CMYK transform.
-                PackedInvertNormalizeInterleave4(c0, c1, c2, values.Component3, packed, this.MaximumValue);
-
-                ColorProfileConverter yccKConverter = new();
-                Span<Cmyk> yccKCmyk = MemoryMarshal.Cast<float, Cmyk>(packed);
-                yccKConverter.Convert<YccK, Cmyk>(MemoryMarshal.Cast<Cmyk, YccK>(yccKCmyk), yccKCmyk);
-                profileSourceIsCmyk = true;
-                break;
-
             case JpegColorSpace.TiffYccK:
-                // TIFF JPEG YccK is non-inverted, but otherwise uses the same YccK-to-CMYK transform.
-                PackedNormalizeInterleave4(c0, c1, c2, values.Component3, packed, this.MaximumValue);
+            {
+                // The YCbCr matrix codes the three chromatic components only. K is a device component and keeps its value.
+                // A conversion through RGB loses the CMYK separation of the image, because many CMYK values give one RGB value.
+                // The profile then gets ink values that the image does not contain.
+                // The planar YCbCr converter uses the integer chroma midpoint of the JPEG samples and changes the three lanes in place.
+                this.yCbCrConverter ??= GetConverter(JpegColorSpace.YCbCr, this.Precision);
+                this.yCbCrConverter.ConvertToRgbInPlace(in values);
 
-                ColorProfileConverter tiffYccKConverter = new();
-                Span<Cmyk> tiffYccKCmyk = MemoryMarshal.Cast<float, Cmyk>(packed);
-                tiffYccKConverter.Convert<YccK, Cmyk>(MemoryMarshal.Cast<Cmyk, YccK>(tiffYccKCmyk), tiffYccKCmyk);
+                // The three lanes are now in the range of 0 to 1. Change K to 1 - (K / maximum),
+                // so that one packer call with a maximum of 1 can interleave the four lanes.
+                Span<float> c3 = values.Component3;
+                TensorPrimitives_.Multiply(c3, -1F / this.MaximumValue, c3);
+                TensorPrimitives_.Add(c3, 1F, c3);
+
+                if (this.ColorSpace == JpegColorSpace.Ycck)
+                {
+                    // Adobe-style JPEG YccK stores the matrix of the CMY ink values and the complement of K.
+                    PackedNormalizeInterleave4(c0, c1, c2, c3, packed, 1F);
+                }
+                else
+                {
+                    // TIFF JPEG YccK stores the matrix of the CMY complements and K.
+                    // The inversion gives the CMY ink values and restores K.
+                    PackedInvertNormalizeInterleave4(c0, c1, c2, c3, packed, 1F);
+                }
+
                 profileSourceIsCmyk = true;
                 break;
+            }
         }
 
         Span<Rgb> rgb = MemoryMarshal.Cast<float, Rgb>(packed)[..length];
@@ -120,7 +137,7 @@ internal abstract partial class JpegColorConverterBase
         }
 
         // Only the packed RGB prefix is meaningful after four-component conversion; scatter it back to the
-        // decoder's three planar output buffers while leaving the fourth source component untouched.
+        // decoder's three planar output buffers. The decoder does not read the fourth component after this conversion.
         UnpackDeinterleave3(MemoryMarshal.Cast<float, Vector3>(packed)[..length], c0, c1, c2);
     }
 }

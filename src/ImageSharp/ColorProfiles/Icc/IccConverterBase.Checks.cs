@@ -11,6 +11,79 @@ namespace SixLabors.ImageSharp.ColorProfiles.Conversion.Icc;
 /// </summary>
 internal abstract partial class IccConverterBase
 {
+    /// <summary>
+    /// Checks for RGB matrix and curve tags or a grayscale curve tag.
+    /// </summary>
+    /// <param name="profile">The profile to check.</param>
+    /// <returns>Whether the profile has the tags, regardless of the selected transform.</returns>
+    public static bool IsMatrixShaper(IccProfile profile)
+        => profile.Header.DataColorSpace switch
+        {
+            IccColorSpaceType.Rgb => CheckMethodTrc(profile) == ConversionMethod.ColorTrc,
+            IccColorSpaceType.Gray => HasTag(profile, IccProfileTag.GrayTrc),
+            _ => false
+        };
+
+    /// <summary>
+    /// Checks if the profile can supply a black point for the selected intent.
+    /// </summary>
+    /// <param name="profile">The device profile.</param>
+    /// <param name="renderingIntent">The selected rendering intent.</param>
+    /// <returns>Whether the profile has a device-to-PCS table for the intent or has matrix and curve tags.</returns>
+    public static bool SupportsBlackPointIntent(IccProfile profile, IccRenderingIntent renderingIntent)
+    {
+        // ICC.1 gives one table tag for each intent. Absolute colorimetric intent uses the relative colorimetric table.
+        bool hasTable = renderingIntent switch
+        {
+            IccRenderingIntent.Perceptual => HasTag(profile, IccProfileTag.AToB0),
+            IccRenderingIntent.MediaRelativeColorimetric or IccRenderingIntent.AbsoluteColorimetric => HasTag(profile, IccProfileTag.AToB1),
+            IccRenderingIntent.Saturation => HasTag(profile, IccProfileTag.AToB2),
+            _ => false
+        };
+
+        return hasTable || IsMatrixShaper(profile);
+    }
+
+    /// <summary>
+    /// Checks if this converter can build the transform that the profile selects for an intent and a direction.
+    /// </summary>
+    /// <param name="profile">The device profile.</param>
+    /// <param name="toPcs">Whether the transform converts device values to the PCS.</param>
+    /// <param name="renderingIntent">The requested rendering intent.</param>
+    /// <returns>Whether the selected transform is a matrix and curve transform, or a table of a supported type.</returns>
+    public static bool SupportsConversion(IccProfile profile, bool toPcs, IccRenderingIntent renderingIntent)
+    {
+        // The selection of a table method looks at the tags of the two directions. The transform needs the tag of its direction.
+        IccProfileTag tag;
+        switch (GetConversionMethod(profile, renderingIntent))
+        {
+            case ConversionMethod.ColorTrc:
+                // The matrix columns must be XYZ values. Each curve must be a curve or a parametric curve.
+                return GetTag(profile, IccProfileTag.RedMatrixColumn) is IccXyzTagDataEntry
+                    && GetTag(profile, IccProfileTag.GreenMatrixColumn) is IccXyzTagDataEntry
+                    && GetTag(profile, IccProfileTag.BlueMatrixColumn) is IccXyzTagDataEntry
+                    && GetTag(profile, IccProfileTag.RedTrc) is IccCurveTagDataEntry or IccParametricCurveTagDataEntry
+                    && GetTag(profile, IccProfileTag.GreenTrc) is IccCurveTagDataEntry or IccParametricCurveTagDataEntry
+                    && GetTag(profile, IccProfileTag.BlueTrc) is IccCurveTagDataEntry or IccParametricCurveTagDataEntry;
+            case ConversionMethod.GrayTrc:
+                return GetTag(profile, IccProfileTag.GrayTrc) is IccCurveTagDataEntry or IccParametricCurveTagDataEntry;
+            case ConversionMethod.A0:
+                tag = toPcs ? IccProfileTag.AToB0 : IccProfileTag.BToA0;
+                break;
+            case ConversionMethod.A1:
+                tag = toPcs ? IccProfileTag.AToB1 : IccProfileTag.BToA1;
+                break;
+            case ConversionMethod.A2:
+                tag = toPcs ? IccProfileTag.AToB2 : IccProfileTag.BToA2;
+                break;
+            default:
+                // Multi process element tables are not supported.
+                return false;
+        }
+
+        return GetTag(profile, tag) is IccLut8TagDataEntry or IccLut16TagDataEntry or IccLutAToBTagDataEntry or IccLutBToATagDataEntry;
+    }
+
     private static ConversionMethod GetConversionMethod(IccProfile profile, IccRenderingIntent renderingIntent) => profile.Header.Class switch
     {
         IccProfileClass.InputDevice or

@@ -3,6 +3,7 @@
 
 using System.Numerics;
 using SixLabors.ImageSharp.ColorProfiles;
+using SixLabors.ImageSharp.ColorProfiles.Icc;
 using SixLabors.ImageSharp.Metadata.Profiles.Icc;
 using Wacton.Unicolour;
 using Wacton.Unicolour.Icc;
@@ -74,6 +75,52 @@ public class ColorProfileConverterTests(ITestOutputHelper testOutputHelper)
     /// </summary>
     /// <param name="targetFile">The destination profile, using either curves or a LUT.</param>
     /// <param name="tolerance">The normalized tolerance for differences in reference interpolation.</param>
+    /// <summary>
+    /// Verifies the decoding transform of two CMYK print profiles with and without black point compensation.
+    /// </summary>
+    /// <param name="compensateBlack">Whether to use black point compensation.</param>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void DecodingTransform_BlackPointCompensation_MatchesLittleCms(bool compensateBlack)
+    {
+        // The transicc tool of LittleCMS 2.19 gave the expected RGB values, with relative colorimetric intent and precalculation off.
+        // Use the existing 5e-4 bound for ICC output-curve approximation.
+        ApproximateFloatComparer comparer = new(5E-4F);
+
+        // An ICC v2 output profile. The ink inputs were (0, 0, 0, 100) and (0, 50, 100, 0) percent.
+        AssertTransform(
+            TestIccProfiles.Swop2006,
+            [new Cmyk(0F, 0F, 0F, 1F), new Cmyk(0F, .5F, 1F, 0F)],
+            compensateBlack
+                ? [new Vector4(.1623211801F, .1506255865F, .1555172056F, 1F), new Vector4(.9735323191F, .5876750350F, .1470931470F, 1F)]
+                : [new Vector4(.2158472985F, .2075308859F, .2109746188F, 1F), new Vector4(.9739651084F, .5974054337F, .2050751001F, 1F)]);
+
+        // An ICC v4 output profile. The ink inputs were (0, 0, 0, 100) and (60, 40, 40, 100) percent.
+        AssertTransform(
+            TestIccProfiles.Cgats21,
+            [new Cmyk(0F, 0F, 0F, 1F), new Cmyk(.6F, .4F, .4F, 1F)],
+            compensateBlack
+                ? [new Vector4(.116963F, .116804F, .108888F, 1F), new Vector4(.026576F, .052471F, .047796F, 1F)]
+                : [new Vector4(.146508F, .146382F, .140150F, 1F), new Vector4(.086668F, .100939F, .098230F, 1F)]);
+
+        // Converts the samples from the profile to sRGB and compares them with the expected values.
+        void AssertTransform(string name, Cmyk[] samples, Vector4[] expected)
+        {
+            IccProfile profile = TestIccProfiles.GetProfile(name).DeepClone();
+            profile.Header.RenderingIntent = IccRenderingIntent.MediaRelativeColorimetric;
+
+            ColorProfileConverterExtensionsIcc.IccTransform transform = new(profile, CompactSrgbV4Profile.Profile, compensateBlack);
+            Rgb[] actual = new Rgb[samples.Length];
+            transform.Convert<Cmyk, Rgb>(samples, actual, Configuration.Default.MemoryAllocator);
+
+            for (int i = 0; i < actual.Length; i++)
+            {
+                Assert.Equal(expected[i], actual[i].ToScaledVector4(), comparer);
+            }
+        }
+    }
+
     [Theory]
     [InlineData(TestIccProfiles.StandardRgbV2, 0.0005)]
     [InlineData(TestIccProfiles.StandardRgbV4, 1D / ushort.MaxValue)] // One 16-bit LUT code value for float versus double interpolation.

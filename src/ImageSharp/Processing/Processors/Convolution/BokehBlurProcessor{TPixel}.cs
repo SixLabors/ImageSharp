@@ -1,6 +1,7 @@
 // Copyright (c) Six Labors.
 // Licensed under the Six Labors Split License.
 
+using System.Buffers;
 using System.Numerics;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
@@ -22,29 +23,13 @@ namespace SixLabors.ImageSharp.Processing.Processors.Convolution;
 internal class BokehBlurProcessor<TPixel> : ImageProcessor<TPixel>
     where TPixel : unmanaged, IPixel<TPixel>
 {
-    /// <summary>
-    /// The gamma highlight factor to use when applying the effect
-    /// </summary>
     private readonly float gamma;
-
-    /// <summary>
-    /// The normalized source color range used by the shared gamma compander.
-    /// </summary>
     private readonly PixelColorRange colorRange;
-
-    /// <summary>
-    /// The size of each complex convolution kernel.
-    /// </summary>
+    private readonly int radius;
     private readonly int kernelSize;
-
-    /// <summary>
-    /// The kernel parameters to use for the current instance (a: X, b: Y, A: Z, B: W)
-    /// </summary>
+    private readonly BorderWrappingMode borderWrapModeX;
+    private readonly BorderWrappingMode borderWrapModeY;
     private readonly Vector4[] kernelParameters;
-
-    /// <summary>
-    /// The kernel components for the current instance
-    /// </summary>
     private readonly Complex64[][] kernels;
 
     /// <summary>
@@ -58,12 +43,14 @@ internal class BokehBlurProcessor<TPixel> : ImageProcessor<TPixel>
         : base(configuration, source, sourceRectangle)
     {
         this.gamma = definition.Gamma;
+        this.radius = definition.Radius;
         this.kernelSize = (definition.Radius * 2) + 1;
+        this.borderWrapModeX = definition.BorderWrapModeX;
+        this.borderWrapModeY = definition.BorderWrapModeY;
 
         PixelTypeInfo pixelInfo = TPixel.GetPixelTypeInfo();
         this.colorRange = pixelInfo.ColorRange;
 
-        // Get the bokeh blur data
         BokehBlurKernelData data = BokehBlurKernelDataProvider.GetBokehBlurKernelData(
             definition.Radius,
             this.kernelSize,
@@ -74,77 +61,73 @@ internal class BokehBlurProcessor<TPixel> : ImageProcessor<TPixel>
     }
 
     /// <summary>
-    /// Gets the complex kernels to use to apply the blur for the current instance
+    /// Gets the complex kernels to use to apply the blur for the current instance.
     /// </summary>
     public IReadOnlyList<Complex64[]> Kernels => this.kernels;
 
     /// <summary>
-    /// Gets the kernel parameters used to compute the pixel values from each complex pixel
+    /// Gets the kernel parameters used to compute the pixel values from each complex pixel.
     /// </summary>
     public IReadOnlyList<Vector4> KernelParameters => this.kernelParameters;
 
     /// <inheritdoc/>
     protected override void OnFrameApply(ImageFrame<TPixel> source)
     {
-        Rectangle sourceRectangle = Rectangle.Intersect(this.SourceRectangle, source.Bounds);
+        Rectangle interest = Rectangle.Intersect(this.SourceRectangle, source.Bounds);
+        if (interest.Width == 0 || interest.Height == 0)
+        {
+            return;
+        }
 
-        // Each row holds two image-width planes: [gamma-expanded input | accumulated output].
-        // The input stays unchanged until all kernel components finish. The output accumulates their contributions.
-        // GetRegion creates non-owning views into colorBuffer.
-        // Only the processing rectangle is initialized; the sampling map keeps every convolution read inside it.
-        using Buffer2D<Vector4> colorBuffer = this.Configuration.MemoryAllocator.Allocate2D<Vector4>(source.Width * 2, source.Height);
-        Buffer2DRegion<Vector4> exposedValues = colorBuffer.GetRegion(0, 0, source.Width, source.Height);
-        Buffer2DRegion<Vector4> outputValues = colorBuffer.GetRegion(source.Width, 0, source.Width, source.Height);
+        // Size all three float planes compactly to interest.Size so every row starts at column zero and
+        // sub-rectangle processing does not allocate memory for untouched pixels.
+        using Buffer2D<Vector4> exposedValues = this.Configuration.MemoryAllocator.Allocate2D<Vector4>(interest.Size);
+        using Buffer2D<Vector4> outputValues = this.Configuration.MemoryAllocator.Allocate2D<Vector4>(interest.Size);
+        using Buffer2D<Vector4> horizontalValues = this.Configuration.MemoryAllocator.Allocate2D<Vector4>(interest.Size);
 
         ApplyGammaExposureRowOperation exposure = new(
-            sourceRectangle,
+            this.Configuration,
+            interest,
             source.PixelBuffer,
             exposedValues,
             outputValues,
-            this.Configuration,
             this.gamma,
             this.colorRange);
 
-        ParallelRowIterator.IterateRows(this.Configuration, sourceRectangle, in exposure);
-        this.OnFrameApplyCore(exposedValues, sourceRectangle, this.Configuration, outputValues);
+        ParallelRowIterator.IterateRows(this.Configuration, interest, in exposure);
+
+        this.OnFrameApplyCore(exposedValues, horizontalValues, outputValues);
 
         ApplyInverseGammaExposureRowOperation inverse = new(
-            sourceRectangle,
+            this.Configuration,
+            interest,
             source.PixelBuffer,
             outputValues,
-            this.Configuration,
             this.gamma,
             this.colorRange);
 
-        ParallelRowIterator.IterateRows(this.Configuration, sourceRectangle, in inverse);
+        ParallelRowIterator.IterateRows(this.Configuration, interest, in inverse);
     }
 
     /// <summary>
-    /// Evaluates each complex kernel as two real separable convolutions and accumulates their contributions.
+    /// Evaluates each complex kernel as two real separable convolutions and accumulates their weighted contributions.
     /// </summary>
-    /// <param name="exposedValues">The associated, gamma-expanded float colors shared by every kernel component.</param>
-    /// <param name="sourceRectangle">The processing rectangle in image coordinates.</param>
-    /// <param name="configuration">The memory allocation and parallel processing configuration.</param>
-    /// <param name="outputValues">The initially zeroed float output plane, separate from the input plane in the same allocation.</param>
+    /// <param name="exposedValues">The compact gamma-expanded source float plane.</param>
+    /// <param name="horizontalValues">The scratch float plane overwritten by each horizontal pass.</param>
+    /// <param name="outputValues">The output float plane accumulating weighted component contributions.</param>
     private void OnFrameApplyCore(
-        Buffer2DRegion<Vector4> exposedValues,
-        Rectangle sourceRectangle,
-        Configuration configuration,
-        Buffer2DRegion<Vector4> outputValues)
+        Buffer2D<Vector4> exposedValues,
+        Buffer2D<Vector4> horizontalValues,
+        Buffer2D<Vector4> outputValues)
     {
-        // Standard two-pass convolution stores its horizontal results in TPixel.
-        // Bokeh must retain signed RGB and alpha intermediates until all weighted kernel contributions are accumulated.
-        // Keep those values as floats to avoid pixel-format rounding or clamping between passes.
+        Rectangle localBounds = new(0, 0, exposedValues.Width, exposedValues.Height);
+        int width = exposedValues.Width;
 
-        // This scratch buffer holds either horizontal sum, Ha or Hb. Every pass overwrites its processed pixels.
-        // Together with the input and output planes, image storage uses 48 bytes per pixel.
-        using Buffer2D<Vector4> horizontalValues = configuration.MemoryAllocator.Allocate2D<Vector4>(exposedValues.Size);
-
-        // Both convolution directions use the same kernel size and processing rectangle.
-        // Build their clamped sampling offsets once and share them across all components.
-        using KernelSamplingMap mapXY = new(configuration.MemoryAllocator);
-
-        mapXY.BuildSamplingOffsetMap(this.kernelSize, this.kernelSize, sourceRectangle);
+        using IMemoryOwner<float> kernelBuffer = this.Configuration.MemoryAllocator.Allocate<float>(this.kernelSize * 2);
+        Memory<float> horizontalKernelMemory = kernelBuffer.Memory[..this.kernelSize];
+        Memory<float> verticalKernelMemory = kernelBuffer.Memory.Slice(this.kernelSize, this.kernelSize);
+        Span<float> horizontalKernel = horizontalKernelMemory.Span;
+        Span<float> verticalKernel = verticalKernelMemory.Span;
 
         ref Complex64[] baseRef = ref MemoryMarshal.GetReference(this.kernels.AsSpan());
         ref Vector4 paramsRef = ref MemoryMarshal.GetReference(this.kernelParameters.AsSpan());
@@ -156,76 +139,88 @@ internal class BokehBlurProcessor<TPixel> : ImageProcessor<TPixel>
 
             // Let a and b be the real and imaginary kernel coefficients, and Ha and Hb their horizontal sums.
             // The weighted complex result is z*Re + w*Im:
-            // z*(a*Ha - b*Hb) + w*(a*Hb + b*Ha) = (z*a + w*b)*Ha + (w*a - z*b)*Hb.
-            // Evaluate the two terms separately so one float image can hold either Ha or Hb.
+            //   z*(a*Ha - b*Hb) + w*(a*Hb + b*Ha) = (z*a + w*b)*Ha + (w*a - z*b)*Hb.
+            // Precompute the two scalar 1D kernels outside the pixel loops and reuse ConvolutionOperators directly.
             for (int kernelOffset = 0; kernelOffset < 2; kernelOffset++)
             {
-                BokehBlurProcessor.FirstPassConvolutionRowOperation horizontalOperation = new(
-                    sourceRectangle,
-                    horizontalValues,
-                    exposedValues,
-                    mapXY,
-                    kernel,
-                    kernelOffset);
-
-                ParallelRowIterator.IterateRows(configuration, sourceRectangle, in horizontalOperation);
-
                 float realWeight = kernelOffset == 0 ? parameters.Z : parameters.W;
                 float imaginaryWeight = kernelOffset == 0 ? parameters.W : -parameters.Z;
 
-                BokehBlurProcessor.SecondPassConvolutionRowOperation verticalOperation = new(
-                    sourceRectangle,
-                    outputValues,
-                    horizontalValues,
-                    mapXY,
-                    kernel,
-                    realWeight,
-                    imaginaryWeight);
+                for (int t = 0; t < this.kernelSize; t++)
+                {
+                    Complex64 c = kernel[t];
+                    horizontalKernel[t] = kernelOffset == 0 ? c.Real : c.Imaginary;
+                    verticalKernel[t] = (realWeight * c.Real) + (imaginaryWeight * c.Imaginary);
+                }
 
-                // Each iterator completes before returning. Finish every vertical read before reusing horizontalValues.
-                ParallelRowIterator.IterateRows(configuration, sourceRectangle, in verticalOperation);
+                BokehBlurProcessor.HorizontalPassOperation horizontalOperation = new(
+                    exposedValues,
+                    horizontalValues,
+                    width,
+                    horizontalKernelMemory,
+                    this.radius,
+                    this.borderWrapModeX);
+
+                ParallelRowIterator.IterateRowIntervals<BokehBlurProcessor.HorizontalPassOperation, Vector4>(
+                    this.Configuration,
+                    localBounds,
+                    in horizontalOperation);
+
+                BokehBlurProcessor.VerticalAccumulateOperation verticalOperation = new(
+                    this.Configuration.MemoryAllocator,
+                    horizontalValues,
+                    outputValues,
+                    width,
+                    verticalKernelMemory,
+                    this.radius,
+                    this.borderWrapModeY);
+
+                ParallelRowIterator.IterateRowIntervals(
+                    this.Configuration,
+                    localBounds,
+                    in verticalOperation);
             }
         }
     }
 
     /// <summary>
-    /// Converts source pixels to associated float colors, applies gamma once, and clears the output plane.
+    /// Converts source pixels to associated float colors, applies gamma once, and clears the compact output plane.
     /// </summary>
     private readonly struct ApplyGammaExposureRowOperation : IRowOperation
     {
+        private readonly Configuration configuration;
         private readonly Rectangle bounds;
         private readonly Buffer2D<TPixel> sourcePixels;
-        private readonly Buffer2DRegion<Vector4> targetValues;
-        private readonly Buffer2DRegion<Vector4> outputValues;
-        private readonly Configuration configuration;
+        private readonly Buffer2D<Vector4> exposedValues;
+        private readonly Buffer2D<Vector4> outputValues;
         private readonly float gamma;
         private readonly PixelColorRange colorRange;
 
         /// <summary>
         /// Initializes a new instance of the <see cref="ApplyGammaExposureRowOperation"/> struct.
         /// </summary>
-        /// <param name="bounds">The processed rectangle.</param>
-        /// <param name="sourcePixels">The original pixels, which remain unchanged until the final output conversion.</param>
-        /// <param name="targetValues">The input plane for associated, gamma-expanded colors.</param>
-        /// <param name="outputValues">The separate output plane to clear before accumulating convolution results.</param>
-        /// <param name="configuration">The pixel conversion configuration.</param>
-        /// <param name="gamma">The expansion exponent.</param>
-        /// <param name="colorRange">The source and result color range.</param>
+        /// <param name="configuration">The pixel-conversion configuration.</param>
+        /// <param name="bounds">The processing rectangle in frame coordinates.</param>
+        /// <param name="sourcePixels">The unmodified source pixel buffer.</param>
+        /// <param name="exposedValues">The compact destination plane for associated gamma-expanded vectors.</param>
+        /// <param name="outputValues">The compact output plane cleared before accumulating components.</param>
+        /// <param name="gamma">The gamma highlight factor.</param>
+        /// <param name="colorRange">The normalized pixel color range.</param>
         [MethodImpl(InliningOptions.ShortMethod)]
         public ApplyGammaExposureRowOperation(
+            Configuration configuration,
             Rectangle bounds,
             Buffer2D<TPixel> sourcePixels,
-            Buffer2DRegion<Vector4> targetValues,
-            Buffer2DRegion<Vector4> outputValues,
-            Configuration configuration,
+            Buffer2D<Vector4> exposedValues,
+            Buffer2D<Vector4> outputValues,
             float gamma,
             PixelColorRange colorRange)
         {
+            this.configuration = configuration;
             this.bounds = bounds;
             this.sourcePixels = sourcePixels;
-            this.targetValues = targetValues;
+            this.exposedValues = exposedValues;
             this.outputValues = outputValues;
-            this.configuration = configuration;
             this.gamma = gamma;
             this.colorRange = colorRange;
         }
@@ -234,53 +229,50 @@ internal class BokehBlurProcessor<TPixel> : ImageProcessor<TPixel>
         [MethodImpl(InliningOptions.ShortMethod)]
         public void Invoke(int y)
         {
+            int localY = y - this.bounds.Y;
             ReadOnlySpan<TPixel> sourceRow = this.sourcePixels.DangerousGetRowSpan(y).Slice(this.bounds.X, this.bounds.Width);
-            Span<Vector4> targetRow = this.targetValues.DangerousGetRowSpan(y).Slice(this.bounds.X, this.bounds.Width);
+            Span<Vector4> targetRow = this.exposedValues.DangerousGetRowSpan(localY);
 
-            // Associate before gamma, then retain the float result for every kernel component.
-            // The shared compander selects the curve path and bounds RGB while retaining alpha.
             PixelOperations<TPixel>.Instance.ToAssociatedScaledVector4(this.configuration, sourceRow, targetRow);
             GammaCompanding.Expand(targetRow, this.gamma, this.colorRange);
-
-            // Clear only output pixels that the vertical passes will accumulate. The input plane remains untouched.
-            this.outputValues.DangerousGetRowSpan(y).Slice(this.bounds.X, this.bounds.Width).Clear();
+            this.outputValues.DangerousGetRowSpan(localY).Clear();
         }
     }
 
     /// <summary>
-    /// Applies inverse gamma to the accumulated float output and converts it to the destination pixel format.
+    /// Applies inverse gamma to the accumulated float output and packs back into <c>targetPixels</c>.
     /// </summary>
     private readonly struct ApplyInverseGammaExposureRowOperation : IRowOperation
     {
+        private readonly Configuration configuration;
         private readonly Rectangle bounds;
         private readonly Buffer2D<TPixel> targetPixels;
-        private readonly Buffer2DRegion<Vector4> sourceValues;
-        private readonly Configuration configuration;
+        private readonly Buffer2D<Vector4> sourceValues;
         private readonly float gamma;
         private readonly PixelColorRange colorRange;
 
         /// <summary>
         /// Initializes a new instance of the <see cref="ApplyInverseGammaExposureRowOperation"/> struct.
         /// </summary>
-        /// <param name="bounds">The processed rectangle.</param>
-        /// <param name="targetPixels">The destination pixels.</param>
-        /// <param name="sourceValues">The accumulated float output plane.</param>
-        /// <param name="configuration">The pixel conversion configuration.</param>
-        /// <param name="gamma">The gamma value whose inverse compresses the samples.</param>
-        /// <param name="colorRange">The source and result color range.</param>
+        /// <param name="configuration">The pixel-conversion configuration.</param>
+        /// <param name="bounds">The processing rectangle in frame coordinates.</param>
+        /// <param name="targetPixels">The destination frame pixel buffer.</param>
+        /// <param name="sourceValues">The compact accumulated float output plane.</param>
+        /// <param name="gamma">The gamma highlight factor.</param>
+        /// <param name="colorRange">The normalized pixel color range.</param>
         [MethodImpl(InliningOptions.ShortMethod)]
         public ApplyInverseGammaExposureRowOperation(
+            Configuration configuration,
             Rectangle bounds,
             Buffer2D<TPixel> targetPixels,
-            Buffer2DRegion<Vector4> sourceValues,
-            Configuration configuration,
+            Buffer2D<Vector4> sourceValues,
             float gamma,
             PixelColorRange colorRange)
         {
+            this.configuration = configuration;
             this.bounds = bounds;
             this.targetPixels = targetPixels;
             this.sourceValues = sourceValues;
-            this.configuration = configuration;
             this.gamma = gamma;
             this.colorRange = colorRange;
         }
@@ -290,7 +282,7 @@ internal class BokehBlurProcessor<TPixel> : ImageProcessor<TPixel>
         public void Invoke(int y)
         {
             Span<TPixel> targetRow = this.targetPixels.DangerousGetRowSpan(y).Slice(this.bounds.X, this.bounds.Width);
-            Span<Vector4> sourceRow = this.sourceValues.DangerousGetRowSpan(y).Slice(this.bounds.X, this.bounds.Width);
+            Span<Vector4> sourceRow = this.sourceValues.DangerousGetRowSpan(y - this.bounds.Y);
 
             GammaCompanding.Compress(sourceRow, this.gamma, this.colorRange);
             PixelOperations<TPixel>.Instance.FromAssociatedScaledVector4Destructive(this.configuration, sourceRow, targetRow);

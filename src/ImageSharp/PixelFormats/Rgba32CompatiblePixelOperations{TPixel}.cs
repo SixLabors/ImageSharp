@@ -46,7 +46,17 @@ internal abstract class Rgba32CompatiblePixelOperations<TPixel> : PixelOperation
     /// <inheritdoc />
     public override void ToAssociatedVector4(Configuration configuration, ReadOnlySpan<TPixel> source, Span<Vector4> destination)
     {
-        if (TPixel.GetPixelTypeInfo().AlphaRepresentation == PixelAlphaRepresentation.Associated)
+        PixelAlphaRepresentation alphaRepresentation = TPixel.GetPixelTypeInfo().AlphaRepresentation;
+
+        if (alphaRepresentation == PixelAlphaRepresentation.None)
+        {
+            // Formats without alpha supply opaque output, so the associated vectors are the straight vectors.
+            this.ToUnassociatedVector4(configuration, source, destination);
+
+            return;
+        }
+
+        if (alphaRepresentation == PixelAlphaRepresentation.Associated)
         {
             this.Unpack<PixelFormats.PixelOperations.NoAlphaOperator>(configuration, source, destination, false);
         }
@@ -72,8 +82,11 @@ internal abstract class Rgba32CompatiblePixelOperations<TPixel> : PixelOperation
     /// <inheritdoc />
     internal override void ToAssociatedScaledVector4<TAlpha>(Configuration configuration, ReadOnlySpan<TPixel> source, Span<Vector4> destination)
     {
-        // Associated bytes are already associated scaled vectors after normalization. Straight bytes need association first.
-        if (TPixel.GetPixelTypeInfo().AlphaRepresentation == PixelAlphaRepresentation.Associated)
+        PixelAlphaRepresentation alphaRepresentation = TPixel.GetPixelTypeInfo().AlphaRepresentation;
+
+        // Associated and opaque bytes are already associated scaled vectors after normalization. Straight bytes need association first.
+        if (alphaRepresentation == PixelAlphaRepresentation.Associated
+            || (alphaRepresentation == PixelAlphaRepresentation.None && source.Length >= Vector4ConversionThreshold))
         {
             this.Unpack<TAlpha>(configuration, source, destination, false);
         }

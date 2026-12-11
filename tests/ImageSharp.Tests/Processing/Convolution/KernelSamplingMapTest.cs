@@ -430,16 +430,28 @@ public class KernelSamplingMapTest
         int[] xExpected,
         int[] yExpected)
     {
-        // Arrange
-        KernelSamplingMap map = new(Configuration.Default.MemoryAllocator);
+        int anchorX = kernelSize.Width >> 1;
+        int anchorY = kernelSize.Height >> 1;
+        int[] xOffsets = new int[bounds.Width * kernelSize.Width];
+        int[] yOffsets = new int[bounds.Height * kernelSize.Height];
 
-        // Act
-        map.BuildSamplingOffsetMap(kernelSize.Height, kernelSize.Width, bounds, xBorderMode, yBorderMode);
+        for (int x = 0; x < bounds.Width; x++)
+        {
+            for (int kx = 0; kx < kernelSize.Width; kx++)
+            {
+                xOffsets[(x * kernelSize.Width) + kx] = bounds.X + ConvolutionBorder.MapIndex(x - anchorX + kx, bounds.Width, xBorderMode);
+            }
+        }
 
-        // Assert
-        int[] xOffsets = [.. map.GetColumnOffsetSpan()];
+        for (int y = 0; y < bounds.Height; y++)
+        {
+            for (int ky = 0; ky < kernelSize.Height; ky++)
+            {
+                yOffsets[(y * kernelSize.Height) + ky] = bounds.Y + ConvolutionBorder.MapIndex(y - anchorY + ky, bounds.Height, yBorderMode);
+            }
+        }
+
         Assert.Equal(xExpected, xOffsets);
-        int[] yOffsets = [.. map.GetRowOffsetSpan()];
         Assert.Equal(yExpected, yOffsets);
     }
 }

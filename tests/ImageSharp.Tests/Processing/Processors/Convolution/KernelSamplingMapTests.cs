@@ -28,24 +28,47 @@ public class KernelSamplingMapTests
 
     [Theory]
     [MemberData(nameof(BoundsSmallerThanKernel))]
-    public void BuildSamplingOffsetMap_BoundsSmallerThanKernelRadius_OffsetsStayInBounds(BorderWrappingMode mode, int width, int height)
+    public void MapIndex_BoundsSmallerThanKernelRadius_StaysInBoundsOrSentinelForNone(BorderWrappingMode mode, int width, int height)
     {
         // A 61-tap kernel has radius 30, so these bounds are covered entirely by the border
         // regions and offsets can overshoot the bounds by more than one sampling extent.
         const int kernelSize = 61;
-        Rectangle bounds = new(100, 200, width, height);
+        const int radius = kernelSize >> 1;
 
-        using KernelSamplingMap map = new(Configuration.Default.MemoryAllocator);
-        map.BuildSamplingOffsetMap(kernelSize, kernelSize, bounds, mode, mode);
-
-        foreach (int x in map.GetColumnOffsetSpan())
+        for (int x = 0; x < width; x++)
         {
-            Assert.InRange(x, bounds.Left, bounds.Right - 1);
+            for (int kx = 0; kx < kernelSize; kx++)
+            {
+                int raw = x - radius + kx;
+                int mapped = ConvolutionBorder.MapIndex(raw, width, mode);
+
+                if (mode == BorderWrappingMode.None && (raw < 0 || raw >= width))
+                {
+                    Assert.Equal(-1, mapped);
+                }
+                else
+                {
+                    Assert.InRange(mapped, 0, width - 1);
+                }
+            }
         }
 
-        foreach (int y in map.GetRowOffsetSpan())
+        for (int y = 0; y < height; y++)
         {
-            Assert.InRange(y, bounds.Top, bounds.Bottom - 1);
+            for (int ky = 0; ky < kernelSize; ky++)
+            {
+                int raw = y - radius + ky;
+                int mapped = ConvolutionBorder.MapIndex(raw, height, mode);
+
+                if (mode == BorderWrappingMode.None && (raw < 0 || raw >= height))
+                {
+                    Assert.Equal(-1, mapped);
+                }
+                else
+                {
+                    Assert.InRange(mapped, 0, height - 1);
+                }
+            }
         }
     }
 }

@@ -123,7 +123,7 @@ internal readonly partial struct ResizeKernel
             // 4 kernels in each step.
             for (; x + 4 <= total; x += 4)
             {
-                Vector512HorizontalOperator.Apply(
+                HorizontalOperator.Invoke(
                     ref Unsafe.Add(ref kernels, x),
                     ref weights,
                     ref pixels0,
@@ -142,7 +142,7 @@ internal readonly partial struct ResizeKernel
             // 2 kernels in each step. With Vector512, this loop does at most 1 step, for the remainder of 2 or 3 kernels.
             for (; x + 2 <= total; x += 2)
             {
-                Vector256HorizontalOperator.Apply(
+                HorizontalOperator.Invoke(
                     ref Unsafe.Add(ref kernels, x),
                     ref weights,
                     ref pixels0,
@@ -159,7 +159,7 @@ internal readonly partial struct ResizeKernel
         // 1 kernel in each step. With Vector256, this loop does at most 1 step, for the last odd kernel.
         for (; x < total; x++)
         {
-            Vector128HorizontalOperator.Apply(
+            HorizontalOperator.Invoke(
                 ref Unsafe.Add(ref kernels, x),
                 ref weights,
                 ref pixels0,
@@ -193,7 +193,8 @@ internal readonly partial struct ResizeKernel
         {
             for (; x + 4 <= total; x += 4)
             {
-                Vector512VerticalOperator.Apply(ref weights, ref Unsafe.Add(ref rows, x * 4), rowStride, length).StoreUnsafe(ref destination, x * 4);
+                VerticalOperator.Invoke(ref weights, ref Unsafe.Add(ref rows, x * 4), rowStride, length, out Vector512<float> result);
+                result.StoreUnsafe(ref destination, x * 4);
             }
         }
 
@@ -201,20 +202,25 @@ internal readonly partial struct ResizeKernel
         {
             for (; x + 2 <= total; x += 2)
             {
-                Vector256VerticalOperator.Apply(ref weights, ref Unsafe.Add(ref rows, x * 4), rowStride, length).StoreUnsafe(ref destination, x * 4);
+                VerticalOperator.Invoke(ref weights, ref Unsafe.Add(ref rows, x * 4), rowStride, length, out Vector256<float> result);
+                result.StoreUnsafe(ref destination, x * 4);
             }
         }
 
         for (; x < total; x++)
         {
-            Vector128VerticalOperator.Apply(ref weights, ref Unsafe.Add(ref rows, x * 4), rowStride, length).StoreUnsafe(ref destination, x * 4);
+            VerticalOperator.Invoke(ref weights, ref Unsafe.Add(ref rows, x * 4), rowStride, length, out Vector128<float> result);
+            result.StoreUnsafe(ref destination, x * 4);
         }
     }
 
     /// <summary>
-    /// Convolves 4 kernels on 2 source rows, and returns 4 destination pixels of each row in one <see cref="Vector512{T}"/>.
+    /// Convolves horizontal resize kernels on 2 source rows across SIMD widths.
     /// </summary>
-    public readonly struct Vector512HorizontalOperator
+    /// <remarks>
+    /// The <see cref="Vector128{T}"/> overload also serves the path without hardware acceleration.
+    /// </remarks>
+    public readonly struct HorizontalOperator
     {
         /// <summary>
         /// Convolves the 4 kernels that start at <paramref name="kernels"/> on both source rows.
@@ -227,7 +233,7 @@ internal readonly partial struct ResizeKernel
         /// <param name="result0">The 4 destination pixels of the first row.</param>
         /// <param name="result1">The 4 destination pixels of the second row.</param>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        public static void Apply(
+        public static void Invoke(
             ref ResizeKernel kernels,
             ref float weights,
             ref float pixels0,
@@ -294,43 +300,6 @@ internal readonly partial struct ResizeKernel
         }
 
         /// <summary>
-        /// Adds the 4 partial sums of each of 4 kernels, and puts the pixel of kernel K in 128-bit lane K.
-        /// </summary>
-        /// <param name="sum0">The partial sums [p0 | p1 | p2 | p3] of kernel 0.</param>
-        /// <param name="sum1">The partial sums of kernel 1.</param>
-        /// <param name="sum2">The partial sums of kernel 2.</param>
-        /// <param name="sum3">The partial sums of kernel 3.</param>
-        /// <returns>The 4 destination pixels, (p0 + p2) + (p1 + p3) of each kernel.</returns>
-        [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        private static Vector512<float> Reduce(Vector512<float> sum0, Vector512<float> sum1, Vector512<float> sum2, Vector512<float> sum3)
-        {
-            // Reduce and transpose in 2 stages. Shuffle4x128(a, b, control) takes destination lanes 0 and 1 from a,
-            // and lanes 2 and 3 from b. Each 2-bit field of control selects one source lane.
-            //
-            // Stage 1. MMShuffle1010 selects lanes [0, 1] of each source, and MMShuffle3232 selects lanes [2, 3]:
-            //   [p00 | p01 | p10 | p11] + [p02 | p03 | p12 | p13]
-            //   sum01 = [p00 + p02 | p01 + p03 | p10 + p12 | p11 + p13]
-            // sum23 is the same for kernels 2 and 3.
-            Vector512<float> sum01 = Vector512_.Shuffle4x128(sum0.AsInt32(), sum1.AsInt32(), SimdUtils.Shuffle.MMShuffle1010).AsSingle()
-                + Vector512_.Shuffle4x128(sum0.AsInt32(), sum1.AsInt32(), SimdUtils.Shuffle.MMShuffle3232).AsSingle();
-            Vector512<float> sum23 = Vector512_.Shuffle4x128(sum2.AsInt32(), sum3.AsInt32(), SimdUtils.Shuffle.MMShuffle1010).AsSingle()
-                + Vector512_.Shuffle4x128(sum2.AsInt32(), sum3.AsInt32(), SimdUtils.Shuffle.MMShuffle3232).AsSingle();
-
-            // Stage 2. MMShuffle2020 selects lanes [0, 2] of each source, and MMShuffle3131 selects lanes [1, 3]:
-            //   [k0 (p0 + p2) | k1 (p0 + p2) | k2 (p0 + p2) | k3 (p0 + p2)]
-            // + [k0 (p1 + p3) | k1 (p1 + p3) | k2 (p1 + p3) | k3 (p1 + p3)]
-            // Lane K of the result is destination pixel K, (p0 + p2) + (p1 + p3) of kernel K.
-            return Vector512_.Shuffle4x128(sum01.AsInt32(), sum23.AsInt32(), SimdUtils.Shuffle.MMShuffle2020).AsSingle()
-                + Vector512_.Shuffle4x128(sum01.AsInt32(), sum23.AsInt32(), SimdUtils.Shuffle.MMShuffle3131).AsSingle();
-        }
-    }
-
-    /// <summary>
-    /// Convolves 2 kernels on 2 source rows, and returns 2 destination pixels of each row in one <see cref="Vector256{T}"/>.
-    /// </summary>
-    public readonly struct Vector256HorizontalOperator
-    {
-        /// <summary>
         /// Convolves the 2 kernels that start at <paramref name="kernels"/> on both source rows.
         /// </summary>
         /// <param name="kernels">The first of the 2 kernels.</param>
@@ -341,7 +310,7 @@ internal readonly partial struct ResizeKernel
         /// <param name="result0">The 2 destination pixels of the first row.</param>
         /// <param name="result1">The 2 destination pixels of the second row.</param>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        public static void Apply(
+        public static void Invoke(
             ref ResizeKernel kernels,
             ref float weights,
             ref float pixels0,
@@ -393,30 +362,6 @@ internal readonly partial struct ResizeKernel
         }
 
         /// <summary>
-        /// Adds the partial sums of each of 2 kernels, and puts the pixel of kernel K in 128-bit lane K.
-        /// </summary>
-        /// <param name="kernel0Sum">The partial sums [p0 + p2 | p1 + p3] of kernel 0.</param>
-        /// <param name="kernel1Sum">The partial sums [p0 + p2 | p1 + p3] of kernel 1.</param>
-        /// <returns>The 2 destination pixels, (p0 + p2) + (p1 + p3) of each kernel.</returns>
-        [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        private static Vector256<float> Reduce(Vector256<float> kernel0Sum, Vector256<float> kernel1Sum)
-        {
-            // The input sums are the same as stage 1 of the 512-bit operator.
-            // The lower lanes make [k0 (p0 + p2) | k1 (p0 + p2)], and the upper lanes make [k0 (p1 + p3) | k1 (p1 + p3)].
-            // Their sum gives lane K = destination pixel K, (p0 + p2) + (p1 + p3) of kernel K.
-            return Vector256.Create(kernel0Sum.GetLower(), kernel1Sum.GetLower()) + Vector256.Create(kernel0Sum.GetUpper(), kernel1Sum.GetUpper());
-        }
-    }
-
-    /// <summary>
-    /// Convolves 1 kernel on 2 source rows, and returns 1 destination pixel of each row in one <see cref="Vector128{T}"/>.
-    /// </summary>
-    /// <remarks>
-    /// This operator also serves the path without hardware acceleration.
-    /// </remarks>
-    public readonly struct Vector128HorizontalOperator
-    {
-        /// <summary>
         /// Convolves <paramref name="kernel"/> on both source rows.
         /// </summary>
         /// <param name="kernel">The kernel.</param>
@@ -427,7 +372,7 @@ internal readonly partial struct ResizeKernel
         /// <param name="result0">The destination pixel of the first row.</param>
         /// <param name="result1">The destination pixel of the second row.</param>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        public static void Apply(
+        public static void Invoke(
             ref ResizeKernel kernel,
             ref float weights,
             ref float pixels0,
@@ -475,12 +420,62 @@ internal readonly partial struct ResizeKernel
             result0 = (sum00 + sum02) + (sum01 + sum03);
             result1 = (sum10 + sum12) + (sum11 + sum13);
         }
+
+        /// <summary>
+        /// Adds the 4 partial sums of each of 4 kernels, and puts the pixel of kernel K in 128-bit lane K.
+        /// </summary>
+        /// <param name="sum0">The partial sums [p0 | p1 | p2 | p3] of kernel 0.</param>
+        /// <param name="sum1">The partial sums of kernel 1.</param>
+        /// <param name="sum2">The partial sums of kernel 2.</param>
+        /// <param name="sum3">The partial sums of kernel 3.</param>
+        /// <returns>The 4 destination pixels, (p0 + p2) + (p1 + p3) of each kernel.</returns>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        private static Vector512<float> Reduce(Vector512<float> sum0, Vector512<float> sum1, Vector512<float> sum2, Vector512<float> sum3)
+        {
+            // Reduce and transpose in 2 stages. Shuffle4x128(a, b, control) takes destination lanes 0 and 1 from a,
+            // and lanes 2 and 3 from b. Each 2-bit field of control selects one source lane.
+            //
+            // Stage 1. MMShuffle1010 selects lanes [0, 1] of each source, and MMShuffle3232 selects lanes [2, 3]:
+            //   [p00 | p01 | p10 | p11] + [p02 | p03 | p12 | p13]
+            //   sum01 = [p00 + p02 | p01 + p03 | p10 + p12 | p11 + p13]
+            // sum23 is the same for kernels 2 and 3.
+            Vector512<float> sum01 = Vector512_.Shuffle4x128(sum0.AsInt32(), sum1.AsInt32(), SimdUtils.Shuffle.MMShuffle1010).AsSingle()
+                + Vector512_.Shuffle4x128(sum0.AsInt32(), sum1.AsInt32(), SimdUtils.Shuffle.MMShuffle3232).AsSingle();
+
+            Vector512<float> sum23 = Vector512_.Shuffle4x128(sum2.AsInt32(), sum3.AsInt32(), SimdUtils.Shuffle.MMShuffle1010).AsSingle()
+                + Vector512_.Shuffle4x128(sum2.AsInt32(), sum3.AsInt32(), SimdUtils.Shuffle.MMShuffle3232).AsSingle();
+
+            // Stage 2. MMShuffle2020 selects lanes [0, 2] of each source, and MMShuffle3131 selects lanes [1, 3]:
+            //   [k0 (p0 + p2) | k1 (p0 + p2) | k2 (p0 + p2) | k3 (p0 + p2)]
+            // + [k0 (p1 + p3) | k1 (p1 + p3) | k2 (p1 + p3) | k3 (p1 + p3)]
+            // Lane K of the result is destination pixel K, (p0 + p2) + (p1 + p3) of kernel K.
+            return Vector512_.Shuffle4x128(sum01.AsInt32(), sum23.AsInt32(), SimdUtils.Shuffle.MMShuffle2020).AsSingle()
+                + Vector512_.Shuffle4x128(sum01.AsInt32(), sum23.AsInt32(), SimdUtils.Shuffle.MMShuffle3131).AsSingle();
+        }
+
+        /// <summary>
+        /// Adds the partial sums of each of 2 kernels, and puts the pixel of kernel K in 128-bit lane K.
+        /// </summary>
+        /// <param name="kernel0Sum">The partial sums [p0 + p2 | p1 + p3] of kernel 0.</param>
+        /// <param name="kernel1Sum">The partial sums [p0 + p2 | p1 + p3] of kernel 1.</param>
+        /// <returns>The 2 destination pixels, (p0 + p2) + (p1 + p3) of each kernel.</returns>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        private static Vector256<float> Reduce(Vector256<float> kernel0Sum, Vector256<float> kernel1Sum)
+        {
+            // The input sums are the same as stage 1 of the 512-bit operator.
+            // The lower lanes make [k0 (p0 + p2) | k1 (p0 + p2)], and the upper lanes make [k0 (p1 + p3) | k1 (p1 + p3)].
+            // Their sum gives lane K = destination pixel K, (p0 + p2) + (p1 + p3) of kernel K.
+            return Vector256.Create(kernel0Sum.GetLower(), kernel1Sum.GetLower()) + Vector256.Create(kernel0Sum.GetUpper(), kernel1Sum.GetUpper());
+        }
     }
 
     /// <summary>
-    /// Convolves one kernel on 4 neighboring pixels of the first-pass rows, and returns them in one <see cref="Vector512{T}"/>.
+    /// Convolves one vertical resize kernel on neighboring pixels of the first-pass rows across SIMD widths.
     /// </summary>
-    public readonly struct Vector512VerticalOperator
+    /// <remarks>
+    /// The <see cref="Vector128{T}"/> overload also serves the path without hardware acceleration.
+    /// </remarks>
+    public readonly struct VerticalOperator
     {
         /// <summary>
         /// Convolves the kernel on the 4 pixels that start at <paramref name="rows"/>.
@@ -489,9 +484,9 @@ internal readonly partial struct ResizeKernel
         /// <param name="rows">The first float of the first pixel in the first row of the kernel.</param>
         /// <param name="rowStride">The distance in floats from one row to the next.</param>
         /// <param name="length">The number of taps of the kernel.</param>
-        /// <returns>The 4 destination pixels.</returns>
+        /// <param name="result">The 4 destination pixels.</param>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        public static Vector512<float> Apply(ref float weights, ref float rows, nuint rowStride, int length)
+        public static void Invoke(ref float weights, ref float rows, nuint rowStride, int length, out Vector512<float> result)
         {
             // Tap t is row t of the kernel. One load reads 4 neighboring pixels of that row, and all 4 pixels use the
             // same weight. The expanded weight of tap t starts at float t * 4. Its first copy is broadcast to all 16 lanes.
@@ -503,15 +498,9 @@ internal readonly partial struct ResizeKernel
                 sum = Vector512.MultiplyAddEstimate(Vector512.Create(Unsafe.Add(ref weights, tap * 4)), Vector512.LoadUnsafe(ref rows, tap * rowStride), sum);
             }
 
-            return sum;
+            result = sum;
         }
-    }
 
-    /// <summary>
-    /// Convolves one kernel on 2 neighboring pixels of the first-pass rows, and returns them in one <see cref="Vector256{T}"/>.
-    /// </summary>
-    public readonly struct Vector256VerticalOperator
-    {
         /// <summary>
         /// Convolves the kernel on the 2 pixels that start at <paramref name="rows"/>.
         /// </summary>
@@ -519,9 +508,9 @@ internal readonly partial struct ResizeKernel
         /// <param name="rows">The first float of the first pixel in the first row of the kernel.</param>
         /// <param name="rowStride">The distance in floats from one row to the next.</param>
         /// <param name="length">The number of taps of the kernel.</param>
-        /// <returns>The 2 destination pixels.</returns>
+        /// <param name="result">The 2 destination pixels.</param>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        public static Vector256<float> Apply(ref float weights, ref float rows, nuint rowStride, int length)
+        public static void Invoke(ref float weights, ref float rows, nuint rowStride, int length, out Vector256<float> result)
         {
             // The same steps as the 512-bit operator, for 2 pixels.
             Vector256<float> sum = Vector256<float>.Zero;
@@ -530,18 +519,9 @@ internal readonly partial struct ResizeKernel
                 sum = Vector256.MultiplyAddEstimate(Vector256.Create(Unsafe.Add(ref weights, tap * 4)), Vector256.LoadUnsafe(ref rows, tap * rowStride), sum);
             }
 
-            return sum;
+            result = sum;
         }
-    }
 
-    /// <summary>
-    /// Convolves one kernel on 1 pixel of the first-pass rows, and returns it in one <see cref="Vector128{T}"/>.
-    /// </summary>
-    /// <remarks>
-    /// This operator also serves the path without hardware acceleration.
-    /// </remarks>
-    public readonly struct Vector128VerticalOperator
-    {
         /// <summary>
         /// Convolves the kernel on the pixel at <paramref name="rows"/>.
         /// </summary>
@@ -549,9 +529,9 @@ internal readonly partial struct ResizeKernel
         /// <param name="rows">The first float of the pixel in the first row of the kernel.</param>
         /// <param name="rowStride">The distance in floats from one row to the next.</param>
         /// <param name="length">The number of taps of the kernel.</param>
-        /// <returns>The destination pixel.</returns>
+        /// <param name="result">The destination pixel.</param>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        public static Vector128<float> Apply(ref float weights, ref float rows, nuint rowStride, int length)
+        public static void Invoke(ref float weights, ref float rows, nuint rowStride, int length, out Vector128<float> result)
         {
             // The expanded weight of tap t is 4 copies, so one load gives the broadcast weight with no shuffle.
             // The taps are added in increasing t, as in the wider operators.
@@ -561,7 +541,7 @@ internal readonly partial struct ResizeKernel
                 sum = Vector128.MultiplyAddEstimate(Vector128.LoadUnsafe(ref weights, tap * 4), Vector128.LoadUnsafe(ref rows, tap * rowStride), sum);
             }
 
-            return sum;
+            result = sum;
         }
     }
 }

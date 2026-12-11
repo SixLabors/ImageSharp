@@ -1,7 +1,9 @@
 // Copyright (c) Six Labors.
 // Licensed under the Six Labors Split License.
 
+using System.Buffers;
 using System.Numerics;
+using System.Numerics.Tensors;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using SixLabors.ImageSharp.Advanced;
@@ -17,37 +19,25 @@ namespace SixLabors.ImageSharp.Processing.Processors.Convolution;
 internal class ConvolutionProcessor<TPixel> : ImageProcessor<TPixel>
     where TPixel : unmanaged, IPixel<TPixel>
 {
-    /// <summary>
-    /// Initializes a new instance of the <see cref="ConvolutionProcessor{TPixel}"/> class.
-    /// </summary>
-    /// <param name="configuration">The configuration which allows altering default behaviour or extending the library.</param>
-    /// <param name="kernelXY">The 2d gradient operator.</param>
-    /// <param name="preserveAlpha">Whether the convolution filter is applied to alpha as well as the color channels.</param>
-    /// <param name="source">The source <see cref="Image{TPixel}"/> for the current processor instance.</param>
-    /// <param name="sourceRectangle">The source area to process for the current processor instance.</param>
-    public ConvolutionProcessor(
-        Configuration configuration,
-        in DenseMatrix<float> kernelXY,
-        bool preserveAlpha,
-        Image<TPixel> source,
-        Rectangle sourceRectangle)
-        : this(configuration, kernelXY, preserveAlpha, source, sourceRectangle, BorderWrappingMode.Repeat, BorderWrappingMode.Repeat)
-    {
-    }
+    private readonly ConvolutionOperators.Tap[] taps;
 
     /// <summary>
     /// Initializes a new instance of the <see cref="ConvolutionProcessor{TPixel}"/> class.
     /// </summary>
     /// <param name="configuration">The configuration which allows altering default behaviour or extending the library.</param>
-    /// <param name="kernelXY">The 2d gradient operator.</param>
-    /// <param name="preserveAlpha">Whether the convolution filter is applied to alpha as well as the color channels.</param>
+    /// <param name="kernelXY">The 2D convolution kernel.</param>
+    /// <param name="anchor">The zero-based kernel anchor position.</param>
+    /// <param name="bias">The scalar bias added to each convolved channel.</param>
+    /// <param name="preserveAlpha">Whether the original alpha channel is preserved instead of being convolved.</param>
     /// <param name="source">The source <see cref="Image{TPixel}"/> for the current processor instance.</param>
     /// <param name="sourceRectangle">The source area to process for the current processor instance.</param>
-    /// <param name="borderWrapModeX">The <see cref="BorderWrappingMode"/> to use when mapping the pixels outside of the border, in X direction.</param>
-    /// <param name="borderWrapModeY">The <see cref="BorderWrappingMode"/> to use when mapping the pixels outside of the border, in Y direction.</param>
+    /// <param name="borderWrapModeX">The <see cref="BorderWrappingMode"/> to use when mapping pixels outside the border in the X direction.</param>
+    /// <param name="borderWrapModeY">The <see cref="BorderWrappingMode"/> to use when mapping pixels outside the border in the Y direction.</param>
     public ConvolutionProcessor(
         Configuration configuration,
         in DenseMatrix<float> kernelXY,
+        Point anchor,
+        float bias,
         bool preserveAlpha,
         Image<TPixel> source,
         Rectangle sourceRectangle,
@@ -56,185 +46,225 @@ internal class ConvolutionProcessor<TPixel> : ImageProcessor<TPixel>
         : base(configuration, source, sourceRectangle)
     {
         this.KernelXY = kernelXY;
+        this.Anchor = anchor;
+        this.Bias = bias;
         this.PreserveAlpha = preserveAlpha;
         this.BorderWrapModeX = borderWrapModeX;
         this.BorderWrapModeY = borderWrapModeY;
+        this.taps = ConvolutionOperators.Tap.Build(kernelXY);
     }
 
     /// <summary>
-    /// Gets the 2d convolution kernel.
+    /// Gets the 2D convolution kernel.
     /// </summary>
     public DenseMatrix<float> KernelXY { get; }
 
     /// <summary>
-    /// Gets a value indicating whether the convolution filter is applied to alpha as well as the color channels.
+    /// Gets the zero-based kernel anchor position.
+    /// </summary>
+    public Point Anchor { get; }
+
+    /// <summary>
+    /// Gets the scalar bias added to each convolved channel before packing.
+    /// </summary>
+    public float Bias { get; }
+
+    /// <summary>
+    /// Gets a value indicating whether the original alpha channel is preserved instead of being convolved.
     /// </summary>
     public bool PreserveAlpha { get; }
 
     /// <summary>
-    /// Gets the <see cref="BorderWrappingMode"/> to use when mapping the pixels outside of the border, in X direction.
+    /// Gets the <see cref="BorderWrappingMode"/> to use when mapping pixels outside the border in the X direction.
     /// </summary>
     public BorderWrappingMode BorderWrapModeX { get; }
 
     /// <summary>
-    /// Gets the <see cref="BorderWrappingMode"/> to use when mapping the pixels outside of the border, in Y direction.
+    /// Gets the <see cref="BorderWrappingMode"/> to use when mapping pixels outside the border in the Y direction.
     /// </summary>
     public BorderWrappingMode BorderWrapModeY { get; }
 
     /// <inheritdoc/>
     protected override void OnFrameApply(ImageFrame<TPixel> source)
     {
-        MemoryAllocator allocator = this.Configuration.MemoryAllocator;
-        using Buffer2D<TPixel> targetPixels = allocator.Allocate2D<TPixel>(source.Size);
-
-        source.CopyTo(targetPixels);
-
         Rectangle interest = Rectangle.Intersect(this.SourceRectangle, source.Bounds);
-
-        using (KernelSamplingMap map = new(allocator))
+        if (interest.Width == 0 || interest.Height == 0)
         {
-            map.BuildSamplingOffsetMap(this.KernelXY.Rows, this.KernelXY.Columns, interest, this.BorderWrapModeX, this.BorderWrapModeY);
-
-            RowOperation operation = new(interest, targetPixels, source.PixelBuffer, map, this.KernelXY, this.Configuration, this.PreserveAlpha);
-            ParallelRowIterator.IterateRows<RowOperation, Vector4>(
-               this.Configuration,
-               interest,
-               in operation);
+            return;
         }
 
-        Buffer2D<TPixel>.SwapOrCopyContent(source.PixelBuffer, targetPixels);
+        // Allocate output sized to interest so source remains read-only for parallel workers without an upfront full-frame copy.
+        using Buffer2D<TPixel> targetPixels = this.Configuration.MemoryAllocator.Allocate2D<TPixel>(interest.Size);
+
+        RowIntervalOperation operation = new(
+            this.Configuration,
+            interest,
+            source.PixelBuffer,
+            targetPixels,
+            this.KernelXY.Columns,
+            this.KernelXY.Rows,
+            this.taps,
+            this.Anchor.X,
+            this.Anchor.Y,
+            this.Bias,
+            this.PreserveAlpha,
+            this.BorderWrapModeX,
+            this.BorderWrapModeY);
+
+        ParallelRowIterator.IterateRowIntervals<RowIntervalOperation, Vector4>(
+            this.Configuration,
+            interest,
+            in operation);
+
+        ConvolutionRowRingBuffer.CommitTarget(source, targetPixels, interest);
     }
 
     /// <summary>
-    /// A <see langword="struct"/> implementing the convolution logic for <see cref="ConvolutionProcessor{T}"/>.
+    /// Processes a vertical strip of output rows using a sliding ring buffer of padded <see cref="Vector4"/> rows.
     /// </summary>
-    private readonly struct RowOperation : IRowOperation<Vector4>
+    private readonly struct RowIntervalOperation : IRowIntervalOperation<Vector4>
     {
-        private readonly Rectangle bounds;
-        private readonly Buffer2D<TPixel> targetPixels;
-        private readonly Buffer2D<TPixel> sourcePixels;
-        private readonly KernelSamplingMap map;
-        private readonly DenseMatrix<float> kernel;
         private readonly Configuration configuration;
+        private readonly Rectangle bounds;
+        private readonly Buffer2D<TPixel> sourcePixels;
+        private readonly Buffer2D<TPixel> targetPixels;
+        private readonly int kernelHeight;
+        private readonly ConvolutionOperators.Tap[] taps;
+        private readonly int leftPad;
+        private readonly int rightPad;
+        private readonly int anchorY;
+        private readonly float bias;
         private readonly bool preserveAlpha;
+        private readonly BorderWrappingMode borderWrapModeX;
+        private readonly BorderWrappingMode borderWrapModeY;
 
+        /// <summary>
+        /// Initializes a new instance of the <see cref="RowIntervalOperation"/> struct.
+        /// </summary>
+        /// <param name="configuration">The pixel-conversion configuration.</param>
+        /// <param name="bounds">The processing rectangle in frame coordinates.</param>
+        /// <param name="sourcePixels">The read-only source pixel buffer.</param>
+        /// <param name="targetPixels">The compact output buffer sized to <paramref name="bounds"/>.</param>
+        /// <param name="kernelWidth">The kernel width.</param>
+        /// <param name="kernelHeight">The kernel height.</param>
+        /// <param name="taps">The pre-compacted non-zero 2D kernel taps.</param>
+        /// <param name="anchorX">The zero-based horizontal kernel anchor.</param>
+        /// <param name="anchorY">The zero-based vertical kernel anchor.</param>
+        /// <param name="bias">The scalar bias added before packing.</param>
+        /// <param name="preserveAlpha">Whether to preserve the original alpha channel.</param>
+        /// <param name="borderWrapModeX">The horizontal border wrapping mode.</param>
+        /// <param name="borderWrapModeY">The vertical border wrapping mode.</param>
         [MethodImpl(InliningOptions.ShortMethod)]
-        public RowOperation(
-            Rectangle bounds,
-            Buffer2D<TPixel> targetPixels,
-            Buffer2D<TPixel> sourcePixels,
-            KernelSamplingMap map,
-            DenseMatrix<float> kernel,
+        public RowIntervalOperation(
             Configuration configuration,
-            bool preserveAlpha)
+            Rectangle bounds,
+            Buffer2D<TPixel> sourcePixels,
+            Buffer2D<TPixel> targetPixels,
+            int kernelWidth,
+            int kernelHeight,
+            ConvolutionOperators.Tap[] taps,
+            int anchorX,
+            int anchorY,
+            float bias,
+            bool preserveAlpha,
+            BorderWrappingMode borderWrapModeX,
+            BorderWrappingMode borderWrapModeY)
         {
-            this.bounds = bounds;
-            this.targetPixels = targetPixels;
-            this.sourcePixels = sourcePixels;
-            this.map = map;
-            this.kernel = kernel;
             this.configuration = configuration;
+            this.bounds = bounds;
+            this.sourcePixels = sourcePixels;
+            this.targetPixels = targetPixels;
+            this.kernelHeight = kernelHeight;
+            this.taps = taps;
+            this.leftPad = anchorX;
+            this.rightPad = kernelWidth - 1 - anchorX;
+            this.anchorY = anchorY;
+            this.bias = bias;
             this.preserveAlpha = preserveAlpha;
+            this.borderWrapModeX = borderWrapModeX;
+            this.borderWrapModeY = borderWrapModeY;
         }
 
         /// <inheritdoc/>
         [MethodImpl(InliningOptions.ShortMethod)]
         public int GetRequiredBufferLength(Rectangle bounds)
-            => 2 * bounds.Width;
+            => (this.kernelHeight * (bounds.Width + this.leftPad + this.rightPad)) + bounds.Width;
 
         /// <inheritdoc/>
-        [MethodImpl(InliningOptions.ShortMethod)]
-        public void Invoke(int y, Span<Vector4> span)
+        public void Invoke(in RowInterval rows, Span<Vector4> buffer)
         {
-            // Span is 2x bounds.
-            int boundsX = this.bounds.X;
-            int boundsWidth = this.bounds.Width;
-            Span<Vector4> sourceBuffer = span[..this.bounds.Width];
-            Span<Vector4> targetBuffer = span[this.bounds.Width..];
+            int boundsY = this.bounds.Y;
+            int width = this.bounds.Width;
+            int kernelHeight = this.kernelHeight;
+            int ringLength = kernelHeight * (width + this.leftPad + this.rightPad);
+            Span<Vector4> targetRow = buffer.Slice(ringLength, width);
+            ReadOnlySpan<ConvolutionOperators.Tap> taps = this.taps;
 
-            ref Vector4 targetRowRef = ref MemoryMarshal.GetReference(span);
-            Span<TPixel> targetRowSpan = this.targetPixels.DangerousGetRowSpan(y).Slice(boundsX, boundsWidth);
+            Span<int> stackSlots = kernelHeight <= 128 ? stackalloc int[kernelHeight * 2] : default;
+            using ConvolutionRowRingBuffer ring = new(
+                this.configuration.MemoryAllocator,
+                buffer,
+                stackSlots,
+                width,
+                kernelHeight,
+                this.leftPad,
+                this.rightPad);
 
-            ConvolutionState state = new(in this.kernel, this.map);
-            int row = y - this.bounds.Y;
-            ref int sampleRowBase = ref state.GetSampleRow((uint)row);
+            // Hoist resolved-tap scratch buffers outside the row loop so Convolve2D performs zero per-row allocations.
+            int tapLength = taps.Length;
+            using IMemoryOwner<nuint>? rentedOffsets = tapLength > 256 ? this.configuration.MemoryAllocator.Allocate<nuint>(tapLength) : null;
+            using IMemoryOwner<float>? rentedWeights = tapLength > 256 ? this.configuration.MemoryAllocator.Allocate<float>(tapLength) : null;
+            Span<nuint> tapOffsets = rentedOffsets is not null ? rentedOffsets.Memory.Span : stackalloc nuint[tapLength];
+            Span<float> tapWeights = rentedWeights is not null ? rentedWeights.Memory.Span : stackalloc float[tapLength];
 
-            if (this.preserveAlpha)
+            for (int y = rows.Min; y < rows.Max; y++)
             {
-                // Alpha is preserved separately, so filter straight color and restore the source alpha after applying the kernel.
+                int localY = y - boundsY;
 
-                // Clear the target buffer for each row run.
-                targetBuffer.Clear();
-                ref Vector4 targetBase = ref MemoryMarshal.GetReference(targetBuffer);
+                ring.PopulateRow(
+                    this.configuration,
+                    this.sourcePixels,
+                    this.bounds,
+                    localY,
+                    this.anchorY,
+                    this.preserveAlpha,
+                    this.borderWrapModeX,
+                    this.borderWrapModeY);
 
-                Span<TPixel> sourceRow;
-                for (uint kY = 0; kY < state.Kernel.Rows; kY++)
+                ConvolutionOperators.Convolve2D(
+                    ring.Rows,
+                    ring.RowStride,
+                    ring.SlotOrder,
+                    taps,
+                    tapOffsets,
+                    tapWeights,
+                    targetRow);
+
+                if (this.bias != 0F)
                 {
-                    // Get the precalculated source sample row for this kernel row and copy to our buffer.
-                    int offsetY = Unsafe.Add(ref sampleRowBase, kY);
-                    sourceRow = this.sourcePixels.DangerousGetRowSpan(offsetY).Slice(boundsX, boundsWidth);
-                    PixelOperations<TPixel>.Instance.ToUnassociatedScaledVector4(this.configuration, sourceRow, sourceBuffer);
-
-                    ref Vector4 sourceBase = ref MemoryMarshal.GetReference(sourceBuffer);
-
-                    for (uint x = 0; x < (uint)sourceBuffer.Length; x++)
+                    if (this.preserveAlpha)
                     {
-                        ref int sampleColumnBase = ref state.GetSampleColumn(x);
-                        ref Vector4 target = ref Unsafe.Add(ref targetBase, x);
-
-                        for (uint kX = 0; kX < state.Kernel.Columns; kX++)
-                        {
-                            int offsetX = Unsafe.Add(ref sampleColumnBase, kX) - boundsX;
-                            Vector4 sample = Unsafe.Add(ref sourceBase, (uint)offsetX);
-                            target += state.Kernel[kY, kX] * sample;
-                        }
+                        Span<float> targetFloats = MemoryMarshal.Cast<Vector4, float>(targetRow);
+                        TensorPrimitives.Add(targetFloats, this.bias, targetFloats);
+                    }
+                    else
+                    {
+                        ConvolutionOperators.AddBiasAndClampAlpha(targetRow, this.bias);
                     }
                 }
 
-                // Now we need to copy the original alpha values from the source row.
-                sourceRow = this.sourcePixels.DangerousGetRowSpan(y).Slice(boundsX, boundsWidth);
-                PixelOperations<TPixel>.Instance.ToUnassociatedScaledVector4(this.configuration, sourceRow, sourceBuffer);
+                Span<TPixel> pixelRow = this.targetPixels.DangerousGetRowSpan(localY);
 
-                for (nuint x = 0; x < (uint)sourceRow.Length; x++)
+                if (this.preserveAlpha)
                 {
-                    ref Vector4 target = ref Unsafe.Add(ref targetBase, x);
-                    target.W = Unsafe.Add(ref MemoryMarshal.GetReference(sourceBuffer), x).W;
+                    // Ring slot anchorY already holds the converted unassociated source row for localY.
+                    ConvolutionOperators.RestoreAlpha(targetRow, ring.GetAnchorRow(this.anchorY));
+                    PixelOperations<TPixel>.Instance.FromUnassociatedScaledVector4Destructive(this.configuration, targetRow, pixelRow);
                 }
-
-                PixelOperations<TPixel>.Instance.FromUnassociatedScaledVector4Destructive(this.configuration, targetBuffer, targetRowSpan);
-            }
-            else
-            {
-                // Alpha participates in this convolution, so filter associated color to keep RGB weighted by coverage throughout the kernel.
-
-                // Clear the target buffer for each row run.
-                targetBuffer.Clear();
-                ref Vector4 targetBase = ref MemoryMarshal.GetReference(targetBuffer);
-
-                for (uint kY = 0; kY < state.Kernel.Rows; kY++)
+                else
                 {
-                    // Get the precalculated source sample row for this kernel row and copy to our buffer.
-                    int offsetY = Unsafe.Add(ref sampleRowBase, kY);
-                    Span<TPixel> sourceRow = this.sourcePixels.DangerousGetRowSpan(offsetY).Slice(boundsX, boundsWidth);
-                    PixelOperations<TPixel>.Instance.ToAssociatedScaledVector4(this.configuration, sourceRow, sourceBuffer);
-
-                    ref Vector4 sourceBase = ref MemoryMarshal.GetReference(sourceBuffer);
-
-                    for (uint x = 0; x < (uint)sourceBuffer.Length; x++)
-                    {
-                        ref int sampleColumnBase = ref state.GetSampleColumn(x);
-                        ref Vector4 target = ref Unsafe.Add(ref targetBase, x);
-
-                        for (uint kX = 0; kX < state.Kernel.Columns; kX++)
-                        {
-                            int offsetX = Unsafe.Add(ref sampleColumnBase, kX) - boundsX;
-                            Vector4 sample = Unsafe.Add(ref sourceBase, (uint)offsetX);
-                            target += state.Kernel[kY, kX] * sample;
-                        }
-                    }
+                    PixelOperations<TPixel>.Instance.FromAssociatedScaledVector4Destructive(this.configuration, targetRow, pixelRow);
                 }
-
-                PixelOperations<TPixel>.Instance.FromAssociatedScaledVector4Destructive(this.configuration, targetBuffer, targetRowSpan);
             }
         }
     }

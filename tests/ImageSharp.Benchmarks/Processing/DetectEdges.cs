@@ -8,6 +8,13 @@ using SixLabors.ImageSharp.Tests;
 
 namespace SixLabors.ImageSharp.Benchmarks;
 
+/* Measured 2026-12-12: .NET 10.0.16, X64 RyuJIT x86-64-v4, AMD Ryzen AI MAX+ 395, Bmp/Car Rgba32 input.
+
+| Method                   |     Mean |     Error |    StdDev |    Gen0 | Allocated |
+| ------------------------ | -------: | --------: | --------: | ------: | --------: |
+| 'ImageSharp DetectEdges' | 2.389 ms | 0.0426 ms | 0.0377 ms | 19.5313 | 352.85 KB |
+*/
+
 [Config(typeof(Config.Standard))]
 public class DetectEdges
 {

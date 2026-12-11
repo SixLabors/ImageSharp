@@ -109,10 +109,15 @@ internal static partial class SimdUtils
         /// in the last part of the destination. This overlap is safe because each step loads its bytes before it stores its floats, and
         /// the steps move forward. Thus, a step does not overwrite bytes that a later step must read.
         /// </para>
+        /// <para>
+        /// Marked <see cref="MethodImplOptions.NoInlining"/> so Dynamic PGO compiles this SIMD dispatcher with its own
+        /// inline budget instead of inlining it into thin wrappers and starving inner AVX-512/AVX2 calls.
+        /// </para>
         /// </remarks>
         /// <typeparam name="TAlpha">The alpha step that the conversion applies before each store.</typeparam>
         /// <param name="source">The source buffer. Its length is a multiple of 4.</param>
         /// <param name="destination">The destination buffer.</param>
+        [MethodImpl(MethodImplOptions.NoInlining)]
         public static void ByteToNormalizedFloat<TAlpha>(
             ReadOnlySpan<byte> source,
             Span<float> destination)
@@ -361,11 +366,16 @@ internal static partial class SimdUtils
         /// because each step loads its floats before it stores its bytes, and the steps move forward. Thus, a step does not
         /// overwrite floats that a later step must read.
         /// </para>
+        /// <para>
+        /// Marked <see cref="MethodImplOptions.NoInlining"/> so Dynamic PGO compiles this SIMD dispatcher with its own
+        /// inline budget instead of inlining it into thin wrappers and starving inner AVX-512/AVX2 calls.
+        /// </para>
         /// </remarks>
         /// <typeparam name="TAlpha">The alpha step that the conversion applies before the scale.</typeparam>
         /// <param name="source">The source buffer. Its length is a multiple of 4.</param>
         /// <param name="destination">The destination buffer.</param>
         /// <param name="scaleFactor">The factor applied before conversion.</param>
+        [MethodImpl(MethodImplOptions.NoInlining)]
         public static void FloatToByteSaturate<TAlpha>(
             ReadOnlySpan<float> source,
             Span<byte> destination,

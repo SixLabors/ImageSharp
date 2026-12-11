@@ -14,7 +14,7 @@ internal class EdgeDetectorProcessor<TPixel> : ImageProcessor<TPixel>
     where TPixel : unmanaged, IPixel<TPixel>
 {
     private readonly bool grayscale;
-    private readonly DenseMatrix<float> kernelXY;
+    private readonly ConvolutionProcessor<TPixel> convolution;
 
     /// <summary>
     /// Initializes a new instance of the <see cref="EdgeDetectorProcessor{TPixel}"/> class.
@@ -30,8 +30,20 @@ internal class EdgeDetectorProcessor<TPixel> : ImageProcessor<TPixel>
         Rectangle sourceRectangle)
         : base(configuration, source, sourceRectangle)
     {
-        this.kernelXY = definition.Kernel.KernelXY;
+        DenseMatrix<float> kernelXY = definition.Kernel.KernelXY;
         this.grayscale = definition.Grayscale;
+
+        // Build the convolution processor and compacted taps once so multi-frame images do not rebuild Tap[] per frame.
+        this.convolution = new ConvolutionProcessor<TPixel>(
+            configuration,
+            in kernelXY,
+            new Point(kernelXY.Columns >> 1, kernelXY.Rows >> 1),
+            0F,
+            true,
+            source,
+            sourceRectangle,
+            definition.BorderWrapModeX,
+            definition.BorderWrapModeY);
     }
 
     /// <inheritdoc/>
@@ -52,8 +64,16 @@ internal class EdgeDetectorProcessor<TPixel> : ImageProcessor<TPixel>
 
     /// <inheritdoc/>
     protected override void OnFrameApply(ImageFrame<TPixel> source)
+        => this.convolution.Apply(source);
+
+    /// <inheritdoc/>
+    protected override void Dispose(bool disposing)
     {
-        using ConvolutionProcessor<TPixel> processor = new(this.Configuration, in this.kernelXY, true, this.Source, this.SourceRectangle);
-        processor.Apply(source);
+        if (disposing)
+        {
+            this.convolution.Dispose();
+        }
+
+        base.Dispose(disposing);
     }
 }

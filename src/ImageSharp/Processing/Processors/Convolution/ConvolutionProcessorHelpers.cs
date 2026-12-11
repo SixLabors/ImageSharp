@@ -3,10 +3,12 @@
 
 using System.Diagnostics.CodeAnalysis;
 using System.Numerics.Tensors;
-using SixLabors.ImageSharp.Common.Helpers;
 
 namespace SixLabors.ImageSharp.Processing.Processors.Convolution;
 
+/// <summary>
+/// Provides shared kernel construction and separability analysis helpers for convolution processors.
+/// </summary>
 internal static class ConvolutionProcessorHelpers
 {
     /// <summary>
@@ -14,8 +16,20 @@ internal static class ConvolutionProcessorHelpers
     /// See <see href="http://chemaguerra.com/gaussian-filter-radius/"/>.
     /// </summary>
     /// <param name="sigma">The weight of the blur.</param>
-    internal static int GetDefaultGaussianRadius(float sigma)
-        => (int)MathF.Ceiling(sigma * 3);
+    /// <returns>The kernel radius.</returns>
+    public static int GetDefaultGaussianRadius(float sigma)
+    {
+        if (!float.IsFinite(sigma) || sigma <= 0F)
+        {
+            return 0;
+        }
+
+        // Cap at (int.MaxValue - 1) / 2 before casting so huge finite sigma values do not overflow int
+        // or make (radius * 2) + 1 wrap negative.
+        const int maxRadius = (int.MaxValue - 1) / 2;
+        double radius = Math.Ceiling(sigma * 3D);
+        return radius >= maxRadius ? maxRadius : (int)radius;
+    }
 
     /// <summary>
     /// Create a 1 dimensional Gaussian kernel using the Gaussian G(x) function.
@@ -23,9 +37,29 @@ internal static class ConvolutionProcessorHelpers
     /// <returns>The convolution kernel.</returns>
     /// <param name="size">The kernel size.</param>
     /// <param name="weight">The weight of the blur.</param>
-    internal static float[] CreateGaussianBlurKernel(int size, float weight)
+    public static float[] CreateGaussianBlurKernel(int size, float weight)
     {
+        if (size <= 1 || !float.IsFinite(weight) || weight <= 0F)
+        {
+            return [1F];
+        }
+
+        // Compute 2 * (weight * weight) directly; the 1 / (sqrt(2 * pi) * weight) prefactor cancels on normalization
+        // and would otherwise overflow to +Infinity for very large finite sigma, causing 0 / 0 = NaN.
+        float twoSigmaSq = 2F * (weight * weight);
+        if (twoSigmaSq == 0F)
+        {
+            return [1F];
+        }
+
         float[] kernel = new float[size];
+
+        // When 2 * weight^2 overflows to +Infinity, exp(-x^2 / +Infinity) == 1 for every finite tap -> uniform weights.
+        if (!float.IsFinite(twoSigmaSq))
+        {
+            kernel.AsSpan().Fill(1F / size);
+            return kernel;
+        }
 
         float sum = 0F;
         float midpoint = (size - 1) / 2F;
@@ -33,48 +67,18 @@ internal static class ConvolutionProcessorHelpers
         for (int i = 0; i < size; i++)
         {
             float x = i - midpoint;
-            float gx = Numerics.Gaussian(x, weight);
+            float gx = Numerics.Exp((-x * x) / twoSigmaSq);
             sum += gx;
             kernel[i] = gx;
+        }
+
+        // Guard against all taps underflowing to zero (for example, even kernel sizes with tiny sigma).
+        if (!(sum > 0F) || !float.IsFinite(sum))
+        {
+            return [1F];
         }
 
         // Divide every weight by the accumulated Gaussian sum so the kernel has unit response.
-        TensorPrimitives.Divide(kernel, sum, kernel);
-
-        return kernel;
-    }
-
-    /// <summary>
-    /// Create a 1 dimensional Gaussian kernel using the Gaussian G(x) function
-    /// </summary>
-    /// <returns>The convolution kernel.</returns>
-    /// <param name="size">The kernel size.</param>
-    /// <param name="weight">The weight of the blur.</param>
-    internal static float[] CreateGaussianSharpenKernel(int size, float weight)
-    {
-        float[] kernel = new float[size];
-
-        float sum = 0;
-
-        float midpoint = (size - 1) / 2F;
-        for (int i = 0; i < size; i++)
-        {
-            float x = i - midpoint;
-            float gx = Numerics.Gaussian(x, weight);
-            sum += gx;
-            kernel[i] = gx;
-        }
-
-        // Invert the kernel for sharpening.
-        int midpointRounded = (int)midpoint;
-        float midpointValue = kernel[midpointRounded];
-        TensorPrimitives.Negate(kernel, kernel);
-
-        // The sharpening kernel negates every Gaussian weight except its center. Restore that original
-        // center while adding twice the Gaussian sum so the complete kernel retains unit response.
-        kernel[midpointRounded] = (2F * sum) - midpointValue;
-
-        // Sharpening changes signs but preserves the Gaussian sum, so the same divisor produces unit response.
         TensorPrimitives.Divide(kernel, sum, kernel);
 
         return kernel;
@@ -96,9 +100,6 @@ internal static class ConvolutionProcessorHelpers
     {
         int height = matrix.Rows;
         int width = matrix.Columns;
-
-        float[] tempX = new float[width];
-        float[] tempY = new float[height];
 
         // This algorithm checks whether the input matrix is linearly separable and extracts two
         // 1D components if possible. Note that for a given NxM matrix that is linearly separable,
@@ -130,7 +131,7 @@ internal static class ConvolutionProcessorHelpers
         // means that we can express the whole matrix as a function of one row vector (any of the rows
         // in the matrix), and a column vector that represents the ratio of each element in a given column
         // j with the corresponding j-th item in the reference row. This same procedure extends naturally
-        // to lineary separable 2D matrices of any size, too. So we end up with the following generalized
+        // to linearly separable 2D matrices of any size, too. So we end up with the following generalized
         // solution for a matrix M of size NxN (or MxN, that works too) and the R and C vectors:
         //
         //     | m11, m12, m13, ..., m1N |                                       | m11/m11 |
@@ -140,17 +141,65 @@ internal static class ConvolutionProcessorHelpers
         //     | mN1, mN2, mN3, ..., mNN |                                       | mN1/m11 |
         //
         // So what this algorithm does is just the following:
-        //   1) It calculates the C[i] value for each i-th row.
-        //   2) It checks that every j-th item in the row respects C[i] = M[i, j] / M[0, j]. If this is
-        //      not true for any j-th item in any i-th row, then the matrix is not linearly separable.
-        //   3) It sets items in R and C to the values detailed above if the validation passed.
-        for (int y = 1; y < height; y++)
+        //   1) It finds the entry M[pivotY, pivotX] with the largest absolute value so the reference row and
+        //      column never divide by zero (for example, Sobel [-1, 0, 1]^T * [1, 2, 1] has zeros on the top row).
+        //   2) It computes each column factor C[i] = M[i, pivotX] / M[pivotY, pivotX] and verifies that every
+        //      element M[i, j] matches C[i] * M[pivotY, j] within a tolerance scaled by maxAbs.
+        //   3) If validation passes, it returns R = M[pivotY, *] and C = M[*, pivotX] / M[pivotY, pivotX].
+        if (height <= 0 || width <= 0)
         {
-            float ratio = matrix[y, 0] / matrix[0, 0];
+            row = null;
+            column = null;
+            return false;
+        }
 
-            for (int x = 1; x < width; x++)
+        int pivotY = 0;
+        int pivotX = 0;
+        float maxAbs = 0F;
+
+        for (int y = 0; y < height; y++)
+        {
+            for (int x = 0; x < width; x++)
             {
-                if (Math.Abs(ratio - (matrix[y, x] / matrix[0, x])) > 0.0001f)
+                float value = matrix[y, x];
+                if (!float.IsFinite(value))
+                {
+                    row = null;
+                    column = null;
+
+                    return false;
+                }
+
+                float abs = MathF.Abs(value);
+                if (abs > maxAbs)
+                {
+                    maxAbs = abs;
+                    pivotY = y;
+                    pivotX = x;
+                }
+            }
+        }
+
+        // An all-zero matrix has rank 0 and trivially factors into zero row and column vectors.
+        if (maxAbs == 0F)
+        {
+            row = new float[width];
+            column = new float[height];
+            return true;
+        }
+
+        float[] tempY = new float[height];
+        float pivot = matrix[pivotY, pivotX];
+        float tolerance = maxAbs * 0.0001F;
+
+        for (int y = 0; y < height; y++)
+        {
+            // Divide directly by pivot instead of multiplying by 1 / pivot so subnormal pivots cannot overflow to +Infinity.
+            float ratio = matrix[y, pivotX] / pivot;
+
+            for (int x = 0; x < width; x++)
+            {
+                if (!(MathF.Abs(matrix[y, x] - (ratio * matrix[pivotY, x])) <= tolerance))
                 {
                     row = null;
                     column = null;
@@ -162,14 +211,11 @@ internal static class ConvolutionProcessorHelpers
             tempY[y] = ratio;
         }
 
-        // The first row is used as a reference, to the ratio is just 1
-        tempY[0] = 1;
-
-        // The row component is simply the reference row in the input matrix.
-        // In this case, we're just using the first one for simplicity.
+        // The row component is the pivot row of the input matrix. Allocate only after validation succeeds.
+        float[] tempX = new float[width];
         for (int x = 0; x < width; x++)
         {
-            tempX[x] = matrix[0, x];
+            tempX[x] = matrix[pivotY, x];
         }
 
         row = tempX;

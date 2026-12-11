@@ -42,38 +42,35 @@ public class ConvolutionProcessorHelpersTest
     }
 
     /// <summary>
-    /// Verifies that Gaussian sharpening preserves the scalar kernel formula across scalar and SIMD lengths.
+    /// Verifies that a linearly separable matrix with an all-zero top row factors accurately without dividing by zero.
     /// </summary>
-    /// <param name="radius">The kernel radius.</param>
-    [Theory]
-    [InlineData(1)]
-    [InlineData(3)]
-    [InlineData(9)]
-    [InlineData(32)]
-    [InlineData(80)]
-    public void VerifyGaussianSharpenKernel(int radius)
+    [Fact]
+    public void VerifySeparableMatrixWithZeroTopRow()
     {
-        int kernelSize = (radius * 2) + 1;
-        float sigma = radius / 3F;
-        float[] expected = new float[kernelSize];
-        float sum = 0F;
-
-        for (int i = 0; i < kernelSize; i++)
+        // Sobel Y = [-1, 0, 1]^T * [1, 2, 1] has zeros in its middle row; Sobel X has zeros in its middle column.
+        // An edge kernel with a zero top row also must factor cleanly without division by zero.
+        DenseMatrix<float> matrix = new float[,]
         {
-            float value = Numerics.Gaussian(i - radius, sigma);
-            expected[i] = value;
-            sum += value;
-        }
+            { 0F, 0F, 0F },
+            { 1F, 2F, 1F },
+            { -2F, -4F, -2F }
+        };
 
-        for (int i = 0; i < kernelSize; i++)
+        bool result = matrix.TryGetLinearlySeparableComponents(out float[] row, out float[] column);
+
+        Assert.True(result);
+        Assert.NotNull(row);
+        Assert.NotNull(column);
+
+        float[,] reconstructed = DotProduct(row, column);
+
+        for (int y = 0; y < matrix.Rows; y++)
         {
-            expected[i] = i == radius ? (2F * sum) - expected[i] : -expected[i];
-            expected[i] /= sum;
+            for (int x = 0; x < matrix.Columns; x++)
+            {
+                Assert.InRange(MathF.Abs(matrix[y, x] - reconstructed[y, x]), 0F, 0.0001F);
+            }
         }
-
-        float[] actual = ConvolutionProcessorHelpers.CreateGaussianSharpenKernel(kernelSize, sigma);
-
-        Assert.Equal(expected, actual);
     }
 
     [Fact]
@@ -86,6 +83,60 @@ public class ConvolutionProcessorHelpersTest
         Assert.False(result);
         Assert.Null(row);
         Assert.Null(column);
+    }
+
+    [Theory]
+    [InlineData(2.5e-23F, 5)]
+    [InlineData(1e-30F, 4)]
+    [InlineData(float.NaN, 5)]
+    [InlineData(float.PositiveInfinity, 5)]
+    public void CreateGaussianBlurKernel_ExtremeUnderflowOrNonFinite_ReturnsFiniteIdentity(float sigma, int size)
+    {
+        float[] kernel = ConvolutionProcessorHelpers.CreateGaussianBlurKernel(size, sigma);
+        Assert.Equal([1F], kernel);
+    }
+
+    [Theory]
+    [InlineData(2e38F, 5)]
+    [InlineData(float.MaxValue, 5)]
+    public void CreateGaussianBlurKernel_LargeFiniteSigma_ReturnsUniformWeightsWithoutNaN(float sigma, int size)
+    {
+        float[] kernel = ConvolutionProcessorHelpers.CreateGaussianBlurKernel(size, sigma);
+        Assert.Equal(size, kernel.Length);
+
+        float expected = 1F / size;
+        foreach (float tap in kernel)
+        {
+            Assert.True(float.IsFinite(tap));
+            Assert.Equal(expected, tap);
+        }
+    }
+
+    [Fact]
+    public void GetDefaultGaussianRadius_LargeFiniteSigma_DoesNotOverflowInt()
+    {
+        int radius = ConvolutionProcessorHelpers.GetDefaultGaussianRadius(float.MaxValue);
+        Assert.True(radius > 0);
+        Assert.True((2L * radius) + 1L <= int.MaxValue);
+    }
+
+    [Fact]
+    public void TryGetLinearlySeparableComponents_SubnormalRank1Matrix_FactorsWithoutOverflow()
+    {
+        // Pivot < 1 / float.MaxValue (~2.94e-39F) overflows 1F / pivot to +Infinity if inverted directly.
+        const float v = 1e-40F;
+        DenseMatrix<float> matrix = new float[,]
+        {
+            { v, 2F * v, v },
+            { -v, -2F * v, -v }
+        };
+
+        bool result = matrix.TryGetLinearlySeparableComponents(out float[] row, out float[] column);
+
+        Assert.True(result);
+        Assert.NotNull(row);
+        Assert.NotNull(column);
+        Assert.Equal([1F, -1F], column);
     }
 
     private static DenseMatrix<float> DotProduct(float[] row, float[] column)

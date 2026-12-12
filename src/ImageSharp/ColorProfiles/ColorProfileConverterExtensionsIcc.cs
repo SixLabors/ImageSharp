@@ -144,7 +144,7 @@ internal static class ColorProfileConverterExtensionsIcc
 
         Guard.MustBeGreaterThanOrEqualTo(source.Length, destination.Length, nameof(destination));
 
-        IccTransform transform = new(converter.Options.SourceIccProfile, converter.Options.TargetIccProfile);
+        IccTransform transform = new(converter.Options.SourceIccProfile, converter.Options.TargetIccProfile, false);
         transform.Convert(source, destination, converter.Options.MemoryAllocator);
     }
 
@@ -169,13 +169,171 @@ internal static class ColorProfileConverterExtensionsIcc
                 throw new InvalidIccProfileException("The ICC profile connection space is not supported.");
             }
 
-            return new IccTransform(profile, CompactSrgbV4Profile.Profile);
+            // The black of a print profile is lighter than sRGB black. Black point compensation maps
+            // the black of the source profile to sRGB black, so the shadows keep their contrast.
+            return new IccTransform(profile, CompactSrgbV4Profile.Profile, true);
         }
         catch (Exception ex) when (profile.WasRecovered && (ex is InvalidIccProfileException or ArgumentException or NotSupportedException or NotImplementedException))
         {
             profile.IsUnusableForDecoding = true;
             return null;
         }
+    }
+
+    /// <summary>
+    /// Checks if the profile describes a device that supports black point detection.
+    /// </summary>
+    /// <param name="profile">The ICC profile.</param>
+    /// <returns>Whether the profile supports black point detection.</returns>
+    private static bool SupportsBlackPointCompensation(IccProfile profile)
+        => profile.Header.DataColorSpace is IccColorSpaceType.Rgb or IccColorSpaceType.Gray or IccColorSpaceType.Cmyk
+        && profile.Header.Class is IccProfileClass.InputDevice or IccProfileClass.DisplayDevice or IccProfileClass.OutputDevice or IccProfileClass.ColorSpace;
+
+    /// <summary>
+    /// Creates a transform that only black point detection uses.
+    /// </summary>
+    /// <param name="profile">The device profile.</param>
+    /// <param name="toPcs">Whether the transform converts device values to the PCS.</param>
+    /// <param name="intent">The rendering intent of the transform.</param>
+    /// <returns>The transform, or null if the profile cannot supply it.</returns>
+    private static ConversionParams? CreateBlackPointConversion(IccProfile profile, bool toPcs, IccRenderingIntent intent)
+    {
+        if (!IccConverterBase.SupportsConversion(profile, toPcs, intent))
+        {
+            return null;
+        }
+
+        try
+        {
+            return new ConversionParams(profile, toPcs, intent);
+        }
+        catch (Exception ex) when (ex is InvalidIccProfileException or ArgumentException or NotSupportedException or NotImplementedException)
+        {
+            // The color conversion does not use this transform, so invalid data in its table must not stop the conversion.
+            // The profile then supplies no black point.
+            return null;
+        }
+    }
+
+    /// <summary>
+    /// Detects the neutral black point of an ICC device in D50 XYZ units.
+    /// </summary>
+    /// <remarks>
+    /// The procedure is section 4.2.3 of ISO 18619, "Image technology colour management - Black point compensation".
+    /// The section numbers in this file are from the ICC version of that standard (2013).
+    /// </remarks>
+    /// <param name="profile">The device profile.</param>
+    /// <param name="intent">The rendering intent of the connection.</param>
+    /// <param name="pcsOptions">The D50 Lab and XYZ conversion settings.</param>
+    /// <param name="existingForward">The device-to-PCS transform to reuse, or null to create one.</param>
+    /// <returns>The black point, or zero if the profile cannot provide it.</returns>
+    private static Vector3 DetectBlackPoint(
+        IccProfile profile,
+        IccRenderingIntent intent,
+        ColorConversionOptions pcsOptions,
+        ConversionParams? existingForward)
+    {
+        if (profile.Header.Version.Major >= 4
+            && intent is IccRenderingIntent.Perceptual or IccRenderingIntent.Saturation)
+        {
+            if (!IccConverterBase.IsMatrixShaper(profile))
+            {
+                // ICC v4 tables use the reference-medium black point for these intents.
+                return new Vector3(.00336F, .0034731F, .00287F);
+            }
+
+            // Matrix profiles use their relative colorimetric black point for these intents.
+            intent = IccRenderingIntent.MediaRelativeColorimetric;
+            existingForward = null;
+        }
+
+        CieLab lab;
+
+        if (intent == IccRenderingIntent.MediaRelativeColorimetric
+            && profile.Header.Class == IccProfileClass.OutputDevice && profile.Header.DataColorSpace == IccColorSpaceType.Cmyk)
+        {
+            if (!IccConverterBase.SupportsBlackPointIntent(profile, IccRenderingIntent.Perceptual))
+            {
+                return Vector3.Zero;
+            }
+
+            // Maximum ink can exceed the profile's ink limit. Use the perceptual reverse table to get printable black.
+            // The relative forward table measures that black in the connection space.
+            ConversionParams? reverse = CreateBlackPointConversion(profile, false, IccRenderingIntent.Perceptual);
+            ConversionParams? forward = reverse is null ? null : existingForward ?? CreateBlackPointConversion(profile, true, intent);
+
+            if (reverse is null || forward is null)
+            {
+                return Vector3.Zero;
+            }
+
+            Vector4 blackPcs = reverse.PcsType == IccColorSpaceType.CieLab ? default(CieLab).ToScaledVector4() : Vector4.Zero;
+
+            if (profile.Header.Version.Major >= 4)
+            {
+                // The perceptual table of an ICC v4 profile uses the reference-medium black point, not zero.
+                // Little CMS 2.19 maps PCS black to that black point before this table. This code does the same.
+                CieXyz perceptualBlack = new(.00336F, .0034731F, .00287F);
+                blackPcs = reverse.PcsType == IccColorSpaceType.CieLab
+                    ? CieLab.FromProfileConnectingSpace(pcsOptions, in perceptualBlack).ToScaledVector4()
+                    : perceptualBlack.ToScaledVector4();
+            }
+
+            if (reverse.Is16BitLutEntry && reverse.PcsType == IccColorSpaceType.CieLab)
+            {
+                // Legacy Lab tables encode L*=100 as 0xFF00.
+                blackPcs = LabToLabV2(blackPcs);
+            }
+
+            Vector4 deviceBlack = reverse.Converter.Calculate(blackPcs);
+            lab = DecodeBlackPointPcs(forward.Converter.Calculate(deviceBlack), forward, pcsOptions);
+
+            // ISO 18619, 4.2.3: an L* above 50 becomes 50, and a* and b* become zero.
+            lab = new CieLab(MathF.Min(lab.L, 50F), 0F, 0F);
+        }
+        else
+        {
+            // The transform can fall back to AToB0. Black point detection needs a table for the selected intent or matrix and curve tags.
+            if (!IccConverterBase.SupportsBlackPointIntent(profile, intent))
+            {
+                return Vector3.Zero;
+            }
+
+            ConversionParams? forward = existingForward ?? CreateBlackPointConversion(profile, true, intent);
+
+            if (forward is null)
+            {
+                return Vector3.Zero;
+            }
+
+            Vector4 endpoint = profile.Header.DataColorSpace == IccColorSpaceType.Cmyk ? Vector4.One : Vector4.Zero;
+            lab = DecodeBlackPointPcs(forward.Converter.Calculate(endpoint), forward, pcsOptions);
+
+            // ISO 18619, 4.2.3: an L* above 50 becomes 50, and a* and b* become zero.
+            // ISO 18619 does not give the two other limits. Little CMS 2.19 has them.
+            // This code keeps them so that the result is the same: an L* above 95 or below 0 becomes 0.
+            lab = new CieLab(lab.L is < 0F or > 95F ? 0F : MathF.Min(lab.L, 50F), 0F, 0F);
+        }
+
+        return lab.ToProfileConnectingSpace(pcsOptions).ToVector3();
+    }
+
+    /// <summary>
+    /// Converts encoded Lab or XYZ values to Lab.
+    /// </summary>
+    /// <param name="encoded">The encoded PCS value.</param>
+    /// <param name="profile">The profile transform that supplies the PCS encoding.</param>
+    /// <param name="options">The D50 conversion settings.</param>
+    /// <returns>The output in ordinary Lab units.</returns>
+    private static CieLab DecodeBlackPointPcs(Vector4 encoded, ConversionParams profile, ColorConversionOptions options)
+    {
+        if (profile.PcsType == IccColorSpaceType.CieLab)
+        {
+            return CieLab.FromScaledVector4(profile.Is16BitLutEntry ? LabV2ToLab(encoded) : encoded);
+        }
+
+        CieXyz xyz = CieXyz.FromScaledVector4(encoded);
+        return CieLab.FromProfileConnectingSpace(options, in xyz);
     }
 
     private static Vector4 GetTargetPcsWithoutAdjustment(
@@ -437,17 +595,24 @@ internal static class ColorProfileConverterExtensionsIcc
     /// The adjustment needs to be performed in XYZ space, potentially an overhead of 2 more conversions.
     /// Not required if both spaces need V2 correction, since they both have the same understanding of the PCS.
     /// Not compatible with PCS adjustment for absolute intent.
+    /// With black point compensation, the black points of the two profiles replace the v2 adjustment.
     /// </summary>
     /// <param name="pcs">The PCS values from the source.</param>
     /// <param name="sourceParams">The source profile parameters.</param>
     /// <param name="targetParams">The target profile parameters.</param>
     /// <param name="pcsConverter">The converter to use for the PCS adjustments.</param>
+    /// <param name="compensateBlack">Whether to use the black points from the two profiles.</param>
+    /// <param name="blackScale">The scale for each XYZ component.</param>
+    /// <param name="blackOffset">The offset for each XYZ component.</param>
     /// <exception cref="ArgumentOutOfRangeException">Thrown when the source or target PCS is not supported.</exception>
     private static void GetTargetPcsWithPerceptualAdjustment(
         Span<Vector4> pcs,
         ConversionParams sourceParams,
         ConversionParams targetParams,
-        ColorProfileConverter pcsConverter)
+        ColorProfileConverter pcsConverter,
+        bool compensateBlack,
+        Vector3 blackScale,
+        Vector3 blackOffset)
     {
         // All conversions are funneled through XYZ in case PCS adjustments need to be made
         using IMemoryOwner<CieXyz> xyzBuffer = pcsConverter.Options.MemoryAllocator.Allocate<CieXyz>(pcs.Length);
@@ -478,43 +643,56 @@ internal static class ColorProfileConverterExtensionsIcc
                 throw new ArgumentOutOfRangeException($"Source PCS {sourceParams.PcsType} is not supported");
         }
 
-        bool oneProfileHasV2PerceptualAdjustment = sourceParams.HasV2PerceptualHandling ^ targetParams.HasV2PerceptualHandling;
-
-        using IMemoryOwner<Vector4> vectorBuffer = pcsConverter.Options.MemoryAllocator.Allocate<Vector4>(pcs.Length);
-        Span<Vector4> vector = vectorBuffer.GetSpan();
-
-        // When converting from device to PCS with v2 perceptual intent
-        // the black point needs to be adjusted to v4 after converting the PCS values
-        if (sourceParams.HasNoPerceptualHandling ||
-            (oneProfileHasV2PerceptualAdjustment && sourceParams.HasV2PerceptualHandling))
+        if (compensateBlack)
         {
-            CieXyz.ToVector4(xyz, vector);
-
-            // When using LAB PCS, negative values are clipped before PCS adjustment (in DemoIccMAX)
-            if (sourceParams.PcsType == IccColorSpaceType.CieLab)
+            // ISO 18619, 4.2.7: multiply each XYZ value by the scale, then add the offset.
+            // Negative values stay negative. A clip here changes the color before the target matrix or curves.
+            // One pass of Vector3 operations changes the values in place, with no temporary buffer.
+            for (int i = 0; i < xyz.Length; i++)
             {
-                ClipNegative(vector);
+                xyz[i] = new CieXyz((xyz[i].AsVector3Unsafe() * blackScale) + blackOffset);
             }
-
-            AdjustPcsFromV2BlackPoint(vector, vector);
-            CieXyz.FromVector4(vector, xyz);
         }
-
-        // When converting from PCS to device with v2 perceptual intent
-        // the black point needs to be adjusted to v2 before converting the PCS values
-        if (targetParams.HasNoPerceptualHandling ||
-            (oneProfileHasV2PerceptualAdjustment && targetParams.HasV2PerceptualHandling))
+        else
         {
-            CieXyz.ToVector4(xyz, vector);
-            AdjustPcsToV2BlackPoint(vector, vector);
+            bool oneProfileHasV2PerceptualAdjustment = sourceParams.HasV2PerceptualHandling ^ targetParams.HasV2PerceptualHandling;
 
-            // When using XYZ PCS, negative values are clipped after PCS adjustment (in DemoIccMAX)
-            if (targetParams.PcsType == IccColorSpaceType.CieXyz)
+            using IMemoryOwner<Vector4> vectorBuffer = pcsConverter.Options.MemoryAllocator.Allocate<Vector4>(pcs.Length);
+            Span<Vector4> vector = vectorBuffer.GetSpan();
+
+            // When converting from device to PCS with v2 perceptual intent
+            // the black point needs to be adjusted to v4 after converting the PCS values
+            if (sourceParams.HasNoPerceptualHandling ||
+                (oneProfileHasV2PerceptualAdjustment && sourceParams.HasV2PerceptualHandling))
             {
-                ClipNegative(vector);
+                CieXyz.ToVector4(xyz, vector);
+
+                // When using LAB PCS, negative values are clipped before PCS adjustment (in DemoIccMAX)
+                if (sourceParams.PcsType == IccColorSpaceType.CieLab)
+                {
+                    ClipNegative(vector);
+                }
+
+                AdjustPcsFromV2BlackPoint(vector, vector);
+                CieXyz.FromVector4(vector, xyz);
             }
 
-            CieXyz.FromVector4(vector, xyz);
+            // When converting from PCS to device with v2 perceptual intent
+            // the black point needs to be adjusted to v2 before converting the PCS values
+            if (targetParams.HasNoPerceptualHandling ||
+                (oneProfileHasV2PerceptualAdjustment && targetParams.HasV2PerceptualHandling))
+            {
+                CieXyz.ToVector4(xyz, vector);
+                AdjustPcsToV2BlackPoint(vector, vector);
+
+                // When using XYZ PCS, negative values are clipped after PCS adjustment (in DemoIccMAX)
+                if (targetParams.PcsType == IccColorSpaceType.CieXyz)
+                {
+                    ClipNegative(vector);
+                }
+
+                CieXyz.FromVector4(vector, xyz);
+            }
         }
 
         switch (targetParams.PcsType)
@@ -693,6 +871,10 @@ internal static class ColorProfileConverterExtensionsIcc
     {
         private readonly ConversionParams sourceParams;
         private readonly ConversionParams targetParams;
+        private readonly bool adjustPerceptual;
+        private readonly bool compensateBlack;
+        private readonly Vector3 blackScale;
+        private readonly Vector3 blackOffset;
 
         /// <summary>
         /// Initializes a new instance of the <see cref="IccTransform"/> struct.
@@ -700,11 +882,59 @@ internal static class ColorProfileConverterExtensionsIcc
         /// </summary>
         /// <param name="source">The source ICC profile.</param>
         /// <param name="target">The target ICC profile.</param>
-        public IccTransform(IccProfile source, IccProfile target)
+        /// <param name="useBlackPointCompensation">
+        /// Whether to map the black point of the source to the black point of the target.
+        /// The target must be a matrix profile, because the black point of a table-based target needs a different procedure.
+        /// </param>
+        public IccTransform(IccProfile source, IccProfile target, bool useBlackPointCompensation)
         {
             IccRenderingIntent renderingIntent = source.Header.RenderingIntent;
             this.sourceParams = new ConversionParams(source, toPcs: true, renderingIntent);
             this.targetParams = new ConversionParams(target, toPcs: false, renderingIntent);
+
+            bool detectBlack = useBlackPointCompensation
+                && renderingIntent != IccRenderingIntent.AbsoluteColorimetric
+                && SupportsBlackPointCompensation(source) && SupportsBlackPointCompensation(target);
+
+            if (detectBlack)
+            {
+                ColorConversionOptions pcsOptions = new()
+                {
+                    SourceWhitePoint = KnownIlluminants.D50Icc,
+                    TargetWhitePoint = KnownIlluminants.D50Icc
+                };
+
+                // ISO 18619, 4.2.6: each XYZ scale is the target black-to-white range divided by the source range.
+                // The offset keeps D50 white fixed. The transform keeps the two values for pixel conversion.
+                // ISO 18619, 4.2.3 gives the source black point.
+                // ISO 18619, 4.2.4: a target that is not LUT-based uses the same procedure.
+                Vector3 sourceBlack = DetectBlackPoint(source, renderingIntent, pcsOptions, this.sourceParams);
+                Vector3 targetBlack = DetectBlackPoint(target, renderingIntent, pcsOptions, null);
+                Vector3 white = KnownIlluminants.D50Icc.ToVector3();
+                Vector3 scale = (targetBlack - white) / (sourceBlack - white);
+                Vector3 offset = -white * (targetBlack - sourceBlack) / (sourceBlack - white);
+
+                // Little CMS 2.19 does not apply an adjustment that is almost the identity. This code does the same.
+                // The measure is the sum of the scale differences from 1 and the offsets in the 1.15 fixed-point XYZ encoding.
+                Vector3 difference = Vector3.Abs(scale - Vector3.One) + Vector3.Abs(offset / (1F + (32767F / 32768F)));
+                if (difference.X + difference.Y + difference.Z >= .002F)
+                {
+                    this.compensateBlack = true;
+                    this.blackScale = scale;
+                    this.blackOffset = offset;
+                }
+            }
+
+            // If both profiles need PCS adjustment, they both share the same unadjusted PCS space
+            // cancelling out the need to make the adjustment
+            // except if using TRC transforms, which always requires perceptual handling
+            // TODO: this does not include adjustment for absolute intent, which would double existing complexity,
+            // suggest throwing exception and addressing in future update
+            bool anyProfileNeedsPerceptualAdjustment = this.sourceParams.HasNoPerceptualHandling || this.targetParams.HasNoPerceptualHandling;
+            bool oneProfileHasV2PerceptualAdjustment = this.sourceParams.HasV2PerceptualHandling ^ this.targetParams.HasV2PerceptualHandling;
+
+            // The black points replace the v2 perceptual adjustment, also when the two black points are equal.
+            this.adjustPerceptual = !detectBlack && (anyProfileNeedsPerceptualAdjustment || oneProfileHasV2PerceptualAdjustment);
         }
 
         /// <summary>
@@ -733,16 +963,10 @@ internal static class ColorProfileConverterExtensionsIcc
             TFrom.ToScaledVector4(source, pcs);
             this.sourceParams.Converter.Calculate(pcs, pcs);
 
-            // If both profiles need PCS adjustment, they both share the same unadjusted PCS space
-            // cancelling out the need to make the adjustment
-            // except if using TRC transforms, which always requires perceptual handling
-            // TODO: this does not include adjustment for absolute intent, which would double existing complexity, suggest throwing exception and addressing in future update
-            bool anyProfileNeedsPerceptualAdjustment = this.sourceParams.HasNoPerceptualHandling || this.targetParams.HasNoPerceptualHandling;
-            bool oneProfileHasV2PerceptualAdjustment = this.sourceParams.HasV2PerceptualHandling ^ this.targetParams.HasV2PerceptualHandling;
-
-            if (anyProfileNeedsPerceptualAdjustment || oneProfileHasV2PerceptualAdjustment)
+            if (this.compensateBlack || this.adjustPerceptual)
             {
-                GetTargetPcsWithPerceptualAdjustment(pcs, this.sourceParams, this.targetParams, pcsConverter);
+                GetTargetPcsWithPerceptualAdjustment(
+                    pcs, this.sourceParams, this.targetParams, pcsConverter, this.compensateBlack, this.blackScale, this.blackOffset);
             }
             else
             {

@@ -1,6 +1,7 @@
 // Copyright (c) Six Labors.
 // Licensed under the Six Labors Split License.
 
+using System.Numerics;
 using SixLabors.ImageSharp.ColorProfiles;
 using SixLabors.ImageSharp.ColorProfiles.Icc;
 using SixLabors.ImageSharp.Formats.Jpeg.Components;
@@ -222,7 +223,29 @@ public class JpegColorConverterTests
         ColorProfileConverter profileConverter = new(options);
         ColorProfileConverter modelConverter = new();
         float maximumValue = MathF.Pow(2, precision) - 1;
+        float halfValue = MathF.Ceiling(maximumValue * 0.5F);
         Rgb[] grayscaleExpected = null;
+
+        // JFIF gives the YCbCr matrix of ITU-R BT.601. The JPEG converters round the result to a sample value.
+        Vector3 ConvertYCbCr(float y, float cb, float cr)
+        {
+            cb -= halfValue;
+            cr -= halfValue;
+            float r = MathF.Round(y + (1.402F * cr), MidpointRounding.AwayFromZero);
+            float g = MathF.Round(y - (.344136F * cb) - (.714136F * cr), MidpointRounding.AwayFromZero);
+            float b = MathF.Round(y + (1.772F * cb), MidpointRounding.AwayFromZero);
+            return new Vector3(r, g, b) / maximumValue;
+        }
+
+        // This test checks the JPEG color model, so the decoding transform gives the expected color of a CMYK value.
+        // ColorProfileConverterTests checks the black point compensation of that transform against LittleCMS values.
+        Rgb ConvertCmyk(Cmyk cmyk)
+        {
+            Cmyk[] input = [cmyk];
+            Rgb[] output = new Rgb[1];
+            transform.GetValueOrDefault().Convert<Cmyk, Rgb>(input, output, Configuration.Default.MemoryAllocator);
+            return output[0];
+        }
 
         if (colorSpace == JpegColorSpace.Grayscale)
         {
@@ -263,22 +286,29 @@ public class JpegColorConverterTests
                     break;
 
                 case JpegColorSpace.Cmyk:
-                    expected = profileConverter.Convert<Cmyk, Rgb>(new Cmyk(1F - c0, 1F - c1, 1F - c2, 1F - c3));
+                    expected = ConvertCmyk(new Cmyk(1F - c0, 1F - c1, 1F - c2, 1F - c3));
                     break;
 
                 case JpegColorSpace.Ycck:
-                    Cmyk cmyk = modelConverter.Convert<YccK, Cmyk>(new YccK(1F - c0, 1F - c1, 1F - c2, 1F - c3));
-                    expected = profileConverter.Convert<Cmyk, Rgb>(cmyk);
+                {
+                    // Adobe-style YccK stores the YCbCr matrix of the CMY ink values and the complement of K.
+                    // The profile must get these ink values, not a new separation of an RGB value.
+                    Vector3 ink = ConvertYCbCr(source.Component0[i], source.Component1[i], source.Component2[i]);
+                    expected = ConvertCmyk(new Cmyk(ink.X, ink.Y, ink.Z, 1F - c3));
                     break;
+                }
 
                 case JpegColorSpace.TiffCmyk:
-                    expected = profileConverter.Convert<Cmyk, Rgb>(new Cmyk(c0, c1, c2, c3));
+                    expected = ConvertCmyk(new Cmyk(c0, c1, c2, c3));
                     break;
 
                 case JpegColorSpace.TiffYccK:
-                    Cmyk tiffCmyk = modelConverter.Convert<YccK, Cmyk>(new YccK(c0, c1, c2, c3));
-                    expected = profileConverter.Convert<Cmyk, Rgb>(tiffCmyk);
+                {
+                    // TIFF YccK stores the YCbCr matrix of the CMY complements and K.
+                    Vector3 complement = Vector3.One - ConvertYCbCr(source.Component0[i], source.Component1[i], source.Component2[i]);
+                    expected = ConvertCmyk(new Cmyk(complement.X, complement.Y, complement.Z, c3));
                     break;
+                }
 
                 default:
                     Assert.Fail($"Unexpected JPEG color space: {colorSpace}.");

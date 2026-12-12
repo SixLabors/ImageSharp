@@ -77,6 +77,16 @@ internal class SpectralConverter<TPixel> : SpectralConverter, IDisposable
     private readonly int resizeFactor;
 
     /// <summary>
+    /// The profile that <see cref="iccTransform"/> was built for.
+    /// </summary>
+    private IccProfile iccTransformProfile;
+
+    /// <summary>
+    /// The transform from the selected profile to sRGB, or null if the default conversion applies.
+    /// </summary>
+    private IccTransform? iccTransform;
+
+    /// <summary>
     /// Initializes a new instance of the <see cref="SpectralConverter{TPixel}" /> class.
     /// </summary>
     /// <param name="configuration">The configuration.</param>
@@ -148,7 +158,15 @@ internal class SpectralConverter<TPixel> : SpectralConverter, IDisposable
         }
 
         int width = this.pixelBuffer.Width;
-        IccTransform? transform = CreateDecodingTransform(iccProfile);
+
+        // The profile is fixed for the image, so the transform and its black point are built once, not per stride.
+        if (!ReferenceEquals(iccProfile, this.iccTransformProfile))
+        {
+            this.iccTransform = CreateDecodingTransform(iccProfile);
+            this.iccTransformProfile = iccProfile;
+        }
+
+        IccTransform? transform = this.iccTransform;
 
         for (int yy = this.pixelRowCounter; yy < maxY; yy++)
         {

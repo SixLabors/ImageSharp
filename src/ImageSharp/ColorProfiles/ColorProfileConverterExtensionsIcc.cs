@@ -130,6 +130,37 @@ internal static class ColorProfileConverterExtensionsIcc
         && profile.Header.Class is IccProfileClass.InputDevice or IccProfileClass.DisplayDevice or IccProfileClass.OutputDevice or IccProfileClass.ColorSpace;
 
     /// <summary>
+    /// Creates a transform that only black point detection uses.
+    /// </summary>
+    /// <param name="profile">The device profile.</param>
+    /// <param name="toPcs">Whether the transform converts device values to the PCS.</param>
+    /// <param name="intent">The rendering intent of the transform.</param>
+    /// <param name="options">The interpolation and curve settings.</param>
+    /// <returns>The transform, or null if the profile cannot supply it.</returns>
+    private static ConversionParams? CreateBlackPointConversion(
+        IccProfile profile,
+        bool toPcs,
+        IccRenderingIntent intent,
+        ColorConversionOptions options)
+    {
+        if (!IccConverterBase.SupportsConversion(profile, toPcs, intent))
+        {
+            return null;
+        }
+
+        try
+        {
+            return new ConversionParams(profile, toPcs, intent, options.IccInterpolationMethod, options.UseSymmetricIccCurves);
+        }
+        catch (Exception ex) when (ex is InvalidIccProfileException or ArgumentException or NotSupportedException or NotImplementedException)
+        {
+            // The color conversion does not use this transform, so invalid data in its table must not stop the conversion.
+            // The profile then supplies no black point.
+            return null;
+        }
+    }
+
+    /// <summary>
     /// Detects the neutral black point of an ICC device in D50 XYZ units.
     /// </summary>
     /// <param name="profile">The device profile.</param>
@@ -176,20 +207,16 @@ internal static class ColorProfileConverterExtensionsIcc
                 return true;
             }
 
-            if (!IccConverterBase.SupportsConversion(profile, false, IccRenderingIntent.Perceptual)
-                || (existingForward is null && !IccConverterBase.SupportsConversion(profile, true, intent)))
+            // Maximum ink can exceed the profile's ink limit. Use the perceptual reverse table to get printable black.
+            // The relative forward table measures that black in the connection space.
+            ConversionParams? reverse = CreateBlackPointConversion(profile, false, IccRenderingIntent.Perceptual, options);
+            ConversionParams? forward = reverse is null ? null : existingForward ?? CreateBlackPointConversion(profile, true, intent, options);
+
+            if (reverse is null || forward is null)
             {
                 black = Vector3.Zero;
                 return false;
             }
-
-            // Maximum ink can exceed the profile's ink limit. Use the perceptual reverse table to get printable black.
-            // The relative forward table measures that black in the connection space.
-            ConversionParams reverse = new(
-                profile, false, IccRenderingIntent.Perceptual, options.IccInterpolationMethod, options.UseSymmetricIccCurves);
-
-            ConversionParams forward = existingForward ?? new(
-                profile, true, intent, options.IccInterpolationMethod, options.UseSymmetricIccCurves);
 
             Vector4 blackPcs = reverse.PcsType == IccColorSpaceType.CieLab ? default(CieLab).ToScaledVector4() : Vector4.Zero;
 
@@ -218,14 +245,20 @@ internal static class ColorProfileConverterExtensionsIcc
         else
         {
             // The transform can fall back to AToB0. Black point detection needs a table for the selected intent or matrix and curve tags.
-            if (!IccConverterBase.SupportsBlackPointIntent(profile, intent)
-                || (existingForward is null && !IccConverterBase.SupportsConversion(profile, true, intent)))
+            if (!IccConverterBase.SupportsBlackPointIntent(profile, intent))
             {
                 black = Vector3.Zero;
                 return false;
             }
 
-            ConversionParams forward = existingForward ?? new(profile, true, intent, options.IccInterpolationMethod, options.UseSymmetricIccCurves);
+            ConversionParams? forward = existingForward ?? CreateBlackPointConversion(profile, true, intent, options);
+
+            if (forward is null)
+            {
+                black = Vector3.Zero;
+                return false;
+            }
+
             Vector4 endpoint = profile.Header.DataColorSpace == IccColorSpaceType.Cmyk ? Vector4.One : Vector4.Zero;
             lab = DecodeBlackPointPcs(forward.Converter.Convert(endpoint), forward, pcsOptions);
 
@@ -285,13 +318,12 @@ internal static class ColorProfileConverterExtensionsIcc
 
         // ISO 18619, 4.2.5.2.3: the round trip converts PCS to device with the selected intent,
         // then device to PCS with relative colorimetric intent.
-        if (!IccConverterBase.SupportsConversion(profile, true, IccRenderingIntent.MediaRelativeColorimetric))
+        ConversionParams? forward = CreateBlackPointConversion(profile, true, IccRenderingIntent.MediaRelativeColorimetric, options);
+
+        if (forward is null)
         {
             return Vector3.Zero;
         }
-
-        ConversionParams forward = new(
-            profile, true, IccRenderingIntent.MediaRelativeColorimetric, options.IccInterpolationMethod, options.UseSymmetricIccCurves);
 
         // ISO 18619, 4.2.5.2.2 and 4.2.5.2.3: send 256 values at equal steps from L*=0 to L*=100 through the round trip.
         // Keep the L* of each result. The a* and b* inputs have the limits -50 and 50.

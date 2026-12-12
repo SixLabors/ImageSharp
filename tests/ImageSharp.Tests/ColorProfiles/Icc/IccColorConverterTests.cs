@@ -59,6 +59,36 @@ public class IccColorConverterTests
     }
 
     /// <summary>
+    /// Verifies that a table that only black point detection uses does not stop the conversion if its data is invalid.
+    /// </summary>
+    [Fact]
+    public void BlackPointCompensation_InvalidDetectionTable_ConvertsWithoutCompensation()
+    {
+        // An ICC file can give a lut16Type table with curves of one entry. The table transform needs two or more entries.
+        // This profile has valid tables for the color conversion. Only the table for black point detection is invalid.
+        IccProfile profile = TestIccProfiles.GetProfile(TestIccProfiles.Swop2006).DeepClone();
+        profile.Header.RenderingIntent = IccRenderingIntent.MediaRelativeColorimetric;
+
+        IccTagDataEntry[] entries = profile.Entries;
+        int index = Array.FindIndex(entries, x => x.TagSignature == IccProfileTag.BToA0);
+        IccLut16TagDataEntry table = (IccLut16TagDataEntry)entries[index];
+        IccLut[] inputValues = [new IccLut(new float[1]), new IccLut(new float[1]), new IccLut(new float[1])];
+        entries[index] = new IccLut16TagDataEntry(inputValues, table.ClutValues, table.OutputValues, IccProfileTag.BToA0);
+
+        ColorProfileConverter converter = new(new ColorConversionOptions
+        {
+            SourceIccProfile = profile,
+            TargetIccProfile = CompactSrgbV4Profile.Profile,
+            UseBlackPointCompensation = true
+        });
+
+        Rgb actual = converter.Convert<Cmyk, Rgb>(new Cmyk(0F, 0F, 0F, 1F));
+
+        // The profile supplies no black point, so the result is the LCMS 2.19 value without compensation.
+        Assert.Equal(new Vector4(.2158472985F, .2075308859F, .2109746188F, 1F), actual.ToScaledVector4(), new ApproximateFloatComparer(5E-4F));
+    }
+
+    /// <summary>
     /// Checks profile-based black-point compensation against native CMYK conversion.
     /// </summary>
     /// <param name="compensateBlack">Whether to apply black-point compensation.</param>

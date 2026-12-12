@@ -6,7 +6,6 @@ using System.Buffers;
 using System.Numerics;
 using System.Runtime.InteropServices;
 using SixLabors.ImageSharp.ColorProfiles;
-using SixLabors.ImageSharp.ColorProfiles.Icc;
 using SixLabors.ImageSharp.Memory;
 using SixLabors.ImageSharp.Metadata.Profiles.Icc;
 using SixLabors.ImageSharp.PixelFormats;
@@ -163,12 +162,7 @@ internal class SpectralConverter<TPixel> : SpectralConverter, IDisposable
         // The profile is fixed for the image, so its converter and transforms are built once, not per row.
         if (iccProfile != null && !ReferenceEquals(iccProfile, this.iccConverterProfile))
         {
-            this.iccConverter = ColorProfileConverter.CreateIccForDecoding(new ColorConversionOptions
-            {
-                MemoryAllocator = this.Configuration.MemoryAllocator,
-                SourceIccProfile = iccProfile,
-                TargetIccProfile = CompactSrgbV4Profile.Profile,
-            });
+            this.iccConverter = ColorProfileConverter.CreateForDecoding(iccProfile, this.Configuration.MemoryAllocator, false);
 
             this.iccConverterProfile = iccProfile;
 

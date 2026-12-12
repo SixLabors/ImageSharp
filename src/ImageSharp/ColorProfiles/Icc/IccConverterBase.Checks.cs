@@ -36,14 +36,44 @@ internal abstract partial class IccConverterBase
     }
 
     /// <summary>
-    /// Checks if the profile provides a transform in the requested direction, including the perceptual fallback.
+    /// Checks if this converter can build the transform that the profile selects for an intent and a direction,
+    /// including the perceptual fallback.
     /// </summary>
     /// <param name="profile">The profile to check.</param>
     /// <param name="toPcs">Whether the transform converts device components to PCS values.</param>
     /// <param name="renderingIntent">The requested rendering intent.</param>
-    /// <returns>Whether the requested transform exists.</returns>
+    /// <returns>Whether the selected transform is a matrix and curve transform, a gray curve transform, or a table of a supported type.</returns>
     public static bool SupportsConversion(IccProfile profile, bool toPcs, IccRenderingIntent renderingIntent)
-        => GetConversionMethod(profile, renderingIntent, toPcs) != ConversionMethod.Invalid;
+    {
+        IccProfileTag tag;
+        switch (GetConversionMethod(profile, renderingIntent, toPcs))
+        {
+            case ConversionMethod.ColorTrc:
+                // The matrix columns must be XYZ values. Each curve must be a curve or a parametric curve.
+                return GetTag(profile, IccProfileTag.RedMatrixColumn) is IccXyzTagDataEntry
+                    && GetTag(profile, IccProfileTag.GreenMatrixColumn) is IccXyzTagDataEntry
+                    && GetTag(profile, IccProfileTag.BlueMatrixColumn) is IccXyzTagDataEntry
+                    && GetTag(profile, IccProfileTag.RedTrc) is IccCurveTagDataEntry or IccParametricCurveTagDataEntry
+                    && GetTag(profile, IccProfileTag.GreenTrc) is IccCurveTagDataEntry or IccParametricCurveTagDataEntry
+                    && GetTag(profile, IccProfileTag.BlueTrc) is IccCurveTagDataEntry or IccParametricCurveTagDataEntry;
+            case ConversionMethod.GrayTrc:
+                return GetTag(profile, IccProfileTag.GrayTrc) is IccCurveTagDataEntry or IccParametricCurveTagDataEntry;
+            case ConversionMethod.A0:
+                tag = toPcs ? IccProfileTag.AToB0 : IccProfileTag.BToA0;
+                break;
+            case ConversionMethod.A1:
+                tag = toPcs ? IccProfileTag.AToB1 : IccProfileTag.BToA1;
+                break;
+            case ConversionMethod.A2:
+                tag = toPcs ? IccProfileTag.AToB2 : IccProfileTag.BToA2;
+                break;
+            default:
+                // Multi process element tables are not supported.
+                return false;
+        }
+
+        return GetTag(profile, tag) is IccLut8TagDataEntry or IccLut16TagDataEntry or IccLutAToBTagDataEntry or IccLutBToATagDataEntry;
+    }
 
     /// <summary>
     /// Checks for RGB matrix and curve tags or a grayscale curve tag.
@@ -75,6 +105,27 @@ internal abstract partial class IccConverterBase
         };
 
         return hasTable || IsMatrixShaper(profile);
+    }
+
+    /// <summary>
+    /// Checks if the profile has the table tag of the rendering intent for the requested direction.
+    /// </summary>
+    /// <param name="profile">The profile to check.</param>
+    /// <param name="toPcs">Whether the table converts device components to PCS values.</param>
+    /// <param name="renderingIntent">The rendering intent.</param>
+    /// <returns>Whether the tag exists. A profile that has only the perceptual table does not pass for a different intent.</returns>
+    public static bool HasIntentTable(IccProfile profile, bool toPcs, IccRenderingIntent renderingIntent)
+    {
+        // ICC.1 gives one table tag for each intent and direction. Absolute colorimetric intent uses the relative colorimetric table.
+        IccProfileTag tag = renderingIntent switch
+        {
+            IccRenderingIntent.Perceptual => toPcs ? IccProfileTag.AToB0 : IccProfileTag.BToA0,
+            IccRenderingIntent.MediaRelativeColorimetric or IccRenderingIntent.AbsoluteColorimetric => toPcs ? IccProfileTag.AToB1 : IccProfileTag.BToA1,
+            IccRenderingIntent.Saturation => toPcs ? IccProfileTag.AToB2 : IccProfileTag.BToA2,
+            _ => IccProfileTag.Unknown
+        };
+
+        return tag != IccProfileTag.Unknown && HasTag(profile, tag);
     }
 
     private static ConversionMethod GetConversionMethod(IccProfile profile, IccRenderingIntent renderingIntent, bool toPcs) => profile.Header.Class switch

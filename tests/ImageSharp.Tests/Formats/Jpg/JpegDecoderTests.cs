@@ -928,6 +928,42 @@ public partial class JpegDecoderTests
         image.CompareToReferenceOutput(provider);
     }
 
+    /// <summary>
+    /// Verifies that the decoder converts a CMYK print profile with black point compensation.
+    /// </summary>
+    /// <typeparam name="TPixel">The pixel type.</typeparam>
+    /// <param name="provider">The image provider.</param>
+    // https://github.com/SixLabors/ImageSharp/issues/3273
+    [Theory]
+    [WithFile(TestImages.Jpeg.ICC.Issue3273, PixelTypes.Rgba32)]
+    public void Decode_YCCK_ICC_Jpeg_Issue3273<TPixel>(TestImageProvider<TPixel> provider)
+        where TPixel : unmanaged, IPixel<TPixel>
+    {
+        JpegDecoderOptions options = new(new DecoderOptions(Configuration.Default) { ColorProfileHandling = ColorProfileHandling.Convert });
+
+        using Image<TPixel> image = provider.GetImage(JpegDecoder.Instance, options);
+        image.DebugSave(provider);
+
+        using Image<Rgba32> actual = image.CloneAs<Rgba32>();
+
+        // The image has blocks of one color. The expected colors are the ImageMagick results from the issue,
+        // with relative colorimetric intent and black point compensation. Each channel can differ by two eight-bit codes.
+        AssertBlock(actual, 200, 200, new Rgba32(237, 28, 36));
+        AssertBlock(actual, 1000, 200, new Rgba32(46, 48, 146));
+        AssertBlock(actual, 1000, 600, new Rgba32(0, 101, 46));
+        AssertBlock(actual, 600, 650, new Rgba32(25, 28, 28));
+        AssertBlock(actual, 600, 60, new Rgba32(249, 157, 73));
+
+        // Compares one pixel of a block with the expected color. Each channel can differ by two codes.
+        static void AssertBlock(Image<Rgba32> image, int x, int y, Rgba32 expected)
+        {
+            Rgba32 pixel = image[x, y];
+            Assert.InRange(pixel.R, expected.R - 2, expected.R + 2);
+            Assert.InRange(pixel.G, expected.G - 2, expected.G + 2);
+            Assert.InRange(pixel.B, expected.B - 2, expected.B + 2);
+        }
+    }
+
     // https://github.com/SixLabors/ImageSharp/issues/2948
     [Theory]
     [WithFile(TestImages.Jpeg.Issues.Issue2948, PixelTypes.Rgb24)]

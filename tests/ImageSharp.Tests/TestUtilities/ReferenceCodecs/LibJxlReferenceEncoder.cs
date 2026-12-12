@@ -7,7 +7,6 @@ using System.Runtime.InteropServices;
 using System.Text;
 using JxlNet;
 using SixLabors.ImageSharp.ColorProfiles;
-using SixLabors.ImageSharp.ColorProfiles.Icc;
 using SixLabors.ImageSharp.Formats;
 using SixLabors.ImageSharp.Formats.Jxl;
 using SixLabors.ImageSharp.Memory;
@@ -72,12 +71,9 @@ public sealed unsafe class LibJxlReferenceEncoder : ImageEncoder
 
         // ICC conversion uses full-precision RGB input. Libjxl applies the declared output precision after conversion.
         bool halfInput = this.IccProfile is null && this.Distance == 0 && this.BitDepth == new SampleBitDepth(16, 5);
-        ColorProfileConverter profileConverter = this.IccProfile is null ? null : new(new ColorConversionOptions
-        {
-            SourceIccProfile = CompactSrgbV4Profile.Profile,
-            TargetIccProfile = this.IccProfile,
-            MemoryAllocator = image.Configuration.MemoryAllocator
-        });
+        ColorProfileConverter profileConverter = this.IccProfile is null
+            ? null
+            : IccProfile.CreateEncodingConverter(this.IccProfile, image.Configuration.MemoryAllocator);
 
         int bytesPerPixel = 3 * (halfInput ? sizeof(ushort) : sizeof(float));
         int inputLength = checked(image.Width * image.Height * bytesPerPixel);

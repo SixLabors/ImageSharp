@@ -579,11 +579,11 @@ public class TiffDecoderTests : TiffDecoderBaseTester
         using Image<TPixel> image = provider.GetImage(TiffDecoder.Instance, options);
         image.DebugSave(provider);
 
-        // LittleCMS 2.19 generated the reference from the embedded profile to CompactSrgbV4Profile,
-        // using relative colorimetric intent without black-point compensation.
+        // Magick converts the embedded profile to CompactSrgbV4Profile with LittleCMS.
+        // It uses the intent of the profile and black point compensation, as our decoder does.
 
         // After final rounding, limit the total RGB error to three eight-bit codes per pixel.
-        image.CompareToReferenceOutput(ImageComparer.Tolerant(0F, 3 * 257), provider);
+        image.CompareToOriginal(provider, ImageComparer.Tolerant(0F, 3 * 257), ReferenceDecoder);
         Assert.Null(image.Metadata.IccProfile);
         Assert.Null(image.Frames.RootFrame.Metadata.IccProfile);
     }

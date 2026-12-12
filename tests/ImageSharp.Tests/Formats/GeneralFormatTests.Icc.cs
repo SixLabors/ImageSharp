@@ -2,7 +2,6 @@
 // Licensed under the Six Labors Split License.
 
 using SixLabors.ImageSharp.ColorProfiles;
-using SixLabors.ImageSharp.ColorProfiles.Icc;
 using SixLabors.ImageSharp.Formats;
 using SixLabors.ImageSharp.Formats.Bmp;
 using SixLabors.ImageSharp.Formats.Gif;
@@ -11,6 +10,7 @@ using SixLabors.ImageSharp.Formats.Png;
 using SixLabors.ImageSharp.Formats.Tiff;
 using SixLabors.ImageSharp.Formats.Tiff.Constants;
 using SixLabors.ImageSharp.Formats.Webp;
+using SixLabors.ImageSharp.Memory;
 using SixLabors.ImageSharp.Metadata.Profiles.Icc;
 using SixLabors.ImageSharp.PixelFormats;
 using SixLabors.ImageSharp.Processing.Processors.Quantization;
@@ -158,17 +158,9 @@ public partial class GeneralFormatTests
         source.Metadata.IccProfile = profile;
         source.Metadata.GetGifMetadata().BackgroundColor = background;
 
-        ColorProfileConverter toDevice = new(new ColorConversionOptions
-        {
-            SourceIccProfile = CompactSrgbV4Profile.Profile,
-            TargetIccProfile = profile
-        });
+        ColorProfileConverter toDevice = IccProfile.CreateEncodingConverter(profile, MemoryAllocator.Default);
 
-        ColorProfileConverter toWorking = new(new ColorConversionOptions
-        {
-            SourceIccProfile = profile,
-            TargetIccProfile = CompactSrgbV4Profile.Profile
-        });
+        ColorProfileConverter toWorking = ColorProfileConverter.CreateForDecoding(profile, MemoryAllocator.Default, false);
 
         // The metadata bridge transfers a working color. WebP alone transforms and packs that color for its ANIM header.
         Color storedBackground = toDevice.Convert<Bgra32>(background);

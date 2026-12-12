@@ -3,11 +3,11 @@
 
 using System.Numerics;
 using SixLabors.ImageSharp.ColorProfiles;
-using SixLabors.ImageSharp.ColorProfiles.Icc;
 using SixLabors.ImageSharp.Formats;
 using SixLabors.ImageSharp.Formats.Jpeg;
 using SixLabors.ImageSharp.Formats.Tiff;
 using SixLabors.ImageSharp.Formats.Tiff.Constants;
+using SixLabors.ImageSharp.Memory;
 using SixLabors.ImageSharp.Metadata;
 using SixLabors.ImageSharp.Metadata.Profiles.Exif;
 using SixLabors.ImageSharp.Metadata.Profiles.Icc;
@@ -49,23 +49,16 @@ public partial class TiffEncoderTests
 
         // The reference applies ICC before sample packing, using float pixels even for an eight-bit source.
         // This catches an intermediate conversion back to TPixel in the writer.
-        ColorProfileConverter encodeConverter = new(new ColorConversionOptions
-        {
-            SourceIccProfile = CompactSrgbV4Profile.Profile,
-            TargetIccProfile = profile,
-            MemoryAllocator = provider.Configuration.MemoryAllocator
-        });
+        ColorProfileConverter encodeConverter = IccProfile.CreateEncodingConverter(profile, provider.Configuration.MemoryAllocator);
 
         encodeConverter.Convert(expected);
         expected.Metadata.IccProfile = null;
         expected.Frames.RootFrame.Metadata.IccProfile = null;
 
-        ColorProfileConverter decodeConverter = new(new ColorConversionOptions
-        {
-            SourceIccProfile = profile,
-            TargetIccProfile = CompactSrgbV4Profile.Profile,
-            MemoryAllocator = provider.Configuration.MemoryAllocator
-        });
+        ColorProfileConverter decodeConverter = ColorProfileConverter.CreateForDecoding(
+            profile,
+            provider.Configuration.MemoryAllocator,
+            false);
 
         (TiffBitsPerPixel Depth, TiffSampleFormat Format)[] layouts =
         [
@@ -124,23 +117,16 @@ public partial class TiffEncoderTests
         using Image<RgbaVector> expected = source.RoundTripThroughEncoder<RgbaVector>(encoder);
         IccProfile profile = TestIccProfiles.GetProfile(TestIccProfiles.RommRgb);
 
-        ColorProfileConverter encodeConverter = new(new ColorConversionOptions
-        {
-            SourceIccProfile = CompactSrgbV4Profile.Profile,
-            TargetIccProfile = profile,
-            MemoryAllocator = provider.Configuration.MemoryAllocator
-        });
+        ColorProfileConverter encodeConverter = IccProfile.CreateEncodingConverter(profile, provider.Configuration.MemoryAllocator);
 
         // Quantization fixes the sRGB colors and their indices first. ColorMap then rounds the transformed colors to 16 bits.
         encodeConverter.Convert(expected);
         using Image<RgbaVector> expectedPixels = expected.RoundTripThroughEncoder<RgbaVector>(new TiffEncoder { BitsPerPixel = TiffBitsPerPixel.Bit48 });
 
-        ColorProfileConverter decodeConverter = new(new ColorConversionOptions
-        {
-            SourceIccProfile = profile,
-            TargetIccProfile = CompactSrgbV4Profile.Profile,
-            MemoryAllocator = provider.Configuration.MemoryAllocator
-        });
+        ColorProfileConverter decodeConverter = ColorProfileConverter.CreateForDecoding(
+            profile,
+            provider.Configuration.MemoryAllocator,
+            false);
 
         decodeConverter.Convert(expectedPixels);
         source.Frames.RootFrame.Metadata.IccProfile = profile;
@@ -502,22 +488,15 @@ public partial class TiffEncoderTests
         IccProfile profile = TestIccProfiles.GetProfile(TestIccProfiles.DotGain20);
         source.Frames.RootFrame.Metadata.IccProfile = profile;
 
-        ColorProfileConverter encodeConverter = new(new ColorConversionOptions
-        {
-            SourceIccProfile = CompactSrgbV4Profile.Profile,
-            TargetIccProfile = profile,
-            MemoryAllocator = provider.Configuration.MemoryAllocator
-        });
+        ColorProfileConverter encodeConverter = IccProfile.CreateEncodingConverter(profile, provider.Configuration.MemoryAllocator);
 
         encodeConverter.Convert(expected);
         expected.Metadata.IccProfile = null;
         expected.Frames.RootFrame.Metadata.IccProfile = null;
-        ColorProfileConverter decodeConverter = new(new ColorConversionOptions
-        {
-            SourceIccProfile = profile,
-            TargetIccProfile = CompactSrgbV4Profile.Profile,
-            MemoryAllocator = provider.Configuration.MemoryAllocator
-        });
+        ColorProfileConverter decodeConverter = ColorProfileConverter.CreateForDecoding(
+            profile,
+            provider.Configuration.MemoryAllocator,
+            false);
 
         (TiffBitsPerPixel Depth, TiffSampleFormat Format)[] layouts =
         [
@@ -648,12 +627,7 @@ public partial class TiffEncoderTests
         IccProfile profile = TestIccProfiles.GetProfile(TestIccProfiles.RommRgb);
         source.Frames.RootFrame.Metadata.IccProfile = profile;
 
-        ColorProfileConverter encodeConverter = new(new ColorConversionOptions
-        {
-            SourceIccProfile = CompactSrgbV4Profile.Profile,
-            TargetIccProfile = profile,
-            MemoryAllocator = provider.Configuration.MemoryAllocator
-        });
+        ColorProfileConverter encodeConverter = IccProfile.CreateEncodingConverter(profile, provider.Configuration.MemoryAllocator);
 
         encodeConverter.Convert(converted);
         converted.Metadata.IccProfile = null;
@@ -665,12 +639,10 @@ public partial class TiffEncoderTests
         TiffEncoder encoder = new() { BitsPerPixel = TiffBitsPerPixel.Bit128, SampleFormat = TiffSampleFormat.Float };
         using Image<RgbaVectorP> expected = stored.RoundTripThroughEncoder<RgbaVectorP>(encoder);
 
-        ColorProfileConverter decodeConverter = new(new ColorConversionOptions
-        {
-            SourceIccProfile = profile,
-            TargetIccProfile = CompactSrgbV4Profile.Profile,
-            MemoryAllocator = provider.Configuration.MemoryAllocator
-        });
+        ColorProfileConverter decodeConverter = ColorProfileConverter.CreateForDecoding(
+            profile,
+            provider.Configuration.MemoryAllocator,
+            false);
 
         decodeConverter.Convert(expected);
         using Image<RgbaVectorP> actual = source.RoundTripThroughEncoder<RgbaVectorP>(encoder);
@@ -749,9 +721,10 @@ public partial class TiffEncoderTests
             // libjpeg and libtiff return identical integer CMYK samples. ImageSharp retains fractional IDCT samples through ICC.
             // Direct cosine evaluation agrees with our IDCT within 0.0001 byte levels. With identical fractional CMYK input,
             // LittleCMS differs by less than 0.045 RGB byte levels per channel. Rounding CMYK first increases the maximum
-            // summed RGB difference to 4.822 byte levels on this fixture, so only profiled CMYK needs a five-level bound.
+            // summed RGB difference on this fixture. The maximum is 4.822 byte levels without black point compensation.
+            // It is 5.02 byte levels with compensation. The two decoders use compensation, so profiled CMYK has a six-level bound.
             // The comparer uses sixteen-bit units. Add one unit for float subtraction and check every pixel independently.
-            int rgbByteLevels = includeProfile && photometric == TiffPhotometricInterpretation.Separated ? 5 : 3;
+            int rgbByteLevels = includeProfile && photometric == TiffPhotometricInterpretation.Separated ? 6 : 3;
             ImageComparer.Tolerant(0F, (rgbByteLevels * (ushort.MaxValue / byte.MaxValue)) + 1).VerifySimilarity(expected, actual);
 
             Assert.Equal(TiffCompression.Jpeg, metadata.Compression);
@@ -788,17 +761,9 @@ public partial class TiffEncoderTests
         byte[] profileBytes = profile.ToByteArray();
 
         // Trace the shared return transform before JPEG. This separates profile error from JPEG's quantization.
-        ColorProfileConverter toDevice = new(new ColorConversionOptions
-        {
-            SourceIccProfile = CompactSrgbV4Profile.Profile,
-            TargetIccProfile = profile
-        });
+        ColorProfileConverter toDevice = IccProfile.CreateEncodingConverter(profile, MemoryAllocator.Default);
 
-        ColorProfileConverter toWorking = new(new ColorConversionOptions
-        {
-            SourceIccProfile = profile,
-            TargetIccProfile = CompactSrgbV4Profile.Profile
-        });
+        ColorProfileConverter toWorking = ColorProfileConverter.CreateForDecoding(profile, MemoryAllocator.Default, false);
 
         // These PNGs show the decoded working RGB values. Their RGB layout cannot retain the source CMYK profile.
         source.DebugSave(provider, testOutputDetails: "DecodedInput");

@@ -7,7 +7,6 @@ using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using System.Text;
 using SixLabors.ImageSharp.ColorProfiles;
-using SixLabors.ImageSharp.ColorProfiles.Icc;
 using SixLabors.ImageSharp.IO;
 using SixLabors.ImageSharp.Memory;
 using SixLabors.ImageSharp.Metadata;
@@ -666,14 +665,7 @@ internal sealed class GifDecoderCore : ImageDecoderCore
             return;
         }
 
-        ColorConversionOptions options = new()
-        {
-            SourceIccProfile = sourceProfile,
-            TargetIccProfile = CompactSrgbV4Profile.Profile,
-            MemoryAllocator = this.memoryAllocator
-        };
-
-        this.colorProfileConverter = ColorProfileConverter.CreateIccForDecoding(options);
+        this.colorProfileConverter = ColorProfileConverter.CreateForDecoding(sourceProfile, this.memoryAllocator, false);
 
         // The global table was read before the ICC extension; metadata and frames share this converted array.
         if (this.colorProfileConverter is not null && this.globalColorTable is not null)

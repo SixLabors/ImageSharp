@@ -9,7 +9,6 @@ using System.Numerics.Tensors;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using SixLabors.ImageSharp.ColorProfiles;
-using SixLabors.ImageSharp.ColorProfiles.Icc;
 using SixLabors.ImageSharp.Common.Helpers;
 using SixLabors.ImageSharp.Compression.Ccitt;
 using SixLabors.ImageSharp.IO;
@@ -282,14 +281,7 @@ internal sealed class BmpDecoderCore : ImageDecoderCore
             return;
         }
 
-        ColorConversionOptions options = new()
-        {
-            SourceIccProfile = sourceProfile,
-            TargetIccProfile = CompactSrgbV4Profile.Profile,
-            MemoryAllocator = this.memoryAllocator
-        };
-
-        ColorProfileConverter? converter = ColorProfileConverter.CreateIccForDecoding(options);
+        ColorProfileConverter? converter = ColorProfileConverter.CreateForDecoding(sourceProfile, this.memoryAllocator, false);
         converter?.Convert<TPixel>(palette);
     }
 

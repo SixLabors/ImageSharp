@@ -5,7 +5,6 @@ using System.Buffers;
 using System.Numerics;
 using System.Runtime.InteropServices;
 using SixLabors.ImageSharp.ColorProfiles;
-using SixLabors.ImageSharp.ColorProfiles.Icc;
 using SixLabors.ImageSharp.Formats.Tiff.ColorConverters;
 using SixLabors.ImageSharp.Memory;
 using SixLabors.ImageSharp.Metadata;
@@ -39,15 +38,12 @@ internal class TiffLabPlanarColorDecoder<TPixel, TSource> : TiffBasePlanarColorD
     {
         this.configuration = configuration;
         this.source = source;
-        bool hasProfile = IccProfile.TryGetIccProfileForColorConversion(metadata.IccProfile, out IccProfile? iccProfile);
-        ColorConversionOptions options = new()
-        {
-            SourceIccProfile = iccProfile,
-            TargetIccProfile = hasProfile ? CompactSrgbV4Profile.Profile : null,
-            MemoryAllocator = allocator
-        };
+        ColorProfileConverter? iccConverter = IccProfile.TryGetIccProfileForColorConversion(metadata.IccProfile, out IccProfile? iccProfile)
+            ? ColorProfileConverter.CreateForDecoding(iccProfile, allocator, false)
+            : null;
 
-        this.converter = ColorProfileConverter.CreateForDecoding(options);
+        // If the profile is not usable, the same row conversion runs without ICC.
+        this.converter = iccConverter ?? new ColorProfileConverter(new ColorConversionOptions { MemoryAllocator = allocator });
         this.hasProfile = this.converter.ShouldUseIccProfiles();
     }
 

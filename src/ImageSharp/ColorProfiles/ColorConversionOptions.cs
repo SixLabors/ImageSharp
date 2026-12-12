@@ -117,8 +117,21 @@ public class ColorConversionOptions
     /// Gets a value indicating whether ICC conversion maps the source black point to the target black point.
     /// </summary>
     /// <remarks>
-    /// The default is <see langword="false"/>. The adjustment applies to RGB, grayscale, and CMYK device profiles
-    /// with an RGB matrix and curve target or a grayscale curve target. Absolute colorimetric intent disables the adjustment.
+    /// <para>The default is <see langword="false"/>.</para>
+    /// <para>
+    /// When the value is <see langword="true"/>, the conversion scales all colors.
+    /// The darkest color of the source profile becomes the darkest color of the target profile. White does not change.
+    /// Use this value when the two devices have a different black, for example a printer and a display.
+    /// </para>
+    /// <para>In these cases, the conversion makes no adjustment, even if the value is <see langword="true"/>:</para>
+    /// <list type="bullet">
+    /// <item><description>The rendering intent is absolute colorimetric.</description></item>
+    /// <item><description>
+    /// The source profile or the target profile is not an RGB, grayscale, or CMYK profile.
+    /// Or its class is not input, display, output, or color space.
+    /// </description></item>
+    /// <item><description>The two profiles have the same black point.</description></item>
+    /// </list>
     /// </remarks>
     public bool UseBlackPointCompensation { get; init; }
 

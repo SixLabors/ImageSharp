@@ -2,7 +2,6 @@
 // Licensed under the Six Labors Split License.
 
 using SixLabors.ImageSharp.ColorProfiles;
-using SixLabors.ImageSharp.ColorProfiles.Icc;
 using SixLabors.ImageSharp.IO;
 using SixLabors.ImageSharp.Memory;
 using SixLabors.ImageSharp.Metadata;
@@ -154,14 +153,7 @@ internal abstract class ImageDecoderCore
             return false;
         }
 
-        ColorConversionOptions options = new()
-        {
-            SourceIccProfile = profile,
-            TargetIccProfile = CompactSrgbV4Profile.Profile,
-            MemoryAllocator = image.Configuration.MemoryAllocator,
-        };
-
-        ColorProfileConverter? converter = ColorProfileConverter.CreateIccForDecoding(options);
+        ColorProfileConverter? converter = ColorProfileConverter.CreateForDecoding(profile, image.Configuration.MemoryAllocator, false);
         if (converter is null)
         {
             return false;
@@ -196,14 +188,7 @@ internal abstract class ImageDecoderCore
             return false;
         }
 
-        ColorConversionOptions options = new()
-        {
-            SourceIccProfile = profile,
-            TargetIccProfile = CompactSrgbV4Profile.Profile,
-            MemoryAllocator = frame.Configuration.MemoryAllocator,
-        };
-
-        ColorProfileConverter? converter = ColorProfileConverter.CreateIccForDecoding(options);
+        ColorProfileConverter? converter = ColorProfileConverter.CreateForDecoding(profile, frame.Configuration.MemoryAllocator, false);
         if (converter is null)
         {
             return false;

@@ -4,7 +4,6 @@
 using System.Numerics;
 using System.Runtime.InteropServices;
 using SixLabors.ImageSharp.ColorProfiles;
-using SixLabors.ImageSharp.ColorProfiles.Icc;
 using SixLabors.ImageSharp.Formats;
 using SixLabors.ImageSharp.Formats.Webp;
 using SixLabors.ImageSharp.Metadata.Profiles.Icc;
@@ -198,14 +197,7 @@ public partial class WebpEncoderTests
     {
         stream.Position = 0;
         Image<RgbaVector> expected = Image.Load<RgbaVector>(stream);
-        ColorConversionOptions options = new()
-        {
-            SourceIccProfile = profile,
-            TargetIccProfile = CompactSrgbV4Profile.Profile,
-            MemoryAllocator = configuration.MemoryAllocator
-        };
-
-        ColorProfileConverter converter = new(options);
+        ColorProfileConverter converter = ColorProfileConverter.CreateForDecoding(profile, configuration.MemoryAllocator, false);
         converter.Convert(expected);
         return expected;
     }

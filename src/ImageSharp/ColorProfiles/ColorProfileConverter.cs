@@ -1,6 +1,8 @@
 // Copyright (c) Six Labors.
 // Licensed under the Six Labors Split License.
 
+using SixLabors.ImageSharp.ColorProfiles.Icc;
+using SixLabors.ImageSharp.Memory;
 using SixLabors.ImageSharp.Metadata.Profiles.Icc;
 
 namespace SixLabors.ImageSharp.ColorProfiles;
@@ -16,7 +18,7 @@ public class ColorProfileConverter
     /// </summary>
     private readonly Lazy<ColorProfileConverterExtensionsIcc.IccTransform> iccTransform;
 
-    private bool useIccProfiles;
+    private readonly bool useIccProfiles;
 
     /// <summary>
     /// Initializes a new instance of the <see cref="ColorProfileConverter"/> class.
@@ -68,22 +70,41 @@ public class ColorProfileConverter
     }
 
     /// <summary>
-    /// Creates the converter for decoding. If a recovered profile cannot supply a transform,
-    /// the converter uses its normal color conversion without ICC.
+    /// Creates the converter that a decoder uses to convert samples from the source profile to sRGB.
     /// </summary>
-    /// <param name="options">The decoder's color conversion options.</param>
-    /// <returns>The converter for the selected color conversion.</returns>
-    internal static ColorProfileConverter CreateForDecoding(ColorConversionOptions options)
+    /// <param name="sourceProfile">The profile of the decoded samples.</param>
+    /// <param name="allocator">The allocator for conversion buffers.</param>
+    /// <param name="useSymmetricIccCurves">
+    /// Selects how a gamma curve or a parametric curve converts a sample below zero.
+    /// <see langword="true"/>: the curve converts the positive value of the sample, then makes the result negative. Libjxl does this.
+    /// <see langword="false"/>: the curve converts the negative sample directly. Little CMS does this.
+    /// The JPEG XL decoder passes <see langword="true"/>. All other decoders pass <see langword="false"/>.
+    /// </param>
+    /// <returns>The converter, or null if the profile cannot supply a transform.</returns>
+    internal static ColorProfileConverter? CreateForDecoding(IccProfile sourceProfile, MemoryAllocator allocator, bool useSymmetricIccCurves)
     {
-        ColorProfileConverter converter = new(options);
-        if (converter.useIccProfiles && options.SourceIccProfile is { WasRecovered: true } profile)
+        if (sourceProfile.IsUnusableForDecoding)
         {
-            if (profile.IsUnusableForDecoding)
-            {
-                converter.useIccProfiles = false;
-                return converter;
-            }
+            return null;
+        }
 
+        // All decoders get their options here. Only the curve setting of the caller is different.
+        ColorProfileConverter converter = new(new ColorConversionOptions
+        {
+            MemoryAllocator = allocator,
+            SourceIccProfile = sourceProfile,
+            TargetIccProfile = CompactSrgbV4Profile.Profile,
+            UseSymmetricIccCurves = useSymmetricIccCurves,
+
+            // The black of a print profile is lighter than sRGB black.
+            // Without compensation, a relative colorimetric conversion keeps that difference.
+            // Then dark colors are too light on a display.
+            // With compensation, the conversion maps the black of the source profile to sRGB black.
+            UseBlackPointCompensation = true
+        });
+
+        if (sourceProfile.WasRecovered)
+        {
             try
             {
                 // Build the transform on the converter that will use it. Check before any pixels are written.
@@ -91,28 +112,12 @@ public class ColorProfileConverter
             }
             catch (Exception ex) when (ex is InvalidIccProfileException or ArgumentException or NotSupportedException or NotImplementedException)
             {
-                converter.useIccProfiles = false;
-                profile.IsUnusableForDecoding = true;
+                sourceProfile.IsUnusableForDecoding = true;
+                return null;
             }
         }
 
         return converter;
-    }
-
-    /// <summary>
-    /// Creates a decoder's ICC converter if the profile can supply the required transform.
-    /// </summary>
-    /// <param name="options">The decoder's ICC conversion options.</param>
-    /// <returns>The converter, or null when decoding must use its existing fallback.</returns>
-    internal static ColorProfileConverter? CreateIccForDecoding(ColorConversionOptions options)
-    {
-        if (options.SourceIccProfile is { IsUnusableForDecoding: true })
-        {
-            return null;
-        }
-
-        ColorProfileConverter converter = CreateForDecoding(options);
-        return converter.useIccProfiles ? converter : null;
     }
 
     /// <summary>

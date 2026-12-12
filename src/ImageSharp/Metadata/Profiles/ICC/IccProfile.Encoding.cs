@@ -90,6 +90,10 @@ public sealed partial class IccProfile
             SourceIccProfile = CompactSrgbV4Profile.Profile,
             TargetIccProfile = profile,
             MemoryAllocator = memoryAllocator,
+
+            // The decoders map the black of the profile to sRGB black.
+            // The encoders map sRGB black to the black of the profile.
+            UseBlackPointCompensation = true
         });
 
         if (profile.WasRecovered)

@@ -120,14 +120,10 @@ public partial class HeifEncoderTests
 
         // Retain the decoded sRGB primary while the whole-image reference converter processes the track frames.
         using Image<RgbaVector> primary = animateRootFrame ? null : expected.Frames.CloneFrame(0);
-        ColorConversionOptions options = new()
-        {
-            SourceIccProfile = profile,
-            TargetIccProfile = CompactSrgbV4Profile.Profile,
-            MemoryAllocator = provider.Configuration.MemoryAllocator
-        };
-
-        ColorProfileConverter converter = new(options);
+        ColorProfileConverter converter = ColorProfileConverter.CreateForDecoding(
+            profile,
+            provider.Configuration.MemoryAllocator,
+            false);
         if (IccProfile.TryGetIccProfileForColorConversion(profile, out _))
         {
             converter.Convert(expected);
@@ -272,14 +268,7 @@ public partial class HeifEncoderTests
     {
         // Float storage retains the ICC result until the AV1 writer rounds its native samples.
         Image<RgbaVector> reference = source.CloneAs<RgbaVector>();
-        ColorConversionOptions options = new()
-        {
-            SourceIccProfile = CompactSrgbV4Profile.Profile,
-            TargetIccProfile = profile,
-            MemoryAllocator = source.Configuration.MemoryAllocator
-        };
-
-        ColorProfileConverter converter = new(options);
+        ColorProfileConverter converter = IccProfile.CreateEncodingConverter(profile, source.Configuration.MemoryAllocator);
 
         // A canonical sRGB profile requires no color transform.
         if (IccProfile.TryGetIccProfileForColorConversion(profile, out _))

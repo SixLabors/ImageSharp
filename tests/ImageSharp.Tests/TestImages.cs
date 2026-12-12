@@ -286,6 +286,7 @@ public static class TestImages
             public const string PerceptualcLUTOnly = "Jpg/icc-profiles/Perceptual-cLUT-only.jpg";
             public const string Issue3064 = "Jpg/icc-profiles/issue-3064.jpg";
             public const string Issue3197 = "Jpg/icc-profiles/issue-3197.jpg";
+            public const string Issue3273 = "Jpg/icc-profiles/issue-3273.jpg";
         }
 
         public static class Progressive

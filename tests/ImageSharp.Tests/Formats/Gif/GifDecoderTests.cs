@@ -5,7 +5,6 @@ using System.Runtime.InteropServices;
 using System.Runtime.Intrinsics.X86;
 using Microsoft.DotNet.RemoteExecutor;
 using SixLabors.ImageSharp.ColorProfiles;
-using SixLabors.ImageSharp.ColorProfiles.Icc;
 using SixLabors.ImageSharp.Formats;
 using SixLabors.ImageSharp.Formats.Gif;
 using SixLabors.ImageSharp.Memory;
@@ -56,13 +55,10 @@ public class GifDecoderTests
         using Image<TPixel> preserved = Image.Load<TPixel>(preserveOptions, source);
         using Image<TPixel> converted = Image.Load<TPixel>(convertOptions, source);
 
-        ColorConversionOptions conversionOptions = new()
-        {
-            SourceIccProfile = preservedInfo.Metadata.IccProfile,
-            TargetIccProfile = CompactSrgbV4Profile.Profile
-        };
-
-        ColorProfileConverter converter = new(conversionOptions);
+        ColorProfileConverter converter = ColorProfileConverter.CreateForDecoding(
+            preservedInfo.Metadata.IccProfile,
+            MemoryAllocator.Default,
+            false);
         Rgb[] expectedPalette = new Rgb[encodedPalette.Length];
 
         // Convert the encoded lookup once to keep the expected palette independent of GIF pixel expansion.

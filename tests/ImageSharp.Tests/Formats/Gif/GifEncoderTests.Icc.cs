@@ -5,6 +5,7 @@ using SixLabors.ImageSharp.ColorProfiles;
 using SixLabors.ImageSharp.ColorProfiles.Icc;
 using SixLabors.ImageSharp.Formats;
 using SixLabors.ImageSharp.Formats.Gif;
+using SixLabors.ImageSharp.Memory;
 using SixLabors.ImageSharp.Metadata.Profiles.Icc;
 using SixLabors.ImageSharp.PixelFormats;
 using SixLabors.ImageSharp.Processing.Processors.Quantization;
@@ -97,22 +98,14 @@ public partial class GifEncoderTests
         // GIF stores eight-bit RGB. Convert the already-quantized reference so palette selection remains in sRGB.
         using Image<Rgba32> expected = Image.Load<Rgba32>(unprofiled.ToArray());
         IccProfile profile = TestIccProfiles.GetProfile(TestIccProfiles.RommRgb);
-        ColorProfileConverter converter = new(new ColorConversionOptions
-        {
-            SourceIccProfile = CompactSrgbV4Profile.Profile,
-            TargetIccProfile = profile
-        });
+        ColorProfileConverter converter = IccProfile.CreateEncodingConverter(profile, MemoryAllocator.Default);
 
         converter.Convert(expected);
 
         // GIF stores rounded eight-bit palette entries. Expand those entries to TPixel before the reference ICC decode,
         // so float destinations retain the sRGB result without another eight-bit rounding step.
         using Image<TPixel> expectedPixels = expected.CloneAs<TPixel>();
-        ColorProfileConverter decodeConverter = new(new ColorConversionOptions
-        {
-            SourceIccProfile = profile,
-            TargetIccProfile = CompactSrgbV4Profile.Profile
-        });
+        ColorProfileConverter decodeConverter = ColorProfileConverter.CreateForDecoding(profile, MemoryAllocator.Default, false);
 
         decodeConverter.Convert(expectedPixels);
         source.Metadata.IccProfile = CompactSrgbV4Profile.Profile;
@@ -189,17 +182,9 @@ public partial class GifEncoderTests
         Assert.Contains(expected.Frames.AsEnumerable(), frame => frame.Metadata.GetGifMetadata().DisposalMode == FrameDisposalMode.RestoreToBackground);
 
         IccProfile profile = TestIccProfiles.GetProfile(TestIccProfiles.RommRgb);
-        ColorProfileConverter encodeConverter = new(new ColorConversionOptions
-        {
-            SourceIccProfile = CompactSrgbV4Profile.Profile,
-            TargetIccProfile = profile
-        });
+        ColorProfileConverter encodeConverter = IccProfile.CreateEncodingConverter(profile, MemoryAllocator.Default);
 
-        ColorProfileConverter decodeConverter = new(new ColorConversionOptions
-        {
-            SourceIccProfile = profile,
-            TargetIccProfile = CompactSrgbV4Profile.Profile
-        });
+        ColorProfileConverter decodeConverter = ColorProfileConverter.CreateForDecoding(profile, MemoryAllocator.Default, false);
 
         // GIF alpha is binary. The associated eight-bit reference rounds the profile samples and keeps transparent pixels at zero.
         encodeConverter.Convert(expected);

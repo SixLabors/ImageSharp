@@ -7,7 +7,6 @@ using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using System.Runtime.Intrinsics;
 using SixLabors.ImageSharp.ColorProfiles;
-using SixLabors.ImageSharp.ColorProfiles.Icc;
 using SixLabors.ImageSharp.Common.Helpers;
 using SixLabors.ImageSharp.Memory;
 using SixLabors.ImageSharp.Metadata.Profiles.Icc;
@@ -76,14 +75,7 @@ internal static class TiffUtilities
 
         if (IccProfile.TryGetIccProfileForColorConversion(profile, out IccProfile? convertibleProfile))
         {
-            ColorConversionOptions options = new()
-            {
-                SourceIccProfile = convertibleProfile,
-                TargetIccProfile = CompactSrgbV4Profile.Profile,
-                MemoryAllocator = memoryAllocator
-            };
-
-            ColorProfileConverter? converter = ColorProfileConverter.CreateIccForDecoding(options);
+            ColorProfileConverter? converter = ColorProfileConverter.CreateForDecoding(convertibleProfile, memoryAllocator, false);
             converter?.Convert<TPixel>(colors);
         }
 

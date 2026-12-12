@@ -190,6 +190,32 @@ internal static class ColorProfileConverterExtensionsIcc
         && profile.Header.Class is IccProfileClass.InputDevice or IccProfileClass.DisplayDevice or IccProfileClass.OutputDevice or IccProfileClass.ColorSpace;
 
     /// <summary>
+    /// Creates a transform that only black point detection uses.
+    /// </summary>
+    /// <param name="profile">The device profile.</param>
+    /// <param name="toPcs">Whether the transform converts device values to the PCS.</param>
+    /// <param name="intent">The rendering intent of the transform.</param>
+    /// <returns>The transform, or null if the profile cannot supply it.</returns>
+    private static ConversionParams? CreateBlackPointConversion(IccProfile profile, bool toPcs, IccRenderingIntent intent)
+    {
+        if (!IccConverterBase.SupportsConversion(profile, toPcs, intent))
+        {
+            return null;
+        }
+
+        try
+        {
+            return new ConversionParams(profile, toPcs, intent);
+        }
+        catch (Exception ex) when (ex is InvalidIccProfileException or ArgumentException or NotSupportedException or NotImplementedException)
+        {
+            // The color conversion does not use this transform, so invalid data in its table must not stop the conversion.
+            // The profile then supplies no black point.
+            return null;
+        }
+    }
+
+    /// <summary>
     /// Detects the neutral black point of an ICC device in D50 XYZ units.
     /// </summary>
     /// <remarks>
@@ -226,17 +252,20 @@ internal static class ColorProfileConverterExtensionsIcc
         if (intent == IccRenderingIntent.MediaRelativeColorimetric
             && profile.Header.Class == IccProfileClass.OutputDevice && profile.Header.DataColorSpace == IccColorSpaceType.Cmyk)
         {
-            if (!IccConverterBase.SupportsBlackPointIntent(profile, IccRenderingIntent.Perceptual)
-                || !IccConverterBase.SupportsConversion(profile, false, IccRenderingIntent.Perceptual)
-                || (existingForward is null && !IccConverterBase.SupportsConversion(profile, true, intent)))
+            if (!IccConverterBase.SupportsBlackPointIntent(profile, IccRenderingIntent.Perceptual))
             {
                 return Vector3.Zero;
             }
 
             // Maximum ink can exceed the profile's ink limit. Use the perceptual reverse table to get printable black.
             // The relative forward table measures that black in the connection space.
-            ConversionParams reverse = new(profile, false, IccRenderingIntent.Perceptual);
-            ConversionParams forward = existingForward ?? new ConversionParams(profile, true, intent);
+            ConversionParams? reverse = CreateBlackPointConversion(profile, false, IccRenderingIntent.Perceptual);
+            ConversionParams? forward = reverse is null ? null : existingForward ?? CreateBlackPointConversion(profile, true, intent);
+
+            if (reverse is null || forward is null)
+            {
+                return Vector3.Zero;
+            }
 
             Vector4 blackPcs = reverse.PcsType == IccColorSpaceType.CieLab ? default(CieLab).ToScaledVector4() : Vector4.Zero;
 
@@ -265,13 +294,18 @@ internal static class ColorProfileConverterExtensionsIcc
         else
         {
             // The transform can fall back to AToB0. Black point detection needs a table for the selected intent or matrix and curve tags.
-            if (!IccConverterBase.SupportsBlackPointIntent(profile, intent)
-                || (existingForward is null && !IccConverterBase.SupportsConversion(profile, true, intent)))
+            if (!IccConverterBase.SupportsBlackPointIntent(profile, intent))
             {
                 return Vector3.Zero;
             }
 
-            ConversionParams forward = existingForward ?? new ConversionParams(profile, true, intent);
+            ConversionParams? forward = existingForward ?? CreateBlackPointConversion(profile, true, intent);
+
+            if (forward is null)
+            {
+                return Vector3.Zero;
+            }
+
             Vector4 endpoint = profile.Header.DataColorSpace == IccColorSpaceType.Cmyk ? Vector4.One : Vector4.Zero;
             lab = DecodeBlackPointPcs(forward.Converter.Calculate(endpoint), forward, pcsOptions);
 

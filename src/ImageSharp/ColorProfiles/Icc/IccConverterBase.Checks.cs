@@ -81,7 +81,35 @@ internal abstract partial class IccConverterBase
                 return false;
         }
 
-        return GetTag(profile, tag) is IccLut8TagDataEntry or IccLut16TagDataEntry or IccLutAToBTagDataEntry or IccLutBToATagDataEntry;
+        // The file gives the curve length of a lut16Type table and the grid size of each table.
+        // Interpolation needs two or more entries in a curve and two or more points on each grid axis.
+        IccClut clut;
+        switch (GetTag(profile, tag))
+        {
+            case IccLut16TagDataEntry lut16:
+                if (!Array.TrueForAll(lut16.InputValues, static x => x.Values.Length >= 2)
+                    || !Array.TrueForAll(lut16.OutputValues, static x => x.Values.Length >= 2))
+                {
+                    return false;
+                }
+
+                clut = lut16.ClutValues;
+                break;
+            case IccLut8TagDataEntry lut8:
+                clut = lut8.ClutValues;
+                break;
+            case IccLutAToBTagDataEntry lutAToB:
+                clut = lutAToB.ClutValues;
+                break;
+            case IccLutBToATagDataEntry lutBToA:
+                clut = lutBToA.ClutValues;
+                break;
+            default:
+                return false;
+        }
+
+        // The two newer table types can have no grid.
+        return clut is null || Array.TrueForAll(clut.GridPointCount, static x => x >= 2);
     }
 
     private static ConversionMethod GetConversionMethod(IccProfile profile, IccRenderingIntent renderingIntent) => profile.Header.Class switch

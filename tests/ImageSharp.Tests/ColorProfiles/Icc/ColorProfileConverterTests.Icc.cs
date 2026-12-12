@@ -71,10 +71,31 @@ public class ColorProfileConverterTests(ITestOutputHelper testOutputHelper)
     }
 
     /// <summary>
-    /// Verifies that both transforms use the source rendering intent when the profile headers disagree.
+    /// Verifies that a table that only black point detection uses does not stop the conversion if its data is invalid.
     /// </summary>
-    /// <param name="targetFile">The destination profile, using either curves or a LUT.</param>
-    /// <param name="tolerance">The normalized tolerance for differences in reference interpolation.</param>
+    [Fact]
+    public void DecodingTransform_InvalidDetectionTable_ConvertsWithoutCompensation()
+    {
+        // An ICC file can give a lut16Type table with curves of one entry. The table transform needs two or more entries.
+        // This profile has valid tables for the color conversion. Only the table for black point detection is invalid.
+        IccProfile profile = TestIccProfiles.GetProfile(TestIccProfiles.Swop2006).DeepClone();
+        profile.Header.RenderingIntent = IccRenderingIntent.MediaRelativeColorimetric;
+
+        IccTagDataEntry[] entries = profile.Entries;
+        int index = Array.FindIndex(entries, x => x.TagSignature == IccProfileTag.BToA0);
+        IccLut16TagDataEntry table = (IccLut16TagDataEntry)entries[index];
+        IccLut[] inputValues = [new IccLut(new float[1]), new IccLut(new float[1]), new IccLut(new float[1])];
+        entries[index] = new IccLut16TagDataEntry(inputValues, table.ClutValues, table.OutputValues, IccProfileTag.BToA0);
+
+        ColorProfileConverterExtensionsIcc.IccTransform transform = new(profile, CompactSrgbV4Profile.Profile, true);
+        Cmyk[] source = [new Cmyk(0F, 0F, 0F, 1F)];
+        Rgb[] actual = new Rgb[1];
+        transform.Convert<Cmyk, Rgb>(source, actual, Configuration.Default.MemoryAllocator);
+
+        // The profile supplies no black point, so the result is the LittleCMS 2.19 value without compensation.
+        Assert.Equal(new Vector4(.2158472985F, .2075308859F, .2109746188F, 1F), actual[0].ToScaledVector4(), new ApproximateFloatComparer(5E-4F));
+    }
+
     /// <summary>
     /// Verifies the decoding transform of two CMYK print profiles with and without black point compensation.
     /// </summary>
@@ -121,6 +142,11 @@ public class ColorProfileConverterTests(ITestOutputHelper testOutputHelper)
         }
     }
 
+    /// <summary>
+    /// Verifies that both transforms use the source rendering intent when the profile headers disagree.
+    /// </summary>
+    /// <param name="targetFile">The destination profile, using either curves or a LUT.</param>
+    /// <param name="tolerance">The normalized tolerance for differences in reference interpolation.</param>
     [Theory]
     [InlineData(TestIccProfiles.StandardRgbV2, 0.0005)]
     [InlineData(TestIccProfiles.StandardRgbV4, 1D / ushort.MaxValue)] // One 16-bit LUT code value for float versus double interpolation.

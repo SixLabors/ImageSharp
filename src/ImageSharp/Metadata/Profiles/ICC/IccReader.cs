@@ -370,6 +370,8 @@ internal sealed class IccReader
             profile.WasRecovered = true;
         }
 
+        // A complete profile can also have a tag that the transform cannot use. The decoder finds that when it builds its transform.
+        profile.IgnoresAncillaryErrors = allowTruncated;
         profile.HasValidatedData = true;
         return profile;
     }

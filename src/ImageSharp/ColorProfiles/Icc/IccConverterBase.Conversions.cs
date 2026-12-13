@@ -196,9 +196,9 @@ internal abstract partial class IccConverterBase
         IccTagDataEntry greenTrc = GetTag(profile, IccProfileTag.GreenTrc);
         IccTagDataEntry blueTrc = GetTag(profile, IccProfileTag.BlueTrc);
 
-        if (redMatrixColumn == null ||
-            greenMatrixColumn == null ||
-            blueMatrixColumn == null ||
+        if (redMatrixColumn == null || redMatrixColumn.Data.Length == 0 ||
+            greenMatrixColumn == null || greenMatrixColumn.Data.Length == 0 ||
+            blueMatrixColumn == null || blueMatrixColumn.Data.Length == 0 ||
             redTrc == null ||
             greenTrc == null ||
             blueTrc == null)

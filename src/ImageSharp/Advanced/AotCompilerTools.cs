@@ -177,7 +177,8 @@ internal static class AotCompilerTools
         PixelOperations<TPixel> operations = PixelOperations<TPixel>.Instance;
 
         _ = operations.GetPixelTypeInfo();
-        _ = PixelBlenders<TPixel>.GetPixelBlender(default);
+        _ = PixelBlenders<TPixel>.GetPixelBlender(default(GraphicsOptions));
+        _ = PixelBlenders<TPixel>.GetPixelBlender(default(ArithmeticBlend));
         _ = PixelBlenders<TPixel>.GetPixelBlender(default, default);
         operations.FromVector4Destructive(default, default, default);
         operations.ToVector4(default, default, default);

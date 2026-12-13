@@ -91,7 +91,10 @@ internal abstract class IconDecoderCore : ImageDecoderCore
                 {
                     BmpBitsPerPixel bitsPerPixel = BmpBitsPerPixel.Bit32;
                     ReadOnlyMemory<Color>? colorTable = null;
-                    Image<TPixel> decoded = decodedEntries[i].Image;
+
+                    // The output frame gets a copy of the pixels and the metadata. Release each entry image in its own iteration,
+                    // so the decoder does not hold all entry images and all output frames at the same time.
+                    using Image<TPixel> decoded = decodedEntries[i].Image;
                     ref IconDirEntry entry = ref this.entries[decodedEntries[i].EntryIndex];
                     ImageFrame<TPixel> source = decoded.Frames.RootFrameUnsafe;
                     ImageFrame<TPixel> target = new(this.Options.Configuration, this.Dimensions, source.Metadata.DeepClone());

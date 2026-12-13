@@ -4,7 +4,6 @@
 using System.Numerics;
 using System.Runtime.CompilerServices;
 using System.Runtime.Intrinsics;
-using SixLabors.ImageSharp.Common.Helpers;
 using SixLabors.ImageSharp.Metadata.Profiles.Icc;
 
 namespace SixLabors.ImageSharp.ColorProfiles.Icc;
@@ -72,26 +71,17 @@ internal static partial class IccColorConverter
         /// </summary>
         /// <param name="value">The normalized device or PCS components.</param>
         /// <returns>The output components; unused components are zero.</returns>
-        public unsafe Vector4 Convert(Vector4 value)
+        public Vector4 Convert(Vector4 value)
         {
-            // Pin the stored samples for every node read. The reader supplies layout and scale;
-            // cell selection and interpolation are shared by byte, ushort and float tables.
+            // The reader supplies layout and scale; cell selection and interpolation are shared by byte, ushort and float tables.
             if (this.storageType == IccClutDataType.Float)
             {
-                fixed (float* data = this.table.FloatValues)
-                {
-                    return this.Convert(new FloatClutReadOperator(data, this.outputCount), value);
-                }
+                return this.Convert(new FloatClutReadOperator(this.table.FloatValues, this.outputCount), value);
             }
-            else
-            {
-                fixed (byte* data = this.encoded)
-                {
-                    return this.storageType == IccClutDataType.UInt8
-                        ? this.Convert(new ByteClutReadOperator(data, this.outputCount, this.padding), value)
-                        : this.Convert(new UInt16ClutReadOperator(data, this.outputCount, this.padding), value);
-                }
-            }
+
+            return this.storageType == IccClutDataType.UInt8
+                ? this.Convert(new ByteClutReadOperator(this.encoded, this.outputCount, this.padding), value)
+                : this.Convert(new UInt16ClutReadOperator(this.encoded, this.outputCount, this.padding), value);
         }
 
         /// <summary>
@@ -101,30 +91,20 @@ internal static partial class IccColorConverter
         /// <param name="y">The second input and output components.</param>
         /// <param name="z">The third input and output components.</param>
         /// <param name="w">The fourth input and output components.</param>
-        public unsafe void Convert(ref Vector128<float> x, ref Vector128<float> y, ref Vector128<float> z, ref Vector128<float> w)
+        public void Convert(ref Vector128<float> x, ref Vector128<float> y, ref Vector128<float> z, ref Vector128<float> w)
         {
-            // Pin the stored samples for every node read. The reader supplies layout and scale;
-            // cell selection and interpolation are shared by byte, ushort and float tables.
+            // The reader supplies layout and scale; cell selection and interpolation are shared by byte, ushort and float tables.
             if (this.storageType == IccClutDataType.Float)
             {
-                fixed (float* data = this.table.FloatValues)
-                {
-                    this.Convert(new FloatClutReadOperator(data, this.outputCount), ref x, ref y, ref z, ref w);
-                }
+                this.Convert(new FloatClutReadOperator(this.table.FloatValues, this.outputCount), ref x, ref y, ref z, ref w);
+            }
+            else if (this.storageType == IccClutDataType.UInt8)
+            {
+                this.Convert(new ByteClutReadOperator(this.encoded, this.outputCount, this.padding), ref x, ref y, ref z, ref w);
             }
             else
             {
-                fixed (byte* data = this.encoded)
-                {
-                    if (this.storageType == IccClutDataType.UInt8)
-                    {
-                        this.Convert(new ByteClutReadOperator(data, this.outputCount, this.padding), ref x, ref y, ref z, ref w);
-                    }
-                    else
-                    {
-                        this.Convert(new UInt16ClutReadOperator(data, this.outputCount, this.padding), ref x, ref y, ref z, ref w);
-                    }
-                }
+                this.Convert(new UInt16ClutReadOperator(this.encoded, this.outputCount, this.padding), ref x, ref y, ref z, ref w);
             }
         }
 
@@ -132,11 +112,11 @@ internal static partial class IccColorConverter
         /// Interpolates node samples and normalizes the final result once.
         /// </summary>
         /// <typeparam name="TReader">The reader for the stored node samples.</typeparam>
-        /// <param name="reader">The reader valid within the caller's pin scope.</param>
+        /// <param name="reader">The reader over the table's sample storage.</param>
         /// <param name="value">The normalized input components.</param>
         /// <returns>The normalized output components.</returns>
         private Vector4 Convert<TReader>(TReader reader, Vector4 value)
-            where TReader : struct, IClutReadOperator
+            where TReader : IClutReadOperator, allows ref struct
         {
             Vector4 position = ColorNumerics.ClampToFinite(value, Vector4.Zero, Vector4.One) * this.maximum;
             Vector4 fraction = default;
@@ -215,7 +195,7 @@ internal static partial class IccColorConverter
         /// Blends complete table nodes with nonnegative tetrahedral weights.
         /// </summary>
         /// <typeparam name="TReader">The packed node reader.</typeparam>
-        /// <param name="reader">The reader valid within the caller's pin scope.</param>
+        /// <param name="reader">The reader over the table's sample storage.</param>
         /// <param name="index">The lower corner's node index.</param>
         /// <param name="a">The first vertex offset.</param>
         /// <param name="b">The second vertex offset.</param>
@@ -233,7 +213,7 @@ internal static partial class IccColorConverter
             float first,
             float second,
             float third)
-            where TReader : struct, IClutReadOperator
+            where TReader : IClutReadOperator, allows ref struct
         {
             // Positive weights avoid cancelling large encoded codes near black. Their sum is one.
             return (reader.Read(index) * (1F - first)) + (reader.Read(index + a) * (first - second))
@@ -244,7 +224,7 @@ internal static partial class IccColorConverter
         /// Interpolates 4 colors from table nodes and normalizes the final components.
         /// </summary>
         /// <typeparam name="TReader">The reader for the stored node samples.</typeparam>
-        /// <param name="reader">The reader valid within the caller's pin scope.</param>
+        /// <param name="reader">The reader over the table's sample storage.</param>
         /// <param name="x">The first input and output components.</param>
         /// <param name="y">The second components.</param>
         /// <param name="z">The third components.</param>
@@ -255,7 +235,7 @@ internal static partial class IccColorConverter
             ref Vector128<float> y,
             ref Vector128<float> z,
             ref Vector128<float> w)
-            where TReader : struct, IClutReadOperator
+            where TReader : IClutReadOperator, allows ref struct
         {
             GetCell(x, this.maximum.X, this.lastCells[0], this.strides[0], out Vector128<int> ix, out Vector128<float> fx);
             GetCell(y, this.maximum.Y, this.lastCells[1], this.strides[1], out Vector128<int> iy, out Vector128<float> fy);
@@ -379,7 +359,7 @@ internal static partial class IccColorConverter
         /// Blends packed nodes with nonnegative tetrahedral weights, retaining one independent color per lane.
         /// </summary>
         /// <typeparam name="TReader">The reader for the stored node samples.</typeparam>
-        /// <param name="reader">The reader valid within the caller's pin scope.</param>
+        /// <param name="reader">The reader over the table's sample storage.</param>
         /// <param name="index">The lower corner indices.</param>
         /// <param name="a">The first vertex offsets.</param>
         /// <param name="b">The second vertex offsets.</param>
@@ -405,7 +385,7 @@ internal static partial class IccColorConverter
             out Vector128<float> y,
             out Vector128<float> z,
             out Vector128<float> w)
-            where TReader : struct, IClutReadOperator
+            where TReader : IClutReadOperator, allows ref struct
         {
             // Inline the four node reads so interpolation can retain their component vectors and weights in registers.
             // All weights are nonnegative. Normalize once after the complete node interpolation.
@@ -443,7 +423,7 @@ internal static partial class IccColorConverter
         /// Interpolates 8 colors from table nodes and normalizes the final components.
         /// </summary>
         /// <typeparam name="TReader">The reader for the stored node samples.</typeparam>
-        /// <param name="reader">The reader valid within the caller's pin scope.</param>
+        /// <param name="reader">The reader over the table's sample storage.</param>
         /// <param name="x">The first input and output components.</param>
         /// <param name="y">The second components.</param>
         /// <param name="z">The third components.</param>
@@ -454,7 +434,7 @@ internal static partial class IccColorConverter
             ref Vector256<float> y,
             ref Vector256<float> z,
             ref Vector256<float> w)
-            where TReader : struct, IClutReadOperator
+            where TReader : IClutReadOperator, allows ref struct
         {
             GetCell(x, this.maximum.X, this.lastCells[0], this.strides[0], out Vector256<int> ix, out Vector256<float> fx);
             GetCell(y, this.maximum.Y, this.lastCells[1], this.strides[1], out Vector256<int> iy, out Vector256<float> fy);
@@ -578,7 +558,7 @@ internal static partial class IccColorConverter
         /// Blends packed nodes with nonnegative tetrahedral weights, retaining one independent color per lane.
         /// </summary>
         /// <typeparam name="TReader">The reader for the stored node samples.</typeparam>
-        /// <param name="reader">The reader valid within the caller's pin scope.</param>
+        /// <param name="reader">The reader over the table's sample storage.</param>
         /// <param name="index">The lower corner indices.</param>
         /// <param name="a">The first vertex offsets.</param>
         /// <param name="b">The second vertex offsets.</param>
@@ -604,7 +584,7 @@ internal static partial class IccColorConverter
             out Vector256<float> y,
             out Vector256<float> z,
             out Vector256<float> w)
-            where TReader : struct, IClutReadOperator
+            where TReader : IClutReadOperator, allows ref struct
         {
             // Inline the four node reads so interpolation can retain their component vectors and weights in registers.
             // All weights are nonnegative. Normalize once after the complete node interpolation.
@@ -642,7 +622,7 @@ internal static partial class IccColorConverter
         /// Interpolates 16 colors from table nodes and normalizes the final components.
         /// </summary>
         /// <typeparam name="TReader">The reader for the stored node samples.</typeparam>
-        /// <param name="reader">The reader valid within the caller's pin scope.</param>
+        /// <param name="reader">The reader over the table's sample storage.</param>
         /// <param name="x">The first input and output components.</param>
         /// <param name="y">The second components.</param>
         /// <param name="z">The third components.</param>
@@ -653,7 +633,7 @@ internal static partial class IccColorConverter
             ref Vector512<float> y,
             ref Vector512<float> z,
             ref Vector512<float> w)
-            where TReader : struct, IClutReadOperator
+            where TReader : IClutReadOperator, allows ref struct
         {
             GetCell(x, this.maximum.X, this.lastCells[0], this.strides[0], out Vector512<int> ix, out Vector512<float> fx);
             GetCell(y, this.maximum.Y, this.lastCells[1], this.strides[1], out Vector512<int> iy, out Vector512<float> fy);
@@ -777,7 +757,7 @@ internal static partial class IccColorConverter
         /// Blends packed nodes with nonnegative tetrahedral weights, retaining one independent color per lane.
         /// </summary>
         /// <typeparam name="TReader">The reader for the stored node samples.</typeparam>
-        /// <param name="reader">The reader valid within the caller's pin scope.</param>
+        /// <param name="reader">The reader over the table's sample storage.</param>
         /// <param name="index">The lower corner indices.</param>
         /// <param name="a">The first vertex offsets.</param>
         /// <param name="b">The second vertex offsets.</param>
@@ -803,7 +783,7 @@ internal static partial class IccColorConverter
             out Vector512<float> y,
             out Vector512<float> z,
             out Vector512<float> w)
-            where TReader : struct, IClutReadOperator
+            where TReader : IClutReadOperator, allows ref struct
         {
             // Inline the four node reads so interpolation can retain their component vectors and weights in registers.
             // All weights are nonnegative. Normalize once after the complete node interpolation.
@@ -877,30 +857,20 @@ internal static partial class IccColorConverter
         /// <param name="y">The second input and output components.</param>
         /// <param name="z">The third input and output components.</param>
         /// <param name="w">The fourth input and output components.</param>
-        public unsafe void Convert(ref Vector256<float> x, ref Vector256<float> y, ref Vector256<float> z, ref Vector256<float> w)
+        public void Convert(ref Vector256<float> x, ref Vector256<float> y, ref Vector256<float> z, ref Vector256<float> w)
         {
-            // Pin the stored samples for every node read. The reader supplies layout and scale;
-            // cell selection and interpolation are shared by byte, ushort and float tables.
+            // The reader supplies layout and scale; cell selection and interpolation are shared by byte, ushort and float tables.
             if (this.storageType == IccClutDataType.Float)
             {
-                fixed (float* data = this.table.FloatValues)
-                {
-                    this.Convert(new FloatClutReadOperator(data, this.outputCount), ref x, ref y, ref z, ref w);
-                }
+                this.Convert(new FloatClutReadOperator(this.table.FloatValues, this.outputCount), ref x, ref y, ref z, ref w);
+            }
+            else if (this.storageType == IccClutDataType.UInt8)
+            {
+                this.Convert(new ByteClutReadOperator(this.encoded, this.outputCount, this.padding), ref x, ref y, ref z, ref w);
             }
             else
             {
-                fixed (byte* data = this.encoded)
-                {
-                    if (this.storageType == IccClutDataType.UInt8)
-                    {
-                        this.Convert(new ByteClutReadOperator(data, this.outputCount, this.padding), ref x, ref y, ref z, ref w);
-                    }
-                    else
-                    {
-                        this.Convert(new UInt16ClutReadOperator(data, this.outputCount, this.padding), ref x, ref y, ref z, ref w);
-                    }
-                }
+                this.Convert(new UInt16ClutReadOperator(this.encoded, this.outputCount, this.padding), ref x, ref y, ref z, ref w);
             }
         }
 
@@ -944,30 +914,20 @@ internal static partial class IccColorConverter
         /// <param name="y">The second input and output components.</param>
         /// <param name="z">The third input and output components.</param>
         /// <param name="w">The fourth input and output components.</param>
-        public unsafe void Convert(ref Vector512<float> x, ref Vector512<float> y, ref Vector512<float> z, ref Vector512<float> w)
+        public void Convert(ref Vector512<float> x, ref Vector512<float> y, ref Vector512<float> z, ref Vector512<float> w)
         {
-            // Pin the stored samples for every node read. The reader supplies layout and scale;
-            // cell selection and interpolation are shared by byte, ushort and float tables.
+            // The reader supplies layout and scale; cell selection and interpolation are shared by byte, ushort and float tables.
             if (this.storageType == IccClutDataType.Float)
             {
-                fixed (float* data = this.table.FloatValues)
-                {
-                    this.Convert(new FloatClutReadOperator(data, this.outputCount), ref x, ref y, ref z, ref w);
-                }
+                this.Convert(new FloatClutReadOperator(this.table.FloatValues, this.outputCount), ref x, ref y, ref z, ref w);
+            }
+            else if (this.storageType == IccClutDataType.UInt8)
+            {
+                this.Convert(new ByteClutReadOperator(this.encoded, this.outputCount, this.padding), ref x, ref y, ref z, ref w);
             }
             else
             {
-                fixed (byte* data = this.encoded)
-                {
-                    if (this.storageType == IccClutDataType.UInt8)
-                    {
-                        this.Convert(new ByteClutReadOperator(data, this.outputCount, this.padding), ref x, ref y, ref z, ref w);
-                    }
-                    else
-                    {
-                        this.Convert(new UInt16ClutReadOperator(data, this.outputCount, this.padding), ref x, ref y, ref z, ref w);
-                    }
-                }
+                this.Convert(new UInt16ClutReadOperator(this.encoded, this.outputCount, this.padding), ref x, ref y, ref z, ref w);
             }
         }
 

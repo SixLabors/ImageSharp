@@ -1200,16 +1200,53 @@ internal static class Vector512_
     /// <param name="indices">The element index of each lane.</param>
     /// <returns>The <see cref="Vector512{Int32}"/>.</returns>
     /// <remarks>
-    /// The runtime exposes no 512-bit gather. Pin once for both 256-bit halves.
+    /// The runtime exposes no 512-bit gather. On AVX-512, pin once for both 256-bit halves and join them directly.
     /// The caller is responsible for keeping every index inside the table.
     /// </remarks>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public static unsafe Vector512<int> Gather(ref int table, Vector512<int> indices)
     {
-        fixed (int* pointer = &table)
+        if (Avx512F.IsSupported && Avx2.IsSupported)
         {
-            return Gather(pointer, indices);
+            fixed (int* pointer = &table)
+            {
+                Vector256<int> lower = Avx2.GatherVector256(pointer, indices.GetLower(), sizeof(int));
+                Vector256<int> upper = Avx2.GatherVector256(pointer, indices.GetUpper(), sizeof(int));
+                return Avx512F.InsertVector256(lower.AsInt64().ToVector512Unsafe(), upper.AsInt64(), 1).AsInt32();
+            }
         }
+
+        return Vector512.Create(
+            Vector256_.Gather(ref table, indices.GetLower()),
+            Vector256_.Gather(ref table, indices.GetUpper()));
+    }
+
+    /// <summary>
+    /// Reads sixteen unaligned 32-bit words from byte storage at the given byte offsets.
+    /// </summary>
+    /// <param name="table">The first byte of the table.</param>
+    /// <param name="byteOffsets">The byte offset of each complete four-byte read, one per lane.</param>
+    /// <returns>The gathered words in lane order.</returns>
+    /// <remarks>
+    /// The runtime exposes no 512-bit gather. On AVX-512, pin once for both 256-bit halves and join them directly.
+    /// The caller is responsible for keeping every four-byte read inside the table.
+    /// </remarks>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public static unsafe Vector512<int> Gather(ref byte table, Vector512<int> byteOffsets)
+    {
+        if (Avx512F.IsSupported && Avx2.IsSupported)
+        {
+            fixed (byte* pointer = &table)
+            {
+                Vector256<int> lower = Avx2.GatherVector256((int*)pointer, byteOffsets.GetLower(), 1);
+                Vector256<int> upper = Avx2.GatherVector256((int*)pointer, byteOffsets.GetUpper(), 1);
+                return Avx512F.InsertVector256(lower.AsInt64().ToVector512Unsafe(), upper.AsInt64(), 1).AsInt32();
+            }
+        }
+
+        return Vector512.Create(
+            Vector256_.Gather(ref table, byteOffsets.GetLower()),
+            Vector256_.Gather(ref table, byteOffsets.GetUpper()));
     }
 
     /// <summary>
@@ -1248,45 +1285,5 @@ internal static class Vector512_
         return Vector512.Create(
             Vector256_.ShiftLeftLogicalVariable(value.GetLower(), count.GetLower()),
             Vector256_.ShiftLeftLogicalVariable(value.GetUpper(), count.GetUpper()));
-    }
-
-    /// <summary>
-    /// Reads 16 unaligned 32-bit words at byte offsets while the caller keeps the table pinned.
-    /// </summary>
-    /// <param name="table">The pinned or unmanaged byte storage.</param>
-    /// <param name="byteOffsets">The start of each complete four-byte read.</param>
-    /// <returns>The gathered words in lane order.</returns>
-    /// <remarks>
-    /// The caller must select a hardware-supported vector width before calling this helper.
-    /// </remarks>
-    [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    public static unsafe Vector512<int> Gather(byte* table, Vector512<int> byteOffsets)
-    {
-        // The runtime exposes gathers up to 256 bits. Both halves read the same pinned storage.
-        Vector256<int> lower = Vector256_.Gather(table, byteOffsets.GetLower());
-        Vector256<int> upper = Vector256_.Gather(table, byteOffsets.GetUpper());
-
-        // The caller already selected 512-bit hardware support. Join both gathers directly in one register.
-        return Avx512F.InsertVector256(lower.AsInt64().ToVector512Unsafe(), upper.AsInt64(), 1).AsInt32();
-    }
-
-    /// <summary>
-    /// Reads sixteen table values while the caller keeps the table's address stable.
-    /// </summary>
-    /// <param name="table">The pinned or unmanaged table address.</param>
-    /// <param name="indices">Element indices within the table, one per lane.</param>
-    /// <returns>The selected 32-bit values in lane order.</returns>
-    /// <remarks>
-    /// Managed storage must remain pinned until this call returns. Both halves share that pin.
-    /// The caller must select a hardware-supported vector width before calling this helper.
-    /// </remarks>
-    [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    public static unsafe Vector512<int> Gather(int* table, Vector512<int> indices)
-    {
-        Vector256<int> lower = Vector256_.Gather(table, indices.GetLower());
-        Vector256<int> upper = Vector256_.Gather(table, indices.GetUpper());
-
-        // The caller already selected 512-bit hardware support. Join both gathers directly in one register.
-        return Avx512F.InsertVector256(lower.AsInt64().ToVector512Unsafe(), upper.AsInt64(), 1).AsInt32();
     }
 }

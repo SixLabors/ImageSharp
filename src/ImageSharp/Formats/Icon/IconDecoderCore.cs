@@ -81,7 +81,11 @@ internal abstract class IconDecoderCore : ImageDecoderCore
             {
                 for (int i = 0; i < decodedCount; i++)
                 {
-                    Image<TPixel> decoded = decodedEntries[i].Image;
+                    // The pixels and the metadata of the entry are copied to the output frame below. Disposing the
+                    // temporary entry image with the using scope keeps only one entry alive while the frames are
+                    // built, so the peak pixel memory stays close to the result size. The disposal loop below
+                    // tolerates entries that were already released.
+                    using Image<TPixel> decoded = decodedEntries[i].Image;
                     ref IconDirEntry entry = ref this.entries[decodedEntries[i].EntryIndex];
                     ImageFrame<TPixel> source = decoded.Frames.RootFrameUnsafe;
                     ImageFrameMetadata frameMetadata = source.Metadata.DeepClone();
@@ -95,11 +99,6 @@ internal abstract class IconDecoderCore : ImageDecoderCore
                     source.PixelBuffer.CopyTo(target.PixelBuffer);
 
                     this.SetEntryMetadata(metadata, target.Metadata, i, ref entry, decodedEntries[i].Compression, decoded.Metadata);
-
-                    // The pixels and the metadata of the entry were copied to the output frame. Disposing the temporary entry image here
-                    // keeps only one entry alive while the frames are built, so the peak pixel memory stays close to the result size.
-                    // The disposal loop below tolerates entries that were already released.
-                    decoded.Dispose();
                 }
 
                 Image<TPixel> result = new(this.Options.Configuration, metadata, frames);

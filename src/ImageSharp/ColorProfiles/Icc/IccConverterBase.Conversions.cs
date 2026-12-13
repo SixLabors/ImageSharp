@@ -81,9 +81,10 @@ internal abstract partial class IccConverterBase
         IccTagDataEntry greenTrc = GetTag(profile, IccProfileTag.GreenTrc);
         IccTagDataEntry blueTrc = GetTag(profile, IccProfileTag.BlueTrc);
 
-        if (redMatrixColumn == null ||
-            greenMatrixColumn == null ||
-            blueMatrixColumn == null ||
+        // A colorant tag with a size of 8 to 19 bytes has no value. The matrix needs one value from each colorant tag.
+        if (redMatrixColumn == null || redMatrixColumn.Data.Length == 0 ||
+            greenMatrixColumn == null || greenMatrixColumn.Data.Length == 0 ||
+            blueMatrixColumn == null || blueMatrixColumn.Data.Length == 0 ||
             redTrc == null ||
             greenTrc == null ||
             blueTrc == null)

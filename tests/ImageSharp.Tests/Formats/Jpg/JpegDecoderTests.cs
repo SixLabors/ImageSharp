@@ -4,6 +4,7 @@
 using SixLabors.ImageSharp.Formats;
 using SixLabors.ImageSharp.Formats.Jpeg;
 using SixLabors.ImageSharp.Memory;
+using SixLabors.ImageSharp.Metadata.Profiles.Icc;
 using SixLabors.ImageSharp.PixelFormats;
 using SixLabors.ImageSharp.Processing;
 using SixLabors.ImageSharp.Tests.Formats.Jpg.Utils;
@@ -818,15 +819,60 @@ public partial class JpegDecoderTests
         AssertBlock(actual, 1000, 600, new Rgba32(0, 101, 46));
         AssertBlock(actual, 600, 650, new Rgba32(25, 28, 28));
         AssertBlock(actual, 600, 60, new Rgba32(249, 157, 73));
+    }
 
-        // Compares one pixel of a block with the expected color. Each channel can differ by two codes.
-        static void AssertBlock(Image<Rgba32> image, int x, int y, Rgba32 expected)
+    /// <summary>
+    /// Verifies that the decoder ignores a profile whose red colorant tag has no value, when it ignores ancillary errors.
+    /// </summary>
+    /// <param name="handling">The segment integrity mode.</param>
+    // https://github.com/SixLabors/ImageSharp/issues/3301
+    [Theory]
+    [InlineData(SegmentIntegrityHandling.IgnoreAncillary)]
+    [InlineData(SegmentIntegrityHandling.IgnoreImageData)]
+    public void Decode_IccProfileWithEmptyColorantTag_Issue3301_DecodesWithoutConversion(SegmentIntegrityHandling handling)
+    {
+        DecoderOptions options = new() { ColorProfileHandling = ColorProfileHandling.Convert, SegmentIntegrityHandling = handling };
+
+        using Image<Rgba32> image = Image.Load<Rgba32>(options, TestFile.Create(TestImages.Jpeg.ICC.Issue3301).Bytes);
+
+        // The image has four blocks of one color. The profile cannot supply a transform, so the decoder must not convert the samples.
+        // The expected colors are the samples that FFmpeg 9.1 decodes. FFmpeg does not use the profile.
+        // The linear profile of the source image changes each of these colors by more than two codes.
+        AssertBlock(image, 16, 12, new Rgba32(40, 79, 120));
+        AssertBlock(image, 48, 12, new Rgba32(200, 79, 60));
+        AssertBlock(image, 16, 36, new Rgba32(39, 159, 119));
+        AssertBlock(image, 48, 36, new Rgba32(199, 159, 58));
+    }
+
+    /// <summary>
+    /// Verifies that the decoder rejects a profile whose red colorant tag has no value in the strict mode.
+    /// </summary>
+    // https://github.com/SixLabors/ImageSharp/issues/3301
+    [Fact]
+    public void Decode_IccProfileWithEmptyColorantTag_Issue3301_ThrowsWithStrict()
+    {
+        DecoderOptions options = new() { ColorProfileHandling = ColorProfileHandling.Convert, SegmentIntegrityHandling = SegmentIntegrityHandling.Strict };
+        byte[] data = TestFile.Create(TestImages.Jpeg.ICC.Issue3301).Bytes;
+
+        Assert.Throws<InvalidIccProfileException>(() =>
         {
-            Rgba32 pixel = image[x, y];
-            Assert.InRange(pixel.R, expected.R - 2, expected.R + 2);
-            Assert.InRange(pixel.G, expected.G - 2, expected.G + 2);
-            Assert.InRange(pixel.B, expected.B - 2, expected.B + 2);
-        }
+            using Image<Rgba32> image = Image.Load<Rgba32>(options, data);
+        });
+    }
+
+    /// <summary>
+    /// Compares one pixel of a block with the expected color. Each channel can differ by two codes.
+    /// </summary>
+    /// <param name="image">The decoded image.</param>
+    /// <param name="x">The column of the pixel.</param>
+    /// <param name="y">The row of the pixel.</param>
+    /// <param name="expected">The expected color.</param>
+    private static void AssertBlock(Image<Rgba32> image, int x, int y, Rgba32 expected)
+    {
+        Rgba32 pixel = image[x, y];
+        Assert.InRange(pixel.R, expected.R - 2, expected.R + 2);
+        Assert.InRange(pixel.G, expected.G - 2, expected.G + 2);
+        Assert.InRange(pixel.B, expected.B - 2, expected.B + 2);
     }
 
     // https://github.com/SixLabors/ImageSharp/issues/2948

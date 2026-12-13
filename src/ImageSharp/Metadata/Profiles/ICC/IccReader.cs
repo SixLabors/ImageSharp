@@ -132,7 +132,7 @@ internal sealed class IccReader
             (IccColorSpaceType)BinaryPrimitives.ReadUInt32BigEndian(data[16..]),
             (IccColorSpaceType)BinaryPrimitives.ReadUInt32BigEndian(data[20..]),
             (IccRenderingIntent)BinaryPrimitives.ReadUInt32BigEndian(data[64..])) &&
-            AreTagRangesValid(data[..length], tagCount);
+            AreTagRangesValid(data[..length], tagCount, false);
     }
 
     private static IccProfileHeader ReadHeader(IccDataReader reader)
@@ -239,11 +239,11 @@ internal sealed class IccReader
             throw new InvalidIccProfileException("Invalid ICC profile.");
         }
 
-        if (profile.Header.Size > length || !AreTagRangesValid(data[..length], tagCount))
+        if (profile.Header.Size > length || !AreTagRangesValid(data[..length], tagCount, true))
         {
             if (!allowTruncated)
             {
-                throw new InvalidIccProfileException("An ICC tag is outside the profile data.");
+                throw new InvalidIccProfileException("An ICC tag is outside the profile data or is too small for its value.");
             }
 
             // A decoder that converts pixels tries the transform from the remaining tags.
@@ -297,15 +297,28 @@ internal sealed class IccReader
     /// </summary>
     /// <param name="data">The bounded profile bytes.</param>
     /// <param name="tagCount">The number of entries in the bounded tag table.</param>
-    /// <returns>Whether every tag range fits inside the profile.</returns>
-    private static bool AreTagRangesValid(ReadOnlySpan<byte> data, uint tagCount)
+    /// <param name="requireMatrixColumnValues">
+    /// Whether each matrix column tag must be large enough for its value. A decoder passes <see langword="true"/>, because
+    /// its transform needs the values. A metadata setter passes <see langword="false"/> and keeps the profile bytes of the caller.
+    /// </param>
+    /// <returns>Whether every tag range fits inside the profile and every checked matrix column tag can hold its value.</returns>
+    private static bool AreTagRangesValid(ReadOnlySpan<byte> data, uint tagCount, bool requireMatrixColumnValues)
     {
         int tagDataStart = 132 + ((int)tagCount * 12);
         for (int entry = 132; entry < tagDataStart; entry += 12)
         {
+            // ICC.1:2022, redMatrixColumnTag, greenMatrixColumnTag and blueMatrixColumnTag: the tag holds one XYZNumber.
+            // ICC.1:2022, XYZType: the element is an 8-byte header and 12 bytes for each XYZNumber.
+            // A smaller tag has no value, so the profile cannot supply its matrix.
+            IccProfileTag signature = (IccProfileTag)BinaryPrimitives.ReadUInt32BigEndian(data[entry..]);
+            uint minimumSize = requireMatrixColumnValues
+                && signature is IccProfileTag.RedMatrixColumn or IccProfileTag.GreenMatrixColumn or IccProfileTag.BlueMatrixColumn
+                ? 20U
+                : 8U;
+
             uint offset = BinaryPrimitives.ReadUInt32BigEndian(data[(entry + 4)..]);
             uint size = BinaryPrimitives.ReadUInt32BigEndian(data[(entry + 8)..]);
-            if (!IsTagRangeValid(offset, size, (uint)tagDataStart, (uint)data.Length))
+            if (size < minimumSize || !IsTagRangeValid(offset, size, (uint)tagDataStart, (uint)data.Length))
             {
                 return false;
             }

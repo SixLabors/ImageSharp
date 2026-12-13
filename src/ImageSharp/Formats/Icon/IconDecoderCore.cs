@@ -58,8 +58,8 @@ internal abstract class IconDecoderCore : ImageDecoderCore
                     continue;
                 }
 
-                // The BMP or PNG decoder of the entry gets the same options. Thus it applies the same integrity mode to the pixel data of the entry. The frames
-                // stay alive until the decoder knows the largest decoded dimensions and can allocate the common canvas.
+                // The BMP or PNG decoder of the entry gets the same options. Thus it applies the same integrity mode to the pixel data of the entry. The entry
+                // images stay alive until the decoder knows the largest decoded dimensions and can allocate the common canvas.
                 Image<TPixel> decoded = this.GetDecoder(compression).Decode<TPixel>(this.Options.Configuration, frameStream, cancellationToken);
                 decodedEntries[decodedCount++] = (i, decoded, compression);
 
@@ -81,7 +81,9 @@ internal abstract class IconDecoderCore : ImageDecoderCore
             {
                 for (int i = 0; i < decodedCount; i++)
                 {
-                    Image<TPixel> decoded = decodedEntries[i].Image;
+                    // The output frame gets a copy of the pixels and the metadata. Release each entry image in its own iteration,
+                    // so the decoder does not hold all entry images and all output frames at the same time.
+                    using Image<TPixel> decoded = decodedEntries[i].Image;
                     ref IconDirEntry entry = ref this.entries[decodedEntries[i].EntryIndex];
                     ImageFrame<TPixel> source = decoded.Frames.RootFrameUnsafe;
                     ImageFrameMetadata frameMetadata = source.Metadata.DeepClone();

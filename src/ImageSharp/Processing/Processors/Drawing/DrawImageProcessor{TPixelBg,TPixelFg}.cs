@@ -32,21 +32,22 @@ internal class DrawImageProcessor<TPixelBg, TPixelFg> : ImageProcessor<TPixelBg>
     /// <param name="backgroundImage">The source <see cref="Image{TPixelBg}"/> for the current processor instance.</param>
     /// <param name="backgroundLocation">The location to draw the blended image.</param>
     /// <param name="foregroundRectangle">The source area to process for the current processor instance.</param>
-    /// <param name="colorBlendingMode">The blending mode to use when drawing the image.</param>
-    /// <param name="alphaCompositionMode">The alpha blending mode to use when drawing the image.</param>
+    /// <param name="blender">The pixel blender combining foreground and background pixels.</param>
     /// <param name="opacity">The opacity of the image to blend. Must be between 0 and 1.</param>
     /// <param name="foregroundRepeatCount">
     /// The number of times the foreground frames are allowed to loop while applying this processor across successive frames.
     /// A value of 0 means loop indefinitely.
     /// </param>
+    /// <exception cref="ArgumentOutOfRangeException">
+    /// <paramref name="opacity"/> is outside the range 0 to 1, or <paramref name="foregroundRepeatCount"/> is negative.
+    /// </exception>
     public DrawImageProcessor(
         Configuration configuration,
         Image<TPixelFg> foregroundImage,
         Image<TPixelBg> backgroundImage,
         Point backgroundLocation,
         Rectangle foregroundRectangle,
-        PixelColorBlendingMode colorBlendingMode,
-        PixelAlphaCompositionMode alphaCompositionMode,
+        PixelBlender<TPixelBg> blender,
         float opacity,
         int foregroundRepeatCount)
         : base(configuration, backgroundImage, backgroundImage.Bounds)
@@ -57,7 +58,7 @@ internal class DrawImageProcessor<TPixelBg, TPixelFg> : ImageProcessor<TPixelBg>
         this.ForegroundImage = foregroundImage;
         this.ForegroundRectangle = foregroundRectangle;
         this.Opacity = opacity;
-        this.Blender = PixelBlenders<TPixelBg>.GetPixelBlender(colorBlendingMode, alphaCompositionMode);
+        this.Blender = blender;
         this.BackgroundLocation = backgroundLocation;
         this.ForegroundRepeatCount = foregroundRepeatCount;
     }

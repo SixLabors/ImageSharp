@@ -787,11 +787,23 @@ internal class TiffDecoderCore : ImageDecoderCore
                         for (int i = 0; i < channels; i++)
                         {
                             Span<byte> tileBufferSpan = tilesBuffers[i].GetSpan();
-                            for (int y = 0; y < tileLength; y++)
+                            int sourceRowBytes = tileWidth;
+                            int visibleRowBytes = remainingPixelsInRow;
+                            int rows = tileLength;
+
+                            if (i > 0 && !this.CanReadStripRows())
                             {
-                                int currentRowOffset = y * tileWidth;
-                                Span<byte> adjustedRow = tileBufferSpan.Slice(y * remainingPixelsInRow, remainingPixelsInRow);
-                                tileBufferSpan.Slice(currentRowOffset, remainingPixelsInRow).CopyTo(adjustedRow);
+                                // A subsampled YCbCr chroma plane stores one sample for each group. A stored row holds
+                                // ceil(width / horizontalSubSampling) samples, and the plane holds ceil(tileLength / verticalSubSampling) rows.
+                                sourceRowBytes = (int)this.CalculateUncompressedDataSize(tileWidth, 1, i);
+                                visibleRowBytes = (int)this.CalculateUncompressedDataSize(remainingPixelsInRow, 1, i);
+                                rows = (int)this.CalculateUncompressedDataSize(1, tileLength, i);
+                            }
+
+                            for (int y = 0; y < rows; y++)
+                            {
+                                Span<byte> adjustedRow = tileBufferSpan.Slice(y * visibleRowBytes, visibleRowBytes);
+                                tileBufferSpan.Slice(y * sourceRowBytes, visibleRowBytes).CopyTo(adjustedRow);
                             }
                         }
                     }

@@ -137,6 +137,22 @@ public class IcoDecoderTests
         }
     }
 
+    [Fact]
+    public void Decode_ManyEntryBmpIcon_ReleasesEntryImagesWhileBuildingFrames()
+    {
+        // The fixture holds 40 entries of 64 x 64 pixels. The Rgba32 result needs 40 x 16384 = 655360 bytes of pixel memory.
+        // A 1 MB limit has room for the result. It has no room for all entry images plus all output frames, which need 1310720 bytes.
+        Configuration configuration = Configuration.Default.Clone();
+        configuration.MemoryAllocator = new SimpleGcMemoryAllocator(new MemoryAllocatorOptions
+        {
+            AccumulativeAllocationLimitMegabytes = 1
+        });
+
+        using Image<Rgba32> image = Image.Load<Rgba32>(new DecoderOptions(configuration), TestFile.Create(MultiSize40x64Bmp).Bytes);
+
+        Assert.Equal(40, image.Frames.Count);
+    }
+
     [Theory]
     [WithFile(Bpp1Size15x15, PixelTypes.Rgba32)]
     [WithFile(Bpp1Size16x16, PixelTypes.Rgba32)]

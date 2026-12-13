@@ -206,6 +206,15 @@ internal abstract partial class IccConverterBase
             throw new InvalidIccProfileException("Missing matrix column or channel.");
         }
 
+        // An XYZType tag of 8 to 19 bytes reads zero values. Such a profile cannot describe the colorants,
+        // so it is treated like a missing tag instead of reading past the empty value arrays.
+        if (redMatrixColumn.Data.Length == 0 ||
+            greenMatrixColumn.Data.Length == 0 ||
+            blueMatrixColumn.Data.Length == 0)
+        {
+            throw new InvalidIccProfileException("Missing matrix column value.");
+        }
+
         ColorTrcOperator colorOperator = new(
             redMatrixColumn.Data[0],
             greenMatrixColumn.Data[0],

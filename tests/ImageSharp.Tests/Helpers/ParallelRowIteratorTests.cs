@@ -497,32 +497,69 @@ public class ParallelRowIteratorTests
 
         Rectangle rect = new(0, 0, max, max);
         int intervalMaxY = 0;
-        void RowAction(RowInterval rows, Span<Rgba32> memory) => intervalMaxY = Math.Max(rows.Max, intervalMaxY);
+        int intervalVisitedRows = 0;
+        void RowAction(RowInterval rows, Span<Rgba32> memory)
+        {
+            UpdateMax(ref intervalMaxY, rows.Max);
+            Interlocked.Add(ref intervalVisitedRows, rows.Max - rows.Min);
+        }
 
         TestRowOperation operation = new();
         TestRowIntervalOperation<Rgba32> intervalOperation = new(RowAction);
 
         ParallelRowIterator.IterateRows(Configuration.Default, rect, in operation);
         Assert.Equal(max - 1, operation.MaxY.Value);
+        Assert.Equal(max, operation.VisitedRows.Value);
 
         ParallelRowIterator.IterateRowIntervals<TestRowIntervalOperation<Rgba32>, Rgba32>(rect, in parallelSettings, in intervalOperation);
         Assert.Equal(max, intervalMaxY);
+        Assert.Equal(max, intervalVisitedRows);
+    }
+
+    /// <summary>
+    /// Atomically updates <paramref name="target"/> when <paramref name="value"/> is greater.
+    /// </summary>
+    /// <param name="target">The shared maximum value.</param>
+    /// <param name="value">The candidate value.</param>
+    private static void UpdateMax(ref int target, int value)
+    {
+        int current = Volatile.Read(ref target);
+        while (value > current)
+        {
+            int previous = Interlocked.CompareExchange(ref target, value, current);
+            if (previous == current)
+            {
+                return;
+            }
+
+            current = previous;
+        }
     }
 
     private readonly struct TestRowOperation : IRowOperation
     {
+        /// <summary>
+        /// Initializes a new instance of the <see cref="TestRowOperation"/> struct.
+        /// </summary>
         public TestRowOperation()
         {
         }
 
+        /// <summary>
+        /// Gets the maximum row index visited.
+        /// </summary>
         public StrongBox<int> MaxY { get; } = new();
 
+        /// <summary>
+        /// Gets the total number of rows visited.
+        /// </summary>
+        public StrongBox<int> VisitedRows { get; } = new();
+
+        /// <inheritdoc />
         public void Invoke(int y)
         {
-            lock (this.MaxY)
-            {
-                this.MaxY.Value = Math.Max(y, this.MaxY.Value);
-            }
+            UpdateMax(ref this.MaxY.Value, y);
+            Interlocked.Increment(ref this.VisitedRows.Value);
         }
     }
 

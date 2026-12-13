@@ -58,8 +58,8 @@ internal abstract class IconDecoderCore : ImageDecoderCore
                     continue;
                 }
 
-                // The BMP or PNG decoder of the entry gets the same options. Thus it applies the same integrity mode to the pixel data of the entry. The frames
-                // stay alive until the decoder knows the largest decoded dimensions and can allocate the common canvas.
+                // The BMP or PNG decoder of the entry gets the same options. Thus it applies the same integrity mode to the pixel data of the entry. The entry
+                // images stay alive until the decoder knows the largest decoded dimensions and can allocate the common canvas.
                 Image<TPixel> decoded = this.GetDecoder(compression).Decode<TPixel>(this.Options.Configuration, frameStream, cancellationToken);
                 decodedEntries[decodedCount++] = (i, decoded, compression);
 
@@ -95,6 +95,11 @@ internal abstract class IconDecoderCore : ImageDecoderCore
                     source.PixelBuffer.CopyTo(target.PixelBuffer);
 
                     this.SetEntryMetadata(metadata, target.Metadata, i, ref entry, decodedEntries[i].Compression, decoded.Metadata);
+
+                    // The pixels and the metadata of the entry were copied to the output frame. Disposing the temporary entry image here
+                    // keeps only one entry alive while the frames are built, so the peak pixel memory stays close to the result size.
+                    // The disposal loop below tolerates entries that were already released.
+                    decoded.Dispose();
                 }
 
                 Image<TPixel> result = new(this.Options.Configuration, metadata, frames);

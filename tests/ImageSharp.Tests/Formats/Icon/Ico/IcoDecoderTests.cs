@@ -8,6 +8,7 @@ using SixLabors.ImageSharp.Formats.Bmp;
 using SixLabors.ImageSharp.Formats.Ico;
 using SixLabors.ImageSharp.Formats.Icon;
 using SixLabors.ImageSharp.Formats.Png;
+using SixLabors.ImageSharp.Memory;
 using SixLabors.ImageSharp.PixelFormats;
 using SixLabors.ImageSharp.Tests.TestUtilities.ImageComparison;
 using static SixLabors.ImageSharp.Tests.TestImages.Ico;
@@ -100,6 +101,40 @@ public class IcoDecoderTests
         image.DebugSaveMultiFrame(provider);
 
         Assert.Equal(10, image.Frames.Count);
+    }
+
+    [Theory]
+    [WithFile(MultiSize40x64Bmp, PixelTypes.Rgba32)]
+    public void Decode_ManyEntryBmpIcon_MatchesEntryReferenceColors(TestImageProvider<Rgba32> provider)
+    {
+        // The fixture holds 40 equally sized 64 x 64 32bpp BMP entries, and each entry is filled with one
+        // distinct color, so the expected pixels of every output frame can be read back from the reference
+        // payload of its entry and a mixup between entries is visible.
+        byte[] iconData = TestFile.Create(provider.SourceFileOrDescription).Bytes;
+        int entryCount = BinaryPrimitives.ReadUInt16LittleEndian(iconData.AsSpan(4, 2));
+        Rgba32[] expected = new Rgba32[entryCount];
+        for (int i = 0; i < entryCount; i++)
+        {
+            int payloadOffset = BinaryPrimitives.ReadInt32LittleEndian(iconData.AsSpan(6 + (i * IconDirEntry.Size) + 12, 4));
+            expected[i] = new Rgba32(iconData[payloadOffset + 42], iconData[payloadOffset + 41], iconData[payloadOffset + 40], iconData[payloadOffset + 43]);
+        }
+
+        using Image<Rgba32> image = provider.GetImage(IcoDecoder.Instance);
+
+        Assert.Equal(entryCount, image.Frames.Count);
+        for (int i = 0; i < image.Frames.Count; i++)
+        {
+            ImageFrame<Rgba32> frame = image.Frames[i];
+            Rgba32 expectedPixel = expected[i];
+            for (int y = 0; y < frame.Height; y++)
+            {
+                Span<Rgba32> row = frame.PixelBuffer.DangerousGetRowSpan(y);
+                for (int x = 0; x < row.Length; x++)
+                {
+                    Assert.True(row[x] == expectedPixel, $"Frame {i} pixel ({x}, {y}) is {row[x]}, expected {expectedPixel}.");
+                }
+            }
+        }
     }
 
     [Theory]

@@ -15,94 +15,65 @@ namespace SixLabors.ImageSharp.Advanced;
 /// </content>
 public static partial class ParallelRowIterator
 {
-    private readonly struct RowOperationWrapper<T>
+    /// <summary>
+    /// Adapts a single-row <see cref="IRowOperation"/> to <see cref="IRowIntervalOperation"/> so <c>IterateRows</c> shares the interval pipeline.
+    /// </summary>
+    /// <typeparam name="T">The row operation type.</typeparam>
+    private readonly struct RowOperationAdapter<T> : IRowIntervalOperation
         where T : struct, IRowOperation
     {
-        private readonly int minY;
-        private readonly int maxY;
-        private readonly int stepY;
-        private readonly T action;
+        private readonly T operation;
 
+        /// <summary>
+        /// Initializes a new instance of the <see cref="RowOperationAdapter{T}"/> struct.
+        /// </summary>
+        /// <param name="operation">The single-row operation to invoke for each row in the interval.</param>
         [MethodImpl(InliningOptions.ShortMethod)]
-        public RowOperationWrapper(
-            int minY,
-            int maxY,
-            int stepY,
-            in T action)
-        {
-            this.minY = minY;
-            this.maxY = maxY;
-            this.stepY = stepY;
-            this.action = action;
-        }
+        public RowOperationAdapter(in T operation) => this.operation = operation;
 
+        /// <inheritdoc />
         [MethodImpl(InliningOptions.ShortMethod)]
-        public void Invoke(int i)
+        public void Invoke(in RowInterval rows)
         {
-            int yMin = this.minY + (i * this.stepY);
-
-            if (yMin >= this.maxY)
+            for (int y = rows.Min; y < rows.Max; y++)
             {
-                return;
-            }
-
-            int yMax = Math.Min(yMin + this.stepY, this.maxY);
-
-            for (int y = yMin; y < yMax; y++)
-            {
-                // Skip the safety copy when invoking a potentially impure method on a readonly field
-                Unsafe.AsRef(in this.action).Invoke(y);
+                // Skip the safety copy when invoking a potentially impure method on a readonly field.
+                Unsafe.AsRef(in this.operation).Invoke(y);
             }
         }
     }
 
-    private readonly struct RowOperationWrapper<T, TBuffer>
+    /// <summary>
+    /// Adapts a buffered single-row <see cref="IRowOperation{TBuffer}"/> to <see cref="IRowIntervalOperation{TBuffer}"/>
+    /// so <c>IterateRows</c> shares the interval pipeline.
+    /// </summary>
+    /// <typeparam name="T">The row operation type.</typeparam>
+    /// <typeparam name="TBuffer">The scratch buffer element type.</typeparam>
+    private readonly struct RowOperationAdapter<T, TBuffer> : IRowIntervalOperation<TBuffer>
         where T : struct, IRowOperation<TBuffer>
         where TBuffer : unmanaged
     {
-        private readonly int minY;
-        private readonly int maxY;
-        private readonly int stepY;
-        private readonly int bufferLength;
-        private readonly MemoryAllocator allocator;
-        private readonly T action;
+        private readonly T operation;
 
+        /// <summary>
+        /// Initializes a new instance of the <see cref="RowOperationAdapter{T, TBuffer}"/> struct.
+        /// </summary>
+        /// <param name="operation">The buffered single-row operation to invoke for each row in the interval.</param>
         [MethodImpl(InliningOptions.ShortMethod)]
-        public RowOperationWrapper(
-            int minY,
-            int maxY,
-            int stepY,
-            int bufferLength,
-            MemoryAllocator allocator,
-            in T action)
-        {
-            this.minY = minY;
-            this.maxY = maxY;
-            this.stepY = stepY;
-            this.bufferLength = bufferLength;
-            this.allocator = allocator;
-            this.action = action;
-        }
+        public RowOperationAdapter(in T operation) => this.operation = operation;
 
+        /// <inheritdoc />
         [MethodImpl(InliningOptions.ShortMethod)]
-        public void Invoke(int i)
+        public int GetRequiredBufferLength(Rectangle bounds) => Unsafe.AsRef(in this.operation).GetRequiredBufferLength(bounds);
+
+        /// <inheritdoc />
+        [MethodImpl(InliningOptions.ShortMethod)]
+        public void Invoke(in RowInterval rows, Span<TBuffer> span)
         {
-            int yMin = this.minY + (i * this.stepY);
-
-            if (yMin >= this.maxY)
+            for (int y = rows.Min; y < rows.Max; y++)
             {
-                return;
-            }
-
-            int yMax = Math.Min(yMin + this.stepY, this.maxY);
-
-            using IMemoryOwner<TBuffer> buffer = this.allocator.Allocate<TBuffer>(this.bufferLength);
-
-            Span<TBuffer> span = buffer.Memory.Span;
-
-            for (int y = yMin; y < yMax; y++)
-            {
-                Unsafe.AsRef(in this.action).Invoke(y, span);
+                // Skip the safety copy when invoking a potentially impure method on a readonly field.
+                Unsafe.AsRef(in this.operation).Invoke(y, span);
             }
         }
     }

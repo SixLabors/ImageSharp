@@ -28,10 +28,10 @@ public static partial class GammaCompanding
     /// </summary>
     /// <param name="vectors">The normalized linear RGB colors. Each vector contains RGB in X, Y, Z and unchanged alpha in W.</param>
     /// <param name="gamma">The gamma value.</param>
-    public static void Compress(Span<Vector4> vectors, double gamma)
+    public static void Compress(Span<Vector4> vectors, float gamma)
         => CompandingUtilities.Compress<CompandingUtilities.SymmetricCurve<Curve, TensorPrimitives_.PowOperator>, TensorPrimitives_.PowOperator>(
             vectors,
-            new((float)(1D / gamma)),
+            new(1F / gamma),
             PixelColorRange.Extended);
 
     /// <summary>
@@ -40,23 +40,21 @@ public static partial class GammaCompanding
     /// <param name="vectors">The normalized linear RGB colors. Each vector contains RGB in X, Y, Z and unchanged alpha in W.</param>
     /// <param name="gamma">The gamma value.</param>
     /// <param name="colorRange">The expected normalized RGB input range and the result limits: [0,1] for SDR or [-65504,65504] for extended RGB.</param>
-    public static void Compress(Span<Vector4> vectors, double gamma, PixelColorRange colorRange)
-    {
-        CompandingUtilities.Compress<CompandingUtilities.SymmetricCurve<Curve, TensorPrimitives_.PowOperator>, TensorPrimitives_.PowOperator>(
+    public static void Compress(Span<Vector4> vectors, float gamma, PixelColorRange colorRange)
+        => CompandingUtilities.Compress<CompandingUtilities.SymmetricCurve<Curve, TensorPrimitives_.PowOperator>, TensorPrimitives_.PowOperator>(
             vectors,
-            new((float)(1D / gamma)),
+            new(1F / gamma),
             colorRange);
-    }
 
     /// <summary>
     /// Expands nonlinear RGB within the extended color range and retains alpha.
     /// </summary>
     /// <param name="vectors">The normalized nonlinear RGB colors. Each vector contains RGB in X, Y, Z and unchanged alpha in W.</param>
     /// <param name="gamma">The gamma value.</param>
-    public static void Expand(Span<Vector4> vectors, double gamma)
+    public static void Expand(Span<Vector4> vectors, float gamma)
         => CompandingUtilities.Expand<CompandingUtilities.SymmetricCurve<Curve, TensorPrimitives_.PowOperator>, TensorPrimitives_.PowOperator>(
             vectors,
-            new((float)gamma),
+            new(gamma),
             PixelColorRange.Extended);
 
     /// <summary>
@@ -65,13 +63,11 @@ public static partial class GammaCompanding
     /// <param name="vectors">The normalized nonlinear RGB colors. Each vector contains RGB in X, Y, Z and unchanged alpha in W.</param>
     /// <param name="gamma">The gamma value.</param>
     /// <param name="colorRange">The expected normalized RGB input range and the result limits: [0,1] for SDR or [-65504,65504] for extended RGB.</param>
-    public static void Expand(Span<Vector4> vectors, double gamma, PixelColorRange colorRange)
-    {
-        CompandingUtilities.Expand<CompandingUtilities.SymmetricCurve<Curve, TensorPrimitives_.PowOperator>, TensorPrimitives_.PowOperator>(
+    public static void Expand(Span<Vector4> vectors, float gamma, PixelColorRange colorRange)
+        => CompandingUtilities.Expand<CompandingUtilities.SymmetricCurve<Curve, TensorPrimitives_.PowOperator>, TensorPrimitives_.PowOperator>(
             vectors,
-            new((float)gamma),
+            new(gamma),
             colorRange);
-    }
 
     /// <summary>
     /// Compresses linear RGB within the extended color range and retains alpha.
@@ -79,10 +75,10 @@ public static partial class GammaCompanding
     /// <param name="vector">The normalized linear RGB color. X, Y, Z contain RGB; W contains unchanged alpha.</param>
     /// <param name="gamma">The gamma value.</param>
     /// <returns>The <see cref="Vector4"/>.</returns>
-    public static Vector4 Compress(Vector4 vector, double gamma)
+    public static Vector4 Compress(Vector4 vector, float gamma)
         => CompandingUtilities.Compress<CompandingUtilities.SymmetricCurve<Curve, TensorPrimitives_.PowOperator>, TensorPrimitives_.PowOperator>(
             vector,
-            new((float)(1D / gamma)),
+            new(1F / gamma),
             PixelColorRange.Extended);
 
     /// <summary>
@@ -92,13 +88,11 @@ public static partial class GammaCompanding
     /// <param name="gamma">The gamma value.</param>
     /// <param name="colorRange">The expected normalized RGB input range and the result limits: [0,1] for SDR or [-65504,65504] for extended RGB.</param>
     /// <returns>The converted color with unchanged alpha.</returns>
-    public static Vector4 Compress(Vector4 vector, double gamma, PixelColorRange colorRange)
-    {
-        return CompandingUtilities.Compress<CompandingUtilities.SymmetricCurve<Curve, TensorPrimitives_.PowOperator>, TensorPrimitives_.PowOperator>(
+    public static Vector4 Compress(Vector4 vector, float gamma, PixelColorRange colorRange)
+        => CompandingUtilities.Compress<CompandingUtilities.SymmetricCurve<Curve, TensorPrimitives_.PowOperator>, TensorPrimitives_.PowOperator>(
             vector,
-            new((float)(1D / gamma)),
+            new(1F / gamma),
             colorRange);
-    }
 
     /// <summary>
     /// Expands nonlinear RGB within the extended color range and retains alpha.
@@ -106,10 +100,10 @@ public static partial class GammaCompanding
     /// <param name="vector">The normalized nonlinear RGB color. X, Y, Z contain RGB; W contains unchanged alpha.</param>
     /// <param name="gamma">The gamma value.</param>
     /// <returns>The <see cref="Vector4"/>.</returns>
-    public static Vector4 Expand(Vector4 vector, double gamma)
+    public static Vector4 Expand(Vector4 vector, float gamma)
         => CompandingUtilities.Expand<CompandingUtilities.SymmetricCurve<Curve, TensorPrimitives_.PowOperator>, TensorPrimitives_.PowOperator>(
             vector,
-            new((float)gamma),
+            new(gamma),
             PixelColorRange.Extended);
 
     /// <summary>
@@ -119,11 +113,9 @@ public static partial class GammaCompanding
     /// <param name="gamma">The gamma value.</param>
     /// <param name="colorRange">The expected normalized RGB input range and the result limits: [0,1] for SDR or [-65504,65504] for extended RGB.</param>
     /// <returns>The converted color with unchanged alpha.</returns>
-    public static Vector4 Expand(Vector4 vector, double gamma, PixelColorRange colorRange)
-    {
-        return CompandingUtilities.Expand<CompandingUtilities.SymmetricCurve<Curve, TensorPrimitives_.PowOperator>, TensorPrimitives_.PowOperator>(
+    public static Vector4 Expand(Vector4 vector, float gamma, PixelColorRange colorRange)
+        => CompandingUtilities.Expand<CompandingUtilities.SymmetricCurve<Curve, TensorPrimitives_.PowOperator>, TensorPrimitives_.PowOperator>(
             vector,
-            new((float)gamma),
+            new(gamma),
             colorRange);
-    }
 }

@@ -80,6 +80,7 @@ public sealed partial class IccProfile : IDeepCloneable<IccProfile>
         this.data = other.ToByteArray();
         this.HasValidatedData = other.HasValidatedData;
         this.WasRecovered = other.WasRecovered;
+        this.IgnoresAncillaryErrors = other.IgnoresAncillaryErrors;
         this.IsUnusableForDecoding = other.IsUnusableForDecoding;
     }
 
@@ -90,7 +91,15 @@ public sealed partial class IccProfile : IDeepCloneable<IccProfile>
     internal bool WasRecovered { get; set; }
 
     /// <summary>
-    /// Gets or sets a value indicating whether decoding rejected this recovered profile.
+    /// Gets or sets a value indicating whether the decoder that read the profile ignores errors in ancillary data.
+    /// </summary>
+    /// <remarks>
+    /// When this is set and the profile cannot supply a transform, the decoder continues without the profile.
+    /// </remarks>
+    internal bool IgnoresAncillaryErrors { get; set; }
+
+    /// <summary>
+    /// Gets or sets a value indicating whether decoding rejected this profile.
     /// </summary>
     /// <remarks>
     /// This lets the decoder omit the profile from output metadata and skip it in later strips or frames.

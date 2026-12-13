@@ -89,6 +89,32 @@ public class IccColorConverterTests
     }
 
     /// <summary>
+    /// Verifies that a matrix colorant tag without a value is treated as an invalid profile,
+    /// instead of throwing <see cref="IndexOutOfRangeException"/>.
+    /// </summary>
+    /// <param name="emptyTag">The matrix colorant tag to empty.</param>
+    [Theory]
+    [InlineData(IccProfileTag.RedMatrixColumn)]
+    [InlineData(IccProfileTag.GreenMatrixColumn)]
+    [InlineData(IccProfileTag.BlueMatrixColumn)]
+    public void EmptyMatrixColorantTag_ThrowsInvalidIccProfileException(IccProfileTag emptyTag)
+    {
+        // A colorant tag with a size of 8 to 19 bytes has no XYZ value.
+        IccProfile profile = CreateIdentityMatrixProfile(new IccParametricCurve(1F)).DeepClone();
+        IccTagDataEntry[] entries = profile.Entries;
+        int index = Array.FindIndex(entries, x => x.TagSignature == emptyTag);
+        entries[index] = new IccXyzTagDataEntry([], emptyTag);
+
+        ColorProfileConverter converter = new(new ColorConversionOptions
+        {
+            SourceIccProfile = profile,
+            TargetIccProfile = CompactSrgbV4Profile.Profile
+        });
+
+        Assert.Throws<InvalidIccProfileException>(() => converter.Convert<Rgb, Rgb>(new Rgb(1F, 1F, 1F)));
+    }
+
+    /// <summary>
     /// Checks profile-based black-point compensation against native CMYK conversion.
     /// </summary>
     /// <param name="compensateBlack">Whether to apply black-point compensation.</param>

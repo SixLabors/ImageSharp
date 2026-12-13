@@ -81,6 +81,7 @@ public class ColorProfileConverter
     /// The JPEG XL decoder passes <see langword="true"/>. All other decoders pass <see langword="false"/>.
     /// </param>
     /// <returns>The converter, or null if the profile cannot supply a transform.</returns>
+    /// <exception cref="InvalidImageContentException">The profile is invalid and the decoder that read it uses the strict mode.</exception>
     internal static ColorProfileConverter? CreateForDecoding(IccProfile sourceProfile, MemoryAllocator allocator, bool useSymmetricIccCurves)
     {
         if (sourceProfile.IsUnusableForDecoding)
@@ -103,18 +104,28 @@ public class ColorProfileConverter
             UseBlackPointCompensation = true
         });
 
-        if (sourceProfile.WasRecovered)
+        // A profile with valid tag ranges can still have a tag that cannot supply a transform, such as a colorant tag without a value.
+        // Build the transform on the converter that will use it. Check before any pixels are written.
+        try
         {
-            try
+            _ = converter.GetIccTransform();
+        }
+        catch (InvalidIccProfileException ex)
+        {
+            // The profile is ancillary data. The Strict mode reports the damage. The other modes continue without the profile.
+            if (!sourceProfile.IgnoresAncillaryErrors)
             {
-                // Build the transform on the converter that will use it. Check before any pixels are written.
-                _ = converter.GetIccTransform();
+                throw new InvalidImageContentException("Invalid ICC profile.", ex);
             }
-            catch (Exception ex) when (ex is InvalidIccProfileException or ArgumentException or NotSupportedException or NotImplementedException)
-            {
-                sourceProfile.IsUnusableForDecoding = true;
-                return null;
-            }
+
+            sourceProfile.IsUnusableForDecoding = true;
+            return null;
+        }
+        catch (Exception ex) when (sourceProfile.WasRecovered && ex is ArgumentException or NotSupportedException or NotImplementedException)
+        {
+            // Recovery can leave tag data that the transform cannot use. A complete profile that this library does not support keeps its exception.
+            sourceProfile.IsUnusableForDecoding = true;
+            return null;
         }
 
         return converter;

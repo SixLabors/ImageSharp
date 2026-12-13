@@ -7,7 +7,7 @@ namespace SixLabors.ImageSharp.Formats;
 /// Provides choices for ICC color conversion and profile retention during decoding and identification.
 /// </summary>
 /// <remarks>
-/// If the decoder cannot build the color transform from a recovered profile, it omits that profile.
+/// If the decoder cannot build the color transform from a recovered or invalid profile, it omits that profile.
 /// Identification can retain a recovered profile when it does not need to convert colors.
 /// </remarks>
 public enum ColorProfileHandling

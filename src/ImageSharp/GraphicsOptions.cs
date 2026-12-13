@@ -24,6 +24,7 @@ public class GraphicsOptions : IDeepCloneable<GraphicsOptions>
     {
         this.AlphaCompositionMode = source.AlphaCompositionMode;
         this.Antialias = source.Antialias;
+        this.ArithmeticBlend = source.ArithmeticBlend;
         this.BlendPercentage = source.BlendPercentage;
         this.ColorBlendingMode = source.ColorBlendingMode;
     }
@@ -64,6 +65,13 @@ public class GraphicsOptions : IDeepCloneable<GraphicsOptions>
     /// Defaults to <see cref="PixelAlphaCompositionMode.SrcOver"/>.
     /// </summary>
     public PixelAlphaCompositionMode AlphaCompositionMode { get; set; } = PixelAlphaCompositionMode.SrcOver;
+
+    /// <summary>
+    /// Gets or sets optional arithmetic composition coefficients.
+    /// When set, arithmetic composition overrides <see cref="ColorBlendingMode"/> and <see cref="AlphaCompositionMode"/>.
+    /// Defaults to <see langword="null"/>.
+    /// </summary>
+    public ArithmeticBlend? ArithmeticBlend { get; set; }
 
     /// <inheritdoc/>
     public GraphicsOptions DeepClone() => new(this);

@@ -287,6 +287,9 @@ public static class TestImages
             public const string Issue3064 = "Jpg/icc-profiles/issue-3064.jpg";
             public const string Issue3197 = "Jpg/icc-profiles/issue-3197.jpg";
             public const string Issue3273 = "Jpg/icc-profiles/issue-3273.jpg";
+
+            // Jpg/icc-profiles/issue-3216-linear.jpg with the size of the rXYZ tag set to 8 bytes, so the tag has no value.
+            public const string Issue3301 = "Jpg/icc-profiles/issue-3301.jpg";
         }
 
         public static class Progressive

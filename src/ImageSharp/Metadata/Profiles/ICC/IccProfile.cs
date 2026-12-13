@@ -101,7 +101,7 @@ public sealed partial class IccProfile : IDeepCloneable<IccProfile>
     internal bool HasValidatedData { get; set; }
 
     /// <summary>
-    /// Gets or sets a value indicating whether the reader recovered a profile with missing bytes or invalid tag ranges.
+    /// Gets or sets a value indicating whether the reader recovered a profile with missing bytes, invalid tag ranges, or a matrix column tag without a value.
     /// </summary>
     internal bool WasRecovered { get; set; }
 

@@ -60,6 +60,53 @@ public class DrawImageProcessor : IImageProcessor
     }
 
     /// <summary>
+    /// Initializes a new instance of the <see cref="DrawImageProcessor"/> class using arithmetic composition.
+    /// </summary>
+    /// <param name="foreground">The image to blend.</param>
+    /// <param name="backgroundLocation">The location to draw the foreground image on the background.</param>
+    /// <param name="arithmeticBlend">The arithmetic composition coefficients.</param>
+    /// <param name="opacity">The opacity of the image to blend.</param>
+    /// <param name="foregroundRepeatCount">The number of times the foreground frames are allowed to loop. 0 means infinitely.</param>
+    /// <exception cref="ArgumentNullException"><paramref name="foreground"/> is <see langword="null"/>.</exception>
+    public DrawImageProcessor(
+        Image foreground,
+        Point backgroundLocation,
+        ArithmeticBlend arithmeticBlend,
+        float opacity,
+        int foregroundRepeatCount)
+        : this(foreground, backgroundLocation, foreground?.Bounds ?? Rectangle.Empty, arithmeticBlend, opacity, foregroundRepeatCount)
+    {
+    }
+
+    /// <summary>
+    /// Initializes a new instance of the <see cref="DrawImageProcessor"/> class using arithmetic composition.
+    /// </summary>
+    /// <param name="foreground">The image to blend.</param>
+    /// <param name="backgroundLocation">The location to draw the foreground image on the background.</param>
+    /// <param name="foregroundRectangle">The rectangular portion of the foreground image to draw.</param>
+    /// <param name="arithmeticBlend">The arithmetic composition coefficients.</param>
+    /// <param name="opacity">The opacity of the image to blend.</param>
+    /// <param name="foregroundRepeatCount">The number of times the foreground frames are allowed to loop. 0 means infinitely.</param>
+    /// <exception cref="ArgumentNullException"><paramref name="foreground"/> is <see langword="null"/>.</exception>
+    public DrawImageProcessor(
+        Image foreground,
+        Point backgroundLocation,
+        Rectangle foregroundRectangle,
+        ArithmeticBlend arithmeticBlend,
+        float opacity,
+        int foregroundRepeatCount)
+    {
+        Guard.NotNull(foreground, nameof(foreground));
+
+        this.ForeGround = foreground;
+        this.BackgroundLocation = backgroundLocation;
+        this.ForegroundRectangle = foregroundRectangle;
+        this.ArithmeticBlend = arithmeticBlend;
+        this.Opacity = opacity;
+        this.ForegroundRepeatCount = foregroundRepeatCount;
+    }
+
+    /// <summary>
     /// Gets the image to blend.
     /// </summary>
     public Image ForeGround { get; }
@@ -85,6 +132,12 @@ public class DrawImageProcessor : IImageProcessor
     public PixelAlphaCompositionMode AlphaCompositionMode { get; }
 
     /// <summary>
+    /// Gets the optional arithmetic composition coefficients.
+    /// When set, arithmetic composition overrides <see cref="ColorBlendingMode"/> and <see cref="AlphaCompositionMode"/>.
+    /// </summary>
+    public ArithmeticBlend? ArithmeticBlend { get; }
+
+    /// <summary>
     /// Gets the opacity of the image to blend.
     /// </summary>
     public float Opacity { get; }
@@ -100,7 +153,7 @@ public class DrawImageProcessor : IImageProcessor
     {
         ProcessorFactoryVisitor<TPixelBg> visitor = new(configuration, this, source);
         this.ForeGround.AcceptVisitor(visitor);
-        return visitor.Result!;
+        return visitor.Result ?? throw new InvalidOperationException("Failed to create draw image processor.");
     }
 
     private class ProcessorFactoryVisitor<TPixelBg> : IImageVisitor
@@ -122,17 +175,23 @@ public class DrawImageProcessor : IImageProcessor
 
         public IImageProcessor<TPixelBg>? Result { get; private set; }
 
+        /// <inheritdoc />
         public void Visit<TPixelFg>(Image<TPixelFg> image)
             where TPixelFg : unmanaged, IPixel<TPixelFg>
-            => this.Result = new DrawImageProcessor<TPixelBg, TPixelFg>(
+        {
+            PixelBlender<TPixelBg> blender = this.definition.ArithmeticBlend is ArithmeticBlend arithmeticBlend
+                ? PixelBlenders<TPixelBg>.GetPixelBlender(arithmeticBlend)
+                : PixelBlenders<TPixelBg>.GetPixelBlender(this.definition.ColorBlendingMode, this.definition.AlphaCompositionMode);
+
+            this.Result = new DrawImageProcessor<TPixelBg, TPixelFg>(
                 this.configuration,
                 image,
                 this.source,
                 this.definition.BackgroundLocation,
                 this.definition.ForegroundRectangle,
-                this.definition.ColorBlendingMode,
-                this.definition.AlphaCompositionMode,
+                blender,
                 this.definition.Opacity,
                 this.definition.ForegroundRepeatCount);
+        }
     }
 }

@@ -1702,6 +1702,7 @@ public static class TestImages
         public const string MultiSizeD = "Icon/multi_size_d.ico";
         public const string MultiSizeE = "Icon/multi_size_e.ico";
         public const string MultiSizeF = "Icon/multi_size_f.ico";
+        public const string MultiSize40x64Bmp = "Icon/multi_size_40x64_bmp.ico";
         public const string MultiSizeMultiBitsA = "Icon/multi_size_multi_bits_a.ico";
         public const string MultiSizeMultiBitsB = "Icon/multi_size_multi_bits_b.ico";
         public const string MultiSizeMultiBitsC = "Icon/multi_size_multi_bits_c.ico";

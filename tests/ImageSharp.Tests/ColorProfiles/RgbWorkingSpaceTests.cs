@@ -208,6 +208,20 @@ public class RgbWorkingSpaceTests
         Assert.NotEqual(x.GetHashCode(), y.GetHashCode());
     }
 
+    [Theory]
+    [InlineData(0F)]
+    [InlineData(-2.2F)]
+    [InlineData(float.NaN)]
+    [InlineData(float.PositiveInfinity)]
+    [InlineData(float.NegativeInfinity)]
+    public void GammaWorkingSpace_InvalidGamma_ThrowsArgumentOutOfRangeException(float gamma)
+    {
+        Assert.Throws<ArgumentOutOfRangeException>(() => new GammaWorkingSpace(
+            gamma,
+            KnownRgbWorkingSpaces.SRgbSimplified.WhitePoint,
+            KnownRgbWorkingSpaces.SRgbSimplified.ChromaticityCoordinates));
+    }
+
     /// <summary>
     /// Checks valid zero-y primaries through scalar and bulk conversions at every SIMD width and scalar fallback.
     /// </summary>

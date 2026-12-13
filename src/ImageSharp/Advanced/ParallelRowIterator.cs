@@ -292,8 +292,9 @@ public static partial class ParallelRowIterator
 
         if (parallelSettings.MaxDegreeOfParallelism == -1)
         {
-            // Row batching cannot produce more useful partitions than the number of rows available.
-            return Math.Min(height, maxSteps);
+            // Partition by processor count (and never more than height) so unbounded TPL concurrency
+            // does not degenerate into 1-row partitions with per-row buffer allocations on large images.
+            return Math.Min(Math.Min(height, Environment.ProcessorCount), maxSteps);
         }
 
         return Math.Min(parallelSettings.MaxDegreeOfParallelism, maxSteps);

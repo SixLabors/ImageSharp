@@ -14,11 +14,16 @@ public sealed class GammaWorkingSpace : RgbWorkingSpace
     /// <summary>
     /// Initializes a new instance of the <see cref="GammaWorkingSpace" /> class.
     /// </summary>
-    /// <param name="gamma">The gamma value.</param>
+    /// <param name="gamma">The gamma value. Must be finite and greater than zero.</param>
     /// <param name="referenceWhite">The reference white point.</param>
     /// <param name="chromaticityCoordinates">The chromaticity of the rgb primaries.</param>
+    /// <exception cref="ArgumentOutOfRangeException"><paramref name="gamma"/> is not finite or is less than or equal to zero.</exception>
     public GammaWorkingSpace(float gamma, CieXyz referenceWhite, RgbPrimariesChromaticityCoordinates chromaticityCoordinates)
-        : base(referenceWhite, chromaticityCoordinates) => this.Gamma = gamma;
+        : base(referenceWhite, chromaticityCoordinates)
+    {
+        Guard.MustBeBetweenOrEqualTo(gamma, float.Epsilon, float.MaxValue, nameof(gamma));
+        this.Gamma = gamma;
+    }
 
     /// <summary>
     /// Gets the gamma value.

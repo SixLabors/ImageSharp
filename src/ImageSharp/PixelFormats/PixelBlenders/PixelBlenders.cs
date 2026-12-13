@@ -616,7 +616,7 @@ internal static class PixelBlenders
     /// <param name="pixel">The pixel vector.</param>
     /// <returns>Two consecutive copies of the pixel.</returns>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    private static Vector256<float> CreateVector256(Vector4 pixel)
+    public static Vector256<float> CreateVector256(Vector4 pixel)
         => Vector256.Create(pixel.X, pixel.Y, pixel.Z, pixel.W, pixel.X, pixel.Y, pixel.Z, pixel.W);
 
     /// <summary>
@@ -625,7 +625,7 @@ internal static class PixelBlenders
     /// <param name="pixel">The pixel vector.</param>
     /// <returns>Four consecutive copies of the pixel.</returns>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    private static Vector512<float> CreateVector512(Vector4 pixel)
+    public static Vector512<float> CreateVector512(Vector4 pixel)
         => Vector512.Create(
             pixel.X,
             pixel.Y,
@@ -650,7 +650,7 @@ internal static class PixelBlenders
     /// <param name="values">The first of two contiguous scalar values.</param>
     /// <returns>Two consecutive groups containing one clamped value in each group's four lanes.</returns>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    private static Vector256<float> CreateClampedVector256(ref float values)
+    public static Vector256<float> CreateClampedVector256(ref float values)
     {
         Vector256<float> result = Vector256.Create(Vector128.Create(values), Vector128.Create(Unsafe.Add(ref values, 1)));
 
@@ -664,7 +664,7 @@ internal static class PixelBlenders
     /// <param name="values">The first of four contiguous scalar values.</param>
     /// <returns>Four consecutive groups containing one clamped value in each group's four lanes.</returns>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    private static Vector512<float> CreateClampedVector512(ref float values)
+    public static Vector512<float> CreateClampedVector512(ref float values)
     {
         Vector512<float> result = Vector512.Create(
             values,

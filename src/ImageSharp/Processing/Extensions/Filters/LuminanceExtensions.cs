@@ -7,67 +7,67 @@ using SixLabors.ImageSharp.Processing.Processors.Filters;
 namespace SixLabors.ImageSharp.Processing;
 
 /// <summary>
-/// Defines extensions that allow the application of grayscale toning to an <see cref="Image"/>
+/// Defines extensions that allow the application of luminance toning to an <see cref="Image"/>
 /// using Mutate/Clone.
 /// </summary>
-public static class GrayscaleExtensions
+public static class LuminanceExtensions
 {
     /// <summary>
-    /// Applies <see cref="GrayscaleMode.Bt709"/> grayscale toning to the image.
+    /// Applies <see cref="LuminanceMode.Bt709"/> luminance toning to the image.
     /// </summary>
     /// <param name="source">The current image processing context.</param>
     /// <returns>The <see cref="IImageProcessingContext"/>.</returns>
-    public static IImageProcessingContext Grayscale(this IImageProcessingContext source)
-        => Grayscale(source, GrayscaleMode.Bt709);
+    public static IImageProcessingContext Luminance(this IImageProcessingContext source)
+        => Luminance(source, LuminanceMode.Bt709);
 
     /// <summary>
-    /// Applies <see cref="GrayscaleMode.Bt709"/> grayscale toning to the image using the given amount.
+    /// Applies <see cref="LuminanceMode.Bt709"/> luminance toning to the image using the given amount.
     /// </summary>
     /// <param name="source">The current image processing context.</param>
     /// <param name="amount">The proportion of the conversion. Must be between 0 and 1.</param>
     /// <returns>The <see cref="IImageProcessingContext"/>.</returns>
-    public static IImageProcessingContext Grayscale(this IImageProcessingContext source, float amount)
-        => Grayscale(source, GrayscaleMode.Bt709, amount);
+    public static IImageProcessingContext Luminance(this IImageProcessingContext source, float amount)
+        => Luminance(source, LuminanceMode.Bt709, amount);
 
     /// <summary>
-    /// Applies grayscale toning to the image with the given <see cref="GrayscaleMode"/>.
+    /// Applies luminance toning to the image with the given <see cref="LuminanceMode"/>.
     /// </summary>
     /// <param name="source">The current image processing context.</param>
     /// <param name="mode">The formula to apply to perform the operation.</param>
     /// <returns>The <see cref="IImageProcessingContext"/>.</returns>
-    public static IImageProcessingContext Grayscale(this IImageProcessingContext source, GrayscaleMode mode)
-        => Grayscale(source, mode, 1F);
+    public static IImageProcessingContext Luminance(this IImageProcessingContext source, LuminanceMode mode)
+        => Luminance(source, mode, 1F);
 
     /// <summary>
-    /// Applies grayscale toning to the image with the given <see cref="GrayscaleMode"/> using the given amount.
+    /// Applies luminance toning to the image with the given <see cref="LuminanceMode"/> using the given amount.
     /// </summary>
     /// <param name="source">The current image processing context.</param>
     /// <param name="mode">The formula to apply to perform the operation.</param>
     /// <param name="amount">The proportion of the conversion. Must be between 0 and 1.</param>
     /// <returns>The <see cref="IImageProcessingContext"/>.</returns>
-    public static IImageProcessingContext Grayscale(this IImageProcessingContext source, GrayscaleMode mode, float amount)
+    public static IImageProcessingContext Luminance(this IImageProcessingContext source, LuminanceMode mode, float amount)
     {
-        IImageProcessor processor = mode == GrayscaleMode.Bt709
-           ? (IImageProcessor)new GrayscaleBt709Processor(amount)
-           : new GrayscaleBt601Processor(amount);
+        IImageProcessor processor = mode == LuminanceMode.Bt709
+           ? (IImageProcessor)new LuminanceBt709Processor(amount)
+           : new LuminanceBt601Processor(amount);
 
         source.ApplyProcessor(processor);
         return source;
     }
 
     /// <summary>
-    /// Applies <see cref="GrayscaleMode.Bt709"/> grayscale toning to the image.
+    /// Applies <see cref="LuminanceMode.Bt709"/> luminance toning to the image.
     /// </summary>
     /// <param name="source">The current image processing context.</param>
     /// <param name="rectangle">
     /// The <see cref="Rectangle"/> structure that specifies the portion of the image object to alter.
     /// </param>
     /// <returns>The <see cref="IImageProcessingContext"/>.</returns>
-    public static IImageProcessingContext Grayscale(this IImageProcessingContext source, Rectangle rectangle)
-        => Grayscale(source, 1F, rectangle);
+    public static IImageProcessingContext Luminance(this IImageProcessingContext source, Rectangle rectangle)
+        => Luminance(source, 1F, rectangle);
 
     /// <summary>
-    /// Applies <see cref="GrayscaleMode.Bt709"/> grayscale toning to the image using the given amount.
+    /// Applies <see cref="LuminanceMode.Bt709"/> luminance toning to the image using the given amount.
     /// </summary>
     /// <param name="source">The current image processing context.</param>
     /// <param name="amount">The proportion of the conversion. Must be between 0 and 1.</param>
@@ -75,11 +75,11 @@ public static class GrayscaleExtensions
     /// The <see cref="Rectangle"/> structure that specifies the portion of the image object to alter.
     /// </param>
     /// <returns>The <see cref="IImageProcessingContext"/>.</returns>
-    public static IImageProcessingContext Grayscale(this IImageProcessingContext source, float amount, Rectangle rectangle)
-        => Grayscale(source, GrayscaleMode.Bt709, amount, rectangle);
+    public static IImageProcessingContext Luminance(this IImageProcessingContext source, float amount, Rectangle rectangle)
+        => Luminance(source, LuminanceMode.Bt709, amount, rectangle);
 
     /// <summary>
-    /// Applies grayscale toning to the image.
+    /// Applies luminance toning to the image.
     /// </summary>
     /// <param name="source">The current image processing context.</param>
     /// <param name="mode">The formula to apply to perform the operation.</param>
@@ -87,11 +87,11 @@ public static class GrayscaleExtensions
     /// The <see cref="Rectangle"/> structure that specifies the portion of the image object to alter.
     /// </param>
     /// <returns>The <see cref="IImageProcessingContext"/>.</returns>
-    public static IImageProcessingContext Grayscale(this IImageProcessingContext source, GrayscaleMode mode, Rectangle rectangle)
-        => Grayscale(source, mode, 1F, rectangle);
+    public static IImageProcessingContext Luminance(this IImageProcessingContext source, LuminanceMode mode, Rectangle rectangle)
+        => Luminance(source, mode, 1F, rectangle);
 
     /// <summary>
-    /// Applies grayscale toning to the image using the given amount.
+    /// Applies luminance toning to the image using the given amount.
     /// </summary>
     /// <param name="source">The current image processing context.</param>
     /// <param name="mode">The formula to apply to perform the operation.</param>
@@ -100,11 +100,11 @@ public static class GrayscaleExtensions
     /// The <see cref="Rectangle"/> structure that specifies the portion of the image object to alter.
     /// </param>
     /// <returns>The <see cref="IImageProcessingContext"/>.</returns>
-    public static IImageProcessingContext Grayscale(this IImageProcessingContext source, GrayscaleMode mode, float amount, Rectangle rectangle)
+    public static IImageProcessingContext Luminance(this IImageProcessingContext source, LuminanceMode mode, float amount, Rectangle rectangle)
     {
-        IImageProcessor processor = mode == GrayscaleMode.Bt709
-            ? (IImageProcessor)new GrayscaleBt709Processor(amount)
-            : new GrayscaleBt601Processor(amount);
+        IImageProcessor processor = mode == LuminanceMode.Bt709
+            ? (IImageProcessor)new LuminanceBt709Processor(amount)
+            : new LuminanceBt601Processor(amount);
 
         source.ApplyProcessor(processor, rectangle);
         return source;

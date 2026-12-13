@@ -8,13 +8,13 @@ namespace SixLabors.ImageSharp.Tests.Processing.Processors.Filters;
 
 [Trait("Category", "Processors")]
 [GroupOutput("Filters")]
-public class GrayscaleTest
+public class LuminanceTest
 {
-    public static readonly TheoryData<GrayscaleMode> GrayscaleModeTypes
+    public static readonly TheoryData<LuminanceMode> LuminanceModeTypes
         = new()
         {
-            GrayscaleMode.Bt601,
-            GrayscaleMode.Bt709
+            LuminanceMode.Bt601,
+            LuminanceMode.Bt709
         };
 
     /// <summary>
@@ -22,10 +22,10 @@ public class GrayscaleTest
     /// </summary>
     /// <typeparam name="TPixel">The pixel type of the image.</typeparam>
     [Theory]
-    [WithTestPatternImages(nameof(GrayscaleModeTypes), 48, 48, PixelTypes.Rgba32)]
-    public void ApplyGrayscaleFilter<TPixel>(TestImageProvider<TPixel> provider, GrayscaleMode value)
+    [WithTestPatternImages(nameof(LuminanceModeTypes), 48, 48, PixelTypes.Rgba32)]
+    public void ApplyLuminanceFilter<TPixel>(TestImageProvider<TPixel> provider, LuminanceMode value)
         where TPixel : unmanaged, IPixel<TPixel>
     {
-        provider.RunValidatingProcessorTest(x => x.Grayscale(value), value);
+        provider.RunValidatingProcessorTest(x => x.Luminance(value), value);
     }
 }

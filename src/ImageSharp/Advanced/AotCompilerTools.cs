@@ -479,8 +479,8 @@ internal static class AotCompilerTools
         AotCompileImageProcessor<TPixel, DeuteranomalyProcessor>();
         AotCompileImageProcessor<TPixel, DeuteranopiaProcessor>();
         AotCompileImageProcessor<TPixel, FilterProcessor>();
-        AotCompileImageProcessor<TPixel, GrayscaleBt601Processor>();
-        AotCompileImageProcessor<TPixel, GrayscaleBt709Processor>();
+        AotCompileImageProcessor<TPixel, LuminanceBt601Processor>();
+        AotCompileImageProcessor<TPixel, LuminanceBt709Processor>();
         AotCompileImageProcessor<TPixel, HueProcessor>();
         AotCompileImageProcessor<TPixel, InvertProcessor>();
         AotCompileImageProcessor<TPixel, KodachromeProcessor>();

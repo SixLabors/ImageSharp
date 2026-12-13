@@ -2,7 +2,10 @@
 // Licensed under the Six Labors Split License.
 
 using SixLabors.ImageSharp.PixelFormats;
+using SixLabors.ImageSharp.Processing;
 using SixLabors.ImageSharp.Processing.Extensions.Convolution;
+using SixLabors.ImageSharp.Processing.Processors;
+using SixLabors.ImageSharp.Processing.Processors.Convolution;
 using SixLabors.ImageSharp.Tests.TestUtilities.ImageComparison;
 
 namespace SixLabors.ImageSharp.Tests.Processing.Processors.Convolution;
@@ -47,4 +50,33 @@ public class ConvolutionTests
             (x, rect) => x.Convolve(rect, value),
             string.Join('_', value.Data),
             ValidatorComparer);
+
+    [Fact]
+    public void Convolution2Pass_AsymmetricKernels_UsesKernelYLengthForVerticalMap()
+    {
+        using Image<Rgba32> image = new(5, 7, new Rgba32(0, 0, 0, 255));
+        image[2, 3] = new Rgba32(255, 255, 255, 255);
+
+        float[] kernelX = [1F];
+        float[] kernelY = [0.2F, 0.2F, 0.2F, 0.2F, 0.2F];
+
+        using IImageProcessor<Rgba32> processor = new Convolution2PassProcessor<Rgba32>(
+            Configuration.Default,
+            kernelX,
+            kernelY,
+            false,
+            image,
+            image.Bounds,
+            BorderWrappingMode.Repeat,
+            BorderWrappingMode.Repeat);
+
+        processor.Execute();
+
+        // A 1x5 vertical average spreads the single white impulse at (2, 3) across rows 1..5 in column 2.
+        for (int y = 0; y < image.Height; y++)
+        {
+            byte expected = y is >= 1 and <= 5 ? (byte)51 : (byte)0;
+            Assert.Equal(new Rgba32(expected, expected, expected, 255), image[2, y]);
+        }
+    }
 }

@@ -119,4 +119,18 @@ public class RgbWorkingSpaceTests
 
         Assert.Equal(linear, actualCompressed, TolerantComparer);
     }
+
+    [Theory]
+    [InlineData(0F)]
+    [InlineData(-2.2F)]
+    [InlineData(float.NaN)]
+    [InlineData(float.PositiveInfinity)]
+    [InlineData(float.NegativeInfinity)]
+    public void GammaWorkingSpace_InvalidGamma_ThrowsArgumentOutOfRangeException(float gamma)
+    {
+        Assert.Throws<ArgumentOutOfRangeException>(() => new GammaWorkingSpace(
+            gamma,
+            KnownRgbWorkingSpaces.SRgb.WhitePoint,
+            KnownRgbWorkingSpaces.SRgb.ChromaticityCoordinates));
+    }
 }

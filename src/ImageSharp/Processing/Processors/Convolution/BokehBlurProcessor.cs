@@ -50,13 +50,17 @@ public sealed class BokehBlurProcessor : IImageProcessor
     /// The number of components to use to approximate the original 2D bokeh blur convolution kernel.
     /// </param>
     /// <param name="gamma">
-    /// The gamma highlight factor to use to further process the image.
+    /// The gamma highlight factor to use to further process the image. Must be finite and at least 1.
     /// </param>
+    /// <exception cref="ArgumentOutOfRangeException">
+    /// Thrown when <paramref name="radius"/>, <paramref name="components"/>, or <paramref name="gamma"/> is outside its valid range.
+    /// </exception>
     public BokehBlurProcessor(int radius, int components, float gamma)
     {
-        Guard.MustBeGreaterThan(radius, 0, nameof(radius));
+        const int maxRadius = (int.MaxValue - 1) / 2;
+        Guard.MustBeBetweenOrEqualTo(radius, 1, maxRadius, nameof(radius));
         Guard.MustBeBetweenOrEqualTo(components, 1, 6, nameof(components));
-        Guard.MustBeGreaterThanOrEqualTo(gamma, 1, nameof(gamma));
+        Guard.MustBeBetweenOrEqualTo(gamma, 1F, float.MaxValue, nameof(gamma));
 
         this.Radius = radius;
         this.Components = components;

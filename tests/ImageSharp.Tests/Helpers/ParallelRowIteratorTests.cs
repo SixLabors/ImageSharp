@@ -349,6 +349,37 @@ public class ParallelRowIteratorTests
         Assert.Equal(Enumerable.Repeat(1, rectangle.Height), actualData);
     }
 
+    [Fact]
+    public void IterateRowIntervals_MaxDegreeOfParallelismMinusOne_PartitionsByProcessorCountOnLargeRegions()
+    {
+        ParallelExecutionSettings parallelSettings = new(
+            -1,
+            Configuration.Default.MemoryAllocator);
+
+        Rectangle rectangle = new(0, 0, 4096, 4096);
+        int[] actualData = new int[rectangle.Height];
+        int partitionCount = 0;
+
+        void RowAction(RowInterval rows)
+        {
+            Interlocked.Increment(ref partitionCount);
+            for (int y = rows.Min; y < rows.Max; y++)
+            {
+                actualData[y]++;
+            }
+        }
+
+        TestRowIntervalOperation operation = new(RowAction);
+
+        ParallelRowIterator.IterateRowIntervals(
+            rectangle,
+            in parallelSettings,
+            in operation);
+
+        Assert.InRange(partitionCount, 1, Environment.ProcessorCount);
+        Assert.Equal(Enumerable.Repeat(1, rectangle.Height), actualData);
+    }
+
     public static readonly TheoryData<int, int, int, int, int, int, int> IterateRectangularBuffer_Data =
         new()
         {

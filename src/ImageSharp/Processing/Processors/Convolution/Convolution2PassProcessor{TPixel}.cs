@@ -104,7 +104,7 @@ internal class Convolution2PassProcessor<TPixel> : ImageProcessor<TPixel>
         // the two 1D kernels represent, and reuse it across both convolution steps, like in the bokeh blur.
         using KernelSamplingMap mapXY = new(this.Configuration.MemoryAllocator);
 
-        mapXY.BuildSamplingOffsetMap(this.KernelX.Length, this.KernelX.Length, interest, this.BorderWrapModeX, this.BorderWrapModeY);
+        mapXY.BuildSamplingOffsetMap(this.KernelY.Length, this.KernelX.Length, interest, this.BorderWrapModeX, this.BorderWrapModeY);
 
         // Horizontal convolution
         HorizontalConvolutionRowOperation horizontalOperation = new(

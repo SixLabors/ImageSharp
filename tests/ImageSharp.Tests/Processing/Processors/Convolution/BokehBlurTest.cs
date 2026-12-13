@@ -39,6 +39,10 @@ public class BokehBlurTest
     [InlineData(20, -0, 3f)]
     [InlineData(20, 4, -10f)]
     [InlineData(20, 4, 0f)]
+    [InlineData(int.MaxValue, 2, 3f)]
+    [InlineData(20, 4, float.NaN)]
+    [InlineData(20, 4, float.PositiveInfinity)]
+    [InlineData(20, 4, float.NegativeInfinity)]
     public void VerifyBokehBlurProcessorArguments_Fail(int radius, int components, float gamma)
         => Assert.Throws<ArgumentOutOfRangeException>(
             () => new BokehBlurProcessor(radius, components, gamma));

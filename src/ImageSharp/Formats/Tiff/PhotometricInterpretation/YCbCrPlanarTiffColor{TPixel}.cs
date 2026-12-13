@@ -2,7 +2,6 @@
 // Licensed under the Six Labors Split License.
 
 using System.Buffers;
-using SixLabors.ImageSharp.Formats.Tiff.Utils;
 using SixLabors.ImageSharp.Memory;
 using SixLabors.ImageSharp.PixelFormats;
 
@@ -37,12 +36,6 @@ internal class YCbCrPlanarTiffColor<TPixel> : TiffBasePlanarColorDecoder<TPixel>
         }
 
         int offset = 0;
-        int widthPadding = 0;
-        if (this.ycbcrSubSampling != null)
-        {
-            // Round to the next integer multiple of horizontalSubSampling.
-            widthPadding = TiffUtilities.PaddingToNextInteger(width, this.ycbcrSubSampling[0]);
-        }
 
         for (int y = top; y < top + height; y++)
         {
@@ -53,24 +46,22 @@ internal class YCbCrPlanarTiffColor<TPixel> : TiffBasePlanarColorDecoder<TPixel>
                 pixelRow[x] = TPixel.FromRgba32(rgba);
                 offset++;
             }
-
-            offset += widthPadding;
         }
     }
 
     private static void ReverseChromaSubSampling(int width, int height, int horizontalSubSampling, int verticalSubSampling, Span<byte> planarCb, Span<byte> planarCr)
     {
-        // If width and height are not multiples of ChromaSubsampleHoriz and ChromaSubsampleVert respectively,
-        // then the source data will be padded.
-        width += TiffUtilities.PaddingToNextInteger(width, horizontalSubSampling);
-        height += TiffUtilities.PaddingToNextInteger(height, verticalSubSampling);
+        // A chroma plane holds one sample for each subsampling group. A partial group at the right or bottom edge still has a sample,
+        // so a stored row holds ceil(width / horizontalSubSampling) samples. The expansion writes width x height samples only,
+        // because the plane buffers have no room for the padded dimensions.
+        int sourceWidth = (width + horizontalSubSampling - 1) / horizontalSubSampling;
 
         for (int row = height - 1; row >= 0; row--)
         {
             for (int col = width - 1; col >= 0; col--)
             {
                 int offset = (row * width) + col;
-                int subSampleOffset = (row / verticalSubSampling * (width / horizontalSubSampling)) + (col / horizontalSubSampling);
+                int subSampleOffset = (row / verticalSubSampling * sourceWidth) + (col / horizontalSubSampling);
                 planarCb[offset] = planarCb[subSampleOffset];
                 planarCr[offset] = planarCr[subSampleOffset];
             }

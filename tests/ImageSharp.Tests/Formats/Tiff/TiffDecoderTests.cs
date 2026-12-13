@@ -372,6 +372,28 @@ public class TiffDecoderTests : TiffDecoderBaseTester
     }
 
     [Theory]
+    [WithFile(YCbCrPlanarSubsampledMultiStrip, PixelTypes.Rgba32)]
+    public void TiffDecoder_CanDecode_PlanarYCbCr_WithSubsamplingAndOddDimensions<TPixel>(TestImageProvider<TPixel> provider)
+        where TPixel : unmanaged, IPixel<TPixel>
+    {
+        // The 33 x 17 image is not a multiple of the 2 x 2 chroma subsampling. Each stored chroma plane holds 17 x 9 samples in three strips.
+        // Each pixel of the fixture has a distinct color, so a wrong chroma index or row offset changes the result.
+        using Image<TPixel> image = provider.GetImage(TiffDecoder.Instance);
+        image.CompareToReferenceOutput(ImageComparer.Exact, provider);
+    }
+
+    [Theory]
+    [WithFile(YCbCrPlanarSubsampledPartialEdgeTiles, PixelTypes.Rgba32)]
+    public void TiffDecoder_CanDecode_PlanarYCbCr_WithSubsamplingAndPartialEdgeTiles<TPixel>(TestImageProvider<TPixel> provider)
+        where TPixel : unmanaged, IPixel<TPixel>
+    {
+        // The 40 x 17 image has 32 x 16 tiles. The right tiles show 8 pixels of width and the bottom tiles show 1 pixel of height.
+        // The stored chroma planes of a tile have the tile dimensions, so the decoder compacts each plane to the visible region first.
+        using Image<TPixel> image = provider.GetImage(TiffDecoder.Instance);
+        image.CompareToReferenceOutput(ImageComparer.Exact, provider);
+    }
+
+    [Theory]
     [WithFile(CieLab, PixelTypes.Rgba32)]
     [WithFile(CieLabPlanar, PixelTypes.Rgba32)]
     [WithFile(CieLabLzwPredictor, PixelTypes.Rgba32)]

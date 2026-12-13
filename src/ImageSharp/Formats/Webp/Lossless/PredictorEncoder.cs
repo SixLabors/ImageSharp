@@ -195,102 +195,136 @@ internal static class PredictorEncoder
         Vp8LMultipliers prevX = default(Vp8LMultipliers);
         Vp8LMultipliers prevY = default(Vp8LMultipliers);
 
-        // The search reads a tile as one run of flat positions with the image width as the stride. A tile that crosses the end of a
-        // plane buffer is copied to a scratch run with the same layout first. Only a plane of several buffers has such tiles.
-        using IMemoryOwner<uint>? tileCopyOwner = bgra.FastMemoryGroup.Count > 1
-            ? memoryAllocator.Allocate<uint>(((maxTileSize - 1) * width) + maxTileSize)
-            : null;
-
-        // The histogram scan reads the neighbors of the first two columns at their flat positions, each with its own plane buffer.
-        Span<uint> pixels = default;
-        int pixelsStart = 0;
-        Span<uint> above = default;
-        int aboveStart = 0;
-        for (int tileY = 0; tileY < tileYSize; tileY++)
+        // The search reads a tile as one contiguous run of rows at stride width. Lazily allocate a scratch
+        // buffer only if a tile actually crosses a backing segment boundary.
+        IMemoryOwner<uint>? tileCopyOwner = null;
+        Span<uint> tileCopyScratch = default;
+        try
         {
-            for (int tileX = 0; tileX < tileXSize; tileX++)
+            for (int tileY = 0; tileY < tileYSize; tileY++)
             {
-                int tileXOffset = tileX * maxTileSize;
-                int tileYOffset = tileY * maxTileSize;
-                int allXMax = Math.Min(tileXOffset + maxTileSize, width);
-                int allYMax = Math.Min(tileYOffset + maxTileSize, height);
-                if (tileY != 0)
+                for (int tileX = 0; tileX < tileXSize; tileX++)
                 {
-                    LosslessUtils.ColorCodeToMultipliers(image.DangerousGetRowSpan(tileY - 1)[tileX], ref prevY);
-                }
-
-                // The tile as one run: its rows at the image width stride, from the first pixel to the last pixel of the tile.
-                int tileStart = (tileYOffset * width) + tileXOffset;
-                int tileLength = ((allYMax - tileYOffset - 1) * width) + (allXMax - tileXOffset);
-                if (!Buffer2DExtensions.TryGetPlaneRun(bgra, tileStart, tileLength, out Span<uint> tileArgb))
-                {
-                    tileArgb = tileCopyOwner!.GetSpan()[..tileLength];
-                    Buffer2DExtensions.CopyPlaneRun(bgra, tileStart, tileArgb);
-                }
-
-                prevX = GetBestColorTransformForTile(
-                    allXMax - tileXOffset,
-                    allYMax - tileYOffset,
-                    prevX,
-                    prevY,
-                    quality,
-                    width,
-                    accumulatedRedHisto,
-                    accumulatedBlueHisto,
-                    tileArgb,
-                    scratch);
-
-                image.DangerousGetRowSpan(tileY)[tileX] = MultipliersToColorCode(prevX);
-                CopyTileWithColorTransform(width, height, tileXOffset, tileYOffset, maxTileSize, prevX, bgra);
-
-                // Gather accumulated histogram data. The two pixels before a pixel and the three pixels above them are its neighbors at
-                // flat positions. From column 2, they are in the row of the pixel and in the row above, so the scan reads the two rows.
-                // The first two columns read the neighbors at their flat positions, which are at the end of the rows before.
-                for (int y = tileYOffset; y < allYMax; y++)
-                {
-                    ReadOnlySpan<uint> row = bgra.DangerousGetRowSpan(y);
-                    ReadOnlySpan<uint> aboveRow = y > 0 ? bgra.DangerousGetRowSpan(y - 1) : default;
-                    for (int x = tileXOffset; x < allXMax; x++)
+                    int tileXOffset = tileX * maxTileSize;
+                    int tileYOffset = tileY * maxTileSize;
+                    int allXMax = Math.Min(tileXOffset + maxTileSize, width);
+                    int allYMax = Math.Min(tileYOffset + maxTileSize, height);
+                    if (tileY != 0)
                     {
-                        uint pix = row[x];
-                        uint left2;
-                        uint left1;
-                        bool sameAsAbove;
-                        if (x >= 2)
+                        LosslessUtils.ColorCodeToMultipliers(image.DangerousGetRowSpan(tileY - 1)[tileX], ref prevY);
+                    }
+
+                    // The tile as one run: its rows at stride width, from (tileYOffset, tileXOffset) to (allYMax - 1, allXMax).
+                    int tileRowCount = allYMax - tileYOffset;
+                    int tileLength = ((tileRowCount - 1) * width) + (allXMax - tileXOffset);
+                    Span<uint> tileRows = bgra.DangerousGetRows(tileYOffset, out int availableRows);
+                    Span<uint> tileArgb;
+                    if (availableRows >= tileRowCount)
+                    {
+                        tileArgb = tileRows.Slice(tileXOffset, tileLength);
+                    }
+                    else
+                    {
+                        if (tileCopyOwner is null)
                         {
-                            left2 = row[x - 2];
-                            left1 = row[x - 1];
-                            sameAsAbove = y > 0 && left2 == aboveRow[x - 2] && left1 == aboveRow[x - 1] && pix == aboveRow[x];
+                            tileCopyOwner = memoryAllocator.Allocate<uint>(((maxTileSize - 1) * width) + maxTileSize);
+                            tileCopyScratch = tileCopyOwner.GetSpan();
                         }
-                        else
+
+                        tileArgb = tileCopyScratch[..tileLength];
+                        bgra.CopyTo(tileYOffset, tileXOffset, tileArgb);
+                    }
+
+                    prevX = GetBestColorTransformForTile(
+                        allXMax - tileXOffset,
+                        tileRowCount,
+                        prevX,
+                        prevY,
+                        quality,
+                        width,
+                        accumulatedRedHisto,
+                        accumulatedBlueHisto,
+                        tileArgb,
+                        scratch);
+
+                    image.DangerousGetRowSpan(tileY)[tileX] = MultipliersToColorCode(prevX);
+                    CopyTileWithColorTransform(width, height, tileXOffset, tileYOffset, maxTileSize, prevX, bgra);
+
+                    // Gather accumulated histogram data. Each pixel compares against its two left neighbors in flat order
+                    // and against the three pixels directly above them. Columns 2 and higher stay on row y and row y - 1.
+                    // Columns 0 and 1 wrap left neighbors onto the end of row y - 1 (or row y - 2 when width == 1).
+                    for (int y = tileYOffset; y < allYMax; y++)
+                    {
+                        ReadOnlySpan<uint> row = bgra.DangerousGetRowSpan(y);
+                        ReadOnlySpan<uint> aboveRow = y > 0 ? bgra.DangerousGetRowSpan(y - 1) : default;
+                        ReadOnlySpan<uint> aboveRow2 = y > 1 ? bgra.DangerousGetRowSpan(y - 2) : default;
+                        for (int x = tileXOffset; x < allXMax; x++)
                         {
-                            int ix = (y * width) + x;
-                            if (ix < 2)
+                            uint pix = row[x];
+                            uint left2;
+                            uint left1;
+                            bool sameAsAbove;
+                            if (x >= 2)
                             {
+                                left2 = row[x - 2];
+                                left1 = row[x - 1];
+                                sameAsAbove = y > 0 && left2 == aboveRow[x - 2] && left1 == aboveRow[x - 1] && pix == aboveRow[x];
+                            }
+                            else if (y == 0)
+                            {
+                                // Flat positions 0 and 1 have fewer than two preceding pixels.
                                 accumulatedRedHisto[(int)((pix >> 16) & 0xff)]++;
                                 accumulatedBlueHisto[(int)(pix & 0xff)]++;
                                 continue;
                             }
+                            else if (x == 1)
+                            {
+                                // Column 1 exists only when width >= 2, so left2 wraps to the last pixel of row y - 1.
+                                left2 = aboveRow[width - 1];
+                                left1 = row[0];
+                                sameAsAbove = y >= 2 && left2 == aboveRow2[width - 1] && left1 == aboveRow[0] && pix == aboveRow[1];
+                            }
+                            else if (width == 1)
+                            {
+                                // For 1-pixel-wide images, flat position equals row index y, so y < 2 has fewer than two predecessors.
+                                if (y < 2)
+                                {
+                                    accumulatedRedHisto[(int)((pix >> 16) & 0xff)]++;
+                                    accumulatedBlueHisto[(int)(pix & 0xff)]++;
+                                    continue;
+                                }
 
-                            left2 = Buffer2DExtensions.GetPlaneValue(bgra, ix - 2, ref pixels, ref pixelsStart);
-                            left1 = Buffer2DExtensions.GetPlaneValue(bgra, ix - 1, ref pixels, ref pixelsStart);
-                            sameAsAbove = ix >= width + 2
-                                && left2 == Buffer2DExtensions.GetPlaneValue(bgra, ix - width - 2, ref above, ref aboveStart)
-                                && left1 == Buffer2DExtensions.GetPlaneValue(bgra, ix - width - 1, ref above, ref aboveStart)
-                                && pix == Buffer2DExtensions.GetPlaneValue(bgra, ix - width, ref above, ref aboveStart);
+                                left2 = aboveRow2[0];
+                                left1 = aboveRow[0];
+                                sameAsAbove = y >= 3
+                                    && left2 == bgra.DangerousGetRowSpan(y - 3)[0]
+                                    && left1 == aboveRow2[0]
+                                    && pix == aboveRow[0];
+                            }
+                            else
+                            {
+                                // Column 0 with width >= 2: both left neighbors wrap to the end of row y - 1.
+                                left2 = aboveRow[width - 2];
+                                left1 = aboveRow[width - 1];
+                                sameAsAbove = y >= 2 && left2 == aboveRow2[width - 2] && left1 == aboveRow2[width - 1] && pix == aboveRow[0];
+                            }
+
+                            // Repeated pixels are handled by backward references.
+                            if ((pix == left2 && pix == left1) || sameAsAbove)
+                            {
+                                continue;
+                            }
+
+                            accumulatedRedHisto[(int)((pix >> 16) & 0xff)]++;
+                            accumulatedBlueHisto[(int)(pix & 0xff)]++;
                         }
-
-                        // Repeated pixels are handled by backward references.
-                        if ((pix == left2 && pix == left1) || sameAsAbove)
-                        {
-                            continue;
-                        }
-
-                        accumulatedRedHisto[(int)((pix >> 16) & 0xff)]++;
-                        accumulatedBlueHisto[(int)(pix & 0xff)]++;
                     }
                 }
             }
+        }
+        finally
+        {
+            tileCopyOwner?.Dispose();
         }
     }
 
@@ -416,9 +450,8 @@ internal static class PredictorEncoder
             {
                 // Read the row above the tile which will become the first upper_row.
                 // Include a pixel to the left if it exists; include a pixel to the right
-                // in all cases (wrapping to the leftmost pixel of the next row if it does
-                // not exist). The copy reads flat positions, so the pixel after the row is the first pixel of the next row.
-                Buffer2DExtensions.CopyPlaneRun(argb, ((startY - 1) * width) + contextStartX, currentRow.Slice(contextStartX, maxX + haveLeft + 1));
+                // in all cases (wrapping to the leftmost pixel of the next row at the right edge).
+                CopyRowWithRightWrap(argb, startY - 1, contextStartX, maxX + haveLeft + 1, currentRow[contextStartX..]);
             }
 
             for (int relativeY = 0; relativeY < maxY; relativeY++)
@@ -430,10 +463,8 @@ internal static class PredictorEncoder
 
                 // Read currentRow. Include a pixel to the left if it exists; include a
                 // pixel to the right in all cases except at the bottom right corner of
-                // the image (wrapping to the leftmost pixel of the next row if it does
-                // not exist in the currentRow).
-                int offset = (y * width) + contextStartX;
-                Buffer2DExtensions.CopyPlaneRun(argb, offset, currentRow.Slice(contextStartX, maxX + haveLeft + (y + 1 < height ? 1 : 0)));
+                // the image (wrapping to the leftmost pixel of the next row at the right edge).
+                CopyRowWithRightWrap(argb, y, contextStartX, maxX + haveLeft + (y + 1 < height ? 1 : 0), currentRow[contextStartX..]);
 
                 if (nearLossless)
                 {
@@ -750,9 +781,14 @@ internal static class PredictorEncoder
             upperRow = currentRow;
             currentRow = tmp32;
 
-            // The copy reads flat positions, so the pixel after the row is the first pixel of the next row.
-            Buffer2DExtensions.CopyPlaneRun(argb, y * width, currentRow[..(width + (y + 1 < height ? 1 : 0))]);
+            // Copy the row and, when a next row exists, place its leftmost pixel at index width
+            // so top-right predictor lookups at the right edge read currentRow[width] safely.
             Span<uint> residualRow = argb.DangerousGetRowSpan(y);
+            residualRow.CopyTo(currentRow);
+            if (y + 1 < height)
+            {
+                currentRow[width] = argb.DangerousGetRowSpan(y + 1)[0];
+            }
 
             if (lowEffort)
             {
@@ -1563,4 +1599,26 @@ internal static class PredictorEncoder
     /// <returns>The transform image pixel.</returns>
     [MethodImpl(InliningOptions.ShortMethod)]
     private static uint MultipliersToColorCode(Vp8LMultipliers m) => 0xff000000u | ((uint)m.RedToBlue << 16) | ((uint)m.GreenToBlue << 8) | m.GreenToRed;
+
+    /// <summary>
+    /// Copies <paramref name="count"/> pixels starting at column <paramref name="startX"/> of row <paramref name="y"/>.
+    /// If the range extends one pixel past the right edge, this helper reads that extra pixel from column 0 of row <c>y + 1</c>.
+    /// </summary>
+    /// <param name="argb">The source ARGB buffer.</param>
+    /// <param name="y">The row index.</param>
+    /// <param name="startX">The starting column on row <paramref name="y"/>.</param>
+    /// <param name="count">The number of pixels to copy.</param>
+    /// <param name="destination">The destination span.</param>
+    private static void CopyRowWithRightWrap(Buffer2D<uint> argb, int y, int startX, int count, Span<uint> destination)
+    {
+        ReadOnlySpan<uint> row = argb.DangerousGetRowSpan(y);
+        int inRowCount = Math.Min(count, row.Length - startX);
+        row.Slice(startX, inRowCount).CopyTo(destination);
+
+        if (inRowCount < count)
+        {
+            // At the right edge, the extra lookahead pixel wraps to the leftmost pixel of the next row.
+            destination[inRowCount] = argb.DangerousGetRowSpan(y + 1)[0];
+        }
+    }
 }

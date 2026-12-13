@@ -3,6 +3,7 @@
 
 using System.Diagnostics.CodeAnalysis;
 using System.Numerics;
+using System.Runtime.CompilerServices;
 
 namespace SixLabors.ImageSharp.Processing.Processors.Transforms;
 
@@ -12,14 +13,14 @@ namespace SixLabors.ImageSharp.Processing.Processors.Transforms;
 /// </summary>
 internal static class ResizeHelper
 {
-    public static unsafe int CalculateResizeWorkerHeightInWindowBands(
+    public static int CalculateResizeWorkerHeightInWindowBands(
         int windowBandHeight,
         int width,
         int sizeLimitHintInBytes)
     {
         // A wide destination with a tall kernel can make the window size more than int allows. A long product cannot wrap or become zero,
         // and the quotient is not more than the int limit hint.
-        int sizeLimitHint = sizeLimitHintInBytes / sizeof(Vector4);
+        int sizeLimitHint = sizeLimitHintInBytes / Unsafe.SizeOf<Vector4>();
         long sizeOfOneWindow = (long)windowBandHeight * width;
         return (int)Math.Max(2, sizeLimitHint / sizeOfOneWindow);
     }

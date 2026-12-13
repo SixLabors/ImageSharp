@@ -2528,7 +2528,7 @@ internal sealed class Av1TileReader : IDisposable
     /// <param name="transformSize">The selected luma transform size.</param>
     /// <param name="preserveLuma">Indicates whether variable-transform traversal already populated luma descriptors.</param>
     /// <param name="existingLumaTransformUnitCount">The number of luma descriptors already populated.</param>
-    private unsafe void UpdateTransformInfo(
+    private void UpdateTransformInfo(
         ref Av1PartitionInfo partitionInfo,
         Av1SuperblockInfo superblockInfo,
         Span<Av1TransformInfo> transformInfoY,

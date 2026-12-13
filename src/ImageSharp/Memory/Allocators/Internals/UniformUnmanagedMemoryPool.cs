@@ -333,7 +333,7 @@ internal partial class UniformUnmanagedMemoryPool : System.Runtime.ConstrainedEx
         public float Rate { get; set; } = 0.5f;
 
         // Be more strict about high pressure on 32 bit.
-        public unsafe float HighPressureThresholdRate { get; set; } = sizeof(IntPtr) == 8 ? 0.9f : 0.6f;
+        public float HighPressureThresholdRate { get; set; } = IntPtr.Size == 8 ? 0.9f : 0.6f;
 
         public bool Enabled => this.Rate > 0;
 

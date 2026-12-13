@@ -21,7 +21,7 @@ namespace SixLabors.ImageSharp.Formats.Jpeg;
 /// <summary>
 /// Image encoder for writing an image to a stream as a jpeg.
 /// </summary>
-internal sealed unsafe partial class JpegEncoderCore
+internal sealed partial class JpegEncoderCore
 {
     /// <summary>
     /// The available encodable frame configs.

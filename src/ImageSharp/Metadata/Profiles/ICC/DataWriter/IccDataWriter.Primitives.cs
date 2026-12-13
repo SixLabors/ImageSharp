@@ -1,6 +1,7 @@
 // Copyright (c) Six Labors.
 // Licensed under the Six Labors Split License.
 
+using System.Buffers.Binary;
 using System.Text;
 
 namespace SixLabors.ImageSharp.Metadata.Profiles.Icc;
@@ -26,9 +27,12 @@ internal sealed partial class IccDataWriter
     /// </summary>
     /// <param name="value">The value to write</param>
     /// <returns>the number of bytes written</returns>
-    public unsafe int WriteUInt16(ushort value)
+    public int WriteUInt16(ushort value)
     {
-        return this.WriteBytes((byte*)&value, 2);
+        Span<byte> buffer = stackalloc byte[sizeof(ushort)];
+        BinaryPrimitives.WriteUInt16BigEndian(buffer, value);
+        this.dataStream.Write(buffer);
+        return sizeof(ushort);
     }
 
     /// <summary>
@@ -36,9 +40,12 @@ internal sealed partial class IccDataWriter
     /// </summary>
     /// <param name="value">The value to write</param>
     /// <returns>the number of bytes written</returns>
-    public unsafe int WriteInt16(short value)
+    public int WriteInt16(short value)
     {
-        return this.WriteBytes((byte*)&value, 2);
+        Span<byte> buffer = stackalloc byte[sizeof(short)];
+        BinaryPrimitives.WriteInt16BigEndian(buffer, value);
+        this.dataStream.Write(buffer);
+        return sizeof(short);
     }
 
     /// <summary>
@@ -46,9 +53,12 @@ internal sealed partial class IccDataWriter
     /// </summary>
     /// <param name="value">The value to write</param>
     /// <returns>the number of bytes written</returns>
-    public unsafe int WriteUInt32(uint value)
+    public int WriteUInt32(uint value)
     {
-        return this.WriteBytes((byte*)&value, 4);
+        Span<byte> buffer = stackalloc byte[sizeof(uint)];
+        BinaryPrimitives.WriteUInt32BigEndian(buffer, value);
+        this.dataStream.Write(buffer);
+        return sizeof(uint);
     }
 
     /// <summary>
@@ -56,9 +66,12 @@ internal sealed partial class IccDataWriter
     /// </summary>
     /// <param name="value">The value to write</param>
     /// <returns>the number of bytes written</returns>
-    public unsafe int WriteInt32(int value)
+    public int WriteInt32(int value)
     {
-        return this.WriteBytes((byte*)&value, 4);
+        Span<byte> buffer = stackalloc byte[sizeof(int)];
+        BinaryPrimitives.WriteInt32BigEndian(buffer, value);
+        this.dataStream.Write(buffer);
+        return sizeof(int);
     }
 
     /// <summary>
@@ -66,9 +79,12 @@ internal sealed partial class IccDataWriter
     /// </summary>
     /// <param name="value">The value to write</param>
     /// <returns>the number of bytes written</returns>
-    public unsafe int WriteUInt64(ulong value)
+    public int WriteUInt64(ulong value)
     {
-        return this.WriteBytes((byte*)&value, 8);
+        Span<byte> buffer = stackalloc byte[sizeof(ulong)];
+        BinaryPrimitives.WriteUInt64BigEndian(buffer, value);
+        this.dataStream.Write(buffer);
+        return sizeof(ulong);
     }
 
     /// <summary>
@@ -76,9 +92,12 @@ internal sealed partial class IccDataWriter
     /// </summary>
     /// <param name="value">The value to write</param>
     /// <returns>the number of bytes written</returns>
-    public unsafe int WriteInt64(long value)
+    public int WriteInt64(long value)
     {
-        return this.WriteBytes((byte*)&value, 8);
+        Span<byte> buffer = stackalloc byte[sizeof(long)];
+        BinaryPrimitives.WriteInt64BigEndian(buffer, value);
+        this.dataStream.Write(buffer);
+        return sizeof(long);
     }
 
     /// <summary>
@@ -86,9 +105,12 @@ internal sealed partial class IccDataWriter
     /// </summary>
     /// <param name="value">The value to write</param>
     /// <returns>the number of bytes written</returns>
-    public unsafe int WriteSingle(float value)
+    public int WriteSingle(float value)
     {
-        return this.WriteBytes((byte*)&value, 4);
+        Span<byte> buffer = stackalloc byte[sizeof(float)];
+        BinaryPrimitives.WriteSingleBigEndian(buffer, value);
+        this.dataStream.Write(buffer);
+        return sizeof(float);
     }
 
     /// <summary>
@@ -96,9 +118,12 @@ internal sealed partial class IccDataWriter
     /// </summary>
     /// <param name="value">The value to write</param>
     /// <returns>the number of bytes written</returns>
-    public unsafe int WriteDouble(double value)
+    public int WriteDouble(double value)
     {
-        return this.WriteBytes((byte*)&value, 8);
+        Span<byte> buffer = stackalloc byte[sizeof(double)];
+        BinaryPrimitives.WriteDoubleBigEndian(buffer, value);
+        this.dataStream.Write(buffer);
+        return sizeof(double);
     }
 
     /// <summary>

@@ -8,12 +8,12 @@ using SixLabors.ImageSharp.Tests;
 
 namespace SixLabors.ImageSharp.Benchmarks.Processing;
 
-/* Measured 2026-10-21: .NET 10.0.13, AMD Ryzen AI MAX+ 395, 1024 by 1024 RgbaVectorP inputs.
+/* Measured 2026-12-12: .NET 10.0.16, X64 RyuJIT x86-64-v4, AMD Ryzen AI MAX+ 395, 1024 by 1024 RgbaVectorP inputs.
 
-| Method | FileName                  |     Mean |    Error |   StdDev |     Gen0 |     Gen1 |     Gen2 | Allocated |
-| ------ | ------------------------- | -------: | -------: | -------: | -------: | -------: | -------: | --------: |
-| Blur   | Exr/openexr_comp_none.exr | 21.05 ms | 0.926 ms | 0.613 ms | 250.0000 | 250.0000 | 250.0000 | 209.88 KB |
-| Blur   | Png/CalliphoraPartial.png | 19.44 ms | 0.513 ms | 0.340 ms | 250.0000 | 250.0000 | 250.0000 |  211.9 KB |
+| Method | FileName                  |     Mean |     Error |    StdDev | Allocated |
+| ------ | ------------------------- | -------: | --------: | --------: | --------: |
+| Blur   | Exr/openexr_comp_none.exr | 8.108 ms | 0.1608 ms | 0.3974 ms |  97.33 KB |
+| Blur   | Png/CalliphoraPartial.png | 8.101 ms | 0.1558 ms | 0.3672 ms |   95.3 KB |
 */
 
 /// <summary>

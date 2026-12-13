@@ -25,7 +25,7 @@ namespace SixLabors.ImageSharp.Processing.Processors.Transforms;
 //   computes tap bounds and offsets in SIMD, evaluates all horizontal and vertical weights through TWeights
 //   entirely in SIMD registers without stack round-trips, and calls the matching 4x4 convolution operator.
 // - Vector512Convolve4x4Operator reduces 4 pixels at once with Shuffle4x128 (the same 2-stage transpose-reduce
-//   used by ResizeKernel.Vector512HorizontalOperator) and stores all 4 pixels in one Vector512.StoreUnsafe.
+//   used by ResizeKernel.HorizontalOperator) and stores all 4 pixels in one Vector512.StoreUnsafe.
 // - Border pixels, 5-tap exact-integer centers, downsampling, and non-4x4 kernels use ConvolveVector4Row, which
 //   accumulates arbitrary tap counts with Vector512, Vector256, and Vector128 row loops.
 // - Vector128 operators also run when hardware SIMD is unavailable because the runtime emulates Vector128.

@@ -57,6 +57,22 @@ internal static class Vector512_
     }
 
     /// <summary>
+    /// Concatenates <paramref name="left"/> (high) and <paramref name="right"/> (low),
+    /// shifts right by <paramref name="count"/> 32-bit single-precision lanes, and returns the lower 512 bits.
+    /// </summary>
+    /// <remarks>The caller must check <see cref="Avx512F.IsSupported"/> before calling this method.</remarks>
+    /// <param name="left">The upper source vector.</param>
+    /// <param name="right">The lower source vector.</param>
+    /// <param name="count">The number of 32-bit lanes to shift right (0 to 15).</param>
+    /// <returns>The right-aligned <see cref="Vector512{T}"/>.</returns>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public static Vector512<float> AlignRight(
+        Vector512<float> left,
+        Vector512<float> right,
+        [ConstantExpected(Max = (byte)15)] byte count)
+        => Avx512F.AlignRight32(left.AsInt32(), right.AsInt32(), count).AsSingle();
+
+    /// <summary>
     /// Approximates base-two exponentials in single-precision SIMD lanes.
     /// </summary>
     /// <param name="value">The binary exponents.</param>

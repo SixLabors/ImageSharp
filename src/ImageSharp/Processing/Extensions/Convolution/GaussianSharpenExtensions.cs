@@ -23,7 +23,7 @@ public static class GaussianSharpenExtensions
     /// Applies a Gaussian sharpening filter to the image.
     /// </summary>
     /// <param name="source">The current image processing context.</param>
-    /// <param name="sigma">The 'sigma' value representing the weight of the blur.</param>
+    /// <param name="sigma">The sigma value representing the weight of the blur.</param>
     /// <returns>The <see cref="IImageProcessingContext"/>.</returns>
     public static IImageProcessingContext GaussianSharpen(this IImageProcessingContext source, float sigma)
         => source.ApplyProcessor(new GaussianSharpenProcessor(sigma));
@@ -32,31 +32,80 @@ public static class GaussianSharpenExtensions
     /// Applies a Gaussian sharpening filter to the image.
     /// </summary>
     /// <param name="source">The current image processing context.</param>
-    /// <param name="rectangle">
-    /// The <see cref="Rectangle"/> structure that specifies the portion of the image object to alter.
-    /// </param>
-    /// <param name="sigma">The 'sigma' value representing the weight of the blur.</param>
+    /// <param name="sigma">The sigma value representing the weight of the blur.</param>
+    /// <param name="amount">The sharpening strength multiplier.</param>
     /// <returns>The <see cref="IImageProcessingContext"/>.</returns>
-    public static IImageProcessingContext GaussianSharpen(
-        this IImageProcessingContext source,
-        Rectangle rectangle,
-        float sigma) =>
-        source.ApplyProcessor(new GaussianSharpenProcessor(sigma), rectangle);
+    public static IImageProcessingContext GaussianSharpen(this IImageProcessingContext source, float sigma, float amount)
+        => source.ApplyProcessor(new GaussianSharpenProcessor(sigma, amount));
 
     /// <summary>
     /// Applies a Gaussian sharpening filter to the image.
     /// </summary>
     /// <param name="source">The current image processing context.</param>
-    /// <param name="rectangle">
-    /// The <see cref="Rectangle"/> structure that specifies the portion of the image object to alter.
-    /// </param>
-    /// <param name="sigma">The 'sigma' value representing the weight of the blur.</param>
-    /// <param name="borderWrapModeX">
-    /// The <see cref="BorderWrappingMode"/> to use when mapping the pixels outside of the border, in X direction.
-    /// </param>
-    /// <param name="borderWrapModeY">
-    /// The <see cref="BorderWrappingMode"/> to use when mapping the pixels outside of the border, in Y direction.
-    /// </param>
+    /// <param name="sigma">The sigma value representing the weight of the blur.</param>
+    /// <param name="borderWrapModeX">The <see cref="BorderWrappingMode"/> to use when mapping pixels outside the border in the X direction.</param>
+    /// <param name="borderWrapModeY">The <see cref="BorderWrappingMode"/> to use when mapping pixels outside the border in the Y direction.</param>
+    /// <returns>The <see cref="IImageProcessingContext"/>.</returns>
+    public static IImageProcessingContext GaussianSharpen(
+        this IImageProcessingContext source,
+        float sigma,
+        BorderWrappingMode borderWrapModeX,
+        BorderWrappingMode borderWrapModeY)
+        => source.ApplyProcessor(new GaussianSharpenProcessor(sigma, borderWrapModeX, borderWrapModeY));
+
+    /// <summary>
+    /// Applies a Gaussian sharpening filter to the image.
+    /// </summary>
+    /// <param name="source">The current image processing context.</param>
+    /// <param name="sigma">The sigma value representing the weight of the blur.</param>
+    /// <param name="amount">The sharpening strength multiplier.</param>
+    /// <param name="borderWrapModeX">The <see cref="BorderWrappingMode"/> to use when mapping pixels outside the border in the X direction.</param>
+    /// <param name="borderWrapModeY">The <see cref="BorderWrappingMode"/> to use when mapping pixels outside the border in the Y direction.</param>
+    /// <returns>The <see cref="IImageProcessingContext"/>.</returns>
+    public static IImageProcessingContext GaussianSharpen(
+        this IImageProcessingContext source,
+        float sigma,
+        float amount,
+        BorderWrappingMode borderWrapModeX,
+        BorderWrappingMode borderWrapModeY)
+        => source.ApplyProcessor(new GaussianSharpenProcessor(sigma, amount, borderWrapModeX, borderWrapModeY));
+
+    /// <summary>
+    /// Applies a Gaussian sharpening filter to the image.
+    /// </summary>
+    /// <param name="source">The current image processing context.</param>
+    /// <param name="rectangle">The <see cref="Rectangle"/> structure that specifies the portion of the image object to alter.</param>
+    /// <param name="sigma">The sigma value representing the weight of the blur.</param>
+    /// <returns>The <see cref="IImageProcessingContext"/>.</returns>
+    public static IImageProcessingContext GaussianSharpen(
+        this IImageProcessingContext source,
+        Rectangle rectangle,
+        float sigma)
+        => source.ApplyProcessor(new GaussianSharpenProcessor(sigma), rectangle);
+
+    /// <summary>
+    /// Applies a Gaussian sharpening filter to the image.
+    /// </summary>
+    /// <param name="source">The current image processing context.</param>
+    /// <param name="rectangle">The <see cref="Rectangle"/> structure that specifies the portion of the image object to alter.</param>
+    /// <param name="sigma">The sigma value representing the weight of the blur.</param>
+    /// <param name="amount">The sharpening strength multiplier.</param>
+    /// <returns>The <see cref="IImageProcessingContext"/>.</returns>
+    public static IImageProcessingContext GaussianSharpen(
+        this IImageProcessingContext source,
+        Rectangle rectangle,
+        float sigma,
+        float amount)
+        => source.ApplyProcessor(new GaussianSharpenProcessor(sigma, amount), rectangle);
+
+    /// <summary>
+    /// Applies a Gaussian sharpening filter to the image.
+    /// </summary>
+    /// <param name="source">The current image processing context.</param>
+    /// <param name="rectangle">The <see cref="Rectangle"/> structure that specifies the portion of the image object to alter.</param>
+    /// <param name="sigma">The sigma value representing the weight of the blur.</param>
+    /// <param name="borderWrapModeX">The <see cref="BorderWrappingMode"/> to use when mapping pixels outside the border in the X direction.</param>
+    /// <param name="borderWrapModeY">The <see cref="BorderWrappingMode"/> to use when mapping pixels outside the border in the Y direction.</param>
     /// <returns>The <see cref="IImageProcessingContext"/>.</returns>
     public static IImageProcessingContext GaussianSharpen(
         this IImageProcessingContext source,
@@ -65,4 +114,23 @@ public static class GaussianSharpenExtensions
         BorderWrappingMode borderWrapModeX,
         BorderWrappingMode borderWrapModeY)
         => source.ApplyProcessor(new GaussianSharpenProcessor(sigma, borderWrapModeX, borderWrapModeY), rectangle);
+
+    /// <summary>
+    /// Applies a Gaussian sharpening filter to the image.
+    /// </summary>
+    /// <param name="source">The current image processing context.</param>
+    /// <param name="rectangle">The <see cref="Rectangle"/> structure that specifies the portion of the image object to alter.</param>
+    /// <param name="sigma">The sigma value representing the weight of the blur.</param>
+    /// <param name="amount">The sharpening strength multiplier.</param>
+    /// <param name="borderWrapModeX">The <see cref="BorderWrappingMode"/> to use when mapping pixels outside the border in the X direction.</param>
+    /// <param name="borderWrapModeY">The <see cref="BorderWrappingMode"/> to use when mapping pixels outside the border in the Y direction.</param>
+    /// <returns>The <see cref="IImageProcessingContext"/>.</returns>
+    public static IImageProcessingContext GaussianSharpen(
+        this IImageProcessingContext source,
+        Rectangle rectangle,
+        float sigma,
+        float amount,
+        BorderWrappingMode borderWrapModeX,
+        BorderWrappingMode borderWrapModeY)
+        => source.ApplyProcessor(new GaussianSharpenProcessor(sigma, amount, borderWrapModeX, borderWrapModeY), rectangle);
 }

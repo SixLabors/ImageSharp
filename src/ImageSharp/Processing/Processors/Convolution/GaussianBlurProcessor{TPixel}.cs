@@ -19,35 +19,39 @@ internal class GaussianBlurProcessor<TPixel> : ImageProcessor<TPixel>
     /// <param name="definition">The <see cref="GaussianBlurProcessor"/> defining the processor parameters.</param>
     /// <param name="source">The source <see cref="Image{TPixel}"/> for the current processor instance.</param>
     /// <param name="sourceRectangle">The source area to process for the current processor instance.</param>
-    /// <param name="borderWrapModeX">The <see cref="BorderWrappingMode"/> to use when mapping the pixels outside of the border, in X direction.</param>
-    /// <param name="borderWrapModeY">The <see cref="BorderWrappingMode"/> to use when mapping the pixels outside of the border, in Y direction.</param>
     public GaussianBlurProcessor(
         Configuration configuration,
         GaussianBlurProcessor definition,
         Image<TPixel> source,
-        Rectangle sourceRectangle,
-        BorderWrappingMode borderWrapModeX,
-        BorderWrappingMode borderWrapModeY)
+        Rectangle sourceRectangle)
         : base(configuration, source, sourceRectangle)
     {
-        int kernelSize = (definition.Radius * 2) + 1;
-        this.Kernel = ConvolutionProcessorHelpers.CreateGaussianBlurKernel(kernelSize, definition.Sigma);
-        this.BorderWrapModeX = borderWrapModeX;
-        this.BorderWrapModeY = borderWrapModeY;
+        this.KernelX = ConvolutionProcessorHelpers.CreateGaussianBlurKernel((definition.RadiusX * 2) + 1, definition.SigmaX);
+        this.KernelY = definition.RadiusY == definition.RadiusX && definition.SigmaY == definition.SigmaX
+            ? this.KernelX
+            : ConvolutionProcessorHelpers.CreateGaussianBlurKernel((definition.RadiusY * 2) + 1, definition.SigmaY);
+
+        this.BorderWrapModeX = definition.BorderWrapModeX;
+        this.BorderWrapModeY = definition.BorderWrapModeY;
     }
 
     /// <summary>
-    /// Gets the 1D convolution kernel.
+    /// Gets the horizontal 1D convolution kernel.
     /// </summary>
-    public float[] Kernel { get; }
+    public float[] KernelX { get; }
 
     /// <summary>
-    /// Gets the <see cref="BorderWrappingMode"/> to use when mapping the pixels outside of the border, in X direction.
+    /// Gets the vertical 1D convolution kernel.
+    /// </summary>
+    public float[] KernelY { get; }
+
+    /// <summary>
+    /// Gets the <see cref="BorderWrappingMode"/> to use when mapping pixels outside the border in the X direction.
     /// </summary>
     public BorderWrappingMode BorderWrapModeX { get; }
 
     /// <summary>
-    /// Gets the <see cref="BorderWrappingMode"/> to use when mapping the pixels outside of the border, in Y direction.
+    /// Gets the <see cref="BorderWrappingMode"/> to use when mapping pixels outside the border in the Y direction.
     /// </summary>
     public BorderWrappingMode BorderWrapModeY { get; }
 
@@ -56,7 +60,11 @@ internal class GaussianBlurProcessor<TPixel> : ImageProcessor<TPixel>
     {
         using Convolution2PassProcessor<TPixel> processor = new(
             this.Configuration,
-            this.Kernel,
+            this.KernelX,
+            this.KernelY,
+            this.KernelX.Length >> 1,
+            this.KernelY.Length >> 1,
+            0F,
             false,
             this.Source,
             this.SourceRectangle,

@@ -165,7 +165,7 @@ All pixels of one destination row use the same vertical kernel. So one register 
 and one broadcast weight multiplies all of them for one tap:
 
 ```
- Vector512VerticalOperator, 4 neighboring destination pixels x .. x+3
+ VerticalOperator (Vector512), 4 neighboring destination pixels x .. x+3
 
  tap t:  sum += broadcast(w[t]) * | px(x) | px(x+1) | px(x+2) | px(x+3) |   from first-pass row StartIndex + t
                                      lane 0  lane 1    lane 2    lane 3
@@ -173,8 +173,8 @@ and one broadcast weight multiplies all of them for one tap:
  result: | dest(x) | dest(x+1) | dest(x+2) | dest(x+3) |
 ```
 
-The loop adds the taps in increasing t. No reduction is necessary. `Vector256VerticalOperator` does the same for 2
-pixels, and `Vector128VerticalOperator` for 1 pixel.
+The loop adds the taps in increasing t. No reduction is necessary. The `Vector256` overload does the same for 2
+pixels, and the `Vector128` overload for 1 pixel.
 
 ## 5. The horizontal pass
 
@@ -208,7 +208,7 @@ With aligned kernel starts, every pixel load of the horizontal operators then st
 
 ### Horizontal operator lanes
 
-Each destination pixel has its own kernel. `Vector512HorizontalOperator` convolves 4 neighboring kernels on both source
+Each destination pixel has its own kernel. `HorizontalOperator.Invoke` (`Vector512`) convolves 4 neighboring kernels on both source
 rows. One step reads 4 taps (16 floats) of each kernel:
 
 ```
@@ -236,7 +236,7 @@ After the loop, `Reduce` adds the partial sums and transposes the 4 kernels into
  result      | dest(x)    | dest(x+1)  | dest(x+2)  | dest(x+3)  |
 ```
 
-`Vector256HorizontalOperator` convolves 2 kernels, and `Vector128HorizontalOperator` 1 kernel. They keep the same
+The `Vector256` overload convolves 2 kernels, and the `Vector128` overload 1 kernel. They keep the same
 partial sums, and add them in the same order: `(p0 + p2) + (p1 + p3)`.
 
 `ConvolveRows` uses the widest accelerated operator for most kernels, then the narrower operators for the kernels that

@@ -3,7 +3,7 @@
 
 using SixLabors.ImageSharp.Processing.Processors.Convolution;
 
-namespace SixLabors.ImageSharp.Processing.Extensions.Convolution;
+namespace SixLabors.ImageSharp.Processing;
 
 /// <summary>
 /// Defines general convolution extensions to apply on an <see cref="Image"/>
@@ -25,7 +25,7 @@ public static class ConvolutionExtensions
     /// </summary>
     /// <param name="source">The current image processing context.</param>
     /// <param name="kernelXY">The convolution kernel to apply.</param>
-    /// <param name="preserveAlpha">Whether the convolution filter is applied to alpha as well as the color channels.</param>
+    /// <param name="preserveAlpha">Whether the original alpha channel is preserved instead of being convolved.</param>
     /// <returns>The <see cref="IImageProcessingContext"/>.</returns>
     public static IImageProcessingContext Convolve(this IImageProcessingContext source, DenseMatrix<float> kernelXY, bool preserveAlpha)
         => Convolve(source, kernelXY, preserveAlpha, BorderWrappingMode.Repeat, BorderWrappingMode.Repeat);
@@ -35,9 +35,9 @@ public static class ConvolutionExtensions
     /// </summary>
     /// <param name="source">The current image processing context.</param>
     /// <param name="kernelXY">The convolution kernel to apply.</param>
-    /// <param name="preserveAlpha">Whether the convolution filter is applied to alpha as well as the color channels.</param>
-    /// <param name="borderWrapModeX">The <see cref="BorderWrappingMode"/> to use when mapping the pixels outside of the border, in X direction.</param>
-    /// <param name="borderWrapModeY">The <see cref="BorderWrappingMode"/> to use when mapping the pixels outside of the border, in Y direction.</param>
+    /// <param name="preserveAlpha">Whether the original alpha channel is preserved instead of being convolved.</param>
+    /// <param name="borderWrapModeX">The <see cref="BorderWrappingMode"/> to use when mapping pixels outside the border in the X direction.</param>
+    /// <param name="borderWrapModeY">The <see cref="BorderWrappingMode"/> to use when mapping pixels outside the border in the Y direction.</param>
     /// <returns>The <see cref="IImageProcessingContext"/>.</returns>
     public static IImageProcessingContext Convolve(
         this IImageProcessingContext source,
@@ -45,7 +45,28 @@ public static class ConvolutionExtensions
         bool preserveAlpha,
         BorderWrappingMode borderWrapModeX,
         BorderWrappingMode borderWrapModeY)
-        => source.ApplyProcessor(new ConvolutionProcessor(kernelXY, preserveAlpha, borderWrapModeX, borderWrapModeY));
+        => source.ApplyProcessor(new ConvolutionProcessor(in kernelXY, preserveAlpha, borderWrapModeX, borderWrapModeY));
+
+    /// <summary>
+    /// Applies a convolution filter with an explicit anchor and bias to the image.
+    /// </summary>
+    /// <param name="source">The current image processing context.</param>
+    /// <param name="kernelXY">The convolution kernel to apply.</param>
+    /// <param name="anchor">The zero-based kernel anchor position within <paramref name="kernelXY"/>.</param>
+    /// <param name="bias">The scalar bias added to each convolved channel.</param>
+    /// <param name="preserveAlpha">Whether the original alpha channel is preserved instead of being convolved.</param>
+    /// <param name="borderWrapModeX">The <see cref="BorderWrappingMode"/> to use when mapping pixels outside the border in the X direction.</param>
+    /// <param name="borderWrapModeY">The <see cref="BorderWrappingMode"/> to use when mapping pixels outside the border in the Y direction.</param>
+    /// <returns>The <see cref="IImageProcessingContext"/>.</returns>
+    public static IImageProcessingContext Convolve(
+        this IImageProcessingContext source,
+        DenseMatrix<float> kernelXY,
+        Point anchor,
+        float bias,
+        bool preserveAlpha,
+        BorderWrappingMode borderWrapModeX,
+        BorderWrappingMode borderWrapModeY)
+        => source.ApplyProcessor(new ConvolutionProcessor(in kernelXY, anchor, bias, preserveAlpha, borderWrapModeX, borderWrapModeY));
 
     /// <summary>
     /// Applies a convolution filter to the image.
@@ -63,7 +84,7 @@ public static class ConvolutionExtensions
     /// <param name="source">The current image processing context.</param>
     /// <param name="rectangle">The rectangle structure that specifies the portion of the image object to alter.</param>
     /// <param name="kernelXY">The convolution kernel to apply.</param>
-    /// <param name="preserveAlpha">Whether the convolution filter is applied to alpha as well as the color channels.</param>
+    /// <param name="preserveAlpha">Whether the original alpha channel is preserved instead of being convolved.</param>
     /// <returns>The <see cref="IImageProcessingContext"/>.</returns>
     public static IImageProcessingContext Convolve(this IImageProcessingContext source, Rectangle rectangle, DenseMatrix<float> kernelXY, bool preserveAlpha)
         => Convolve(source, rectangle, kernelXY, preserveAlpha, BorderWrappingMode.Repeat, BorderWrappingMode.Repeat);
@@ -74,9 +95,9 @@ public static class ConvolutionExtensions
     /// <param name="source">The current image processing context.</param>
     /// <param name="rectangle">The rectangle structure that specifies the portion of the image object to alter.</param>
     /// <param name="kernelXY">The convolution kernel to apply.</param>
-    /// <param name="preserveAlpha">Whether the convolution filter is applied to alpha as well as the color channels.</param>
-    /// <param name="borderWrapModeX">The <see cref="BorderWrappingMode"/> to use when mapping the pixels outside of the border, in X direction.</param>
-    /// <param name="borderWrapModeY">The <see cref="BorderWrappingMode"/> to use when mapping the pixels outside of the border, in Y direction.</param>
+    /// <param name="preserveAlpha">Whether the original alpha channel is preserved instead of being convolved.</param>
+    /// <param name="borderWrapModeX">The <see cref="BorderWrappingMode"/> to use when mapping pixels outside the border in the X direction.</param>
+    /// <param name="borderWrapModeY">The <see cref="BorderWrappingMode"/> to use when mapping pixels outside the border in the Y direction.</param>
     /// <returns>The <see cref="IImageProcessingContext"/>.</returns>
     public static IImageProcessingContext Convolve(
         this IImageProcessingContext source,
@@ -85,5 +106,28 @@ public static class ConvolutionExtensions
         bool preserveAlpha,
         BorderWrappingMode borderWrapModeX,
         BorderWrappingMode borderWrapModeY)
-        => source.ApplyProcessor(new ConvolutionProcessor(kernelXY, preserveAlpha, borderWrapModeX, borderWrapModeY), rectangle);
+        => source.ApplyProcessor(new ConvolutionProcessor(in kernelXY, preserveAlpha, borderWrapModeX, borderWrapModeY), rectangle);
+
+    /// <summary>
+    /// Applies a convolution filter with an explicit anchor and bias to the image.
+    /// </summary>
+    /// <param name="source">The current image processing context.</param>
+    /// <param name="rectangle">The rectangle structure that specifies the portion of the image object to alter.</param>
+    /// <param name="kernelXY">The convolution kernel to apply.</param>
+    /// <param name="anchor">The zero-based kernel anchor position within <paramref name="kernelXY"/>.</param>
+    /// <param name="bias">The scalar bias added to each convolved channel.</param>
+    /// <param name="preserveAlpha">Whether the original alpha channel is preserved instead of being convolved.</param>
+    /// <param name="borderWrapModeX">The <see cref="BorderWrappingMode"/> to use when mapping pixels outside the border in the X direction.</param>
+    /// <param name="borderWrapModeY">The <see cref="BorderWrappingMode"/> to use when mapping pixels outside the border in the Y direction.</param>
+    /// <returns>The <see cref="IImageProcessingContext"/>.</returns>
+    public static IImageProcessingContext Convolve(
+        this IImageProcessingContext source,
+        Rectangle rectangle,
+        DenseMatrix<float> kernelXY,
+        Point anchor,
+        float bias,
+        bool preserveAlpha,
+        BorderWrappingMode borderWrapModeX,
+        BorderWrappingMode borderWrapModeY)
+        => source.ApplyProcessor(new ConvolutionProcessor(in kernelXY, anchor, bias, preserveAlpha, borderWrapModeX, borderWrapModeY), rectangle);
 }

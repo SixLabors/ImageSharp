@@ -1,9 +1,9 @@
 // Copyright (c) Six Labors.
 // Licensed under the Six Labors Split License.
 
+using System.Buffers;
 using System.Numerics;
 using System.Runtime.CompilerServices;
-using System.Runtime.InteropServices;
 using SixLabors.ImageSharp.Advanced;
 using SixLabors.ImageSharp.Memory;
 using SixLabors.ImageSharp.PixelFormats;
@@ -34,34 +34,52 @@ public sealed class BokehBlurProcessor : IImageProcessor
     /// Initializes a new instance of the <see cref="BokehBlurProcessor"/> class.
     /// </summary>
     public BokehBlurProcessor()
+        : this(DefaultRadius, DefaultComponents, DefaultGamma, BorderWrappingMode.Repeat, BorderWrappingMode.Repeat)
     {
-        this.Radius = DefaultRadius;
-        this.Components = DefaultComponents;
-        this.Gamma = DefaultGamma;
     }
 
     /// <summary>
     /// Initializes a new instance of the <see cref="BokehBlurProcessor"/> class.
     /// </summary>
-    /// <param name="radius">
-    /// The 'radius' value representing the size of the area to sample.
-    /// </param>
-    /// <param name="components">
-    /// The number of components to use to approximate the original 2D bokeh blur convolution kernel.
-    /// </param>
-    /// <param name="gamma">
-    /// The gamma highlight factor. Must be at least 1.
-    /// </param>
+    /// <param name="radius">The radius value representing the size of the area to sample.</param>
+    /// <param name="components">The number of components to use to approximate the original 2D bokeh blur convolution kernel.</param>
+    /// <param name="gamma">The gamma highlight factor. Must be finite and at least 1.</param>
+    /// <exception cref="ArgumentOutOfRangeException">
+    /// Thrown when <paramref name="radius"/>, <paramref name="components"/>, or <paramref name="gamma"/> is outside its valid range.
+    /// </exception>
     public BokehBlurProcessor(int radius, int components, float gamma)
+        : this(radius, components, gamma, BorderWrappingMode.Repeat, BorderWrappingMode.Repeat)
     {
-        Guard.MustBeGreaterThan(radius, 0, nameof(radius));
+    }
+
+    /// <summary>
+    /// Initializes a new instance of the <see cref="BokehBlurProcessor"/> class.
+    /// </summary>
+    /// <param name="radius">The radius value representing the size of the area to sample.</param>
+    /// <param name="components">The number of components to use to approximate the original 2D bokeh blur convolution kernel.</param>
+    /// <param name="gamma">The gamma highlight factor. Must be finite and at least 1.</param>
+    /// <param name="borderWrapModeX">The <see cref="BorderWrappingMode"/> to use when mapping pixels outside the border in the X direction.</param>
+    /// <param name="borderWrapModeY">The <see cref="BorderWrappingMode"/> to use when mapping pixels outside the border in the Y direction.</param>
+    /// <exception cref="ArgumentOutOfRangeException">
+    /// Thrown when <paramref name="radius"/>, <paramref name="components"/>, or <paramref name="gamma"/> is outside its valid range.
+    /// </exception>
+    public BokehBlurProcessor(
+        int radius,
+        int components,
+        float gamma,
+        BorderWrappingMode borderWrapModeX,
+        BorderWrappingMode borderWrapModeY)
+    {
+        const int maxRadius = (int.MaxValue - 1) / 2;
+        Guard.MustBeBetweenOrEqualTo(radius, 1, maxRadius, nameof(radius));
         Guard.MustBeBetweenOrEqualTo(components, 1, 6, nameof(components));
-        Guard.MustBeGreaterThanOrEqualTo(gamma, 1, nameof(gamma));
+        Guard.MustBeBetweenOrEqualTo(gamma, 1F, float.MaxValue, nameof(gamma));
 
         this.Radius = radius;
         this.Components = components;
-
         this.Gamma = gamma;
+        this.BorderWrapModeX = borderWrapModeX;
+        this.BorderWrapModeY = borderWrapModeY;
     }
 
     /// <summary>
@@ -79,172 +97,212 @@ public sealed class BokehBlurProcessor : IImageProcessor
     /// </summary>
     public float Gamma { get; }
 
+    /// <summary>
+    /// Gets the <see cref="BorderWrappingMode"/> to use when mapping pixels outside the border in the X direction.
+    /// </summary>
+    public BorderWrappingMode BorderWrapModeX { get; }
+
+    /// <summary>
+    /// Gets the <see cref="BorderWrappingMode"/> to use when mapping pixels outside the border in the Y direction.
+    /// </summary>
+    public BorderWrappingMode BorderWrapModeY { get; }
+
     /// <inheritdoc />
     public IImageProcessor<TPixel> CreatePixelSpecificProcessor<TPixel>(Configuration configuration, Image<TPixel> source, Rectangle sourceRectangle)
         where TPixel : unmanaged, IPixel<TPixel>
         => new BokehBlurProcessor<TPixel>(configuration, this, source, sourceRectangle);
 
     /// <summary>
-    /// Applies one real horizontal convolution to the associated, gamma-expanded float colors.
+    /// Applies one real horizontal 1D convolution over the compact exposed float plane using shared SIMD operators.
+    /// Kept on this non-generic type so JIT and NativeAOT compile it once across all pixel formats.
     /// </summary>
-    /// <remarks>
-    /// Both convolution operations use float storage and do not depend on TPixel.
-    /// Keep them in this non-generic type so JIT and AOT compilation can share them across pixel formats.
-    /// </remarks>
-    internal readonly struct FirstPassConvolutionRowOperation : IRowOperation
+    internal readonly struct HorizontalPassOperation : IRowIntervalOperation<Vector4>
     {
-        private readonly Rectangle bounds;
+        private readonly Buffer2D<Vector4> sourceValues;
         private readonly Buffer2D<Vector4> targetValues;
-        private readonly Buffer2DRegion<Vector4> sourceValues;
-        private readonly KernelSamplingMap map;
-        private readonly Complex64[] kernel;
-        private readonly int kernelOffset;
+        private readonly int width;
+        private readonly ReadOnlyMemory<float> kernel;
+        private readonly int radius;
+        private readonly BorderWrappingMode borderWrapModeX;
 
         /// <summary>
-        /// Initializes a new instance of the <see cref="FirstPassConvolutionRowOperation"/> struct.
+        /// Initializes a new instance of the <see cref="HorizontalPassOperation"/> struct.
         /// </summary>
-        /// <param name="bounds">The processing rectangle.</param>
-        /// <param name="targetValues">The float buffer overwritten by each horizontal pass.</param>
-        /// <param name="sourceValues">The associated, gamma-expanded input plane shared by all kernel components.</param>
-        /// <param name="map">The clamped sampling offsets for the processing rectangle.</param>
-        /// <param name="kernel">The current component's complex weights.</param>
-        /// <param name="kernelOffset">Zero selects real coefficients; one selects imaginary coefficients.</param>
+        /// <param name="sourceValues">The compact gamma-expanded source float plane.</param>
+        /// <param name="targetValues">The compact float destination buffer overwritten by each horizontal pass.</param>
+        /// <param name="width">The logical pixel width of each row.</param>
+        /// <param name="kernel">The real or imaginary 1D kernel weights.</param>
+        /// <param name="radius">The blur radius.</param>
+        /// <param name="borderWrapModeX">The horizontal border wrapping mode.</param>
         [MethodImpl(InliningOptions.ShortMethod)]
-        public FirstPassConvolutionRowOperation(
-            Rectangle bounds,
+        public HorizontalPassOperation(
+            Buffer2D<Vector4> sourceValues,
             Buffer2D<Vector4> targetValues,
-            Buffer2DRegion<Vector4> sourceValues,
-            KernelSamplingMap map,
-            Complex64[] kernel,
-            int kernelOffset)
+            int width,
+            ReadOnlyMemory<float> kernel,
+            int radius,
+            BorderWrappingMode borderWrapModeX)
         {
-            this.bounds = bounds;
-            this.targetValues = targetValues;
             this.sourceValues = sourceValues;
-            this.map = map;
+            this.targetValues = targetValues;
+            this.width = width;
             this.kernel = kernel;
-            this.kernelOffset = kernelOffset;
+            this.radius = radius;
+            this.borderWrapModeX = borderWrapModeX;
         }
 
         /// <inheritdoc/>
         [MethodImpl(InliningOptions.ShortMethod)]
-        public void Invoke(int y)
+        public int GetRequiredBufferLength(Rectangle bounds)
+            => bounds.Width + (this.radius * 2);
+
+        /// <inheritdoc/>
+        public void Invoke(in RowInterval rows, Span<Vector4> buffer)
         {
-            int boundsX = this.bounds.X;
-            int boundsWidth = this.bounds.Width;
-            int kernelSize = this.kernel.Length;
+            int width = this.width;
+            int radius = this.radius;
+            Span<Vector4> paddedRow = buffer[..(width + (radius * 2))];
+            Span<Vector4> interior = paddedRow.Slice(radius, width);
+            ReadOnlySpan<float> kernel = this.kernel.Span;
 
-            // Store horizontal results from column zero. The vertical pass uses this compact row layout
-            // even when the processing rectangle starts at a nonzero image X coordinate.
-            Span<Vector4> targetRow = this.targetValues.DangerousGetRowSpan(y)[..boundsWidth];
-            ReadOnlySpan<Vector4> sourceRow = this.sourceValues.DangerousGetRowSpan(y).Slice(boundsX, boundsWidth);
-
-            // Complex64 stores consecutive real and imaginary floats: [a0,b0,a1,b1,...].
-            // Select the first coefficient once, then advance by two floats per tap. No kernel copy or per-pixel branch is needed.
-            ReadOnlySpan<float> coefficients = MemoryMarshal.Cast<Complex64, float>(this.kernel.AsSpan());
-            ref float coefficientBase = ref Unsafe.Add(ref MemoryMarshal.GetReference(coefficients), (uint)this.kernelOffset);
-            ref Vector4 sourceBase = ref MemoryMarshal.GetReference(sourceRow);
-            ref Vector4 targetStart = ref MemoryMarshal.GetReference(targetRow);
-            ref Vector4 targetEnd = ref Unsafe.Add(ref targetStart, (uint)boundsWidth);
-            ref int sampleColumnBase = ref MemoryMarshal.GetReference(this.map.GetColumnOffsetSpan());
-
-            while (Unsafe.IsAddressLessThan(ref targetStart, ref targetEnd))
+            for (int y = rows.Min; y < rows.Max; y++)
             {
-                Vector4 sum = Vector4.Zero;
-                ref int sampleColumnStart = ref sampleColumnBase;
-
-                for (int tap = 0; tap < kernelSize; tap++)
-                {
-                    // The clamped map stores image coordinates. Subtract boundsX to address the sliced source row.
-                    // Vector4 multiplies the same real coefficient into all four color and alpha lanes.
-                    Vector4 sample = Unsafe.Add(ref sourceBase, (uint)(sampleColumnStart - boundsX));
-                    float coefficient = Unsafe.Add(ref coefficientBase, (uint)(tap * 2));
-                    sum += sample * coefficient;
-
-                    sampleColumnStart = ref Unsafe.Add(ref sampleColumnStart, 1);
-                }
-
-                // Overwrite every processed pixel, so the scratch buffer needs no separate clearing pass.
-                targetStart = sum;
-                sampleColumnBase = ref Unsafe.Add(ref sampleColumnBase, (uint)kernelSize);
-                targetStart = ref Unsafe.Add(ref targetStart, 1);
+                this.sourceValues.DangerousGetRowSpan(y)[..width].CopyTo(interior);
+                ConvolutionBorder.FillHorizontalPadding(paddedRow, width, radius, radius, this.borderWrapModeX);
+                ConvolutionOperators.ConvolveHorizontal(paddedRow, this.targetValues.DangerousGetRowSpan(y)[..width], kernel);
             }
         }
     }
 
     /// <summary>
-    /// Applies real vertical convolution and adds its contribution to the float output plane.
+    /// Applies one real vertical 1D convolution and accumulates its contribution into the compact float output plane.
     /// </summary>
-    internal readonly struct SecondPassConvolutionRowOperation : IRowOperation
+    internal readonly struct VerticalAccumulateOperation : IRowIntervalOperation
     {
-        private readonly Rectangle bounds;
-        private readonly Buffer2DRegion<Vector4> targetValues;
+        private readonly MemoryAllocator allocator;
         private readonly Buffer2D<Vector4> sourceValues;
-        private readonly KernelSamplingMap map;
-        private readonly Complex64[] kernel;
-        private readonly float realWeight;
-        private readonly float imaginaryWeight;
+        private readonly Buffer2D<Vector4> targetValues;
+        private readonly int width;
+        private readonly ReadOnlyMemory<float> kernel;
+        private readonly int radius;
+        private readonly BorderWrappingMode borderWrapModeY;
+        private readonly bool useFourRows;
 
         /// <summary>
-        /// Initializes a new instance of the <see cref="SecondPassConvolutionRowOperation"/> struct.
+        /// Initializes a new instance of the <see cref="VerticalAccumulateOperation"/> struct.
         /// </summary>
-        /// <param name="bounds">The processing rectangle.</param>
-        /// <param name="targetValues">The output plane shared by all kernel contributions.</param>
-        /// <param name="sourceValues">The current real horizontal convolution results.</param>
-        /// <param name="map">The clamped sampling offsets for the processing rectangle.</param>
-        /// <param name="kernel">The current component's complex weights.</param>
-        /// <param name="realWeight">The multiplier of each real kernel coefficient: z for Ha, or w for Hb.</param>
-        /// <param name="imaginaryWeight">The multiplier of each imaginary kernel coefficient: w for Ha, or -z for Hb.</param>
+        /// <param name="allocator">The memory allocator used for fallback scratch buffers on large kernels.</param>
+        /// <param name="sourceValues">The compact horizontal-pass float plane.</param>
+        /// <param name="targetValues">The compact output float plane accumulating weighted component contributions.</param>
+        /// <param name="width">The logical pixel width of each row.</param>
+        /// <param name="kernel">The combined scalar vertical kernel weights.</param>
+        /// <param name="radius">The blur radius.</param>
+        /// <param name="borderWrapModeY">The vertical border wrapping mode.</param>
         [MethodImpl(InliningOptions.ShortMethod)]
-        public SecondPassConvolutionRowOperation(
-            Rectangle bounds,
-            Buffer2DRegion<Vector4> targetValues,
+        public VerticalAccumulateOperation(
+            MemoryAllocator allocator,
             Buffer2D<Vector4> sourceValues,
-            KernelSamplingMap map,
-            Complex64[] kernel,
-            float realWeight,
-            float imaginaryWeight)
+            Buffer2D<Vector4> targetValues,
+            int width,
+            ReadOnlyMemory<float> kernel,
+            int radius,
+            BorderWrappingMode borderWrapModeY)
         {
-            this.bounds = bounds;
-            this.targetValues = targetValues;
+            this.allocator = allocator;
             this.sourceValues = sourceValues;
-            this.map = map;
+            this.targetValues = targetValues;
+            this.width = width;
             this.kernel = kernel;
-            this.realWeight = realWeight;
-            this.imaginaryWeight = imaginaryWeight;
+            this.radius = radius;
+            this.borderWrapModeY = borderWrapModeY;
+
+            // Check once per pass so TryConvolveVertical4 never scans the kernel per 4-row group
+            // and vertical kernels containing zero weights take ConvolveVertical for exact HDR parity.
+            this.useFourRows = kernel.Length >= 4 && !kernel.Span.Contains(0F);
         }
 
         /// <inheritdoc/>
-        [MethodImpl(InliningOptions.ShortMethod)]
-        public void Invoke(int y)
+        public void Invoke(in RowInterval rows)
         {
-            int boundsWidth = this.bounds.Width;
-            int kernelSize = this.kernel.Length;
+            int width = this.width;
+            int height = this.sourceValues.Height;
+            ReadOnlySpan<float> kernel = this.kernel.Span;
+            int kernelHeight = kernel.Length;
 
-            ReadOnlySpan<int> sampleRows = this.map.GetRowOffsetSpan().Slice((y - this.bounds.Y) * kernelSize, kernelSize);
-            Span<Vector4> targetRow = this.targetValues.DangerousGetRowSpan(y).Slice(this.bounds.X, boundsWidth);
-            ref Vector4 targetBase = ref MemoryMarshal.GetReference(targetRow);
+            // Hoist per-worker tap scratch buffers outside the row loop so ConvolveVertical runs without per-row allocations.
+            // Size index scratch to kernelHeight + 3 for 4-row vertical batching.
+            int indexStride = kernelHeight + 3;
+            using IMemoryOwner<int>? rentedIndices = kernelHeight > 256
+                ? this.allocator.Allocate<int>(indexStride)
+                : null;
 
-            for (int tap = 0; tap < kernelSize; tap++)
+            using IMemoryOwner<nuint>? rentedOffsets = kernelHeight > 256
+                ? this.allocator.Allocate<nuint>(indexStride)
+                : null;
+
+            using IMemoryOwner<float>? rentedWeights = kernelHeight > 256
+                ? this.allocator.Allocate<float>(kernelHeight)
+                : null;
+
+            Span<int> mappedRows4 = rentedIndices is not null
+                ? rentedIndices.Memory.Span
+                : stackalloc int[indexStride];
+
+            Span<int> mappedRows = mappedRows4[..kernelHeight];
+
+            Span<nuint> tapOffsets4 = rentedOffsets is not null
+                ? rentedOffsets.Memory.Span
+                : stackalloc nuint[indexStride];
+
+            Span<nuint> tapOffsets = tapOffsets4[..kernelHeight];
+
+            Span<float> tapWeights = rentedWeights is not null
+                ? rentedWeights.Memory.Span
+                : stackalloc float[kernelHeight];
+
+            bool useFourRows = this.useFourRows;
+            int y = rows.Min;
+
+            while (y < rows.Max)
             {
-                // Ha uses z*a + w*b; Hb uses w*a - z*b. Combine the scalar coefficients once per sampled row,
-                // outside the pixel loop. The exposure pass cleared the output plane before any contribution was added.
-                Complex64 coefficient = this.kernel[tap];
-                float factor = (this.realWeight * coefficient.Real) + (this.imaginaryWeight * coefficient.Imaginary);
-
-                ReadOnlySpan<Vector4> sourceRow = this.sourceValues.DangerousGetRowSpan(sampleRows[tap])[..boundsWidth];
-                ref Vector4 sourceBase = ref MemoryMarshal.GetReference(sourceRow);
-                ref Vector4 sourceEnd = ref Unsafe.Add(ref sourceBase, (uint)boundsWidth);
-                ref Vector4 targetStart = ref targetBase;
-
-                // All four lanes retain float precision. Packing and alpha unassociation happen only after all components finish.
-                while (Unsafe.IsAddressLessThan(ref sourceBase, ref sourceEnd))
+                if (useFourRows && y + 4 <= rows.Max)
                 {
-                    targetStart += sourceBase * factor;
+                    ConvolutionBorder.ResolveVerticalIndices(y, height, indexStride, this.radius, this.borderWrapModeY, mappedRows4);
 
-                    sourceBase = ref Unsafe.Add(ref sourceBase, 1);
-                    targetStart = ref Unsafe.Add(ref targetStart, 1);
+                    // Accumulate (true) into 4 target rows at once, loading each shared source row once across all 4 rows.
+                    if (ConvolutionOperators.TryConvolveVertical4(
+                        this.sourceValues,
+                        mappedRows4,
+                        kernel,
+                        tapOffsets4,
+                        this.targetValues.DangerousGetRowSpan(y)[..width],
+                        this.targetValues.DangerousGetRowSpan(y + 1)[..width],
+                        this.targetValues.DangerousGetRowSpan(y + 2)[..width],
+                        this.targetValues.DangerousGetRowSpan(y + 3)[..width],
+                        true))
+                    {
+                        y += 4;
+                        continue;
+                    }
+
+                    // Fallback reuses mappedRows4[..kernelHeight] already resolved above for row y.
                 }
+                else
+                {
+                    ConvolutionBorder.ResolveVerticalIndices(y, height, kernelHeight, this.radius, this.borderWrapModeY, mappedRows);
+                }
+
+                // Accumulate (true) into targetValues so each complex component adds its weighted contribution in place.
+                ConvolutionOperators.ConvolveVertical(
+                    this.sourceValues,
+                    mappedRows,
+                    kernel,
+                    tapOffsets,
+                    tapWeights,
+                    this.targetValues.DangerousGetRowSpan(y)[..width],
+                    true);
+
+                y++;
             }
         }
     }

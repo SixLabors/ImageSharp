@@ -7,15 +7,14 @@ using SixLabors.ImageSharp.Processing.Processors.Filters;
 namespace SixLabors.ImageSharp.Processing.Processors.Convolution;
 
 /// <summary>
-/// Defines a processor that detects edges within an image using two one-dimensional matrices.
+/// Defines a processor that detects edges within an image using two 2D gradient matrices.
 /// </summary>
 /// <typeparam name="TPixel">The pixel format.</typeparam>
 internal class EdgeDetector2DProcessor<TPixel> : ImageProcessor<TPixel>
     where TPixel : unmanaged, IPixel<TPixel>
 {
-    private readonly DenseMatrix<float> kernelX;
-    private readonly DenseMatrix<float> kernelY;
     private readonly bool grayscale;
+    private readonly Convolution2DProcessor<TPixel> convolution;
 
     /// <summary>
     /// Initializes a new instance of the <see cref="EdgeDetector2DProcessor{TPixel}"/> class.
@@ -31,9 +30,20 @@ internal class EdgeDetector2DProcessor<TPixel> : ImageProcessor<TPixel>
         Rectangle sourceRectangle)
         : base(configuration, source, sourceRectangle)
     {
-        this.kernelX = definition.Kernel.KernelX;
-        this.kernelY = definition.Kernel.KernelY;
+        DenseMatrix<float> kernelX = definition.Kernel.KernelX;
+        DenseMatrix<float> kernelY = definition.Kernel.KernelY;
         this.grayscale = definition.Grayscale;
+
+        // Build the 2D gradient processor and compacted taps once so multi-frame images do not rebuild Tap[] per frame.
+        this.convolution = new Convolution2DProcessor<TPixel>(
+            configuration,
+            in kernelX,
+            in kernelY,
+            true,
+            source,
+            sourceRectangle,
+            definition.BorderWrapModeX,
+            definition.BorderWrapModeY);
     }
 
     /// <inheritdoc/>
@@ -54,15 +64,16 @@ internal class EdgeDetector2DProcessor<TPixel> : ImageProcessor<TPixel>
 
     /// <inheritdoc />
     protected override void OnFrameApply(ImageFrame<TPixel> source)
-    {
-        using Convolution2DProcessor<TPixel> processor = new(
-            this.Configuration,
-            in this.kernelX,
-            in this.kernelY,
-            true,
-            this.Source,
-            this.SourceRectangle);
+        => this.convolution.Apply(source);
 
-        processor.Apply(source);
+    /// <inheritdoc/>
+    protected override void Dispose(bool disposing)
+    {
+        if (disposing)
+        {
+            this.convolution.Dispose();
+        }
+
+        base.Dispose(disposing);
     }
 }

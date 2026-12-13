@@ -6,7 +6,7 @@ using SixLabors.ImageSharp.PixelFormats;
 namespace SixLabors.ImageSharp.Processing.Processors.Convolution;
 
 /// <summary>
-/// Defines a box blur processor of a given radius.
+/// Defines a box blur processor with horizontal and vertical radii.
 /// </summary>
 public sealed class BoxBlurProcessor : IImageProcessor
 {
@@ -18,54 +18,95 @@ public sealed class BoxBlurProcessor : IImageProcessor
     /// <summary>
     /// Initializes a new instance of the <see cref="BoxBlurProcessor"/> class.
     /// </summary>
-    /// <param name="radius">
-    /// The 'radius' value representing the size of the area to sample.
-    /// </param>
-    /// <param name="borderWrapModeX">The <see cref="BorderWrappingMode"/> to use when mapping the pixels outside of the border, in X direction.</param>
-    /// <param name="borderWrapModeY">The <see cref="BorderWrappingMode"/> to use when mapping the pixels outside of the border, in Y direction.</param>
-    public BoxBlurProcessor(int radius, BorderWrappingMode borderWrapModeX, BorderWrappingMode borderWrapModeY)
-    {
-        this.Radius = radius;
-        this.BorderWrapModeX = borderWrapModeX;
-        this.BorderWrapModeY = borderWrapModeY;
-    }
-
-    /// <summary>
-    /// Initializes a new instance of the <see cref="BoxBlurProcessor"/> class.
-    /// </summary>
-    /// <param name="radius">
-    /// The 'radius' value representing the size of the area to sample.
-    /// </param>
-    public BoxBlurProcessor(int radius)
-        : this(radius, BorderWrappingMode.Repeat, BorderWrappingMode.Repeat)
-    {
-    }
-
-    /// <summary>
-    /// Initializes a new instance of the <see cref="BoxBlurProcessor"/> class.
-    /// </summary>
     public BoxBlurProcessor()
         : this(DefaultRadius)
     {
     }
 
     /// <summary>
-    /// Gets the Radius.
+    /// Initializes a new instance of the <see cref="BoxBlurProcessor"/> class.
     /// </summary>
-    public int Radius { get; }
+    /// <param name="radius">The radius value representing the size of the area to sample along both axes.</param>
+    public BoxBlurProcessor(int radius)
+        : this(radius, radius, BorderWrappingMode.Repeat, BorderWrappingMode.Repeat)
+    {
+    }
 
     /// <summary>
-    /// Gets the <see cref="BorderWrappingMode"/> to use when mapping the pixels outside of the border, in X direction.
+    /// Initializes a new instance of the <see cref="BoxBlurProcessor"/> class.
+    /// </summary>
+    /// <param name="radius">The radius value representing the size of the area to sample along both axes.</param>
+    /// <param name="borderWrapModeX">The <see cref="BorderWrappingMode"/> to use when mapping pixels outside the border in the X direction.</param>
+    /// <param name="borderWrapModeY">The <see cref="BorderWrappingMode"/> to use when mapping pixels outside the border in the Y direction.</param>
+    public BoxBlurProcessor(int radius, BorderWrappingMode borderWrapModeX, BorderWrappingMode borderWrapModeY)
+        : this(radius, radius, borderWrapModeX, borderWrapModeY)
+    {
+    }
+
+    /// <summary>
+    /// Initializes a new instance of the <see cref="BoxBlurProcessor"/> class.
+    /// </summary>
+    /// <param name="radiusX">The horizontal sampling radius. Zero skips horizontal blurring.</param>
+    /// <param name="radiusY">The vertical sampling radius. Zero skips vertical blurring.</param>
+    public BoxBlurProcessor(int radiusX, int radiusY)
+        : this(radiusX, radiusY, BorderWrappingMode.Repeat, BorderWrappingMode.Repeat)
+    {
+    }
+
+    /// <summary>
+    /// Initializes a new instance of the <see cref="BoxBlurProcessor"/> class.
+    /// </summary>
+    /// <param name="radiusX">The horizontal sampling radius. Zero skips horizontal blurring.</param>
+    /// <param name="radiusY">The vertical sampling radius. Zero skips vertical blurring.</param>
+    /// <param name="borderWrapModeX">The <see cref="BorderWrappingMode"/> to use when mapping pixels outside the border in the X direction.</param>
+    /// <param name="borderWrapModeY">The <see cref="BorderWrappingMode"/> to use when mapping pixels outside the border in the Y direction.</param>
+    public BoxBlurProcessor(int radiusX, int radiusY, BorderWrappingMode borderWrapModeX, BorderWrappingMode borderWrapModeY)
+    {
+        const int maxRadius = (int.MaxValue - 1) / 2;
+        Guard.MustBeBetweenOrEqualTo(radiusX, 0, maxRadius, nameof(radiusX));
+        Guard.MustBeBetweenOrEqualTo(radiusY, 0, maxRadius, nameof(radiusY));
+
+        this.RadiusX = radiusX;
+        this.RadiusY = radiusY;
+        this.BorderWrapModeX = borderWrapModeX;
+        this.BorderWrapModeY = borderWrapModeY;
+    }
+
+    /// <summary>
+    /// Gets the horizontal blur radius.
+    /// </summary>
+    public int RadiusX { get; }
+
+    /// <summary>
+    /// Gets the vertical blur radius.
+    /// </summary>
+    public int RadiusY { get; }
+
+    /// <summary>
+    /// Gets the <see cref="BorderWrappingMode"/> to use when mapping pixels outside the border in the X direction.
     /// </summary>
     public BorderWrappingMode BorderWrapModeX { get; }
 
     /// <summary>
-    /// Gets the <see cref="BorderWrappingMode"/> to use when mapping the pixels outside of the border, in Y direction.
+    /// Gets the <see cref="BorderWrappingMode"/> to use when mapping pixels outside the border in the Y direction.
     /// </summary>
     public BorderWrappingMode BorderWrapModeY { get; }
 
     /// <inheritdoc />
     public IImageProcessor<TPixel> CreatePixelSpecificProcessor<TPixel>(Configuration configuration, Image<TPixel> source, Rectangle sourceRectangle)
         where TPixel : unmanaged, IPixel<TPixel>
-        => new BoxBlurProcessor<TPixel>(configuration, this, source, sourceRectangle, this.BorderWrapModeX, this.BorderWrapModeY);
+        => new BoxBlurProcessor<TPixel>(configuration, this, source, sourceRectangle);
+
+    /// <summary>
+    /// Creates a normalized 1D box convolution kernel of length <paramref name="kernelSize"/>.
+    /// </summary>
+    /// <param name="kernelSize">The positive kernel length.</param>
+    /// <returns>The 1D box kernel.</returns>
+    internal static float[] CreateBoxKernel(int kernelSize)
+    {
+        float[] kernel = new float[kernelSize];
+        kernel.AsSpan().Fill(1F / kernelSize);
+
+        return kernel;
+    }
 }

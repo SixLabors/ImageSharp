@@ -28,8 +28,7 @@ internal static class Lz77Parser
     {
         int lastChecked = -1;
 
-        // The hash chain entries are read in order. The search for a longer reach reads entries ahead of the current position,
-        // so it has its own buffer.
+        // Cache one segment span per 1D cursor for DangerousGetElement so sequential and lookahead reads avoid per-element division.
         Span<uint> entries = default;
         int entriesStart = 0;
         Span<uint> reachEntries = default;
@@ -38,7 +37,7 @@ internal static class Lz77Parser
         for (int i = 0; i < count;)
         {
             // Try a copy at position i with the match of the hash chain.
-            uint entry = Buffer2DExtensions.GetPlaneValue(offsetLength, i, ref entries, ref entriesStart);
+            uint entry = offsetLength.DangerousGetElement(i, ref entries, ref entriesStart);
             int offset = Lz77HashChain.FindOffset(entry);
             int length = Lz77HashChain.FindLength(entry);
             if (length >= minMatchLength)
@@ -54,7 +53,7 @@ internal static class Lz77Parser
                 // match at i + length. Thus the search keeps the cut j with the furthest reach of the copy [i, j) and the match at j.
                 for (int j = lastChecked + 1; j <= lastCut; j++)
                 {
-                    int nextLength = Lz77HashChain.FindLength(Buffer2DExtensions.GetPlaneValue(offsetLength, j, ref reachEntries, ref reachEntriesStart));
+                    int nextLength = Lz77HashChain.FindLength(offsetLength.DangerousGetElement(j, ref reachEntries, ref reachEntriesStart));
                     int reach = j + (nextLength >= minMatchLength ? nextLength : 1);
 
                     // A cut after one value gives a literal. Any other cut gives a copy, which must not be shorter than the format allows.
@@ -155,8 +154,8 @@ internal static class Lz77Parser
         int firstOffsetIsConstant = -1;
         int reach = 0;
 
-        // The search reads the hash chain entries in order. The reach loop reads entries ahead of the current position,
-        // so it has its own buffer.
+        // Cache one segment span per 1D cursor for DangerousGetElement.
+        // Current entries, lookahead reach entries, and output token lengths can sit in different segments.
         Span<uint> entries = default;
         int entriesStart = 0;
         Span<uint> reachEntries = default;
@@ -202,7 +201,7 @@ internal static class Lz77Parser
             costs[(i + CostManager.RingAhead) & CostManager.RingMask] = 1e38f;
 
             float previousCost = costs[(i - 1) & CostManager.RingMask];
-            uint entry = Buffer2DExtensions.GetPlaneValue(offsetLength, i, ref entries, ref entriesStart);
+            uint entry = offsetLength.DangerousGetElement(i, ref entries, ref entriesStart);
             int offset = Lz77HashChain.FindOffset(entry);
             int length = Lz77HashChain.FindLength(entry);
 
@@ -245,12 +244,12 @@ internal static class Lz77Parser
                         int j;
                         for (j = i; j <= reach; j++)
                         {
-                            uint nextEntry = Buffer2DExtensions.GetPlaneValue(offsetLength, j + 1, ref reachEntries, ref reachEntriesStart);
+                            uint nextEntry = offsetLength.DangerousGetElement(j + 1, ref reachEntries, ref reachEntriesStart);
                             int nextOffset = Lz77HashChain.FindOffset(nextEntry);
                             nextLength = Lz77HashChain.FindLength(nextEntry);
                             if (nextOffset != offset)
                             {
-                                uint endEntry = Buffer2DExtensions.GetPlaneValue(offsetLength, j, ref reachEntries, ref reachEntriesStart);
+                                uint endEntry = offsetLength.DangerousGetElement(j, ref reachEntries, ref reachEntriesStart);
                                 nextLength = Lz77HashChain.FindLength(endEntry);
                                 break;
                             }
@@ -282,10 +281,10 @@ internal static class Lz77Parser
             previousLength = length;
 
             // No later step changes position i - 1.
-            Buffer2DExtensions.GetPlaneValue(lengths, i - 1, ref lengthsBuffer, ref lengthsStart) = lengthRing[(i - 1) & CostManager.RingMask];
+            lengths.DangerousGetElement(i - 1, ref lengthsBuffer, ref lengthsStart) = lengthRing[(i - 1) & CostManager.RingMask];
         }
 
-        Buffer2DExtensions.GetPlaneValue(lengths, count - 1, ref lengthsBuffer, ref lengthsStart) = lengthRing[(count - 1) & CostManager.RingMask];
+        lengths.DangerousGetElement(count - 1, ref lengthsBuffer, ref lengthsStart) = lengthRing[(count - 1) & CostManager.RingMask];
     }
 
     /// <summary>
@@ -299,7 +298,8 @@ internal static class Lz77Parser
     /// <returns>The number of tokens in the chosen path.</returns>
     private static int TraceBackwards(Buffer2D<ushort> lengths, int count)
     {
-        // The path position is never below the current position, so the path overwrites only lengths that the trace has read.
+        // Cache separate segment spans for reading backwards and writing the chosen path at the end of lengths.
+        // pathPosition is always >= position, so writing the chosen path only overwrites entries already read.
         Span<ushort> current = default;
         int currentStart = 0;
         Span<ushort> path = default;
@@ -309,10 +309,10 @@ internal static class Lz77Parser
         int position = count - 1;
         while (position >= 0)
         {
-            ushort length = Buffer2DExtensions.GetPlaneValue(lengths, position, ref current, ref currentStart);
+            ushort length = lengths.DangerousGetElement(position, ref current, ref currentStart);
             pathPosition--;
             chosenPathSize++;
-            Buffer2DExtensions.GetPlaneValue(lengths, pathPosition, ref path, ref pathStart) = length;
+            lengths.DangerousGetElement(pathPosition, ref path, ref pathStart) = length;
             position -= length;
         }
 
@@ -338,7 +338,7 @@ internal static class Lz77Parser
     {
         int i = 0;
 
-        // The path and the hash chain entries are read in order.
+        // Cache one segment span for the chosen path and one for the hash-chain entries.
         Span<ushort> path = default;
         int pathStart = 0;
         Span<uint> entries = default;
@@ -346,11 +346,11 @@ internal static class Lz77Parser
 
         for (int step = 0; step < chosenPathSize; step++)
         {
-            int length = Buffer2DExtensions.GetPlaneValue(chosenPath, chosenPathStart + step, ref path, ref pathStart);
+            int length = chosenPath.DangerousGetElement(chosenPathStart + step, ref path, ref pathStart);
             if (length != 1)
             {
                 // The search pushed each copy at its first position with the match of that position, so the entry gives the distance.
-                int offset = Lz77HashChain.FindOffset(Buffer2DExtensions.GetPlaneValue(offsetLength, i, ref entries, ref entriesStart));
+                int offset = Lz77HashChain.FindOffset(offsetLength.DangerousGetElement(i, ref entries, ref entriesStart));
                 writer.WriteCopy(i, length, offset);
                 i += length;
             }

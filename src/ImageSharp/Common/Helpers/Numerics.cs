@@ -352,6 +352,19 @@ internal static class Numerics
     public static int ModuloP2(int x, int m) => x & (m - 1);
 
     /// <summary>
+    /// Calculates the non-negative remainder of <paramref name="x"/> divided by positive <paramref name="m"/>.
+    /// </summary>
+    /// <param name="x">The value to divide.</param>
+    /// <param name="m">The positive divisor.</param>
+    /// <returns>The non-negative remainder, in the range 0 to <paramref name="m"/> - 1.</returns>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public static int Modulo(int x, int m)
+    {
+        int remainder = x % m;
+        return remainder < 0 ? remainder + m : remainder;
+    }
+
+    /// <summary>
     /// Returns the absolute value of a 32-bit signed integer.
     /// Uses bit shifting to speed up the operation compared to <see cref="Math"/>.
     /// </summary>
@@ -707,6 +720,89 @@ internal static class Numerics
         // The clamp also bounds W by itself, so select the original W lane to preserve alpha bit-for-bit.
         Vector128<float> clamped = ColorNumerics.ClampToFinite(source, Vector128<float>.Zero, alpha);
         return Vector128.ConditionalSelect(Vector128.Create(0, 0, 0, -1).AsSingle(), source, clamped);
+    }
+
+    /// <summary>
+    /// Clamps the associated RGB lanes of two RGBA vectors to [0, alpha] while preserving the alpha lanes.
+    /// </summary>
+    /// <param name="source">Two associated RGBA vectors.</param>
+    /// <returns>The clamped vectors. NaN RGB maps to zero.</returns>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public static Vector256<float> ClampRgbToAlpha(Vector256<float> source)
+    {
+        // The shuffle replicates W inside each 128-bit lane, so each pixel uses its own alpha.
+        Vector256<float> alpha = Vector256_.ShuffleNative(source, ShuffleAlphaControl);
+        Vector256<float> alphaMask = Vector256.Create(0, 0, 0, -1, 0, 0, 0, -1).AsSingle();
+
+        // The clamp also bounds W by itself, so select the original W lanes to preserve alpha bit-for-bit.
+        Vector256<float> clamped = ColorNumerics.ClampToFinite(source, Vector256<float>.Zero, alpha);
+        return Vector256.ConditionalSelect(alphaMask, source, clamped);
+    }
+
+    /// <summary>
+    /// Clamps the associated RGB lanes of four RGBA vectors to [0, alpha] while preserving the alpha lanes.
+    /// </summary>
+    /// <param name="source">Four associated RGBA vectors.</param>
+    /// <returns>The clamped vectors. NaN RGB maps to zero.</returns>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public static Vector512<float> ClampRgbToAlpha(Vector512<float> source)
+    {
+        // The shuffle replicates W inside each 128-bit lane, so each pixel uses its own alpha.
+        Vector512<float> alpha = Vector512_.ShuffleNative(source, ShuffleAlphaControl);
+        Vector512<float> alphaMask = Vector512.Create(0, 0, 0, -1, 0, 0, 0, -1, 0, 0, 0, -1, 0, 0, 0, -1).AsSingle();
+
+        // The clamp also bounds W by itself, so select the original W lanes to preserve alpha bit-for-bit.
+        Vector512<float> clamped = ColorNumerics.ClampToFinite(source, Vector512<float>.Zero, alpha);
+        return Vector512.ConditionalSelect(alphaMask, source, clamped);
+    }
+
+    /// <summary>
+    /// Clamps the associated RGB lanes of each RGBA vector to [0, alpha] while preserving the alpha lane.
+    /// </summary>
+    /// <param name="vectors">The associated vectors to clamp.</param>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public static void ClampRgbToAlpha(Span<Vector4> vectors)
+    {
+        if (Vector512.IsHardwareAccelerated)
+        {
+            int vectorsPerVector = Vector512<float>.Count / Vector128<float>.Count;
+            ref Vector512<float> vectorsBase = ref Unsafe.As<Vector4, Vector512<float>>(ref MemoryMarshal.GetReference(vectors));
+            ref Vector512<float> vectorsEnd = ref Unsafe.Add(ref vectorsBase, (uint)(vectors.Length / vectorsPerVector));
+
+            while (Unsafe.IsAddressLessThan(ref vectorsBase, ref vectorsEnd))
+            {
+                vectorsBase = ClampRgbToAlpha(vectorsBase);
+                vectorsBase = ref Unsafe.Add(ref vectorsBase, 1U);
+            }
+
+            vectors = vectors[(vectors.Length - (vectors.Length % vectorsPerVector))..];
+        }
+
+        if (Vector256.IsHardwareAccelerated)
+        {
+            int vectorsPerVector = Vector256<float>.Count / Vector128<float>.Count;
+            ref Vector256<float> vectorsBase = ref Unsafe.As<Vector4, Vector256<float>>(ref MemoryMarshal.GetReference(vectors));
+            ref Vector256<float> vectorsEnd = ref Unsafe.Add(ref vectorsBase, (uint)(vectors.Length / vectorsPerVector));
+
+            while (Unsafe.IsAddressLessThan(ref vectorsBase, ref vectorsEnd))
+            {
+                vectorsBase = ClampRgbToAlpha(vectorsBase);
+                vectorsBase = ref Unsafe.Add(ref vectorsBase, 1U);
+            }
+
+            vectors = vectors[(vectors.Length - (vectors.Length % vectorsPerVector))..];
+        }
+
+        // The 128-bit form holds one vector. It serves the final vectors and the path without hardware acceleration,
+        // so each vector uses the same arithmetic at every width.
+        ref Vector128<float> remainderBase = ref Unsafe.As<Vector4, Vector128<float>>(ref MemoryMarshal.GetReference(vectors));
+        ref Vector128<float> remainderEnd = ref Unsafe.Add(ref remainderBase, (uint)vectors.Length);
+
+        while (Unsafe.IsAddressLessThan(ref remainderBase, ref remainderEnd))
+        {
+            remainderBase = ClampRgbToAlpha(remainderBase);
+            remainderBase = ref Unsafe.Add(ref remainderBase, 1U);
+        }
     }
 
     /// <summary>

@@ -545,7 +545,7 @@ internal class Vp8LEncoder : IDisposable
                     if (multipleConfigs)
                     {
                         this.EncodedData = this.GetWorkingCopy(width, height);
-                        bgra.FastMemoryGroup.CopyTo(width, this.EncodedData.FastMemoryGroup, width, width, height);
+                        bgra.CopyTo(this.EncodedData);
                     }
                     else
                     {
@@ -952,11 +952,12 @@ internal class Vp8LEncoder : IDisposable
         this.bitWriter.PutBits(WebpConstants.TransformPresent, 1);
         this.bitWriter.PutBits((uint)Vp8LTransformType.SubtractGreen, 2);
 
-        // The transform changes each pixel on its own, so each buffer of the plane is one call. The plane has the image size.
-        MemoryGroup<uint> group = this.EncodedData.FastMemoryGroup;
-        for (int i = 0; i < group.Count; i++)
+        // Each pixel transforms independently. Process one contiguous block of rows per SIMD call.
+        for (int y = 0; y < this.EncodedData.Height;)
         {
-            LosslessUtils.SubtractGreenFromBlueAndRed(group[i].Span);
+            Span<uint> rows = this.EncodedData.DangerousGetRows(y, out int rowCount);
+            LosslessUtils.SubtractGreenFromBlueAndRed(rows);
+            y += rowCount;
         }
     }
 
@@ -1450,31 +1451,43 @@ internal class Vp8LEncoder : IDisposable
         using IMemoryOwner<uint> histoBuffer = this.memoryAllocator.Allocate<uint>((int)HistogramIndex.HistoTotal * 256, AllocationOptions.Clean);
         Span<uint> histo = histoBuffer.Memory.Span;
 
-        // The left neighbor of each pixel is the pixel before it at its flat position, also at the start of a row. Each buffer of the
-        // plane holds whole rows, so inside a buffer the scan reads the flat run of the buffer. The first row of a buffer reads the last
-        // row of the buffer before it, so the two rows go to a scratch run first. The counts do not depend on the order of the pixels.
-        // The first pixel differs from itself by zero, so the scan skips it. The pixels of the first row have no top neighbor.
-        using IMemoryOwner<uint> seamBuffer = this.memoryAllocator.Allocate<uint>(2 * width);
-        Span<uint> seam = seamBuffer.GetSpan()[..(2 * width)];
-        MemoryGroup<uint> group = bgra.FastMemoryGroup;
-        int rowsPerBuffer = group.BufferLength / width;
-        for (int i = 0; i < group.Count; i++)
+        // Scan each contiguous block of rows directly.
+        // For blocks after the first, copy the previous block's last row and this block's first row into a 2-row seam buffer
+        // so the first row of the new block can read its top neighbor.
+        IMemoryOwner<uint> seamBuffer = null;
+        Span<uint> seam = default;
+        try
         {
-            Span<uint> rows = group[i].Span;
-            int firstRow = i * rowsPerBuffer;
-            int rowCount = Math.Min(rowsPerBuffer, height - firstRow);
-            if (i == 0)
+            for (int y = 0; y < height;)
             {
-                CollectEntropyHistograms(rows, 1, width, width, false, histo);
-            }
-            else
-            {
-                bgra.DangerousGetRowSpan(firstRow - 1).CopyTo(seam);
-                rows[..width].CopyTo(seam[width..]);
-                CollectEntropyHistograms(seam, width, 2 * width, width, true, histo);
-            }
+                Span<uint> rows = bgra.DangerousGetRows(y, out int rowCount);
+                if (y == 0)
+                {
+                    // Skip the first pixel because its difference from itself is zero. Row 0 has no top neighbor.
+                    CollectEntropyHistograms(rows, 1, width, width, false, histo);
+                }
+                else
+                {
+                    if (seamBuffer is null)
+                    {
+                        seamBuffer = this.memoryAllocator.Allocate<uint>(2 * width);
+                        seam = seamBuffer.GetSpan()[..(2 * width)];
+                    }
 
-            CollectEntropyHistograms(rows, width, rowCount * width, width, true, histo);
+                    bgra.DangerousGetRowSpan(y - 1).CopyTo(seam);
+                    rows[..width].CopyTo(seam[width..]);
+                    CollectEntropyHistograms(seam, width, 2 * width, width, true, histo);
+                }
+
+                // Row 0 of this block was already scanned above (with no top neighbor when y == 0, or via seam when y > 0).
+                // Scan the remaining rows of this block starting at offset width with their top neighbor in the same span.
+                CollectEntropyHistograms(rows, width, rowCount * width, width, true, histo);
+                y += rowCount;
+            }
+        }
+        finally
+        {
+            seamBuffer?.Dispose();
         }
 
         // HistoTotal is 13 and NumEntropyIx is 6.
@@ -1771,13 +1784,11 @@ internal class Vp8LEncoder : IDisposable
 
         int numColors = 0;
 
-        // The scan reads each buffer of the plane as one run. The plane has the image size, and the last pixel of a buffer is the pixel
-        // before the first pixel of the next buffer, so the runs give the same scan as one run of the image.
-        MemoryGroup<uint> group = bgra.FastMemoryGroup;
-        uint lastPix = ~group[0].Span[0]; // Not equal to the first pixel, so the scan adds the first pixel.
-        for (int i = 0; i < group.Count; i++)
+        // Scan one contiguous block of rows at a time. Carry lastPix across blocks so the result matches a flat scan.
+        uint lastPix = ~bgra[0, 0]; // Invert the first pixel so the scan adds it on the first step.
+        for (int y = 0; y < bgra.Height;)
         {
-            ReadOnlySpan<uint> run = group[i].Span;
+            ReadOnlySpan<uint> run = bgra.DangerousGetRows(y, out int rowCount);
             int x = 0;
             while (true)
             {
@@ -1816,6 +1827,8 @@ internal class Vp8LEncoder : IDisposable
                     key = (key + 1) & (colorHashSize - 1);
                 }
             }
+
+            y += rowCount;
         }
 
         // Fill the colors into the palette.

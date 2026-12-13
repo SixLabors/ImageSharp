@@ -225,7 +225,8 @@ internal static class BackwardReferenceEncoder
         Span<uint> histogramData = histos.Buffer;
         int histogramSize = histos.HistogramSize;
 
-        // The pixels are read in order, so the plane read gets a new buffer only at a buffer end.
+        // Cache the active segment span for 1D indexing through DangerousGetElement.
+        // The pass reads pixels in order, so the span reloads only at a segment boundary.
         Span<uint> pixels = default;
         int pixelsStart = 0;
         int blockCount = refs.BlockCount;
@@ -235,7 +236,7 @@ internal static class BackwardReferenceEncoder
             {
                 if (v.IsLiteral())
                 {
-                    uint pix = Buffer2DExtensions.GetPlaneValue(bgra, pos++, ref pixels, ref pixelsStart);
+                    uint pix = bgra.DangerousGetElement(pos++, ref pixels, ref pixelsStart);
                     int a = (int)(pix >> 24) & 0xff;
                     int r = (int)(pix >> 16) & 0xff;
                     int g = (int)(pix >> 8) & 0xff;
@@ -274,7 +275,7 @@ internal static class BackwardReferenceEncoder
                     // The distance and length histograms do not change with the cache size. They add the same bits to each cache size,
                     // so the compare can leave them out. Only the length prefix is in the literal histogram, so it is counted.
                     int len = v.Len;
-                    uint bgraPrev = Buffer2DExtensions.GetPlaneValue(bgra, pos, ref pixels, ref pixelsStart) ^ 0xffffffffu;
+                    uint bgraPrev = bgra.DangerousGetElement(pos, ref pixels, ref pixelsStart) ^ 0xffffffffu;
 
                     int extraBits = 0, extraBitsValue = 0;
                     int code = LosslessUtils.PrefixEncode(len, ref extraBits, ref extraBitsValue);
@@ -286,7 +287,7 @@ internal static class BackwardReferenceEncoder
                     // Update the color caches.
                     do
                     {
-                        uint pixel = Buffer2DExtensions.GetPlaneValue(bgra, pos, ref pixels, ref pixelsStart);
+                        uint pixel = bgra.DangerousGetElement(pos, ref pixels, ref pixelsStart);
                         if (pixel != bgraPrev)
                         {
                             // Efficiency: insert only if the color changes.
@@ -435,8 +436,8 @@ internal static class BackwardReferenceEncoder
         int bestOffsetPrev = -1;
         int bestLengthPrev = -1;
 
-        // Each plane read keeps the buffer of its last position. The reads at the current pixel and at the window offsets go to
-        // different places, so each has its own buffer.
+        // Cache one segment span per 1D cursor for DangerousGetElement.
+        // Current-pixel and window-offset reads can sit in different segments, so each cursor keeps its own cached span.
         Span<uint> pixels = default;
         int pixelsStart = 0;
         Span<uint> windowPixels = default;
@@ -453,11 +454,11 @@ internal static class BackwardReferenceEncoder
         // counts[i] counts how many times a pixel is repeated starting at position i.
         int i = pixelCount - 2;
         short nextCount = 1;
-        Buffer2DExtensions.GetPlaneValue(counts, i + 1, ref currentCounts, ref currentCountsStart) = nextCount;
-        uint nextPixel = Buffer2DExtensions.GetPlaneValue(bgra, i + 1, ref pixels, ref pixelsStart);
+        counts.DangerousGetElement(i + 1, ref currentCounts, ref currentCountsStart) = nextCount;
+        uint nextPixel = bgra.DangerousGetElement(i + 1, ref pixels, ref pixelsStart);
         for (; i >= 0; --i)
         {
-            uint pixel = Buffer2DExtensions.GetPlaneValue(bgra, i, ref pixels, ref pixelsStart);
+            uint pixel = bgra.DangerousGetElement(i, ref pixels, ref pixelsStart);
             if (pixel == nextPixel)
             {
                 // Max out the counts to MaxLength.
@@ -471,7 +472,7 @@ internal static class BackwardReferenceEncoder
                 nextCount = 1;
             }
 
-            Buffer2DExtensions.GetPlaneValue(counts, i, ref currentCounts, ref currentCountsStart) = nextCount;
+            counts.DangerousGetElement(i, ref currentCounts, ref currentCountsStart) = nextCount;
             nextPixel = pixel;
         }
 
@@ -528,11 +529,11 @@ internal static class BackwardReferenceEncoder
         }
 
         Buffer2D<uint> hashChainOffsetLength = hashChain.OffsetLength;
-        Buffer2DExtensions.GetPlaneValue(hashChainOffsetLength, 0, ref entries, ref entriesStart) = 0;
+        hashChainOffsetLength.DangerousGetElement(0, ref entries, ref entriesStart) = 0;
         for (i = 1; i < pixelCount; i++)
         {
             int ind;
-            uint bestEntry = Buffer2DExtensions.GetPlaneValue(bestOffsetLength, i, ref bestEntries, ref bestEntriesStart);
+            uint bestEntry = bestOffsetLength.DangerousGetElement(i, ref bestEntries, ref bestEntriesStart);
             int bestLength = Lz77HashChain.FindLength(bestEntry);
             int bestOffset = 0;
             bool doCompute = true;
@@ -566,8 +567,8 @@ internal static class BackwardReferenceEncoder
                     int j = i;
                     int jOffset = usePrev ? i - windowOffsetsNew[ind] : i - windowOffsets[ind];
                     if (jOffset < 0
-                        || Buffer2DExtensions.GetPlaneValue(bgra, jOffset, ref windowPixels, ref windowPixelsStart)
-                        != Buffer2DExtensions.GetPlaneValue(bgra, i, ref pixels, ref pixelsStart))
+                        || bgra.DangerousGetElement(jOffset, ref windowPixels, ref windowPixelsStart)
+                        != bgra.DangerousGetElement(i, ref pixels, ref pixelsStart))
                     {
                         continue;
                     }
@@ -575,8 +576,8 @@ internal static class BackwardReferenceEncoder
                     // The longest match is the sum of how many times each pixel is repeated.
                     do
                     {
-                        int countsJOffset = Buffer2DExtensions.GetPlaneValue(counts, jOffset, ref windowCounts, ref windowCountsStart);
-                        int countsJ = Buffer2DExtensions.GetPlaneValue(counts, j, ref currentCounts, ref currentCountsStart);
+                        int countsJOffset = counts.DangerousGetElement(jOffset, ref windowCounts, ref windowCountsStart);
+                        int countsJ = counts.DangerousGetElement(j, ref currentCounts, ref currentCountsStart);
                         if (countsJOffset != countsJ)
                         {
                             currLength += countsJOffset < countsJ ? countsJOffset : countsJ;
@@ -590,8 +591,8 @@ internal static class BackwardReferenceEncoder
                     }
                     while (currLength <= MaxLength
                         && j < pixelCount
-                        && Buffer2DExtensions.GetPlaneValue(bgra, jOffset, ref windowPixels, ref windowPixelsStart)
-                        == Buffer2DExtensions.GetPlaneValue(bgra, j, ref pixels, ref pixelsStart));
+                        && bgra.DangerousGetElement(jOffset, ref windowPixels, ref windowPixelsStart)
+                        == bgra.DangerousGetElement(j, ref pixels, ref pixelsStart));
 
                     if (bestLength < currLength)
                     {
@@ -609,20 +610,20 @@ internal static class BackwardReferenceEncoder
 
             if (bestLength <= MinLength)
             {
-                Buffer2DExtensions.GetPlaneValue(hashChainOffsetLength, i, ref entries, ref entriesStart) = 0;
+                hashChainOffsetLength.DangerousGetElement(i, ref entries, ref entriesStart) = 0;
                 bestOffsetPrev = 0;
                 bestLengthPrev = 0;
             }
             else
             {
                 uint entry = (uint)((bestOffset << Lz77HashChain.MaxLengthBits) | bestLength);
-                Buffer2DExtensions.GetPlaneValue(hashChainOffsetLength, i, ref entries, ref entriesStart) = entry;
+                hashChainOffsetLength.DangerousGetElement(i, ref entries, ref entriesStart) = entry;
                 bestOffsetPrev = bestOffset;
                 bestLengthPrev = bestLength;
             }
         }
 
-        Buffer2DExtensions.GetPlaneValue(hashChainOffsetLength, 0, ref entries, ref entriesStart) = 0;
+        hashChainOffsetLength.DangerousGetElement(0, ref entries, ref entriesStart) = 0;
         BackwardReferencesLz77(xSize, ySize, memoryAllocator, bgra, cacheBits, hashChain, refs);
     }
 
@@ -651,7 +652,7 @@ internal static class BackwardReferenceEncoder
         Span<uint> cacheColors = useColorCache ? colorCacheOwner!.GetSpan() : default;
         int cacheShift = 32 - cacheBits;
 
-        // The current pixels, the previous pixels and the pixels above are read in order, each with its own buffer.
+        // Cache one segment span per 1D cursor (current, left, and above) for DangerousGetElement and FindMatchLength.
         Span<uint> pixels = default;
         int pixelsStart = 0;
         Span<uint> left = default;
@@ -664,7 +665,7 @@ internal static class BackwardReferenceEncoder
         int tokenCount = 0;
 
         // Add first pixel as literal.
-        uint firstPixel = Buffer2DExtensions.GetPlaneValue(bgra, 0, ref pixels, ref pixelsStart);
+        uint firstPixel = bgra.DangerousGetElement(0, ref pixels, ref pixelsStart);
         tokens[tokenCount++] = CreateSingleLiteral(firstPixel, useColorCache, cacheColors, cacheShift);
         int i = 1;
         while (i < pixelCount)
@@ -690,7 +691,7 @@ internal static class BackwardReferenceEncoder
                 {
                     for (int k = 0; k < prevRowLen; ++k)
                     {
-                        ColorCache.Insert(cacheColors, cacheShift, Buffer2DExtensions.GetPlaneValue(bgra, i + k, ref pixels, ref pixelsStart));
+                        ColorCache.Insert(cacheColors, cacheShift, bgra.DangerousGetElement(i + k, ref pixels, ref pixelsStart));
                     }
                 }
 
@@ -698,7 +699,7 @@ internal static class BackwardReferenceEncoder
             }
             else
             {
-                v = CreateSingleLiteral(Buffer2DExtensions.GetPlaneValue(bgra, i, ref pixels, ref pixelsStart), useColorCache, cacheColors, cacheShift);
+                v = CreateSingleLiteral(bgra.DangerousGetElement(i, ref pixels, ref pixelsStart), useColorCache, cacheColors, cacheShift);
                 i++;
             }
 
@@ -723,7 +724,7 @@ internal static class BackwardReferenceEncoder
     /// <param name="refs">The backward references to update.</param>
     private static void BackwardRefsWithLocalCache(MemoryAllocator memoryAllocator, Buffer2D<uint> bgra, int cacheBits, Vp8LBackwardReferences refs)
     {
-        // The pixels are read in order, so the plane read gets a new buffer only at a buffer end.
+        // Cache the active segment span for sequential 1D pixel reads through DangerousGetElement.
         Span<uint> pixels = default;
         int pixelsStart = 0;
         int pixelIndex = 0;
@@ -758,7 +759,7 @@ internal static class BackwardReferenceEncoder
                     // refs was created without local cache, so it can not have cache indexes.
                     for (int k = 0; k < v.Len; ++k)
                     {
-                        ColorCache.Insert(cacheColors, cacheShift, Buffer2DExtensions.GetPlaneValue(bgra, pixelIndex++, ref pixels, ref pixelsStart));
+                        ColorCache.Insert(cacheColors, cacheShift, bgra.DangerousGetElement(pixelIndex++, ref pixels, ref pixelsStart));
                     }
                 }
             }
@@ -891,7 +892,7 @@ internal static class BackwardReferenceEncoder
         private readonly ReadOnlySpan<double> literalCosts;
 
         /// <summary>
-        /// The buffer of the last pixel read. See <see cref="Buffer2DExtensions.GetPlaneValue{T}"/>.
+        /// The cached segment span for 1D pixel reads through <see cref="Buffer2D{T}.DangerousGetElement"/>.
         /// </summary>
         private Span<uint> pixels;
 
@@ -936,7 +937,7 @@ internal static class BackwardReferenceEncoder
         public double GetLiteralCost(int position)
         {
             // A pixel that the color cache holds costs its cache index. Any other pixel costs its four components and goes into the cache.
-            uint color = Buffer2DExtensions.GetPlaneValue(this.bgra, position, ref this.pixels, ref this.pixelsStart);
+            uint color = this.bgra.DangerousGetElement(position, ref this.pixels, ref this.pixelsStart);
             int index = this.useColorCache ? ColorCache.Contains(this.cacheColors, this.cacheShift, color) : -1;
             if (index >= 0)
             {
@@ -995,7 +996,7 @@ internal static class BackwardReferenceEncoder
         private readonly bool useColorCache;
 
         /// <summary>
-        /// The buffer of the last pixel read. See <see cref="Buffer2DExtensions.GetPlaneValue{T}"/>.
+        /// The cached segment span for 1D pixel reads through <see cref="Buffer2D{T}.DangerousGetElement"/>.
         /// </summary>
         private Span<uint> pixels;
 
@@ -1036,7 +1037,7 @@ internal static class BackwardReferenceEncoder
         /// <inheritdoc/>
         public void WriteLiteral(int position)
         {
-            uint pixel = Buffer2DExtensions.GetPlaneValue(this.bgra, position, ref this.pixels, ref this.pixelsStart);
+            uint pixel = this.bgra.DangerousGetElement(position, ref this.pixels, ref this.pixelsStart);
             this.Add(CreateSingleLiteral(pixel, this.useColorCache, this.cacheColors, this.cacheShift));
         }
 
@@ -1048,7 +1049,7 @@ internal static class BackwardReferenceEncoder
             {
                 for (int k = 0; k < length; k++)
                 {
-                    uint pixel = Buffer2DExtensions.GetPlaneValue(this.bgra, position + k, ref this.pixels, ref this.pixelsStart);
+                    uint pixel = this.bgra.DangerousGetElement(position + k, ref this.pixels, ref this.pixelsStart);
                     ColorCache.Insert(this.cacheColors, this.cacheShift, pixel);
                 }
             }

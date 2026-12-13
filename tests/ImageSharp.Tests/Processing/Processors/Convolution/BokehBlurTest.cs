@@ -40,19 +40,21 @@ public partial class BokehBlurTest
     [InlineData(20, -0, 3f)]
     [InlineData(20, 4, -10f)]
     [InlineData(20, 4, 0f)]
+    [InlineData(20, 4, float.NaN)]
+    [InlineData(20, 4, float.PositiveInfinity)]
+    [InlineData(20, 4, float.NegativeInfinity)]
     public void VerifyBokehBlurProcessorArguments_Fail(int radius, int components, float gamma)
         => Assert.Throws<ArgumentOutOfRangeException>(
             () => new BokehBlurProcessor(radius, components, gamma));
 
     /// <summary>
-    /// Checks that the processor retains gamma. Shared companding owns the converted RGB range.
+    /// Checks that the processor retains finite gamma values. Shared companding owns the converted RGB range.
     /// </summary>
     [Theory]
     [InlineData(1F, 1F)]
     [InlineData(3F, 3F)]
     [InlineData(7F, 7F)]
     [InlineData(70F, 70F)]
-    [InlineData(float.PositiveInfinity, float.PositiveInfinity)]
     public void Gamma_IsRetained(float requested, float expected)
         => Assert.Equal(expected, new BokehBlurProcessor(2, 2, requested).Gamma);
 

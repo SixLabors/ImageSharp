@@ -316,6 +316,102 @@ internal abstract partial class MemoryGroup<T> : IMemoryGroup<T>, IDisposable
     }
 
     /// <summary>
+    /// Gets a contiguous <see cref="Span{T}"/> of whole rows starting at <paramref name="startRow"/>.
+    /// The span extends to the end of the backing segment or to <paramref name="height"/>, whichever comes first.
+    /// Cached array and pointer groups build the span directly without a virtual <see cref="Memory{T}.Span"/> call.
+    /// </summary>
+    /// <param name="startRow">The zero-based index of the first row.</param>
+    /// <param name="width">The number of elements in each tightly packed row.</param>
+    /// <param name="height">The total number of logical rows in the 2D buffer.</param>
+    /// <param name="rowCount">Receives the number of consecutive rows in the returned span.</param>
+    /// <returns>A contiguous <see cref="Span{T}"/> of <c>rowCount * width</c> elements.</returns>
+    [MethodImpl(InliningOptions.ShortMethod)]
+    public unsafe Span<T> GetRowsSpanCoreUnsafe(int startRow, int width, int height, out int rowCount)
+    {
+        switch (this.memoryGroupSpanCache.Mode)
+        {
+            case SpanCacheMode.SingleArray:
+            {
+                // A single segment fits in int bounds, so startRow * width and rowCount * width do not overflow.
+                rowCount = height - startRow;
+                ref byte b0 = ref MemoryMarshal.GetReference<byte>(this.memoryGroupSpanCache.SingleArray);
+                ref T e0 = ref Unsafe.As<byte, T>(ref b0);
+                e0 = ref Unsafe.Add(ref e0, (uint)(startRow * width));
+                return MemoryMarshal.CreateSpan(ref e0, rowCount * width);
+            }
+
+            case SpanCacheMode.SinglePointer:
+            {
+                rowCount = height - startRow;
+                void* start = Unsafe.Add<T>(this.memoryGroupSpanCache.SinglePointer, startRow * width);
+                return new Span<T>(start, rowCount * width);
+            }
+
+            case SpanCacheMode.MultiPointer:
+            {
+                this.GetMultiBufferPosition(startRow, width, out int bufferIdx, out int bufferStart);
+                int remaining = this.GetSegmentLength(bufferIdx) - bufferStart;
+
+                // Clamp to height - startRow so the span stops at the last logical row.
+                rowCount = Math.Min(remaining / width, height - startRow);
+                void* start = Unsafe.Add<T>(this.memoryGroupSpanCache.MultiPointer[bufferIdx], bufferStart);
+                return new Span<T>(start, rowCount * width);
+            }
+
+            default:
+            {
+                this.GetMultiBufferPosition(startRow, width, out int bufferIdx, out int bufferStart);
+                Span<T> segment = this[bufferIdx].Span;
+                int remaining = segment.Length - bufferStart;
+                rowCount = Math.Min(remaining / width, height - startRow);
+                return segment.Slice(bufferStart, rowCount * width);
+            }
+        }
+    }
+
+    /// <summary>
+    /// Gets the full backing segment <see cref="Span{T}"/> that contains flat element <paramref name="index"/>.
+    /// Cached array and pointer groups build the span directly without a virtual <see cref="Memory{T}.Span"/> call.
+    /// </summary>
+    /// <param name="index">The zero-based flat element index.</param>
+    /// <param name="segmentStart">Receives the flat element index of element 0 in the returned span.</param>
+    /// <returns>The contiguous <see cref="Span{T}"/> of the backing segment that contains <paramref name="index"/>.</returns>
+    [MethodImpl(InliningOptions.ShortMethod)]
+    public unsafe Span<T> GetSegmentSpanCoreUnsafe(int index, out int segmentStart)
+    {
+        switch (this.memoryGroupSpanCache.Mode)
+        {
+            case SpanCacheMode.SingleArray:
+            {
+                // A pooled array bucket can be larger than TotalLength. Cap the span to the logical element count.
+                segmentStart = 0;
+                ref byte b0 = ref MemoryMarshal.GetReference<byte>(this.memoryGroupSpanCache.SingleArray);
+                return MemoryMarshal.CreateSpan(ref Unsafe.As<byte, T>(ref b0), (int)this.TotalLength);
+            }
+
+            case SpanCacheMode.SinglePointer:
+            {
+                segmentStart = 0;
+                return new Span<T>(this.memoryGroupSpanCache.SinglePointer, (int)this.TotalLength);
+            }
+
+            case SpanCacheMode.MultiPointer:
+            {
+                int bufferIdx = index / this.BufferLength;
+                segmentStart = bufferIdx * this.BufferLength;
+                return new Span<T>(this.memoryGroupSpanCache.MultiPointer[bufferIdx], this.GetSegmentLength(bufferIdx));
+            }
+
+            default:
+            {
+                int bufferIdx = index / this.BufferLength;
+                segmentStart = bufferIdx * this.BufferLength;
+                return this[bufferIdx].Span;
+            }
+        }
+    }
+
+    /// <summary>
     /// Returns the slice of the buffer starting at global index <paramref name="start"/> that goes until the end of the buffer.
     /// </summary>
     public Span<T> GetRemainingSliceOfBuffer(long start)
@@ -339,6 +435,17 @@ internal abstract partial class MemoryGroup<T> : IMemoryGroup<T>, IDisposable
     public virtual void DecreaseRefCounts()
     {
     }
+
+    /// <summary>
+    /// Gets the number of elements in backing segment <paramref name="bufferIdx"/>.
+    /// </summary>
+    /// <param name="bufferIdx">The zero-based segment index.</param>
+    /// <returns>
+    /// <see cref="BufferLength"/> for all segments before the last segment, or the remaining element count for the last segment.
+    /// </returns>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private int GetSegmentLength(int bufferIdx)
+        => (int)Math.Min(this.BufferLength, this.TotalLength - ((long)bufferIdx * this.BufferLength));
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     private void GetMultiBufferPosition(int y, int width, out int bufferIdx, out int bufferStart)

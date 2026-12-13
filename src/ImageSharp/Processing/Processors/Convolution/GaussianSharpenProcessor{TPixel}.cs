@@ -6,7 +6,7 @@ using SixLabors.ImageSharp.PixelFormats;
 namespace SixLabors.ImageSharp.Processing.Processors.Convolution;
 
 /// <summary>
-/// Applies Gaussian sharpening processing to the image.
+/// Applies Gaussian sharpening (2D unsharp mask) processing to the image.
 /// </summary>
 /// <typeparam name="TPixel">The pixel format.</typeparam>
 internal class GaussianSharpenProcessor<TPixel> : ImageProcessor<TPixel>
@@ -19,49 +19,76 @@ internal class GaussianSharpenProcessor<TPixel> : ImageProcessor<TPixel>
     /// <param name="definition">The <see cref="GaussianSharpenProcessor"/> defining the processor parameters.</param>
     /// <param name="source">The source <see cref="Image{TPixel}"/> for the current processor instance.</param>
     /// <param name="sourceRectangle">The source area to process for the current processor instance.</param>
-    /// <param name="borderWrapModeX">The <see cref="BorderWrappingMode"/> to use when mapping the pixels outside of the border, in X direction.</param>
-    /// <param name="borderWrapModeY">The <see cref="BorderWrappingMode"/> to use when mapping the pixels outside of the border, in Y direction.</param>
     public GaussianSharpenProcessor(
         Configuration configuration,
         GaussianSharpenProcessor definition,
         Image<TPixel> source,
-        Rectangle sourceRectangle,
-        BorderWrappingMode borderWrapModeX,
-        BorderWrappingMode borderWrapModeY)
+        Rectangle sourceRectangle)
         : base(configuration, source, sourceRectangle)
     {
-        int kernelSize = (definition.Radius * 2) + 1;
-        this.Kernel = ConvolutionProcessorHelpers.CreateGaussianSharpenKernel(kernelSize, definition.Sigma);
-        this.BorderWrapModeX = borderWrapModeX;
-        this.BorderWrapModeY = borderWrapModeY;
+        this.Amount = definition.Amount;
+        this.BorderWrapModeX = definition.BorderWrapModeX;
+        this.BorderWrapModeY = definition.BorderWrapModeY;
+
+        if (definition.Amount == 0F)
+        {
+            this.KernelX = [];
+            this.KernelY = [];
+            return;
+        }
+
+        this.KernelX = ConvolutionProcessorHelpers.CreateGaussianBlurKernel((definition.RadiusX * 2) + 1, definition.SigmaX);
+        this.KernelY = definition.RadiusY == definition.RadiusX && definition.SigmaY == definition.SigmaX
+            ? this.KernelX
+            : ConvolutionProcessorHelpers.CreateGaussianBlurKernel((definition.RadiusY * 2) + 1, definition.SigmaY);
     }
 
     /// <summary>
-    /// Gets the 1D convolution kernel.
+    /// Gets the horizontal 1D Gaussian blur kernel.
     /// </summary>
-    public float[] Kernel { get; }
+    public float[] KernelX { get; }
 
     /// <summary>
-    /// Gets the <see cref="BorderWrappingMode"/> to use when mapping the pixels outside of the border, in X direction.
+    /// Gets the vertical 1D Gaussian blur kernel.
+    /// </summary>
+    public float[] KernelY { get; }
+
+    /// <summary>
+    /// Gets the sharpening strength multiplier.
+    /// </summary>
+    public float Amount { get; }
+
+    /// <summary>
+    /// Gets the <see cref="BorderWrappingMode"/> to use when mapping pixels outside the border in the X direction.
     /// </summary>
     public BorderWrappingMode BorderWrapModeX { get; }
 
     /// <summary>
-    /// Gets the <see cref="BorderWrappingMode"/> to use when mapping the pixels outside of the border, in Y direction.
+    /// Gets the <see cref="BorderWrappingMode"/> to use when mapping pixels outside the border in the Y direction.
     /// </summary>
     public BorderWrappingMode BorderWrapModeY { get; }
 
     /// <inheritdoc/>
     protected override void OnFrameApply(ImageFrame<TPixel> source)
     {
+        if (this.Amount == 0F)
+        {
+            return;
+        }
+
         using Convolution2PassProcessor<TPixel> processor = new(
             this.Configuration,
-            this.Kernel,
+            this.KernelX,
+            this.KernelY,
+            this.KernelX.Length >> 1,
+            this.KernelY.Length >> 1,
+            0F,
             false,
             this.Source,
             this.SourceRectangle,
             this.BorderWrapModeX,
-            this.BorderWrapModeY);
+            this.BorderWrapModeY,
+            this.Amount);
 
         processor.Apply(source);
     }

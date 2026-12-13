@@ -536,12 +536,12 @@ internal static partial class TransformSampling
                 return index < min ? min : max;
 
             case BorderWrappingMode.Wrap:
-                return min + Modulo(index - min, extent);
+                return min + Numerics.Modulo(index - min, extent);
 
             case BorderWrappingMode.Mirror:
             {
                 int period = 2 * extent;
-                int offset = Modulo(index - min, period);
+                int offset = Numerics.Modulo(index - min, period);
                 return min + (offset < extent ? offset : period - 1 - offset);
             }
 
@@ -553,26 +553,13 @@ internal static partial class TransformSampling
                 }
 
                 int period = (2 * extent) - 2;
-                int offset = Modulo(index - min, period);
+                int offset = Numerics.Modulo(index - min, period);
                 return min + (offset < extent ? offset : period - offset);
             }
 
             default:
                 return index;
         }
-    }
-
-    /// <summary>
-    /// Computes a non-negative remainder modulo <paramref name="period"/>.
-    /// </summary>
-    /// <param name="value">The dividend.</param>
-    /// <param name="period">The positive period.</param>
-    /// <returns>A remainder in [0, <paramref name="period"/> - 1].</returns>
-    [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    private static int Modulo(int value, int period)
-    {
-        int remainder = value % period;
-        return remainder < 0 ? remainder + period : remainder;
     }
 
     /// <summary>

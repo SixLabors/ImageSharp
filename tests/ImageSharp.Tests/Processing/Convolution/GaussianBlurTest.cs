@@ -15,7 +15,8 @@ public class GaussianBlurTest : BaseImageOperationsExtensionTest
         this.operations.GaussianBlur();
         GaussianBlurProcessor processor = this.Verify<GaussianBlurProcessor>();
 
-        Assert.Equal(3f, processor.Sigma);
+        Assert.Equal(3f, processor.SigmaX);
+        Assert.Equal(3f, processor.SigmaY);
     }
 
     [Fact]
@@ -24,7 +25,8 @@ public class GaussianBlurTest : BaseImageOperationsExtensionTest
         this.operations.GaussianBlur(0.2f);
         GaussianBlurProcessor processor = this.Verify<GaussianBlurProcessor>();
 
-        Assert.Equal(.2f, processor.Sigma);
+        Assert.Equal(.2f, processor.SigmaX);
+        Assert.Equal(.2f, processor.SigmaY);
     }
 
     [Fact]
@@ -33,6 +35,7 @@ public class GaussianBlurTest : BaseImageOperationsExtensionTest
         this.operations.GaussianBlur(this.rect, 0.6f);
         GaussianBlurProcessor processor = this.Verify<GaussianBlurProcessor>(this.rect);
 
-        Assert.Equal(.6f, processor.Sigma);
+        Assert.Equal(.6f, processor.SigmaX);
+        Assert.Equal(.6f, processor.SigmaY);
     }
 }

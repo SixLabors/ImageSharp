@@ -116,27 +116,27 @@ public class DrawImageExtensionsTests : BaseImageOperationsExtensionTest
     [Fact]
     public void GraphicsOptions_ArithmeticBlend_DefaultNullAndDeepClonePreserved()
     {
-        GraphicsOptions options = new();
-        Assert.Null(options.ArithmeticBlend);
+        GraphicsOptions graphicsOptions = new();
+        Assert.Null(graphicsOptions.ArithmeticBlend);
 
         ArithmeticBlend blend = new(0.5F, 0.5F, 0.5F, 0.1F);
-        options.ArithmeticBlend = blend;
+        graphicsOptions.ArithmeticBlend = blend;
 
-        GraphicsOptions clone = options.DeepClone();
+        GraphicsOptions clone = graphicsOptions.DeepClone();
         Assert.Equal(blend, clone.ArithmeticBlend);
 
         clone.ArithmeticBlend = new ArithmeticBlend(0F, 1F, 0F, 0F);
-        Assert.Equal(blend, options.ArithmeticBlend);
+        Assert.Equal(blend, graphicsOptions.ArithmeticBlend);
 
-        PixelBlender<Rgba32> fromOptions = PixelBlenders<Rgba32>.GetPixelBlender(options);
+        PixelBlender<Rgba32> fromOptions = PixelBlenders<Rgba32>.GetPixelBlender(graphicsOptions);
         PixelBlender<Rgba32> fromBlend = PixelBlenders<Rgba32>.GetPixelBlender(blend);
         Rgba32 expected = fromBlend.Blend(new Rgba32(80, 120, 160, 255), new Rgba32(160, 80, 40, 255), 0.75F);
         Rgba32 actual = fromOptions.Blend(new Rgba32(80, 120, 160, 255), new Rgba32(160, 80, 40, 255), 0.75F);
         Assert.Equal(expected, actual);
 
-        options.ArithmeticBlend = null;
-        options.ColorBlendingMode = PixelColorBlendingMode.Multiply;
-        PixelBlender<Rgba32> fallback = PixelBlenders<Rgba32>.GetPixelBlender(options);
+        graphicsOptions.ArithmeticBlend = null;
+        graphicsOptions.ColorBlendingMode = PixelColorBlendingMode.Multiply;
+        PixelBlender<Rgba32> fallback = PixelBlenders<Rgba32>.GetPixelBlender(graphicsOptions);
         PixelBlender<Rgba32> multiply = PixelBlenders<Rgba32>.GetPixelBlender(PixelColorBlendingMode.Multiply, PixelAlphaCompositionMode.SrcOver);
         Assert.Equal(
             multiply.Blend(new Rgba32(128, 200, 64, 255), new Rgba32(200, 128, 100, 255), 1F),
@@ -240,9 +240,8 @@ public class DrawImageExtensionsTests : BaseImageOperationsExtensionTest
         Assert.Equal(background, bg[4, 4]);
 
         // Blended inside [2..4, 2..4].
-        foreach (Point p in new[] { new Point(2, 2), new Point(3, 3) })
+        foreach (Rgba32 inside in new[] { bg[2, 2], bg[3, 3] })
         {
-            Rgba32 inside = bg[p.X, p.Y];
             Assert.InRange(inside.R, 92, 95);
             Assert.InRange(inside.G, 105, 108);
             Assert.InRange(inside.B, 92, 95);

@@ -94,7 +94,7 @@ public partial class CompandingTests
     [Fact]
     public void GammaCompanding_IsCorrect()
     {
-        const double gamma = 2.2;
+        const float gamma = 2.2F;
         Vector4 input = new(.667F);
         Vector4 e = GammaCompanding.Expand(input, gamma);
         Vector4 c = GammaCompanding.Compress(e, gamma);

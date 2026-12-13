@@ -462,10 +462,10 @@ public partial class CompandingTests
                 SRgbCompanding.Compress(values, colorRange);
                 break;
             case (nameof(GammaCompanding), false):
-                GammaCompanding.Expand(values, 2.2, colorRange);
+                GammaCompanding.Expand(values, 2.2F, colorRange);
                 break;
             case (nameof(GammaCompanding), true):
-                GammaCompanding.Compress(values, 2.2, colorRange);
+                GammaCompanding.Compress(values, 2.2F, colorRange);
                 break;
             case (nameof(Rec709Companding), false):
                 Rec709Companding.Expand(values, colorRange);
@@ -501,8 +501,8 @@ public partial class CompandingTests
         {
             (nameof(SRgbCompanding), false) => SRgbCompanding.Expand(value, colorRange),
             (nameof(SRgbCompanding), true) => SRgbCompanding.Compress(value, colorRange),
-            (nameof(GammaCompanding), false) => GammaCompanding.Expand(value, 2.2, colorRange),
-            (nameof(GammaCompanding), true) => GammaCompanding.Compress(value, 2.2, colorRange),
+            (nameof(GammaCompanding), false) => GammaCompanding.Expand(value, 2.2F, colorRange),
+            (nameof(GammaCompanding), true) => GammaCompanding.Compress(value, 2.2F, colorRange),
             (nameof(Rec709Companding), false) => Rec709Companding.Expand(value, colorRange),
             (nameof(Rec709Companding), true) => Rec709Companding.Compress(value, colorRange),
             (nameof(Rec2020Companding), false) => Rec2020Companding.Expand(value, colorRange),

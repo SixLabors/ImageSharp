@@ -1,6 +1,8 @@
 // Copyright (c) Six Labors.
 // Licensed under the Six Labors Split License.
 
+using SixLabors.ImageSharp.PixelFormats.PixelBlenders;
+
 namespace SixLabors.ImageSharp.PixelFormats;
 
 /// <summary>
@@ -31,5 +33,22 @@ public static partial class PixelBlenders<TPixel>
 #pragma warning disable CA1000 // The pixel type determines the shared blender instances.
     public static PixelBlender<TPixel> GetPixelBlender(GraphicsOptions options)
         => GetPixelBlender(options.ColorBlendingMode, options.AlphaCompositionMode);
+
+    /// <summary>
+    /// Gets an arithmetic pixel blender that computes
+    /// <c>k1 * source * background + k2 * source + k3 * background + k4</c>
+    /// using the alpha representation declared by <typeparamref name="TPixel"/>.
+    /// </summary>
+    /// <param name="k1">The coefficient multiplying the product of source and background channels.</param>
+    /// <param name="k2">The coefficient multiplying source channels.</param>
+    /// <param name="k3">The coefficient multiplying background channels.</param>
+    /// <param name="k4">The constant offset added to each channel.</param>
+    /// <returns>An arithmetic pixel blender.</returns>
+    public static PixelBlender<TPixel> GetArithmeticPixelBlender(float k1, float k2, float k3, float k4)
+        => TPixel.GetPixelTypeInfo().AlphaRepresentation == PixelAlphaRepresentation.Associated
+            ? new ParameterizedPixelBlender<TPixel, AssociatedAlphaArithmeticPixelBlenderOperator>(
+                new AssociatedAlphaArithmeticPixelBlenderOperator(k1, k2, k3, k4))
+            : new ParameterizedPixelBlender<TPixel, ArithmeticPixelBlenderOperator>(
+                new ArithmeticPixelBlenderOperator(k1, k2, k3, k4));
 #pragma warning restore CA1000 // The pixel type determines the shared blender instances.
 }

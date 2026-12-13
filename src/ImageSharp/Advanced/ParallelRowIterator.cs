@@ -37,41 +37,15 @@ public static partial class ParallelRowIterator
     /// <param name="rectangle">The <see cref="Rectangle"/>.</param>
     /// <param name="parallelSettings">The <see cref="ParallelExecutionSettings"/>.</param>
     /// <param name="operation">The operation defining the iteration logic on a single row.</param>
+    [MethodImpl(InliningOptions.ShortMethod)]
     public static void IterateRows<T>(
         Rectangle rectangle,
         in ParallelExecutionSettings parallelSettings,
         in T operation)
         where T : struct, IRowOperation
     {
-        ValidateRectangle(rectangle);
-
-        int top = rectangle.Top;
-        int bottom = rectangle.Bottom;
-        int width = rectangle.Width;
-        int height = rectangle.Height;
-
-        int numOfSteps = GetNumberOfSteps(width, height, parallelSettings);
-
-        // Avoid TPL overhead in this trivial case:
-        if (numOfSteps == 1)
-        {
-            for (int y = top; y < bottom; y++)
-            {
-                Unsafe.AsRef(in operation).Invoke(y);
-            }
-
-            return;
-        }
-
-        int verticalStep = DivideCeil(rectangle.Height, numOfSteps);
-        ParallelOptions parallelOptions = CreateParallelOptions(parallelSettings, numOfSteps);
-        RowOperationWrapper<T> wrappingOperation = new(top, bottom, verticalStep, in operation);
-
-        _ = Parallel.For(
-            0,
-            numOfSteps,
-            parallelOptions,
-            wrappingOperation.Invoke);
+        RowOperationAdapter<T> adapter = new(in operation);
+        IterateRowIntervals(rectangle, in parallelSettings, in adapter);
     }
 
     /// <summary>
@@ -100,6 +74,7 @@ public static partial class ParallelRowIterator
     /// <param name="rectangle">The <see cref="Rectangle"/>.</param>
     /// <param name="parallelSettings">The <see cref="ParallelExecutionSettings"/>.</param>
     /// <param name="operation">The operation defining the iteration logic on a single row.</param>
+    [MethodImpl(InliningOptions.ShortMethod)]
     public static void IterateRows<T, TBuffer>(
         Rectangle rectangle,
         in ParallelExecutionSettings parallelSettings,
@@ -107,40 +82,8 @@ public static partial class ParallelRowIterator
         where T : struct, IRowOperation<TBuffer>
         where TBuffer : unmanaged
     {
-        ValidateRectangle(rectangle);
-
-        int top = rectangle.Top;
-        int bottom = rectangle.Bottom;
-        int width = rectangle.Width;
-        int height = rectangle.Height;
-
-        int numOfSteps = GetNumberOfSteps(width, height, parallelSettings);
-        MemoryAllocator allocator = parallelSettings.MemoryAllocator;
-        int bufferLength = Unsafe.AsRef(in operation).GetRequiredBufferLength(rectangle);
-
-        // Avoid TPL overhead in this trivial case:
-        if (numOfSteps == 1)
-        {
-            using IMemoryOwner<TBuffer> buffer = allocator.Allocate<TBuffer>(bufferLength);
-            Span<TBuffer> span = buffer.Memory.Span;
-
-            for (int y = top; y < bottom; y++)
-            {
-                Unsafe.AsRef(in operation).Invoke(y, span);
-            }
-
-            return;
-        }
-
-        int verticalStep = DivideCeil(height, numOfSteps);
-        ParallelOptions parallelOptions = CreateParallelOptions(parallelSettings, numOfSteps);
-        RowOperationWrapper<T, TBuffer> wrappingOperation = new(top, bottom, verticalStep, bufferLength, allocator, in operation);
-
-        _ = Parallel.For(
-            0,
-            numOfSteps,
-            parallelOptions,
-            wrappingOperation.Invoke);
+        RowOperationAdapter<T, TBuffer> adapter = new(in operation);
+        IterateRowIntervals<RowOperationAdapter<T, TBuffer>, TBuffer>(rectangle, in parallelSettings, in adapter);
     }
 
     /// <summary>

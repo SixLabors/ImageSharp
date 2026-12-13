@@ -103,7 +103,7 @@ internal sealed class MorphologyProcessor<TPixel> : ImageProcessor<TPixel>
         if (effectiveRadiusX == 0)
         {
             CopyToIntermediateOperation copy = new(this.Configuration, interest, source.PixelBuffer, intermediate);
-            ParallelRowIterator.IterateRowIntervals(this.Configuration, interest, in copy);
+            ParallelRowIterator.IterateRows(this.Configuration, interest, in copy);
         }
         else
         {
@@ -140,7 +140,7 @@ internal sealed class MorphologyProcessor<TPixel> : ImageProcessor<TPixel>
     /// <summary>
     /// Converts source rows directly into the float32 intermediate plane when horizontal filtering is skipped.
     /// </summary>
-    private readonly struct CopyToIntermediateOperation : IRowIntervalOperation
+    private readonly struct CopyToIntermediateOperation : IRowOperation
     {
         private readonly Configuration configuration;
         private readonly Rectangle bounds;
@@ -168,19 +168,11 @@ internal sealed class MorphologyProcessor<TPixel> : ImageProcessor<TPixel>
         }
 
         /// <inheritdoc />
-        public void Invoke(in RowInterval rows)
+        public void Invoke(int y)
         {
-            int boundsX = this.bounds.X;
-            int boundsY = this.bounds.Y;
-            int width = this.bounds.Width;
-            PixelOperations<TPixel> ops = PixelOperations<TPixel>.Instance;
-
-            for (int y = rows.Min; y < rows.Max; y++)
-            {
-                ReadOnlySpan<TPixel> sourceRow = this.sourcePixels.DangerousGetRowSpan(y).Slice(boundsX, width);
-                Span<Vector4> targetRow = this.intermediate.DangerousGetRowSpan(y - boundsY);
-                ops.ToAssociatedScaledVector4(this.configuration, sourceRow, targetRow);
-            }
+            ReadOnlySpan<TPixel> sourceRow = this.sourcePixels.DangerousGetRowSpan(y).Slice(this.bounds.X, this.bounds.Width);
+            Span<Vector4> targetRow = this.intermediate.DangerousGetRowSpan(y - this.bounds.Y);
+            PixelOperations<TPixel>.Instance.ToAssociatedScaledVector4(this.configuration, sourceRow, targetRow);
         }
     }
 

@@ -195,7 +195,7 @@ internal class Convolution2PassProcessor<TPixel> : ImageProcessor<TPixel>
                 intermediate,
                 this.PreserveAlpha);
 
-            ParallelRowIterator.IterateRowIntervals(
+            ParallelRowIterator.IterateRows(
                 this.Configuration,
                 interest,
                 in copyOperation);
@@ -239,7 +239,7 @@ internal class Convolution2PassProcessor<TPixel> : ImageProcessor<TPixel>
     /// <summary>
     /// Converts source rows directly into the compact float32 intermediate plane when the horizontal kernel is identity, renting no scratch buffer.
     /// </summary>
-    private readonly struct CopyToIntermediateOperation : IRowIntervalOperation
+    private readonly struct CopyToIntermediateOperation : IRowOperation
     {
         private readonly Configuration configuration;
         private readonly Rectangle bounds;
@@ -271,25 +271,19 @@ internal class Convolution2PassProcessor<TPixel> : ImageProcessor<TPixel>
         }
 
         /// <inheritdoc/>
-        public void Invoke(in RowInterval rows)
+        public void Invoke(int y)
         {
-            int boundsX = this.bounds.X;
-            int boundsY = this.bounds.Y;
             int width = this.bounds.Width;
+            ReadOnlySpan<TPixel> sourceRow = this.sourcePixels.DangerousGetRowSpan(y).Slice(this.bounds.X, width);
+            Span<Vector4> dstRow = this.intermediate.DangerousGetRowSpan(y - this.bounds.Y)[..width];
 
-            for (int y = rows.Min; y < rows.Max; y++)
+            if (this.preserveAlpha)
             {
-                ReadOnlySpan<TPixel> sourceRow = this.sourcePixels.DangerousGetRowSpan(y).Slice(boundsX, width);
-                Span<Vector4> dstRow = this.intermediate.DangerousGetRowSpan(y - boundsY)[..width];
-
-                if (this.preserveAlpha)
-                {
-                    PixelOperations<TPixel>.Instance.ToUnassociatedScaledVector4(this.configuration, sourceRow, dstRow);
-                }
-                else
-                {
-                    PixelOperations<TPixel>.Instance.ToAssociatedScaledVector4(this.configuration, sourceRow, dstRow);
-                }
+                PixelOperations<TPixel>.Instance.ToUnassociatedScaledVector4(this.configuration, sourceRow, dstRow);
+            }
+            else
+            {
+                PixelOperations<TPixel>.Instance.ToAssociatedScaledVector4(this.configuration, sourceRow, dstRow);
             }
         }
     }

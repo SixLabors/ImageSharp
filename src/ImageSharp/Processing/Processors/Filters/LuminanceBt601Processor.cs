@@ -4,16 +4,16 @@
 namespace SixLabors.ImageSharp.Processing.Processors.Filters;
 
 /// <summary>
-/// Applies a grayscale filter matrix using the given amount and the formula as specified by ITU-R Recommendation BT.709
+/// Applies a luminance filter matrix using the given amount and the formula specified by ITU-R Recommendation BT.601.
 /// </summary>
-public sealed class GrayscaleBt709Processor : FilterProcessor
+public sealed class LuminanceBt601Processor : FilterProcessor
 {
     /// <summary>
-    /// Initializes a new instance of the <see cref="GrayscaleBt709Processor"/> class.
+    /// Initializes a new instance of the <see cref="LuminanceBt601Processor"/> class.
     /// </summary>
     /// <param name="amount">The proportion of the conversion. Must be between 0 and 1.</param>
-    public GrayscaleBt709Processor(float amount)
-        : base(KnownFilterMatrices.CreateGrayscaleBt709Filter(amount))
+    public LuminanceBt601Processor(float amount)
+        : base(KnownFilterMatrices.CreateLuminanceBt601Filter(amount))
     {
         this.Amount = amount;
     }

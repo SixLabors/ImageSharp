@@ -66,7 +66,7 @@ internal class EdgeDetectorCompassProcessor<TPixel> : ImageProcessor<TPixel>
 
         if (this.grayscale)
         {
-            new GrayscaleBt709Processor(1F).Execute(this.Configuration, this.Source, this.SourceRectangle);
+            new LuminanceBt709Processor(1F).Execute(this.Configuration, this.Source, this.SourceRectangle);
         }
 
         base.BeforeImageApply();

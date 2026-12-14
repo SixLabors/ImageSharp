@@ -12,7 +12,7 @@ namespace SixLabors.ImageSharp.Processing.Processors.Transforms;
 /// <see href="https://en.wikipedia.org/wiki/Bicubic_interpolation#Bicubic_convolution_algorithm">Wikipedia</see>
 /// A commonly used algorithm within image processing that preserves sharpness better than triangle interpolation.
 /// </summary>
-public readonly struct BicubicResampler : IResampler, IResamplerOperator
+public readonly struct BicubicResampler : IVectorizedResampler
 {
     /// <inheritdoc/>
     public float Radius => 2;
@@ -40,7 +40,7 @@ public readonly struct BicubicResampler : IResampler, IResamplerOperator
 
     /// <inheritdoc/>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    Vector128<float> IResamplerOperator.GetValue(Vector128<float> x)
+    public Vector128<float> GetValue(Vector128<float> x)
     {
         // Evaluate both piecewise cubics branchlessly across all 4 lanes and select by |x| <= 1 and |x| < 2.
         Vector128<float> ax = Vector128.Abs(x);
@@ -68,7 +68,7 @@ public readonly struct BicubicResampler : IResampler, IResamplerOperator
 
     /// <inheritdoc/>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    Vector256<float> IResamplerOperator.GetValue(Vector256<float> x)
+    public Vector256<float> GetValue(Vector256<float> x)
     {
         // Evaluate both piecewise cubics branchlessly across all 8 lanes and select by |x| <= 1 and |x| < 2.
         Vector256<float> ax = Vector256.Abs(x);
@@ -96,7 +96,7 @@ public readonly struct BicubicResampler : IResampler, IResamplerOperator
 
     /// <inheritdoc/>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    Vector512<float> IResamplerOperator.GetValue(Vector512<float> x)
+    public Vector512<float> GetValue(Vector512<float> x)
     {
         // Evaluate both piecewise cubics branchlessly across all 16 lanes and select by |x| <= 1 and |x| < 2.
         Vector512<float> ax = Vector512.Abs(x);
@@ -126,10 +126,5 @@ public readonly struct BicubicResampler : IResampler, IResamplerOperator
     [MethodImpl(InliningOptions.ShortMethod)]
     public void ApplyTransform<TPixel>(IResamplingTransformImageProcessor<TPixel> processor)
         where TPixel : unmanaged, IPixel<TPixel>
-        => processor.ApplyTransform(in this);
-
-    /// <inheritdoc/>
-    [MethodImpl(InliningOptions.ShortMethod)]
-    void IResamplerOperator.ApplyTransform<TPixel>(TransformProcessor<TPixel> processor)
-        => processor.ApplyTransformOperator(in this);
+        => processor.ApplyVectorizedTransform(in this);
 }

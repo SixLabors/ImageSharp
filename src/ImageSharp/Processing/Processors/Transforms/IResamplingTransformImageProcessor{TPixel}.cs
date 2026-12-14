@@ -19,4 +19,13 @@ public interface IResamplingTransformImageProcessor<TPixel> : IImageProcessor<TP
     /// <param name="sampler">The sampler to use.</param>
     void ApplyTransform<TResampler>(in TResampler sampler)
         where TResampler : struct, IResampler;
+
+    /// <summary>
+    /// Applies a resampling transform with a SIMD-vectorized sampler.
+    /// </summary>
+    /// <typeparam name="TResampler">The type of vectorized sampler.</typeparam>
+    /// <param name="sampler">The vectorized sampler to use.</param>
+    void ApplyVectorizedTransform<TResampler>(in TResampler sampler)
+        where TResampler : struct, IVectorizedResampler
+        => this.ApplyTransform(in sampler);
 }

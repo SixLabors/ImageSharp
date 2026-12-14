@@ -205,12 +205,12 @@ public partial struct L16
         }
 
         /// <inheritdoc />
-        public override void From<TPixelFrom>(
+        public override void From<TPixelSource>(
             Configuration configuration,
-            ReadOnlySpan<TPixelFrom> source,
+            ReadOnlySpan<TPixelSource> source,
             Span<L16> destination)
         {
-            PixelOperations<TPixelFrom>.Instance.ToL16(configuration, source, destination.Slice(0, source.Length));
+            PixelOperations<TPixelSource>.Instance.ToL16(configuration, source, destination.Slice(0, source.Length));
         }
     }
 }

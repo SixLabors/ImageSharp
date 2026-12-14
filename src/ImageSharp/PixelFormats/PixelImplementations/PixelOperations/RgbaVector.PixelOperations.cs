@@ -17,13 +17,13 @@ public partial struct RgbaVector
     internal partial class PixelOperations : RgbaVectorPixelOperations<RgbaVector>
     {
         /// <inheritdoc />
-        public override void From<TPixelFrom>(Configuration configuration, ReadOnlySpan<TPixelFrom> source, Span<RgbaVector> destination)
+        public override void From<TPixelSource>(Configuration configuration, ReadOnlySpan<TPixelSource> source, Span<RgbaVector> destination)
         {
             // RgbaVector stores straight RGBA floats in Vector4 order. Write into that final storage without a temporary row or copy.
             // The single-pixel conversions take the straight scaled vector of the source. An associated source unassociates its
             // own storage, so a byte source divides the stored magnitudes one time. The source kernel does the same.
             Span<Vector4> vectors = MemoryMarshal.Cast<RgbaVector, Vector4>(destination);
-            PixelOperations<TPixelFrom>.Instance.ToUnassociatedScaledVector4(configuration, source, vectors);
+            PixelOperations<TPixelSource>.Instance.ToUnassociatedScaledVector4(configuration, source, vectors);
         }
     }
 }

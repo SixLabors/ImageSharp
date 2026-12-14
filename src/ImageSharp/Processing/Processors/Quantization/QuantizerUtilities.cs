@@ -266,24 +266,24 @@ public static class QuantizerUtilities
         }
     }
 
-    internal static void AddPaletteColors<TFrameQuantizer, TPixelFrom, TPixelTo, TDelegate>(
+    internal static void AddPaletteColors<TFrameQuantizer, TPixelSource, TPixelTarget, TDelegate>(
         ref TFrameQuantizer quantizer,
-        in Buffer2DRegion<TPixelFrom> source,
+        in Buffer2DRegion<TPixelSource> source,
         in TDelegate rowDelegate)
-        where TFrameQuantizer : struct, IQuantizer<TPixelFrom>
-        where TPixelFrom : unmanaged, IPixel<TPixelFrom>
-        where TPixelTo : unmanaged, IPixel<TPixelTo>
-        where TDelegate : struct, IQuantizingPixelRowDelegate<TPixelTo>
+        where TFrameQuantizer : struct, IQuantizer<TPixelSource>
+        where TPixelSource : unmanaged, IPixel<TPixelSource>
+        where TPixelTarget : unmanaged, IPixel<TPixelTarget>
+        where TDelegate : struct, IQuantizingPixelRowDelegate<TPixelTarget>
     {
         Configuration configuration = quantizer.Configuration;
         float threshold = quantizer.Options.TransparencyThreshold;
         TransparentColorMode mode = quantizer.Options.TransparentColorMode;
 
-        using IMemoryOwner<TPixelTo> delegateRowOwner = configuration.MemoryAllocator.Allocate<TPixelTo>(source.Width);
-        Span<TPixelTo> delegateRow = delegateRowOwner.Memory.Span;
+        using IMemoryOwner<TPixelTarget> delegateRowOwner = configuration.MemoryAllocator.Allocate<TPixelTarget>(source.Width);
+        Span<TPixelTarget> delegateRow = delegateRowOwner.Memory.Span;
 
-        bool replaceByThreshold = ShouldReplacePixelsByAlphaThreshold<TPixelFrom>(threshold);
-        bool replaceTransparent = EncodingUtilities.ShouldReplaceTransparentPixels<TPixelFrom>(mode);
+        bool replaceByThreshold = ShouldReplacePixelsByAlphaThreshold<TPixelSource>(threshold);
+        bool replaceTransparent = EncodingUtilities.ShouldReplaceTransparentPixels<TPixelSource>(mode);
 
         if (replaceByThreshold || replaceTransparent)
         {
@@ -294,12 +294,12 @@ public static class QuantizerUtilities
             {
                 for (int y = 0; y < source.Height; y++)
                 {
-                    Span<TPixelFrom> sourceRow = source.DangerousGetRowSpan(y);
-                    PixelOperations<TPixelFrom>.Instance.ToUnassociatedScaledVector4(configuration, sourceRow, vectorRow);
+                    Span<TPixelSource> sourceRow = source.DangerousGetRowSpan(y);
+                    PixelOperations<TPixelSource>.Instance.ToUnassociatedScaledVector4(configuration, sourceRow, vectorRow);
 
                     ReplacePixelsByAlphaThreshold(vectorRow, threshold);
 
-                    PixelOperations<TPixelTo>.Instance.FromUnassociatedScaledVector4Destructive(configuration, vectorRow, delegateRow);
+                    PixelOperations<TPixelTarget>.Instance.FromUnassociatedScaledVector4Destructive(configuration, vectorRow, delegateRow);
                     rowDelegate.Invoke(delegateRow, y);
                 }
             }
@@ -307,12 +307,12 @@ public static class QuantizerUtilities
             {
                 for (int y = 0; y < source.Height; y++)
                 {
-                    Span<TPixelFrom> sourceRow = source.DangerousGetRowSpan(y);
-                    PixelOperations<TPixelFrom>.Instance.ToUnassociatedScaledVector4(configuration, sourceRow, vectorRow);
+                    Span<TPixelSource> sourceRow = source.DangerousGetRowSpan(y);
+                    PixelOperations<TPixelSource>.Instance.ToUnassociatedScaledVector4(configuration, sourceRow, vectorRow);
 
                     EncodingUtilities.ReplaceTransparentPixels(vectorRow);
 
-                    PixelOperations<TPixelTo>.Instance.FromUnassociatedScaledVector4Destructive(configuration, vectorRow, delegateRow);
+                    PixelOperations<TPixelTarget>.Instance.FromUnassociatedScaledVector4Destructive(configuration, vectorRow, delegateRow);
                     rowDelegate.Invoke(delegateRow, y);
                 }
             }
@@ -321,8 +321,8 @@ public static class QuantizerUtilities
         {
             for (int y = 0; y < source.Height; y++)
             {
-                Span<TPixelFrom> sourceRow = source.DangerousGetRowSpan(y);
-                PixelOperations<TPixelFrom>.Instance.To(configuration, sourceRow, delegateRow);
+                Span<TPixelSource> sourceRow = source.DangerousGetRowSpan(y);
+                PixelOperations<TPixelSource>.Instance.To(configuration, sourceRow, delegateRow);
                 rowDelegate.Invoke(delegateRow, y);
             }
         }

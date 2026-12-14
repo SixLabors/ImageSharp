@@ -343,12 +343,12 @@ public partial struct Bgr565
         }
 
         /// <inheritdoc />
-        public override void From<TPixelFrom>(
+        public override void From<TPixelSource>(
             Configuration configuration,
-            ReadOnlySpan<TPixelFrom> source,
+            ReadOnlySpan<TPixelSource> source,
             Span<Bgr565> destination)
         {
-            PixelOperations<TPixelFrom>.Instance.ToBgr565(configuration, source, destination.Slice(0, source.Length));
+            PixelOperations<TPixelSource>.Instance.ToBgr565(configuration, source, destination.Slice(0, source.Length));
         }
     }
 }

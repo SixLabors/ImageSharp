@@ -165,9 +165,9 @@ public partial struct Rgba64P
             => PixelOperations<Bgra32P>.Instance.FromRgba64P(configuration, source, destination);
 
         /// <inheritdoc />
-        public override void From<TPixelFrom>(Configuration configuration, ReadOnlySpan<TPixelFrom> source, Span<Rgba64P> destination)
+        public override void From<TPixelSource>(Configuration configuration, ReadOnlySpan<TPixelSource> source, Span<Rgba64P> destination)
         {
-            PixelOperations<TPixelFrom>.Instance.ToRgba64P(configuration, source, destination.Slice(0, source.Length));
+            PixelOperations<TPixelSource>.Instance.ToRgba64P(configuration, source, destination.Slice(0, source.Length));
         }
     }
 }

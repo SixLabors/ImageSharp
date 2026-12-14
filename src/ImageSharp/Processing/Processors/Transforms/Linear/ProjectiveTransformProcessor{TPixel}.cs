@@ -49,7 +49,7 @@ internal class ProjectiveTransformProcessor<TPixel> : TransformProcessor<TPixel>
     {
         this.source = source;
         this.destination = destination;
-        this.DispatchResampler(this.resampler, this);
+        this.resampler.ApplyTransform(this);
     }
 
     /// <inheritdoc/>
@@ -61,7 +61,8 @@ internal class ProjectiveTransformProcessor<TPixel> : TransformProcessor<TPixel>
         => this.ApplyTransformCore<TResampler, TransformSampling.ScalarWeightOperator<TResampler>>(in sampler);
 
     /// <inheritdoc/>
-    internal override void ApplyTransformOperator<TResampler>(in TResampler sampler)
+    public void ApplyVectorizedTransform<TResampler>(in TResampler sampler)
+        where TResampler : struct, IVectorizedResampler
         => this.ApplyTransformCore<TResampler, TransformSampling.SimdWeightOperator<TResampler>>(in sampler);
 
     /// <summary>

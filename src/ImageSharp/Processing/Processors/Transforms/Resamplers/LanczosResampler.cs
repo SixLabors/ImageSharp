@@ -12,7 +12,7 @@ namespace SixLabors.ImageSharp.Processing.Processors.Transforms;
 /// The function implements the Lanczos kernel algorithm as described on
 /// <see href="https://en.wikipedia.org/wiki/Lanczos_resampling#Algorithm">Wikipedia</see>.
 /// </summary>
-public readonly struct LanczosResampler : IResampler, IResamplerOperator
+public readonly struct LanczosResampler : IVectorizedResampler
 {
     /// <summary>
     /// Implements the Lanczos kernel algorithm with a radius of 2.
@@ -60,7 +60,7 @@ public readonly struct LanczosResampler : IResampler, IResamplerOperator
 
     /// <inheritdoc/>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    Vector128<float> IResamplerOperator.GetValue(Vector128<float> x)
+    public Vector128<float> GetValue(Vector128<float> x)
     {
         // Evaluate sinc(|x|) * sinc(|x| / radius) and clamp weights outside the support window to zero.
         Vector128<float> ax = Vector128.Abs(x);
@@ -71,7 +71,7 @@ public readonly struct LanczosResampler : IResampler, IResamplerOperator
 
     /// <inheritdoc/>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    Vector256<float> IResamplerOperator.GetValue(Vector256<float> x)
+    public Vector256<float> GetValue(Vector256<float> x)
     {
         // Evaluate sinc(|x|) * sinc(|x| / radius) and clamp weights outside the support window to zero.
         Vector256<float> ax = Vector256.Abs(x);
@@ -82,7 +82,7 @@ public readonly struct LanczosResampler : IResampler, IResamplerOperator
 
     /// <inheritdoc/>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    Vector512<float> IResamplerOperator.GetValue(Vector512<float> x)
+    public Vector512<float> GetValue(Vector512<float> x)
     {
         // Evaluate sinc(|x|) * sinc(|x| / radius) and clamp weights outside the support window to zero.
         Vector512<float> ax = Vector512.Abs(x);
@@ -95,10 +95,5 @@ public readonly struct LanczosResampler : IResampler, IResamplerOperator
     [MethodImpl(InliningOptions.ShortMethod)]
     public void ApplyTransform<TPixel>(IResamplingTransformImageProcessor<TPixel> processor)
         where TPixel : unmanaged, IPixel<TPixel>
-        => processor.ApplyTransform(in this);
-
-    /// <inheritdoc/>
-    [MethodImpl(InliningOptions.ShortMethod)]
-    void IResamplerOperator.ApplyTransform<TPixel>(TransformProcessor<TPixel> processor)
-        => processor.ApplyTransformOperator(in this);
+        => processor.ApplyVectorizedTransform(in this);
 }

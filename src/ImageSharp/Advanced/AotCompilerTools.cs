@@ -496,6 +496,7 @@ internal static class AotCompilerTools
         AotCompileImageProcessor<TPixel, SepiaProcessor>();
         AotCompileImageProcessor<TPixel, TritanomalyProcessor>();
         AotCompileImageProcessor<TPixel, TritanopiaProcessor>();
+        AotCompileImageProcessor<TPixel, DisplacementMapProcessor>();
         AotCompileImageProcessor<TPixel, OilPaintingProcessor>();
         AotCompileImageProcessor<TPixel, PixelateProcessor>();
         AotCompileImageProcessor<TPixel, PixelRowDelegateProcessor>();
@@ -582,13 +583,30 @@ internal static class AotCompilerTools
     private static void AotCompileResamplers<TPixel>()
               where TPixel : unmanaged, IPixel<TPixel>
     {
-        AotCompileResampler<TPixel, BicubicResampler>();
-        AotCompileResampler<TPixel, BoxResampler>();
-        AotCompileResampler<TPixel, CubicResampler>();
-        AotCompileResampler<TPixel, LanczosResampler>();
+        AotCompileVectorizedResampler<TPixel, BicubicResampler>();
+        AotCompileVectorizedResampler<TPixel, BoxResampler>();
+        AotCompileVectorizedResampler<TPixel, CubicResampler>();
+        AotCompileVectorizedResampler<TPixel, LanczosResampler>();
         AotCompileResampler<TPixel, NearestNeighborResampler>();
-        AotCompileResampler<TPixel, TriangleResampler>();
-        AotCompileResampler<TPixel, WelchResampler>();
+        AotCompileVectorizedResampler<TPixel, TriangleResampler>();
+        AotCompileVectorizedResampler<TPixel, WelchResampler>();
+    }
+
+    /// <summary>
+    /// This method pre-seeds the <see cref="IVectorizedResampler" /> in the AoT compiler.
+    /// </summary>
+    /// <typeparam name="TPixel">The pixel format.</typeparam>
+    /// <typeparam name="TResampler">The vectorized resampler type.</typeparam>
+    [Preserve]
+    private static void AotCompileVectorizedResampler<TPixel, TResampler>()
+        where TPixel : unmanaged, IPixel<TPixel>
+        where TResampler : struct, IVectorizedResampler
+    {
+        AotCompileResampler<TPixel, TResampler>();
+
+        default(AffineTransformProcessor<TPixel>).ApplyVectorizedTransform<TResampler>(default);
+        default(ProjectiveTransformProcessor<TPixel>).ApplyVectorizedTransform<TResampler>(default);
+        default(ResizeProcessor<TPixel>).ApplyVectorizedTransform<TResampler>(default);
     }
 
     /// <summary>

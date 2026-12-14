@@ -12,7 +12,7 @@ namespace SixLabors.ImageSharp.Processing.Processors.Transforms;
 /// The function implements the welch algorithm.
 /// <see href="https://usage.imagemagick.org/filter/"/>
 /// </summary>
-public readonly struct WelchResampler : IResampler, IResamplerOperator
+public readonly struct WelchResampler : IVectorizedResampler
 {
     /// <inheritdoc/>
     public float Radius => 3;
@@ -33,7 +33,7 @@ public readonly struct WelchResampler : IResampler, IResamplerOperator
 
     /// <inheritdoc/>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    Vector128<float> IResamplerOperator.GetValue(Vector128<float> x)
+    public Vector128<float> GetValue(Vector128<float> x)
     {
         // Evaluate sinc(|x|) * (1 - x^2 / 9) and clamp weights outside the radius-3 support to zero.
         Vector128<float> ax = Vector128.Abs(x);
@@ -44,7 +44,7 @@ public readonly struct WelchResampler : IResampler, IResamplerOperator
 
     /// <inheritdoc/>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    Vector256<float> IResamplerOperator.GetValue(Vector256<float> x)
+    public Vector256<float> GetValue(Vector256<float> x)
     {
         // Evaluate sinc(|x|) * (1 - x^2 / 9) and clamp weights outside the radius-3 support to zero.
         Vector256<float> ax = Vector256.Abs(x);
@@ -55,7 +55,7 @@ public readonly struct WelchResampler : IResampler, IResamplerOperator
 
     /// <inheritdoc/>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    Vector512<float> IResamplerOperator.GetValue(Vector512<float> x)
+    public Vector512<float> GetValue(Vector512<float> x)
     {
         // Evaluate sinc(|x|) * (1 - x^2 / 9) and clamp weights outside the radius-3 support to zero.
         Vector512<float> ax = Vector512.Abs(x);
@@ -68,10 +68,5 @@ public readonly struct WelchResampler : IResampler, IResamplerOperator
     [MethodImpl(InliningOptions.ShortMethod)]
     public void ApplyTransform<TPixel>(IResamplingTransformImageProcessor<TPixel> processor)
         where TPixel : unmanaged, IPixel<TPixel>
-        => processor.ApplyTransform(in this);
-
-    /// <inheritdoc/>
-    [MethodImpl(InliningOptions.ShortMethod)]
-    void IResamplerOperator.ApplyTransform<TPixel>(TransformProcessor<TPixel> processor)
-        => processor.ApplyTransformOperator(in this);
+        => processor.ApplyVectorizedTransform(in this);
 }

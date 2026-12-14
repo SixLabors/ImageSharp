@@ -40,6 +40,6 @@ internal sealed class TiffRgbWriter<TPixel> : TiffCompositeColorWriter<TPixel>
     public override int BitsPerPixel => 24;
 
     /// <inheritdoc />
-    protected override void EncodePixels<TPixelFrom>(ReadOnlySpan<TPixelFrom> source, Span<byte> destination)
-        => PixelOperations<TPixelFrom>.Instance.ToRgb24Bytes(this.Configuration, source, destination, source.Length);
+    protected override void EncodePixels<TPixelSource>(ReadOnlySpan<TPixelSource> source, Span<byte> destination)
+        => PixelOperations<TPixelSource>.Instance.ToRgb24Bytes(this.Configuration, source, destination, source.Length);
 }

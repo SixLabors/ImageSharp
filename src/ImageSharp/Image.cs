@@ -143,19 +143,19 @@ public abstract partial class Image : IDisposable, IConfigurationProvider
     /// <summary>
     /// Returns a copy of the image in the given pixel format.
     /// </summary>
-    /// <typeparam name="TPixelTo">The pixel format.</typeparam>
-    /// <returns>The <see cref="Image{TPixelTo}"/></returns>
-    public Image<TPixelTo> CloneAs<TPixelTo>()
-        where TPixelTo : unmanaged, IPixel<TPixelTo> => this.CloneAs<TPixelTo>(this.Configuration);
+    /// <typeparam name="TPixelTarget">The pixel format.</typeparam>
+    /// <returns>The <see cref="Image{TPixelTarget}"/></returns>
+    public Image<TPixelTarget> CloneAs<TPixelTarget>()
+        where TPixelTarget : unmanaged, IPixel<TPixelTarget> => this.CloneAs<TPixelTarget>(this.Configuration);
 
     /// <summary>
     /// Returns a copy of the image in the given pixel format.
     /// </summary>
-    /// <typeparam name="TPixelTo">The pixel format.</typeparam>
+    /// <typeparam name="TPixelTarget">The pixel format.</typeparam>
     /// <param name="configuration">The configuration providing initialization code which allows extending the library.</param>
-    /// <returns>The <see cref="Image{TPixelTo}"/>.</returns>
-    public abstract Image<TPixelTo> CloneAs<TPixelTo>(Configuration configuration)
-        where TPixelTo : unmanaged, IPixel<TPixelTo>;
+    /// <returns>The <see cref="Image{TPixelTarget}"/>.</returns>
+    public abstract Image<TPixelTarget> CloneAs<TPixelTarget>(Configuration configuration)
+        where TPixelTarget : unmanaged, IPixel<TPixelTarget>;
 
     /// <summary>
     /// Synchronizes any embedded metadata profiles with the current image properties.

@@ -1092,11 +1092,11 @@ internal static partial class TransformSampling
     }
 
     /// <summary>
-    /// Evaluates filter weights in SIMD batches through <see cref="IResamplerOperator"/>.
+    /// Evaluates filter weights in SIMD batches through <see cref="IVectorizedResampler"/>.
     /// </summary>
     /// <typeparam name="TResampler">The vectorized resampler type.</typeparam>
     internal readonly struct SimdWeightOperator<TResampler> : IWeightOperator<TResampler>
-        where TResampler : struct, IResamplerOperator
+        where TResampler : struct, IVectorizedResampler
     {
         /// <inheritdoc/>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
@@ -1129,7 +1129,7 @@ internal static partial class TransformSampling
             float sum = 0F;
             int i = 0;
 
-            // Evaluate 16, 8, and 4 kernel taps in parallel through IResamplerOperator, then finish any
+            // Evaluate 16, 8, and 4 kernel taps in parallel through IVectorizedResampler, then finish any
             // scalar remainder. Compute the initial distance in double and divide by scale to match scalar WriteWeights.
             if (Vector512.IsHardwareAccelerated && count >= Vector512<float>.Count)
             {

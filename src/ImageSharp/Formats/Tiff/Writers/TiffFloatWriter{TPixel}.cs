@@ -59,7 +59,7 @@ internal sealed class TiffFloatWriter<TPixel> : TiffCompositeColorWriter<TPixel>
     public override int BitsPerPixel { get; }
 
     /// <inheritdoc />
-    protected override void EncodePixels<TPixelFrom>(ReadOnlySpan<TPixelFrom> source, Span<byte> destination)
+    protected override void EncodePixels<TPixelSource>(ReadOnlySpan<TPixelSource> source, Span<byte> destination)
     {
         if (this.BitsPerPixel == 128)
         {
@@ -68,11 +68,11 @@ internal sealed class TiffFloatWriter<TPixel> : TiffCompositeColorWriter<TPixel>
             Span<Vector4> output = MemoryMarshal.Cast<byte, Vector4>(destination);
             if (this.associated)
             {
-                PixelOperations<TPixelFrom>.Instance.ToAssociatedScaledVector4(this.Configuration, source, output);
+                PixelOperations<TPixelSource>.Instance.ToAssociatedScaledVector4(this.Configuration, source, output);
             }
             else
             {
-                PixelOperations<TPixelFrom>.Instance.ToUnassociatedScaledVector4(this.Configuration, source, output);
+                PixelOperations<TPixelSource>.Instance.ToUnassociatedScaledVector4(this.Configuration, source, output);
             }
 
             return;
@@ -91,7 +91,7 @@ internal sealed class TiffFloatWriter<TPixel> : TiffCompositeColorWriter<TPixel>
             int count = Math.Min(source.Length, vectors.Length);
             Span<Vector4> row = vectors[..count];
             Span<float> samples = MemoryMarshal.Cast<byte, float>(destination[..(count * samplesPerPixel * sizeof(float))]);
-            PixelOperations<TPixelFrom>.Instance.ToUnassociatedScaledVector4(this.Configuration, source[..count], row);
+            PixelOperations<TPixelSource>.Instance.ToUnassociatedScaledVector4(this.Configuration, source[..count], row);
 
             if (samplesPerPixel == 3)
             {

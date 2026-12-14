@@ -117,9 +117,9 @@ public partial struct Argb32P
         }
 
         /// <inheritdoc />
-        public override void From<TPixelFrom>(Configuration configuration, ReadOnlySpan<TPixelFrom> source, Span<Argb32P> destination)
+        public override void From<TPixelSource>(Configuration configuration, ReadOnlySpan<TPixelSource> source, Span<Argb32P> destination)
         {
-            PixelOperations<TPixelFrom>.Instance.ToArgb32P(configuration, source, destination.Slice(0, source.Length));
+            PixelOperations<TPixelSource>.Instance.ToArgb32P(configuration, source, destination.Slice(0, source.Length));
         }
     }
 }

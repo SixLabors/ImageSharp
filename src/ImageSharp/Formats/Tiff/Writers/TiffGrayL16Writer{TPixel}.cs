@@ -44,9 +44,9 @@ internal sealed class TiffGrayL16Writer<TPixel> : TiffCompositeColorWriter<TPixe
     public override int BitsPerPixel => 16;
 
     /// <inheritdoc />
-    protected override void EncodePixels<TPixelFrom>(ReadOnlySpan<TPixelFrom> source, Span<byte> destination)
+    protected override void EncodePixels<TPixelSource>(ReadOnlySpan<TPixelSource> source, Span<byte> destination)
     {
-        PixelOperations<TPixelFrom>.Instance.ToL16Bytes(this.Configuration, source, destination, source.Length);
+        PixelOperations<TPixelSource>.Instance.ToL16Bytes(this.Configuration, source, destination, source.Length);
 
         // WhiteIsZero stores 65535 minus the grayscale code. Complementing both bytes performs that subtraction in either byte order.
         if (this.whiteIsZero)

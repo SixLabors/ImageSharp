@@ -79,15 +79,15 @@ using SixLabors.ImageSharp.PixelFormats.Utils;
 
         /// <inheritdoc />
 <#+ if (pixelType.EndsWith("P")) { #>
-        public override void From<TPixelFrom>(Configuration configuration, ReadOnlySpan<TPixelFrom> source, Span<<#=pixelType#>> destination)
+        public override void From<TPixelSource>(Configuration configuration, ReadOnlySpan<TPixelSource> source, Span<<#=pixelType#>> destination)
 <#+ } else { #>
-        public override void From<TPixelFrom>(
+        public override void From<TPixelSource>(
             Configuration configuration,
-            ReadOnlySpan<TPixelFrom> source,
+            ReadOnlySpan<TPixelSource> source,
             Span<<#=pixelType#>> destination)
 <#+ } #>
         {
-            PixelOperations<TPixelFrom>.Instance.To<#=pixelType#>(configuration, source, destination.Slice(0, source.Length));
+            PixelOperations<TPixelSource>.Instance.To<#=pixelType#>(configuration, source, destination.Slice(0, source.Length));
         }
 <#+
     }

@@ -501,6 +501,7 @@ internal static class AotCompilerTools
         AotCompileImageProcessor<TPixel, PixelateProcessor>();
         AotCompileImageProcessor<TPixel, PixelRowDelegateProcessor>();
         AotCompileImageProcessor<TPixel, PositionAwarePixelRowDelegateProcessor>();
+        AotCompileImageProcessor<TPixel, TurbulenceProcessor>();
         AotCompileImageProcessor<TPixel, DrawImageProcessor>();
         AotCompileImageProcessor<TPixel, PaletteDitherProcessor>();
         AotCompileImageProcessor<TPixel, BokehBlurProcessor>();

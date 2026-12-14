@@ -62,7 +62,13 @@ internal sealed class OldJpegTiffCompression : TiffBaseDecompressor
         BufferedReadStream stream, int byteCount, int stripHeight, Span<byte> buffer, Buffer2DRegion<TPixel> pixels, CancellationToken cancellationToken)
     {
         long stripOffset = stream.Position;
-        stream.Position = this.startOfImageMarker;
+
+        // An explicit JPEGInterchangeFormat is an absolute file offset. Without the tag, the
+        // JPEG stream begins at the strip data itself, so keep the stream where it is.
+        if (this.startOfImageMarker != 0)
+        {
+            stream.Position = this.startOfImageMarker;
+        }
 
         this.DecodeJpegData(stream, stripHeight, pixels, cancellationToken);
 

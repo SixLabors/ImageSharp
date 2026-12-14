@@ -1071,6 +1071,28 @@ public class TiffDecoderTests : TiffDecoderBaseTester
     }
 
     /// <summary>
+    /// Canon CR2 raws are old-JPEG TIFFs whose single strip starts directly with the JPEG
+    /// SOI marker and carries no JPEGInterchangeFormat tag (#2665).
+    /// </summary>
+    /// <typeparam name="TPixel">The pixel format of the image.</typeparam>
+    /// <param name="provider">The CR2 fixture.</param>
+    [Theory]
+    [WithFile(OldJpegCompressedCr2, PixelTypes.Rgba32)]
+    public void TiffDecoder_CanDecode_OldJpegCompressionCr2<TPixel>(TestImageProvider<TPixel> provider)
+        where TPixel : unmanaged, IPixel<TPixel>
+    {
+        DecoderOptions decoderOptions = new(Configuration.Default)
+        {
+            MaxFrames = 1
+        };
+        using Image<TPixel> image = provider.GetImage(TiffDecoder.Instance, decoderOptions);
+
+        // The IFD reports the unrotated canvas; the embedded JPEG is stored rotated.
+        Assert.Equal(5184, image.Width);
+        Assert.Equal(3456, image.Height);
+    }
+
+    /// <summary>
     /// Checks nested WebP output against an independent decoder across integer, floating and associated pixel formats.
     /// </summary>
     /// <typeparam name="TPixel">The requested output pixel format.</typeparam>

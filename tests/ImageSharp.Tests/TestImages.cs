@@ -1149,6 +1149,7 @@ public static class TestImages
         public const string RgbOldJpegCompressed3 = "Tiff/OldJpegCompression3.tiff";
         public const string RgbOldJpegCompressedGray = "Tiff/OldJpegCompressionGray.tiff";
         public const string YCbCrOldJpegCompressed = "Tiff/YCbCrOldJpegCompressed.tiff";
+        public const string OldJpegCompressedCr2 = "Tiff/Berries.cr2";
         public const string RgbWithStripsJpegCompressed = "Tiff/rgb_jpegcompressed_stripped.tiff";
         public const string RgbJpegCompressedNoJpegTable = "Tiff/rgb_jpegcompressed_nojpegtable.tiff";
         public const string RgbLzwPredictor = "Tiff/rgb_lzw_predictor.tiff";

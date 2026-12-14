@@ -687,11 +687,9 @@ internal static class TiffDecoderOptionsParser
                 break;
 
             case TiffCompression.OldJpeg:
-                if (!options.OldJpegCompressionStartOfImageMarker.HasValue)
-                {
-                    return Unsupported("Missing SOI marker offset for tiff with old jpeg compression", out message);
-                }
-
+                // Without the JPEGInterchangeFormat tag the strip or tile data starts directly
+                // with the JPEG SOI marker (e.g. Canon CR2 raws embed a single old-style JPEG
+                // stream); the decompressor then reads from the strip's own offset.
                 if (options.PlanarConfiguration is TiffPlanarConfiguration.Planar)
                 {
                     // The nested decoder writes complete pixels; the planar path requires separate raw channel samples.

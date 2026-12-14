@@ -586,6 +586,7 @@ internal static class AotCompilerTools
         AotCompileVectorizedResampler<TPixel, BicubicResampler>();
         AotCompileVectorizedResampler<TPixel, BoxResampler>();
         AotCompileVectorizedResampler<TPixel, CubicResampler>();
+        AotCompileVectorizedResampler<TPixel, KaiserResampler>();
         AotCompileVectorizedResampler<TPixel, LanczosResampler>();
         AotCompileResampler<TPixel, NearestNeighborResampler>();
         AotCompileVectorizedResampler<TPixel, TriangleResampler>();

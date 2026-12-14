@@ -136,6 +136,70 @@ internal static class Vector128_
     }
 
     /// <summary>
+    /// Approximates the zeroth-order modified Bessel function of the first kind, <c>I0(x)</c>,
+    /// across four single-precision lanes.
+    /// </summary>
+    /// <param name="value">The input values.</param>
+    /// <returns>The approximate values of <c>I0(value)</c>, matching <see cref="Numerics.BesselI0(float)"/>.</returns>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public static Vector128<float> BesselI0(Vector128<float> value)
+    {
+        Vector128<float> ax = Vector128.Abs(value);
+        Vector128<float> threshold = Vector128.Create(Numerics.BesselI0Threshold);
+        Vector128<float> isSmall = Vector128.LessThanOrEqual(ax, threshold);
+
+        Vector128<float> smallResult = default;
+        bool hasSmall = isSmall.AsInt32() != Vector128<int>.Zero;
+        if (hasSmall)
+        {
+            // Abramowitz & Stegun 9.8.1 for |x| <= 3.75 with y = (|x| / 3.75)^2.
+            Vector128<float> scaled = ax * Vector128.Create(Numerics.BesselI0InverseThreshold);
+            Vector128<float> y = scaled * scaled;
+            smallResult = Vector128.MultiplyAddEstimate(
+                Vector128.Create(Numerics.BesselI0SmallC6),
+                y,
+                Vector128.Create(Numerics.BesselI0SmallC5));
+
+            smallResult = Vector128.MultiplyAddEstimate(smallResult, y, Vector128.Create(Numerics.BesselI0SmallC4));
+            smallResult = Vector128.MultiplyAddEstimate(smallResult, y, Vector128.Create(Numerics.BesselI0SmallC3));
+            smallResult = Vector128.MultiplyAddEstimate(smallResult, y, Vector128.Create(Numerics.BesselI0SmallC2));
+            smallResult = Vector128.MultiplyAddEstimate(smallResult, y, Vector128.Create(Numerics.BesselI0SmallC1));
+            smallResult = Vector128.MultiplyAddEstimate(smallResult, y, Vector128<float>.One);
+
+            if (isSmall.AsInt32() == Vector128<int>.AllBitsSet)
+            {
+                return smallResult;
+            }
+        }
+
+        // Abramowitz & Stegun 9.8.2 for |x| > 3.75 with z = 3.75 / |x|.
+        // Substitute threshold on small lanes before dividing and taking Sqrt so discarded lanes stay finite.
+        // Map +Infinity explicitly to +Infinity to prevent Exp(+Inf) * (P(0) / Sqrt(+Inf)) = +Inf * 0 = NaN.
+        Vector128<float> safeAx = Vector128.ConditionalSelect(isSmall, threshold, ax);
+        Vector128<float> z = threshold / safeAx;
+        Vector128<float> poly = Vector128.MultiplyAddEstimate(
+            Vector128.Create(Numerics.BesselI0LargeC8),
+            z,
+            Vector128.Create(Numerics.BesselI0LargeC7));
+
+        poly = Vector128.MultiplyAddEstimate(poly, z, Vector128.Create(Numerics.BesselI0LargeC6));
+        poly = Vector128.MultiplyAddEstimate(poly, z, Vector128.Create(Numerics.BesselI0LargeC5));
+        poly = Vector128.MultiplyAddEstimate(poly, z, Vector128.Create(Numerics.BesselI0LargeC4));
+        poly = Vector128.MultiplyAddEstimate(poly, z, Vector128.Create(Numerics.BesselI0LargeC3));
+        poly = Vector128.MultiplyAddEstimate(poly, z, Vector128.Create(Numerics.BesselI0LargeC2));
+        poly = Vector128.MultiplyAddEstimate(poly, z, Vector128.Create(Numerics.BesselI0LargeC1));
+        poly = Vector128.MultiplyAddEstimate(poly, z, Vector128.Create(Numerics.BesselI0LargeC0));
+
+        Vector128<float> largeResult = Exp(safeAx) * (poly / Vector128.Sqrt(safeAx));
+        largeResult = Vector128.ConditionalSelect(
+            Vector128.Equals(ax, Vector128.Create(float.PositiveInfinity)),
+            Vector128.Create(float.PositiveInfinity),
+            largeResult);
+
+        return hasSmall ? Vector128.ConditionalSelect(isSmall, smallResult, largeResult) : largeResult;
+    }
+
+    /// <summary>
     /// Approximates base-two logarithms in single-precision SIMD lanes.
     /// </summary>
     /// <param name="value">The positive, normal and finite values.</param>

@@ -4,6 +4,7 @@
 using System.Numerics;
 using System.Runtime.InteropServices;
 using System.Runtime.Intrinsics;
+using SixLabors.ImageSharp.Common.Helpers;
 using SixLabors.ImageSharp.Tests.TestUtilities;
 
 namespace SixLabors.ImageSharp.Tests.Helpers;
@@ -322,5 +323,118 @@ public class NumericsTests
             // Alpha is the divisor and must still survive each SIMD width without any floating-point transformation.
             Assert.Equal(BitConverter.SingleToInt32Bits(expected[i].W), BitConverter.SingleToInt32Bits(source[i].W));
         }
+    }
+
+    /// <summary>
+    /// Verifies that <see cref="Numerics.BesselI0(float)"/> and its SIMD overloads match the exact power series
+    /// and produce identical results per lane across hardware feature sets.
+    /// </summary>
+    [Fact]
+    public void BesselI0MatchesSeriesAndVectorized()
+        => FeatureTestRunner.RunWithHwIntrinsicsFeature(
+            ValidateBesselI0,
+            HwIntrinsics.AllowAll | HwIntrinsics.DisableAVX512F | HwIntrinsics.DisableAVX | HwIntrinsics.DisableHWIntrinsic);
+
+    /// <summary>
+    /// Runs scalar and SIMD <c>BesselI0</c> assertions across small, large, mixed, overflow, infinite, and NaN lanes.
+    /// </summary>
+    private static void ValidateBesselI0()
+    {
+        Assert.Equal(1F, Numerics.BesselI0(0F));
+        Assert.Equal(float.PositiveInfinity, Numerics.BesselI0(100F));
+        Assert.Equal(float.PositiveInfinity, Numerics.BesselI0(-100F));
+        Assert.Equal(float.PositiveInfinity, Numerics.BesselI0(float.MaxValue));
+        Assert.Equal(float.PositiveInfinity, Numerics.BesselI0(float.PositiveInfinity));
+        Assert.Equal(float.PositiveInfinity, Numerics.BesselI0(float.NegativeInfinity));
+        Assert.True(float.IsNaN(Numerics.BesselI0(float.NaN)));
+
+        // Cover all-small (|x| <= 3.75), all-large (|x| > 3.75), and mixed vectors including overflow, +/-Inf, and NaN.
+        float[][] sampleGroups =
+        [
+            [0F, -0.25F, 0.5F, -1F, 1.5F, -2F, 2.5F, -3F, 3.25F, -3.5F, 3.7F, -3.75F, 0.1F, -0.75F, 1.9F, -3.75F],
+            [3.76F, -4F, 5F, -6.5F, 8F, -10F, 12F, -14F, 18F, -22F, 26F, -30F, 35F, -40F, 50F, -60F],
+            [0F, -1.5F, 3.75F, -3.76F, 4F, -6.5F, 100F, -100F, float.PositiveInfinity, float.NegativeInfinity, float.NaN, float.MaxValue, 2F, 8F, 15F, -3.75F],
+        ];
+
+        foreach (float[] values in sampleGroups)
+        {
+            Vector512<float> v512 = Vector512_.BesselI0(Vector512.Create(values));
+            for (int i = 0; i < 16; i++)
+            {
+                AssertBesselI0Lane(values[i], v512.GetElement(i));
+            }
+
+            for (int offset = 0; offset < 16; offset += 8)
+            {
+                Vector256<float> v256 = Vector256_.BesselI0(Vector256.Create(values.AsSpan(offset, 8)));
+                for (int i = 0; i < 8; i++)
+                {
+                    AssertBesselI0Lane(values[offset + i], v256.GetElement(i));
+                }
+            }
+
+            for (int offset = 0; offset < 16; offset += 4)
+            {
+                Vector128<float> v128 = Vector128_.BesselI0(Vector128.Create(values.AsSpan(offset, 4)));
+                for (int i = 0; i < 4; i++)
+                {
+                    AssertBesselI0Lane(values[offset + i], v128.GetElement(i));
+                }
+            }
+        }
+    }
+
+    /// <summary>
+    /// Asserts that one SIMD lane of <c>BesselI0</c> equals the scalar result and agrees with the exact power series.
+    /// </summary>
+    /// <param name="input">The input value.</param>
+    /// <param name="vectorActual">The SIMD lane result.</param>
+    private static void AssertBesselI0Lane(float input, float vectorActual)
+    {
+        float scalarActual = Numerics.BesselI0(input);
+        if (float.IsNaN(input))
+        {
+            Assert.True(float.IsNaN(scalarActual));
+            Assert.True(float.IsNaN(vectorActual));
+            return;
+        }
+
+        if (float.IsInfinity(input) || MathF.Abs(input) >= 92F)
+        {
+            Assert.Equal(float.PositiveInfinity, scalarActual);
+            Assert.Equal(float.PositiveInfinity, vectorActual);
+            return;
+        }
+
+        double expected = ExactBesselI0(input);
+
+        // Numerics.Exp computes Exp2(x * InverseLogTwo) in binary32, so exponent rounding scales relative error by ~|x| * 1e-7.
+        double seriesTolerance = Math.Max(1e-6D, expected * (2e-6D + (Math.Abs(input) * 1e-7D)));
+        Assert.InRange(Math.Abs(scalarActual - expected), 0D, seriesTolerance);
+        Assert.Equal(scalarActual, vectorActual);
+    }
+
+    /// <summary>
+    /// Computes <c>I0(x)</c> in double precision via its exact power series as an independent test oracle.
+    /// </summary>
+    /// <param name="x">The input value.</param>
+    /// <returns>The exact double-precision value of <c>I0(x)</c>.</returns>
+    private static double ExactBesselI0(double x)
+    {
+        double sum = 1D;
+        double term = 1D;
+        double quarterXSquared = 0.25D * x * x;
+
+        for (int k = 1; k < 256; k++)
+        {
+            term *= quarterXSquared / ((double)k * k);
+            sum += term;
+            if (term <= sum * 1e-16D)
+            {
+                break;
+            }
+        }
+
+        return sum;
     }
 }

@@ -244,6 +244,50 @@ internal static partial class TransformSampling
     }
 
     /// <summary>
+    /// Samples one pixel directly from <paramref name="source"/> at the supplied edge coordinates.
+    /// </summary>
+    /// <typeparam name="TPixel">The source pixel format.</typeparam>
+    /// <typeparam name="TResampler">The resampler type.</typeparam>
+    /// <typeparam name="TWeights">The weight operator.</typeparam>
+    /// <param name="source">The source pixel buffer.</param>
+    /// <param name="bounds">The source rectangle.</param>
+    /// <param name="sampler">The resampler.</param>
+    /// <param name="edgeX">The source horizontal coordinate measured from the image edge.</param>
+    /// <param name="edgeY">The source vertical coordinate measured from the image edge.</param>
+    /// <param name="filter">The filter scale and radius for this position.</param>
+    /// <param name="borderWrapModeX">The horizontal border wrapping mode.</param>
+    /// <param name="borderWrapModeY">The vertical border wrapping mode.</param>
+    /// <param name="weights">Worker scratch space for filter weights.</param>
+    /// <returns>The sampled color in associated RGBA.</returns>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public static Vector4 SampleDirect<TPixel, TResampler, TWeights>(
+        Buffer2D<TPixel> source,
+        Rectangle bounds,
+        in TResampler sampler,
+        double edgeX,
+        double edgeY,
+        in SamplingFilter filter,
+        BorderWrappingMode borderWrapModeX,
+        BorderWrappingMode borderWrapModeY,
+        Span<float> weights)
+        where TPixel : unmanaged, IPixel<TPixel>
+        where TResampler : struct, IResampler
+        where TWeights : struct, IWeightOperator<TResampler>
+        => SampleDirect<TPixel, TResampler, TWeights>(
+            source,
+            false,
+            [],
+            0,
+            bounds,
+            in sampler,
+            edgeX,
+            edgeY,
+            in filter,
+            borderWrapModeX,
+            borderWrapModeY,
+            weights);
+
+    /// <summary>
     /// Samples the source directly when the pre-converted strip buffer cannot hold the source region.
     /// </summary>
     /// <typeparam name="TPixel">The source pixel format.</typeparam>

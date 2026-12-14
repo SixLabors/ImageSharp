@@ -368,20 +368,20 @@ public sealed class Image<TPixel> : Image
     /// <summary>
     /// Returns a copy of the image in the given pixel format.
     /// </summary>
-    /// <typeparam name="TPixelTo">The pixel format.</typeparam>
+    /// <typeparam name="TPixelTarget">The pixel format.</typeparam>
     /// <param name="configuration">The configuration providing initialization code which allows extending the library.</param>
-    /// <returns>The <see cref="Image{TPixelTo}"/>.</returns>
-    public override Image<TPixelTo> CloneAs<TPixelTo>(Configuration configuration)
+    /// <returns>The <see cref="Image{TPixelTarget}"/>.</returns>
+    public override Image<TPixelTarget> CloneAs<TPixelTarget>(Configuration configuration)
     {
         this.EnsureNotDisposed();
 
-        ImageFrame<TPixelTo>[] clonedFrames = new ImageFrame<TPixelTo>[this.frames.Count];
+        ImageFrame<TPixelTarget>[] clonedFrames = new ImageFrame<TPixelTarget>[this.frames.Count];
         for (int i = 0; i < clonedFrames.Length; i++)
         {
-            clonedFrames[i] = this.frames[i].CloneAs<TPixelTo>(configuration);
+            clonedFrames[i] = this.frames[i].CloneAs<TPixelTarget>(configuration);
         }
 
-        return new Image<TPixelTo>(configuration, this.Metadata.DeepClone(), clonedFrames);
+        return new Image<TPixelTarget>(configuration, this.Metadata.DeepClone(), clonedFrames);
     }
 
     /// <inheritdoc/>

@@ -41,17 +41,17 @@ internal sealed class TiffRgb16Writer<TPixel> : TiffCompositeColorWriter<TPixel>
     public override int BitsPerPixel { get; }
 
     /// <inheritdoc />
-    protected override void EncodePixels<TPixelFrom>(ReadOnlySpan<TPixelFrom> source, Span<byte> destination)
+    protected override void EncodePixels<TPixelSource>(ReadOnlySpan<TPixelSource> source, Span<byte> destination)
     {
         // The TIFF header declares the host byte order. Bulk pixel conversion writes 16-bit components directly into the strip.
         // RGB output omits alpha; RGBA output uses the straight alpha representation of Rgba64.
         if (this.BitsPerPixel == 48)
         {
-            PixelOperations<TPixelFrom>.Instance.ToRgb48Bytes(this.Configuration, source, destination, source.Length);
+            PixelOperations<TPixelSource>.Instance.ToRgb48Bytes(this.Configuration, source, destination, source.Length);
         }
         else
         {
-            PixelOperations<TPixelFrom>.Instance.ToRgba64Bytes(this.Configuration, source, destination, source.Length);
+            PixelOperations<TPixelSource>.Instance.ToRgba64Bytes(this.Configuration, source, destination, source.Length);
         }
     }
 }

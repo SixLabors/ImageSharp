@@ -117,9 +117,9 @@ public partial struct Bgra32P
         }
 
         /// <inheritdoc />
-        public override void From<TPixelFrom>(Configuration configuration, ReadOnlySpan<TPixelFrom> source, Span<Bgra32P> destination)
+        public override void From<TPixelSource>(Configuration configuration, ReadOnlySpan<TPixelSource> source, Span<Bgra32P> destination)
         {
-            PixelOperations<TPixelFrom>.Instance.ToBgra32P(configuration, source, destination.Slice(0, source.Length));
+            PixelOperations<TPixelSource>.Instance.ToBgra32P(configuration, source, destination.Slice(0, source.Length));
         }
     }
 }

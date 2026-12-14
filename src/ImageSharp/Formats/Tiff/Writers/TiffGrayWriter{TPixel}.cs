@@ -44,9 +44,9 @@ internal sealed class TiffGrayWriter<TPixel> : TiffCompositeColorWriter<TPixel>
     public override int BitsPerPixel => 8;
 
     /// <inheritdoc />
-    protected override void EncodePixels<TPixelFrom>(ReadOnlySpan<TPixelFrom> source, Span<byte> destination)
+    protected override void EncodePixels<TPixelSource>(ReadOnlySpan<TPixelSource> source, Span<byte> destination)
     {
-        PixelOperations<TPixelFrom>.Instance.ToL8Bytes(this.Configuration, source, destination, source.Length);
+        PixelOperations<TPixelSource>.Instance.ToL8Bytes(this.Configuration, source, destination, source.Length);
 
         // WhiteIsZero stores 255 minus the grayscale code. Complement after packing so inversion adds no intermediate rounding.
         if (this.whiteIsZero)

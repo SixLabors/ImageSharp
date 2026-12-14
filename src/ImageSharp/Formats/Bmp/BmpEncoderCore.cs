@@ -591,8 +591,8 @@ internal sealed class BmpEncoderCore
     /// <summary>
     /// Writes bottom-up direct-color rows in the requested BMP sample layout.
     /// </summary>
-    /// <typeparam name="TPixelFrom">The source pixel format.</typeparam>
-    /// <typeparam name="TPixelTo">The packed BMP sample format.</typeparam>
+    /// <typeparam name="TPixelSource">The source pixel format.</typeparam>
+    /// <typeparam name="TPixelTarget">The packed BMP sample format.</typeparam>
     /// <param name="configuration">The pixel conversion configuration.</param>
     /// <param name="stream">The destination stream.</param>
     /// <param name="pixels">The source pixels, which remain unchanged.</param>
@@ -603,28 +603,28 @@ internal sealed class BmpEncoderCore
     /// high bit of a 16-bit pixel.
     /// </param>
     /// <param name="cancellationToken">The token to monitor for cancellation requests.</param>
-    private void WriteDirectColorPixels<TPixelFrom, TPixelTo>(
+    private void WriteDirectColorPixels<TPixelSource, TPixelTarget>(
         Configuration configuration,
         Stream stream,
-        Buffer2D<TPixelFrom> pixels,
+        Buffer2D<TPixelSource> pixels,
         ColorProfileConverter? converter,
         bool replaceTransparent,
         bool clearUnusedAlpha,
         CancellationToken cancellationToken)
-        where TPixelFrom : unmanaged, IPixel<TPixelFrom>
-        where TPixelTo : unmanaged, IPixel<TPixelTo>
+        where TPixelSource : unmanaged, IPixel<TPixelSource>
+        where TPixelTarget : unmanaged, IPixel<TPixelTarget>
     {
         int width = pixels.Width;
-        int bytesPerPixel = Unsafe.SizeOf<TPixelTo>();
+        int bytesPerPixel = Unsafe.SizeOf<TPixelTarget>();
         using IMemoryOwner<byte> row = this.AllocateRow(width * bytesPerPixel);
         Span<byte> rowSpan = row.GetSpan();
-        Span<TPixelTo> packedRow = MemoryMarshal.Cast<byte, TPixelTo>(rowSpan[..(width * bytesPerPixel)]);
+        Span<TPixelTarget> packedRow = MemoryMarshal.Cast<byte, TPixelTarget>(rowSpan[..(width * bytesPerPixel)]);
 
         // A 32-bit pixel is one little-endian uint with the fourth byte in bits 24..31, so an AND with 0x00FFFFFF clears
         // that byte. A 16-bit pixel is one little-endian ushort with alpha in bit 15, so an AND with 0x7FFF clears it.
         Span<byte> packedBytes = rowSpan[..(width * bytesPerPixel)];
-        PixelOperations<TPixelTo> pixelOperations = PixelOperations<TPixelTo>.Instance;
-        PixelOperations<TPixelFrom> sourceOperations = PixelOperations<TPixelFrom>.Instance;
+        PixelOperations<TPixelTarget> pixelOperations = PixelOperations<TPixelTarget>.Instance;
+        PixelOperations<TPixelSource> sourceOperations = PixelOperations<TPixelSource>.Instance;
 
         // The destination's bulk From operation delegates to the existing BGR, BGRA, Bgra5551 or Bgr565 source packer.
         // Keep alignment padding outside the pixel span, and allocate no ICC scratch for unchanged output.

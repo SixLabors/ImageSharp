@@ -33,7 +33,7 @@ public abstract class PixelBlender<TPixel>
     /// <summary>
     /// Blends 2 rows together
     /// </summary>
-    /// <typeparam name="TPixelSrc">the pixel format of the source span</typeparam>
+    /// <typeparam name="TPixelSource">the pixel format of the source span</typeparam>
     /// <param name="configuration"><see cref="Configuration"/> to use internally</param>
     /// <param name="destination">the destination span</param>
     /// <param name="background">the background span</param>
@@ -42,13 +42,13 @@ public abstract class PixelBlender<TPixel>
     /// A value between 0 and 1 indicating the weight of the second source vector.
     /// At amount = 0, "background" is returned, at amount = 1, "source" is returned.
     /// </param>
-    public void Blend<TPixelSrc>(
+    public void Blend<TPixelSource>(
         Configuration configuration,
         Span<TPixel> destination,
         ReadOnlySpan<TPixel> background,
-        ReadOnlySpan<TPixelSrc> source,
+        ReadOnlySpan<TPixelSource> source,
         float amount)
-        where TPixelSrc : unmanaged, IPixel<TPixelSrc>
+        where TPixelSource : unmanaged, IPixel<TPixelSource>
     {
         int maxLength = destination.Length;
         Guard.MustBeGreaterThanOrEqualTo(background.Length, maxLength, nameof(background.Length));
@@ -68,7 +68,7 @@ public abstract class PixelBlender<TPixel>
     /// <summary>
     /// Blends 2 rows together using caller-provided temporary vector scratch.
     /// </summary>
-    /// <typeparam name="TPixelSrc">the pixel format of the source span</typeparam>
+    /// <typeparam name="TPixelSource">the pixel format of the source span</typeparam>
     /// <param name="configuration"><see cref="Configuration"/> to use internally</param>
     /// <param name="destination">the destination span</param>
     /// <param name="background">the background span</param>
@@ -78,14 +78,14 @@ public abstract class PixelBlender<TPixel>
     /// At amount = 0, "background" is returned, at amount = 1, "source" is returned.
     /// </param>
     /// <param name="workingBuffer">Reusable temporary vector scratch with capacity for at least 3 rows.</param>
-    public void Blend<TPixelSrc>(
+    public void Blend<TPixelSource>(
         Configuration configuration,
         Span<TPixel> destination,
         ReadOnlySpan<TPixel> background,
-        ReadOnlySpan<TPixelSrc> source,
+        ReadOnlySpan<TPixelSource> source,
         float amount,
         Span<Vector4> workingBuffer)
-        where TPixelSrc : unmanaged, IPixel<TPixelSrc>
+        where TPixelSource : unmanaged, IPixel<TPixelSource>
     {
         int maxLength = destination.Length;
         Guard.MustBeGreaterThanOrEqualTo(background.Length, maxLength, nameof(background.Length));
@@ -175,7 +175,7 @@ public abstract class PixelBlender<TPixel>
     /// <summary>
     /// Blends 2 rows together with per-pixel coverage.
     /// </summary>
-    /// <typeparam name="TPixelSrc">the pixel format of the source span</typeparam>
+    /// <typeparam name="TPixelSource">the pixel format of the source span</typeparam>
     /// <param name="configuration"><see cref="Configuration"/> to use internally</param>
     /// <param name="destination">the destination span</param>
     /// <param name="background">the background span</param>
@@ -185,14 +185,14 @@ public abstract class PixelBlender<TPixel>
     /// At amount = 0, "background" is returned, at amount = 1, "source" is returned.
     /// </param>
     /// <param name="coverage">A span with coverage values between 0 and 1.</param>
-    public void BlendWithCoverage<TPixelSrc>(
+    public void BlendWithCoverage<TPixelSource>(
         Configuration configuration,
         Span<TPixel> destination,
         ReadOnlySpan<TPixel> background,
-        ReadOnlySpan<TPixelSrc> source,
+        ReadOnlySpan<TPixelSource> source,
         float amount,
         ReadOnlySpan<float> coverage)
-        where TPixelSrc : unmanaged, IPixel<TPixelSrc>
+        where TPixelSource : unmanaged, IPixel<TPixelSource>
     {
         int maxLength = destination.Length;
         Guard.MustBeGreaterThanOrEqualTo(background.Length, maxLength, nameof(background.Length));
@@ -214,7 +214,7 @@ public abstract class PixelBlender<TPixel>
     /// <summary>
     /// Blends 2 rows together with per-pixel coverage using caller-provided temporary vector scratch.
     /// </summary>
-    /// <typeparam name="TPixelSrc">the pixel format of the source span</typeparam>
+    /// <typeparam name="TPixelSource">the pixel format of the source span</typeparam>
     /// <param name="configuration"><see cref="Configuration"/> to use internally</param>
     /// <param name="destination">the destination span</param>
     /// <param name="background">the background span</param>
@@ -225,15 +225,15 @@ public abstract class PixelBlender<TPixel>
     /// </param>
     /// <param name="coverage">A span with coverage values between 0 and 1.</param>
     /// <param name="workingBuffer">Reusable temporary vector scratch with capacity for at least 3 rows.</param>
-    public void BlendWithCoverage<TPixelSrc>(
+    public void BlendWithCoverage<TPixelSource>(
         Configuration configuration,
         Span<TPixel> destination,
         ReadOnlySpan<TPixel> background,
-        ReadOnlySpan<TPixelSrc> source,
+        ReadOnlySpan<TPixelSource> source,
         float amount,
         ReadOnlySpan<float> coverage,
         Span<Vector4> workingBuffer)
-        where TPixelSrc : unmanaged, IPixel<TPixelSrc>
+        where TPixelSource : unmanaged, IPixel<TPixelSource>
     {
         int maxLength = destination.Length;
         Guard.MustBeGreaterThanOrEqualTo(background.Length, maxLength, nameof(background.Length));
@@ -371,7 +371,7 @@ public abstract class PixelBlender<TPixel>
     /// <summary>
     /// Blends 2 rows together
     /// </summary>
-    /// <typeparam name="TPixelSrc">the pixel format of the source span</typeparam>
+    /// <typeparam name="TPixelSource">the pixel format of the source span</typeparam>
     /// <param name="configuration"><see cref="Configuration"/> to use internally</param>
     /// <param name="destination">the destination span</param>
     /// <param name="background">the background span</param>
@@ -380,13 +380,13 @@ public abstract class PixelBlender<TPixel>
     /// A span with values between 0 and 1 indicating the weight of the second source vector.
     /// At amount = 0, "background" is returned, at amount = 1, "source" is returned.
     /// </param>
-    public void Blend<TPixelSrc>(
+    public void Blend<TPixelSource>(
         Configuration configuration,
         Span<TPixel> destination,
         ReadOnlySpan<TPixel> background,
-        ReadOnlySpan<TPixelSrc> source,
+        ReadOnlySpan<TPixelSource> source,
         ReadOnlySpan<float> amount)
-        where TPixelSrc : unmanaged, IPixel<TPixelSrc>
+        where TPixelSource : unmanaged, IPixel<TPixelSource>
     {
         int maxLength = destination.Length;
         Guard.MustBeGreaterThanOrEqualTo(background.Length, maxLength, nameof(background.Length));
@@ -438,7 +438,7 @@ public abstract class PixelBlender<TPixel>
     /// <summary>
     /// Blends 2 rows together using caller-provided temporary vector scratch.
     /// </summary>
-    /// <typeparam name="TPixelSrc">the pixel format of the source span</typeparam>
+    /// <typeparam name="TPixelSource">the pixel format of the source span</typeparam>
     /// <param name="configuration"><see cref="Configuration"/> to use internally</param>
     /// <param name="destination">the destination span</param>
     /// <param name="background">the background span</param>
@@ -448,14 +448,14 @@ public abstract class PixelBlender<TPixel>
     /// At amount = 0, "background" is returned, at amount = 1, "source" is returned.
     /// </param>
     /// <param name="workingBuffer">Reusable temporary vector scratch with capacity for at least 3 rows.</param>
-    public void Blend<TPixelSrc>(
+    public void Blend<TPixelSource>(
         Configuration configuration,
         Span<TPixel> destination,
         ReadOnlySpan<TPixel> background,
-        ReadOnlySpan<TPixelSrc> source,
+        ReadOnlySpan<TPixelSource> source,
         ReadOnlySpan<float> amount,
         Span<Vector4> workingBuffer)
-        where TPixelSrc : unmanaged, IPixel<TPixelSrc>
+        where TPixelSource : unmanaged, IPixel<TPixelSource>
     {
         int maxLength = destination.Length;
         Guard.MustBeGreaterThanOrEqualTo(background.Length, maxLength, nameof(background.Length));
@@ -557,7 +557,7 @@ public abstract class PixelBlender<TPixel>
     /// <summary>
     /// Blends 2 rows together with per-pixel coverage.
     /// </summary>
-    /// <typeparam name="TPixelSrc">the pixel format of the source span</typeparam>
+    /// <typeparam name="TPixelSource">the pixel format of the source span</typeparam>
     /// <param name="configuration"><see cref="Configuration"/> to use internally</param>
     /// <param name="destination">the destination span</param>
     /// <param name="background">the background span</param>
@@ -567,14 +567,14 @@ public abstract class PixelBlender<TPixel>
     /// At amount = 0, "background" is returned, at amount = 1, "source" is returned.
     /// </param>
     /// <param name="coverage">A span with coverage values between 0 and 1.</param>
-    public void BlendWithCoverage<TPixelSrc>(
+    public void BlendWithCoverage<TPixelSource>(
         Configuration configuration,
         Span<TPixel> destination,
         ReadOnlySpan<TPixel> background,
-        ReadOnlySpan<TPixelSrc> source,
+        ReadOnlySpan<TPixelSource> source,
         ReadOnlySpan<float> amount,
         ReadOnlySpan<float> coverage)
-        where TPixelSrc : unmanaged, IPixel<TPixelSrc>
+        where TPixelSource : unmanaged, IPixel<TPixelSource>
     {
         int maxLength = destination.Length;
         Guard.MustBeGreaterThanOrEqualTo(background.Length, maxLength, nameof(background.Length));
@@ -632,7 +632,7 @@ public abstract class PixelBlender<TPixel>
     /// <summary>
     /// Blends 2 rows together with per-pixel coverage using caller-provided temporary vector scratch.
     /// </summary>
-    /// <typeparam name="TPixelSrc">the pixel format of the source span</typeparam>
+    /// <typeparam name="TPixelSource">the pixel format of the source span</typeparam>
     /// <param name="configuration"><see cref="Configuration"/> to use internally</param>
     /// <param name="destination">the destination span</param>
     /// <param name="background">the background span</param>
@@ -643,15 +643,15 @@ public abstract class PixelBlender<TPixel>
     /// </param>
     /// <param name="coverage">A span with coverage values between 0 and 1.</param>
     /// <param name="workingBuffer">Reusable temporary vector scratch with capacity for at least 3 rows.</param>
-    public void BlendWithCoverage<TPixelSrc>(
+    public void BlendWithCoverage<TPixelSource>(
         Configuration configuration,
         Span<TPixel> destination,
         ReadOnlySpan<TPixel> background,
-        ReadOnlySpan<TPixelSrc> source,
+        ReadOnlySpan<TPixelSource> source,
         ReadOnlySpan<float> amount,
         ReadOnlySpan<float> coverage,
         Span<Vector4> workingBuffer)
-        where TPixelSrc : unmanaged, IPixel<TPixelSrc>
+        where TPixelSource : unmanaged, IPixel<TPixelSource>
     {
         int maxLength = destination.Length;
         Guard.MustBeGreaterThanOrEqualTo(background.Length, maxLength, nameof(background.Length));

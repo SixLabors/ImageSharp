@@ -148,42 +148,45 @@ public class DrawImageProcessor : IImageProcessor
     public int ForegroundRepeatCount { get; }
 
     /// <inheritdoc />
-    public IImageProcessor<TPixelBg> CreatePixelSpecificProcessor<TPixelBg>(Configuration configuration, Image<TPixelBg> source, Rectangle sourceRectangle)
-        where TPixelBg : unmanaged, IPixel<TPixelBg>
+    public IImageProcessor<TPixelTarget> CreatePixelSpecificProcessor<TPixelTarget>(
+        Configuration configuration,
+        Image<TPixelTarget> source,
+        Rectangle sourceRectangle)
+        where TPixelTarget : unmanaged, IPixel<TPixelTarget>
     {
-        ProcessorFactoryVisitor<TPixelBg> visitor = new(configuration, this, source);
+        ProcessorFactoryVisitor<TPixelTarget> visitor = new(configuration, this, source);
         this.ForeGround.AcceptVisitor(visitor);
         return visitor.Result ?? throw new InvalidOperationException("Failed to create draw image processor.");
     }
 
-    private class ProcessorFactoryVisitor<TPixelBg> : IImageVisitor
-        where TPixelBg : unmanaged, IPixel<TPixelBg>
+    private class ProcessorFactoryVisitor<TPixelTarget> : IImageVisitor
+        where TPixelTarget : unmanaged, IPixel<TPixelTarget>
     {
         private readonly Configuration configuration;
         private readonly DrawImageProcessor definition;
-        private readonly Image<TPixelBg> source;
+        private readonly Image<TPixelTarget> source;
 
         public ProcessorFactoryVisitor(
             Configuration configuration,
             DrawImageProcessor definition,
-            Image<TPixelBg> source)
+            Image<TPixelTarget> source)
         {
             this.configuration = configuration;
             this.definition = definition;
             this.source = source;
         }
 
-        public IImageProcessor<TPixelBg>? Result { get; private set; }
+        public IImageProcessor<TPixelTarget>? Result { get; private set; }
 
         /// <inheritdoc />
-        public void Visit<TPixelFg>(Image<TPixelFg> image)
-            where TPixelFg : unmanaged, IPixel<TPixelFg>
+        public void Visit<TPixelSource>(Image<TPixelSource> image)
+            where TPixelSource : unmanaged, IPixel<TPixelSource>
         {
-            PixelBlender<TPixelBg> blender = this.definition.ArithmeticBlend is ArithmeticBlend arithmeticBlend
-                ? PixelBlenders<TPixelBg>.GetPixelBlender(arithmeticBlend)
-                : PixelBlenders<TPixelBg>.GetPixelBlender(this.definition.ColorBlendingMode, this.definition.AlphaCompositionMode);
+            PixelBlender<TPixelTarget> blender = this.definition.ArithmeticBlend is ArithmeticBlend arithmeticBlend
+                ? PixelBlenders<TPixelTarget>.GetPixelBlender(arithmeticBlend)
+                : PixelBlenders<TPixelTarget>.GetPixelBlender(this.definition.ColorBlendingMode, this.definition.AlphaCompositionMode);
 
-            this.Result = new DrawImageProcessor<TPixelBg, TPixelFg>(
+            this.Result = new DrawImageProcessor<TPixelTarget, TPixelSource>(
                 this.configuration,
                 image,
                 this.source,

@@ -64,11 +64,11 @@ internal abstract class TiffCompositeColorWriter<TPixel> : TiffBaseColorWriter<T
     /// Unchanged rows use the frame's TPixel format. ICC conversion and transparent-pixel clearing use RgbaVector rows.
     /// Keep those rows in floating point until final packing. Converting them back to TPixel could round values before TIFF sample packing.
     /// </remarks>
-    /// <typeparam name="TPixelFrom">The pixel format of the row supplied to the packer.</typeparam>
+    /// <typeparam name="TPixelSource">The pixel format of the row supplied to the packer.</typeparam>
     /// <param name="source">The source pixels in their declared alpha representation.</param>
     /// <param name="destination">The output storage for all samples in source.</param>
-    protected abstract void EncodePixels<TPixelFrom>(ReadOnlySpan<TPixelFrom> source, Span<byte> destination)
-        where TPixelFrom : unmanaged, IPixel<TPixelFrom>;
+    protected abstract void EncodePixels<TPixelSource>(ReadOnlySpan<TPixelSource> source, Span<byte> destination)
+        where TPixelSource : unmanaged, IPixel<TPixelSource>;
 
     /// <inheritdoc />
     protected override void EncodeStrip(int y, int height, TiffBaseCompressor compressor)

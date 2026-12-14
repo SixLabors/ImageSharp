@@ -26,7 +26,7 @@ namespace SixLabors.ImageSharp;
 /// <para>
 /// Pixel-buffer interop and bulk pixel conversion operate on pixel types directly.
 /// <see cref="Image.WrapMemory{TPixel}(Memory{TPixel}, int, int)"/> wraps existing compatible pixel memory without copying the pixel data.
-/// <see cref="PixelOperations{TPixel}.From{TPixelFrom}(Configuration, ReadOnlySpan{TPixelFrom}, Span{TPixel})"/>
+/// <see cref="PixelOperations{TPixel}.From{TPixelSource}(Configuration, ReadOnlySpan{TPixelSource}, Span{TPixel})"/>
 /// converts pixel buffers between pixel formats without converting each pixel through <see cref="Color"/>.
 /// </para>
 /// </remarks>

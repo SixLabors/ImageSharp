@@ -42,17 +42,17 @@ internal sealed class TiffRgb32Writer<TPixel> : TiffCompositeColorWriter<TPixel>
     public override int BitsPerPixel { get; }
 
     /// <inheritdoc />
-    protected override void EncodePixels<TPixelFrom>(ReadOnlySpan<TPixelFrom> source, Span<byte> destination)
+    protected override void EncodePixels<TPixelSource>(ReadOnlySpan<TPixelSource> source, Span<byte> destination)
     {
         // The TIFF header declares the host byte order. Bulk pixel conversion writes 32-bit integer components directly into the strip.
         // These layouts use Rgb96 or Rgba128, not the floating-point layouts with the same total bit depth.
         if (this.BitsPerPixel == 96)
         {
-            PixelOperations<TPixelFrom>.Instance.To(this.Configuration, source, MemoryMarshal.Cast<byte, Rgb96>(destination));
+            PixelOperations<TPixelSource>.Instance.To(this.Configuration, source, MemoryMarshal.Cast<byte, Rgb96>(destination));
         }
         else
         {
-            PixelOperations<TPixelFrom>.Instance.To(this.Configuration, source, MemoryMarshal.Cast<byte, Rgba128>(destination));
+            PixelOperations<TPixelSource>.Instance.To(this.Configuration, source, MemoryMarshal.Cast<byte, Rgba128>(destination));
         }
     }
 }

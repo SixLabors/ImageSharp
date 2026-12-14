@@ -545,18 +545,18 @@ public partial class PixelOperations<TPixel>
     }
 
     /// <summary>
-    /// Bulk operation that converts <paramref name="source"/> pixels from <typeparamref name="TPixelFrom"/> format to
+    /// Bulk operation that converts <paramref name="source"/> pixels from <typeparamref name="TPixelSource"/> format to
     /// <typeparamref name="TPixel"/> destination pixels.
     /// </summary>
-    /// <typeparam name="TPixelFrom">The source pixel type.</typeparam>
+    /// <typeparam name="TPixelSource">The source pixel type.</typeparam>
     /// <param name="configuration">A <see cref="Configuration"/> to configure internal operations.</param>
-    /// <param name="source">The <see cref="ReadOnlySpan{TPixelFrom}"/> to the source pixels.</param>
+    /// <param name="source">The <see cref="ReadOnlySpan{TPixelSource}"/> to the source pixels.</param>
     /// <param name="destination">The <see cref="Span{TPixel}"/> to the destination pixels.</param>
-    public virtual void From<TPixelFrom>(
+    public virtual void From<TPixelSource>(
         Configuration configuration,
-        ReadOnlySpan<TPixelFrom> source,
+        ReadOnlySpan<TPixelSource> source,
         Span<TPixel> destination)
-        where TPixelFrom : unmanaged, IPixel<TPixelFrom>
+        where TPixelSource : unmanaged, IPixel<TPixelSource>
     {
         Guard.NotNull(configuration, nameof(configuration));
         Guard.DestinationShouldNotBeTooShort(source, destination, nameof(destination));
@@ -571,7 +571,7 @@ public partial class PixelOperations<TPixel>
 
         using IMemoryOwner<Vector4> tempVectors = configuration.MemoryAllocator.Allocate<Vector4>(sliceLength);
         Span<Vector4> vectorSpan = tempVectors.GetSpan()[..sliceLength];
-        bool sourceAssociated = TPixelFrom.GetPixelTypeInfo().AlphaRepresentation == PixelAlphaRepresentation.Associated;
+        bool sourceAssociated = TPixelSource.GetPixelTypeInfo().AlphaRepresentation == PixelAlphaRepresentation.Associated;
         bool destinationAssociated = TPixel.GetPixelTypeInfo().AlphaRepresentation == PixelAlphaRepresentation.Associated;
 
         // Retain associated vectors only when both formats store associated alpha, avoiding needless unassociation and lost precision.
@@ -581,17 +581,17 @@ public partial class PixelOperations<TPixel>
         for (int i = 0; i < numberOfSlices; i++)
         {
             int start = i * sliceLength;
-            ReadOnlySpan<TPixelFrom> s = source.Slice(start, sliceLength);
+            ReadOnlySpan<TPixelSource> s = source.Slice(start, sliceLength);
             Span<TPixel> d = destination.Slice(start, sliceLength);
 
             if (preserveAssociatedRepresentation)
             {
-                PixelOperations<TPixelFrom>.Instance.ToAssociatedScaledVector4(configuration, s, vectorSpan);
+                PixelOperations<TPixelSource>.Instance.ToAssociatedScaledVector4(configuration, s, vectorSpan);
                 this.FromAssociatedScaledVector4Destructive(configuration, vectorSpan, d);
             }
             else
             {
-                PixelOperations<TPixelFrom>.Instance.ToUnassociatedScaledVector4(configuration, s, vectorSpan);
+                PixelOperations<TPixelSource>.Instance.ToUnassociatedScaledVector4(configuration, s, vectorSpan);
                 this.FromUnassociatedScaledVector4Destructive(configuration, vectorSpan, d);
             }
         }
@@ -600,18 +600,18 @@ public partial class PixelOperations<TPixel>
         int remainder = source.Length - endOfCompleteSlices;
         if (remainder > 0)
         {
-            ReadOnlySpan<TPixelFrom> s = source[endOfCompleteSlices..];
+            ReadOnlySpan<TPixelSource> s = source[endOfCompleteSlices..];
             Span<TPixel> d = destination[endOfCompleteSlices..];
             vectorSpan = vectorSpan[..remainder];
 
             if (preserveAssociatedRepresentation)
             {
-                PixelOperations<TPixelFrom>.Instance.ToAssociatedScaledVector4(configuration, s, vectorSpan);
+                PixelOperations<TPixelSource>.Instance.ToAssociatedScaledVector4(configuration, s, vectorSpan);
                 this.FromAssociatedScaledVector4Destructive(configuration, vectorSpan, d);
             }
             else
             {
-                PixelOperations<TPixelFrom>.Instance.ToUnassociatedScaledVector4(configuration, s, vectorSpan);
+                PixelOperations<TPixelSource>.Instance.ToUnassociatedScaledVector4(configuration, s, vectorSpan);
                 this.FromUnassociatedScaledVector4Destructive(configuration, vectorSpan, d);
             }
         }
@@ -619,30 +619,30 @@ public partial class PixelOperations<TPixel>
 
     /// <summary>
     /// Bulk operation that copies the <paramref name="source"/> to <paramref name="destination"/> in
-    /// <typeparamref name="TPixelTo"/> format.
+    /// <typeparamref name="TPixelTarget"/> format.
     /// </summary>
-    /// <typeparam name="TPixelTo">The destination pixel type.</typeparam>
+    /// <typeparam name="TPixelTarget">The destination pixel type.</typeparam>
     /// <param name="configuration">A <see cref="Configuration"/> to configure internal operations.</param>
     /// <param name="source">The <see cref="ReadOnlySpan{TPixel}"/> to the source pixels.</param>
-    /// <param name="destination">The <see cref="Span{TPixelTo}"/> to the destination pixels.</param>
-    public virtual void To<TPixelTo>(
+    /// <param name="destination">The <see cref="Span{TPixelTarget}"/> to the destination pixels.</param>
+    public virtual void To<TPixelTarget>(
         Configuration configuration,
         ReadOnlySpan<TPixel> source,
-        Span<TPixelTo> destination)
-        where TPixelTo : unmanaged, IPixel<TPixelTo>
+        Span<TPixelTarget> destination)
+        where TPixelTarget : unmanaged, IPixel<TPixelTarget>
     {
         Guard.NotNull(configuration, nameof(configuration));
         Guard.DestinationShouldNotBeTooShort(source, destination, nameof(destination));
 
-        if (typeof(TPixel) == typeof(TPixelTo))
+        if (typeof(TPixel) == typeof(TPixelTarget))
         {
             // Identical formats have the same component layout and alpha representation.
             // Copy their storage directly to retain every packed component without a vector conversion.
-            MemoryMarshal.Cast<TPixel, TPixelTo>(source).CopyTo(destination);
+            MemoryMarshal.Cast<TPixel, TPixelTarget>(source).CopyTo(destination);
             return;
         }
 
-        PixelOperations<TPixelTo>.Instance.From(configuration, source, destination);
+        PixelOperations<TPixelTarget>.Instance.From(configuration, source, destination);
     }
 
     /// <summary>
@@ -807,15 +807,15 @@ public partial class PixelOperations<TPixel>
     /// <summary>
     /// Converts associated source pixels to an unassociated destination format.
     /// </summary>
-    /// <typeparam name="TPixelTo">The destination pixel format.</typeparam>
+    /// <typeparam name="TPixelTarget">The destination pixel format.</typeparam>
     /// <param name="configuration">The configuration.</param>
     /// <param name="source">The source pixels.</param>
     /// <param name="destination">The destination pixels.</param>
-    private void ConvertToUnassociated<TPixelTo>(
+    private void ConvertToUnassociated<TPixelTarget>(
         Configuration configuration,
         ReadOnlySpan<TPixel> source,
-        Span<TPixelTo> destination)
-        where TPixelTo : unmanaged, IPixel<TPixelTo>
+        Span<TPixelTarget> destination)
+        where TPixelTarget : unmanaged, IPixel<TPixelTarget>
     {
         Guard.NotNull(configuration, nameof(configuration));
         Guard.DestinationShouldNotBeTooShort(source, destination, nameof(destination));
@@ -830,7 +830,7 @@ public partial class PixelOperations<TPixel>
 
         using IMemoryOwner<Vector4> tempVectors = configuration.MemoryAllocator.Allocate<Vector4>(sliceLength);
         Span<Vector4> vectorSpan = tempVectors.GetSpan()[..sliceLength];
-        PixelOperations<TPixelTo> destinationOperations = PixelOperations<TPixelTo>.Instance;
+        PixelOperations<TPixelTarget> destinationOperations = PixelOperations<TPixelTarget>.Instance;
 
         // Generated destination conversions can route back through this source operation, so read through the source hook directly.
         // The destination then applies its own alpha rules when it packs the straight vectors.
@@ -838,7 +838,7 @@ public partial class PixelOperations<TPixel>
         {
             int start = i * sliceLength;
             ReadOnlySpan<TPixel> sourceSlice = source.Slice(start, sliceLength);
-            Span<TPixelTo> destinationSlice = destination.Slice(start, sliceLength);
+            Span<TPixelTarget> destinationSlice = destination.Slice(start, sliceLength);
             this.ToUnassociatedScaledVector4(configuration, sourceSlice, vectorSpan);
             destinationOperations.FromUnassociatedScaledVector4Destructive(configuration, vectorSpan, destinationSlice);
         }
@@ -849,7 +849,7 @@ public partial class PixelOperations<TPixel>
         if (remainder > 0)
         {
             ReadOnlySpan<TPixel> sourceSlice = source[endOfCompleteSlices..];
-            Span<TPixelTo> destinationSlice = destination.Slice(endOfCompleteSlices, remainder);
+            Span<TPixelTarget> destinationSlice = destination.Slice(endOfCompleteSlices, remainder);
             vectorSpan = vectorSpan[..remainder];
             this.ToUnassociatedScaledVector4(configuration, sourceSlice, vectorSpan);
             destinationOperations.FromUnassociatedScaledVector4Destructive(configuration, vectorSpan, destinationSlice);

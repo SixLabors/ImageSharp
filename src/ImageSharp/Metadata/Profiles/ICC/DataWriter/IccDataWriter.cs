@@ -167,45 +167,6 @@ internal sealed partial class IccDataWriter : IDisposable
     }
 
     /// <summary>
-    /// Writes given bytes from pointer
-    /// </summary>
-    /// <param name="data">Pointer to the bytes to write</param>
-    /// <param name="length">The number of bytes to write</param>
-    /// <returns>The number of bytes written</returns>
-    private unsafe int WriteBytes(byte* data, int length)
-    {
-        if (BitConverter.IsLittleEndian)
-        {
-            for (int i = length - 1; i >= 0; i--)
-            {
-                this.dataStream.WriteByte(data[i]);
-            }
-        }
-        else
-        {
-            this.WriteBytesDirect(data, length);
-        }
-
-        return length;
-    }
-
-    /// <summary>
-    /// Writes given bytes from pointer ignoring endianness
-    /// </summary>
-    /// <param name="data">Pointer to the bytes to write</param>
-    /// <param name="length">The number of bytes to write</param>
-    /// <returns>The number of bytes written</returns>
-    private unsafe int WriteBytesDirect(byte* data, int length)
-    {
-        for (int i = 0; i < length; i++)
-        {
-            this.dataStream.WriteByte(data[i]);
-        }
-
-        return length;
-    }
-
-    /// <summary>
     /// Writes curve data
     /// </summary>
     /// <param name="curves">The curves to write</param>

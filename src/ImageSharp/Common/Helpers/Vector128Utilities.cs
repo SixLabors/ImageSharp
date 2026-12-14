@@ -1860,18 +1860,25 @@ internal static class Vector128_
     }
 
     /// <summary>
-    /// Reads 4 unaligned 32-bit words at byte offsets while the caller keeps the table pinned.
+    /// Reads four unaligned 32-bit words from byte storage at the given byte offsets.
     /// </summary>
-    /// <param name="table">The pinned or unmanaged byte storage.</param>
-    /// <param name="byteOffsets">The start of each complete four-byte read.</param>
+    /// <param name="table">The first byte of the table.</param>
+    /// <param name="byteOffsets">The byte offset of each complete four-byte read, one per lane.</param>
     /// <returns>The gathered words in lane order.</returns>
+    /// <remarks>
+    /// AVX2 gathers the four words. AdvSimd loads each word directly into its result lane; other targets use unaligned scalar reads.
+    /// The caller is responsible for keeping every four-byte read inside the table.
+    /// </remarks>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    public static unsafe Vector128<int> Gather(byte* table, Vector128<int> byteOffsets)
+    public static unsafe Vector128<int> Gather(ref byte table, Vector128<int> byteOffsets)
     {
         // AVX2 provides 128-bit gathers too. Four-color remainders can use them after wider blocks have finished.
         if (Avx2.IsSupported)
         {
-            return Avx2.GatherVector128((int*)table, byteOffsets, 1);
+            fixed (byte* pointer = &table)
+            {
+                return Avx2.GatherVector128((int*)pointer, byteOffsets, 1);
+            }
         }
 
         // Store the four offsets once so each address can be calculated without repeated vector lane extraction.
@@ -1883,41 +1890,21 @@ internal static class Vector128_
         {
             // NEON has no indexed gather. Each LD1 reads one unaligned word directly into its constant result lane.
             // All four lanes are overwritten; the words do not pass through scalar registers before insertion.
-            Vector128<int> result = Vector128<int>.Zero;
-            result = AdvSimd.LoadAndInsertScalar(result, 0, (int*)(table + Unsafe.Add(ref first, 0U)));
-            result = AdvSimd.LoadAndInsertScalar(result, 1, (int*)(table + Unsafe.Add(ref first, 1U)));
-            result = AdvSimd.LoadAndInsertScalar(result, 2, (int*)(table + Unsafe.Add(ref first, 2U)));
-            return AdvSimd.LoadAndInsertScalar(result, 3, (int*)(table + Unsafe.Add(ref first, 3U)));
+            fixed (byte* pointer = &table)
+            {
+                Vector128<int> result = Vector128<int>.Zero;
+                result = AdvSimd.LoadAndInsertScalar(result, 0, (int*)(pointer + (uint)Unsafe.Add(ref first, 0U)));
+                result = AdvSimd.LoadAndInsertScalar(result, 1, (int*)(pointer + (uint)Unsafe.Add(ref first, 1U)));
+                result = AdvSimd.LoadAndInsertScalar(result, 2, (int*)(pointer + (uint)Unsafe.Add(ref first, 2U)));
+                return AdvSimd.LoadAndInsertScalar(result, 3, (int*)(pointer + (uint)Unsafe.Add(ref first, 3U)));
+            }
         }
 
         return Vector128.Create(
-            Unsafe.ReadUnaligned<int>(table + Unsafe.Add(ref first, 0U)),
-            Unsafe.ReadUnaligned<int>(table + Unsafe.Add(ref first, 1U)),
-            Unsafe.ReadUnaligned<int>(table + Unsafe.Add(ref first, 2U)),
-            Unsafe.ReadUnaligned<int>(table + Unsafe.Add(ref first, 3U)));
-    }
-
-    /// <summary>
-    /// Reads 4 table values while the caller keeps the table's address stable.
-    /// </summary>
-    /// <param name="table">The pinned or unmanaged table address.</param>
-    /// <param name="indices">Element indices within the table, one per lane.</param>
-    /// <returns>The selected 32-bit values in lane order.</returns>
-    /// <remarks>
-    /// Managed storage must remain pinned until this call returns. This overload lets a caller
-    /// reuse one pin across several gathers instead of pinning the same table for every lookup.
-    /// </remarks>
-    [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    public static unsafe Vector128<int> Gather(int* table, Vector128<int> indices)
-    {
-        // AVX2 provides 128-bit gathers too. Four-color remainders can use them after wider blocks have finished.
-        if (Avx2.IsSupported)
-        {
-            return Avx2.GatherVector128(table, indices, sizeof(int));
-        }
-
-        // The caller's pin also covers the portable fallback's individual reads.
-        return Gather(ref Unsafe.AsRef<int>(table), indices);
+            Unsafe.ReadUnaligned<int>(ref Unsafe.Add(ref table, (uint)Unsafe.Add(ref first, 0U))),
+            Unsafe.ReadUnaligned<int>(ref Unsafe.Add(ref table, (uint)Unsafe.Add(ref first, 1U))),
+            Unsafe.ReadUnaligned<int>(ref Unsafe.Add(ref table, (uint)Unsafe.Add(ref first, 2U))),
+            Unsafe.ReadUnaligned<int>(ref Unsafe.Add(ref table, (uint)Unsafe.Add(ref first, 3U))));
     }
 
     /// <summary>
@@ -1953,10 +1940,10 @@ internal static class Vector128_
             fixed (int* pointer = &table)
             {
                 Vector128<int> result = Vector128<int>.Zero;
-                result = AdvSimd.LoadAndInsertScalar(result, 0, pointer + Unsafe.Add(ref first, 0U));
-                result = AdvSimd.LoadAndInsertScalar(result, 1, pointer + Unsafe.Add(ref first, 1U));
-                result = AdvSimd.LoadAndInsertScalar(result, 2, pointer + Unsafe.Add(ref first, 2U));
-                return AdvSimd.LoadAndInsertScalar(result, 3, pointer + Unsafe.Add(ref first, 3U));
+                result = AdvSimd.LoadAndInsertScalar(result, 0, pointer + (uint)Unsafe.Add(ref first, 0U));
+                result = AdvSimd.LoadAndInsertScalar(result, 1, pointer + (uint)Unsafe.Add(ref first, 1U));
+                result = AdvSimd.LoadAndInsertScalar(result, 2, pointer + (uint)Unsafe.Add(ref first, 2U));
+                return AdvSimd.LoadAndInsertScalar(result, 3, pointer + (uint)Unsafe.Add(ref first, 3U));
             }
         }
 

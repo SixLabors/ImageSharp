@@ -1036,44 +1036,29 @@ internal static class Vector256_
     }
 
     /// <summary>
-    /// Reads 8 unaligned 32-bit words at byte offsets while the caller keeps the table pinned.
+    /// Reads eight unaligned 32-bit words from byte storage at the given byte offsets.
     /// </summary>
-    /// <param name="table">The pinned or unmanaged byte storage.</param>
-    /// <param name="byteOffsets">The start of each complete four-byte read.</param>
+    /// <param name="table">The first byte of the table.</param>
+    /// <param name="byteOffsets">The byte offset of each complete four-byte read, one per lane.</param>
     /// <returns>The gathered words in lane order.</returns>
+    /// <remarks>
+    /// AVX2 gathers all eight words. Other targets combine two reads through the 128-bit helper.
+    /// The caller is responsible for keeping every four-byte read inside the table.
+    /// </remarks>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    public static unsafe Vector256<int> Gather(byte* table, Vector256<int> byteOffsets)
+    public static unsafe Vector256<int> Gather(ref byte table, Vector256<int> byteOffsets)
     {
         if (Avx2.IsSupported)
         {
-            return Avx2.GatherVector256((int*)table, byteOffsets, 1);
+            fixed (byte* pointer = &table)
+            {
+                return Avx2.GatherVector256((int*)pointer, byteOffsets, 1);
+            }
         }
 
         return Vector256.Create(
-            Vector128_.Gather(table, byteOffsets.GetLower()),
-            Vector128_.Gather(table, byteOffsets.GetUpper()));
-    }
-
-    /// <summary>
-    /// Reads 8 table values while the caller keeps the table's address stable.
-    /// </summary>
-    /// <param name="table">The pinned or unmanaged table address.</param>
-    /// <param name="indices">Element indices within the table, one per lane.</param>
-    /// <returns>The selected 32-bit values in lane order.</returns>
-    /// <remarks>
-    /// Managed storage must remain pinned until this call returns. This overload lets a caller
-    /// reuse one pin across several gathers instead of pinning the same table for every lookup.
-    /// </remarks>
-    [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    public static unsafe Vector256<int> Gather(int* table, Vector256<int> indices)
-    {
-        if (Avx2.IsSupported)
-        {
-            return Avx2.GatherVector256(table, indices, sizeof(int));
-        }
-
-        // The caller's pin also covers the portable fallback's individual reads.
-        return Gather(ref Unsafe.AsRef<int>(table), indices);
+            Vector128_.Gather(ref table, byteOffsets.GetLower()),
+            Vector128_.Gather(ref table, byteOffsets.GetUpper()));
     }
 
     /// <summary>

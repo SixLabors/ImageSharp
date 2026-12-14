@@ -140,15 +140,12 @@ internal partial struct Block8x8F : IEquatable<Block8x8F>
     /// Load raw 32bit floating point data from source
     /// </summary>
     /// <param name="source">Source</param>
-    public unsafe void LoadFrom(ReadOnlySpan<int> source)
+    public void LoadFrom(ReadOnlySpan<int> source)
     {
-        fixed (Vector4* ptr = &this.V0L)
+        ref float fp = ref Unsafe.As<Vector4, float>(ref this.V0L);
+        for (int i = 0; i < Size; i++)
         {
-            float* fp = (float*)ptr;
-            for (int i = 0; i < Size; i++)
-            {
-                fp[i] = source[i];
-            }
+            Unsafe.Add(ref fp, i) = source[i];
         }
     }
 

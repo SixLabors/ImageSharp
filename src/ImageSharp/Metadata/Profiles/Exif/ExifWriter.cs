@@ -107,16 +107,16 @@ internal sealed class ExifWriter
         return result;
     }
 
-    private static unsafe int WriteSingle(float value, Span<byte> destination, int offset)
+    private static int WriteSingle(float value, Span<byte> destination, int offset)
     {
-        BinaryPrimitives.WriteInt32LittleEndian(destination.Slice(offset, 4), *(int*)&value);
+        BinaryPrimitives.WriteSingleLittleEndian(destination.Slice(offset, 4), value);
 
         return offset + 4;
     }
 
-    private static unsafe int WriteDouble(double value, Span<byte> destination, int offset)
+    private static int WriteDouble(double value, Span<byte> destination, int offset)
     {
-        BinaryPrimitives.WriteInt64LittleEndian(destination.Slice(offset, 8), *(long*)&value);
+        BinaryPrimitives.WriteDoubleLittleEndian(destination.Slice(offset, 8), value);
 
         return offset + 8;
     }

@@ -108,7 +108,7 @@ internal static class ExifEncodedStringHelpers
         return CharacterCodeBytesLength + count;
     }
 
-    public static unsafe int Write(Encoding encoding, string value, Span<byte> destination)
+    public static int Write(Encoding encoding, string value, Span<byte> destination)
         => encoding.GetBytes(value.AsSpan(), destination);
 
     private static bool TryDetect(ReadOnlySpan<byte> buffer, out CharacterCode code)

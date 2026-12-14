@@ -620,9 +620,9 @@ internal sealed class ExrEncoderCore
     /// <param name="stream">The stream to write to.</param>
     /// <param name="value">The float value to write.</param>
     [MethodImpl(InliningOptions.ShortMethod)]
-    private unsafe void WriteSingle(Stream stream, float value)
+    private void WriteSingle(Stream stream, float value)
     {
-        BinaryPrimitives.WriteInt32LittleEndian(this.buffer, *(int*)&value);
+        BinaryPrimitives.WriteSingleLittleEndian(this.buffer, value);
         stream.Write(this.buffer[..4]);
     }
 
@@ -632,7 +632,7 @@ internal sealed class ExrEncoderCore
     /// <param name="buffer">The buffer to write to.</param>
     /// <param name="value">The float value to write.</param>
     [MethodImpl(InliningOptions.ShortMethod)]
-    private static unsafe void WriteSingleToBuffer(Span<byte> buffer, float value) => BinaryPrimitives.WriteInt32LittleEndian(buffer, *(int*)&value);
+    private static void WriteSingleToBuffer(Span<byte> buffer, float value) => BinaryPrimitives.WriteSingleLittleEndian(buffer, value);
 
     /// <summary>
     /// Writes a 16 bit float value to a buffer.

@@ -107,9 +107,6 @@ internal class YCbCrPlanarTiffColor<TPixel> : TiffBasePlanarColorDecoder<TPixel>
 
         int offset = 0;
 
-        // Round to the next integer multiple of horizontalSubSampling.
-        int widthPadding = TiffUtilities.PaddingToNextInteger(width, this.ycbcrSubSampling[0]);
-
         ColorProfileConverter? iccConverter = this.iccConverter;
 
         ColorConversionOptions? rgbSourceOptions = this.rgbSourceOptions;
@@ -158,7 +155,7 @@ internal class YCbCrPlanarTiffColor<TPixel> : TiffBasePlanarColorDecoder<TPixel>
                 // The ICC result is sRGB; PixelOperations applies the destination pixel's scaling and alpha contract.
                 Rgb.ToScaledVector4(rgbRow, vectorRow);
                 PixelOperations<TPixel>.Instance.FromUnassociatedScaledVector4Destructive(this.configuration, vectorRow, pixelRow);
-                offset += width + widthPadding;
+                offset += width;
             }
 
             return;
@@ -187,7 +184,7 @@ internal class YCbCrPlanarTiffColor<TPixel> : TiffBasePlanarColorDecoder<TPixel>
                 PixelOperations<TPixel>.Instance.FromRgba32(this.configuration, rgba, pixelRow.Slice(x, count));
             }
 
-            offset += width + widthPadding;
+            offset += width;
         }
     }
 
@@ -208,17 +205,18 @@ internal class YCbCrPlanarTiffColor<TPixel> : TiffBasePlanarColorDecoder<TPixel>
         Span<byte> planarCb,
         Span<byte> planarCr)
     {
-        // If width and height are not multiples of ChromaSubsampleHoriz and ChromaSubsampleVert respectively,
-        // then the source data will be padded.
-        width += TiffUtilities.PaddingToNextInteger(width, horizontalSubSampling);
-        height += TiffUtilities.PaddingToNextInteger(height, verticalSubSampling);
+        // The chroma planes hold one sample for each subsampling group, so the dimensions of the
+        // stored planes are rounded up to cover the pixels of a partial group at the right and
+        // bottom edges. Expanding to exactly the pixel dimensions of the region keeps the writes
+        // inside the plane buffers, which have no room for the padded dimensions.
+        int sourceWidth = (width + horizontalSubSampling - 1) / horizontalSubSampling;
 
         for (int row = height - 1; row >= 0; row--)
         {
             for (int col = width - 1; col >= 0; col--)
             {
                 int offset = (row * width) + col;
-                int subSampleOffset = (row / verticalSubSampling * (width / horizontalSubSampling)) + (col / horizontalSubSampling);
+                int subSampleOffset = ((row / verticalSubSampling) * sourceWidth) + (col / horizontalSubSampling);
                 planarCb[offset] = planarCb[subSampleOffset];
                 planarCr[offset] = planarCr[subSampleOffset];
             }

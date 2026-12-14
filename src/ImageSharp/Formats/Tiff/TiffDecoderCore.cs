@@ -828,14 +828,22 @@ internal class TiffDecoderCore : ImageDecoderCore
                     {
                         // Planar readers advance by the requested width. Remove right-edge padding so each row begins where they expect it.
                         // Copy complete byte-aligned rows at each channel's bit depth; this also handles samples wider than eight bits.
+                        // Subsampled YCbCr chroma planes store one sample per group, so a stored row holds the groups of
+                        // ceil(width / horizontalSubSampling) pixels, not the pixels of the row itself.
                         for (int channel = 0; channel < channels; channel++)
                         {
                             Span<byte> samples = tilesBuffers[channel].GetSpan();
-                            int sourceRowBytes = (int)this.CalculateStripBufferSize(tileWidth, 1, channel);
-                            int visibleRowBytes = (int)this.CalculateStripBufferSize(visibleWidth, 1, channel);
+                            int sourceRowBytes = (int)this.CalculateUncompressedDataSize(tileWidth, 1, channel);
+                            int visibleRowBytes = (int)this.CalculateUncompressedDataSize(visibleWidth, 1, channel);
+
+                            // A chroma row of a subsampled plane covers verticalSubSampling pixel rows, so the expansion
+                            // reads one stored row per that many rows of the visible region.
+                            int rows = channel > 0 && !this.CanReadStripRows()
+                                ? (visibleHeight + this.YcbcrSubSampling[1] - 1) / this.YcbcrSubSampling[1]
+                                : visibleHeight;
 
                             // Forward copies stay before the next unread encoded row and require no second tile buffer.
-                            for (int row = 1; row < visibleHeight; row++)
+                            for (int row = 1; row < rows; row++)
                             {
                                 samples.Slice(row * sourceRowBytes, visibleRowBytes).CopyTo(samples.Slice(row * visibleRowBytes, visibleRowBytes));
                             }

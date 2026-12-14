@@ -140,6 +140,96 @@ internal static class Numerics
     /// </summary>
     public const float Exp2RoundingBias = 12582912F;
 
+    // The modified Bessel I0 coefficients have one owner (Abramowitz & Stegun 9.8.1 and 9.8.2).
+    // The scalar methods here and the Vector128_, Vector256_ and Vector512_ methods use the same constants and Horner order,
+    // so each SIMD lane equals the scalar result.
+
+    /// <summary>
+    /// The magnitude split between the small-argument polynomial (A&amp;S 9.8.1) and the asymptotic expansion (A&amp;S 9.8.2)
+    /// for <see cref="BesselI0(float)"/>.
+    /// </summary>
+    public const float BesselI0Threshold = 3.75F;
+
+    /// <summary>
+    /// The reciprocal of <see cref="BesselI0Threshold"/>, used to map <c>|x| &lt;= 3.75</c> onto <c>[0, 1]</c>.
+    /// </summary>
+    public const float BesselI0InverseThreshold = 1F / BesselI0Threshold;
+
+    /// <summary>
+    /// Coefficient of <c>y^1</c> in Abramowitz &amp; Stegun 9.8.1 for <c>I0(x)</c> with <c>y = (x / 3.75)^2</c>.
+    /// </summary>
+    public const float BesselI0SmallC1 = 3.5156229F;
+
+    /// <summary>
+    /// Coefficient of <c>y^2</c> in Abramowitz &amp; Stegun 9.8.1 for <c>I0(x)</c>.
+    /// </summary>
+    public const float BesselI0SmallC2 = 3.0899424F;
+
+    /// <summary>
+    /// Coefficient of <c>y^3</c> in Abramowitz &amp; Stegun 9.8.1 for <c>I0(x)</c>.
+    /// </summary>
+    public const float BesselI0SmallC3 = 1.2067492F;
+
+    /// <summary>
+    /// Coefficient of <c>y^4</c> in Abramowitz &amp; Stegun 9.8.1 for <c>I0(x)</c>.
+    /// </summary>
+    public const float BesselI0SmallC4 = 0.2659732F;
+
+    /// <summary>
+    /// Coefficient of <c>y^5</c> in Abramowitz &amp; Stegun 9.8.1 for <c>I0(x)</c>.
+    /// </summary>
+    public const float BesselI0SmallC5 = 0.0360768F;
+
+    /// <summary>
+    /// Coefficient of <c>y^6</c> in Abramowitz &amp; Stegun 9.8.1 for <c>I0(x)</c>.
+    /// </summary>
+    public const float BesselI0SmallC6 = 0.0045813F;
+
+    /// <summary>
+    /// Constant term in Abramowitz &amp; Stegun 9.8.2 for <c>sqrt(|x|) * exp(-|x|) * I0(x)</c> with <c>z = 3.75 / |x|</c>.
+    /// </summary>
+    public const float BesselI0LargeC0 = 0.39894228F;
+
+    /// <summary>
+    /// Coefficient of <c>z^1</c> in Abramowitz &amp; Stegun 9.8.2 for <c>I0(x)</c>.
+    /// </summary>
+    public const float BesselI0LargeC1 = 0.01328592F;
+
+    /// <summary>
+    /// Coefficient of <c>z^2</c> in Abramowitz &amp; Stegun 9.8.2 for <c>I0(x)</c>.
+    /// </summary>
+    public const float BesselI0LargeC2 = 0.00225319F;
+
+    /// <summary>
+    /// Coefficient of <c>z^3</c> in Abramowitz &amp; Stegun 9.8.2 for <c>I0(x)</c>.
+    /// </summary>
+    public const float BesselI0LargeC3 = -0.00157565F;
+
+    /// <summary>
+    /// Coefficient of <c>z^4</c> in Abramowitz &amp; Stegun 9.8.2 for <c>I0(x)</c>.
+    /// </summary>
+    public const float BesselI0LargeC4 = 0.00916281F;
+
+    /// <summary>
+    /// Coefficient of <c>z^5</c> in Abramowitz &amp; Stegun 9.8.2 for <c>I0(x)</c>.
+    /// </summary>
+    public const float BesselI0LargeC5 = -0.02057706F;
+
+    /// <summary>
+    /// Coefficient of <c>z^6</c> in Abramowitz &amp; Stegun 9.8.2 for <c>I0(x)</c>.
+    /// </summary>
+    public const float BesselI0LargeC6 = 0.02635537F;
+
+    /// <summary>
+    /// Coefficient of <c>z^7</c> in Abramowitz &amp; Stegun 9.8.2 for <c>I0(x)</c>.
+    /// </summary>
+    public const float BesselI0LargeC7 = -0.01647633F;
+
+    /// <summary>
+    /// Coefficient of <c>z^8</c> in Abramowitz &amp; Stegun 9.8.2 for <c>I0(x)</c>.
+    /// </summary>
+    public const float BesselI0LargeC8 = 0.00392377F;
+
     /// <summary>
     /// Gets the reciprocal of a divisor in two float parts for the vector <c>DivideByReciprocalParts</c> methods.
     /// </summary>
@@ -705,6 +795,52 @@ internal static class Numerics
         }
 
         return 1F;
+    }
+
+    /// <summary>
+    /// Approximates the zeroth-order modified Bessel function of the first kind, <c>I0(x)</c>.
+    /// </summary>
+    /// <remarks>
+    /// Uses Abramowitz &amp; Stegun 9.8.1 for <c>|x| &lt;= 3.75</c> and 9.8.2 for <c>|x| &gt; 3.75</c>.
+    /// Magnitudes above <c>~88.72</c> overflow <see cref="Exp(float)"/> to <see cref="float.PositiveInfinity"/>.
+    /// The result matches each lane of <see cref="Vector128_.BesselI0(Vector128{float})"/>,
+    /// <see cref="Vector256_.BesselI0(Vector256{float})"/>, and <see cref="Vector512_.BesselI0(Vector512{float})"/>.
+    /// </remarks>
+    /// <param name="value">The input value.</param>
+    /// <returns>The approximate value of <c>I0(value)</c>.</returns>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public static float BesselI0(float value)
+    {
+        float ax = MathF.Abs(value);
+        if (ax <= BesselI0Threshold)
+        {
+            // Abramowitz & Stegun 9.8.1 with y = (|x| / 3.75)^2; exact 1 at zero.
+            float scaled = ax * BesselI0InverseThreshold;
+            float y = scaled * scaled;
+            float small = float.MultiplyAddEstimate(BesselI0SmallC6, y, BesselI0SmallC5);
+            small = float.MultiplyAddEstimate(small, y, BesselI0SmallC4);
+            small = float.MultiplyAddEstimate(small, y, BesselI0SmallC3);
+            small = float.MultiplyAddEstimate(small, y, BesselI0SmallC2);
+            small = float.MultiplyAddEstimate(small, y, BesselI0SmallC1);
+            return float.MultiplyAddEstimate(small, y, 1F);
+        }
+
+        if (float.IsPositiveInfinity(ax))
+        {
+            return float.PositiveInfinity;
+        }
+
+        // Abramowitz & Stegun 9.8.2 with z = 3.75 / |x|.
+        float z = BesselI0Threshold / ax;
+        float poly = float.MultiplyAddEstimate(BesselI0LargeC8, z, BesselI0LargeC7);
+        poly = float.MultiplyAddEstimate(poly, z, BesselI0LargeC6);
+        poly = float.MultiplyAddEstimate(poly, z, BesselI0LargeC5);
+        poly = float.MultiplyAddEstimate(poly, z, BesselI0LargeC4);
+        poly = float.MultiplyAddEstimate(poly, z, BesselI0LargeC3);
+        poly = float.MultiplyAddEstimate(poly, z, BesselI0LargeC2);
+        poly = float.MultiplyAddEstimate(poly, z, BesselI0LargeC1);
+        poly = float.MultiplyAddEstimate(poly, z, BesselI0LargeC0);
+        return Exp(ax) * (poly / MathF.Sqrt(ax));
     }
 
     /// <summary>

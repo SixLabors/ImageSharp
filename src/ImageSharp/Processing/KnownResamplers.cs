@@ -33,6 +33,12 @@ public static class KnownResamplers
     public static IResampler Hermite { get; } = CubicResampler.Hermite;
 
     /// <summary>
+    /// Gets the Kaiser sampler. A Kaiser-windowed sinc algorithm with a radius of 4 pixels and a beta of 6.5
+    /// that provides strong sidelobe attenuation and minimal ringing.
+    /// </summary>
+    public static IResampler Kaiser { get; } = KaiserResampler.Kaiser;
+
+    /// <summary>
     /// Gets the Lanczos kernel sampler that implements smooth interpolation with a radius of 2 pixels.
     /// This algorithm provides sharpened results when compared to others when downsampling.
     /// </summary>

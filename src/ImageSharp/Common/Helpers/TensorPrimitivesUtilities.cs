@@ -25,7 +25,7 @@ internal static partial class TensorPrimitives_
     /// </remarks>
     /// <typeparam name="TState">The type of the prepared state of the operation.</typeparam>
     public interface IUnaryOperator<TState>
-        where TState : struct
+        where TState : allows ref struct
     {
         /// <summary>
         /// Transforms one component.
@@ -63,8 +63,8 @@ internal static partial class TensorPrimitives_
     /// To transform in place, pass the same span as the input and the output.
     /// </remarks>
     public static void Invoke<TOperator, TState>(ReadOnlySpan<float> source, Span<float> destination, in TState state)
-        where TOperator : struct, IUnaryOperator<TState>
-        where TState : struct
+        where TOperator : IUnaryOperator<TState>, allows ref struct
+        where TState : allows ref struct
     {
         // Copy the prepared state once. Stores to the destination then cannot force the JIT to reload the state in each block.
         TState prepared = state;

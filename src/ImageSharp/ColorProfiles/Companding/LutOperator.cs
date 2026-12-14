@@ -18,8 +18,8 @@ internal readonly struct LutOperator : TensorPrimitives_.IUnaryOperator<LutOpera
 {
     private readonly float[] table;
     private readonly bool inverse;
-    private readonly bool identity;
     private readonly int scale;
+    private readonly bool identity;
 
     /// <summary>
     /// Initializes a new instance of the <see cref="LutOperator"/> struct.
@@ -45,8 +45,6 @@ internal readonly struct LutOperator : TensorPrimitives_.IUnaryOperator<LutOpera
         // ICC curves use every stored sample. Companding retains one padding sample after input one;
         // its logical count sets the coordinate scale while physical bounds keep the neighboring read valid.
         this.scale = sampleCount - 1;
-
-        // A two-point [0,1] forward table is bounded identity. Keep its input bounds instead of doing two gathers.
         this.identity = !inverse && table.Length == 2 && table[0] == 0F && table[1] == 1F;
     }
 
@@ -107,30 +105,7 @@ internal readonly struct LutOperator : TensorPrimitives_.IUnaryOperator<LutOpera
     /// <param name="value">The lookup coordinate.</param>
     /// <returns>The interpolated sample.</returns>
     public float ConvertForward(float value)
-    {
-        if (this.identity)
-        {
-            // Adding zero retains the table interpolation's positive zero for an input of negative zero.
-            return 0F + ColorNumerics.ClampToFinite(value, 0F, 1F);
-        }
-
-        float bounded = ColorNumerics.ClampToFinite(value, 0F, 1F);
-
-        if (bounded == 1F)
-        {
-            // Input one selects the final logical sample, not any padding that follows it.
-            // Return its integer-indexed value directly because large indices can round when converted to float.
-            // Adding zero retains interpolation's positive-zero result for a negative-zero sample.
-            return 0F + this.table[this.scale];
-        }
-
-        float position = bounded * this.scale;
-        int index = Math.Min((int)position, this.table.Length - 1);
-        float lower = this.table[index];
-        float upper = index < this.table.Length - 1 ? this.table[index + 1] : 1F;
-
-        return lower + ((upper - lower) * (position - index));
-    }
+        => ForwardLutOperator.Invoke(value, new(this.table, this.scale, this.identity));
 
     /// <summary>
     /// Interpolates 4 curve samples in independent lanes.
@@ -155,41 +130,7 @@ internal readonly struct LutOperator : TensorPrimitives_.IUnaryOperator<LutOpera
     /// <returns>The interpolated samples in the same lane order.</returns>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public Vector128<float> ConvertForward(Vector128<float> value)
-    {
-        if (this.identity)
-        {
-            // Ordered comparisons map NaN to zero, as the sampled path does. Addition clears negative zero.
-            value = Vector128.ConditionalSelect(Vector128.GreaterThan(value, Vector128<float>.One), Vector128<float>.One, value);
-            value = Vector128.ConditionalSelect(Vector128.GreaterThanOrEqual(value, Vector128<float>.Zero), value, Vector128<float>.Zero);
-            return Vector128<float>.Zero + value;
-        }
-
-        Vector128<float> scale = Vector128.Create((float)this.scale);
-        Vector128<int> last = Vector128.Create(this.table.Length - 1);
-
-        // Ordered comparisons map NaN to zero, matching ColorNumerics.ClampToFinite.
-        Vector128<float> bounded = Vector128.ConditionalSelect(Vector128.GreaterThan(value, Vector128<float>.One), Vector128<float>.One, value);
-        bounded = Vector128.ConditionalSelect(Vector128.GreaterThanOrEqual(bounded, Vector128<float>.Zero), bounded, Vector128<float>.Zero);
-        Vector128<float> position = bounded * scale;
-
-        // Sampled ICC tables fit in the profile payload. Clamping above leaves finite positions
-        // inside that table, so integer conversion needs no NaN or overflow saturation.
-        // A last index above 2^24 may round when converted to float: 16,777,217 becomes 16,777,216.
-        Vector128<int> index = Vector128.Min(Vector128.ConvertToInt32Native(position), last);
-
-        // Input one selects the final logical sample, not any padding that follows it.
-        // Its integer index can differ from the rounded float position. Select the exact endpoint per lane.
-        // Converting that endpoint back to float gives the same position, so its interpolation fraction is zero.
-        index = Vector128.ConditionalSelect(Vector128.Equals(bounded, Vector128<float>.One).AsInt32(), Vector128.Create(this.scale), index);
-
-        // Gather integer words and reinterpret their float bits; no numeric integer conversion occurs.
-        // The fraction position-index weights adjacent samples. Limit the second read for lanes at the final physical sample.
-        ref int tableRef = ref Unsafe.As<float, int>(ref MemoryMarshal.GetArrayDataReference(this.table));
-        Vector128<float> lower = Vector128_.Gather(ref tableRef, index).AsSingle();
-        Vector128<float> upper = Vector128_.Gather(ref tableRef, Vector128.Min(index + Vector128<int>.One, last)).AsSingle();
-        upper = Vector128.ConditionalSelect(Vector128.LessThan(index, last).AsSingle(), upper, Vector128<float>.One);
-        return lower + ((upper - lower) * (position - Vector128.ConvertToSingle(index)));
-    }
+        => ForwardLutOperator.Invoke(value, new(this.table, this.scale, this.identity));
 
     /// <summary>
     /// Searches 4 inverse curve values across independent lanes.
@@ -264,41 +205,7 @@ internal readonly struct LutOperator : TensorPrimitives_.IUnaryOperator<LutOpera
     /// <returns>The interpolated samples in the same lane order.</returns>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public Vector256<float> ConvertForward(Vector256<float> value)
-    {
-        if (this.identity)
-        {
-            // Ordered comparisons map NaN to zero, as the sampled path does. Addition clears negative zero.
-            value = Vector256.ConditionalSelect(Vector256.GreaterThan(value, Vector256<float>.One), Vector256<float>.One, value);
-            value = Vector256.ConditionalSelect(Vector256.GreaterThanOrEqual(value, Vector256<float>.Zero), value, Vector256<float>.Zero);
-            return Vector256<float>.Zero + value;
-        }
-
-        Vector256<float> scale = Vector256.Create((float)this.scale);
-        Vector256<int> last = Vector256.Create(this.table.Length - 1);
-
-        // Ordered comparisons map NaN to zero, matching ColorNumerics.ClampToFinite.
-        Vector256<float> bounded = Vector256.ConditionalSelect(Vector256.GreaterThan(value, Vector256<float>.One), Vector256<float>.One, value);
-        bounded = Vector256.ConditionalSelect(Vector256.GreaterThanOrEqual(bounded, Vector256<float>.Zero), bounded, Vector256<float>.Zero);
-        Vector256<float> position = bounded * scale;
-
-        // Sampled ICC tables fit in the profile payload. Clamping above leaves finite positions
-        // inside that table, so integer conversion needs no NaN or overflow saturation.
-        // A last index above 2^24 may round when converted to float: 16,777,217 becomes 16,777,216.
-        Vector256<int> index = Vector256.Min(Vector256.ConvertToInt32Native(position), last);
-
-        // Input one selects the final logical sample, not any padding that follows it.
-        // Its integer index can differ from the rounded float position. Select the exact endpoint per lane.
-        // Converting that endpoint back to float gives the same position, so its interpolation fraction is zero.
-        index = Vector256.ConditionalSelect(Vector256.Equals(bounded, Vector256<float>.One).AsInt32(), Vector256.Create(this.scale), index);
-
-        // Gather integer words and reinterpret their float bits; no numeric integer conversion occurs.
-        // The fraction position-index weights adjacent samples. Limit the second read for lanes at the final physical sample.
-        ref int tableRef = ref Unsafe.As<float, int>(ref MemoryMarshal.GetArrayDataReference(this.table));
-        Vector256<float> lower = Vector256_.Gather(ref tableRef, index).AsSingle();
-        Vector256<float> upper = Vector256_.Gather(ref tableRef, Vector256.Min(index + Vector256<int>.One, last)).AsSingle();
-        upper = Vector256.ConditionalSelect(Vector256.LessThan(index, last).AsSingle(), upper, Vector256<float>.One);
-        return lower + ((upper - lower) * (position - Vector256.ConvertToSingle(index)));
-    }
+        => ForwardLutOperator.Invoke(value, new(this.table, this.scale, this.identity));
 
     /// <summary>
     /// Searches 8 inverse curve values across independent lanes.
@@ -373,41 +280,7 @@ internal readonly struct LutOperator : TensorPrimitives_.IUnaryOperator<LutOpera
     /// <returns>The interpolated samples in the same lane order.</returns>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public Vector512<float> ConvertForward(Vector512<float> value)
-    {
-        if (this.identity)
-        {
-            // Ordered comparisons map NaN to zero, as the sampled path does. Addition clears negative zero.
-            value = Vector512.ConditionalSelect(Vector512.GreaterThan(value, Vector512<float>.One), Vector512<float>.One, value);
-            value = Vector512.ConditionalSelect(Vector512.GreaterThanOrEqual(value, Vector512<float>.Zero), value, Vector512<float>.Zero);
-            return Vector512<float>.Zero + value;
-        }
-
-        Vector512<float> scale = Vector512.Create((float)this.scale);
-        Vector512<int> last = Vector512.Create(this.table.Length - 1);
-
-        // Ordered comparisons map NaN to zero, matching ColorNumerics.ClampToFinite.
-        Vector512<float> bounded = Vector512.ConditionalSelect(Vector512.GreaterThan(value, Vector512<float>.One), Vector512<float>.One, value);
-        bounded = Vector512.ConditionalSelect(Vector512.GreaterThanOrEqual(bounded, Vector512<float>.Zero), bounded, Vector512<float>.Zero);
-        Vector512<float> position = bounded * scale;
-
-        // Sampled ICC tables fit in the profile payload. Clamping above leaves finite positions
-        // inside that table, so integer conversion needs no NaN or overflow saturation.
-        // A last index above 2^24 may round when converted to float: 16,777,217 becomes 16,777,216.
-        Vector512<int> index = Vector512.Min(Vector512.ConvertToInt32Native(position), last);
-
-        // Input one selects the final logical sample, not any padding that follows it.
-        // Its integer index can differ from the rounded float position. Select the exact endpoint per lane.
-        // Converting that endpoint back to float gives the same position, so its interpolation fraction is zero.
-        index = Vector512.ConditionalSelect(Vector512.Equals(bounded, Vector512<float>.One).AsInt32(), Vector512.Create(this.scale), index);
-
-        // Gather integer words and reinterpret their float bits; no numeric integer conversion occurs.
-        // The fraction position-index weights adjacent samples. Limit the second read for lanes at the final physical sample.
-        ref int tableRef = ref Unsafe.As<float, int>(ref MemoryMarshal.GetArrayDataReference(this.table));
-        Vector512<float> lower = Vector512_.Gather(ref tableRef, index).AsSingle();
-        Vector512<float> upper = Vector512_.Gather(ref tableRef, Vector512.Min(index + Vector512<int>.One, last)).AsSingle();
-        upper = Vector512.ConditionalSelect(Vector512.LessThan(index, last).AsSingle(), upper, Vector512<float>.One);
-        return lower + ((upper - lower) * (position - Vector512.ConvertToSingle(index)));
-    }
+        => ForwardLutOperator.Invoke(value, new(this.table, this.scale, this.identity));
 
     /// <summary>
     /// Searches 16 inverse curve values across independent lanes.

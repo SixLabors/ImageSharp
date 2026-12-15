@@ -5,6 +5,7 @@ using SixLabors.ImageSharp.Formats.Tiff.Compression.Compressors;
 using SixLabors.ImageSharp.Formats.Tiff.Compression.Decompressors;
 using SixLabors.ImageSharp.IO;
 using SixLabors.ImageSharp.Memory;
+using SixLabors.ImageSharp.Tests.Memory;
 
 namespace SixLabors.ImageSharp.Tests.Formats.Tiff.Compression;
 
@@ -30,6 +31,47 @@ public class PackBitsTiffCompressionTests
         decompressor.Decompress(stream, 0, (uint)inputData.Length, 1, buffer, default);
 
         Assert.Equal(expectedResult, buffer);
+    }
+
+    /// <summary>
+    /// The byte count of a strip can be more than the bytes that the stream has. Only the bytes that the stream gives are data. The decoder keeps the samples
+    /// of that data. The other samples are zero, not the bytes of pooled memory.
+    /// </summary>
+    [Fact]
+    public void Decompress_ByteCountAfterEndOfStream_DecodesDataAndClearsMissingSamples()
+    {
+        // A repeat run of 62 bytes, then the header of a literal run of 128 bytes. The stream ends after the header.
+        byte[] inputData = { 0xC3, 0x2A, 0x7F };
+        using MemoryStream memoryStream = new(inputData);
+        using BufferedReadStream stream = new(Configuration.Default, memoryStream);
+        byte[] buffer = new byte[190];
+        buffer.AsSpan().Fill(0x3F);
+
+        // The allocator fills new memory with a value that is not zero, as pooled memory can be.
+        using PackBitsTiffCompression decompressor = new(new TestMemoryAllocator(0x3F), default, default);
+        decompressor.Decompress(stream, 0, 131, 1, buffer, default);
+
+        byte[] expected = new byte[190];
+        expected.AsSpan(0, 62).Fill(0x2A);
+        Assert.Equal(expected, buffer);
+    }
+
+    /// <summary>
+    /// The caller uses the buffer again for each strip. Samples that the data does not give are zero, not the bytes of an earlier strip.
+    /// </summary>
+    [Fact]
+    public void Decompress_DataEndsBeforeBufferIsFull_ClearsMissingSamples()
+    {
+        // A literal run of one byte.
+        byte[] inputData = { 0x00, 0x2A };
+        using MemoryStream memoryStream = new(inputData);
+        using BufferedReadStream stream = new(Configuration.Default, memoryStream);
+        byte[] buffer = { 0x3F, 0x3F, 0x3F, 0x3F };
+
+        using PackBitsTiffCompression decompressor = new(MemoryAllocator.Create(), default, default);
+        decompressor.Decompress(stream, 0, (uint)inputData.Length, 1, buffer, default);
+
+        Assert.Equal(new byte[] { 0x2A, 0x00, 0x00, 0x00 }, buffer);
     }
 
     [Theory]

@@ -5,8 +5,10 @@
 using System.Runtime.Intrinsics.X86;
 using SixLabors.ImageSharp.Formats;
 using SixLabors.ImageSharp.Formats.Tiff;
+using SixLabors.ImageSharp.Formats.Tiff.Constants;
 using SixLabors.ImageSharp.Metadata;
 using SixLabors.ImageSharp.PixelFormats;
+using SixLabors.ImageSharp.Tests.Memory;
 using SixLabors.ImageSharp.Tests.TestUtilities.ImageComparison;
 using static SixLabors.ImageSharp.Tests.TestImages.Tiff;
 
@@ -808,4 +810,84 @@ public class TiffDecoderTests : TiffDecoderBaseTester
     [WithFile(ExtraSamplesUnspecified, PixelTypes.Rgba32)]
     public void TiffDecoder_CanDecode_ExtraSamplesUnspecified<TPixel>(TestImageProvider<TPixel> provider)
         where TPixel : unmanaged, IPixel<TPixel> => TestTiffDecoder(provider);
+
+    /// <summary>
+    /// A planar strip can give fewer samples than the plane has. The missing samples are zero, not the bytes of pooled memory.
+    /// </summary>
+    /// <param name="compression">The compression of the strips.</param>
+    /// <param name="strip">The data of the one strip of each plane. It gives one sample. A plane needs 4096 samples.</param>
+    [Theory]
+    [InlineData(TiffCompression.PackBits, new byte[] { 0x00, 0x2A })] // A literal run of one byte.
+    [InlineData(TiffCompression.None, new byte[] { 0x2A })]
+    public void TiffDecoder_PlanarStripWithMissingSamples_DoesNotUsePooledMemory(TiffCompression compression, byte[] strip)
+    {
+        const int size = 64;
+        const int entryCount = 10;
+        const int bitsPerSampleOffset = 8 + 2 + (entryCount * 12) + 4;
+        const int stripOffsetsOffset = bitsPerSampleOffset + 6;
+        const int stripByteCountsOffset = stripOffsetsOffset + 12;
+        const int dataOffset = stripByteCountsOffset + 12;
+
+        using MemoryStream stream = new();
+        using (BinaryWriter writer = new(stream, System.Text.Encoding.ASCII, true))
+        {
+            void WriteEntry(ushort tag, ushort type, uint count, uint value)
+            {
+                writer.Write(tag);
+                writer.Write(type);
+                writer.Write(count);
+                writer.Write(value);
+            }
+
+            // Little-endian header with the IFD at offset 8. Type 3 is SHORT and type 4 is LONG. The tags are ImageWidth, ImageLength, BitsPerSample,
+            // Compression, PhotometricInterpretation, StripOffsets, SamplesPerPixel, RowsPerStrip, StripByteCounts and PlanarConfiguration.
+            writer.Write((byte)'I');
+            writer.Write((byte)'I');
+            writer.Write((ushort)42);
+            writer.Write(8u);
+            writer.Write((ushort)entryCount);
+            WriteEntry(256, 4, 1, size);
+            WriteEntry(257, 4, 1, size);
+            WriteEntry(258, 3, 3, bitsPerSampleOffset);
+            WriteEntry(259, 3, 1, (uint)compression);
+            WriteEntry(262, 3, 1, (uint)TiffPhotometricInterpretation.Rgb);
+            WriteEntry(273, 4, 3, stripOffsetsOffset);
+            WriteEntry(277, 3, 1, 3);
+            WriteEntry(278, 4, 1, size);
+            WriteEntry(279, 4, 3, stripByteCountsOffset);
+            WriteEntry(284, 3, 1, (uint)TiffPlanarConfiguration.Planar);
+            writer.Write(0u);
+
+            for (int i = 0; i < 3; i++)
+            {
+                writer.Write((ushort)8);
+            }
+
+            for (int i = 0; i < 3; i++)
+            {
+                writer.Write((uint)(dataOffset + (i * strip.Length)));
+            }
+
+            for (int i = 0; i < 3; i++)
+            {
+                writer.Write((uint)strip.Length);
+            }
+
+            for (int i = 0; i < 3; i++)
+            {
+                writer.Write(strip);
+            }
+        }
+
+        // The allocator fills new memory with a value that is not zero, as pooled memory can be.
+        Configuration configuration = Configuration.Default.Clone();
+        configuration.MemoryAllocator = new TestMemoryAllocator(0x3F);
+        DecoderOptions options = new() { Configuration = configuration };
+
+        using Image<Rgb24> image = Image.Load<Rgb24>(options, stream.ToArray());
+
+        Assert.Equal(new Rgb24(0x2A, 0x2A, 0x2A), image[0, 0]);
+        Assert.Equal(default, image[1, 0]);
+        Assert.Equal(default, image[size - 1, size - 1]);
+    }
 }

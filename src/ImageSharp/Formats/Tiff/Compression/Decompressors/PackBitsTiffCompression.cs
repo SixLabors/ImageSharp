@@ -41,7 +41,9 @@ internal sealed class PackBitsTiffCompression : TiffBaseDecompressor
 
         Span<byte> compressedData = this.compressedDataMemory.GetSpan();
 
-        stream.Read(compressedData, 0, byteCount);
+        // The byte count can be more than the bytes that remain in the stream. The memory comes from a pool and is not clear. Thus only the bytes that the
+        // stream gives are data.
+        byteCount = stream.Read(compressedData, 0, byteCount);
         int compressedOffset = 0;
         int decompressedOffset = 0;
 
@@ -54,9 +56,10 @@ internal sealed class PackBitsTiffCompression : TiffBaseDecompressor
                 int literalOffset = compressedOffset + 1;
                 int literalLength = compressedData[compressedOffset] + 1;
 
-                if ((literalOffset + literalLength) > compressedData.Length)
+                // The memory can be longer than the data. If the data of a run ends before all its bytes, the decode stops there.
+                if ((literalOffset + literalLength) > byteCount)
                 {
-                    TiffThrowHelper.ThrowImageFormatException("Tiff packbits compression error: not enough data.");
+                    break;
                 }
 
                 compressedData.Slice(literalOffset, literalLength).CopyTo(buffer[decompressedOffset..]);
@@ -70,6 +73,12 @@ internal sealed class PackBitsTiffCompression : TiffBaseDecompressor
             }
             else
             {
+                // The byte that the run repeats must be in the data.
+                if (compressedOffset + 1 >= byteCount)
+                {
+                    break;
+                }
+
                 byte repeatData = compressedData[compressedOffset + 1];
                 int repeatLength = 257 - headerByte;
 
@@ -79,6 +88,10 @@ internal sealed class PackBitsTiffCompression : TiffBaseDecompressor
                 decompressedOffset += repeatLength;
             }
         }
+
+        // The decoder keeps the samples that the data gives. The caller uses the buffer again for each strip or tile. Samples that the data does not give
+        // must not keep the bytes of an earlier strip or tile, so they are zero.
+        buffer[decompressedOffset..].Clear();
     }
 
     /// <inheritdoc/>

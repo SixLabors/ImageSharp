@@ -41,11 +41,14 @@ internal sealed class PackBitsTiffCompression : TiffBaseDecompressor
 
         Span<byte> compressedData = this.compressedDataMemory.GetSpan();
 
-        stream.Read(compressedData, 0, byteCount);
+        // The byte count can be more than the bytes that remain in the stream. The memory comes from a pool and is not clear. Thus only the bytes that the
+        // stream gives are data.
+        byteCount = stream.Read(compressedData, 0, byteCount);
         int compressedOffset = 0;
         int decompressedOffset = 0;
 
-        // A run that is longer than the rest of the strip or tile writes the part that fits, as libtiff does. The decode stops when the buffer is full.
+        // A run that is longer than the rest of the strip or tile writes the part that fits, as libtiff does. The decode stops when the buffer is full. If the
+        // data of a run ends before all its bytes, the decode stops there.
         while (compressedOffset < byteCount && decompressedOffset < buffer.Length)
         {
             byte headerByte = compressedData[compressedOffset];
@@ -57,11 +60,10 @@ internal sealed class PackBitsTiffCompression : TiffBaseDecompressor
                 int literalLength = compressedData[compressedOffset] + 1;
                 int length = Math.Min(literalLength, buffer.Length - decompressedOffset);
 
-                // The memory is reused for each strip, so it can be longer than this strip. Only the first byteCount bytes are data. A run that ends after
-                // these bytes is damaged, as in libtiff.
+                // The memory is reused for each strip, so it can be longer than this strip. Only the first byteCount bytes are data.
                 if (literalOffset + length > byteCount)
                 {
-                    TiffThrowHelper.ThrowImageFormatException("Tiff packbits compression error: not enough data.");
+                    break;
                 }
 
                 compressedData.Slice(literalOffset, length).CopyTo(buffer[decompressedOffset..]);
@@ -78,7 +80,7 @@ internal sealed class PackBitsTiffCompression : TiffBaseDecompressor
                 // A repeat run of 257 - n copies of the next byte. That byte must be in the data.
                 if (compressedOffset + 1 >= byteCount)
                 {
-                    TiffThrowHelper.ThrowImageFormatException("Tiff packbits compression error: not enough data.");
+                    break;
                 }
 
                 byte repeatData = compressedData[compressedOffset + 1];
@@ -90,6 +92,10 @@ internal sealed class PackBitsTiffCompression : TiffBaseDecompressor
                 decompressedOffset += repeatLength;
             }
         }
+
+        // The decoder keeps the samples that the data gives. The caller uses the buffer again for each strip or tile. Samples that the data does not give
+        // must not keep the bytes of an earlier strip or tile, so they are zero.
+        buffer[decompressedOffset..].Clear();
     }
 
     /// <inheritdoc/>

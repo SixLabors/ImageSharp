@@ -3,16 +3,18 @@
 
 using SixLabors.ImageSharp.PixelFormats;
 using SixLabors.ImageSharp.Processing;
+using SixLabors.ImageSharp.Processing.Processors.Filters;
 
 namespace SixLabors.ImageSharp.PublicApi.Tests;
 
 /// <summary>
-/// Verifies that <see cref="ComponentTransferFunction"/> can be subclassed and applied outside the ImageSharp assembly.
+/// Verifies that external code can subclass and apply <see cref="ComponentTransferFunction"/>
+/// outside the ImageSharp assembly.
 /// </summary>
 public class ComponentTransferFunctionExtensibilityTests
 {
     /// <summary>
-    /// Verifies that an external scalar-only <see cref="ComponentTransferFunction"/> subclass executes via the base span loop.
+    /// Verifies that an external scalar-only <see cref="ComponentTransferFunction"/> subclass executes through the base span loop.
     /// </summary>
     [Fact]
     public void ScalarComponentTransferFunctionCanBeSubclassedExternally()
@@ -44,12 +46,12 @@ public class ComponentTransferFunctionExtensibilityTests
     }
 
     /// <summary>
-    /// External <see cref="ComponentTransferFunction"/> subclass overriding only scalar <see cref="Apply(float)"/>.
+    /// External <see cref="ComponentTransferFunction"/> subclass that overrides only scalar <see cref="Apply(float)"/>.
     /// </summary>
     private sealed class ExternalScalarInvertFunction : ComponentTransferFunction
     {
         /// <summary>
-        /// Gets a value indicating whether <see cref="Apply(float)"/> was called.
+        /// Gets a value that indicates whether <see cref="Apply(float)"/> ran.
         /// </summary>
         public bool WasInvoked { get; private set; }
 
@@ -62,12 +64,12 @@ public class ComponentTransferFunctionExtensibilityTests
     }
 
     /// <summary>
-    /// External <see cref="ComponentTransferFunction"/> subclass overriding bulk <see cref="Apply(Span{float})"/>.
+    /// External <see cref="ComponentTransferFunction"/> subclass that overrides bulk <see cref="Apply(Span{float})"/>.
     /// </summary>
     private sealed class ExternalSpanInvertFunction : ComponentTransferFunction
     {
         /// <summary>
-        /// Gets a value indicating whether <see cref="Apply(Span{float})"/> was called.
+        /// Gets a value that indicates whether <see cref="Apply(Span{float})"/> ran.
         /// </summary>
         public bool SpanOverrideInvoked { get; private set; }
 

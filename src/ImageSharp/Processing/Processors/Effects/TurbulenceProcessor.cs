@@ -6,12 +6,26 @@ using SixLabors.ImageSharp.PixelFormats;
 namespace SixLabors.ImageSharp.Processing.Processors.Effects;
 
 /// <summary>
-/// Defines a processor that generates Perlin turbulence or fractal noise across the target rectangle.
+/// Generates procedural Perlin turbulence or fractal noise textures across the target rectangle.
 /// </summary>
 /// <remarks>
-/// Generates four independent unassociated RGBA channels clamped to <c>[0, 1]</c>.
+/// <para>
+/// Use this processor to create organic textures such as clouds, smoke, marble, wood grain, fire, and water ripples,
+/// or to synthesize height and warp maps for <see cref="LightingProcessor"/> and <see cref="DisplacementMapProcessor"/>.
+/// It generates four independent unassociated RGBA channels clamped to <c>[0, 1]</c>.
+/// </para>
+/// <para>
+/// <see cref="BaseFrequencyX"/> and <see cref="BaseFrequencyY"/> control feature size in cycles per pixel.
+/// Small values such as 0.01 to 0.05 produce large smooth patterns, and larger values produce fine grain.
+/// Higher <see cref="Octaves"/> values layer finer detail on top of coarse shapes, and <see cref="Seed"/> picks a deterministic random pattern.
 /// Each target pixel <c>(x, y)</c> samples noise space at <c>(x + Offset.X, y + Offset.Y)</c>.
-/// When <see cref="StitchTiles"/> is <see langword="true"/>, the processor adjusts the frequencies and wraps the lattice across the target rectangle.
+/// Set <see cref="StitchTiles"/> to <see langword="true"/> to adjust the frequencies and wrap the pattern cleanly for tiled textures.
+/// </para>
+/// <para>
+/// Based on Ken Perlin (1985), "An Image Synthesizer", SIGGRAPH '85 (<see href="https://doi.org/10.1145/325165.325247"/>),
+/// Perlin noise (<see href="https://en.wikipedia.org/wiki/Perlin_noise"/>),
+/// and <c>feTurbulence</c> in W3C Filter Effects Module Level 1 (<see href="https://www.w3.org/TR/filter-effects/"/>).
+/// </para>
 /// </remarks>
 public sealed class TurbulenceProcessor : IImageProcessor
 {

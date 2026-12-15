@@ -635,7 +635,7 @@ public class TurbulenceTest
         // Testing both 1 octave and 4 octaves exercises StoreFirstAndFinalize and StoreFirst/Accumulate/AccumulateAndFinalize.
         int[] widths = [1, 2, 3, 4, 39];
         int[] octaveCounts = [1, 4];
-        const int Height = 7;
+        const int height = 7;
 
         ScalarReferenceOracle turbulenceOracle = new(3);
         ScalarReferenceOracle fractalOracle = new(5);
@@ -644,13 +644,13 @@ public class TurbulenceTest
         {
             foreach (int octaves in octaveCounts)
             {
-                using Image<RgbaVector> turbulence = new(width, Height);
-                using Image<RgbaVector> fractal = new(width, Height);
+                using Image<RgbaVector> turbulence = new(width, height);
+                using Image<RgbaVector> fractal = new(width, height);
 
                 turbulence.Mutate(x => x.Turbulence(TurbulenceType.Turbulence, 0.09F, 0.07F, octaves, 3));
                 fractal.Mutate(x => x.Turbulence(TurbulenceType.FractalNoise, 0.08F, 0.11F, octaves, 5));
 
-                for (int y = 0; y < Height; y++)
+                for (int y = 0; y < height; y++)
                 {
                     for (int x = 0; x < width; x++)
                     {

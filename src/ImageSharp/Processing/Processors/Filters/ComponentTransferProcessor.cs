@@ -6,8 +6,23 @@ using SixLabors.ImageSharp.PixelFormats;
 namespace SixLabors.ImageSharp.Processing.Processors.Filters;
 
 /// <summary>
-/// Defines a component transfer filter that maps each unassociated RGBA channel through its own <see cref="ComponentTransferFunction"/>.
+/// Remaps each color and alpha channel of an image independently through a <see cref="ComponentTransferFunction"/>.
 /// </summary>
+/// <remarks>
+/// <para>
+/// Use component transfer to adjust brightness, contrast, or gamma, invert colors, posterize tones into flat bands,
+/// or build custom color curves on individual red, green, blue, and alpha channels.
+/// Pass <see langword="null"/> for any channel that must stay unchanged.
+/// </para>
+/// <para>
+/// The processor converts premultiplied pixels to unassociated RGBA before remapping and converts back afterward.
+/// Floating-point pixel formats preserve out-of-range HDR values and do not clamp them to <c>[0, 1]</c>.
+/// </para>
+/// <para>
+/// Matches the <c>feComponentTransfer</c> filter primitive in W3C Filter Effects Module Level 1:
+/// <see href="https://www.w3.org/TR/filter-effects/"/>.
+/// </para>
+/// </remarks>
 public sealed class ComponentTransferProcessor : IImageProcessor
 {
     /// <summary>
@@ -18,9 +33,7 @@ public sealed class ComponentTransferProcessor : IImageProcessor
     /// <exception cref="ArgumentNullException"><paramref name="rgb"/> is <see langword="null"/>.</exception>
     public ComponentTransferProcessor(ComponentTransferFunction rgb)
         : this(rgb, rgb, rgb, null)
-    {
-        Guard.NotNull(rgb, nameof(rgb));
-    }
+        => Guard.NotNull(rgb, nameof(rgb));
 
     /// <summary>
     /// Initializes a new instance of the <see cref="ComponentTransferProcessor"/> class with separate RGB transfer functions

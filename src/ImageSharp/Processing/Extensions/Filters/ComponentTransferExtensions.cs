@@ -6,9 +6,12 @@ using SixLabors.ImageSharp.Processing.Processors.Filters;
 namespace SixLabors.ImageSharp.Processing;
 
 /// <summary>
-/// Defines extensions that apply per-channel component transfer functions to an <see cref="Image"/>
-/// using Mutate/Clone.
+/// Defines per-channel color and alpha remapping extensions for an <see cref="Image"/>.
 /// </summary>
+/// <remarks>
+/// These methods remap red, green, blue, and alpha channels independently with <see cref="ComponentTransferFunction"/> curves
+/// for brightness, contrast, gamma, inversion, posterization, or custom tone curves.
+/// </remarks>
 public static class ComponentTransferExtensions
 {
     /// <summary>

@@ -130,7 +130,7 @@ internal sealed class ComponentTransferProcessor<TPixel> : ImageProcessor<TPixel
             // (one Vector4 holds 4 floats, so blockSize Vector4s supply 4 * blockSize channel floats with zero stackalloc).
             int blockSize = Math.Min(BlockSize, this.width);
             Span<float> scratch = MemoryMarshal.Cast<Vector4, float>(span.Slice(this.width, blockSize));
-            Span<float> redBuffer = scratch.Slice(0, blockSize);
+            Span<float> redBuffer = scratch[..blockSize];
             Span<float> greenBuffer = scratch.Slice(blockSize, blockSize);
             Span<float> blueBuffer = scratch.Slice(blockSize * 2, blockSize);
             Span<float> alphaBuffer = scratch.Slice(blockSize * 3, blockSize);

@@ -6,8 +6,12 @@ using SixLabors.ImageSharp.Processing.Processors.Effects;
 namespace SixLabors.ImageSharp.Processing;
 
 /// <summary>
-/// Defines Perlin turbulence and fractal noise extensions for an <see cref="Image"/>.
+/// Defines procedural Perlin turbulence and fractal noise extensions for an <see cref="Image"/>.
 /// </summary>
+/// <remarks>
+/// These methods fill an image or region with organic noise textures such as clouds, smoke, marble,
+/// or procedural height and displacement maps.
+/// </remarks>
 public static class TurbulenceExtensions
 {
     /// <summary>

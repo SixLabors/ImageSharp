@@ -9,13 +9,24 @@ using SixLabors.ImageSharp.Processing.Processors.Transforms;
 namespace SixLabors.ImageSharp.Processing.Processors.Effects;
 
 /// <summary>
-/// Defines a displacement map processor that relocates source pixels using component values sampled from a map image.
+/// Warps an image. The processor shifts the sample location of each pixel according to two channels from a second map image.
 /// </summary>
 /// <remarks>
-/// For each destination pixel <c>(x, y)</c>, the sampled source coordinate is
-/// <c>(x + scaleX * (cx - 0.5), y + scaleY * (cy - 0.5))</c>, where <c>cx</c> and <c>cy</c> are the unassociated
-/// normalized component values read from <see cref="Map"/> at <c>(x - MapLocation.X, y - MapLocation.Y)</c>.
+/// <para>
+/// Use a displacement map to create water ripples, frosted glass refraction, lens distortion, heat haze, or wave warps.
+/// Pair this processor with <see cref="TurbulenceProcessor"/> to warp images with organic procedural noise.
+/// </para>
+/// <para>
+/// For each destination pixel <c>(x, y)</c>, the processor samples the source image at
+/// <c>(x + ScaleX * (cx - 0.5), y + ScaleY * (cy - 0.5))</c>, where <c>cx</c> and <c>cy</c> are the unassociated
+/// normalized channel values read from <see cref="Map"/> at <c>(x - MapLocation.X, y - MapLocation.Y)</c>.
+/// A map value of 0.5 produces no shift. Values below 0.5 shift backward and values above 0.5 shift forward.
 /// Pixels outside the map image supply transparent black <c>(0, 0, 0, 0)</c>.
+/// </para>
+/// <para>
+/// Matches the <c>feDisplacementMap</c> filter primitive in W3C Filter Effects Module Level 1:
+/// <see href="https://www.w3.org/TR/filter-effects/"/>.
+/// </para>
 /// </remarks>
 public sealed class DisplacementMapProcessor : IImageProcessor
 {

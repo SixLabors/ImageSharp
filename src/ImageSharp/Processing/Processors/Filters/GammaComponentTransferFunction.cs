@@ -5,12 +5,22 @@ using System.Runtime.CompilerServices;
 using System.Runtime.Intrinsics;
 using SixLabors.ImageSharp.Common.Helpers;
 
-namespace SixLabors.ImageSharp.Processing;
+namespace SixLabors.ImageSharp.Processing.Processors.Filters;
 
 /// <summary>
-/// Applies a gamma component transfer function: <c>amplitude * sign(value) * pow(|value|, exponent) + offset</c>.
-/// Negative HDR components follow the symmetric magnitude curve with their original sign.
+/// Applies a power curve to a channel with <c>amplitude * sign(value) * pow(|value|, exponent) + offset</c>.
 /// </summary>
+/// <remarks>
+/// <para>
+/// Use a gamma transfer to lighten or darken midtones and keep black and white anchored.
+/// An <see cref="Exponent"/> between 0 and 1 brightens midtones, and an exponent above 1 darkens midtones.
+/// Negative HDR values use the same symmetric curve and keep their original sign.
+/// </para>
+/// <para>
+/// Matches the <c>gamma</c> transfer type in W3C Filter Effects Module Level 1:
+/// <see href="https://www.w3.org/TR/filter-effects/"/>.
+/// </para>
+/// </remarks>
 public sealed class GammaComponentTransferFunction : ComponentTransferFunction, IEquatable<GammaComponentTransferFunction>
 {
     private readonly TensorPrimitives_.PowOperator power;
@@ -67,8 +77,8 @@ public sealed class GammaComponentTransferFunction : ComponentTransferFunction, 
     /// <inheritdoc />
     public override void Apply(Span<float> values)
     {
-        // Collapse zero-amplitude upfront so negative exponents never produce 0 * +Infinity = NaN at base 0.
-        // Zero exponents run through PowOperator's PowerKind.Zero fast path while preserving CopySign for negative HDR inputs.
+        // Collapses zero amplitude first so negative exponents never produce 0 * +Infinity = NaN at base 0.
+        // Zero exponents run through the PowerKind.Zero fast path in PowOperator and preserve CopySign for negative HDR inputs.
         if (this.Amplitude == 0F)
         {
             values.Fill(this.Offset);
@@ -99,7 +109,7 @@ public sealed class GammaComponentTransferFunction : ComponentTransferFunction, 
         => FormattableString.Invariant($"GammaComponentTransferFunction({this.Amplitude}, {this.Exponent}, {this.Offset})");
 
     /// <summary>
-    /// Applies symmetric HDR gamma transfer across scalar and SIMD lanes via <see cref="TensorPrimitives_"/>.
+    /// Applies symmetric gamma transfer for HDR values across scalar and SIMD lanes with <see cref="TensorPrimitives_"/>.
     /// </summary>
     private readonly struct GammaOperator : TensorPrimitives_.IUnaryOperator<GammaOperator>
     {
@@ -124,7 +134,7 @@ public sealed class GammaComponentTransferFunction : ComponentTransferFunction, 
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public static float Invoke(float value, in GammaOperator state)
         {
-            // Match GammaCompanding's extended-range symmetric curve so negative HDR values preserve sign without NaN.
+            // Matches the extended-range symmetric curve of GammaCompanding so negative HDR values preserve sign with no NaN.
             float powered = MathF.CopySign(TensorPrimitives_.PowOperator.Invoke(MathF.Abs(value), in state.power), value);
             return (powered * state.amplitude) + state.offset;
         }

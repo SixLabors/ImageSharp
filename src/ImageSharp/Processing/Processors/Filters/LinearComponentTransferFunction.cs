@@ -5,11 +5,22 @@ using System.Runtime.CompilerServices;
 using System.Runtime.Intrinsics;
 using SixLabors.ImageSharp.Common.Helpers;
 
-namespace SixLabors.ImageSharp.Processing;
+namespace SixLabors.ImageSharp.Processing.Processors.Filters;
 
 /// <summary>
-/// Applies a linear component transfer function: <c>slope * value + intercept</c>.
+/// Scales and shifts a channel linearly with <c>slope * value + intercept</c>.
 /// </summary>
+/// <remarks>
+/// <para>
+/// Use a linear transfer to adjust brightness and contrast or to invert a channel.
+/// For example, <c>slope = -1</c> and <c>intercept = 1</c> invert a channel,
+/// values of <see cref="Slope"/> above 1 increase contrast, and <see cref="Intercept"/> shifts brightness up or down.
+/// </para>
+/// <para>
+/// Matches the <c>linear</c> transfer type in W3C Filter Effects Module Level 1:
+/// <see href="https://www.w3.org/TR/filter-effects/"/>.
+/// </para>
+/// </remarks>
 public sealed class LinearComponentTransferFunction : ComponentTransferFunction, IEquatable<LinearComponentTransferFunction>
 {
     /// <summary>
@@ -74,7 +85,7 @@ public sealed class LinearComponentTransferFunction : ComponentTransferFunction,
         => FormattableString.Invariant($"LinearComponentTransferFunction({this.Slope}, {this.Intercept})");
 
     /// <summary>
-    /// Applies unclamped HDR linear transfer across scalar and SIMD lanes via <see cref="TensorPrimitives_"/>.
+    /// Applies unclamped linear transfer for HDR values across scalar and SIMD lanes with <see cref="TensorPrimitives_"/>.
     /// </summary>
     private readonly struct LinearOperator : TensorPrimitives_.IUnaryOperator<LinearOperator>
     {

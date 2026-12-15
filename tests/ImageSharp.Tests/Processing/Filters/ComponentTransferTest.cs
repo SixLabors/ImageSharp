@@ -12,13 +12,13 @@ namespace SixLabors.ImageSharp.Tests.Processing.Filters;
 [Trait("Category", "Processors")]
 public class ComponentTransferTest : BaseImageOperationsExtensionTest
 {
-    private static readonly LinearComponentTransferFunction Red = ComponentTransferFunction.Linear(2F, 0F);
-    private static readonly GammaComponentTransferFunction Green = ComponentTransferFunction.Gamma(1F, 2F, 0F);
-    private static readonly TableComponentTransferFunction Blue = ComponentTransferFunction.Table([0F, 1F]);
-    private static readonly DiscreteComponentTransferFunction Alpha = ComponentTransferFunction.Discrete([1F, 0F]);
+    private static readonly LinearComponentTransferFunction Red = new(2F, 0F);
+    private static readonly GammaComponentTransferFunction Green = new(1F, 2F, 0F);
+    private static readonly TableComponentTransferFunction Blue = new([0F, 1F]);
+    private static readonly DiscreteComponentTransferFunction Alpha = new([1F, 0F]);
 
     /// <summary>
-    /// Verifies that the shared RGB overload creates a processor assigning the function to R, G, and B with null Alpha.
+    /// Verifies that the shared RGB overload creates a processor that assigns the function to R, G, and B and leaves Alpha null.
     /// </summary>
     [Fact]
     public void ComponentTransfer_Rgb_CorrectProcessor()
@@ -33,7 +33,7 @@ public class ComponentTransferTest : BaseImageOperationsExtensionTest
     }
 
     /// <summary>
-    /// Verifies that the bounded shared RGB overload passes the target rectangle through to the processor.
+    /// Verifies that the bounded shared RGB overload forwards the target rectangle to the processor.
     /// </summary>
     [Fact]
     public void ComponentTransfer_Rgb_Rect_CorrectProcessor()
@@ -48,7 +48,7 @@ public class ComponentTransferTest : BaseImageOperationsExtensionTest
     }
 
     /// <summary>
-    /// Verifies that passing null to the shared RGB overload throws <see cref="ArgumentNullException"/>.
+    /// Verifies that a null function argument to the shared RGB overload throws <see cref="ArgumentNullException"/>.
     /// </summary>
     [Fact]
     public void ComponentTransfer_Rgb_Null_Throws()
@@ -70,7 +70,7 @@ public class ComponentTransferTest : BaseImageOperationsExtensionTest
     }
 
     /// <summary>
-    /// Verifies that the bounded per-channel RGB overload passes the target rectangle through to the processor.
+    /// Verifies that the bounded per-channel RGB overload forwards the target rectangle to the processor.
     /// </summary>
     [Fact]
     public void ComponentTransfer_PerChannelRgb_Rect_CorrectProcessor()
@@ -100,7 +100,7 @@ public class ComponentTransferTest : BaseImageOperationsExtensionTest
     }
 
     /// <summary>
-    /// Verifies that the bounded per-channel RGBA overload passes the target rectangle through to the processor.
+    /// Verifies that the bounded per-channel RGBA overload forwards the target rectangle to the processor.
     /// </summary>
     [Fact]
     public void ComponentTransfer_PerChannelRgba_Rect_CorrectProcessor()

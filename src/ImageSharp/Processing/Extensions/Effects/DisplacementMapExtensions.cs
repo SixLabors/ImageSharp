@@ -9,9 +9,12 @@ using SixLabors.ImageSharp.Processing.Processors.Transforms;
 namespace SixLabors.ImageSharp.Processing;
 
 /// <summary>
-/// Defines displacement map extensions to apply on an <see cref="Image"/>
-/// using Mutate/Clone.
+/// Defines displacement map extensions for an <see cref="Image"/>.
 /// </summary>
+/// <remarks>
+/// These methods warp an image when they shift sample coordinates according to two channels from a displacement map.
+/// Common effects include water ripples, frosted glass, lenses, and waves.
+/// </remarks>
 public static class DisplacementMapExtensions
 {
     /// <summary>

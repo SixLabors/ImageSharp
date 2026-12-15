@@ -9,11 +9,20 @@ using SixLabors.ImageSharp.PixelFormats;
 namespace SixLabors.ImageSharp.Processing.Processors.Transforms;
 
 /// <summary>
-/// Implements the Kaiser-windowed sinc resampling kernel:
-/// <c>sinc(x) * I0(beta * sqrt(1 - (x / radius)^2)) / I0(beta)</c> for <c>|x| &lt; radius</c>,
-/// where <c>I0</c> is the zeroth-order modified Bessel function of the first kind.
-/// <see href="https://usage.imagemagick.org/filter/#kaiser"/>
+/// Implements the Kaiser-windowed sinc resampling kernel for sharp image resizing with minimal halo artifacts.
 /// </summary>
+/// <remarks>
+/// <para>
+/// A sinc filter preserves fine image detail during resize operations, and the Kaiser window smoothly tapers the filter
+/// to suppress ringing halos around high-contrast edges.
+/// Use this resampler when you want crisp photographs with cleaner edges than standard Lanczos resampling.
+/// </para>
+/// <para>
+/// The kernel evaluates <c>sinc(x) * I0(beta * sqrt(1 - (x / radius)^2)) / I0(beta)</c> for <c>|x| &lt; radius</c>,
+/// where <c>I0</c> is the zeroth-order modified Bessel function of the first kind.
+/// See <see href="https://usage.imagemagick.org/filter/#kaiser"/>.
+/// </para>
+/// </remarks>
 public readonly struct KaiserResampler : IVectorizedResampler
 {
     private readonly float invRadius;

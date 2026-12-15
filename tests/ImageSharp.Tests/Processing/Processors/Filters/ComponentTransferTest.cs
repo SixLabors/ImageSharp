@@ -17,11 +17,17 @@ namespace SixLabors.ImageSharp.Tests.Processing.Processors.Filters;
 [GroupOutput("Filters")]
 public class ComponentTransferTest
 {
+    /// <summary>
+    /// The common pixel formats tested across straight and premultiplied representations.
+    /// </summary>
     public const PixelTypes CommonPixelTypes =
         PixelTypes.Rgba32 |
         PixelTypes.Bgra32 |
         PixelTypes.Rgba32P;
 
+    /// <summary>
+    /// The reference images used by component transfer validation tests.
+    /// </summary>
     public static readonly string[] InputImages =
     [
         TestImages.Png.CalliphoraPartial,
@@ -30,38 +36,63 @@ public class ComponentTransferTest
 
     private static readonly ApproximateFloatComparer FloatComparer = new(1e-5F);
 
+    /// <summary>
+    /// Verifies linear component transfer against reference outputs.
+    /// </summary>
+    /// <typeparam name="TPixel">The target pixel format.</typeparam>
+    /// <param name="provider">The test image provider.</param>
     [Theory]
     [WithFileCollection(nameof(InputImages), PixelTypes.Rgba32)]
     [WithTestPatternImages(48, 48, PixelTypes.Rgba32)]
     public void ApplyLinearFilter<TPixel>(TestImageProvider<TPixel> provider)
         where TPixel : unmanaged, IPixel<TPixel>
         => provider.RunValidatingProcessorTest(
-            x => x.ComponentTransfer(ComponentTransferFunction.Linear(0.5F, 0.25F)));
+            x => x.ComponentTransfer(new LinearComponentTransferFunction(0.5F, 0.25F)));
 
+    /// <summary>
+    /// Verifies gamma component transfer against reference outputs.
+    /// </summary>
+    /// <typeparam name="TPixel">The target pixel format.</typeparam>
+    /// <param name="provider">The test image provider.</param>
     [Theory]
     [WithFileCollection(nameof(InputImages), PixelTypes.Rgba32)]
     [WithTestPatternImages(48, 48, PixelTypes.Rgba32)]
     public void ApplyGammaFilter<TPixel>(TestImageProvider<TPixel> provider)
         where TPixel : unmanaged, IPixel<TPixel>
         => provider.RunValidatingProcessorTest(
-            x => x.ComponentTransfer(ComponentTransferFunction.Gamma(1.5F, 2.2F, 0.05F)));
+            x => x.ComponentTransfer(new GammaComponentTransferFunction(1.5F, 2.2F, 0.05F)));
 
+    /// <summary>
+    /// Verifies lookup-table component transfer against reference outputs.
+    /// </summary>
+    /// <typeparam name="TPixel">The target pixel format.</typeparam>
+    /// <param name="provider">The test image provider.</param>
     [Theory]
     [WithFileCollection(nameof(InputImages), PixelTypes.Rgba32)]
     [WithTestPatternImages(48, 48, PixelTypes.Rgba32)]
     public void ApplyTableFilter<TPixel>(TestImageProvider<TPixel> provider)
         where TPixel : unmanaged, IPixel<TPixel>
         => provider.RunValidatingProcessorTest(
-            x => x.ComponentTransfer(ComponentTransferFunction.Table([0F, 1F, 0.5F])));
+            x => x.ComponentTransfer(new TableComponentTransferFunction([0F, 1F, 0.5F])));
 
+    /// <summary>
+    /// Verifies discrete step component transfer against reference outputs.
+    /// </summary>
+    /// <typeparam name="TPixel">The target pixel format.</typeparam>
+    /// <param name="provider">The test image provider.</param>
     [Theory]
     [WithFileCollection(nameof(InputImages), PixelTypes.Rgba32)]
     [WithTestPatternImages(48, 48, PixelTypes.Rgba32)]
     public void ApplyDiscreteFilter<TPixel>(TestImageProvider<TPixel> provider)
         where TPixel : unmanaged, IPixel<TPixel>
         => provider.RunValidatingProcessorTest(
-            x => x.ComponentTransfer(ComponentTransferFunction.Discrete([0F, 0.33F, 0.67F, 1F])));
+            x => x.ComponentTransfer(new DiscreteComponentTransferFunction([0F, 0.33F, 0.67F, 1F])));
 
+    /// <summary>
+    /// Verifies that bounded component transfer modifies only pixels inside the target rectangle.
+    /// </summary>
+    /// <typeparam name="TPixel">The target pixel format.</typeparam>
+    /// <param name="provider">The test image provider.</param>
     [Theory]
     [WithFileCollection(nameof(InputImages), PixelTypes.Rgba32)]
     [WithTestPatternImages(48, 48, PixelTypes.Rgba32)]
@@ -69,24 +100,34 @@ public class ComponentTransferTest
         where TPixel : unmanaged, IPixel<TPixel>
         => provider.RunRectangleConstrainedValidatingProcessorTest(
             (x, b) => x.ComponentTransfer(
-                ComponentTransferFunction.Gamma(1.5F, 2F, 0.05F),
-                ComponentTransferFunction.Table([0F, 1F, 0.5F]),
-                ComponentTransferFunction.Linear(0.5F, 0.25F),
-                ComponentTransferFunction.Discrete([0.25F, 0.75F, 1F]),
+                new GammaComponentTransferFunction(1.5F, 2F, 0.05F),
+                new TableComponentTransferFunction([0F, 1F, 0.5F]),
+                new LinearComponentTransferFunction(0.5F, 0.25F),
+                new DiscreteComponentTransferFunction([0.25F, 0.75F, 1F]),
                 b));
 
+    /// <summary>
+    /// Verifies that <see cref="ComponentTransferProcessor"/> produces consistent results across pixel formats.
+    /// </summary>
+    /// <typeparam name="TPixel">The target pixel format.</typeparam>
+    /// <param name="provider">The test image provider.</param>
     [Theory]
     [WithFile(TestImages.Png.CalliphoraPartial, CommonPixelTypes)]
     public void ComponentTransfer_IsNotBoundToSinglePixelType<TPixel>(TestImageProvider<TPixel> provider)
         where TPixel : unmanaged, IPixel<TPixel>
         => provider.RunValidatingProcessorTest(
             x => x.ComponentTransfer(
-                ComponentTransferFunction.Linear(0.5F, 0.25F),
-                ComponentTransferFunction.Gamma(1F, 2F, 0F),
-                ComponentTransferFunction.Table([0F, 1F, 0.5F]),
-                ComponentTransferFunction.Discrete([0.25F, 0.75F, 1F])),
+                new LinearComponentTransferFunction(0.5F, 0.25F),
+                new GammaComponentTransferFunction(1F, 2F, 0F),
+                new TableComponentTransferFunction([0F, 1F, 0.5F]),
+                new DiscreteComponentTransferFunction([0.25F, 0.75F, 1F])),
             appendPixelTypeToFileName: false);
 
+    /// <summary>
+    /// Verifies that <see cref="ComponentTransferProcessor"/> produces identical output on discontiguous buffers.
+    /// </summary>
+    /// <typeparam name="TPixel">The target pixel format.</typeparam>
+    /// <param name="provider">The test image provider.</param>
     [Theory]
     [WithTestPatternImages(70, 120, PixelTypes.Rgba32)]
     public void ComponentTransferProcessor_WorksWithDiscoBuffers<TPixel>(TestImageProvider<TPixel> provider)
@@ -94,11 +135,15 @@ public class ComponentTransferTest
         => provider.RunBufferCapacityLimitProcessorTest(
             37,
             c => c.ComponentTransfer(
-                ComponentTransferFunction.Gamma(1.5F, 2F, 0.05F),
-                ComponentTransferFunction.Table([0F, 1F, 0.5F]),
-                ComponentTransferFunction.Linear(0.5F, 0.25F),
-                ComponentTransferFunction.Discrete([0.2F, 0.8F])));
+                new GammaComponentTransferFunction(1.5F, 2F, 0.05F),
+                new TableComponentTransferFunction([0F, 1F, 0.5F]),
+                new LinearComponentTransferFunction(0.5F, 0.25F),
+                new DiscreteComponentTransferFunction([0.2F, 0.8F])));
 
+    /// <summary>
+    /// Verifies that <see cref="ComponentTransferProcessor"/> matches W3C equations across SIMD feature sets.
+    /// </summary>
+    /// <param name="provider">The test image provider.</param>
     [Theory]
     [WithSolidFilledImages(1, 3, 200, 128, 64, 192, PixelTypes.Rgba32)]
     [WithTestPatternImages(7, 3, PixelTypes.Rgba32)]
@@ -111,6 +156,10 @@ public class ComponentTransferTest
             HwIntrinsics.AllowAll | HwIntrinsics.DisableAVX512F | HwIntrinsics.DisableAVX | HwIntrinsics.DisableHWIntrinsic,
             provider);
 
+    /// <summary>
+    /// Verifies HDR preservation and reference-equation parity on an EXR image across SIMD feature sets.
+    /// </summary>
+    /// <param name="provider">The test image provider.</param>
     [Theory]
     [WithFile(TestImages.Exr.UncompressedFloatRgb, PixelTypes.RgbaVector)]
     public void ComponentTransfer_HdrImage_MatchesReferenceEquationsAcrossSimdFeatureSets(TestImageProvider<RgbaVector> provider)
@@ -119,23 +168,29 @@ public class ComponentTransferTest
             HwIntrinsics.AllowAll | HwIntrinsics.DisableAVX512F | HwIntrinsics.DisableAVX | HwIntrinsics.DisableHWIntrinsic,
             provider);
 
+    /// <summary>
+    /// Verifies that span <see cref="ComponentTransferFunction.Apply(Span{float})"/> matches scalar evaluation across SIMD feature sets.
+    /// </summary>
     [Fact]
     public void ComponentTransferFunction_SpanApply_MatchesScalarAcrossSimdFeatureSets()
         => FeatureTestRunner.RunWithHwIntrinsicsFeature(
             CheckSpanApply,
             HwIntrinsics.AllowAll | HwIntrinsics.DisableAVX512F | HwIntrinsics.DisableAVX | HwIntrinsics.DisableHWIntrinsic);
 
+    /// <summary>
+    /// Verifies properties, value equality, hash codes, and string formatting on all built-in transfer functions.
+    /// </summary>
     [Fact]
-    public void Functions_FactoriesPropertiesEqualityAndFormatting()
+    public void Functions_PropertiesEqualityAndFormatting()
     {
-        LinearComponentTransferFunction linearA = ComponentTransferFunction.Linear(0.5F, -0F);
+        LinearComponentTransferFunction linearA = new(0.5F, -0F);
         LinearComponentTransferFunction linearB = new(0.5F, 0F);
-        GammaComponentTransferFunction gammaA = ComponentTransferFunction.Gamma(2F, -0F, 0.1F);
+        GammaComponentTransferFunction gammaA = new(2F, -0F, 0.1F);
         GammaComponentTransferFunction gammaB = new(2F, 0F, 0.1F);
         float[] backing = [0F, 0.5F, 1F];
-        TableComponentTransferFunction tableA = ComponentTransferFunction.Table(backing);
+        TableComponentTransferFunction tableA = new(backing);
         TableComponentTransferFunction tableB = new([0F, 0.5F, 1F]);
-        DiscreteComponentTransferFunction discreteA = ComponentTransferFunction.Discrete(backing);
+        DiscreteComponentTransferFunction discreteA = new(backing);
         DiscreteComponentTransferFunction discreteB = new([0F, 0.5F, 1F]);
 
         Assert.Equal(0.5F, linearA.Slope);
@@ -167,37 +222,48 @@ public class ComponentTransferTest
         Assert.False(discreteA.Equals(null));
     }
 
+    /// <summary>
+    /// Verifies argument validation on all transfer function and processor constructors.
+    /// </summary>
     [Fact]
     public void Functions_ValidateInputs()
     {
-        Assert.Throws<ArgumentNullException>(() => ComponentTransferFunction.Table((float[])null));
-        Assert.Throws<ArgumentNullException>(() => ComponentTransferFunction.Discrete((float[])null));
-        Assert.Throws<ArgumentException>(() => ComponentTransferFunction.Table(ReadOnlyMemory<float>.Empty));
-        Assert.Throws<ArgumentException>(() => ComponentTransferFunction.Discrete(ReadOnlyMemory<float>.Empty));
-        Assert.Throws<ArgumentOutOfRangeException>(() => ComponentTransferFunction.Table([0F, float.NaN]));
-        Assert.Throws<ArgumentOutOfRangeException>(() => ComponentTransferFunction.Table([float.PositiveInfinity]));
-        Assert.Throws<ArgumentOutOfRangeException>(() => ComponentTransferFunction.Discrete([float.NegativeInfinity]));
-        Assert.Throws<ArgumentOutOfRangeException>(() => ComponentTransferFunction.Linear(float.NaN, 0F));
-        Assert.Throws<ArgumentOutOfRangeException>(() => ComponentTransferFunction.Linear(1F, float.PositiveInfinity));
-        Assert.Throws<ArgumentOutOfRangeException>(() => ComponentTransferFunction.Gamma(float.NaN, 1F, 0F));
-        Assert.Throws<ArgumentOutOfRangeException>(() => ComponentTransferFunction.Gamma(1F, float.NegativeInfinity, 0F));
-        Assert.Throws<ArgumentOutOfRangeException>(() => ComponentTransferFunction.Gamma(1F, 1F, float.NaN));
+        Assert.Throws<ArgumentNullException>(() => new TableComponentTransferFunction(null));
+        Assert.Throws<ArgumentNullException>(() => new DiscreteComponentTransferFunction(null));
+        Assert.Throws<ArgumentException>(() => new TableComponentTransferFunction(ReadOnlyMemory<float>.Empty));
+        Assert.Throws<ArgumentException>(() => new DiscreteComponentTransferFunction(ReadOnlyMemory<float>.Empty));
+        Assert.Throws<ArgumentOutOfRangeException>(() => new TableComponentTransferFunction([0F, float.NaN]));
+        Assert.Throws<ArgumentOutOfRangeException>(() => new TableComponentTransferFunction([float.PositiveInfinity]));
+        Assert.Throws<ArgumentOutOfRangeException>(() => new DiscreteComponentTransferFunction([float.NegativeInfinity]));
+        Assert.Throws<ArgumentOutOfRangeException>(() => new LinearComponentTransferFunction(float.NaN, 0F));
+        Assert.Throws<ArgumentOutOfRangeException>(() => new LinearComponentTransferFunction(1F, float.PositiveInfinity));
+        Assert.Throws<ArgumentOutOfRangeException>(() => new GammaComponentTransferFunction(float.NaN, 1F, 0F));
+        Assert.Throws<ArgumentOutOfRangeException>(() => new GammaComponentTransferFunction(1F, float.NegativeInfinity, 0F));
+        Assert.Throws<ArgumentOutOfRangeException>(() => new GammaComponentTransferFunction(1F, 1F, float.NaN));
         Assert.Throws<ArgumentNullException>(() => new ComponentTransferProcessor(null));
     }
 
+    /// <summary>
+    /// Verifies exact step-boundary selection in <see cref="DiscreteComponentTransferFunction"/>.
+    /// </summary>
+    /// <param name="provider">The test image provider.</param>
     [Theory]
     [WithSolidFilledImages(19, 1, 84, 85, 255, 255, PixelTypes.Rgba32)]
     public void ComponentTransfer_DiscreteBoundaries_AreExact(TestImageProvider<Rgba32> provider)
     {
-        // R: 84/255 < 1/3 -> 0; G: 85/255 == 1/3 -> 0.5 (128); B: 255/255 == 1 -> 1 (255).
+        // R: 84/255 < 1/3 gives 0. G: 85/255 == 1/3 gives 0.5 (128). B: 255/255 == 1 gives 1 (255).
         using Image<Rgba32> actual = provider.GetImage();
         using Image<Rgba32> expected = new(actual.Width, actual.Height, new Rgba32(0, 128, 255, 255));
 
-        actual.Mutate(x => x.ComponentTransfer(ComponentTransferFunction.Discrete([0F, 0.5F, 1F])));
+        actual.Mutate(x => x.ComponentTransfer(new DiscreteComponentTransferFunction([0F, 0.5F, 1F])));
 
         ImageComparer.Exact.VerifySimilarity(expected, actual);
     }
 
+    /// <summary>
+    /// Verifies zero parameters, negative exponents at base zero, and wide finite lookup tables.
+    /// </summary>
+    /// <param name="provider">The test image provider.</param>
     [Theory]
     [WithSolidFilledImages(19, 1, 0, 0, 0, 255, PixelTypes.Rgba32)]
     public void ComponentTransfer_EdgeCases_HandleZeroParametersNegativeExponentsAndWideTables(TestImageProvider<Rgba32> provider)
@@ -205,14 +271,14 @@ public class ComponentTransferTest
         using Image<Rgba32> actual = provider.GetImage();
         using Image<Rgba32> expected = new(actual.Width, actual.Height, new Rgba32(255, 0, 255, 128));
 
-        // R: 0^-1 = +Infinity -> 255; G: -1 * 0^-1 = -Infinity -> 0;
-        // B: wide finite table at 0 avoids (upper - lower) * 0 overflow -> 255;
-        // A: amplitude=0 -> constant 0.5 -> 128 even with negative exponent at 0.
+        // R: 0^-1 = +Infinity maps to 255. G: -1 * 0^-1 = -Infinity maps to 0.
+        // B: wide finite table at 0 avoids (upper - lower) * 0 overflow and maps to 255.
+        // A: amplitude=0 produces constant 0.5 (128) even with negative exponent at 0.
         actual.Mutate(x => x.ComponentTransfer(
-            ComponentTransferFunction.Gamma(1F, -1F, 0F),
-            ComponentTransferFunction.Gamma(-1F, -1F, 0F),
-            ComponentTransferFunction.Table([float.MaxValue, -float.MaxValue]),
-            ComponentTransferFunction.Gamma(0F, -2F, 0.5F)));
+            new GammaComponentTransferFunction(1F, -1F, 0F),
+            new GammaComponentTransferFunction(-1F, -1F, 0F),
+            new TableComponentTransferFunction([float.MaxValue, -float.MaxValue]),
+            new GammaComponentTransferFunction(0F, -2F, 0.5F)));
 
         ImageComparer.Exact.VerifySimilarity(expected, actual);
 
@@ -220,14 +286,18 @@ public class ComponentTransferTest
         using Image<RgbaVector> constantExpected = new(19, 1, new RgbaVector(0.3F, 0.75F, 0.2F, 0.6F));
 
         constantActual.Mutate(x => x.ComponentTransfer(
-            ComponentTransferFunction.Gamma(0F, -2F, 0.3F),
-            ComponentTransferFunction.Gamma(0.25F, 0F, 0.5F),
-            ComponentTransferFunction.Table([0.2F]),
-            ComponentTransferFunction.Linear(0F, 0.6F)));
+            new GammaComponentTransferFunction(0F, -2F, 0.3F),
+            new GammaComponentTransferFunction(0.25F, 0F, 0.5F),
+            new TableComponentTransferFunction([0.2F]),
+            new LinearComponentTransferFunction(0F, 0.6F)));
 
         ImageComparer.Exact.VerifySimilarity(constantExpected, constantActual);
     }
 
+    /// <summary>
+    /// Verifies custom subclasses that override scalar or span evaluation.
+    /// </summary>
+    /// <param name="provider">The test image provider.</param>
     [Theory]
     [WithSolidFilledImages(19, 1, 102, 100, 128, 255, PixelTypes.Rgba32)]
     public void ComponentTransfer_CustomSubclasses_SupportScalarAndSpanOverrides(TestImageProvider<Rgba32> provider)
@@ -244,25 +314,33 @@ public class ComponentTransferTest
         ImageComparer.Exact.VerifySimilarity(expected, actual);
     }
 
+    /// <summary>
+    /// Verifies that premultiplied pixels unassociate before transfer and reassociate afterward.
+    /// </summary>
+    /// <param name="provider">The test image provider.</param>
     [Theory]
     [WithSolidFilledImages(19, 1, 170, 0, 0, 128, PixelTypes.Rgba32P)]
     public void ComponentTransfer_UnassociatesPremultipliedPixels(TestImageProvider<Rgba32P> provider)
     {
         // Straight (170, 0, 0, 128) packs to premultiplied (85, 0, 0, 128).
-        // Unassociated R = 85 / 128 < 2/3 -> discrete(0, 0.5, 1) selects 0.5; inverted alpha = 127/255.
+        // Unassociated R = 85 / 128 < 2/3 selects 0.5 from discrete(0, 0.5, 1). Inverted alpha is 127/255.
         using Image<Rgba32P> actual = provider.GetImage();
         Rgba32P expectedPixel = Rgba32P.FromUnassociatedScaledVector4(new Vector4(0.5F, 0F, 0F, 127F / 255F));
         using Image<Rgba32P> expected = new(actual.Width, actual.Height, expectedPixel);
 
         actual.Mutate(x => x.ComponentTransfer(
-            ComponentTransferFunction.Discrete([0F, 0.5F, 1F]),
+            new DiscreteComponentTransferFunction([0F, 0.5F, 1F]),
             null,
             null,
-            ComponentTransferFunction.Table([1F, 0F])));
+            new TableComponentTransferFunction([1F, 0F])));
 
         ImageComparer.Exact.VerifySimilarity(expected, actual);
     }
 
+    /// <summary>
+    /// Verifies that transparent premultiplied pixels receive transferred alpha values.
+    /// </summary>
+    /// <param name="provider">The test image provider.</param>
     [Theory]
     [WithSolidFilledImages(19, 1, 0, 0, 0, 0, PixelTypes.Rgba32P)]
     public void ComponentTransfer_TransformsTransparentPremultipliedPixels(TestImageProvider<Rgba32P> provider)
@@ -274,13 +352,13 @@ public class ComponentTransferTest
             null,
             null,
             null,
-            ComponentTransferFunction.Table([1F, 0F])));
+            new TableComponentTransferFunction([1F, 0F])));
 
         ImageComparer.Exact.VerifySimilarity(expected, actual);
     }
 
     /// <summary>
-    /// Verifies that disjoint or empty target rectangles are a clean no-op and overlapping rectangles clip to the image bounds.
+    /// Verifies that disjoint or empty target rectangles do nothing and partial rectangles clip to the image bounds.
     /// </summary>
     /// <param name="provider">The test image provider.</param>
     [Theory]
@@ -291,15 +369,15 @@ public class ComponentTransferTest
 
         using (Image<Rgba32> disjoint = source.Clone())
         {
-            disjoint.Mutate(x => x.ComponentTransfer(ComponentTransferFunction.Linear(0F, 1F), new Rectangle(40, 40, 10, 10)));
-            disjoint.Mutate(x => x.ComponentTransfer(ComponentTransferFunction.Linear(0F, 1F), Rectangle.Empty));
+            disjoint.Mutate(x => x.ComponentTransfer(new LinearComponentTransferFunction(0F, 1F), new Rectangle(40, 40, 10, 10)));
+            disjoint.Mutate(x => x.ComponentTransfer(new LinearComponentTransferFunction(0F, 1F), Rectangle.Empty));
             ImageComparer.Exact.VerifySimilarity(source, disjoint);
         }
 
         using Image<Rgba32> clipped = source.Clone();
         using Image<Rgba32> expected = source.Clone();
-        clipped.Mutate(x => x.ComponentTransfer(ComponentTransferFunction.Linear(0F, 1F), new Rectangle(-5, -3, 12, 8)));
-        expected.Mutate(x => x.ComponentTransfer(ComponentTransferFunction.Linear(0F, 1F), new Rectangle(0, 0, 7, 5)));
+        clipped.Mutate(x => x.ComponentTransfer(new LinearComponentTransferFunction(0F, 1F), new Rectangle(-5, -3, 12, 8)));
+        expected.Mutate(x => x.ComponentTransfer(new LinearComponentTransferFunction(0F, 1F), new Rectangle(0, 0, 7, 5)));
 
         ImageComparer.Exact.VerifySimilarity(expected, clipped);
     }
@@ -316,10 +394,10 @@ public class ComponentTransferTest
         using Image<Rgba32> expected = new(source.Width, source.Height);
 
         actual.Mutate(ctx => ctx.ComponentTransfer(
-            ComponentTransferFunction.Gamma(2F, 2F, 0.1F),
-            ComponentTransferFunction.Table([0F, 1F, 0.5F]),
-            ComponentTransferFunction.Linear(0.5F, 0.2F),
-            ComponentTransferFunction.Discrete([0.2F, 0.5F, 0.8F])));
+            new GammaComponentTransferFunction(2F, 2F, 0.1F),
+            new TableComponentTransferFunction([0F, 1F, 0.5F]),
+            new LinearComponentTransferFunction(0.5F, 0.2F),
+            new DiscreteComponentTransferFunction([0.2F, 0.5F, 0.8F])));
 
         for (int y = 0; y < source.Height; y++)
         {
@@ -331,7 +409,7 @@ public class ComponentTransferTest
                 float b = pixel.B / 255F;
                 float a = pixel.A / 255F;
 
-                // Compute independent reference results directly from the W3C Filter Effects equations.
+                // Computes independent reference results directly from the W3C Filter Effects equations.
                 float er = (2F * r * r) + 0.1F;
                 float eg = g < 0.5F ? 2F * g : 1F - (g - 0.5F);
                 float eb = (0.5F * b) + 0.2F;
@@ -363,11 +441,11 @@ public class ComponentTransferTest
             ImageComparer.Exact.VerifySimilarity(source, noOp);
         }
 
-        // Mixed null channels must leave untouched HDR channels bit-identical while scaling Red unclamped.
+        // Mixed null channels must leave untouched HDR channels bit-identical and scale Red without a clamp.
         using (Image<RgbaVector> mixed = source.Clone())
         using (Image<RgbaVector> expectedMixed = source.Clone())
         {
-            mixed.Mutate(x => x.ComponentTransfer(ComponentTransferFunction.Linear(2F, 0F), null, null, null));
+            mixed.Mutate(x => x.ComponentTransfer(new LinearComponentTransferFunction(2F, 0F), null, null, null));
 
             for (int y = 0; y < expectedMixed.Height; y++)
             {
@@ -381,13 +459,13 @@ public class ComponentTransferTest
             ImageComparer.Exact.VerifySimilarity(expectedMixed, mixed);
         }
 
-        // Verify unclamped HDR outputs (including negative and > 1 values) for Linear, Gamma, Table, and Discrete.
+        // Verifies unclamped HDR outputs (with negative and > 1 values) for Linear, Gamma, Table, and Discrete.
         using Image<RgbaVector> hdr = source.Clone();
         hdr.Mutate(x => x.ComponentTransfer(
-            ComponentTransferFunction.Linear(2F, -0.5F),
-            ComponentTransferFunction.Gamma(2F, 2F, -0.25F),
-            ComponentTransferFunction.Table([-5F, 5F]),
-            ComponentTransferFunction.Discrete([0.25F, 0.75F])));
+            new LinearComponentTransferFunction(2F, -0.5F),
+            new GammaComponentTransferFunction(2F, 2F, -0.25F),
+            new TableComponentTransferFunction([-5F, 5F]),
+            new DiscreteComponentTransferFunction([0.25F, 0.75F])));
 
         for (int y = 0; y < source.Height; y++)
         {
@@ -413,27 +491,27 @@ public class ComponentTransferTest
     {
         ReadOnlySpan<int> lengths = [0, 1, 3, 4, 7, 8, 15, 16, 17, 33];
         ReadOnlySpan<float> samples = [-2F, -0.5F, -0F, 0F, 0.25F, 0.5F, 0.75F, 1F, 1.5F, 2.5F, float.NaN, float.PositiveInfinity, float.NegativeInfinity];
-        GammaComponentTransferFunction generalGamma = ComponentTransferFunction.Gamma(2F, 2.2F, 0.1F);
-        GammaComponentTransferFunction zeroExponentGamma = ComponentTransferFunction.Gamma(2F, 0F, 0.1F);
+        GammaComponentTransferFunction generalGamma = new(2F, 2.2F, 0.1F);
+        GammaComponentTransferFunction zeroExponentGamma = new(2F, 0F, 0.1F);
         ComponentTransferFunction[] functions =
         [
-            ComponentTransferFunction.Linear(2F, -0.5F),
-            ComponentTransferFunction.Linear(0F, 0.4F),
+            new LinearComponentTransferFunction(2F, -0.5F),
+            new LinearComponentTransferFunction(0F, 0.4F),
             generalGamma,
             zeroExponentGamma,
-            ComponentTransferFunction.Gamma(1F, -1F, 0F),
-            ComponentTransferFunction.Table([0F, 1F]),
-            ComponentTransferFunction.Table([-5F, 5F, 2F]),
-            ComponentTransferFunction.Table([2.5F]),
-            ComponentTransferFunction.Discrete([-2F, 0.5F, 4F]),
-            ComponentTransferFunction.Discrete([3.5F]),
+            new GammaComponentTransferFunction(1F, -1F, 0F),
+            new TableComponentTransferFunction([0F, 1F]),
+            new TableComponentTransferFunction([-5F, 5F, 2F]),
+            new TableComponentTransferFunction([2.5F]),
+            new DiscreteComponentTransferFunction([-2F, 0.5F, 4F]),
+            new DiscreteComponentTransferFunction([3.5F]),
         ];
 
         // Zero exponent must preserve the sign of negative HDR inputs under the symmetric curve.
         Assert.Equal(-1.9F, zeroExponentGamma.Apply(-0.5F), FloatComparer);
         Assert.Equal(2.1F, zeroExponentGamma.Apply(0.5F), FloatComparer);
 
-        // Verify PowerKind.General (exponent 2.2F) against independent MathF.Pow on finite inputs.
+        // Verifies PowerKind.General (exponent 2.2F) against independent MathF.Pow on finite inputs.
         foreach (float input in samples)
         {
             if (float.IsFinite(input))
@@ -465,7 +543,7 @@ public class ComponentTransferTest
     }
 
     /// <summary>
-    /// Custom transfer function overriding only scalar <see cref="ComponentTransferFunction.Apply(float)"/>.
+    /// Custom transfer function that overrides only scalar <see cref="ComponentTransferFunction.Apply(float)"/>.
     /// </summary>
     private sealed class ScalarInvertTransferFunction : ComponentTransferFunction
     {
@@ -475,7 +553,7 @@ public class ComponentTransferTest
     }
 
     /// <summary>
-    /// Custom transfer function overriding vectorized <see cref="ComponentTransferFunction.Apply(Span{float})"/>.
+    /// Custom transfer function that overrides vectorized <see cref="ComponentTransferFunction.Apply(Span{float})"/>.
     /// </summary>
     private sealed class SpanHalveTransferFunction : ComponentTransferFunction
     {

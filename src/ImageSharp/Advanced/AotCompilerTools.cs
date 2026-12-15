@@ -497,6 +497,7 @@ internal static class AotCompilerTools
         AotCompileImageProcessor<TPixel, TritanomalyProcessor>();
         AotCompileImageProcessor<TPixel, TritanopiaProcessor>();
         AotCompileImageProcessor<TPixel, DisplacementMapProcessor>();
+        AotCompileImageProcessor<TPixel, LightingProcessor>();
         AotCompileImageProcessor<TPixel, OilPaintingProcessor>();
         AotCompileImageProcessor<TPixel, PixelateProcessor>();
         AotCompileImageProcessor<TPixel, PixelRowDelegateProcessor>();

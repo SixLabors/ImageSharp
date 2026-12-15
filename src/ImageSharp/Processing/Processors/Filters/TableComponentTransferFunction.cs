@@ -4,12 +4,24 @@
 using SixLabors.ImageSharp.ColorProfiles.Companding;
 using SixLabors.ImageSharp.Common.Helpers;
 
-namespace SixLabors.ImageSharp.Processing;
+namespace SixLabors.ImageSharp.Processing.Processors.Filters;
 
 /// <summary>
-/// Applies a piecewise linear lookup-table component transfer function over the normalized <c>[0, 1]</c> domain,
-/// preserving the range of the lookup values.
+/// Remaps a channel smoothly through an evenly spaced lookup table over <c>[0, 1]</c>.
 /// </summary>
+/// <remarks>
+/// <para>
+/// Use a table transfer for custom tone curves, gradients, or duotone tinting.
+/// The function divides <c>[0, 1]</c> into equal segments between entries in <see cref="TableValues"/>
+/// and interpolates linearly between the two nearest entries.
+/// A single-entry table outputs that constant value for every pixel.
+/// Lookup entries can lie outside <c>[0, 1]</c> to preserve HDR output ranges.
+/// </para>
+/// <para>
+/// Matches the <c>table</c> transfer type in W3C Filter Effects Module Level 1:
+/// <see href="https://www.w3.org/TR/filter-effects/"/>.
+/// </para>
+/// </remarks>
 public sealed class TableComponentTransferFunction : ComponentTransferFunction, IEquatable<TableComponentTransferFunction>
 {
     /// <summary>

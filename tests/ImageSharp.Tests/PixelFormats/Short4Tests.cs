@@ -28,40 +28,94 @@ public class Short4Tests
     [Fact]
     public void Short4_PackedValues()
     {
-        Short4 shortValue1 = new(11547, 12653, 29623, 193);
-        Short4 shortValue2 = new(0.1f, -0.3f, 0.5f, -0.7f);
+        Short4 shortValue1 = TestPixel<Short4>.FromNative(new Vector4(11547, 12653, 29623, 193));
+        Short4 shortValue2 = TestPixel<Short4>.FromNative(new Vector4(0.1f, -0.3f, 0.5f, -0.7f));
 
         Assert.Equal(0x00c173b7316d2d1bUL, shortValue1.PackedValue);
         Assert.Equal(18446462598732840960, shortValue2.PackedValue);
-        Assert.Equal(0x0UL, new Short4(Vector4.Zero).PackedValue);
-        Assert.Equal(0x7FFF7FFF7FFF7FFFUL, new Short4(Vector4.One * 0x7FFF).PackedValue);
-        Assert.Equal(0x8000800080008000, new Short4(Vector4.One * -0x8000).PackedValue);
+        Assert.Equal(0x0UL, TestPixel<Short4>.FromNative(Vector4.Zero).PackedValue);
+        Assert.Equal(0x7FFF7FFF7FFF7FFFUL, TestPixel<Short4>.FromNative(Vector4.One * 0x7FFF).PackedValue);
+        Assert.Equal(0x8000800080008000, TestPixel<Short4>.FromNative(Vector4.One * -0x8000).PackedValue);
     }
 
     [Fact]
     public void Short4_ToVector4()
     {
-        Assert.Equal(Vector4.One * 0x7FFF, new Short4(Vector4.One * 0x7FFF).ToVector4());
-        Assert.Equal(Vector4.Zero, new Short4(Vector4.Zero).ToVector4());
-        Assert.Equal(Vector4.One * -0x8000, new Short4(Vector4.One * -0x8000).ToVector4());
-        Assert.Equal(Vector4.UnitX * 0x7FFF, new Short4(Vector4.UnitX * 0x7FFF).ToVector4());
-        Assert.Equal(Vector4.UnitY * 0x7FFF, new Short4(Vector4.UnitY * 0x7FFF).ToVector4());
-        Assert.Equal(Vector4.UnitZ * 0x7FFF, new Short4(Vector4.UnitZ * 0x7FFF).ToVector4());
-        Assert.Equal(Vector4.UnitW * 0x7FFF, new Short4(Vector4.UnitW * 0x7FFF).ToVector4());
+        Assert.Equal(
+            Vector4.One * 0x7FFF,
+            PixelOperations<Short4>.Instance.ToVector4(
+                Configuration.Default,
+                TestPixel<Short4>.FromNative(Vector4.One * 0x7FFF),
+                PixelVectorRepresentation.Native));
+
+        Assert.Equal(
+            Vector4.Zero,
+            PixelOperations<Short4>.Instance.ToVector4(Configuration.Default, TestPixel<Short4>.FromNative(Vector4.Zero), PixelVectorRepresentation.Native));
+
+        Assert.Equal(
+            Vector4.One * -0x8000,
+            PixelOperations<Short4>.Instance.ToVector4(
+                Configuration.Default,
+                TestPixel<Short4>.FromNative(Vector4.One * -0x8000),
+                PixelVectorRepresentation.Native));
+
+        Assert.Equal(
+            Vector4.UnitX * 0x7FFF,
+            PixelOperations<Short4>.Instance.ToVector4(
+                Configuration.Default,
+                TestPixel<Short4>.FromNative(Vector4.UnitX * 0x7FFF),
+                PixelVectorRepresentation.Native));
+
+        Assert.Equal(
+            Vector4.UnitY * 0x7FFF,
+            PixelOperations<Short4>.Instance.ToVector4(
+                Configuration.Default,
+                TestPixel<Short4>.FromNative(Vector4.UnitY * 0x7FFF),
+                PixelVectorRepresentation.Native));
+
+        Assert.Equal(
+            Vector4.UnitZ * 0x7FFF,
+            PixelOperations<Short4>.Instance.ToVector4(
+                Configuration.Default,
+                TestPixel<Short4>.FromNative(Vector4.UnitZ * 0x7FFF),
+                PixelVectorRepresentation.Native));
+
+        Assert.Equal(
+            Vector4.UnitW * 0x7FFF,
+            PixelOperations<Short4>.Instance.ToVector4(
+                Configuration.Default,
+                TestPixel<Short4>.FromNative(Vector4.UnitW * 0x7FFF),
+                PixelVectorRepresentation.Native));
     }
 
     [Fact]
-    public void Short4_ToScaledVector4()
+    public void Short4_ToNormalizedVector4()
     {
-        Assert.Equal(Vector4.One, new Short4(Vector4.One * short.MaxValue).ToScaledVector4());
-        Assert.Equal(Vector4.Zero, new Short4(Vector4.One * short.MinValue).ToScaledVector4());
+        Assert.Equal(
+            Vector4.One,
+            PixelOperations<Short4>.Instance.ToVector4(
+                Configuration.Default,
+                TestPixel<Short4>.FromNative(Vector4.One * short.MaxValue),
+                PixelVectorRepresentation.Normalized));
+
+        Assert.Equal(
+            Vector4.Zero,
+            PixelOperations<Short4>.Instance.ToVector4(
+                Configuration.Default,
+                TestPixel<Short4>.FromNative(Vector4.One * short.MinValue),
+                PixelVectorRepresentation.Normalized));
     }
 
     [Fact]
-    public void Short4_FromScaledVector4()
+    public void Short4_FromNormalizedVector4()
     {
-        Assert.Equal(0x8000800080008000UL, Short4.FromScaledVector4(Vector4.Zero).PackedValue);
-        Assert.Equal(0x7FFF7FFF7FFF7FFFUL, Short4.FromScaledVector4(Vector4.One).PackedValue);
+        Assert.Equal(
+            0x8000800080008000UL,
+            PixelOperations<Short4>.Instance.FromVector4(Configuration.Default, Vector4.Zero, PixelVectorRepresentation.Normalized).PackedValue);
+
+        Assert.Equal(
+            0x7FFF7FFF7FFF7FFFUL,
+            PixelOperations<Short4>.Instance.FromVector4(Configuration.Default, Vector4.One, PixelVectorRepresentation.Normalized).PackedValue);
     }
 
     [Fact]
@@ -84,20 +138,22 @@ public class Short4Tests
         }
 
         Vector4[] actualVectors = new Vector4[length];
-        PixelOperations<Short4>.Instance.ToScaledVector4(Configuration.Default, source, actualVectors);
+        PixelOperations<Short4>.Instance.ToVector4(Configuration.Default, source, actualVectors, PixelVectorRepresentation.Normalized);
         Assert.Equal(expectedVectors, actualVectors);
 
         Vector4[] destructiveSource = [.. expectedVectors];
         Short4[] actualPixels = new Short4[length];
-        PixelOperations<Short4>.Instance.FromScaledVector4Destructive(Configuration.Default, destructiveSource, actualPixels);
+        PixelOperations<Short4>.Instance.FromVector4(Configuration.Default, destructiveSource, actualPixels, PixelVectorRepresentation.Normalized);
         Assert.Equal(source, actualPixels);
 
         Vector4 special = new(float.NaN, float.PositiveInfinity, float.NegativeInfinity, 2F);
         const ulong expectedSpecial = 0x7FFF80007FFF8000UL;
-        Assert.Equal(expectedSpecial, Short4.FromScaledVector4(special).PackedValue);
+        Assert.Equal(
+            expectedSpecial,
+            PixelOperations<Short4>.Instance.FromVector4(Configuration.Default, special, PixelVectorRepresentation.Normalized).PackedValue);
 
         Array.Fill(destructiveSource, special);
-        PixelOperations<Short4>.Instance.FromScaledVector4Destructive(Configuration.Default, destructiveSource, actualPixels);
+        PixelOperations<Short4>.Instance.FromVector4(Configuration.Default, destructiveSource, actualPixels, PixelVectorRepresentation.Normalized);
         Assert.All(actualPixels, actual => Assert.Equal(expectedSpecial, actual.PackedValue));
     }
 
@@ -105,12 +161,12 @@ public class Short4Tests
     public void Short4_Clamping()
     {
         // arrange
-        Short4 short1 = new(Vector4.One * 1234567.0f);
-        Short4 short2 = new(Vector4.One * -1234567.0f);
+        Short4 short1 = TestPixel<Short4>.FromNative(Vector4.One * 1234567.0f);
+        Short4 short2 = TestPixel<Short4>.FromNative(Vector4.One * -1234567.0f);
 
         // act
-        Vector4 vector1 = short1.ToVector4();
-        Vector4 vector2 = short2.ToVector4();
+        Vector4 vector1 = PixelOperations<Short4>.Instance.ToVector4(Configuration.Default, short1, PixelVectorRepresentation.Native);
+        Vector4 vector2 = PixelOperations<Short4>.Instance.ToVector4(Configuration.Default, short2, PixelVectorRepresentation.Native);
 
         // assert
         Assert.Equal(Vector4.One * 0x7FFF, vector1);
@@ -121,11 +177,11 @@ public class Short4Tests
     public void Short4_ToRgba32()
     {
         // arrange
-        Short4 shortValue = new(11547, 12653, 29623, 193);
+        Short4 shortValue = TestPixel<Short4>.FromNative(new Vector4(11547, 12653, 29623, 193));
         Rgba32 expected = new(172, 177, 243, 128);
 
         // act
-        Rgba32 actual = shortValue.ToRgba32();
+        Rgba32 actual = PixelOperations<Short4>.Instance.To<Rgba32>(Configuration.Default, shortValue);
 
         // assert
         Assert.Equal(expected, actual);
@@ -138,8 +194,8 @@ public class Short4Tests
         Rgba32 expected = new(20, 38, 0, 255);
 
         // act
-        Short4 short4 = Short4.FromRgba32(expected);
-        Rgba32 actual = short4.ToRgba32();
+        Short4 short4 = PixelOperations<Short4>.Instance.From(Configuration.Default, expected);
+        Rgba32 actual = PixelOperations<Short4>.Instance.To<Rgba32>(Configuration.Default, short4);
 
         // assert
         Assert.Equal(expected, actual);
@@ -152,9 +208,9 @@ public class Short4Tests
         Bgra32 expected = new(20, 38, 0, 255);
 
         // act
-        Short4 short4 = Short4.FromBgra32(expected);
-        Rgba32 temp = short4.ToRgba32();
-        Bgra32 actual = Bgra32.FromRgba32(temp);
+        Short4 short4 = PixelOperations<Short4>.Instance.From(Configuration.Default, expected);
+        Rgba32 temp = PixelOperations<Short4>.Instance.To<Rgba32>(Configuration.Default, short4);
+        Bgra32 actual = PixelOperations<Bgra32>.Instance.From(Configuration.Default, temp);
 
         // assert
         Assert.Equal(expected, actual);
@@ -167,9 +223,9 @@ public class Short4Tests
         Argb32 expected = new(20, 38, 0, 255);
 
         // act
-        Short4 short4 = Short4.FromArgb32(expected);
-        Rgba32 temp = short4.ToRgba32();
-        Argb32 actual = Argb32.FromRgba32(temp);
+        Short4 short4 = PixelOperations<Short4>.Instance.From(Configuration.Default, expected);
+        Rgba32 temp = PixelOperations<Short4>.Instance.To<Rgba32>(Configuration.Default, short4);
+        Argb32 actual = PixelOperations<Argb32>.Instance.From(Configuration.Default, temp);
 
         // assert
         Assert.Equal(expected, actual);
@@ -182,9 +238,9 @@ public class Short4Tests
         Abgr32 expected = new(20, 38, 0, 255);
 
         // act
-        Short4 short4 = Short4.FromAbgr32(expected);
-        Rgba32 temp = short4.ToRgba32();
-        Abgr32 actual = Abgr32.FromRgba32(temp);
+        Short4 short4 = PixelOperations<Short4>.Instance.From(Configuration.Default, expected);
+        Rgba32 temp = PixelOperations<Short4>.Instance.To<Rgba32>(Configuration.Default, short4);
+        Abgr32 actual = PixelOperations<Abgr32>.Instance.From(Configuration.Default, temp);
 
         // assert
         Assert.Equal(expected, actual);
@@ -197,8 +253,14 @@ public class Short4Tests
         Rgb48 expected = new(65535, 0, 65535);
 
         // act
-        Short4 input = Short4.FromRgb48(expected);
-        Rgb48 actual = Rgb48.FromScaledVector4(input.ToScaledVector4());
+        Short4 input = PixelOperations<Short4>.Instance.From(Configuration.Default, expected);
+        Rgb48 actual = PixelOperations<Rgb48>.Instance.FromVector4(
+            Configuration.Default,
+            PixelOperations<Short4>.Instance.ToVector4(
+                Configuration.Default,
+                input,
+                PixelVectorRepresentation.Normalized),
+            PixelVectorRepresentation.Normalized);
 
         // assert
         Assert.Equal(expected, actual);
@@ -211,8 +273,14 @@ public class Short4Tests
         Rgba64 expected = new(65535, 0, 65535, 0);
 
         // act
-        Short4 input = Short4.FromRgba64(expected);
-        Rgba64 actual = Rgba64.FromScaledVector4(input.ToScaledVector4());
+        Short4 input = PixelOperations<Short4>.Instance.From(Configuration.Default, expected);
+        Rgba64 actual = PixelOperations<Rgba64>.Instance.FromVector4(
+            Configuration.Default,
+            PixelOperations<Short4>.Instance.ToVector4(
+                Configuration.Default,
+                input,
+                PixelVectorRepresentation.Normalized),
+            PixelVectorRepresentation.Normalized);
 
         // assert
         Assert.Equal(expected, actual);
@@ -225,10 +293,10 @@ public class Short4Tests
         Vector4 expected = Vector4.One;
 
         // act
-        Short4 short4 = Short4.FromBgra5551(new Bgra5551(1.0f, 1.0f, 1.0f, 1.0f));
+        Short4 short4 = PixelOperations<Short4>.Instance.From(Configuration.Default, new Bgra5551(ushort.MaxValue));
 
         // assert
-        Assert.Equal(expected, short4.ToScaledVector4());
+        Assert.Equal(expected, PixelOperations<Short4>.Instance.ToVector4(Configuration.Default, short4, PixelVectorRepresentation.Normalized));
     }
 
     [Fact]

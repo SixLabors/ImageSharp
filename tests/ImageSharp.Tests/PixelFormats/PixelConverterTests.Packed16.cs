@@ -4,7 +4,6 @@
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using SixLabors.ImageSharp.PixelFormats;
-using SixLabors.ImageSharp.PixelFormats.Utils;
 using SixLabors.ImageSharp.Tests.TestUtilities;
 
 namespace SixLabors.ImageSharp.Tests.PixelFormats;
@@ -31,24 +30,34 @@ public abstract partial class PixelConverterTests
     private delegate void ConvertBytes(ReadOnlySpan<byte> source, Span<byte> destination);
 
     /// <summary>
-    /// Converts the source with the kernel and with the scalar conversion, and compares the results.
+    /// Checks the converted pixels and the bytes on both sides of the destination.
     /// </summary>
     /// <typeparam name="TSource">The source pixel type.</typeparam>
     /// <typeparam name="TDestination">The destination pixel type.</typeparam>
     /// <param name="source">The source pixels.</param>
     /// <param name="convert">The kernel.</param>
-    /// <param name="expected">The scalar conversion of one pixel.</param>
+    /// <param name="expected">The expected value of one pixel.</param>
     private static void AssertConversion<TSource, TDestination>(
         TSource[] source,
         ConvertBytes convert,
         Func<TSource, TDestination> expected)
         where TSource : unmanaged
-        where TDestination : unmanaged
+        where TDestination : unmanaged, IEquatable<TDestination>
     {
-        TDestination[] actual = new TDestination[source.Length];
-        convert(MemoryMarshal.AsBytes(source.AsSpan()), MemoryMarshal.AsBytes(actual.AsSpan()));
+        TDestination[] expectedPixels = [.. source.Select(expected)];
 
-        Assert.Equal(source.Select(expected).ToArray(), actual);
+        // A store of four channels into a three-channel destination can overwrite the next pixel.
+        TDestination[] actual = new TDestination[source.Length + 2];
+        Span<byte> bytes = MemoryMarshal.AsBytes(actual.AsSpan());
+        int size = Unsafe.SizeOf<TDestination>();
+        bytes[..size].Fill(0xA5);
+        bytes[^size..].Fill(0x5A);
+
+        convert(MemoryMarshal.AsBytes(source.AsSpan()), bytes[size..^size]);
+
+        Assert.Equal(-1, bytes[..size].IndexOfAnyExcept((byte)0xA5));
+        Assert.Equal(-1, bytes[^size..].IndexOfAnyExcept((byte)0x5A));
+        Assert.Equal(expectedPixels, actual.AsSpan(1, source.Length));
     }
 
     /// <summary>
@@ -95,19 +104,44 @@ public abstract partial class PixelConverterTests
         {
             static void RunTest()
             {
-                AssertConversion<Rgba32, Bgr565>(CreateRandom<Rgba32>(), PixelConverter.FromRgba32.ToBgr565, Bgr565.FromRgba32);
-                AssertConversion<Argb32, Bgr565>(CreateRandom<Argb32>(), PixelConverter.FromArgb32.ToBgr565, Bgr565.FromArgb32);
-                AssertConversion<Bgra32, Bgr565>(CreateRandom<Bgra32>(), PixelConverter.FromBgra32.ToBgr565, Bgr565.FromBgra32);
-                AssertConversion<Abgr32, Bgr565>(CreateRandom<Abgr32>(), PixelConverter.FromAbgr32.ToBgr565, Bgr565.FromAbgr32);
-                AssertConversion<Rgb24, Bgr565>(CreateRandom<Rgb24>(), PixelConverter.FromRgb24.ToBgr565, Bgr565.FromRgb24);
-                AssertConversion<Bgr24, Bgr565>(CreateRandom<Bgr24>(), PixelConverter.FromBgr24.ToBgr565, Bgr565.FromBgr24);
+                PixelOperations<Bgr565> bgr565 = PixelOperations<Bgr565>.Instance;
+                AssertConversion(CreateRandom<Rgba32>(), Convert<Rgba32, Bgr565>, s => bgr565.From(Configuration.Default, s));
+                AssertConversion(CreateRandom<Argb32>(), Convert<Argb32, Bgr565>, s => bgr565.From(Configuration.Default, s));
+                AssertConversion(CreateRandom<Bgra32>(), Convert<Bgra32, Bgr565>, s => bgr565.From(Configuration.Default, s));
+                AssertConversion(CreateRandom<Abgr32>(), Convert<Abgr32, Bgr565>, s => bgr565.From(Configuration.Default, s));
+                AssertConversion(CreateRandom<Rgb24>(), Convert<Rgb24, Bgr565>, s => bgr565.From(Configuration.Default, s));
+                AssertConversion(CreateRandom<Bgr24>(), Convert<Bgr24, Bgr565>, s => bgr565.From(Configuration.Default, s));
 
-                AssertConversion<Rgba32, Bgra5551>(CreateRandom<Rgba32>(), PixelConverter.FromRgba32.ToBgra5551, Bgra5551.FromRgba32);
-                AssertConversion<Argb32, Bgra5551>(CreateRandom<Argb32>(), PixelConverter.FromArgb32.ToBgra5551, Bgra5551.FromArgb32);
-                AssertConversion<Bgra32, Bgra5551>(CreateRandom<Bgra32>(), PixelConverter.FromBgra32.ToBgra5551, Bgra5551.FromBgra32);
-                AssertConversion<Abgr32, Bgra5551>(CreateRandom<Abgr32>(), PixelConverter.FromAbgr32.ToBgra5551, Bgra5551.FromAbgr32);
-                AssertConversion<Rgb24, Bgra5551>(CreateRandom<Rgb24>(), PixelConverter.FromRgb24.ToBgra5551, Bgra5551.FromRgb24);
-                AssertConversion<Bgr24, Bgra5551>(CreateRandom<Bgr24>(), PixelConverter.FromBgr24.ToBgra5551, Bgra5551.FromBgr24);
+                PixelOperations<Bgra5551> bgra5551 = PixelOperations<Bgra5551>.Instance;
+                AssertConversion(
+                    CreateRandom<Rgba32>(),
+                    Convert<Rgba32, Bgra5551>,
+                    s => bgra5551.From(Configuration.Default, s));
+
+                AssertConversion(
+                    CreateRandom<Argb32>(),
+                    Convert<Argb32, Bgra5551>,
+                    s => bgra5551.From(Configuration.Default, s));
+
+                AssertConversion(
+                    CreateRandom<Bgra32>(),
+                    Convert<Bgra32, Bgra5551>,
+                    s => bgra5551.From(Configuration.Default, s));
+
+                AssertConversion(
+                    CreateRandom<Abgr32>(),
+                    Convert<Abgr32, Bgra5551>,
+                    s => bgra5551.From(Configuration.Default, s));
+
+                AssertConversion(
+                    CreateRandom<Rgb24>(),
+                    Convert<Rgb24, Bgra5551>,
+                    s => bgra5551.From(Configuration.Default, s));
+
+                AssertConversion(
+                    CreateRandom<Bgr24>(),
+                    Convert<Bgr24, Bgra5551>,
+                    s => bgra5551.From(Configuration.Default, s));
             }
 
             FeatureTestRunner.RunWithHwIntrinsicsFeature(RunTest, AllWidths);
@@ -122,20 +156,32 @@ public abstract partial class PixelConverterTests
             static void RunTest()
             {
                 Bgr565[] bgr565 = CreateAllValues<Bgr565>();
-                AssertConversion<Bgr565, Rgba32>(bgr565, PixelConverter.FromBgr565.ToRgba32, Rgba32.FromBgr565);
-                AssertConversion<Bgr565, Argb32>(bgr565, PixelConverter.FromBgr565.ToArgb32, Argb32.FromBgr565);
-                AssertConversion<Bgr565, Bgra32>(bgr565, PixelConverter.FromBgr565.ToBgra32, Bgra32.FromBgr565);
-                AssertConversion<Bgr565, Abgr32>(bgr565, PixelConverter.FromBgr565.ToAbgr32, Abgr32.FromBgr565);
-                AssertConversion<Bgr565, Rgb24>(bgr565, PixelConverter.FromBgr565.ToRgb24, Rgb24.FromBgr565);
-                AssertConversion<Bgr565, Bgr24>(bgr565, PixelConverter.FromBgr565.ToBgr24, Bgr24.FromBgr565);
+                AssertConversion(bgr565, Convert<Bgr565, Rgba32>, s
+                    => PixelOperations<Rgba32>.Instance.From(Configuration.Default, s));
+                AssertConversion(bgr565, Convert<Bgr565, Argb32>, s
+                    => PixelOperations<Argb32>.Instance.From(Configuration.Default, s));
+                AssertConversion(bgr565, Convert<Bgr565, Bgra32>, s
+                    => PixelOperations<Bgra32>.Instance.From(Configuration.Default, s));
+                AssertConversion(bgr565, Convert<Bgr565, Abgr32>, s
+                    => PixelOperations<Abgr32>.Instance.From(Configuration.Default, s));
+                AssertConversion(bgr565, Convert<Bgr565, Rgb24>, s
+                    => PixelOperations<Rgb24>.Instance.From(Configuration.Default, s));
+                AssertConversion(bgr565, Convert<Bgr565, Bgr24>, s
+                    => PixelOperations<Bgr24>.Instance.From(Configuration.Default, s));
 
                 Bgra5551[] bgra5551 = CreateAllValues<Bgra5551>();
-                AssertConversion<Bgra5551, Rgba32>(bgra5551, PixelConverter.FromBgra5551.ToRgba32, Rgba32.FromBgra5551);
-                AssertConversion<Bgra5551, Argb32>(bgra5551, PixelConverter.FromBgra5551.ToArgb32, Argb32.FromBgra5551);
-                AssertConversion<Bgra5551, Bgra32>(bgra5551, PixelConverter.FromBgra5551.ToBgra32, Bgra32.FromBgra5551);
-                AssertConversion<Bgra5551, Abgr32>(bgra5551, PixelConverter.FromBgra5551.ToAbgr32, Abgr32.FromBgra5551);
-                AssertConversion<Bgra5551, Rgb24>(bgra5551, PixelConverter.FromBgra5551.ToRgb24, Rgb24.FromBgra5551);
-                AssertConversion<Bgra5551, Bgr24>(bgra5551, PixelConverter.FromBgra5551.ToBgr24, Bgr24.FromBgra5551);
+                AssertConversion(bgra5551, Convert<Bgra5551, Rgba32>, s
+                    => PixelOperations<Rgba32>.Instance.From(Configuration.Default, s));
+                AssertConversion(bgra5551, Convert<Bgra5551, Argb32>, s
+                    => PixelOperations<Argb32>.Instance.From(Configuration.Default, s));
+                AssertConversion(bgra5551, Convert<Bgra5551, Bgra32>, s
+                    => PixelOperations<Bgra32>.Instance.From(Configuration.Default, s));
+                AssertConversion(bgra5551, Convert<Bgra5551, Abgr32>, s
+                    => PixelOperations<Abgr32>.Instance.From(Configuration.Default, s));
+                AssertConversion(bgra5551, Convert<Bgra5551, Rgb24>, s
+                    => PixelOperations<Rgb24>.Instance.From(Configuration.Default, s));
+                AssertConversion(bgra5551, Convert<Bgra5551, Bgr24>, s
+                    => PixelOperations<Bgr24>.Instance.From(Configuration.Default, s));
             }
 
             FeatureTestRunner.RunWithHwIntrinsicsFeature(RunTest, AllWidths);
@@ -149,8 +195,15 @@ public abstract partial class PixelConverterTests
         {
             static void RunTest()
             {
-                AssertConversion<Bgra5551, Bgr565>(CreateAllValues<Bgra5551>(), PixelConverter.FromBgra5551.ToBgr565, Bgr565.FromBgra5551);
-                AssertConversion<Bgr565, Bgra5551>(CreateAllValues<Bgr565>(), PixelConverter.FromBgr565.ToBgra5551, Bgra5551.FromBgr565);
+                AssertConversion(
+                    CreateAllValues<Bgra5551>(),
+                    Convert<Bgra5551, Bgr565>,
+                    s => PixelOperations<Bgr565>.Instance.From(Configuration.Default, s));
+
+                AssertConversion(
+                    CreateAllValues<Bgr565>(),
+                    Convert<Bgr565, Bgra5551>,
+                    s => PixelOperations<Bgra5551>.Instance.From(Configuration.Default, s));
             }
 
             FeatureTestRunner.RunWithHwIntrinsicsFeature(RunTest, AllWidths);

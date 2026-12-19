@@ -47,6 +47,7 @@ internal sealed class DisplacementMapProcessor<TPixelSource, TPixelMap>
     private readonly PixelComponent xComponent;
     private readonly PixelComponent yComponent;
     private readonly Point mapLocation;
+    private readonly bool compandMap;
     private readonly IResampler sampler;
     private readonly BorderWrappingMode borderWrapModeX;
     private readonly BorderWrappingMode borderWrapModeY;
@@ -78,6 +79,10 @@ internal sealed class DisplacementMapProcessor<TPixelSource, TPixelMap>
         this.xComponent = definition.XComponent;
         this.yComponent = definition.YComponent;
         this.mapLocation = definition.MapLocation;
+
+        // Alpha is already linear. A map that uses only alpha needs no RGB conversion.
+        this.compandMap = definition.CompandMap && (this.xComponent != PixelComponent.Alpha || this.yComponent != PixelComponent.Alpha);
+
         this.sampler = definition.Sampler;
         this.borderWrapModeX = definition.BorderWrapModeX;
         this.borderWrapModeY = definition.BorderWrapModeY;
@@ -188,6 +193,7 @@ internal sealed class DisplacementMapProcessor<TPixelSource, TPixelMap>
             mapBuffer,
             interest,
             this.mapLocation,
+            this.compandMap,
             this.scaleX,
             this.scaleY,
             this.xComponent,
@@ -225,6 +231,7 @@ internal sealed class DisplacementMapProcessor<TPixelSource, TPixelMap>
             mapBuffer,
             this.activeInterest,
             this.mapLocation,
+            this.compandMap,
             this.scaleX,
             this.scaleY,
             this.xComponent,
@@ -285,6 +292,7 @@ internal sealed class DisplacementMapProcessor<TPixelSource, TPixelMap>
     /// </summary>
     /// <param name="configuration">The configuration used for bulk pixel conversions.</param>
     /// <param name="mapRow">The active map row span, or empty when the row does not overlap the map.</param>
+    /// <param name="compandMap">Whether the map coordinates use linear RGB.</param>
     /// <param name="mapRegionLeft">The map left X coordinate in source space.</param>
     /// <param name="overlapLeft">The inclusive left X coordinate of row overlap in source space.</param>
     /// <param name="overlapRight">The exclusive right X coordinate of row overlap in source space.</param>
@@ -305,6 +313,7 @@ internal sealed class DisplacementMapProcessor<TPixelSource, TPixelMap>
     private static void ComputeBlockEdgeCoordinates(
         Configuration configuration,
         ReadOnlySpan<TPixelMap> mapRow,
+        bool compandMap,
         int mapRegionLeft,
         int overlapLeft,
         int overlapRight,
@@ -345,10 +354,15 @@ internal sealed class DisplacementMapProcessor<TPixelSource, TPixelMap>
         }
 
         ReadOnlySpan<TPixelMap> mapSlice = mapRow.Slice(blockOverlapLeft - mapRegionLeft, overlapCount);
-        PixelOperations<TPixelMap>.Instance.ToUnassociatedScaledVector4(
+
+        // Read coordinate data as stored. For a map made from color, expand RGB
+        // during the read so no intermediate pixel rounds the displacement.
+        PixelOperations<TPixelMap>.Instance.ToVector4Core(
             configuration,
             mapSlice,
-            mapBlock.Slice(leadingCount, overlapCount));
+            mapBlock.Slice(leadingCount, overlapCount),
+            PixelVectorRepresentation.UnassociatedNormalized,
+            compandMap);
 
         if (trailingStart < count)
         {
@@ -510,6 +524,7 @@ internal sealed class DisplacementMapProcessor<TPixelSource, TPixelMap>
         private readonly Buffer2D<TPixelMap> map;
         private readonly Rectangle interest;
         private readonly Point mapLocation;
+        private readonly bool compandMap;
         private readonly float scaleX;
         private readonly float scaleY;
         private readonly PixelComponent xComponent;
@@ -526,6 +541,7 @@ internal sealed class DisplacementMapProcessor<TPixelSource, TPixelMap>
         /// <param name="map">The displacement map pixel buffer.</param>
         /// <param name="interest">The clamped processing rectangle within <paramref name="source"/>.</param>
         /// <param name="mapLocation">The map origin in source coordinates.</param>
+        /// <param name="compandMap">Whether the map coordinates use linear RGB.</param>
         /// <param name="scaleX">The horizontal displacement scale, in pixels.</param>
         /// <param name="scaleY">The vertical displacement scale, in pixels.</param>
         /// <param name="xComponent">The map component controlling horizontal displacement.</param>
@@ -539,6 +555,7 @@ internal sealed class DisplacementMapProcessor<TPixelSource, TPixelMap>
             Buffer2D<TPixelMap> map,
             Rectangle interest,
             Point mapLocation,
+            bool compandMap,
             float scaleX,
             float scaleY,
             PixelComponent xComponent,
@@ -552,6 +569,7 @@ internal sealed class DisplacementMapProcessor<TPixelSource, TPixelMap>
             this.map = map;
             this.interest = interest;
             this.mapLocation = mapLocation;
+            this.compandMap = compandMap;
             this.scaleX = scaleX;
             this.scaleY = scaleY;
             this.xComponent = xComponent;
@@ -642,6 +660,7 @@ internal sealed class DisplacementMapProcessor<TPixelSource, TPixelMap>
                 ComputeBlockEdgeCoordinates(
                     this.configuration,
                     mapRow,
+                    this.compandMap,
                     this.mapLocation.X,
                     overlapLeft,
                     overlapRight,
@@ -684,11 +703,13 @@ internal sealed class DisplacementMapProcessor<TPixelSource, TPixelMap>
         where TWeights : struct, TransformSampling.IWeightOperator<TResampler>
     {
         private readonly Configuration configuration;
+        private readonly bool compand;
         private readonly Buffer2D<TPixelSource> source;
         private readonly Buffer2D<TPixelSource> target;
         private readonly Buffer2D<TPixelMap> map;
         private readonly Rectangle interest;
         private readonly Point mapLocation;
+        private readonly bool compandMap;
         private readonly float scaleX;
         private readonly float scaleY;
         private readonly PixelComponent xComponent;
@@ -708,6 +729,7 @@ internal sealed class DisplacementMapProcessor<TPixelSource, TPixelMap>
         /// <param name="map">The displacement map pixel buffer.</param>
         /// <param name="interest">The clamped processing rectangle within <paramref name="source"/>.</param>
         /// <param name="mapLocation">The map origin in source coordinates.</param>
+        /// <param name="compandMap">Whether the map coordinates use linear RGB.</param>
         /// <param name="scaleX">The horizontal displacement scale, in pixels.</param>
         /// <param name="scaleY">The vertical displacement scale, in pixels.</param>
         /// <param name="xComponent">The map component controlling horizontal displacement.</param>
@@ -722,6 +744,7 @@ internal sealed class DisplacementMapProcessor<TPixelSource, TPixelMap>
             Buffer2D<TPixelMap> map,
             Rectangle interest,
             Point mapLocation,
+            bool compandMap,
             float scaleX,
             float scaleY,
             PixelComponent xComponent,
@@ -731,11 +754,13 @@ internal sealed class DisplacementMapProcessor<TPixelSource, TPixelMap>
             BorderWrappingMode borderWrapModeY)
         {
             this.configuration = configuration;
+            this.compand = configuration.Compand;
             this.source = source;
             this.target = target;
             this.map = map;
             this.interest = interest;
             this.mapLocation = mapLocation;
+            this.compandMap = compandMap;
             this.scaleX = scaleX;
             this.scaleY = scaleY;
             this.xComponent = xComponent;
@@ -785,6 +810,7 @@ internal sealed class DisplacementMapProcessor<TPixelSource, TPixelMap>
             Span<float> zeroPlane = MemoryMarshal.Cast<Vector4, float>(span.Slice((blockSize * 2) + coordVectors, zeroVectors))[..blockSize];
             Span<Vector4> outputBuffer = span.Slice(outputStart, blockSize);
             Span<float> weights = MemoryMarshal.Cast<Vector4, float>(span.Slice(outputStart + blockSize, this.weightBufferLength));
+            TransformSampling.DirectBuffer buffer = new(weights);
             Span<TPixelSource> destinationRow = this.target.DangerousGetRowSpan(y - this.interest.Top);
 
             bool hasMapRow = TryGetMapRowOverlap(y, this.interest, this.map, this.mapLocation, out int mapY, out int overlapLeft, out int overlapRight);
@@ -800,7 +826,12 @@ internal sealed class DisplacementMapProcessor<TPixelSource, TPixelMap>
                 if (this.borderWrapModeY == BorderWrappingMode.None
                     && !(constantEdgeY >= this.interest.Top - verticalMargin && constantEdgeY < this.interest.Bottom + verticalMargin))
                 {
-                    destinationRow.Fill(TPixelSource.FromAssociatedScaledVector4(Vector4.Zero));
+                    destinationRow.Fill(PixelOperations<TPixelSource>.Instance.FromVector4Core(
+                        this.configuration,
+                        Vector4.Zero,
+                        PixelVectorRepresentation.AssociatedNormalized,
+                        this.compand));
+
                     return;
                 }
             }
@@ -841,6 +872,7 @@ internal sealed class DisplacementMapProcessor<TPixelSource, TPixelMap>
                 ComputeBlockEdgeCoordinates(
                     this.configuration,
                     mapRow,
+                    this.compandMap,
                     this.mapLocation.X,
                     overlapLeft,
                     overlapRight,
@@ -872,14 +904,18 @@ internal sealed class DisplacementMapProcessor<TPixelSource, TPixelMap>
                         in this.filter,
                         wrapX,
                         wrapY,
-                        weights);
+                        this.configuration,
+                        this.compand,
+                        ref buffer);
                 }
 
                 // TransformSampling returns associated RGBA colors; pack the full block back to TPixelSource in bulk.
-                pixelOperations.FromAssociatedScaledVector4Destructive(
+                pixelOperations.FromVector4Core(
                     this.configuration,
                     outputBlock,
-                    destinationRow.Slice(offset, count));
+                    destinationRow.Slice(offset, count),
+                    PixelVectorRepresentation.AssociatedNormalized,
+                    this.compand);
             }
         }
     }

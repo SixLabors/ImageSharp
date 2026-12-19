@@ -17,18 +17,23 @@ public static class ResizeExtensions
     /// <param name="source">The current image processing context.</param>
     /// <param name="size">The target image size.</param>
     /// <returns>The <see cref="IImageProcessingContext"/>.</returns>
-    /// <remarks>Passing zero for one of height or width will automatically preserve the aspect ratio of the original image or the nearest possible ratio.</remarks>
+    /// <remarks>
+    /// If one dimension is zero, the resize operation calculates it from the original aspect ratio and rounds to whole pixels.
+    /// The processing context supplies the <see cref="GraphicsOptions.Compand"/> value.
+    /// </remarks>
     public static IImageProcessingContext Resize(this IImageProcessingContext source, Size size)
-        => Resize(source, size.Width, size.Height, KnownResamplers.Bicubic, false);
+        => Resize(source, size.Width, size.Height, KnownResamplers.Bicubic);
 
     /// <summary>
     /// Resizes an image to the given <see cref="Size"/>.
     /// </summary>
     /// <param name="source">The current image processing context.</param>
     /// <param name="size">The target image size.</param>
-    /// <param name="compand">Whether to compress and expand the image color-space to gamma correct the image during processing.</param>
+    /// <param name="compand">Whether to interpolate colors in linear RGB. This value overrides the processing context.</param>
     /// <returns>The <see cref="IImageProcessingContext"/>.</returns>
-    /// <remarks>Passing zero for one of height or width will automatically preserve the aspect ratio of the original image or the nearest possible ratio.</remarks>
+    /// <remarks>
+    /// If one dimension is zero, the resize operation calculates it from the original aspect ratio and rounds to whole pixels.
+    /// </remarks>
     public static IImageProcessingContext Resize(this IImageProcessingContext source, Size size, bool compand)
         => Resize(source, size.Width, size.Height, KnownResamplers.Bicubic, compand);
 
@@ -39,9 +44,12 @@ public static class ResizeExtensions
     /// <param name="width">The target image width.</param>
     /// <param name="height">The target image height.</param>
     /// <returns>The <see cref="IImageProcessingContext"/>.</returns>
-    /// <remarks>Passing zero for one of height or width will automatically preserve the aspect ratio of the original image or the nearest possible ratio.</remarks>
+    /// <remarks>
+    /// If one dimension is zero, the resize operation calculates it from the original aspect ratio and rounds to whole pixels.
+    /// The processing context supplies the <see cref="GraphicsOptions.Compand"/> value.
+    /// </remarks>
     public static IImageProcessingContext Resize(this IImageProcessingContext source, int width, int height)
-        => Resize(source, width, height, KnownResamplers.Bicubic, false);
+        => Resize(source, width, height, KnownResamplers.Bicubic);
 
     /// <summary>
     /// Resizes an image to the given width and height.
@@ -49,9 +57,11 @@ public static class ResizeExtensions
     /// <param name="source">The current image processing context.</param>
     /// <param name="width">The target image width.</param>
     /// <param name="height">The target image height.</param>
-    /// <param name="compand">Whether to compress and expand the image color-space to gamma correct the image during processing.</param>
+    /// <param name="compand">Whether to interpolate colors in linear RGB. This value overrides the processing context.</param>
     /// <returns>The <see cref="IImageProcessingContext"/>.</returns>
-    /// <remarks>Passing zero for one of height or width will automatically preserve the aspect ratio of the original image or the nearest possible ratio.</remarks>
+    /// <remarks>
+    /// If one dimension is zero, the resize operation calculates it from the original aspect ratio and rounds to whole pixels.
+    /// </remarks>
     public static IImageProcessingContext Resize(this IImageProcessingContext source, int width, int height, bool compand)
         => Resize(source, width, height, KnownResamplers.Bicubic, compand);
 
@@ -63,9 +73,18 @@ public static class ResizeExtensions
     /// <param name="height">The target image height.</param>
     /// <param name="sampler">The <see cref="IResampler"/> to perform the resampling.</param>
     /// <returns>The <see cref="IImageProcessingContext"/>.</returns>
-    /// <remarks>Passing zero for one of height or width will automatically preserve the aspect ratio of the original image or the nearest possible ratio.</remarks>
+    /// <remarks>
+    /// If one dimension is zero, the resize operation calculates it from the original aspect ratio and rounds to whole pixels.
+    /// The processing context supplies the <see cref="GraphicsOptions.Compand"/> value.
+    /// </remarks>
     public static IImageProcessingContext Resize(this IImageProcessingContext source, int width, int height, IResampler sampler)
-        => Resize(source, width, height, sampler, false);
+        => Resize(source, new ResizeOptions
+        {
+            Size = new Size(width, height),
+            Mode = ResizeMode.Manual,
+            Sampler = sampler,
+            TargetRectangle = new Rectangle(0, 0, width, height)
+        });
 
     /// <summary>
     /// Resizes an image to the given width and height with the given sampler.
@@ -73,9 +92,11 @@ public static class ResizeExtensions
     /// <param name="source">The current image processing context.</param>
     /// <param name="size">The target image size.</param>
     /// <param name="sampler">The <see cref="IResampler"/> to perform the resampling.</param>
-    /// <param name="compand">Whether to compress and expand the image color-space to gamma correct the image during processing.</param>
+    /// <param name="compand">Whether to interpolate colors in linear RGB. This value overrides the processing context.</param>
     /// <returns>The <see cref="IImageProcessingContext"/>.</returns>
-    /// <remarks>Passing zero for one of height or width will automatically preserve the aspect ratio of the original image or the nearest possible ratio.</remarks>
+    /// <remarks>
+    /// If one dimension is zero, the resize operation calculates it from the original aspect ratio and rounds to whole pixels.
+    /// </remarks>
     public static IImageProcessingContext Resize(this IImageProcessingContext source, Size size, IResampler sampler, bool compand)
         => Resize(source, size.Width, size.Height, sampler, new Rectangle(0, 0, size.Width, size.Height), compand);
 
@@ -86,9 +107,11 @@ public static class ResizeExtensions
     /// <param name="width">The target image width.</param>
     /// <param name="height">The target image height.</param>
     /// <param name="sampler">The <see cref="IResampler"/> to perform the resampling.</param>
-    /// <param name="compand">Whether to compress and expand the image color-space to gamma correct the image during processing.</param>
+    /// <param name="compand">Whether to interpolate colors in linear RGB. This value overrides the processing context.</param>
     /// <returns>The <see cref="IImageProcessingContext"/>.</returns>
-    /// <remarks>Passing zero for one of height or width will automatically preserve the aspect ratio of the original image or the nearest possible ratio.</remarks>
+    /// <remarks>
+    /// If one dimension is zero, the resize operation calculates it from the original aspect ratio and rounds to whole pixels.
+    /// </remarks>
     public static IImageProcessingContext Resize(this IImageProcessingContext source, int width, int height, IResampler sampler, bool compand)
         => Resize(source, width, height, sampler, new Rectangle(0, 0, width, height), compand);
 
@@ -106,9 +129,11 @@ public static class ResizeExtensions
     /// <param name="targetRectangle">
     /// The <see cref="Rectangle"/> structure that specifies the portion of the target image object to draw to.
     /// </param>
-    /// <param name="compand">Whether to compress and expand the image color-space to gamma correct the image during processing.</param>
+    /// <param name="compand">Whether to interpolate colors in linear RGB. This value overrides the processing context.</param>
     /// <returns>The <see cref="IImageProcessingContext"/>.</returns>
-    /// <remarks>Passing zero for one of height or width will automatically preserve the aspect ratio of the original image or the nearest possible ratio.</remarks>
+    /// <remarks>
+    /// If one dimension is zero, the resize operation calculates it from the original aspect ratio and rounds to whole pixels.
+    /// </remarks>
     public static IImageProcessingContext Resize(
         this IImageProcessingContext source,
         int width,
@@ -140,9 +165,11 @@ public static class ResizeExtensions
     /// <param name="targetRectangle">
     /// The <see cref="Rectangle"/> structure that specifies the portion of the target image object to draw to.
     /// </param>
-    /// <param name="compand">Whether to compress and expand the image color-space to gamma correct the image during processing.</param>
+    /// <param name="compand">Whether to interpolate colors in linear RGB. This value overrides the processing context.</param>
     /// <returns>The <see cref="IImageProcessingContext"/>.</returns>
-    /// <remarks>Passing zero for one of height or width will automatically preserve the aspect ratio of the original image or the nearest possible ratio.</remarks>
+    /// <remarks>
+    /// If one dimension is zero, the resize operation calculates it from the original aspect ratio and rounds to whole pixels.
+    /// </remarks>
     public static IImageProcessingContext Resize(
         this IImageProcessingContext source,
         int width,
@@ -169,7 +196,10 @@ public static class ResizeExtensions
     /// <param name="source">The current image processing context.</param>
     /// <param name="options">The resize options.</param>
     /// <returns>The <see cref="IImageProcessingContext"/>.</returns>
-    /// <remarks>Passing zero for one of height or width within the resize options will automatically preserve the aspect ratio of the original image or the nearest possible ratio.</remarks>
+    /// <remarks>
+    /// If one dimension is zero, the resize operation calculates it from the original aspect ratio and rounds to whole pixels.
+    /// If <see cref="ResizeOptions.Compand"/> is <see langword="null"/>, the processing context supplies the companding option.
+    /// </remarks>
     public static IImageProcessingContext Resize(this IImageProcessingContext source, ResizeOptions options)
         => source.ApplyProcessor(new ResizeProcessor(options, source.GetCurrentSize()));
 }

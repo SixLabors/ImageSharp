@@ -55,7 +55,11 @@ internal sealed class TurbulenceProcessor<TPixel> : ImageProcessor<TPixel>
             // Zero octaves or zero frequencies on both axes yield sum = 0 everywhere:
             // transparent black for Turbulence, or unassociated 0.5 gray at 0.5 alpha for FractalNoise.
             Vector4 constantColor = this.definition.Type == TurbulenceType.FractalNoise ? new Vector4(0.5F) : Vector4.Zero;
-            TPixel constantPixel = TPixel.FromUnassociatedScaledVector4(constantColor);
+            TPixel constantPixel = PixelOperations<TPixel>.Instance.FromVector4(
+                this.Configuration,
+                constantColor,
+                PixelVectorRepresentation.UnassociatedNormalized);
+
             source.PixelBuffer.GetRegion(interest).Fill(constantPixel);
             return;
         }
@@ -219,7 +223,7 @@ internal sealed class TurbulenceProcessor<TPixel> : ImageProcessor<TPixel>
                 this.axisY);
 
             Span<TPixel> destinationRow = this.destination.DangerousGetRowSpan(y).Slice(this.minX, this.width);
-            PixelOperations<TPixel>.Instance.FromUnassociatedScaledVector4Destructive(this.configuration, span, destinationRow);
+            PixelOperations<TPixel>.Instance.FromVector4(this.configuration, span, destinationRow, PixelVectorRepresentation.UnassociatedNormalized);
         }
     }
 }

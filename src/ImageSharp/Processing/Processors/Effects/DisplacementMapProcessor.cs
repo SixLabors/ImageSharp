@@ -31,6 +31,24 @@ namespace SixLabors.ImageSharp.Processing.Processors.Effects;
 public sealed class DisplacementMapProcessor : IImageProcessor
 {
     /// <summary>
+    /// Initializes a new instance of the <see cref="DisplacementMapProcessor"/> class.
+    /// </summary>
+    /// <param name="map">The displacement map image.</param>
+    /// <param name="options">The displacement and sampling settings.</param>
+    public DisplacementMapProcessor(Image map, DisplacementMapOptions options)
+        : this(
+            map,
+            (options ?? throw new ArgumentNullException(nameof(options))).ScaleX,
+            options.ScaleY,
+            options.XComponent,
+            options.YComponent,
+            options.MapLocation,
+            options.Sampler,
+            options.BorderWrapModeX,
+            options.BorderWrapModeY)
+        => this.CompandMap = options.CompandMap;
+
+    /// <summary>
     /// Initializes a new instance of the <see cref="DisplacementMapProcessor"/> class with uniform scale,
     /// <see cref="KnownResamplers.Bicubic"/> resampling, and transparent out-of-bounds sampling.
     /// </summary>
@@ -196,6 +214,13 @@ public sealed class DisplacementMapProcessor : IImageProcessor
     /// Gets the displacement map image.
     /// </summary>
     public Image Map { get; }
+
+    /// <summary>
+    /// Gets a value indicating whether to expand sRGB map channels to linear RGB before calculating offsets.
+    /// The default is <see langword="false"/> because a displacement map normally stores coordinates.
+    /// Alpha is unchanged. <see cref="GraphicsOptions.Compand"/> controls interpolation of the source image independently.
+    /// </summary>
+    public bool CompandMap { get; }
 
     /// <summary>
     /// Gets the horizontal displacement scale, in pixels.

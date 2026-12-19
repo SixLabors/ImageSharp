@@ -64,10 +64,13 @@ public class GifDecoderTests
         // Convert the encoded lookup once to keep the expected palette independent of GIF pixel expansion.
         for (int i = 0; i < encodedPalette.Length; i++)
         {
-            expectedPalette[i] = Rgb.FromScaledVector4(encodedPalette[i].ToScaledVector4());
+            expectedPalette[i] = Rgb.FromScaledVector4(PixelOperations<Rgb24>.Instance.ToVector4(
+                Configuration.Default,
+                encodedPalette[i],
+                PixelVectorRepresentation.Normalized));
         }
 
-        converter.Convert<Rgb, Rgb>(expectedPalette, expectedPalette);
+        converter.Convert(expectedPalette, expectedPalette);
 
         ReadOnlySpan<Color> identifiedPalette = preservedInfo.Metadata.GetGifMetadata().GlobalColorTable.Value.Span;
         ReadOnlySpan<Color> convertedInfoPalette = convertedInfo.Metadata.GetGifMetadata().GlobalColorTable.Value.Span;
@@ -81,8 +84,9 @@ public class GifDecoderTests
 
         for (int i = 0; i < encodedPalette.Length; i++)
         {
-            Color expectedIdentified = Color.FromScaledVector(expectedPalette[i].ToScaledVector4());
-            Color expected = Color.FromPixel(TPixel.FromUnassociatedScaledVector4(expectedPalette[i].ToScaledVector4()));
+            Color expectedIdentified = Color.FromNormalizedVector(expectedPalette[i].ToScaledVector4());
+            Color expected = Color.FromPixel(PixelOperations<TPixel>.Instance.FromVector4(
+                Configuration.Default, expectedPalette[i].ToScaledVector4(), PixelVectorRepresentation.UnassociatedNormalized));
 
             Assert.Equal(expectedIdentified, identifiedPalette[i]);
             Assert.Equal(expectedIdentified, convertedInfoPalette[i]);
@@ -100,7 +104,7 @@ public class GifDecoderTests
         Assert.Null(converted.Metadata.IccProfile);
 
         // Every encoded pixel uses palette index 35, so one expected color covers the whole 8x8 frame.
-        TPixel expectedPixel = Color.FromScaledVector(expectedPalette[35].ToScaledVector4()).ToPixel<TPixel>();
+        TPixel expectedPixel = Color.FromNormalizedVector(expectedPalette[35].ToScaledVector4()).ToPixel<TPixel>();
 
         for (int y = 0; y < preserved.Height; y++)
         {
@@ -650,7 +654,7 @@ public class GifDecoderTests
 
             ImageInfo info = Image.Identify(options, data);
             Assert.Equal(new Size(1, 1), info.Size);
-            Assert.Equal(1, info.FrameMetadataCollection.Count);
+            Assert.Single(info.FrameMetadataCollection);
         }
     }
 
@@ -748,7 +752,7 @@ public class GifDecoderTests
         Rgba32 black = new(0, 0, 0);
         Rgba32 red = new(255, 0, 0);
         Rgba32[] firstFrame = [.. Enumerable.Repeat(red, 8), .. Enumerable.Repeat(black, 8)];
-        using Image<Rgba32> expected = Image.LoadPixelData<Rgba32>(firstFrame, 4, 4);
+        using Image<Rgba32> expected = Image.LoadPixelData(firstFrame, 4, 4);
         using (Image<Rgba32> secondFrame = new(4, 4, new Rgba32(0, 255, 0)))
         {
             expected.Frames.AddFrame(secondFrame.Frames.RootFrame);
@@ -988,11 +992,9 @@ public class GifDecoderTests
         Assert.Equal(new Rgba32(255, 255, 255), image.Frames[1][0, 0]);
     }
 
-    private static byte[] CreateGifWithMalformedApplicationExtension()
-    {
-        // The application extension declares a 5-byte application block (0x05), but GIF application
-        // extensions require the fixed identifier/authentication block to be 11 bytes long.
-        return
+    // The application extension declares a 5-byte application block (0x05), but GIF application
+    // extensions require the fixed identifier/authentication block to be 11 bytes long.
+    private static byte[] CreateGifWithMalformedApplicationExtension() =>
         [
             (byte)'G', (byte)'I', (byte)'F', (byte)'8', (byte)'9', (byte)'a',
             0x01, 0x00, 0x01, 0x00, 0x80, 0x00, 0x00,
@@ -1003,7 +1005,6 @@ public class GifDecoderTests
             0x02, 0x02, 0x44, 0x01, 0x00,
             0x3B
         ];
-    }
 
     /// <summary>
     /// Verifies that a RestoreToPrevious frame after a RestoreToBackground frame restores the cleared canvas. GIF89a section 23

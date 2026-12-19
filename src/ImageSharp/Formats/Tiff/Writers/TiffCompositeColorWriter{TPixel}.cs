@@ -18,10 +18,8 @@ namespace SixLabors.ImageSharp.Formats.Tiff.Writers;
 internal abstract class TiffCompositeColorWriter<TPixel> : TiffBaseColorWriter<TPixel>
     where TPixel : unmanaged, IPixel<TPixel>
 {
-    private readonly ColorProfileConverter? converter;
-    private readonly bool clearTransparentPixels;
     private IMemoryOwner<byte>? stripBuffer;
-    private IMemoryOwner<float>? conversionBuffer;
+    private IMemoryOwner<Vector4>? conversionBuffer;
 
     /// <summary>
     /// Initializes a new instance of the <see cref="TiffCompositeColorWriter{TPixel}"/> class.
@@ -43,17 +41,27 @@ internal abstract class TiffCompositeColorWriter<TPixel> : TiffBaseColorWriter<T
         bool clearTransparentPixels)
         : base(image, encodingSize, memoryAllocator, configuration, entriesCollector)
     {
-        this.converter = converter;
-        this.clearTransparentPixels = clearTransparentPixels;
+        this.Converter = converter;
+        this.ClearTransparentPixels = clearTransparentPixels;
     }
+
+    /// <summary>
+    /// Gets the converter for the retained profile, or null if the encoder keeps the source colors.
+    /// </summary>
+    protected ColorProfileConverter? Converter { get; }
+
+    /// <summary>
+    /// Gets a value indicating whether the encoder clears transparent pixels before packing.
+    /// </summary>
+    protected bool ClearTransparentPixels { get; }
 
     /// <summary>
     /// Gets the row storage shared by pixel conversion, ICC conversion and float sample packing.
     /// </summary>
-    /// <returns>Four floats per pixel for the converted pixel vectors.</returns>
-    protected Span<float> GetConversionBuffer()
+    /// <returns>Storage for one straight RGBA vector per pixel. Each row reuses the same memory.</returns>
+    protected Span<Vector4> GetConversionBuffer()
     {
-        this.conversionBuffer ??= this.MemoryAllocator.Allocate<float>(this.Width * 4);
+        this.conversionBuffer ??= this.MemoryAllocator.Allocate<Vector4>(this.Width);
         return this.conversionBuffer.GetSpan();
     }
 
@@ -61,8 +69,8 @@ internal abstract class TiffCompositeColorWriter<TPixel> : TiffBaseColorWriter<T
     /// Packs source pixels at the selected TIFF depth through the bulk pixel conversion API.
     /// </summary>
     /// <remarks>
-    /// Unchanged rows use the frame's TPixel format. ICC conversion and transparent-pixel clearing use RgbaVector rows.
-    /// Keep those rows in floating point until final packing. Converting them back to TPixel could round values before TIFF sample packing.
+    /// The writer reads unchanged pixels in the original format. ICC conversion and transparent pixel replacement use a row of <see cref="RgbaVector"/>.
+    /// A conversion back to <typeparamref name="TPixel"/> can round the samples before the final conversion to TIFF.
     /// </remarks>
     /// <typeparam name="TPixelSource">The pixel format of the row supplied to the packer.</typeparam>
     /// <param name="source">The source pixels in their declared alpha representation.</param>
@@ -80,11 +88,11 @@ internal abstract class TiffCompositeColorWriter<TPixel> : TiffBaseColorWriter<T
         this.stripBuffer ??= this.MemoryAllocator.Allocate<byte>(byteCount);
         Span<byte> output = this.stripBuffer.GetSpan()[..byteCount];
         int lastRow = y + height;
-        ColorProfileConverter? converter = this.converter;
+        ColorProfileConverter? converter = this.Converter;
 
         // Every packed byte is overwritten, so the strip buffer does not need an initial clear.
         // Reuse the first strip's allocation. The final strip can use a shorter slice.
-        if (converter is null && !this.clearTransparentPixels)
+        if (converter is null && !this.ClearTransparentPixels)
         {
             if (pixels.RowStride == width && pixels.DangerousTryGetSingleMemory(out Memory<TPixel> memory))
             {
@@ -104,31 +112,34 @@ internal abstract class TiffCompositeColorWriter<TPixel> : TiffBaseColorWriter<T
         }
         else
         {
-            // Reuse one allocation across all rows and strips: four floats per pixel hold straight RGBA.
-            // Keep the converted values in RgbaVector until the writer packs the selected TIFF depth.
-            Span<float> storage = this.GetConversionBuffer();
-            Span<Vector4> vectors = MemoryMarshal.Cast<float, Vector4>(storage[..(width * 4)]);
+            // Each strip reuses the same row of straight RGBA values. The writer reads the row as
+            // RgbaVector so it can pack the converted colors directly at the selected TIFF depth.
+            Span<Vector4> vectors = this.GetConversionBuffer();
 
             for (int row = y; row < lastRow; row++)
             {
                 ReadOnlySpan<TPixel> source = pixels.DangerousGetRowSpan(row)[..width];
                 if (converter is null)
                 {
-                    PixelOperations<TPixel>.Instance.ToUnassociatedScaledVector4(this.Configuration, source, vectors);
+                    PixelOperations<TPixel>.Instance.ToVector4WithoutCompanding(
+                        this.Configuration,
+                        source,
+                        vectors,
+                        PixelVectorRepresentation.UnassociatedNormalized);
                 }
                 else
                 {
                     converter.Convert(this.Configuration, source, vectors);
                 }
 
-                // Clear after conversion and before packing. Only zero-alpha pixels in the encoder's row are replaced.
-                // The source frame remains unchanged.
-                if (this.clearTransparentPixels)
+                // A profile can map black to a nonzero color. Clear transparent pixels after the profile
+                // conversion so that they stay black. Only the temporary row changes.
+                if (this.ClearTransparentPixels)
                 {
                     EncodingUtilities.ReplaceTransparentPixels(vectors);
                 }
 
-                // RgbaVector exposes the converted row to the existing pixel packers without copying or rounding it back to TPixel.
+                // The float writer can also access this row through GetConversionBuffer. The two spans share the same storage.
                 ReadOnlySpan<RgbaVector> converted = MemoryMarshal.Cast<Vector4, RgbaVector>(vectors);
                 this.EncodePixels(converted, output.Slice((row - y) * bytesPerRow, bytesPerRow));
             }

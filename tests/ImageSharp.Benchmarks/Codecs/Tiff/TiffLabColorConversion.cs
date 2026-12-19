@@ -85,6 +85,7 @@ public class TiffLabColorConversion
     [BenchmarkCategory("PackedLab8")]
     public Rgba32 ScalarPacked8()
     {
+        Configuration configuration = this.destination.Configuration;
         Span<Rgba32> row = this.destination.Frames.RootFrame.PixelBuffer.DangerousGetRowSpan(0);
 
         for (int i = 0; i < Length; i++)
@@ -92,7 +93,10 @@ public class TiffLabColorConversion
             int offset = i * 3;
             CieLab lab = new(this.packed8[offset] * 100F * Inv255, (sbyte)this.packed8[offset + 1], (sbyte)this.packed8[offset + 2]);
             Rgb rgb = this.scalarConverter.Convert<CieLab, Rgb>(in lab);
-            row[i] = Rgba32.FromUnassociatedScaledVector4(new Vector4(rgb.R, rgb.G, rgb.B, 1F));
+            row[i] = PixelOperations<Rgba32>.Instance.FromVector4WithoutCompanding(
+                configuration,
+                new Vector4(rgb.R, rgb.G, rgb.B, 1F),
+                PixelVectorRepresentation.UnassociatedNormalized);
         }
 
         return row[^1];
@@ -118,6 +122,7 @@ public class TiffLabColorConversion
     [BenchmarkCategory("PackedLab16")]
     public Rgba32 ScalarPacked16()
     {
+        Configuration configuration = this.destination.Configuration;
         Span<Rgba32> row = this.destination.Frames.RootFrame.PixelBuffer.DangerousGetRowSpan(0);
 
         for (int i = 0; i < Length; i++)
@@ -128,7 +133,10 @@ public class TiffLabColorConversion
             short chromaB = unchecked((short)BinaryPrimitives.ReadUInt16BigEndian(this.packed16.AsSpan(offset + 4)));
             CieLab lab = new(lightness * 100F * Inv65535, chromaA * Inv256, chromaB * Inv256);
             Rgb rgb = this.scalarConverter.Convert<CieLab, Rgb>(in lab);
-            row[i] = Rgba32.FromUnassociatedScaledVector4(new Vector4(rgb.R, rgb.G, rgb.B, 1F));
+            row[i] = PixelOperations<Rgba32>.Instance.FromVector4WithoutCompanding(
+                configuration,
+                new Vector4(rgb.R, rgb.G, rgb.B, 1F),
+                PixelVectorRepresentation.UnassociatedNormalized);
         }
 
         return row[^1];

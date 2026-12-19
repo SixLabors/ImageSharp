@@ -2,6 +2,7 @@
 // Licensed under the Six Labors Split License.
 
 using System.Buffers;
+using System.Runtime.InteropServices;
 using BenchmarkDotNet.Attributes;
 
 using SixLabors.ImageSharp.Memory;
@@ -31,6 +32,7 @@ public abstract class FromRgba32Bytes<TPixel>
         this.configuration = Configuration.Default;
         this.destination = this.configuration.MemoryAllocator.Allocate<TPixel>(this.Count);
         this.source = this.configuration.MemoryAllocator.Allocate<byte>(this.Count * 4);
+        new Random(this.Count).NextBytes(this.source.GetSpan());
     }
 
     [GlobalCleanup]
@@ -49,20 +51,24 @@ public abstract class FromRgba32Bytes<TPixel>
         for (int i = 0; i < this.Count; i++)
         {
             int i4 = i * 4;
-            d[i] = TPixel.FromRgba32(new Rgba32(s[i4], s[i4 + 1], s[i4 + 2], s[i4 + 3]));
+            d[i] = PixelOperations<TPixel>.Instance.From(this.configuration, new Rgba32(s[i4], s[i4 + 1], s[i4 + 2], s[i4 + 3]));
         }
     }
 
     [Benchmark(Baseline = true)]
     public void CommonBulk()
-        => new PixelOperations<TPixel>().FromRgba32Bytes(this.configuration, this.source.GetSpan(), this.destination.GetSpan(), this.Count);
+        => BasePixelOperations<TPixel>.Shared.From(
+            this.configuration,
+            MemoryMarshal.Cast<byte, Rgba32>(this.source.GetSpan())[..this.Count],
+            this.destination.GetSpan());
 
     [Benchmark]
     public void OptimizedBulk()
-        => PixelOperations<TPixel>.Instance.FromRgba32Bytes(this.configuration, this.source.GetSpan(), this.destination.GetSpan(), this.Count);
+        => PixelOperations<TPixel>.Instance.From(
+            this.configuration,
+            MemoryMarshal.Cast<byte, Rgba32>(this.source.GetSpan())[..this.Count],
+            this.destination.GetSpan());
 }
-
-public class FromRgba32Bytes_ToRgba32 : FromRgba32Bytes<Rgba32>;
 
 public class FromRgba32Bytes_ToBgra32 : FromRgba32Bytes<Bgra32>
 {

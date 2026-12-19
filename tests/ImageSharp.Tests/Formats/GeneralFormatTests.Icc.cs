@@ -163,9 +163,9 @@ public partial class GeneralFormatTests
         ColorProfileConverter toWorking = ColorProfileConverter.CreateForDecoding(profile, MemoryAllocator.Default, false);
 
         // The metadata bridge transfers a working color. WebP alone transforms and packs that color for its ANIM header.
-        Color storedBackground = toDevice.Convert<Bgra32>(background);
+        Color storedBackground = toDevice.Convert<Bgra32>(Configuration.Default, background);
         Assert.NotEqual(background.ToPixel<Bgra32>(), storedBackground.ToPixel<Bgra32>());
-        Color expectedBackground = toWorking.Convert<Rgba32>(storedBackground);
+        Color expectedBackground = toWorking.Convert<Rgba32>(Configuration.Default, storedBackground);
 
         using Image<Rgba32P> webp = source.RoundTripThroughEncoder<Rgba32P>(new WebpEncoder { FileFormat = WebpFileFormatType.Lossless, SkipMetadata = true });
         Color actualBackground = webp.Metadata.GetWebpMetadata().BackgroundColor;
@@ -186,7 +186,7 @@ public partial class GeneralFormatTests
 
         using Image<Rgba32P> gif = webp.RoundTripThroughEncoder<Rgba32P>(gifEncoder);
 
-        Color expectedGifBackground = toWorking.Convert<Rgba32>(toDevice.Convert<Rgb24>(paletteBackground));
+        Color expectedGifBackground = toWorking.Convert<Rgba32>(Configuration.Default, toDevice.Convert<Rgb24>(Configuration.Default, paletteBackground));
         Assert.Equal(expectedGifBackground.ToPixel<Rgba32>(), gif.Metadata.GetGifMetadata().BackgroundColor.Value.ToPixel<Rgba32>());
         Assert.Equal(profile.ToByteArray(), gif.Metadata.IccProfile.ToByteArray());
 

@@ -14,8 +14,8 @@ public class L8Tests
     public static readonly TheoryData<byte> LuminanceData
         =
         [
-            (byte)0, (byte)1, (byte)2, (byte)3, (byte)5, (byte)13, (byte)31, (byte)71, (byte)73, (byte)79, (byte)83,
-            (byte)109, (byte)127, (byte)128, (byte)131, (byte)199, (byte)250, (byte)251, (byte)254, (byte)255
+            0, 1, 2, 3, 5, 13, 31, 71, 73, 79, 83,
+            109, 127, 128, 131, 199, 250, 251, 254, 255
         ];
 
     [Theory]
@@ -45,14 +45,14 @@ public class L8Tests
     }
 
     [Fact]
-    public void L8_FromScaledVector4()
+    public void L8_FromNormalizedVector4()
     {
         // Arrange
         const byte expected = 128;
-        Vector4 scaled = new L8(expected).ToScaledVector4();
+        Vector4 scaled = PixelOperations<L8>.Instance.ToVector4(Configuration.Default, new L8(expected), PixelVectorRepresentation.Normalized);
 
         // Act
-        L8 pixel = L8.FromScaledVector4(scaled);
+        L8 pixel = PixelOperations<L8>.Instance.FromVector4(Configuration.Default, scaled, PixelVectorRepresentation.Normalized);
         byte actual = pixel.PackedValue;
 
         // Assert
@@ -61,13 +61,13 @@ public class L8Tests
 
     [Theory]
     [MemberData(nameof(LuminanceData))]
-    public void L8_ToScaledVector4(byte input)
+    public void L8_ToNormalizedVector4(byte input)
     {
         // Arrange
         L8 pixel = new(input);
 
         // Act
-        Vector4 actual = pixel.ToScaledVector4();
+        Vector4 actual = PixelOperations<L8>.Instance.ToVector4(Configuration.Default, pixel, PixelVectorRepresentation.Normalized);
 
         // Assert
         float scaledInput = input / 255F;
@@ -82,10 +82,10 @@ public class L8Tests
     public void L8_FromVector4(byte luminance)
     {
         // Arrange
-        Vector4 vector = new L8(luminance).ToVector4();
+        Vector4 vector = PixelOperations<L8>.Instance.ToVector4(Configuration.Default, new L8(luminance), PixelVectorRepresentation.Native);
 
         // Act
-        L8 pixel = L8.FromVector4(vector);
+        L8 pixel = PixelOperations<L8>.Instance.FromVector4(Configuration.Default, vector, PixelVectorRepresentation.Native);
         byte actual = pixel.PackedValue;
 
         // Assert
@@ -100,7 +100,7 @@ public class L8Tests
         L8 pixel = new(input);
 
         // Act
-        Vector4 actual = pixel.ToVector4();
+        Vector4 actual = PixelOperations<L8>.Instance.ToVector4(Configuration.Default, pixel, PixelVectorRepresentation.Native);
 
         // Assert
         float scaledInput = input / 255F;
@@ -118,7 +118,7 @@ public class L8Tests
         byte expected = ColorNumerics.Get8BitBT709Luminance(rgb, rgb, rgb);
 
         // Act
-        L8 pixel = L8.FromRgba32(new Rgba32(rgb, rgb, rgb));
+        L8 pixel = PixelOperations<L8>.Instance.From(Configuration.Default, new Rgba32(rgb, rgb, rgb));
         byte actual = pixel.PackedValue;
 
         // Assert
@@ -133,7 +133,7 @@ public class L8Tests
         L8 pixel = new(luminance);
 
         // Act
-        Rgba32 actual = pixel.ToRgba32();
+        Rgba32 actual = PixelOperations<L8>.Instance.To<Rgba32>(Configuration.Default, pixel);
 
         // Assert
         Assert.Equal(luminance, actual.R);
@@ -149,7 +149,7 @@ public class L8Tests
         const byte expected = byte.MaxValue;
 
         // act
-        L8 grey = L8.FromBgra5551(new Bgra5551(1f, 1f, 1f, 1f));
+        L8 grey = PixelOperations<L8>.Instance.From(Configuration.Default, new Bgra5551(ushort.MaxValue));
 
         // assert
         Assert.Equal(expected, grey.PackedValue);
@@ -166,9 +166,9 @@ public class L8Tests
         {
             L8 original = new(luminance);
 
-            Rgba32 rgba = original.ToRgba32();
+            Rgba32 rgba = PixelOperations<L8>.Instance.To<Rgba32>(Configuration.Default, original);
 
-            L8 mirror = L8.FromRgba32(rgba);
+            L8 mirror = PixelOperations<L8>.Instance.From(Configuration.Default, rgba);
 
             Assert.Equal(original, mirror);
         }
@@ -179,8 +179,8 @@ public class L8Tests
         {
             L8 original = new(luminance);
 
-            Rgba32 rgba = original.ToRgba32();
-            L8 mirror = L8.FromRgba32(rgba);
+            Rgba32 rgba = PixelOperations<L8>.Instance.To<Rgba32>(Configuration.Default, original);
+            L8 mirror = PixelOperations<L8>.Instance.From(Configuration.Default, rgba);
 
             Assert.Equal(original, mirror);
         }
@@ -191,10 +191,10 @@ public class L8Tests
         {
             L8 original = new(luminance);
 
-            Rgba32 rgba = original.ToRgba32();
+            Rgba32 rgba = PixelOperations<L8>.Instance.To<Rgba32>(Configuration.Default, original);
 
-            Vector4 l8Vector = original.ToVector4();
-            Vector4 rgbaVector = rgba.ToVector4();
+            Vector4 l8Vector = PixelOperations<L8>.Instance.ToVector4(Configuration.Default, original, PixelVectorRepresentation.Native);
+            Vector4 rgbaVector = PixelOperations<Rgba32>.Instance.ToVector4(Configuration.Default, rgba, PixelVectorRepresentation.Native);
 
             Assert.Equal(l8Vector, rgbaVector, new ApproximateFloatComparer(1e-5f));
         }
@@ -205,40 +205,40 @@ public class L8Tests
         {
             L8 original = new(luminance);
 
-            Rgba32 rgba = original.ToRgba32();
+            Rgba32 rgba = PixelOperations<L8>.Instance.To<Rgba32>(Configuration.Default, original);
 
-            Vector4 rgbaVector = rgba.ToVector4();
+            Vector4 rgbaVector = PixelOperations<Rgba32>.Instance.ToVector4(Configuration.Default, rgba, PixelVectorRepresentation.Native);
 
-            L8 mirror = L8.FromVector4(rgbaVector);
+            L8 mirror = PixelOperations<L8>.Instance.FromVector4(Configuration.Default, rgbaVector, PixelVectorRepresentation.Native);
 
             Assert.Equal(original, mirror);
         }
 
         [Theory]
         [MemberData(nameof(LuminanceData))]
-        public void ToScaledVector4_IsRgba32Compatible(byte luminance)
+        public void ToNormalizedVector4_IsRgba32Compatible(byte luminance)
         {
             L8 original = new(luminance);
 
-            Rgba32 rgba = original.ToRgba32();
+            Rgba32 rgba = PixelOperations<L8>.Instance.To<Rgba32>(Configuration.Default, original);
 
-            Vector4 l8Vector = original.ToScaledVector4();
-            Vector4 rgbaVector = original.ToScaledVector4();
+            Vector4 l8Vector = PixelOperations<L8>.Instance.ToVector4(Configuration.Default, original, PixelVectorRepresentation.Normalized);
+            Vector4 rgbaVector = PixelOperations<L8>.Instance.ToVector4(Configuration.Default, original, PixelVectorRepresentation.Normalized);
 
             Assert.Equal(l8Vector, rgbaVector, new ApproximateFloatComparer(1e-5f));
         }
 
         [Theory]
         [MemberData(nameof(LuminanceData))]
-        public void FromScaledVector4_IsRgba32Compatible(byte luminance)
+        public void FromNormalizedVector4_IsRgba32Compatible(byte luminance)
         {
             L8 original = new(luminance);
 
-            Rgba32 rgba = original.ToRgba32();
+            Rgba32 rgba = PixelOperations<L8>.Instance.To<Rgba32>(Configuration.Default, original);
 
-            Vector4 rgbaVector = rgba.ToScaledVector4();
+            Vector4 rgbaVector = PixelOperations<Rgba32>.Instance.ToVector4(Configuration.Default, rgba, PixelVectorRepresentation.Normalized);
 
-            L8 mirror = L8.FromScaledVector4(rgbaVector);
+            L8 mirror = PixelOperations<L8>.Instance.FromVector4(Configuration.Default, rgbaVector, PixelVectorRepresentation.Normalized);
 
             Assert.Equal(original, mirror);
         }

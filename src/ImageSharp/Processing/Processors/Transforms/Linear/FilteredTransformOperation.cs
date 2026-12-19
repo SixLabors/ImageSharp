@@ -26,6 +26,7 @@ internal readonly struct FilteredTransformOperation<TPixel, TResampler, TWeights
     private const int StripHeight = 32;
 
     private readonly Configuration configuration;
+    private readonly bool compand;
     private readonly Buffer2D<TPixel> source;
     private readonly Memory<TPixel> sourceMemory;
     private readonly int sourceStride;
@@ -72,6 +73,7 @@ internal readonly struct FilteredTransformOperation<TPixel, TResampler, TWeights
         Rectangle resizeGrid)
     {
         this.configuration = configuration;
+        this.compand = configuration.Compand;
         this.source = source;
         this.isContiguous = source.DangerousTryGetSingleMemory(out this.sourceMemory);
         this.sourceStride = source.Width;
@@ -150,9 +152,9 @@ internal readonly struct FilteredTransformOperation<TPixel, TResampler, TWeights
     /// Resamples destination strips from pre-converted source regions when they fit in the worker buffer.
     /// </summary>
     /// <remarks>
-    /// This method converts the bounded source rectangle of each strip once with
-    /// <see cref="PixelOperations{TPixel}.ToAssociatedScaledVector4(Configuration, ReadOnlySpan{TPixel}, Span{Vector4})"/>.
-    /// If the rectangle does not fit, the method samples the source buffer directly.
+    /// Each strip uses a rectangle of source pixels. If the rectangle fits in the buffer,
+    /// the worker converts it once to <see cref="PixelVectorRepresentation.AssociatedNormalized"/> vectors.
+    /// Otherwise, the worker converts the source pixels for each filter in the same color space.
     /// </remarks>
     /// <param name="rows">The destination row interval.</param>
     /// <param name="sourceSpan">The contiguous source buffer span, or empty when segmented.</param>
@@ -170,6 +172,7 @@ internal readonly struct FilteredTransformOperation<TPixel, TResampler, TWeights
         Span<float> weights,
         Span<Vector4> regionBuffer)
     {
+        TransformSampling.DirectBuffer buffer = new(weights);
         InlineArray128<double> edgeXBuffer = default;
         InlineArray128<double> edgeYBuffer = default;
         InlineArray128<double> divisorBuffer = default;
@@ -214,7 +217,12 @@ internal readonly struct FilteredTransformOperation<TPixel, TResampler, TWeights
                     for (int ry = 0; ry < stripRows; ry++)
                     {
                         Span<TPixel> destinationSlice = this.destination.DangerousGetRowSpan(stripY + ry).Slice(startColumn, stripCols);
-                        pixelOperations.FromAssociatedScaledVector4Destructive(this.configuration, zeroBlock, destinationSlice);
+                        pixelOperations.FromVector4Core(
+                            this.configuration,
+                            zeroBlock,
+                            destinationSlice,
+                            PixelVectorRepresentation.AssociatedNormalized,
+                            this.compand);
                     }
 
                     continue;
@@ -273,7 +281,9 @@ internal readonly struct FilteredTransformOperation<TPixel, TResampler, TWeights
                                     in localFilter,
                                     this.borderWrapModeX,
                                     this.borderWrapModeY,
-                                    weights);
+                                    this.configuration,
+                                    this.compand,
+                                    ref buffer);
                             }
                         }
                     }
@@ -312,13 +322,20 @@ internal readonly struct FilteredTransformOperation<TPixel, TResampler, TWeights
                                     in this.filter,
                                     this.borderWrapModeX,
                                     this.borderWrapModeY,
-                                    weights);
+                                    this.configuration,
+                                    this.compand,
+                                    ref buffer);
                             }
                         }
                     }
 
                     Span<TPixel> destinationSlice = this.destination.DangerousGetRowSpan(stripY + ry).Slice(startColumn, stripCols);
-                    pixelOperations.FromAssociatedScaledVector4Destructive(this.configuration, rowOutput, destinationSlice);
+                    pixelOperations.FromVector4Core(
+                        this.configuration,
+                        rowOutput,
+                        destinationSlice,
+                        PixelVectorRepresentation.AssociatedNormalized,
+                        this.compand);
                 }
             }
         }
@@ -425,10 +442,12 @@ internal readonly struct FilteredTransformOperation<TPixel, TResampler, TWeights
                 ? sourceSpan.Slice(((srcMinY + sy) * this.sourceStride) + srcMinX, srcWidth)
                 : this.source.DangerousGetRowSpan(srcMinY + sy).Slice(srcMinX, srcWidth);
 
-            pixelOperations.ToAssociatedScaledVector4(
+            pixelOperations.ToVector4Core(
                 this.configuration,
                 sourceRow,
-                regionBuffer.Slice(sy * srcWidth, srcWidth));
+                regionBuffer.Slice(sy * srcWidth, srcWidth),
+                PixelVectorRepresentation.AssociatedNormalized,
+                this.compand);
         }
 
         return true;
@@ -526,6 +545,7 @@ internal readonly struct FilteredTransformOperation<TPixel, TResampler, TWeights
         Span<Vector4> output,
         Span<float> weights)
     {
+        TransformSampling.DirectBuffer buffer = new(weights);
         for (int y = rows.Min; y < rows.Max; y++)
         {
             Span<TPixel> destinationRow = this.destination.DangerousGetRowSpan(y).Slice(this.target.X, this.target.Width);
@@ -548,10 +568,18 @@ internal readonly struct FilteredTransformOperation<TPixel, TResampler, TWeights
                         in sampler,
                         gridX + i,
                         gridY,
-                        weights);
+                        this.configuration,
+                        this.compand,
+                        ref buffer);
                 }
 
-                pixelOperations.FromAssociatedScaledVector4Destructive(this.configuration, block, destinationRow.Slice(offset, count));
+                pixelOperations.FromVector4Core(
+                    this.configuration,
+                    block,
+                    destinationRow.Slice(offset, count),
+                    PixelVectorRepresentation.AssociatedNormalized,
+                    this.compand);
+
                 offset += count;
             }
         }

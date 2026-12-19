@@ -31,10 +31,10 @@ public class NormalizedByte4Tests
     [Fact]
     public void AreEqual()
     {
-        NormalizedByte4 color1 = new(0.0f, 0.0f, 0.0f, 0.0f);
-        NormalizedByte4 color2 = new(new Vector4(0.0f));
-        NormalizedByte4 color3 = new(new Vector4(1f, 0.0f, 1f, 1f));
-        NormalizedByte4 color4 = new(1f, 0.0f, 1f, 1f);
+        NormalizedByte4 color1 = default;
+        NormalizedByte4 color2 = TestPixel<NormalizedByte4>.FromNative(new Vector4(0.0f));
+        NormalizedByte4 color3 = TestPixel<NormalizedByte4>.FromNative(new Vector4(1f, 0.0f, 1f, 1f));
+        NormalizedByte4 color4 = new(color3.PackedValue);
 
         Assert.Equal(color1, color2);
         Assert.Equal(color3, color4);
@@ -46,10 +46,10 @@ public class NormalizedByte4Tests
     [Fact]
     public void AreNotEqual()
     {
-        NormalizedByte4 color1 = new(0.0f, 0.0f, 0.0f, 0.0f);
-        NormalizedByte4 color2 = new(new Vector4(1f));
-        NormalizedByte4 color3 = new(new Vector4(1f, 0.0f, 0.0f, 1f));
-        NormalizedByte4 color4 = new(1f, 1f, 0.0f, 1f);
+        NormalizedByte4 color1 = TestPixel<NormalizedByte4>.FromNative(new Vector4(0.0f, 0.0f, 0.0f, 0.0f));
+        NormalizedByte4 color2 = TestPixel<NormalizedByte4>.FromNative(new Vector4(1f));
+        NormalizedByte4 color3 = TestPixel<NormalizedByte4>.FromNative(new Vector4(1f, 0.0f, 0.0f, 1f));
+        NormalizedByte4 color4 = TestPixel<NormalizedByte4>.FromNative(new Vector4(1f, 1f, 0.0f, 1f));
 
         Assert.NotEqual(color1, color2);
         Assert.NotEqual(color3, color4);
@@ -58,21 +58,50 @@ public class NormalizedByte4Tests
     [Fact]
     public void NormalizedByte4_PackedValues()
     {
-        Assert.Equal(0xA740DA0D, new NormalizedByte4(0.1f, -0.3f, 0.5f, -0.7f).PackedValue);
-        Assert.Equal(958796544U, new NormalizedByte4(0.0008f, 0.15f, 0.30f, 0.45f).PackedValue);
-        Assert.Equal(0x0U, new NormalizedByte4(Vector4.Zero).PackedValue);
-        Assert.Equal(0x7F7F7F7FU, new NormalizedByte4(Vector4.One).PackedValue);
-        Assert.Equal(0x81818181, new NormalizedByte4(-Vector4.One).PackedValue);
+        Assert.Equal(0xA740DA0D, TestPixel<NormalizedByte4>.FromNative(new Vector4(0.1f, -0.3f, 0.5f, -0.7f)).PackedValue);
+        Assert.Equal(958796544U, TestPixel<NormalizedByte4>.FromNative(new Vector4(0.0008f, 0.15f, 0.30f, 0.45f)).PackedValue);
+        Assert.Equal(0x0U, TestPixel<NormalizedByte4>.FromNative(Vector4.Zero).PackedValue);
+        Assert.Equal(0x7F7F7F7FU, TestPixel<NormalizedByte4>.FromNative(Vector4.One).PackedValue);
+        Assert.Equal(0x81818181, TestPixel<NormalizedByte4>.FromNative(-Vector4.One).PackedValue);
     }
 
     [Fact]
     public void NormalizedByte4_ToVector4()
     {
-        Assert.Equal(Vector4.One, new NormalizedByte4(Vector4.One).ToVector4());
-        Assert.Equal(Vector4.Zero, new NormalizedByte4(Vector4.Zero).ToVector4());
-        Assert.Equal(-Vector4.One, new NormalizedByte4(-Vector4.One).ToVector4());
-        Assert.Equal(Vector4.One, new NormalizedByte4(Vector4.One * 1234.0f).ToVector4());
-        Assert.Equal(-Vector4.One, new NormalizedByte4(Vector4.One * -1234.0f).ToVector4());
+        Assert.Equal(
+            Vector4.One,
+            PixelOperations<NormalizedByte4>.Instance.ToVector4(
+                Configuration.Default,
+                TestPixel<NormalizedByte4>.FromNative(Vector4.One),
+                PixelVectorRepresentation.Native));
+
+        Assert.Equal(
+            Vector4.Zero,
+            PixelOperations<NormalizedByte4>.Instance.ToVector4(
+                Configuration.Default,
+                TestPixel<NormalizedByte4>.FromNative(Vector4.Zero),
+                PixelVectorRepresentation.Native));
+
+        Assert.Equal(
+            -Vector4.One,
+            PixelOperations<NormalizedByte4>.Instance.ToVector4(
+                Configuration.Default,
+                TestPixel<NormalizedByte4>.FromNative(-Vector4.One),
+                PixelVectorRepresentation.Native));
+
+        Assert.Equal(
+            Vector4.One,
+            PixelOperations<NormalizedByte4>.Instance.ToVector4(
+                Configuration.Default,
+                TestPixel<NormalizedByte4>.FromNative(Vector4.One * 1234.0f),
+                PixelVectorRepresentation.Native));
+
+        Assert.Equal(
+            -Vector4.One,
+            PixelOperations<NormalizedByte4>.Instance.ToVector4(
+                Configuration.Default,
+                TestPixel<NormalizedByte4>.FromNative(Vector4.One * -1234.0f),
+                PixelVectorRepresentation.Native));
     }
 
     [Fact]
@@ -85,16 +114,16 @@ public class NormalizedByte4Tests
     {
         NormalizedByte4 pixel = new() { PackedValue = 0x80808080 };
 
-        Assert.Equal(-Vector4.One, pixel.ToVector4());
-        Assert.Equal(Vector4.Zero, pixel.ToScaledVector4());
+        Assert.Equal(-Vector4.One, PixelOperations<NormalizedByte4>.Instance.ToVector4(Configuration.Default, pixel, PixelVectorRepresentation.Native));
+        Assert.Equal(Vector4.Zero, PixelOperations<NormalizedByte4>.Instance.ToVector4(Configuration.Default, pixel, PixelVectorRepresentation.Normalized));
 
         NormalizedByte4[] source = new NormalizedByte4[17];
         Vector4[] native = new Vector4[source.Length];
         Vector4[] scaled = new Vector4[source.Length];
         Array.Fill(source, pixel);
 
-        PixelOperations<NormalizedByte4>.Instance.ToVector4(Configuration.Default, source, native);
-        PixelOperations<NormalizedByte4>.Instance.ToScaledVector4(Configuration.Default, source, scaled);
+        PixelOperations<NormalizedByte4>.Instance.ToVector4(Configuration.Default, source, native, PixelVectorRepresentation.Native);
+        PixelOperations<NormalizedByte4>.Instance.ToVector4(Configuration.Default, source, scaled, PixelVectorRepresentation.Normalized);
 
         for (int i = 0; i < source.Length; i++)
         {
@@ -104,18 +133,18 @@ public class NormalizedByte4Tests
 
         Vector4[] destructiveSource = new Vector4[source.Length];
         NormalizedByte4[] actualPixels = new NormalizedByte4[source.Length];
-        PixelOperations<NormalizedByte4>.Instance.FromScaledVector4Destructive(Configuration.Default, destructiveSource, actualPixels);
+        PixelOperations<NormalizedByte4>.Instance.FromVector4(Configuration.Default, destructiveSource, actualPixels, PixelVectorRepresentation.Normalized);
         Assert.All(actualPixels, actual => Assert.Equal(0x81818181U, actual.PackedValue));
     }
 
     [Fact]
-    public void NormalizedByte4_ToScaledVector4()
+    public void NormalizedByte4_ToNormalizedVector4()
     {
         // arrange
-        NormalizedByte4 short4 = new(-Vector4.One);
+        NormalizedByte4 short4 = TestPixel<NormalizedByte4>.FromNative(-Vector4.One);
 
         // act
-        Vector4 actual = short4.ToScaledVector4();
+        Vector4 actual = PixelOperations<NormalizedByte4>.Instance.ToVector4(Configuration.Default, short4, PixelVectorRepresentation.Normalized);
 
         // assert
         Assert.Equal(0, actual.X);
@@ -125,14 +154,18 @@ public class NormalizedByte4Tests
     }
 
     [Fact]
-    public void NormalizedByte4_FromScaledVector4()
+    public void NormalizedByte4_FromNormalizedVector4()
     {
         // arrange
-        Vector4 scaled = new NormalizedByte4(-Vector4.One).ToScaledVector4();
+        Vector4 scaled = PixelOperations<NormalizedByte4>.Instance.ToVector4(
+            Configuration.Default,
+            TestPixel<NormalizedByte4>.FromNative(-Vector4.One),
+            PixelVectorRepresentation.Normalized);
+
         const uint expected = 0x81818181;
 
         // act
-        NormalizedByte4 pixel = NormalizedByte4.FromScaledVector4(scaled);
+        NormalizedByte4 pixel = PixelOperations<NormalizedByte4>.Instance.FromVector4(Configuration.Default, scaled, PixelVectorRepresentation.Normalized);
         uint actual = pixel.PackedValue;
 
         // assert
@@ -146,10 +179,10 @@ public class NormalizedByte4Tests
         Vector4 expected = Vector4.One;
 
         // act
-        NormalizedByte4 pixel = NormalizedByte4.FromArgb32(new Argb32(255, 255, 255, 255));
+        NormalizedByte4 pixel = PixelOperations<NormalizedByte4>.Instance.From(Configuration.Default, new Argb32(255, 255, 255, 255));
 
         // assert
-        Assert.Equal(expected, pixel.ToScaledVector4());
+        Assert.Equal(expected, PixelOperations<NormalizedByte4>.Instance.ToVector4(Configuration.Default, pixel, PixelVectorRepresentation.Normalized));
     }
 
     [Fact]
@@ -159,10 +192,11 @@ public class NormalizedByte4Tests
         Vector4 expected = Vector4.One;
 
         // act
-        NormalizedByte4 pixel = NormalizedByte4.FromBgr24(new Bgr24(byte.MaxValue, byte.MaxValue, byte.MaxValue));
+        NormalizedByte4 pixel
+            = PixelOperations<NormalizedByte4>.Instance.From(Configuration.Default, new Bgr24(byte.MaxValue, byte.MaxValue, byte.MaxValue));
 
         // assert
-        Assert.Equal(expected, pixel.ToScaledVector4());
+        Assert.Equal(expected, PixelOperations<NormalizedByte4>.Instance.ToVector4(Configuration.Default, pixel, PixelVectorRepresentation.Normalized));
     }
 
     [Fact]
@@ -172,10 +206,10 @@ public class NormalizedByte4Tests
         Vector4 expected = Vector4.One;
 
         // act
-        NormalizedByte4 pixel = NormalizedByte4.FromL8(new L8(byte.MaxValue));
+        NormalizedByte4 pixel = PixelOperations<NormalizedByte4>.Instance.From(Configuration.Default, new L8(byte.MaxValue));
 
         // assert
-        Assert.Equal(expected, pixel.ToScaledVector4());
+        Assert.Equal(expected, PixelOperations<NormalizedByte4>.Instance.ToVector4(Configuration.Default, pixel, PixelVectorRepresentation.Normalized));
     }
 
     [Fact]
@@ -185,10 +219,10 @@ public class NormalizedByte4Tests
         Vector4 expected = Vector4.One;
 
         // act
-        NormalizedByte4 pixel = NormalizedByte4.FromL16(new L16(ushort.MaxValue));
+        NormalizedByte4 pixel = PixelOperations<NormalizedByte4>.Instance.From(Configuration.Default, new L16(ushort.MaxValue));
 
         // assert
-        Assert.Equal(expected, pixel.ToScaledVector4());
+        Assert.Equal(expected, PixelOperations<NormalizedByte4>.Instance.ToVector4(Configuration.Default, pixel, PixelVectorRepresentation.Normalized));
     }
 
     [Fact]
@@ -198,10 +232,11 @@ public class NormalizedByte4Tests
         Vector4 expected = Vector4.One;
 
         // act
-        NormalizedByte4 pixel = NormalizedByte4.FromRgb24(new Rgb24(byte.MaxValue, byte.MaxValue, byte.MaxValue));
+        NormalizedByte4 pixel
+            = PixelOperations<NormalizedByte4>.Instance.From(Configuration.Default, new Rgb24(byte.MaxValue, byte.MaxValue, byte.MaxValue));
 
         // assert
-        Assert.Equal(expected, pixel.ToScaledVector4());
+        Assert.Equal(expected, PixelOperations<NormalizedByte4>.Instance.ToVector4(Configuration.Default, pixel, PixelVectorRepresentation.Normalized));
     }
 
     [Fact]
@@ -211,10 +246,10 @@ public class NormalizedByte4Tests
         Vector4 expected = Vector4.One;
 
         // act
-        NormalizedByte4 pixel = NormalizedByte4.FromRgba32(new Rgba32(255, 255, 255, 255));
+        NormalizedByte4 pixel = PixelOperations<NormalizedByte4>.Instance.From(Configuration.Default, new Rgba32(255, 255, 255, 255));
 
         // assert
-        Assert.Equal(expected, pixel.ToScaledVector4());
+        Assert.Equal(expected, PixelOperations<NormalizedByte4>.Instance.ToVector4(Configuration.Default, pixel, PixelVectorRepresentation.Normalized));
     }
 
     [Fact]
@@ -224,10 +259,10 @@ public class NormalizedByte4Tests
         Vector4 expected = Vector4.One;
 
         // act
-        NormalizedByte4 pixel = NormalizedByte4.FromBgra5551(new Bgra5551(1f, 1f, 1f, 1f));
+        NormalizedByte4 pixel = PixelOperations<NormalizedByte4>.Instance.From(Configuration.Default, new Bgra5551(ushort.MaxValue));
 
         // assert
-        Assert.Equal(expected, pixel.ToVector4());
+        Assert.Equal(expected, PixelOperations<NormalizedByte4>.Instance.ToVector4(Configuration.Default, pixel, PixelVectorRepresentation.Native));
     }
 
     [Fact]
@@ -237,10 +272,11 @@ public class NormalizedByte4Tests
         Vector4 expected = Vector4.One;
 
         // act
-        NormalizedByte4 pixel = NormalizedByte4.FromRgb48(new Rgb48(ushort.MaxValue, ushort.MaxValue, ushort.MaxValue));
+        NormalizedByte4 pixel
+            = PixelOperations<NormalizedByte4>.Instance.From(Configuration.Default, new Rgb48(ushort.MaxValue, ushort.MaxValue, ushort.MaxValue));
 
         // assert
-        Assert.Equal(expected, pixel.ToScaledVector4());
+        Assert.Equal(expected, PixelOperations<NormalizedByte4>.Instance.ToVector4(Configuration.Default, pixel, PixelVectorRepresentation.Normalized));
     }
 
     [Fact]
@@ -250,21 +286,22 @@ public class NormalizedByte4Tests
         Vector4 expected = Vector4.One;
 
         // act
-        NormalizedByte4 pixel = NormalizedByte4.FromRgba64(new Rgba64(ushort.MaxValue, ushort.MaxValue, ushort.MaxValue, ushort.MaxValue));
+        NormalizedByte4 pixel = PixelOperations<NormalizedByte4>.Instance.From(
+            Configuration.Default, new Rgba64(ushort.MaxValue, ushort.MaxValue, ushort.MaxValue, ushort.MaxValue));
 
         // assert
-        Assert.Equal(expected, pixel.ToScaledVector4());
+        Assert.Equal(expected, PixelOperations<NormalizedByte4>.Instance.ToVector4(Configuration.Default, pixel, PixelVectorRepresentation.Normalized));
     }
 
     [Fact]
     public void NormalizedByte4_ToRgba32()
     {
         // arrange
-        NormalizedByte4 pixel = new(byte.MaxValue, byte.MaxValue, byte.MaxValue, byte.MaxValue);
-        Rgba32 expected = new(Vector4.One);
+        NormalizedByte4 pixel = TestPixel<NormalizedByte4>.FromNative(new Vector4(byte.MaxValue, byte.MaxValue, byte.MaxValue, byte.MaxValue));
+        Rgba32 expected = new(255, 255, 255, 255);
 
         // act
-        Rgba32 actual = pixel.ToRgba32();
+        Rgba32 actual = PixelOperations<NormalizedByte4>.Instance.To<Rgba32>(Configuration.Default, pixel);
 
         Assert.Equal(expected, actual);
     }

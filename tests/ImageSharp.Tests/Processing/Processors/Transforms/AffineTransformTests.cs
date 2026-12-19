@@ -911,13 +911,13 @@ public class AffineTransformTests
         Rgb24 white = new(255, 255, 255);
         foreach (TPixel pixel in data.Span)
         {
-            Rgba32 rgba = pixel.ToRgba32();
+            Rgba32 rgba = PixelOperations<TPixel>.Instance.To<Rgba32>(image.Configuration, pixel);
             if (rgba.A == 0)
             {
                 continue;
             }
 
-            Assert.Equal(white, rgba.Rgb);
+            Assert.Equal(white, new Rgb24(rgba.R, rgba.G, rgba.B));
         }
     }
 

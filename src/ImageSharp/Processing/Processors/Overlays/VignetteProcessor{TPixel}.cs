@@ -1,7 +1,6 @@
 // Copyright (c) Six Labors.
 // Licensed under the Six Labors Split License.
 
-using System.Buffers;
 using System.Numerics;
 using System.Runtime.CompilerServices;
 using SixLabors.ImageSharp.Advanced;
@@ -19,6 +18,7 @@ internal class VignetteProcessor<TPixel> : ImageProcessor<TPixel>
 {
     private readonly PixelBlender<TPixel> blender;
     private readonly VignetteProcessor definition;
+    private readonly TPixel color;
 
     /// <summary>
     /// Initializes a new instance of the <see cref="VignetteProcessor{TPixel}"/> class.
@@ -31,13 +31,13 @@ internal class VignetteProcessor<TPixel> : ImageProcessor<TPixel>
         : base(configuration, source, sourceRectangle)
     {
         this.definition = definition;
+        this.color = definition.VignetteColor.ToPixel<TPixel>(this.Configuration);
         this.blender = PixelBlenders<TPixel>.GetPixelBlender(definition.GraphicsOptions);
     }
 
     /// <inheritdoc/>
     protected override void OnFrameApply(ImageFrame<TPixel> source)
     {
-        TPixel vignetteColor = this.definition.VignetteColor.ToPixel<TPixel>();
         float blendPercent = this.definition.GraphicsOptions.BlendPercentage;
 
         Rectangle interest = Rectangle.Intersect(this.SourceRectangle, source.Bounds);
@@ -57,12 +57,7 @@ internal class VignetteProcessor<TPixel> : ImageProcessor<TPixel>
         float maxDistance = MathF.Sqrt((rX * rX) + (rY * rY));
 
         Configuration configuration = this.Configuration;
-        MemoryAllocator allocator = configuration.MemoryAllocator;
-
-        using IMemoryOwner<TPixel> rowColors = allocator.Allocate<TPixel>(interest.Width);
-        rowColors.GetSpan().Fill(vignetteColor);
-
-        RowOperation operation = new(configuration, interest, rowColors, this.blender, center, maxDistance, blendPercent, source.PixelBuffer);
+        RowOperation operation = new(configuration, interest, this.color, this.blender, center, maxDistance, blendPercent, source.PixelBuffer);
         ParallelRowIterator.IterateRows<RowOperation, float>(
             configuration,
             interest,
@@ -77,14 +72,14 @@ internal class VignetteProcessor<TPixel> : ImageProcessor<TPixel>
         private readonly Vector2 center;
         private readonly float maxDistance;
         private readonly float blendPercent;
-        private readonly IMemoryOwner<TPixel> colors;
+        private readonly TPixel color;
         private readonly Buffer2D<TPixel> source;
 
         [MethodImpl(InliningOptions.ShortMethod)]
         public RowOperation(
             Configuration configuration,
             Rectangle bounds,
-            IMemoryOwner<TPixel> colors,
+            TPixel color,
             PixelBlender<TPixel> blender,
             Vector2 center,
             float maxDistance,
@@ -93,7 +88,7 @@ internal class VignetteProcessor<TPixel> : ImageProcessor<TPixel>
         {
             this.configuration = configuration;
             this.bounds = bounds;
-            this.colors = colors;
+            this.color = color;
             this.blender = blender;
             this.center = center;
             this.maxDistance = maxDistance;
@@ -109,8 +104,6 @@ internal class VignetteProcessor<TPixel> : ImageProcessor<TPixel>
         [MethodImpl(InliningOptions.ShortMethod)]
         public void Invoke(int y, Span<float> span)
         {
-            Span<TPixel> colorSpan = this.colors.GetSpan();
-
             for (int i = 0; i < this.bounds.Width; i++)
             {
                 float distance = Vector2.Distance(this.center, new Vector2(i + this.bounds.X, y));
@@ -123,7 +116,7 @@ internal class VignetteProcessor<TPixel> : ImageProcessor<TPixel>
                 this.configuration,
                 destination,
                 destination,
-                colorSpan,
+                this.color,
                 span);
         }
     }

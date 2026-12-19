@@ -300,7 +300,7 @@ public class TiffPlanarAndFloatColorConversion
     /// <typeparam name="TSource">The stored component layout.</typeparam>
     /// <typeparam name="TOperator">The photometric calculation.</typeparam>
     /// <param name="source">The scalar component reader.</param>
-    /// <param name="colorOperator">The photometric calculation.</param>
+    /// <param name="colorOperator">The operator that converts the source samples to RGB.</param>
     /// <returns>The final converted pixel.</returns>
     private RgbaVector ConvertScalar<TSource, TOperator>(TSource source, TOperator colorOperator)
         where TSource : struct, ITiffColorSource<float>
@@ -310,6 +310,7 @@ public class TiffPlanarAndFloatColorConversion
         ReadOnlySpan<byte> second = this.isPacked ? [] : this.planes[1].GetSpan();
         ReadOnlySpan<byte> third = this.isPacked ? [] : this.planes[2].GetSpan();
         ReadOnlySpan<byte> fourth = !this.isPacked && this.planes.Length == 4 ? this.planes[3].GetSpan() : [];
+        Configuration configuration = this.destination.Configuration;
         Span<RgbaVector> row = this.destination.Frames.RootFrame.PixelBuffer.DangerousGetRowSpan(0);
 
         // Alpha interpretation is invariant for the complete row. Keep its decision outside the scalar loops.
@@ -319,7 +320,10 @@ public class TiffPlanarAndFloatColorConversion
             {
                 source.Read(first, second, third, fourth, i, out float r, out float g, out float b, out float a);
                 colorOperator.Convert(ref r, ref g, ref b, ref a);
-                row[i] = RgbaVector.FromAssociatedScaledVector4(new Vector4(r, g, b, a));
+                row[i] = PixelOperations<RgbaVector>.Instance.FromVector4WithoutCompanding(
+                    configuration,
+                    new Vector4(r, g, b, a),
+                    PixelVectorRepresentation.AssociatedNormalized);
             }
         }
         else
@@ -328,7 +332,10 @@ public class TiffPlanarAndFloatColorConversion
             {
                 source.Read(first, second, third, fourth, i, out float r, out float g, out float b, out float a);
                 colorOperator.Convert(ref r, ref g, ref b, ref a);
-                row[i] = RgbaVector.FromUnassociatedScaledVector4(new Vector4(r, g, b, a));
+                row[i] = PixelOperations<RgbaVector>.Instance.FromVector4WithoutCompanding(
+                    configuration,
+                    new Vector4(r, g, b, a),
+                    PixelVectorRepresentation.UnassociatedNormalized);
             }
         }
 
@@ -347,6 +354,7 @@ public class TiffPlanarAndFloatColorConversion
         ReadOnlySpan<byte> lightness = this.planes[0].GetSpan();
         ReadOnlySpan<byte> chromaA = this.planes[1].GetSpan();
         ReadOnlySpan<byte> chromaB = this.planes[2].GetSpan();
+        Configuration configuration = this.destination.Configuration;
         Span<RgbaVector> row = this.destination.Frames.RootFrame.PixelBuffer.DangerousGetRowSpan(0);
 
         for (int i = 0; i < Length; i++)
@@ -354,47 +362,58 @@ public class TiffPlanarAndFloatColorConversion
             source.Read(lightness, chromaA, chromaB, [], i, out float l, out float a, out float b, out _);
             CieLab lab = new(l, a, b);
             Rgb rgb = this.scalarConverter.Convert<CieLab, Rgb>(in lab);
-            row[i] = RgbaVector.FromUnassociatedScaledVector4(new Vector4(rgb.ToScaledVector3(), 1F));
+            row[i] = PixelOperations<RgbaVector>.Instance.FromVector4WithoutCompanding(
+                configuration,
+                new Vector4(rgb.ToScaledVector3(), 1F),
+                PixelVectorRepresentation.UnassociatedNormalized);
         }
 
         return row[^1];
     }
 }
 
-/* Measured 2026-10-18
+/* Results 17.12.2026
+BenchmarkDotNet v0.15.8, Windows 11 (10.0.26300.10253)
+AMD RYZEN AI MAX+ 395 w/ Radeon 8060S 3.00GHz, 1 CPU, 32 logical and 16 physical cores
+.NET SDK 11.0.101
+  [Host]     : .NET 10.0.16 (10.0.16, 10.0.1626.57010), X64 RyuJIT x86-64-v4
+  Job-RCQXAA : .NET 10.0.16 (10.0.16, 10.0.1626.57010), X64 RyuJIT x86-64-v4
 
-| Method | Layout                 |        Mean |      Error |    StdDev | Ratio | RatioSD |   Gen0 | Allocated | Alloc Ratio |
-| ------ | ---------------------- | ----------: | ---------: | --------: | ----: | ------: | -----: | --------: | ----------: |
-| Scalar | FloatRgb32             |  1,250.7 ns |   654.2 ns |  35.86 ns |  1.00 |    0.04 |      - |         - |          NA |
-| Bulk   | FloatRgb32             |    684.3 ns |   107.2 ns |   5.88 ns |  0.55 |    0.01 |      - |         - |          NA |
-|        |                        |             |            |           |       |         |        |           |             |
-| Scalar | FloatRgba32            |  1,652.0 ns |   200.2 ns |  10.98 ns |  1.00 |    0.01 |      - |         - |          NA |
-| Bulk   | FloatRgba32            |    726.7 ns |   610.0 ns |  33.44 ns |  0.44 |    0.02 |      - |         - |          NA |
-|        |                        |             |            |           |       |         |        |           |             |
-| Scalar | FloatRgba32Associated  |  2,116.4 ns | 2,555.2 ns | 140.06 ns |  1.00 |    0.08 |      - |         - |          NA |
-| Bulk   | FloatRgba32Associated  |  1,868.6 ns | 1,005.5 ns |  55.11 ns |  0.89 |    0.06 |      - |         - |          NA |
-|        |                        |             |            |           |       |         |        |           |             |
-| Scalar | PlanarRgb24            |  3,027.4 ns |   211.7 ns |  11.60 ns |  1.00 |    0.00 |      - |         - |          NA |
-| Bulk   | PlanarRgb24            |  2,141.1 ns |   151.3 ns |   8.29 ns |  0.71 |    0.00 |      - |         - |          NA |
-|        |                        |             |            |           |       |         |        |           |             |
-| Scalar | PlanarRgba24           |  4,138.5 ns | 7,656.5 ns | 419.68 ns |  1.01 |    0.12 |      - |         - |          NA |
-| Bulk   | PlanarRgba24           |  3,352.4 ns |   917.1 ns |  50.27 ns |  0.82 |    0.07 |      - |         - |          NA |
-|        |                        |             |            |           |       |         |        |           |             |
-| Scalar | PlanarRgba24Associated |  5,084.0 ns | 5,775.1 ns | 316.55 ns |  1.00 |    0.08 |      - |         - |          NA |
-| Bulk   | PlanarRgba24Associated |  3,272.5 ns | 8,502.5 ns | 466.05 ns |  0.65 |    0.09 |      - |         - |          NA |
-|        |                        |             |            |           |       |         |        |           |             |
-| Scalar | PlanarRgb32            |  2,488.9 ns | 5,962.2 ns | 326.81 ns |  1.01 |    0.16 |      - |         - |          NA |
-| Bulk   | PlanarRgb32            |  2,114.1 ns |   661.0 ns |  36.23 ns |  0.86 |    0.09 |      - |         - |          NA |
-|        |                        |             |            |           |       |         |        |           |             |
-| Scalar | PlanarRgba32           |  2,694.9 ns |   300.9 ns |  16.49 ns |  1.00 |    0.01 |      - |         - |          NA |
-| Bulk   | PlanarRgba32           |  2,768.6 ns | 1,189.7 ns |  65.21 ns |  1.03 |    0.02 |      - |         - |          NA |
-|        |                        |             |            |           |       |         |        |           |             |
-| Scalar | PlanarRgba32Associated |  3,359.7 ns | 5,096.2 ns | 279.34 ns |  1.00 |    0.10 |      - |         - |          NA |
-| Bulk   | PlanarRgba32Associated |  3,275.9 ns |   391.2 ns |  21.44 ns |  0.98 |    0.07 |      - |         - |          NA |
-|        |                        |             |            |           |       |         |        |           |             |
-| Scalar | PlanarLab8             | 50,799.6 ns | 4,921.6 ns | 269.77 ns |  1.00 |    0.01 |      - |         - |          NA |
-| Bulk   | PlanarLab8             |  4,462.9 ns | 2,151.7 ns | 117.94 ns |  0.09 |    0.00 | 0.0153 |     288 B |          NA |
-|        |                        |             |            |           |       |         |        |           |             |
-| Scalar | PlanarLab16            | 51,345.1 ns | 1,175.6 ns |  64.44 ns |  1.00 |    0.00 |      - |         - |          NA |
-| Bulk   | PlanarLab16            |  4,701.7 ns | 1,384.4 ns |  75.89 ns |  0.09 |    0.00 | 0.0153 |     288 B |          NA |
+Arguments=/p:DebugType=portable  IterationCount=3  LaunchCount=1
+WarmupCount=3
+
+| Method | Layout                 | Mean        | Error        | StdDev    | Ratio | RatioSD | Allocated | Alloc Ratio |
+|------- |----------------------- |------------:|-------------:|----------:|------:|--------:|----------:|------------:|
+| Scalar | FloatRgb32             |  1,250.4 ns |    686.53 ns |  37.63 ns |  1.00 |    0.04 |         - |          NA |
+| Bulk   | FloatRgb32             |    773.3 ns |    238.95 ns |  13.10 ns |  0.62 |    0.02 |         - |          NA |
+|        |                        |             |              |           |       |         |           |             |
+| Scalar | FloatRgba32            |  1,575.0 ns |    387.62 ns |  21.25 ns |  1.00 |    0.02 |         - |          NA |
+| Bulk   | FloatRgba32            |    758.1 ns |     74.28 ns |   4.07 ns |  0.48 |    0.01 |         - |          NA |
+|        |                        |             |              |           |       |         |           |             |
+| Scalar | FloatRgba32Associated  |  2,347.3 ns |    462.37 ns |  25.34 ns |  1.00 |    0.01 |         - |          NA |
+| Bulk   | FloatRgba32Associated  |  1,096.4 ns |    283.97 ns |  15.57 ns |  0.47 |    0.01 |         - |          NA |
+|        |                        |             |              |           |       |         |           |             |
+| Scalar | PlanarRgb24            |  2,992.6 ns |    709.37 ns |  38.88 ns |  1.00 |    0.02 |         - |          NA |
+| Bulk   | PlanarRgb24            |  2,983.1 ns |    997.34 ns |  54.67 ns |  1.00 |    0.02 |         - |          NA |
+|        |                        |             |              |           |       |         |           |             |
+| Scalar | PlanarRgba24           |  3,839.2 ns |    509.11 ns |  27.91 ns |  1.00 |    0.01 |         - |          NA |
+| Bulk   | PlanarRgba24           |  2,949.1 ns |  2,006.12 ns | 109.96 ns |  0.77 |    0.03 |         - |          NA |
+|        |                        |             |              |           |       |         |           |             |
+| Scalar | PlanarRgba24Associated |  4,791.8 ns | 10,682.22 ns | 585.53 ns |  1.01 |    0.15 |         - |          NA |
+| Bulk   | PlanarRgba24Associated |  3,459.2 ns |  3,577.99 ns | 196.12 ns |  0.73 |    0.08 |         - |          NA |
+|        |                        |             |              |           |       |         |           |             |
+| Scalar | PlanarRgb32            |  2,280.7 ns |  2,959.16 ns | 162.20 ns |  1.00 |    0.09 |         - |          NA |
+| Bulk   | PlanarRgb32            |  3,188.2 ns |  2,268.17 ns | 124.33 ns |  1.40 |    0.10 |         - |          NA |
+|        |                        |             |              |           |       |         |           |             |
+| Scalar | PlanarRgba32           |  3,009.9 ns |  6,490.02 ns | 355.74 ns |  1.01 |    0.14 |         - |          NA |
+| Bulk   | PlanarRgba32           |  3,692.7 ns |    725.29 ns |  39.76 ns |  1.24 |    0.12 |         - |          NA |
+|        |                        |             |              |           |       |         |           |             |
+| Scalar | PlanarRgba32Associated |  3,608.1 ns |  3,060.47 ns | 167.75 ns |  1.00 |    0.06 |         - |          NA |
+| Bulk   | PlanarRgba32Associated |  3,443.0 ns |  1,420.26 ns |  77.85 ns |  0.96 |    0.04 |         - |          NA |
+|        |                        |             |              |           |       |         |           |             |
+| Scalar | PlanarLab8             | 51,924.7 ns |  7,994.22 ns | 438.19 ns |  1.00 |    0.01 |         - |          NA |
+| Bulk   | PlanarLab8             |  4,134.1 ns |  1,281.18 ns |  70.23 ns |  0.08 |    0.00 |         - |          NA |
+|        |                        |             |              |           |       |         |           |             |
+| Scalar | PlanarLab16            | 52,319.0 ns |  4,042.73 ns | 221.60 ns |  1.00 |    0.01 |         - |          NA |
+| Bulk   | PlanarLab16            |  4,275.3 ns |    962.85 ns |  52.78 ns |  0.08 |    0.00 |         - |          NA |
 */

@@ -23,22 +23,32 @@ public class Rgb48Tests
 
     [Fact]
     public void Rgb48_ToVector4()
-        => Assert.Equal(Vector4.One, new Rgb48(ushort.MaxValue, ushort.MaxValue, ushort.MaxValue).ToVector4());
+        => Assert.Equal(
+            Vector4.One,
+            PixelOperations<Rgb48>.Instance.ToVector4(
+                Configuration.Default,
+                new Rgb48(ushort.MaxValue, ushort.MaxValue, ushort.MaxValue),
+                PixelVectorRepresentation.Native));
 
     [Fact]
-    public void Rgb48_ToScaledVector4()
-        => Assert.Equal(Vector4.One, new Rgb48(ushort.MaxValue, ushort.MaxValue, ushort.MaxValue).ToVector4());
+    public void Rgb48_ToNormalizedVector4()
+        => Assert.Equal(
+            Vector4.One,
+            PixelOperations<Rgb48>.Instance.ToVector4(
+                Configuration.Default,
+                new Rgb48(ushort.MaxValue, ushort.MaxValue, ushort.MaxValue),
+                PixelVectorRepresentation.Native));
 
     [Fact]
-    public void Rgb48_FromScaledVector4()
+    public void Rgb48_FromNormalizedVector4()
     {
         // arrange
         Rgb48 short3 = new(ushort.MaxValue, ushort.MaxValue, ushort.MaxValue);
         Rgb48 expected = new(ushort.MaxValue, ushort.MaxValue, ushort.MaxValue);
 
         // act
-        Vector4 scaled = short3.ToScaledVector4();
-        Rgb48 pixel = Rgb48.FromScaledVector4(scaled);
+        Vector4 scaled = PixelOperations<Rgb48>.Instance.ToVector4(Configuration.Default, short3, PixelVectorRepresentation.Normalized);
+        Rgb48 pixel = PixelOperations<Rgb48>.Instance.FromVector4(Configuration.Default, scaled, PixelVectorRepresentation.Normalized);
 
         // assert
         Assert.Equal(expected, pixel);
@@ -52,7 +62,7 @@ public class Rgb48Tests
         Rgba32 expected = new(20, 38, 76, 255);
 
         // act
-        Rgba32 actual = rgba48.ToRgba32();
+        Rgba32 actual = PixelOperations<Rgb48>.Instance.To<Rgba32>(Configuration.Default, rgba48);
 
         // assert
         Assert.Equal(expected, actual);
@@ -65,7 +75,7 @@ public class Rgb48Tests
         const ushort expected = ushort.MaxValue;
 
         // act
-        Rgb48 rgb = Rgb48.FromBgra5551(new Bgra5551(1f, 1f, 1f, 1f));
+        Rgb48 rgb = PixelOperations<Rgb48>.Instance.From(Configuration.Default, new Bgra5551(ushort.MaxValue));
 
         // assert
         Assert.Equal(expected, rgb.R);

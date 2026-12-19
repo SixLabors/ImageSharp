@@ -57,6 +57,11 @@ internal sealed partial class JxlEncoderCore : IDisposable
     private bool streaming;
 
     /// <summary>
+    /// The configuration of the source image.
+    /// </summary>
+    private readonly Configuration configuration;
+
+    /// <summary>
     /// The area of the image canvas that the current frame covers. An animation frame can cover only the pixels that changed.
     /// The frame writers read the source pixels in this area and code a frame of its size.
     /// </summary>
@@ -730,6 +735,7 @@ internal sealed partial class JxlEncoderCore : IDisposable
         this.groupWidth = this.fastLossless ? Math.Min(size.Width, GroupDimension) : size.Width;
         this.groupHeight = this.fastLossless ? Math.Min(size.Height, GroupDimension) : 1;
 
+        this.configuration = configuration;
         MemoryAllocator allocator = configuration.MemoryAllocator;
 
         // The frame must retain its encoded bytes until section lengths are known. Use its declared sample
@@ -1080,10 +1086,10 @@ internal sealed partial class JxlEncoderCore : IDisposable
             return;
         }
 
-        // The header permits a rate numerator through 2^30 and a denominator through 1024.
-        // Metadata owns the delay values. This setup changes only their representation in that shared file clock.
-        const ulong MaximumRateNumerator = 1UL << 30;
-        const uint MaximumRateDenominator = 1024;
+        // The header stores the rate in ticks per second. Its numerator can reach 2^30 and its denominator can reach 1024.
+        // The encoder uses one rate for all frames and leaves the source delays unchanged.
+        const ulong maximumRateNumerator = 1UL << 30;
+        const uint maximumRateDenominator = 1024;
         ulong numerator = 1;
         ulong longestNumerator = 0;
         ulong longestDenominator = 1;
@@ -1097,8 +1103,11 @@ internal sealed partial class JxlEncoderCore : IDisposable
             // their magnitudes so long.MinValue remains representable, without changing source metadata.
             ulong durationNumerator = (ulong)Int128.Abs(delay.Numerator);
             ulong denominator = (ulong)Int128.Abs(delay.Denominator);
+
+            // A common multiple of the denominators gives whole ticks for each delay.
+            // The product can exceed 64 bits. The header limit can force a lower rate.
             UInt128 multiple = (UInt128)numerator * (denominator / Numerics.GreatestCommonDivisor(numerator, denominator));
-            numerator = (ulong)UInt128.Min(multiple, MaximumRateNumerator);
+            numerator = (ulong)UInt128.Min(multiple, maximumRateNumerator);
             zeroDelay |= durationNumerator == 0;
 
             if ((UInt128)durationNumerator * longestDenominator > (UInt128)longestNumerator * denominator)
@@ -1110,8 +1119,9 @@ internal sealed partial class JxlEncoderCore : IDisposable
 
         if (longestNumerator != 0)
         {
-            // A frame duration occupies uint ticks. Coarsen the clock only when the longest source duration needs it.
-            UInt128 limit = (UInt128)uint.MaxValue * MaximumRateDenominator * longestDenominator / longestNumerator;
+            // Each duration must fit in a uint. The largest permitted denominator gives the lowest rate for this numerator.
+            // If the longest delay still needs too many ticks, the encoder must reduce the numerator.
+            UInt128 limit = (UInt128)uint.MaxValue * maximumRateDenominator * longestDenominator / longestNumerator;
             numerator = Math.Max(1UL, (ulong)UInt128.Min(numerator, limit));
         }
 
@@ -1128,11 +1138,12 @@ internal sealed partial class JxlEncoderCore : IDisposable
 
         ulong maximum = (ulong)((UInt128)longestNumerator * numerator / longestDenominator);
         ulong required = maximum == 0 ? 1 : ((maximum - 1) / uint.MaxValue) + 1;
-        uint selected = (uint)Math.Min(required, MaximumRateDenominator);
+        uint selected = (uint)Math.Min(required, maximumRateDenominator);
 
-        // A common divisor changes the clock without changing any duration. Choose the finest exact
-        // clock whose longest duration fits uint, within the header's denominator bound.
-        for (uint candidate = selected; common != 0 && candidate <= MaximumRateDenominator; candidate++)
+        // The integer division in the previous loop discards fractions of a tick.
+        // Select the smallest permitted divisor that preserves all whole tick counts.
+        // If none fits, keep the denominator that limits the longest frame.
+        for (uint candidate = selected; common != 0 && candidate <= maximumRateDenominator; candidate++)
         {
             if (common % candidate == 0)
             {
@@ -1143,15 +1154,15 @@ internal sealed partial class JxlEncoderCore : IDisposable
 
         if (zeroDelay)
         {
-            // A non-final zero-duration frame is hidden. Refine the exact clock before assigning one displayed tick.
-            // Multiplying the rate and all durations equally preserves the positive metadata fractions.
+            // A zero tick count hides a non-final frame. Increase the rate within the
+            // header limits so one tick adds as little display time as possible.
             ulong maximumTicks = maximum / selected;
-            ulong factor = MaximumRateNumerator / numerator;
+            ulong factor = maximumRateNumerator / numerator;
 
             if (maximumTicks != 0)
             {
-                // Durations beyond the file's range are already saturated. They cannot refine the
-                // clock, but must retain its identity multiplier rather than reduce the rate to zero.
+                // If the longest duration already exceeds the limit, integer division gives zero.
+                // A factor of one preserves the rate for the other frames.
                 factor = Math.Min(factor, Math.Max(1UL, uint.MaxValue / maximumTicks));
             }
 
@@ -1202,7 +1213,7 @@ internal sealed partial class JxlEncoderCore : IDisposable
     /// partial codestream box before the metadata boxes. It writes each frame in a partial codestream box, or the whole codestream
     /// in one complete codestream box when no partial box comes before the last frame. Each box has its size.
     /// </remarks>
-    private void WriteContainerHeader(SixLabors.ImageSharp.Metadata.ImageMetadata metadata)
+    private void WriteContainerHeader(Metadata.ImageMetadata metadata)
     {
         byte[]? exif = this.encoder.SkipMetadata ? null : metadata.ExifProfile?.GetDataForEncoding();
         byte[]? xmp = this.encoder.SkipMetadata ? null : metadata.XmpProfile?.GetDataForEncoding();
@@ -1737,9 +1748,11 @@ internal sealed partial class JxlEncoderCore : IDisposable
                 // need no pixels of it. The reference is never null here, so the canvas color is not used. With Over, a transparent
                 // pixel keeps the reference pixel, so matching pixels become transparent.
                 blend = frameMetadata.BlendMode == FrameBlendMode.Over && (this.derivedAlphaIndex >= 0 || this.extraChannels.Length == 0);
-                AnimationBlendMode blendMode = blend ? AnimationBlendMode.Over : AnimationBlendMode.Source;
+
+                // JxlBlending.ApplyColors combines the stored planes directly. It does not apply the configured transfer curve.
+                AnimationBlendMode blendMode = blend ? AnimationBlendMode.EncodedOver : AnimationBlendMode.Source;
                 (_, bounds) = AnimationUtilities.DeDuplicatePixels(
-                    configuration, reference, image, null, encodingFrame!, Color.Transparent, Color.Transparent, blendMode);
+                    this.configuration, reference, image, null, encodingFrame!, Color.Transparent, Color.Transparent, blendMode);
 
                 frame = encodingFrame!;
                 blendSource = 1;
@@ -2260,7 +2273,6 @@ internal sealed partial class JxlEncoderCore : IDisposable
         where TAlphaDecode : struct, JxlSampleConverter.IConversionOperator<int, float, TAlphaDecodeState>
     {
         cancellationToken.ThrowIfCancellationRequested();
-        Configuration configuration = image.Configuration;
         PixelOperations<TPixel> pixelOperations = PixelOperations<TPixel>.Instance;
         int width = vectors.Length;
         Span<float> first = floatRows[..width];
@@ -2272,7 +2284,7 @@ internal sealed partial class JxlEncoderCore : IDisposable
             ? [] : floatRows.Slice((this.hasBlack ? 5 : 4) * this.groupWidth, (this.hasBlack ? 7 : 3) * width);
 
         ReadOnlySpan<TPixel> source = image.PixelBuffer.DangerousGetRowSpan(y).Slice(x, width);
-        pixelOperations.ToUnassociatedScaledVector4(configuration, source, vectors);
+        pixelOperations.ToVector4WithoutCompanding(this.configuration, source, vectors, PixelVectorRepresentation.UnassociatedNormalized);
 
         if (this.suppliedAlphaIndex >= 0 && (this.alphaAssociated || clearTransparent))
         {
@@ -2386,7 +2398,7 @@ internal sealed partial class JxlEncoderCore : IDisposable
 
         if (extraFields)
         {
-            this.WriteBits(3, (uint)this.orientation - 1U, output); // Orientation changes display coordinates, not stored dimensions.
+            this.WriteBits(3, this.orientation - 1U, output); // Orientation changes display coordinates, not stored dimensions.
             this.WriteBits(1, 0, output); // No intrinsic display size.
             this.WriteBits(1, 0, output); // No preview.
             this.WriteBits(1, this.animated ? 1U : 0U, output);
@@ -3036,21 +3048,22 @@ internal sealed partial class JxlEncoderCore : IDisposable
         (int Bits, uint Offset) fourth,
         Span<byte> output)
     {
-        // Offsets can overlap. Test each interval in wire order; the final format-defined interval contains the remaining value.
+        // Intervals can overlap. The first matching interval determines the selector.
+        // The lower bound prevents unsigned subtraction from wrapping. A 64-bit shift handles a 32-bit payload.
         uint selector;
         (int Bits, uint Offset) selected;
 
-        if (value >= first.Offset && (ulong)(value - first.Offset) < (1UL << first.Bits))
+        if (value >= first.Offset && value - first.Offset < (1UL << first.Bits))
         {
             selector = 0;
             selected = first;
         }
-        else if (value >= second.Offset && (ulong)(value - second.Offset) < (1UL << second.Bits))
+        else if (value >= second.Offset && value - second.Offset < (1UL << second.Bits))
         {
             selector = 1;
             selected = second;
         }
-        else if (value >= third.Offset && (ulong)(value - third.Offset) < (1UL << third.Bits))
+        else if (value >= third.Offset && value - third.Offset < (1UL << third.Bits))
         {
             selector = 2;
             selected = third;

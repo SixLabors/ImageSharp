@@ -570,16 +570,13 @@ internal sealed class PngDecoderCore : ImageDecoderCore
     }
 
     /// <summary>
-    /// Reads the data chunk that contains gamma data.
+    /// Reads the gamma value from the gAMA chunk.
+    /// PNG stores gamma times 100000 as an unsigned integer. For example, 1/2.2 is stored as 45455.
     /// </summary>
     /// <param name="pngMetadata">The metadata to read to.</param>
     /// <param name="data">The gamma data. It has 4 bytes.</param>
     private static void ReadGammaChunk(PngMetadata pngMetadata, ReadOnlySpan<byte> data)
-    {
-        // For example, a gamma of 1/2.2 would be stored as 45455.
-        // The value is encoded as a 4-byte unsigned integer, representing gamma times 100000.
-        pngMetadata.Gamma = BinaryPrimitives.ReadUInt32BigEndian(data) * 1e-5F;
-    }
+        => pngMetadata.Gamma = BinaryPrimitives.ReadUInt32BigEndian(data) * 1e-5F;
 
     /// <summary>
     /// Initializes the image and various buffers needed for processing
@@ -1142,7 +1139,7 @@ internal sealed class PngDecoderCore : ImageDecoderCore
         {
             PixelBlender<TPixel> blender = PixelBlenders<TPixel>.NormalSrcOver;
 
-            blender.Blend<TPixel>(this.configuration, destination, destination, rowSpan, 1F);
+            blender.Blend(this.configuration, destination, destination, rowSpan, 1F);
         }
     }
 
@@ -1189,7 +1186,7 @@ internal sealed class PngDecoderCore : ImageDecoderCore
         {
             PixelBlender<TPixel> blender = PixelBlenders<TPixel>.NormalSrcOver;
 
-            blender.Blend<TPixel>(this.configuration, destination, destination, rowSpan, 1F);
+            blender.Blend(this.configuration, destination, destination, rowSpan, 1F);
         }
     }
 
@@ -1257,7 +1254,7 @@ internal sealed class PngDecoderCore : ImageDecoderCore
             ColorProfileConverter? converter = ColorProfileConverter.CreateForDecoding(sourceProfile, this.memoryAllocator, false);
 
             // tRNS alpha is present before the destination pixel format packs the converted RGB.
-            converter?.Convert<TPixel>(colorTable);
+            converter?.Convert<TPixel>(this.configuration, colorTable);
         }
 
         pngMetadata.ColorTable = colorTable;

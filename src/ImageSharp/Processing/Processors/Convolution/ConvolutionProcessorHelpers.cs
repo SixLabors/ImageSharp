@@ -12,8 +12,18 @@ namespace SixLabors.ImageSharp.Processing.Processors.Convolution;
 internal static class ConvolutionProcessorHelpers
 {
     /// <summary>
-    /// Kernel radius is calculated using the minimum viable value.
-    /// See <see href="http://chemaguerra.com/gaussian-filter-radius/"/>.
+    /// The maximum standard deviation in pixels on either axis.
+    /// </summary>
+    public const int MaximumSigma = 532;
+
+    /// <summary>
+    /// The largest radius for Gaussian, box and bokeh filters. Each pass samples one axis.
+    /// The radius covers three standard deviations on each side of the widest Gaussian.
+    /// </summary>
+    public const int MaximumRadius = 3 * MaximumSigma;
+
+    /// <summary>
+    /// Gets the sampling radius for one Gaussian axis.
     /// </summary>
     /// <param name="sigma">The weight of the blur.</param>
     /// <returns>The kernel radius.</returns>
@@ -24,11 +34,8 @@ internal static class ConvolutionProcessorHelpers
             return 0;
         }
 
-        // Cap at (int.MaxValue - 1) / 2 before casting so huge finite sigma values do not overflow int
-        // or make (radius * 2) + 1 wrap negative.
-        const int maxRadius = (int.MaxValue - 1) / 2;
-        double radius = Math.Ceiling(sigma * 3D);
-        return radius >= maxRadius ? maxRadius : (int)radius;
+        // Limit sigma before multiplication. Round outwards so the last sample is inside the kernel.
+        return (int)Math.Ceiling(MathF.Min(sigma, MaximumSigma) * 3D);
     }
 
     /// <summary>

@@ -40,7 +40,9 @@ internal sealed class TiffPlanarColorDecoder<TPixel, TSource, TOperator> : TiffB
     /// <inheritdoc />
     public override void Decode(IMemoryOwner<byte>[] data, Buffer2D<TPixel> pixels, int left, int top, int width, int height)
     {
-        InlineArray16<Vector4> vectorBuffer = default;
+        // Pack up to four groups of 16 pixels per call. Reuse the same block for all rows.
+        // ICC conversion uses its own full row to preserve the source precision.
+        InlineArray64<Vector4> vectorBuffer = default;
         Span<Vector4> vectors = this.GetColorBuffer(this.configuration, width, vectorBuffer);
         ReadOnlySpan<byte> first = data[0].GetSpan();
         ReadOnlySpan<byte> second = data[1].GetSpan();

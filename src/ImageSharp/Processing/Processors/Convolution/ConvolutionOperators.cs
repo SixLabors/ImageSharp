@@ -9,6 +9,7 @@ using System.Runtime.Intrinsics;
 using System.Runtime.Intrinsics.X86;
 using SixLabors.ImageSharp.Common.Helpers;
 using SixLabors.ImageSharp.Memory;
+using SixLabors.ImageSharp.PixelFormats;
 
 namespace SixLabors.ImageSharp.Processing.Processors.Convolution;
 
@@ -485,78 +486,54 @@ internal static class ConvolutionOperators
         => InvokeBinary<RestoreAlphaOperator, byte>(original, target, 0);
 
     /// <summary>
-    /// Adds a scalar bias to every channel of <paramref name="target"/> and clamps the alpha (<c>W</c>) lane to <c>[0, 1]</c> in a single pass.
+    /// Applies the bias and writes the final row after all convolution passes.
     /// </summary>
-    /// <param name="target">The row of associated <see cref="Vector4"/> pixels updated in place.</param>
-    /// <param name="bias">The non-zero scalar bias to add to every channel.</param>
-    public static void AddBiasAndClampAlpha(Span<Vector4> target, float bias)
+    /// <typeparam name="TPixel">The destination pixel format.</typeparam>
+    /// <param name="configuration">The configuration for pixel conversion.</param>
+    /// <param name="row">The convolved pixels in the working color space.</param>
+    /// <param name="original">The source row when the filter preserves alpha.</param>
+    /// <param name="destination">The destination row.</param>
+    /// <param name="bias">The value to add to each convolved channel.</param>
+    /// <param name="preserveAlpha">Whether the filter kept RGB separate from alpha.</param>
+    /// <param name="clampOutput">Whether to limit the output to the standard color range.</param>
+    public static void StoreRow<TPixel>(
+        Configuration configuration,
+        Span<Vector4> row,
+        ReadOnlySpan<Vector4> original,
+        Span<TPixel> destination,
+        float bias,
+        bool preserveAlpha,
+        bool clampOutput)
+        where TPixel : unmanaged, IPixel<TPixel>
     {
-        // Lane layout: interleaved [R, G, B, A] floats. Clamping only lane W in registers prevents alpha > 1 from rescaling RGB during packing.
-        // floatCount = target.Length * 4 is divisible by 4, so Vector128 finishes both remainders and software fallback.
-        Span<float> dstFloats = MemoryMarshal.Cast<Vector4, float>(target);
-        int floatCount = dstFloats.Length;
-        ref float dstBase = ref MemoryMarshal.GetReference(dstFloats);
-        int i = 0;
-
-        if (Vector512.IsHardwareAccelerated)
+        if (preserveAlpha)
         {
-            nuint count = dstFloats.Vector512Count();
-            if (count > 0)
+            // The convolution used straight RGB. Restore the source alpha after the bias
+            // so the bias affects only the three color channels.
+            Span<float> components = MemoryMarshal.Cast<Vector4, float>(row);
+            if (bias != 0F)
             {
-                Vector512<float> vBias = Vector512.Create(bias);
-                Vector512<float> vZero = Vector512<float>.Zero;
-                Vector512<float> vOne = Vector512<float>.One;
-                Vector512<float> alphaMask = Vector512.Create(0, 0, 0, -1, 0, 0, 0, -1, 0, 0, 0, -1, 0, 0, 0, -1).AsSingle();
-
-                // 4 pixels (16 floats) per step.
-                for (nuint block = 0; block < count; block++, i += Vector512<float>.Count)
-                {
-                    nuint offset = (uint)i;
-                    Vector512<float> added = Vector512.LoadUnsafe(ref dstBase, offset) + vBias;
-                    Vector512<float> clamped = ColorNumerics.ClampToFinite(added, vZero, vOne);
-                    Vector512.ConditionalSelect(alphaMask, clamped, added).StoreUnsafe(ref dstBase, offset);
-                }
+                TensorPrimitives.Add(components, bias, components);
             }
+
+            if (clampOutput && PixelOperations<TPixel>.PixelInfo.ColorRange == PixelColorRange.Extended)
+            {
+                ColorNumerics.ClampToFinite(components, 0F, 1F);
+            }
+
+            RestoreAlpha(row, original);
+            PixelOperations<TPixel>.Instance.FromVector4(configuration, row, destination, PixelVectorRepresentation.UnassociatedNormalized);
+            return;
         }
 
-        if (Vector256.IsHardwareAccelerated)
+        // The general filter can use the full alpha sum to recover straight RGB.
+        // A bounded result must limit alpha first or the division cancels the gain on RGB.
+        if (bias != 0F || clampOutput)
         {
-            nuint count = (floatCount - i).Vector256Count<float>();
-            if (count > 0)
-            {
-                Vector256<float> vBias = Vector256.Create(bias);
-                Vector256<float> vZero = Vector256<float>.Zero;
-                Vector256<float> vOne = Vector256<float>.One;
-                Vector256<float> alphaMask = Vector256.Create(0, 0, 0, -1, 0, 0, 0, -1).AsSingle();
-
-                // 2 pixels (8 floats) per step; handles 2- or 3-pixel remainders after Vector512.
-                for (nuint block = 0; block < count; block++, i += Vector256<float>.Count)
-                {
-                    nuint offset = (uint)i;
-                    Vector256<float> added = Vector256.LoadUnsafe(ref dstBase, offset) + vBias;
-                    Vector256<float> clamped = ColorNumerics.ClampToFinite(added, vZero, vOne);
-                    Vector256.ConditionalSelect(alphaMask, clamped, added).StoreUnsafe(ref dstBase, offset);
-                }
-            }
+            ApplyBiasAndLimits(row, bias, clampOutput);
         }
 
-        nuint tailCount = (floatCount - i).Vector128Count<float>();
-        if (tailCount > 0)
-        {
-            Vector128<float> vBias128 = Vector128.Create(bias);
-            Vector128<float> vZero128 = Vector128<float>.Zero;
-            Vector128<float> vOne128 = Vector128<float>.One;
-            Vector128<float> alphaMask128 = Vector128.Create(0, 0, 0, -1).AsSingle();
-
-            // 1 pixel (4 floats) per step; finishes all remaining pixels and serves as the non-accelerated path.
-            for (nuint block = 0; block < tailCount; block++, i += Vector128<float>.Count)
-            {
-                nuint offset = (uint)i;
-                Vector128<float> added = Vector128.LoadUnsafe(ref dstBase, offset) + vBias128;
-                Vector128<float> clamped = ColorNumerics.ClampToFinite(added, vZero128, vOne128);
-                Vector128.ConditionalSelect(alphaMask128, clamped, added).StoreUnsafe(ref dstBase, offset);
-            }
-        }
+        PixelOperations<TPixel>.Instance.FromVector4(configuration, row, destination, PixelVectorRepresentation.AssociatedNormalized);
     }
 
     /// <summary>
@@ -617,6 +594,79 @@ internal static class ConvolutionOperators
             Vector128<float> s = Vector128.LoadUnsafe(ref srcBase, offset);
             Vector128<float> d = Vector128.LoadUnsafe(ref dstBase, offset);
             TOperator.Invoke(s, d, in prepared).StoreUnsafe(ref dstBase, offset);
+        }
+    }
+
+    /// <summary>
+    /// Adds the bias and limits alpha before the pixel conversion divides RGB by alpha.
+    /// </summary>
+    /// <param name="row">The final associated pixels.</param>
+    /// <param name="bias">The value to add to each channel.</param>
+    /// <param name="clampOutput">Whether to limit each RGB channel to the pixel's alpha.</param>
+    private static void ApplyBiasAndLimits(Span<Vector4> row, float bias, bool clampOutput)
+    {
+        // Each 128-bit group holds RGBA. The shuffle copies the bounded alpha to all
+        // four lanes. The minimum then limits RGB to alpha and keeps alpha unchanged.
+        // General convolution with a bias limits only alpha to retain extended RGB.
+        const byte Alpha = 0b_11_11_11_11;
+        Span<float> values = MemoryMarshal.Cast<Vector4, float>(row);
+        ref float start = ref MemoryMarshal.GetReference(values);
+        int i = 0;
+
+        if (Vector512.IsHardwareAccelerated)
+        {
+            Vector512<float> offset = Vector512.Create(bias);
+            for (; i <= values.Length - Vector512<float>.Count; i += Vector512<float>.Count)
+            {
+                Vector512<float> result = Vector512.LoadUnsafe(ref start, (uint)i) + offset;
+                Vector512<float> bounded = ColorNumerics.ClampToFinite(result, Vector512<float>.Zero, Vector512<float>.One);
+                Vector512<float> output = clampOutput
+                    ? Vector512.MinNative(bounded, Vector512_.ShuffleNative(bounded, Alpha))
+                    : Numerics.WithW(result, bounded);
+
+                output.StoreUnsafe(ref start, (uint)i);
+            }
+        }
+
+        if (Vector256.IsHardwareAccelerated)
+        {
+            Vector256<float> offset = Vector256.Create(bias);
+            for (; i <= values.Length - Vector256<float>.Count; i += Vector256<float>.Count)
+            {
+                Vector256<float> result = Vector256.LoadUnsafe(ref start, (uint)i) + offset;
+                Vector256<float> bounded = ColorNumerics.ClampToFinite(result, Vector256<float>.Zero, Vector256<float>.One);
+                Vector256<float> output = clampOutput
+                    ? Vector256.MinNative(bounded, Vector256_.ShuffleNative(bounded, Alpha))
+                    : Numerics.WithW(result, bounded);
+
+                output.StoreUnsafe(ref start, (uint)i);
+            }
+        }
+
+        if (Vector128.IsHardwareAccelerated)
+        {
+            Vector128<float> offset = Vector128.Create(bias);
+            for (; i <= values.Length - Vector128<float>.Count; i += Vector128<float>.Count)
+            {
+                Vector128<float> result = Vector128.LoadUnsafe(ref start, (uint)i) + offset;
+                Vector128<float> bounded = ColorNumerics.ClampToFinite(result, Vector128<float>.Zero, Vector128<float>.One);
+                Vector128<float> output = clampOutput
+                    ? Vector128.MinNative(bounded, Vector128_.ShuffleNative(bounded, Alpha))
+                    : Numerics.WithW(result, bounded);
+
+                output.StoreUnsafe(ref start, (uint)i);
+            }
+        }
+
+        // A 128-bit vector holds one complete pixel. The scalar path runs when
+        // the hardware cannot process a whole pixel in one vector.
+        for (int x = i / 4; x < row.Length; x++)
+        {
+            Vector4 result = row[x] + new Vector4(bias);
+            result.W = ColorNumerics.ClampToFinite(result.W, 0F, 1F);
+            row[x] = clampOutput
+                ? ColorNumerics.ClampToFinite(result, Vector4.Zero, new Vector4(result.W))
+                : result;
         }
     }
 

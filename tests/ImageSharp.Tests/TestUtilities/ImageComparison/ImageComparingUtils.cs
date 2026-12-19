@@ -1,6 +1,7 @@
 // Copyright (c) Six Labors.
 // Licensed under the Six Labors Split License.
 
+using System.Runtime.InteropServices;
 using ImageMagick;
 using SixLabors.ImageSharp.PixelFormats;
 
@@ -59,11 +60,10 @@ public static class ImageComparingUtils
         {
             byte[] data = pixels.ToByteArray(PixelMapping.RGBA);
 
-            PixelOperations<TPixel>.Instance.FromRgba32Bytes(
+            PixelOperations<TPixel>.Instance.From(
                 configuration,
-                data,
-                resultPixels.Span,
-                resultPixels.Length);
+                MemoryMarshal.Cast<byte, Rgba32>(data)[..resultPixels.Length],
+                resultPixels.Span);
         }
 
         return result;

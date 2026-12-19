@@ -6,6 +6,10 @@ namespace SixLabors.ImageSharp.PixelFormats;
 /// <summary>
 /// Represents the color type and format of a pixel.
 /// </summary>
+/// <remarks>
+/// The flags identify the components of the pixel. For the position of each component,
+/// use <see cref="PixelComponentInfo.GetComponentType"/>.
+/// </remarks>
 [Flags]
 public enum PixelColorType
 {
@@ -30,7 +34,7 @@ public enum PixelColorType
     Blue = 1 << 2,
 
     /// <summary>
-    /// Represents the Alpha component of the color for transparency.
+    /// Indicates that the pixel has an alpha component.
     /// </summary>
     Alpha = 1 << 3,
 

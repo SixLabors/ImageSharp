@@ -13,6 +13,7 @@ namespace SixLabors.ImageSharp.Processing.Processors.Convolution;
 /// <summary>
 /// Applies bokeh blur processing to the image.
 /// </summary>
+/// <remarks>The processor limits the radius to 1,596 pixels.</remarks>
 public sealed class BokehBlurProcessor : IImageProcessor
 {
     /// <summary>
@@ -70,12 +71,11 @@ public sealed class BokehBlurProcessor : IImageProcessor
         BorderWrappingMode borderWrapModeX,
         BorderWrappingMode borderWrapModeY)
     {
-        const int maxRadius = (int.MaxValue - 1) / 2;
-        Guard.MustBeBetweenOrEqualTo(radius, 1, maxRadius, nameof(radius));
+        Guard.MustBeGreaterThan(radius, 0, nameof(radius));
         Guard.MustBeBetweenOrEqualTo(components, 1, 6, nameof(components));
         Guard.MustBeBetweenOrEqualTo(gamma, 1F, float.MaxValue, nameof(gamma));
 
-        this.Radius = radius;
+        this.Radius = Math.Min(radius, ConvolutionProcessorHelpers.MaximumRadius);
         this.Components = components;
         this.Gamma = gamma;
         this.BorderWrapModeX = borderWrapModeX;

@@ -108,7 +108,6 @@ internal sealed class WebpDecoderCore : ImageDecoderCore, IDisposable
                 if (this.webImageInfo.Features?.Animation == true)
                 {
                     using WebpAnimationDecoder animationDecoder = new(
-                        this.memoryAllocator,
                         this.configuration,
                         this.maxFrames,
                         this.skipMetadata,
@@ -163,7 +162,6 @@ internal sealed class WebpDecoderCore : ImageDecoderCore, IDisposable
             if (this.webImageInfo.Features?.Animation == true)
             {
                 using WebpAnimationDecoder animationDecoder = new(
-                    this.memoryAllocator,
                     this.configuration,
                     this.maxFrames,
                     this.skipMetadata,
@@ -185,7 +183,7 @@ internal sealed class WebpDecoderCore : ImageDecoderCore, IDisposable
                     if (converter is not null)
                     {
                         WebpMetadata webpMetadata = metadata.GetWebpMetadata();
-                        webpMetadata.BackgroundColor = converter.Convert<RgbaVector>(webpMetadata.BackgroundColor);
+                        webpMetadata.BackgroundColor = converter.Convert<RgbaVector>(this.configuration, webpMetadata.BackgroundColor);
                     }
                 }
 
@@ -336,7 +334,7 @@ internal sealed class WebpDecoderCore : ImageDecoderCore, IDisposable
 
                     case WebpChunkType.AnimationParameter:
                         // The ANIM chunk comes before the frames. The animated decoder reads the chunks after it.
-                        ReadAnimationParameters(stream, features, buffer, this.riffEnd);
+                        this.ReadAnimationParameters(stream, features, buffer);
                         return info;
 
                     default:
@@ -362,14 +360,13 @@ internal sealed class WebpDecoderCore : ImageDecoderCore, IDisposable
     /// <param name="stream">The stream to decode from.</param>
     /// <param name="features">The webp features.</param>
     /// <param name="buffer">Temporary buffer.</param>
-    /// <param name="containerEnd">The end of the RIFF payload.</param>
-    private static void ReadAnimationParameters(BufferedReadStream stream, WebpFeatures features, Span<byte> buffer, long containerEnd)
+    private void ReadAnimationParameters(BufferedReadStream stream, WebpFeatures features, Span<byte> buffer)
     {
         features.Animation = true;
 
         // The ANIM chunk is not image data, and the image does not exist yet. Thus, the method throws in each mode for a chunk that does not fit. The size
         // check keeps the 6-byte payload in the stream.
-        _ = WebpChunkParsingUtils.TryReadChunkSize(stream, buffer, containerEnd, 6, SegmentIntegrityHandling.Strict, false, out uint animationChunkSize);
+        _ = WebpChunkParsingUtils.TryReadChunkSize(stream, buffer, this.riffEnd, 6, SegmentIntegrityHandling.Strict, false, out uint animationChunkSize);
         long chunkEnd = stream.Position + animationChunkSize + (animationChunkSize & 1);
         byte blue = (byte)stream.ReadByte();
         byte green = (byte)stream.ReadByte();

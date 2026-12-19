@@ -1,7 +1,6 @@
 // Copyright (c) Six Labors.
 // Licensed under the Six Labors Split License.
 
-using System.Buffers;
 using SixLabors.ImageSharp.Memory;
 using SixLabors.ImageSharp.PixelFormats;
 using SixLabors.ImageSharp.Tests.TestUtilities;
@@ -11,7 +10,7 @@ namespace SixLabors.ImageSharp.Tests.PixelFormats.PixelOperations;
 public partial class PixelOperationsTests
 {
     /// <summary>
-    /// Checks every named RgbaVector source conversion and its generic equivalent across SIMD widths and scalar tails.
+    /// Checks both row conversions against single pixels at each SIMD width and with intrinsics disabled.
     /// </summary>
     [Fact]
     public void RgbaVectorFromMethodsMatchSinglePixels() => FeatureTestRunner.RunWithHwIntrinsicsFeature(
@@ -19,70 +18,73 @@ public partial class PixelOperationsTests
         HwIntrinsics.AllowAll | HwIntrinsics.DisableAVX512F | HwIntrinsics.DisableAVX | HwIntrinsics.DisableHWIntrinsic);
 
     /// <summary>
-    /// Exercises all generated source overloads through the existing pixel-operation test buffers.
+    /// Checks straight and associated inputs, including the largest straight color from an associated word.
     /// </summary>
     private static void ValidateRgbaVectorFromMethods()
     {
-        AssertRgbaVectorFrom<Argb32>(RgbaVector.FromArgb32, (s, d) => PixelOperations<RgbaVector>.Instance.FromArgb32(Configuration.Default, s, d.GetSpan()));
-        AssertRgbaVectorFrom<Abgr32>(RgbaVector.FromAbgr32, (s, d) => PixelOperations<RgbaVector>.Instance.FromAbgr32(Configuration.Default, s, d.GetSpan()));
-        AssertRgbaVectorFrom<Bgr24>(RgbaVector.FromBgr24, (s, d) => PixelOperations<RgbaVector>.Instance.FromBgr24(Configuration.Default, s, d.GetSpan()));
-        AssertRgbaVectorFrom<Bgra32>(RgbaVector.FromBgra32, (s, d) => PixelOperations<RgbaVector>.Instance.FromBgra32(Configuration.Default, s, d.GetSpan()));
-        AssertRgbaVectorFrom<L8>(RgbaVector.FromL8, (s, d) => PixelOperations<RgbaVector>.Instance.FromL8(Configuration.Default, s, d.GetSpan()));
-        AssertRgbaVectorFrom<L16>(RgbaVector.FromL16, (s, d) => PixelOperations<RgbaVector>.Instance.FromL16(Configuration.Default, s, d.GetSpan()));
-        AssertRgbaVectorFrom<La16>(RgbaVector.FromLa16, (s, d) => PixelOperations<RgbaVector>.Instance.FromLa16(Configuration.Default, s, d.GetSpan()));
-        AssertRgbaVectorFrom<La32>(RgbaVector.FromLa32, (s, d) => PixelOperations<RgbaVector>.Instance.FromLa32(Configuration.Default, s, d.GetSpan()));
-        AssertRgbaVectorFrom<Rgb24>(RgbaVector.FromRgb24, (s, d) => PixelOperations<RgbaVector>.Instance.FromRgb24(Configuration.Default, s, d.GetSpan()));
-        AssertRgbaVectorFrom<Rgba32>(RgbaVector.FromRgba32, (s, d) => PixelOperations<RgbaVector>.Instance.FromRgba32(Configuration.Default, s, d.GetSpan()));
-        AssertRgbaVectorFrom<Rgb48>(RgbaVector.FromRgb48, (s, d) => PixelOperations<RgbaVector>.Instance.FromRgb48(Configuration.Default, s, d.GetSpan()));
-        AssertRgbaVectorFrom<Rgba64>(RgbaVector.FromRgba64, (s, d) => PixelOperations<RgbaVector>.Instance.FromRgba64(Configuration.Default, s, d.GetSpan()));
-        AssertRgbaVectorFrom<Bgra5551>(
-            RgbaVector.FromBgra5551,
-            (s, d) => PixelOperations<RgbaVector>.Instance.FromBgra5551(Configuration.Default, s, d.GetSpan()));
+        AssertRgbaVectorFrom<A8>();
+        AssertRgbaVectorFrom<Abgr32>();
+        AssertRgbaVectorFrom<Abgr32P>();
+        AssertRgbaVectorFrom<Argb32>();
+        AssertRgbaVectorFrom<Argb32P>();
+        AssertRgbaVectorFrom<Bgr24>();
+        AssertRgbaVectorFrom<Bgr48>();
+        AssertRgbaVectorFrom<Bgr565>();
+        AssertRgbaVectorFrom<Bgra32>();
+        AssertRgbaVectorFrom<Bgra32P>();
+        AssertRgbaVectorFrom<Bgra4444>();
+        AssertRgbaVectorFrom<Bgra5551>();
+        AssertRgbaVectorFrom<Bgra64>();
+        AssertRgbaVectorFrom<Bgra64P>();
+        AssertRgbaVectorFrom<Byte4>();
+        AssertRgbaVectorFrom<L16>();
+        AssertRgbaVectorFrom<L8>();
+        AssertRgbaVectorFrom<La16>();
+        AssertRgbaVectorFrom<La32>();
+        AssertRgbaVectorFrom<Rg32>();
+        AssertRgbaVectorFrom<Rgb24>();
+        AssertRgbaVectorFrom<Rgb48>();
+        AssertRgbaVectorFrom<Rgb96>();
+        AssertRgbaVectorFrom<Rgba1010102>();
+        AssertRgbaVectorFrom<Rgba128>();
+        AssertRgbaVectorFrom<Rgba32>();
+        AssertRgbaVectorFrom<Rgba32P>();
+        AssertRgbaVectorFrom<Rgba64>();
+        AssertRgbaVectorFrom<Rgba64P>();
 
-        AssertRgbaVectorFrom<Argb32P>(
-            RgbaVector.FromArgb32P,
-            (s, d) => PixelOperations<RgbaVector>.Instance.FromArgb32P(Configuration.Default, s, d.GetSpan()));
+        // Dividing 65535 by 1 exceeds the normalized upper bound. Include a scalar tail.
+        Rgba64P[] source = new Rgba64P[17];
+        Array.Fill(source, new Rgba64P(ushort.MaxValue, 0, 0, 1));
 
-        AssertRgbaVectorFrom<Abgr32P>(
-            RgbaVector.FromAbgr32P,
-            (s, d) => PixelOperations<RgbaVector>.Instance.FromAbgr32P(Configuration.Default, s, d.GetSpan()));
-
-        AssertRgbaVectorFrom<Bgra32P>(
-            RgbaVector.FromBgra32P,
-            (s, d) => PixelOperations<RgbaVector>.Instance.FromBgra32P(Configuration.Default, s, d.GetSpan()));
-
-        AssertRgbaVectorFrom<Rgba32P>(
-            RgbaVector.FromRgba32P,
-            (s, d) => PixelOperations<RgbaVector>.Instance.FromRgba32P(Configuration.Default, s, d.GetSpan()));
-
-        // RgbaVector stores straight alpha, so the single-pixel form is the straight scaled vector of the source.
-        AssertRgbaVectorFrom<Rgba64P>(
-            source => RgbaVector.FromUnassociatedScaledVector4(source.ToUnassociatedScaledVector4()),
-            (s, d) => PixelOperations<RgbaVector>.Instance.FromRgba64P(Configuration.Default, s, d.GetSpan()));
+        RgbaVector[] destination = new RgbaVector[source.Length];
+        PixelOperations<RgbaVector>.Instance.From(Configuration.Default, source, destination);
+        Assert.All(destination, pixel => Assert.Equal(65504F, pixel.R));
     }
 
     /// <summary>
-    /// Checks a named conversion and generic conversion against the single-pixel extraction contract.
+    /// Compares the source and destination row APIs with the single-pixel result.
     /// </summary>
     /// <typeparam name="TPixel">The source pixel format.</typeparam>
-    /// <param name="convertPixel">The corresponding single-pixel conversion.</param>
-    /// <param name="convert">The named bulk conversion.</param>
-    private static void AssertRgbaVectorFrom<TPixel>(Func<TPixel, RgbaVector> convertPixel, Action<TPixel[], IMemoryOwner<RgbaVector>> convert)
+    private static void AssertRgbaVectorFrom<TPixel>()
         where TPixel : unmanaged, IPixel<TPixel>
     {
-        // Include complete 128-, 256- and 512-bit groups, scalar tails, and a row beyond the generic API's former 1024-pixel slice.
+        // Include short rows, full SIMD groups and a final pixel after the last group.
         foreach (int count in new[] { 0, 1, 4, 8, 16, 17, 33, 65, 1025 })
         {
-            TPixel[] source = PixelOperationsTests<TPixel>.CreatePixelTestData(count);
+            // Use the full component range even when the native units are byte values.
+            TPixel[] source = PixelOperationsTests<TPixel>.CreateScaledPixelTestData(count);
             RgbaVector[] expected = new RgbaVector[count];
 
             for (int i = 0; i < count; i++)
             {
-                // The existing single-pixel conversion defines channel order, alpha handling, and floating-point rounding.
-                expected[i] = convertPixel(source[i]);
+                expected[i] = PixelOperations<RgbaVector>.Instance.From(Configuration.Default, source[i]);
             }
 
-            PixelOperationsTests<RgbaVector>.TestOperation(source, expected, convert);
+            PixelOperationsTests<RgbaVector>.TestOperation(
+                source,
+                expected,
+                (s, d) => PixelOperations<TPixel>.Instance.To(Configuration.Default, s, d.GetSpan()));
+
             PixelOperationsTests<RgbaVector>.TestOperation(
                 source,
                 expected,

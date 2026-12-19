@@ -299,14 +299,14 @@ internal class Convolution2DProcessor<TPixel> : ImageProcessor<TPixel>
                 if (this.preserveAlpha)
                 {
                     ConvolutionOperators.RestoreAlpha(targetRow, ring.GetAnchorRow(this.anchorY));
-                    PixelOperations<TPixel>.Instance.FromUnassociatedScaledVector4Destructive(this.configuration, targetRow, pixelRow);
+                    PixelOperations<TPixel>.Instance.FromVector4(this.configuration, targetRow, pixelRow, PixelVectorRepresentation.UnassociatedNormalized);
                 }
                 else
                 {
                     // Independent color and alpha gradient magnitudes can produce RGB greater than alpha.
                     // Restore the associated-vector invariant before packing.
                     Numerics.ClampRgbToAlpha(targetRow);
-                    PixelOperations<TPixel>.Instance.FromAssociatedScaledVector4Destructive(this.configuration, targetRow, pixelRow);
+                    PixelOperations<TPixel>.Instance.FromVector4(this.configuration, targetRow, pixelRow, PixelVectorRepresentation.AssociatedNormalized);
                 }
             }
         }

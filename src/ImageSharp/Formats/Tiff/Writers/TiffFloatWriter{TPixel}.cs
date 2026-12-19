@@ -7,6 +7,7 @@ using SixLabors.ImageSharp.ColorProfiles;
 using SixLabors.ImageSharp.Formats.Tiff.ColorConverters;
 using SixLabors.ImageSharp.Memory;
 using SixLabors.ImageSharp.PixelFormats;
+using SixLabors.ImageSharp.PixelFormats.Operations;
 
 namespace SixLabors.ImageSharp.Formats.Tiff.Writers;
 
@@ -46,13 +47,14 @@ internal sealed class TiffFloatWriter<TPixel> : TiffCompositeColorWriter<TPixel>
         : base(image, encodingSize, memoryAllocator, configuration, entriesCollector, converter, clearTransparentPixels)
     {
         this.BitsPerPixel = bitsPerPixel;
-        PixelTypeInfo pixelInfo = TPixel.GetPixelTypeInfo();
+        PixelTypeInfo pixelInfo = PixelOperations<TPixel>.PixelInfo;
         this.associated = bitsPerPixel == 128 && pixelInfo.AlphaRepresentation == PixelAlphaRepresentation.Associated;
 
         // Grayscale ICC output repeats its device value in RGB. Keep one copy without a second luminance calculation.
-        // A one-component source also supplies its grayscale value directly.
-        bool singleComponentSource = pixelInfo.ComponentInfo?.ComponentCount == 1 || (bitsPerPixel == 32 && converter is not null);
-        this.grayscaleOperator = new TiffGrayFloatOperator.FromRgb(new TiffGrayFloatOperator(whiteIsZero, singleComponentSource));
+        // Luminance and red-only pixels supply the sample in red, with or without alpha.
+        PixelColorType colorType = pixelInfo.ColorType & ~PixelColorType.Alpha;
+        bool useRed = colorType is PixelColorType.Luminance or PixelColorType.Red || (bitsPerPixel == 32 && converter is not null);
+        this.grayscaleOperator = new TiffGrayFloatOperator.FromRgb(new TiffGrayFloatOperator(whiteIsZero, useRed));
     }
 
     /// <inheritdoc />
@@ -68,30 +70,49 @@ internal sealed class TiffFloatWriter<TPixel> : TiffCompositeColorWriter<TPixel>
             Span<Vector4> output = MemoryMarshal.Cast<byte, Vector4>(destination);
             if (this.associated)
             {
-                PixelOperations<TPixelSource>.Instance.ToAssociatedScaledVector4(this.Configuration, source, output);
+                PixelOperations<TPixelSource>.Instance.ToVector4WithoutCompanding(
+                    this.Configuration,
+                    source,
+                    output,
+                    PixelVectorRepresentation.AssociatedNormalized);
             }
             else
             {
-                PixelOperations<TPixelSource>.Instance.ToUnassociatedScaledVector4(this.Configuration, source, output);
+                PixelOperations<TPixelSource>.Instance.ToVector4WithoutCompanding(
+                    this.Configuration,
+                    source,
+                    output,
+                    PixelVectorRepresentation.UnassociatedNormalized);
             }
 
             return;
         }
 
-        // Use the same row storage as ICC. After ICC, source already occupies this storage and the pixel API performs an in-place copy.
-        // Without ICC, this allocation is reused for every row. RGB and grayscale output omit alpha and use straight colors.
-        Span<float> storage = this.GetConversionBuffer();
-        Span<Vector4> vectors = MemoryMarshal.Cast<float, Vector4>(storage[..(this.Width * 4)]);
+        // RGB and grayscale output omit alpha. Both use straight colors.
+        Span<Vector4> vectors = this.GetConversionBuffer();
         int samplesPerPixel = this.BitsPerPixel / 32;
 
         // The direct strip path can supply several rows in one span. Limit each block to the reusable row's capacity.
-        // ICC already supplies one row in this same storage; it therefore needs no additional staging allocation.
         while (!source.IsEmpty)
         {
             int count = Math.Min(source.Length, vectors.Length);
             Span<Vector4> row = vectors[..count];
             Span<float> samples = MemoryMarshal.Cast<byte, float>(destination[..(count * samplesPerPixel * sizeof(float))]);
-            PixelOperations<TPixelSource>.Instance.ToUnassociatedScaledVector4(this.Configuration, source[..count], row);
+
+            // For ICC conversion or transparent pixel replacement, source already points to this buffer.
+            // Only the ICC result needs a range limit. For an unchanged strip, the buffer still needs the source colors.
+            if (this.Converter is not null)
+            {
+                PixelOperations.Apply<PixelOperations.ClampOperator>(row, row);
+            }
+            else if (!this.ClearTransparentPixels)
+            {
+                PixelOperations<TPixelSource>.Instance.ToVector4WithoutCompanding(
+                    this.Configuration,
+                    source[..count],
+                    row,
+                    PixelVectorRepresentation.UnassociatedNormalized);
+            }
 
             if (samplesPerPixel == 3)
             {

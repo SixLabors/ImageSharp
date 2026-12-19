@@ -71,7 +71,7 @@ public sealed class BlinnPhongLightingModel : LightingModel, IEquatable<BlinnPho
         this.SpecularExponent = specularExponent;
         this.power = new TensorPrimitives_.PowOperator(specularExponent);
 
-        Vector4 rgb = lightColor.ToScaledVector4(PixelAlphaRepresentation.Unassociated);
+        Vector4 rgb = lightColor.ToNormalizedVector4(PixelAlphaRepresentation.Unassociated);
         this.colorR = rgb.X;
         this.colorG = rgb.Y;
         this.colorB = rgb.Z;
@@ -173,6 +173,15 @@ public sealed class BlinnPhongLightingModel : LightingModel, IEquatable<BlinnPho
 
         this.ShadeFull(normals, lights, destination);
     }
+
+    /// <inheritdoc />
+    protected internal override LightingModel ToLinearRgb()
+        => new BlinnPhongLightingModel(
+            ExpandLightColor(this.LightColor),
+            this.AmbientConstant,
+            this.DiffuseConstant,
+            this.SpecularConstant,
+            this.SpecularExponent);
 
     /// <inheritdoc />
     public bool Equals(BlinnPhongLightingModel? other)

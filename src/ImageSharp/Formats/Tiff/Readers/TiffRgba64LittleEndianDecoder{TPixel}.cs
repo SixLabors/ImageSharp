@@ -46,7 +46,7 @@ internal sealed class TiffRgba64LittleEndianDecoder<TPixel> : TiffBaseColorDecod
 
                 if (!this.TryStoreColorPixels(this.configuration, samples, vectors, 0))
                 {
-                    PixelOperations<TPixel>.Instance.FromRgba64Bytes(this.configuration, row, pixelRow, width);
+                    PixelOperations<TPixel>.Instance.From(this.configuration, MemoryMarshal.Cast<byte, Rgba64>(row)[..width], pixelRow);
                 }
 
                 this.CompleteColorRow(this.configuration, vectors, pixelRow, PixelAlphaRepresentation.Unassociated);
@@ -85,13 +85,14 @@ internal sealed class TiffRgba64LittleEndianDecoder<TPixel> : TiffBaseColorDecod
                     colorOperator,
                     store);
 
-                // The cleared words are associated RGBA in Rgba64P layout. Each destination format converts them in one bulk call.
-                // ICC stages them as straight vectors instead, so the completed row is unassociated in both branches.
+                // Rgba64P identifies the stored RGB values as associated. Without ICC conversion, the destination
+                // reads these words directly. With ICC conversion, TryStoreColorPixels writes straight RGB to the row.
+                // CompleteColorRow must then treat that row as straight to avoid a second division by alpha.
                 ReadOnlySpan<Rgba64P> associatedBlock = MemoryMarshal.Cast<Rgba64, Rgba64P>(sampleBlock);
 
                 if (!this.TryStoreColorPixels(this.configuration, associatedBlock, vectors, x))
                 {
-                    PixelOperations<TPixel>.Instance.FromRgba64P(this.configuration, associatedBlock, pixelRow.Slice(x, count));
+                    PixelOperations<TPixel>.Instance.From(this.configuration, associatedBlock, pixelRow.Slice(x, count));
                 }
             }
 

@@ -10,6 +10,7 @@ using SixLabors.ImageSharp.Advanced;
 using SixLabors.ImageSharp.Common.Helpers;
 using SixLabors.ImageSharp.Memory;
 using SixLabors.ImageSharp.PixelFormats;
+using static SixLabors.ImageSharp.PixelFormats.Operations.PixelOperations;
 
 namespace SixLabors.ImageSharp.Formats;
 
@@ -26,13 +27,12 @@ internal static class AnimationUtilities
         /// <summary>
         /// Gets a value indicating whether pixels that match the reference frame become the replacement.
         /// </summary>
-        static abstract bool ReplacesMatches { get; }
+        public static abstract bool ReplacesMatches { get; }
 
         /// <summary>
-        /// Gets a value indicating whether partly transparent pixels become the pixels that source-over blending on the reference
-        /// frame turns back into the frame pixels.
+        /// Gets a value indicating whether the encoder reverses source-over blending for partly transparent pixels.
         /// </summary>
-        static abstract bool Unblends { get; }
+        public static abstract bool Unblends { get; }
     }
 
     /// <summary>
@@ -43,24 +43,27 @@ internal static class AnimationUtilities
         where TRowPixel : unmanaged
     {
         /// <summary>
-        /// Converts a color after it has been packed into the frame's pixel format.
+        /// Converts a color from the pixel format of the frame to the row format.
         /// </summary>
         /// <typeparam name="TPixel">The frame pixel format.</typeparam>
+        /// <param name="configuration">The configuration for the encoded frame.</param>
         /// <param name="color">The color in the frame's pixel format.</param>
+        /// <param name="compand">Whether to expand RGB to linear light.</param>
         /// <returns>The color in the row representation.</returns>
-        static abstract TRowPixel ConvertColor<TPixel>(TPixel color)
+        public static abstract TRowPixel ConvertColor<TPixel>(Configuration configuration, TPixel color, bool compand)
             where TPixel : unmanaged, IPixel<TPixel>;
 
         /// <summary>
-        /// Converts pixels to the row representation while retaining their alpha representation.
+        /// Converts pixels to the row format and preserves their alpha representation.
         /// </summary>
         /// <typeparam name="TPixel">The frame pixel format.</typeparam>
         /// <param name="pixelOperations">The pixel operations shared by all rows in this frame.</param>
         /// <param name="configuration">The configuration.</param>
         /// <param name="source">The source pixels.</param>
         /// <param name="destination">The comparison row.</param>
-        static abstract void ToRow<TPixel>(
-            PixelOperations<TPixel> pixelOperations, Configuration configuration, ReadOnlySpan<TPixel> source, Span<TRowPixel> destination)
+        /// <param name="compand">Whether to expand RGB to linear light.</param>
+        public static abstract void ToRow<TPixel>(
+            PixelOperations<TPixel> pixelOperations, Configuration configuration, ReadOnlySpan<TPixel> source, Span<TRowPixel> destination, bool compand)
             where TPixel : unmanaged, IPixel<TPixel>;
 
         /// <summary>
@@ -71,8 +74,9 @@ internal static class AnimationUtilities
         /// <param name="configuration">The configuration.</param>
         /// <param name="source">The comparison row. Its contents may be modified.</param>
         /// <param name="destination">The destination pixels.</param>
-        static abstract void FromRow<TPixel>(
-            PixelOperations<TPixel> pixelOperations, Configuration configuration, Span<TRowPixel> source, Span<TPixel> destination)
+        /// <param name="compand">Whether to encode linear RGB for storage.</param>
+        public static abstract void FromRow<TPixel>(
+            PixelOperations<TPixel> pixelOperations, Configuration configuration, Span<TRowPixel> source, Span<TPixel> destination, bool compand)
             where TPixel : unmanaged, IPixel<TPixel>;
 
         /// <summary>
@@ -86,7 +90,7 @@ internal static class AnimationUtilities
         /// <param name="left">The leftmost changed pixel.</param>
         /// <param name="right">The exclusive rightmost changed pixel.</param>
         /// <returns>Whether the row needs inclusion in the changed bounds.</returns>
-        static abstract bool CompareRow<TBlend>(
+        public static abstract bool CompareRow<TBlend>(
             ReadOnlySpan<TRowPixel> reference,
             Span<TRowPixel> current,
             ReadOnlySpan<TRowPixel> next,
@@ -102,18 +106,15 @@ internal static class AnimationUtilities
     /// </summary>
     /// <remarks>
     /// <para>
-    /// <see cref="AnimationBlendMode.Mask"/> and <see cref="AnimationBlendMode.Over"/> replace each pixel that matches the reference
-    /// frame with <paramref name="replacement"/>.
+    /// Mask and source-over modes replace each pixel that matches the reference frame with <paramref name="replacement"/>.
     /// </para>
     /// <para>
-    /// With <see cref="AnimationBlendMode.Over"/>, the decoder draws the result on the reference frame with source-over blending. A
-    /// changed pixel that is partly transparent would then mix with the reference pixel. Thus the result holds the unblended pixel
-    /// s: the pixel that source-over blending on the reference pixel turns back into the current pixel d. When the reference alpha
-    /// is 0 or the alpha of d is 1, s is d.
+    /// For different pixels in source-over modes, the encoder can reverse the blend to recover the source color and alpha.
+    /// If the reference pixel is transparent or the current pixel is opaque, the encoder keeps the current pixel.
     /// </para>
     /// </remarks>
     /// <typeparam name="TPixel">The type of pixel format.</typeparam>
-    /// <param name="configuration">The configuration.</param>
+    /// <param name="configuration">The encoder configuration. Its transfer curve applies to <see cref="AnimationBlendMode.Over"/>.</param>
     /// <param name="referenceFrame">The frame that the decoder draws the current frame on, or null for a canvas of one color.</param>
     /// <param name="currentFrame">The frame to copy and compare.</param>
     /// <param name="nextFrame">The next frame, or null when no frame follows.</param>
@@ -135,27 +136,29 @@ internal static class AnimationUtilities
         ClampingMode clampingMode = ClampingMode.None)
         where TPixel : unmanaged, IPixel<TPixel>
     {
-        PixelTypeInfo info = TPixel.GetPixelTypeInfo();
+        PixelTypeInfo info = PixelOperations<TPixel>.PixelInfo;
         bool associated = info.AlphaRepresentation == PixelAlphaRepresentation.Associated;
 
-        // Component precision selects row storage. PixelOperations handles the channel layout and numeric range.
-        // Unknown precision requires scaled vectors; it cannot safely select eight-bit storage.
-        if (info.ComponentInfo?.GetMaximumComponentPrecision() <= 8)
+        // The encoder must reverse source-over blending in the same color space as the decoder.
+        // A format without alpha has only opaque pixels. Linear RGB needs floating-point precision to preserve dark colors.
+        bool compand = blendMode == AnimationBlendMode.Over && info.AlphaRepresentation != PixelAlphaRepresentation.None && configuration.Compand;
+        if (!compand && info.ColorRange == PixelColorRange.Sdr && info.ComponentInfo?.GetMaximumComponentPrecision() <= 8)
         {
             // Keep associated byte samples associated throughout comparison and packing.
             return associated
                 ? DeDuplicatePixels<TPixel, Rgba32P, AssociatedByteOperator>(
-                    configuration, referenceFrame, currentFrame, nextFrame, resultFrame, canvas, replacement, blendMode, clampingMode)
+                    configuration, referenceFrame, currentFrame, nextFrame, resultFrame, canvas, replacement, blendMode, clampingMode, compand)
                 : DeDuplicatePixels<TPixel, Rgba32, UnassociatedByteOperator>(
-                    configuration, referenceFrame, currentFrame, nextFrame, resultFrame, canvas, replacement, blendMode, clampingMode);
+                    configuration, referenceFrame, currentFrame, nextFrame, resultFrame, canvas, replacement, blendMode, clampingMode, compand);
         }
 
-        // Scaled rows keep the alpha representation of the pixel format. The alpha operators give the associated form for unblending.
+        // The row keeps the alpha representation of the pixel format. Only straight colors need conversion
+        // to associated RGB before the inverse blend and conversion back to straight RGB after it.
         return associated
-            ? DeDuplicatePixels<TPixel, Vector4, VectorOperator<PixelOperations.NoAlphaOperator, PixelOperations.NoAlphaOperator>>(
-                configuration, referenceFrame, currentFrame, nextFrame, resultFrame, canvas, replacement, blendMode, clampingMode)
-            : DeDuplicatePixels<TPixel, Vector4, VectorOperator<PixelOperations.AssociateOperator, PixelOperations.UnassociateOperator>>(
-                configuration, referenceFrame, currentFrame, nextFrame, resultFrame, canvas, replacement, blendMode, clampingMode);
+            ? DeDuplicatePixels<TPixel, Vector4, VectorOperator<IdentityOperator, IdentityOperator>>(
+                configuration, referenceFrame, currentFrame, nextFrame, resultFrame, canvas, replacement, blendMode, clampingMode, compand)
+            : DeDuplicatePixels<TPixel, Vector4, VectorOperator<AssociatedAlphaOperator, UnassociatedAlphaOperator>>(
+                configuration, referenceFrame, currentFrame, nextFrame, resultFrame, canvas, replacement, blendMode, clampingMode, compand);
     }
 
     /// <summary>
@@ -213,6 +216,7 @@ internal static class AnimationUtilities
     /// <param name="replacement">The color to write for pixels that match the reference frame.</param>
     /// <param name="blendMode">How the decoder draws the frame on the reference frame.</param>
     /// <param name="clampingMode">Whether the bounds require even left and top coordinates.</param>
+    /// <param name="compand">Whether the decoder blends the frame in linear light.</param>
     /// <returns>Whether pixels differ, and the rectangle required to encode the frame.</returns>
     private static (bool Difference, Rectangle Bounds) DeDuplicatePixels<TPixel, TRowPixel, TRowOperator>(
         Configuration configuration,
@@ -223,18 +227,19 @@ internal static class AnimationUtilities
         Color canvas,
         Color replacement,
         AnimationBlendMode blendMode,
-        ClampingMode clampingMode)
+        ClampingMode clampingMode,
+        bool compand)
         where TPixel : unmanaged, IPixel<TPixel>
         where TRowPixel : unmanaged
         where TRowOperator : struct, IRowOperator<TRowPixel>
         => blendMode switch
         {
-            AnimationBlendMode.Over => DeDuplicatePixels<TPixel, TRowPixel, TRowOperator, OverBlend>(
-                configuration, referenceFrame, currentFrame, nextFrame, resultFrame, canvas, replacement, clampingMode),
+            AnimationBlendMode.Over or AnimationBlendMode.EncodedOver => DeDuplicatePixels<TPixel, TRowPixel, TRowOperator, OverBlend>(
+                configuration, referenceFrame, currentFrame, nextFrame, resultFrame, canvas, replacement, clampingMode, compand),
             AnimationBlendMode.Mask => DeDuplicatePixels<TPixel, TRowPixel, TRowOperator, MaskBlend>(
-                configuration, referenceFrame, currentFrame, nextFrame, resultFrame, canvas, replacement, clampingMode),
+                configuration, referenceFrame, currentFrame, nextFrame, resultFrame, canvas, replacement, clampingMode, compand),
             _ => DeDuplicatePixels<TPixel, TRowPixel, TRowOperator, SourceBlend>(
-                configuration, referenceFrame, currentFrame, nextFrame, resultFrame, canvas, replacement, clampingMode),
+                configuration, referenceFrame, currentFrame, nextFrame, resultFrame, canvas, replacement, clampingMode, compand),
         };
 
     /// <summary>
@@ -252,6 +257,7 @@ internal static class AnimationUtilities
     /// <param name="canvas">The color of the decoder canvas when <paramref name="referenceFrame"/> is null.</param>
     /// <param name="replacement">The color to write for pixels that match the reference frame.</param>
     /// <param name="clampingMode">Whether the bounds require even left and top coordinates.</param>
+    /// <param name="compand">Whether the decoder blends the frame in linear light.</param>
     /// <returns>Whether pixels differ, and the rectangle required to encode the frame.</returns>
     // Keep this loop out of callers so each row representation has its own compiled frame traversal.
     [MethodImpl(MethodImplOptions.NoInlining)]
@@ -263,7 +269,8 @@ internal static class AnimationUtilities
         ImageFrame<TPixel> resultFrame,
         Color canvas,
         Color replacement,
-        ClampingMode clampingMode)
+        ClampingMode clampingMode,
+        bool compand)
         where TPixel : unmanaged, IPixel<TPixel>
         where TRowPixel : unmanaged
         where TRowOperator : struct, IRowOperator<TRowPixel>
@@ -273,7 +280,7 @@ internal static class AnimationUtilities
         PixelOperations<TPixel> pixelOperations = PixelOperations<TPixel>.Instance;
 
         // Convert the replacement through TPixel so its channels and alpha match the frame's pixel format.
-        TRowPixel replacementPixel = TRowOperator.ConvertColor(replacement.ToPixel<TPixel>());
+        TRowPixel replacementPixel = TRowOperator.ConvertColor(configuration, replacement.ToPixel<TPixel>(configuration), compand);
 
         // One pooled allocation holds the reference, current and next rows. The current row also holds the output,
         // so replacement needs no fourth row buffer.
@@ -287,7 +294,7 @@ internal static class AnimationUtilities
         {
             // Without a reference frame, the decoder draws the frame on a canvas of one color. Compare and unblend against that color.
             // The canvas goes through TPixel too, so a pixel format without alpha compares against the same stored color.
-            reference.Fill(TRowOperator.ConvertColor(canvas.ToPixel<TPixel>()));
+            reference.Fill(TRowOperator.ConvertColor(configuration, canvas.ToPixel<TPixel>(configuration), compand));
         }
 
         // An empty following row tells both comparison paths to skip next-frame alpha work.
@@ -303,15 +310,16 @@ internal static class AnimationUtilities
         {
             if (referenceFrame is not null)
             {
-                TRowOperator.ToRow(pixelOperations, configuration, referenceFrame.DangerousGetPixelRowMemory(y).Span, reference);
+                TRowOperator.ToRow(pixelOperations, configuration, referenceFrame.DangerousGetPixelRowMemory(y).Span, reference, compand);
             }
 
             ReadOnlySpan<TPixel> sourceRow = currentFrame.DangerousGetPixelRowMemory(y).Span;
-            TRowOperator.ToRow(pixelOperations, configuration, sourceRow, current);
+            TRowOperator.ToRow(pixelOperations, configuration, sourceRow, current, compand);
 
             if (nextFrame is not null)
             {
-                TRowOperator.ToRow(pixelOperations, configuration, nextFrame.DangerousGetPixelRowMemory(y).Span, next);
+                // Only the next frame's alpha affects the bounds. The transfer curve changes RGB only.
+                TRowOperator.ToRow(pixelOperations, configuration, nextFrame.DangerousGetPixelRowMemory(y).Span, next, compand: false);
             }
 
             Span<TPixel> resultRow = resultFrame.DangerousGetPixelRowMemory(y).Span;
@@ -321,7 +329,7 @@ internal static class AnimationUtilities
             if (TBlend.ReplacesMatches)
             {
                 // Use the packing API that matches the row's numeric range and alpha representation.
-                TRowOperator.FromRow(pixelOperations, configuration, current, resultRow);
+                TRowOperator.FromRow(pixelOperations, configuration, current, resultRow, compand);
             }
             else
             {
@@ -364,13 +372,13 @@ internal static class AnimationUtilities
     /// Compares four channels per pixel, writes the result of the blend mode, and updates the changed bounds.
     /// </summary>
     /// <remarks>
-    /// The rows hold scaled vectors, so alpha is in [0, 1] for every pixel format. When the blend mode replaces matches, a matching
-    /// pixel becomes the replacement. When the blend mode unblends, a pixel with alpha below one and above the alpha of a visible
-    /// reference pixel becomes its unblended pixel. Only changed blocks with such a pixel run the unblend arithmetic.
+    /// Alpha ranges from 0 to 1 in each normalized row. The blend mode determines whether to replace matching pixels.
+    /// An inverse blend requires a visible reference pixel and a partly transparent current pixel with greater alpha.
+    /// The SIMD loop skips the calculation for blocks that contain no such pixels.
     /// </remarks>
     /// <typeparam name="TBlend">The frame blend mode.</typeparam>
-    /// <typeparam name="TAssociate">Converts row pixels to associated alpha.</typeparam>
-    /// <typeparam name="TUnassociate">Converts associated pixels back to the alpha representation of the row.</typeparam>
+    /// <typeparam name="TAssociated">Converts row pixels to associated alpha.</typeparam>
+    /// <typeparam name="TResult">Converts associated pixels back to the alpha representation of the row.</typeparam>
     /// <param name="reference">The reference row, or a row filled with the canvas color.</param>
     /// <param name="current">The current row. When the blend mode replaces matches, this row receives the result.</param>
     /// <param name="next">The next row, or an empty span when there is no next frame.</param>
@@ -378,7 +386,7 @@ internal static class AnimationUtilities
     /// <param name="left">The leftmost changed pixel found so far.</param>
     /// <param name="right">The exclusive rightmost changed pixel found so far.</param>
     /// <returns>Whether any pixel differs or has alpha that decreases in the next frame.</returns>
-    private static bool DeDuplicatePixelRow<TBlend, TAssociate, TUnassociate>(
+    private static bool DeDuplicatePixelRow<TBlend, TAssociated, TResult>(
         ReadOnlySpan<Vector4> reference,
         Span<Vector4> current,
         ReadOnlySpan<Vector4> next,
@@ -386,8 +394,8 @@ internal static class AnimationUtilities
         ref int left,
         ref int right)
         where TBlend : struct, IFrameBlend
-        where TAssociate : struct, PixelOperations.IAlphaOperator
-        where TUnassociate : struct, PixelOperations.IAlphaOperator
+        where TAssociated : struct, IRgbaOperator
+        where TResult : struct, IRgbaOperator
     {
         ReadOnlySpan<float> components = MemoryMarshal.Cast<Vector4, float>(current);
         ref float referenceRef = ref Unsafe.As<Vector4, float>(ref MemoryMarshal.GetReference(reference));
@@ -410,14 +418,14 @@ internal static class AnimationUtilities
             // A 512-bit vector holds four pixels. Each shuffle stays inside the four lanes of its pixel.
             Vector256<float> replacementPair = Vector256.Create(replacementPixel, replacementPixel);
             Vector512<float> replacementValues = Vector512.Create(replacementPair, replacementPair);
-            nuint end = components.Vector512Count<float>() * (nuint)Vector512<float>.Count;
+            nuint end = components.Vector512Count() * (nuint)Vector512<float>.Count;
 
             for (; offset < end; offset += (nuint)Vector512<float>.Count)
             {
                 Vector512<float> value = Vector512.LoadUnsafe(ref currentRef, offset);
                 Vector512<float> referenceValue = Vector512.LoadUnsafe(ref referenceRef, offset);
 
-                // Compare R, G, B and alpha separately; matching components produce all-one bit masks.
+                // Each matching component sets all bits in its lane.
                 Vector512<uint> equal = Vector512.Equals(referenceValue, value).AsUInt32();
 
                 // Bounds need only one different component to include a pixel. Skip the shuffles when the blend mode keeps pixels.
@@ -459,7 +467,7 @@ internal static class AnimationUtilities
                         {
                             // Copy each alpha-lane mask to the four lanes of its pixel, so the select replaces whole pixels.
                             blended = Vector512_.ShuffleNative(blended, 0b_11_11_11_11);
-                            value = Vector512.ConditionalSelect(blended, Unblend<TAssociate, TUnassociate>(referenceValue, value), value);
+                            value = Vector512.ConditionalSelect(blended, Unblend<TAssociated, TResult>(referenceValue, value), value);
                         }
                     }
                 }
@@ -475,14 +483,14 @@ internal static class AnimationUtilities
         {
             // A 256-bit vector holds two pixels. The shuffles combine comparisons separately for each pixel.
             Vector256<float> replacementValues = Vector256.Create(replacementPixel, replacementPixel);
-            nuint end = components.Vector256Count<float>() * (nuint)Vector256<float>.Count;
+            nuint end = components.Vector256Count() * (nuint)Vector256<float>.Count;
 
             for (; offset < end; offset += (nuint)Vector256<float>.Count)
             {
                 Vector256<float> value = Vector256.LoadUnsafe(ref currentRef, offset);
                 Vector256<float> referenceValue = Vector256.LoadUnsafe(ref referenceRef, offset);
 
-                // Compare R, G, B and alpha separately; matching components produce all-one bit masks.
+                // Each matching component sets all bits in its lane.
                 Vector256<uint> equal = Vector256.Equals(referenceValue, value).AsUInt32();
 
                 // Bounds need only one different component to include a pixel. Skip the shuffles when the blend mode keeps pixels.
@@ -523,7 +531,7 @@ internal static class AnimationUtilities
                         {
                             // Copy each alpha-lane mask to the four lanes of its pixel, so the select replaces whole pixels.
                             blended = Vector256_.ShuffleNative(blended, 0b_11_11_11_11);
-                            value = Vector256.ConditionalSelect(blended, Unblend<TAssociate, TUnassociate>(referenceValue, value), value);
+                            value = Vector256.ConditionalSelect(blended, Unblend<TAssociated, TResult>(referenceValue, value), value);
                         }
                     }
                 }
@@ -536,64 +544,34 @@ internal static class AnimationUtilities
             }
         }
 
-        // A 128-bit vector holds one pixel. Process pixels left after the wider loop here.
-        // With hardware intrinsics disabled, the runtime executes these operations in software for every pixel.
-        for (; offset < (nuint)components.Length; offset += (nuint)Vector128<float>.Count)
+        left = leftBound.ToScalar();
+        right = rightBound.ToScalar();
+
+        // A single pixel needs only one comparison and one bounds update. Test the next frame
+        // separately because a decrease in alpha affects the bounds even for a matching pixel.
+        for (int i = (int)(offset / 4); i < current.Length; i++)
         {
-            Vector128<float> value = Vector128.LoadUnsafe(ref currentRef, offset);
-            Vector128<float> referenceValue = Vector128.LoadUnsafe(ref referenceRef, offset);
+            Vector4 value = current[i];
+            Vector4 previous = reference[i];
+            bool equal = value == previous;
+            if (!equal || (hasNextFrame && value.W > next[i].W))
+            {
+                rowDifferences = 1;
+                left = Math.Min(left, i);
+                right = Math.Max(right, i + 1);
+            }
 
-            // Compare R, G, B and alpha separately; matching components produce all-one bit masks.
-            Vector128<uint> equal = Vector128.Equals(referenceValue, value).AsUInt32();
-
-            // Bounds need only one different component to include a pixel. Skip the shuffles when the blend mode keeps pixels.
             if (TBlend.ReplacesMatches)
             {
-                // Replacement must select all four channels together. Pair R/G and B/alpha, then combine the pairs.
-                // AND leaves all four masks set only when the whole pixel matches. AsSingle reinterprets the mask bits.
-                equal &= Vector128_.ShuffleNative(equal.AsSingle(), SimdUtils.Shuffle.MMShuffle2301).AsUInt32();
-                equal &= Vector128_.ShuffleNative(equal.AsSingle(), SimdUtils.Shuffle.MMShuffle1032).AsUInt32();
-            }
-
-            // The four low bits describe this pixel. Bit 3 is alpha.
-            uint differences = ~equal.ExtractMostSignificantBits() & 0xFU;
-            if (hasNextFrame)
-            {
-                differences |= Vector128.GreaterThan(value, Vector128.LoadUnsafe(ref nextRef, offset)).ExtractMostSignificantBits() & 0x8U;
-            }
-
-            rowDifferences |= differences;
-
-            // Unchanged blocks need no bit scans or bounds updates.
-            if (differences != 0)
-            {
-                UpdateBounds(differences, (int)(offset / 4), ref leftBound, ref rightBound);
-
-                // Only a changed pixel can need unblending, so unchanged blocks skip this test.
-                if (TBlend.Unblends)
+                if (TBlend.Unblends && value.W < 1F && previous.W > 0F && value.W > previous.W)
                 {
-                    // A set alpha lane marks a pixel with alpha below one and above the alpha of a visible reference pixel.
-                    Vector128<float> above = Vector128.GreaterThan(value, referenceValue);
-                    Vector128<float> partial = Vector128.LessThan(value, Vector128<float>.One)
-                        & Vector128.GreaterThan(referenceValue, Vector128<float>.Zero);
-                    Vector128<float> blended = above & partial;
-
-                    if ((blended.ExtractMostSignificantBits() & 0x8U) != 0)
-                    {
-                        value = Unblend<TAssociate, TUnassociate>(referenceValue, value);
-                    }
+                    value = Unblend<TAssociated, TResult>(previous, value);
                 }
-            }
 
-            // The Source specialization also skips unblending and replacement for the final pixels, including the software fallback.
-            if (TBlend.ReplacesMatches)
-            {
-                Vector128.ConditionalSelect(equal.AsSingle(), replacementPixel, value).StoreUnsafe(ref currentRef, offset);
+                current[i] = equal ? replacement : value;
             }
         }
 
-        left = leftBound.ToScalar();
-        right = rightBound.ToScalar();
         return rowDifferences != 0;
     }
 
@@ -601,13 +579,13 @@ internal static class AnimationUtilities
     /// Compares packed RGBA words without changing the stored alpha representation.
     /// </summary>
     /// <remarks>
-    /// When the blend mode replaces matches, a matching pixel becomes the replacement. When the blend mode unblends, a pixel with
-    /// alpha below 255 and above the alpha of a visible reference pixel becomes its unblended pixel. Only changed blocks with such a
-    /// pixel convert to floating point.
+    /// The blend mode determines whether to replace matching pixels. For source-over blending, the encoder
+    /// reverses the blend only for pixels with reference alpha greater than zero and less than the current alpha.
+    /// Opaque pixels need no correction. Only blocks that need a correction use floating-point arithmetic.
     /// </remarks>
     /// <typeparam name="TBlend">The frame blend mode.</typeparam>
-    /// <typeparam name="TAssociate">Converts scaled row pixels to associated alpha.</typeparam>
-    /// <typeparam name="TUnassociate">Converts associated pixels back to the alpha representation of the row.</typeparam>
+    /// <typeparam name="TAssociated">Converts normalized row pixels to associated alpha.</typeparam>
+    /// <typeparam name="TResult">Converts associated pixels back to the alpha representation of the row.</typeparam>
     /// <param name="reference">The reference row, or the canvas color repeated across the row.</param>
     /// <param name="current">The current row. When the blend mode replaces matches, this row receives the result.</param>
     /// <param name="next">The next row, or an empty span when there is no next frame.</param>
@@ -615,7 +593,7 @@ internal static class AnimationUtilities
     /// <param name="left">The leftmost changed pixel found so far.</param>
     /// <param name="right">The exclusive rightmost changed pixel found so far.</param>
     /// <returns>Whether any pixel differs or has alpha that decreases in the next frame.</returns>
-    private static bool DeDuplicateByteRow<TBlend, TAssociate, TUnassociate>(
+    private static bool DeDuplicateByteRow<TBlend, TAssociated, TResult>(
         ReadOnlySpan<uint> reference,
         Span<uint> current,
         ReadOnlySpan<uint> next,
@@ -623,13 +601,13 @@ internal static class AnimationUtilities
         ref int left,
         ref int right)
         where TBlend : struct, IFrameBlend
-        where TAssociate : struct, PixelOperations.IAlphaOperator
-        where TUnassociate : struct, PixelOperations.IAlphaOperator
+        where TAssociated : struct, IRgbaOperator
+        where TResult : struct, IRgbaOperator
     {
-        // Alpha is the high byte of each packed pixel. Thus one unsigned compare of the packed value tests alpha:
-        // a value below OpaqueMinimum is not opaque, and a value above TransparentMaximum is not fully transparent.
-        const uint OpaqueMinimum = 0xFF000000U;
-        const uint TransparentMaximum = 0x00FFFFFFU;
+        // Alpha occupies the high byte. Every opaque pixel has a value of at least 0xFF000000.
+        // Every transparent pixel has a value of at most 0x00FFFFFF, regardless of its RGB components.
+        const uint opaqueMinimum = 0xFF000000U;
+        const uint transparentMaximum = 0x00FFFFFFU;
 
         ref uint referenceRef = ref MemoryMarshal.GetReference(reference);
         ref uint currentRef = ref MemoryMarshal.GetReference(current);
@@ -645,9 +623,9 @@ internal static class AnimationUtilities
         {
             // Each uint lane contains one RGBA pixel. Sixteen pixels fit in a complete block.
             Vector512<uint> replacementValues = Vector512.Create(replacement);
-            Vector512<uint> opaque = Vector512.Create(OpaqueMinimum);
-            Vector512<uint> transparent = Vector512.Create(TransparentMaximum);
-            nuint end = current.Vector512Count<uint>() * (nuint)Vector512<uint>.Count;
+            Vector512<uint> opaque = Vector512.Create(opaqueMinimum);
+            Vector512<uint> transparent = Vector512.Create(transparentMaximum);
+            nuint end = current.Vector512Count() * (nuint)Vector512<uint>.Count;
             for (; offset < end; offset += (nuint)Vector512<uint>.Count)
             {
                 Vector512<uint> value = Vector512.LoadUnsafe(ref currentRef, offset);
@@ -682,12 +660,12 @@ internal static class AnimationUtilities
 
                         if (blended != Vector512<uint>.Zero)
                         {
-                            value = Vector512.ConditionalSelect(blended, Unblend<TAssociate, TUnassociate>(referenceValue, value), value);
+                            value = Vector512.ConditionalSelect(blended, Unblend<TAssociated, TResult>(referenceValue, value), value);
                         }
                     }
                 }
 
-                // Equality controls replacement; decreasing alpha changes only the bounds.
+                // Equality controls replacement. A decrease in alpha affects only the bounds.
                 // The Source specialization removes this store.
                 if (TBlend.ReplacesMatches)
                 {
@@ -700,9 +678,9 @@ internal static class AnimationUtilities
         {
             // Process eight pixels per block, including any complete block left by the wider loop.
             Vector256<uint> replacementValues = Vector256.Create(replacement);
-            Vector256<uint> opaque = Vector256.Create(OpaqueMinimum);
-            Vector256<uint> transparent = Vector256.Create(TransparentMaximum);
-            nuint end = current.Vector256Count<uint>() * (nuint)Vector256<uint>.Count;
+            Vector256<uint> opaque = Vector256.Create(opaqueMinimum);
+            Vector256<uint> transparent = Vector256.Create(transparentMaximum);
+            nuint end = current.Vector256Count() * (nuint)Vector256<uint>.Count;
             for (; offset < end; offset += (nuint)Vector256<uint>.Count)
             {
                 Vector256<uint> value = Vector256.LoadUnsafe(ref currentRef, offset);
@@ -714,7 +692,7 @@ internal static class AnimationUtilities
                 if (hasNextFrame)
                 {
                     Vector256<uint> lowerAlpha = Vector256.GreaterThan(value >> 24, Vector256.LoadUnsafe(ref nextRef, offset) >> 24);
-                    differences |= (uint)lowerAlpha.ExtractMostSignificantBits();
+                    differences |= lowerAlpha.ExtractMostSignificantBits();
                 }
 
                 rowDifferences |= differences;
@@ -735,7 +713,7 @@ internal static class AnimationUtilities
 
                         if (blended != Vector256<uint>.Zero)
                         {
-                            value = Vector256.ConditionalSelect(blended, Unblend<TAssociate, TUnassociate>(referenceValue, value), value);
+                            value = Vector256.ConditionalSelect(blended, Unblend<TAssociated, TResult>(referenceValue, value), value);
                         }
                     }
                 }
@@ -751,9 +729,9 @@ internal static class AnimationUtilities
         {
             // Process four pixels per block. The scalar loop handles the remaining one to three pixels.
             Vector128<uint> replacementValues = Vector128.Create(replacement);
-            Vector128<uint> opaque = Vector128.Create(OpaqueMinimum);
-            Vector128<uint> transparent = Vector128.Create(TransparentMaximum);
-            nuint end = current.Vector128Count<uint>() * (nuint)Vector128<uint>.Count;
+            Vector128<uint> opaque = Vector128.Create(opaqueMinimum);
+            Vector128<uint> transparent = Vector128.Create(transparentMaximum);
+            nuint end = current.Vector128Count() * (nuint)Vector128<uint>.Count;
             for (; offset < end; offset += (nuint)Vector128<uint>.Count)
             {
                 Vector128<uint> value = Vector128.LoadUnsafe(ref currentRef, offset);
@@ -765,7 +743,7 @@ internal static class AnimationUtilities
                 if (hasNextFrame)
                 {
                     Vector128<uint> lowerAlpha = Vector128.GreaterThan(value >> 24, Vector128.LoadUnsafe(ref nextRef, offset) >> 24);
-                    differences |= (uint)lowerAlpha.ExtractMostSignificantBits();
+                    differences |= lowerAlpha.ExtractMostSignificantBits();
                 }
 
                 rowDifferences |= differences;
@@ -785,7 +763,7 @@ internal static class AnimationUtilities
 
                         if (blended != Vector128<uint>.Zero)
                         {
-                            value = Vector128.ConditionalSelect(blended, Unblend<TAssociate, TUnassociate>(referenceValue, value), value);
+                            value = Vector128.ConditionalSelect(blended, Unblend<TAssociated, TResult>(referenceValue, value), value);
                         }
                     }
                 }
@@ -815,10 +793,14 @@ internal static class AnimationUtilities
 
             if (TBlend.ReplacesMatches)
             {
-                // Lane zero of the 128-bit form holds this pixel. The other lanes are zero, and the method ignores their result.
-                if (TBlend.Unblends && value < OpaqueMinimum && referenceValue > TransparentMaximum && (value >> 24) > (referenceValue >> 24))
+                // Read one packed pixel. A row can end before the next complete group of four.
+                if (TBlend.Unblends && value < opaqueMinimum && referenceValue > transparentMaximum && (value >> 24) > (referenceValue >> 24))
                 {
-                    value = Unblend<TAssociate, TUnassociate>(Vector128.CreateScalar(referenceValue), Vector128.CreateScalar(value)).ToScalar();
+                    Vector4 pixel = Unblend<TAssociated, TResult>(
+                        SimdUtils.UnpackUnsigned<byte, NormalizeOperator<byte>>(referenceValue),
+                        SimdUtils.UnpackUnsigned<byte, NormalizeOperator<byte>>(value));
+
+                    value = SimdUtils.NormalizedFloatToByteSaturate(pixel);
                 }
 
                 Unsafe.Add(ref currentRef, offset) = equal ? replacement : value;
@@ -831,33 +813,34 @@ internal static class AnimationUtilities
     }
 
     /// <summary>
-    /// Returns the pixels that source-over blending on the reference pixels turns into the current pixels.
+    /// Calculates the source pixels for a source-over blend on the reference frame.
     /// </summary>
     /// <remarks>
     /// <para>
-    /// Lanes 4n to 4n + 3 are one RGBA pixel, with alpha in lane 4n + 3. In associated form, source-over blending of a written
-    /// pixel s on a reference pixel c gives d = s + c * (1 - a_s), where a_s is the alpha of s. The alpha lane gives
-    /// a_d = a_s + a_c * (1 - a_s), so a_s = (a_d - a_c) / (1 - a_c). Then s = d - c * (1 - a_s).
+    /// Each group of four lanes holds R, G, B and alpha for one pixel. Let s be the source pixel,
+    /// c the reference pixel and d the current pixel. With associated alpha, the decoder computes d = s + c * (1 - a_s).
+    /// The alpha component gives a_d = a_s + a_c * (1 - a_s).
+    /// Thus a_s = (a_d - a_c) / (1 - a_c) and s = d - c * (1 - a_s).
     /// </para>
     /// <para>
-    /// The callers use the result only when a_c is above zero and a_d is above a_c and below one. Thus 1 - a_c is above zero and
-    /// a_s is in (0, 1). When a_c is 0 or a_d is 1, s is d. A color component can still have no exact solution. The clamp then
-    /// gives the nearest valid s, with each color component in [0, a_s].
+    /// The caller selects a result only for 0 &lt; a_c &lt; a_d &lt; 1. This condition keeps the denominator positive.
+    /// Other lanes can contain invalid results. The caller discards them.
+    /// If a color component has no exact solution, the clamp limits it to the valid associated range [0, a_s].
     /// </para>
     /// </remarks>
-    /// <typeparam name="TAssociate">Converts the input pixels to associated alpha.</typeparam>
-    /// <typeparam name="TUnassociate">Converts the associated result back to the alpha representation of the input.</typeparam>
-    /// <param name="reference">The reference pixels in the scaled range.</param>
-    /// <param name="value">The current pixels in the scaled range.</param>
+    /// <typeparam name="TAssociated">Converts the input pixels to associated alpha.</typeparam>
+    /// <typeparam name="TResult">Converts the associated result back to the alpha representation of the input.</typeparam>
+    /// <param name="reference">The reference pixels in the normalized range.</param>
+    /// <param name="value">The current pixels in the normalized range.</param>
     /// <returns>The unblended pixels in the alpha representation of the input.</returns>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    private static Vector512<float> Unblend<TAssociate, TUnassociate>(Vector512<float> reference, Vector512<float> value)
-        where TAssociate : struct, PixelOperations.IAlphaOperator
-        where TUnassociate : struct, PixelOperations.IAlphaOperator
+    private static Vector512<float> Unblend<TAssociated, TResult>(Vector512<float> reference, Vector512<float> value)
+        where TAssociated : struct, IRgbaOperator
+        where TResult : struct, IRgbaOperator
     {
         Vector512<float> one = Vector512<float>.One;
-        reference = TAssociate.Apply(reference);
-        value = TAssociate.Apply(value);
+        reference = TAssociated.Apply(reference);
+        value = TAssociated.Apply(value);
 
         // Association keeps alpha, so these shuffles give each pixel's alpha in all four of its lanes.
         Vector512<float> referenceAlpha = Vector512_.ShuffleNative(reference, 0b_11_11_11_11);
@@ -866,18 +849,18 @@ internal static class AnimationUtilities
 
         Vector512<float> color = Vector512.Clamp(value - (reference * (one - alpha)), Vector512<float>.Zero, alpha);
         Vector512<float> alphaMask = Vector512.Create(0, 0, 0, -1, 0, 0, 0, -1, 0, 0, 0, -1, 0, 0, 0, -1).AsSingle();
-        return TUnassociate.Apply(Vector512.ConditionalSelect(alphaMask, alpha, color));
+        return TResult.Apply(Vector512.ConditionalSelect(alphaMask, alpha, color));
     }
 
-    /// <inheritdoc cref="Unblend{TAssociate, TUnassociate}(Vector512{float}, Vector512{float})"/>
+    /// <inheritdoc cref="Unblend{TAssociated, TResult}(Vector512{float}, Vector512{float})"/>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    private static Vector256<float> Unblend<TAssociate, TUnassociate>(Vector256<float> reference, Vector256<float> value)
-        where TAssociate : struct, PixelOperations.IAlphaOperator
-        where TUnassociate : struct, PixelOperations.IAlphaOperator
+    private static Vector256<float> Unblend<TAssociated, TResult>(Vector256<float> reference, Vector256<float> value)
+        where TAssociated : struct, IRgbaOperator
+        where TResult : struct, IRgbaOperator
     {
         Vector256<float> one = Vector256<float>.One;
-        reference = TAssociate.Apply(reference);
-        value = TAssociate.Apply(value);
+        reference = TAssociated.Apply(reference);
+        value = TAssociated.Apply(value);
 
         // Association keeps alpha, so these shuffles give each pixel's alpha in all four of its lanes.
         Vector256<float> referenceAlpha = Vector256_.ShuffleNative(reference, 0b_11_11_11_11);
@@ -886,18 +869,18 @@ internal static class AnimationUtilities
 
         Vector256<float> color = Vector256.Clamp(value - (reference * (one - alpha)), Vector256<float>.Zero, alpha);
         Vector256<float> alphaMask = Vector256.Create(0, 0, 0, -1, 0, 0, 0, -1).AsSingle();
-        return TUnassociate.Apply(Vector256.ConditionalSelect(alphaMask, alpha, color));
+        return TResult.Apply(Vector256.ConditionalSelect(alphaMask, alpha, color));
     }
 
-    /// <inheritdoc cref="Unblend{TAssociate, TUnassociate}(Vector512{float}, Vector512{float})"/>
+    /// <inheritdoc cref="Unblend{TAssociated, TResult}(Vector512{float}, Vector512{float})"/>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    private static Vector128<float> Unblend<TAssociate, TUnassociate>(Vector128<float> reference, Vector128<float> value)
-        where TAssociate : struct, PixelOperations.IAlphaOperator
-        where TUnassociate : struct, PixelOperations.IAlphaOperator
+    private static Vector128<float> Unblend<TAssociated, TResult>(Vector128<float> reference, Vector128<float> value)
+        where TAssociated : struct, IRgbaOperator
+        where TResult : struct, IRgbaOperator
     {
         Vector128<float> one = Vector128<float>.One;
-        reference = TAssociate.Apply(reference);
-        value = TAssociate.Apply(value);
+        reference = TAssociated.Apply(reference);
+        value = TAssociated.Apply(value);
 
         // Association keeps alpha, so these shuffles give the alpha in all four lanes.
         Vector128<float> referenceAlpha = Vector128_.ShuffleNative(reference, 0b_11_11_11_11);
@@ -906,140 +889,140 @@ internal static class AnimationUtilities
 
         Vector128<float> color = Vector128.Clamp(value - (reference * (one - alpha)), Vector128<float>.Zero, alpha);
         Vector128<float> alphaMask = Vector128.Create(0, 0, 0, -1).AsSingle();
-        return TUnassociate.Apply(Vector128.ConditionalSelect(alphaMask, alpha, color));
+        return TResult.Apply(Vector128.ConditionalSelect(alphaMask, alpha, color));
+    }
+
+    /// <inheritdoc cref="Unblend{TAssociated, TResult}(Vector512{float}, Vector512{float})"/>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static Vector4 Unblend<TAssociated, TResult>(Vector4 reference, Vector4 value)
+        where TAssociated : struct, IRgbaOperator
+        where TResult : struct, IRgbaOperator
+    {
+        reference = Apply<TAssociated>(reference);
+        value = Apply<TAssociated>(value);
+
+        // The caller requires a visible reference pixel with less alpha than the current pixel. The denominator is positive.
+        float alpha = (value.W - reference.W) / (1F - reference.W);
+        Vector4 color = Vector4.Clamp(value - (reference * (1F - alpha)), Vector4.Zero, new Vector4(alpha));
+        color.W = alpha;
+        return Apply<TResult>(color);
     }
 
     /// <summary>
-    /// Returns the packed pixels that source-over blending on the reference pixels turns into the current pixels.
+    /// Calculates the packed source pixels for a source-over blend on the reference frame.
     /// </summary>
     /// <remarks>
-    /// Each uint lane is one RGBA pixel with R in the low byte. The method widens the bytes to scaled floats, unblends them with
-    /// <see cref="Unblend{TAssociate, TUnassociate}(Vector512{float}, Vector512{float})"/>, and rounds each component to the nearest
-    /// byte, with ties to even. The scaled values are byte / 255 and the rounding matches the byte packers. Thus, an unassociated
-    /// row gives the bytes that <see cref="Rgba32.FromAssociatedScaledVector4(Vector4)"/> gives. In an associated row, each color
-    /// component is at most alpha before the rounding, and the rounding keeps that order.
+    /// Each uint lane holds one RGBA pixel with red in the low byte and alpha in the high byte.
+    /// The input can contain straight or associated RGB. Each group of four bytes expands to four normalized floats.
+    /// <see cref="Unblend{TAssociated, TResult}(Vector512{float}, Vector512{float})"/> reverses the blend in associated RGB
+    /// and restores the alpha representation of the row. The packer rounds each component to the nearest byte with ties to even.
     /// </remarks>
-    /// <typeparam name="TAssociate">Converts the scaled pixels to associated alpha.</typeparam>
-    /// <typeparam name="TUnassociate">Converts the associated result back to the alpha representation of the row.</typeparam>
+    /// <typeparam name="TAssociated">Converts the normalized pixels to associated alpha.</typeparam>
+    /// <typeparam name="TResult">Converts the associated result back to the alpha representation of the row.</typeparam>
     /// <param name="reference">The sixteen reference pixels.</param>
     /// <param name="value">The sixteen current pixels.</param>
     /// <returns>The sixteen unblended pixels.</returns>
-    private static Vector512<uint> Unblend<TAssociate, TUnassociate>(Vector512<uint> reference, Vector512<uint> value)
-        where TAssociate : struct, PixelOperations.IAlphaOperator
-        where TUnassociate : struct, PixelOperations.IAlphaOperator
+    private static Vector512<uint> Unblend<TAssociated, TResult>(Vector512<uint> reference, Vector512<uint> value)
+        where TAssociated : struct, IRgbaOperator
+        where TResult : struct, IRgbaOperator
     {
         // Each 16-byte quarter widens to four whole pixels in one float vector.
         Vector512<byte> referenceBytes = reference.AsByte();
         Vector512<byte> valueBytes = value.AsByte();
-        Vector512<float> scale = Vector512.Create(Numerics.ByteMaximum);
-        Vector512<float> high = Vector512.Create(Numerics.ByteReciprocalHigh);
-        Vector512<float> low = Vector512.Create(Numerics.ByteReciprocalLow);
-        Vector512<float> one = Vector512<float>.One;
 
-        Vector512<float> pixels0 = Unblend<TAssociate, TUnassociate>(
-            Vector512_.DivideByReciprocalParts(Vector512.ConvertToSingle(Vector512_.Widen(referenceBytes.GetLower().GetLower())), high, low),
-            Vector512_.DivideByReciprocalParts(Vector512.ConvertToSingle(Vector512_.Widen(valueBytes.GetLower().GetLower())), high, low));
+        Vector512<float> pixels0 = Unblend<TAssociated, TResult>(
+            NormalizeOperator<byte>.Apply(Vector512.ConvertToSingle(Vector512_.Widen(referenceBytes.GetLower().GetLower()))),
+            NormalizeOperator<byte>.Apply(Vector512.ConvertToSingle(Vector512_.Widen(valueBytes.GetLower().GetLower()))));
 
-        Vector512<float> pixels1 = Unblend<TAssociate, TUnassociate>(
-            Vector512_.DivideByReciprocalParts(Vector512.ConvertToSingle(Vector512_.Widen(referenceBytes.GetLower().GetUpper())), high, low),
-            Vector512_.DivideByReciprocalParts(Vector512.ConvertToSingle(Vector512_.Widen(valueBytes.GetLower().GetUpper())), high, low));
+        Vector512<float> pixels1 = Unblend<TAssociated, TResult>(
+            NormalizeOperator<byte>.Apply(Vector512.ConvertToSingle(Vector512_.Widen(referenceBytes.GetLower().GetUpper()))),
+            NormalizeOperator<byte>.Apply(Vector512.ConvertToSingle(Vector512_.Widen(valueBytes.GetLower().GetUpper()))));
 
-        Vector512<float> pixels2 = Unblend<TAssociate, TUnassociate>(
-            Vector512_.DivideByReciprocalParts(Vector512.ConvertToSingle(Vector512_.Widen(referenceBytes.GetUpper().GetLower())), high, low),
-            Vector512_.DivideByReciprocalParts(Vector512.ConvertToSingle(Vector512_.Widen(valueBytes.GetUpper().GetLower())), high, low));
+        Vector512<float> pixels2 = Unblend<TAssociated, TResult>(
+            NormalizeOperator<byte>.Apply(Vector512.ConvertToSingle(Vector512_.Widen(referenceBytes.GetUpper().GetLower()))),
+            NormalizeOperator<byte>.Apply(Vector512.ConvertToSingle(Vector512_.Widen(valueBytes.GetUpper().GetLower()))));
 
-        Vector512<float> pixels3 = Unblend<TAssociate, TUnassociate>(
-            Vector512_.DivideByReciprocalParts(Vector512.ConvertToSingle(Vector512_.Widen(referenceBytes.GetUpper().GetUpper())), high, low),
-            Vector512_.DivideByReciprocalParts(Vector512.ConvertToSingle(Vector512_.Widen(valueBytes.GetUpper().GetUpper())), high, low));
+        Vector512<float> pixels3 = Unblend<TAssociated, TResult>(
+            NormalizeOperator<byte>.Apply(Vector512.ConvertToSingle(Vector512_.Widen(referenceBytes.GetUpper().GetUpper()))),
+            NormalizeOperator<byte>.Apply(Vector512.ConvertToSingle(Vector512_.Widen(valueBytes.GetUpper().GetUpper()))));
 
-        // The clamp to [0, 1] makes each value finite before the conversion, as the bulk byte packers do.
-        return SimdUtils.HwIntrinsics.FloatToByteSaturate(
-            ColorNumerics.ClampToFinite(pixels0, Vector512<float>.Zero, one),
-            ColorNumerics.ClampToFinite(pixels1, Vector512<float>.Zero, one),
-            ColorNumerics.ClampToFinite(pixels2, Vector512<float>.Zero, one),
-            ColorNumerics.ClampToFinite(pixels3, Vector512<float>.Zero, one),
-            scale).AsUInt32();
+        return SimdUtils.HwIntrinsics.PackByteMagnitudes(
+            WriteUnassociatedUnormOperator<byte>.Apply(pixels0),
+            WriteUnassociatedUnormOperator<byte>.Apply(pixels1),
+            WriteUnassociatedUnormOperator<byte>.Apply(pixels2),
+            WriteUnassociatedUnormOperator<byte>.Apply(pixels3)).AsUInt32();
     }
 
-    /// <inheritdoc cref="Unblend{TAssociate, TUnassociate}(Vector512{uint}, Vector512{uint})"/>
+    /// <inheritdoc cref="Unblend{TAssociated, TResult}(Vector512{uint}, Vector512{uint})"/>
     /// <param name="reference">The eight reference pixels.</param>
     /// <param name="value">The eight current pixels.</param>
     /// <returns>The eight unblended pixels.</returns>
-    private static Vector256<uint> Unblend<TAssociate, TUnassociate>(Vector256<uint> reference, Vector256<uint> value)
-        where TAssociate : struct, PixelOperations.IAlphaOperator
-        where TUnassociate : struct, PixelOperations.IAlphaOperator
+    private static Vector256<uint> Unblend<TAssociated, TResult>(Vector256<uint> reference, Vector256<uint> value)
+        where TAssociated : struct, IRgbaOperator
+        where TResult : struct, IRgbaOperator
     {
         // Each 8-byte quarter widens to two whole pixels in one float vector.
         Vector256<byte> referenceBytes = reference.AsByte();
         Vector256<byte> valueBytes = value.AsByte();
-        Vector256<float> scale = Vector256.Create(Numerics.ByteMaximum);
-        Vector256<float> high = Vector256.Create(Numerics.ByteReciprocalHigh);
-        Vector256<float> low = Vector256.Create(Numerics.ByteReciprocalLow);
-        Vector256<float> one = Vector256<float>.One;
 
-        Vector256<float> pixels0 = Unblend<TAssociate, TUnassociate>(
-            Vector256_.DivideByReciprocalParts(Vector256.ConvertToSingle(Vector256_.Widen(referenceBytes.GetLower().GetLower())), scale, high, low),
-            Vector256_.DivideByReciprocalParts(Vector256.ConvertToSingle(Vector256_.Widen(valueBytes.GetLower().GetLower())), scale, high, low));
+        Vector256<float> pixels0 = Unblend<TAssociated, TResult>(
+            NormalizeOperator<byte>.Apply(Vector256.ConvertToSingle(Vector256_.Widen(referenceBytes.GetLower().GetLower()))),
+            NormalizeOperator<byte>.Apply(Vector256.ConvertToSingle(Vector256_.Widen(valueBytes.GetLower().GetLower()))));
 
-        Vector256<float> pixels1 = Unblend<TAssociate, TUnassociate>(
-            Vector256_.DivideByReciprocalParts(Vector256.ConvertToSingle(Vector256_.Widen(referenceBytes.GetLower().GetUpper())), scale, high, low),
-            Vector256_.DivideByReciprocalParts(Vector256.ConvertToSingle(Vector256_.Widen(valueBytes.GetLower().GetUpper())), scale, high, low));
+        Vector256<float> pixels1 = Unblend<TAssociated, TResult>(
+            NormalizeOperator<byte>.Apply(Vector256.ConvertToSingle(Vector256_.Widen(referenceBytes.GetLower().GetUpper()))),
+            NormalizeOperator<byte>.Apply(Vector256.ConvertToSingle(Vector256_.Widen(valueBytes.GetLower().GetUpper()))));
 
-        Vector256<float> pixels2 = Unblend<TAssociate, TUnassociate>(
-            Vector256_.DivideByReciprocalParts(Vector256.ConvertToSingle(Vector256_.Widen(referenceBytes.GetUpper().GetLower())), scale, high, low),
-            Vector256_.DivideByReciprocalParts(Vector256.ConvertToSingle(Vector256_.Widen(valueBytes.GetUpper().GetLower())), scale, high, low));
+        Vector256<float> pixels2 = Unblend<TAssociated, TResult>(
+            NormalizeOperator<byte>.Apply(Vector256.ConvertToSingle(Vector256_.Widen(referenceBytes.GetUpper().GetLower()))),
+            NormalizeOperator<byte>.Apply(Vector256.ConvertToSingle(Vector256_.Widen(valueBytes.GetUpper().GetLower()))));
 
-        Vector256<float> pixels3 = Unblend<TAssociate, TUnassociate>(
-            Vector256_.DivideByReciprocalParts(Vector256.ConvertToSingle(Vector256_.Widen(referenceBytes.GetUpper().GetUpper())), scale, high, low),
-            Vector256_.DivideByReciprocalParts(Vector256.ConvertToSingle(Vector256_.Widen(valueBytes.GetUpper().GetUpper())), scale, high, low));
+        Vector256<float> pixels3 = Unblend<TAssociated, TResult>(
+            NormalizeOperator<byte>.Apply(Vector256.ConvertToSingle(Vector256_.Widen(referenceBytes.GetUpper().GetUpper()))),
+            NormalizeOperator<byte>.Apply(Vector256.ConvertToSingle(Vector256_.Widen(valueBytes.GetUpper().GetUpper()))));
 
-        // The clamp to [0, 1] makes each value finite before the conversion, as the bulk byte packers do.
-        return SimdUtils.HwIntrinsics.FloatToByteSaturate(
-            ColorNumerics.ClampToFinite(pixels0, Vector256<float>.Zero, one),
-            ColorNumerics.ClampToFinite(pixels1, Vector256<float>.Zero, one),
-            ColorNumerics.ClampToFinite(pixels2, Vector256<float>.Zero, one),
-            ColorNumerics.ClampToFinite(pixels3, Vector256<float>.Zero, one),
-            scale).AsUInt32();
+        return SimdUtils.HwIntrinsics.PackByteMagnitudes(
+            WriteUnassociatedUnormOperator<byte>.Apply(pixels0),
+            WriteUnassociatedUnormOperator<byte>.Apply(pixels1),
+            WriteUnassociatedUnormOperator<byte>.Apply(pixels2),
+            WriteUnassociatedUnormOperator<byte>.Apply(pixels3)).AsUInt32();
     }
 
-    /// <inheritdoc cref="Unblend{TAssociate, TUnassociate}(Vector512{uint}, Vector512{uint})"/>
+    /// <inheritdoc cref="Unblend{TAssociated, TResult}(Vector512{uint}, Vector512{uint})"/>
     /// <param name="reference">The four reference pixels.</param>
     /// <param name="value">The four current pixels.</param>
     /// <returns>The four unblended pixels.</returns>
-    private static Vector128<uint> Unblend<TAssociate, TUnassociate>(Vector128<uint> reference, Vector128<uint> value)
-        where TAssociate : struct, PixelOperations.IAlphaOperator
-        where TUnassociate : struct, PixelOperations.IAlphaOperator
+    private static Vector128<uint> Unblend<TAssociated, TResult>(Vector128<uint> reference, Vector128<uint> value)
+        where TAssociated : struct, IRgbaOperator
+        where TResult : struct, IRgbaOperator
     {
         // Each output vector of the widening holds one whole pixel.
         Vector128_.Widen(
             reference.AsByte(), out Vector128<int> reference0, out Vector128<int> reference1, out Vector128<int> reference2, out Vector128<int> reference3);
 
         Vector128_.Widen(value.AsByte(), out Vector128<int> value0, out Vector128<int> value1, out Vector128<int> value2, out Vector128<int> value3);
-        Vector128<float> scale = Vector128.Create(Numerics.ByteMaximum);
-        Vector128<float> high = Vector128.Create(Numerics.ByteReciprocalHigh);
-        Vector128<float> low = Vector128.Create(Numerics.ByteReciprocalLow);
-        Vector128<float> one = Vector128<float>.One;
 
-        Vector128<float> pixel0 = Unblend<TAssociate, TUnassociate>(
-            Vector128_.DivideByReciprocalParts(Vector128.ConvertToSingle(reference0), scale, high, low),
-            Vector128_.DivideByReciprocalParts(Vector128.ConvertToSingle(value0), scale, high, low));
-        Vector128<float> pixel1 = Unblend<TAssociate, TUnassociate>(
-            Vector128_.DivideByReciprocalParts(Vector128.ConvertToSingle(reference1), scale, high, low),
-            Vector128_.DivideByReciprocalParts(Vector128.ConvertToSingle(value1), scale, high, low));
-        Vector128<float> pixel2 = Unblend<TAssociate, TUnassociate>(
-            Vector128_.DivideByReciprocalParts(Vector128.ConvertToSingle(reference2), scale, high, low),
-            Vector128_.DivideByReciprocalParts(Vector128.ConvertToSingle(value2), scale, high, low));
-        Vector128<float> pixel3 = Unblend<TAssociate, TUnassociate>(
-            Vector128_.DivideByReciprocalParts(Vector128.ConvertToSingle(reference3), scale, high, low),
-            Vector128_.DivideByReciprocalParts(Vector128.ConvertToSingle(value3), scale, high, low));
+        Vector128<float> pixel0 = Unblend<TAssociated, TResult>(
+            NormalizeOperator<byte>.Apply(Vector128.ConvertToSingle(reference0)),
+            NormalizeOperator<byte>.Apply(Vector128.ConvertToSingle(value0)));
 
-        // The clamp to [0, 1] makes each value finite before the conversion, as the bulk byte packers do.
-        return SimdUtils.HwIntrinsics.FloatToByteSaturate(
-            ColorNumerics.ClampToFinite(pixel0, Vector128<float>.Zero, one),
-            ColorNumerics.ClampToFinite(pixel1, Vector128<float>.Zero, one),
-            ColorNumerics.ClampToFinite(pixel2, Vector128<float>.Zero, one),
-            ColorNumerics.ClampToFinite(pixel3, Vector128<float>.Zero, one),
-            scale).AsUInt32();
+        Vector128<float> pixel1 = Unblend<TAssociated, TResult>(
+            NormalizeOperator<byte>.Apply(Vector128.ConvertToSingle(reference1)),
+            NormalizeOperator<byte>.Apply(Vector128.ConvertToSingle(value1)));
+
+        Vector128<float> pixel2 = Unblend<TAssociated, TResult>(
+            NormalizeOperator<byte>.Apply(Vector128.ConvertToSingle(reference2)),
+            NormalizeOperator<byte>.Apply(Vector128.ConvertToSingle(value2)));
+
+        Vector128<float> pixel3 = Unblend<TAssociated, TResult>(
+            NormalizeOperator<byte>.Apply(Vector128.ConvertToSingle(reference3)),
+            NormalizeOperator<byte>.Apply(Vector128.ConvertToSingle(value3)));
+
+        return SimdUtils.HwIntrinsics.PackByteMagnitudes(
+            WriteUnassociatedUnormOperator<byte>.Apply(pixel0),
+            WriteUnassociatedUnormOperator<byte>.Apply(pixel1),
+            WriteUnassociatedUnormOperator<byte>.Apply(pixel2),
+            WriteUnassociatedUnormOperator<byte>.Apply(pixel3)).AsUInt32();
     }
 
     /// <summary>
@@ -1068,20 +1051,21 @@ internal static class AnimationUtilities
     private readonly struct UnassociatedByteOperator : IRowOperator<Rgba32>
     {
         /// <inheritdoc />
-        public static Rgba32 ConvertColor<TPixel>(TPixel color)
+        public static Rgba32 ConvertColor<TPixel>(Configuration configuration, TPixel color, bool compand)
             where TPixel : unmanaged, IPixel<TPixel>
-            => color.ToRgba32();
+            => PixelOperations<TPixel>.Instance.To<Rgba32>(configuration, color);
 
         /// <inheritdoc />
         public static void ToRow<TPixel>(
-            PixelOperations<TPixel> pixelOperations, Configuration configuration, ReadOnlySpan<TPixel> source, Span<Rgba32> destination)
+            PixelOperations<TPixel> pixelOperations, Configuration configuration, ReadOnlySpan<TPixel> source, Span<Rgba32> destination, bool compand)
             where TPixel : unmanaged, IPixel<TPixel>
-            => pixelOperations.ToRgba32(configuration, source, destination);
+            => pixelOperations.To(configuration, source, destination);
 
         /// <inheritdoc />
-        public static void FromRow<TPixel>(PixelOperations<TPixel> pixelOperations, Configuration configuration, Span<Rgba32> source, Span<TPixel> destination)
+        public static void FromRow<TPixel>(
+            PixelOperations<TPixel> pixelOperations, Configuration configuration, Span<Rgba32> source, Span<TPixel> destination, bool compand)
             where TPixel : unmanaged, IPixel<TPixel>
-            => pixelOperations.FromRgba32(configuration, source, destination);
+            => pixelOperations.From(configuration, source, destination);
 
         /// <inheritdoc />
         public static bool CompareRow<TBlend>(
@@ -1092,7 +1076,7 @@ internal static class AnimationUtilities
             ref int left,
             ref int right)
             where TBlend : struct, IFrameBlend
-            => DeDuplicateByteRow<TBlend, PixelOperations.AssociateOperator, PixelOperations.UnassociateOperator>(
+            => DeDuplicateByteRow<TBlend, AssociatedAlphaOperator, UnassociatedAlphaOperator>(
                 MemoryMarshal.Cast<Rgba32, uint>(reference),
                 MemoryMarshal.Cast<Rgba32, uint>(current),
                 MemoryMarshal.Cast<Rgba32, uint>(next),
@@ -1107,20 +1091,21 @@ internal static class AnimationUtilities
     private readonly struct AssociatedByteOperator : IRowOperator<Rgba32P>
     {
         /// <inheritdoc />
-        public static Rgba32P ConvertColor<TPixel>(TPixel color)
+        public static Rgba32P ConvertColor<TPixel>(Configuration configuration, TPixel color, bool compand)
             where TPixel : unmanaged, IPixel<TPixel>
-            => color.ToRgba32P();
+            => PixelOperations<TPixel>.Instance.To<Rgba32P>(configuration, color);
 
         /// <inheritdoc />
         public static void ToRow<TPixel>(
-            PixelOperations<TPixel> pixelOperations, Configuration configuration, ReadOnlySpan<TPixel> source, Span<Rgba32P> destination)
+            PixelOperations<TPixel> pixelOperations, Configuration configuration, ReadOnlySpan<TPixel> source, Span<Rgba32P> destination, bool compand)
             where TPixel : unmanaged, IPixel<TPixel>
-            => pixelOperations.ToRgba32P(configuration, source, destination);
+            => pixelOperations.To(configuration, source, destination);
 
         /// <inheritdoc />
-        public static void FromRow<TPixel>(PixelOperations<TPixel> pixelOperations, Configuration configuration, Span<Rgba32P> source, Span<TPixel> destination)
+        public static void FromRow<TPixel>(
+            PixelOperations<TPixel> pixelOperations, Configuration configuration, Span<Rgba32P> source, Span<TPixel> destination, bool compand)
             where TPixel : unmanaged, IPixel<TPixel>
-            => pixelOperations.FromRgba32P(configuration, source, destination);
+            => pixelOperations.From(configuration, source, destination);
 
         /// <inheritdoc />
         public static bool CompareRow<TBlend>(
@@ -1131,7 +1116,7 @@ internal static class AnimationUtilities
             ref int left,
             ref int right)
             where TBlend : struct, IFrameBlend
-            => DeDuplicateByteRow<TBlend, PixelOperations.NoAlphaOperator, PixelOperations.NoAlphaOperator>(
+            => DeDuplicateByteRow<TBlend, IdentityOperator, IdentityOperator>(
                 MemoryMarshal.Cast<Rgba32P, uint>(reference),
                 MemoryMarshal.Cast<Rgba32P, uint>(current),
                 MemoryMarshal.Cast<Rgba32P, uint>(next),
@@ -1141,30 +1126,34 @@ internal static class AnimationUtilities
     }
 
     /// <summary>
-    /// Uses scaled floating-point rows with the native alpha representation of the pixel format.
-    /// Each component, alpha included, is in the scaled range, so alpha is in [0, 1] for every pixel format.
+    /// Uses normalized rows with the alpha representation of the pixel format.
+    /// Pixel operations apply the selected curve to straight RGB and keep alpha in [0, 1].
     /// </summary>
-    /// <typeparam name="TAssociate">Converts row pixels to associated alpha.</typeparam>
-    /// <typeparam name="TUnassociate">Converts associated pixels back to the alpha representation of the row.</typeparam>
-    private readonly struct VectorOperator<TAssociate, TUnassociate> : IRowOperator<Vector4>
-        where TAssociate : struct, PixelOperations.IAlphaOperator
-        where TUnassociate : struct, PixelOperations.IAlphaOperator
+    /// <typeparam name="TAssociated">Converts row pixels to associated alpha.</typeparam>
+    /// <typeparam name="TResult">Converts associated pixels back to the alpha representation of the row.</typeparam>
+    private readonly struct VectorOperator<TAssociated, TResult> : IRowOperator<Vector4>
+        where TAssociated : struct, IRgbaOperator
+        where TResult : struct, IRgbaOperator
     {
         /// <inheritdoc />
-        public static Vector4 ConvertColor<TPixel>(TPixel color)
+        public static Vector4 ConvertColor<TPixel>(Configuration configuration, TPixel color, bool compand)
             where TPixel : unmanaged, IPixel<TPixel>
-            => color.ToScaledVector4();
+            => PixelOperations<TPixel>.Instance.ToVector4Core(
+                configuration, color, ResolveRepresentation<TPixel>(PixelVectorRepresentation.Normalized), compand);
 
         /// <inheritdoc />
         public static void ToRow<TPixel>(
-            PixelOperations<TPixel> pixelOperations, Configuration configuration, ReadOnlySpan<TPixel> source, Span<Vector4> destination)
+            PixelOperations<TPixel> pixelOperations, Configuration configuration, ReadOnlySpan<TPixel> source, Span<Vector4> destination, bool compand)
             where TPixel : unmanaged, IPixel<TPixel>
-            => pixelOperations.ToScaledVector4(configuration, source, destination);
+            => pixelOperations.ToVector4Core(
+                configuration, source, destination, ResolveRepresentation<TPixel>(PixelVectorRepresentation.Normalized), compand);
 
         /// <inheritdoc />
-        public static void FromRow<TPixel>(PixelOperations<TPixel> pixelOperations, Configuration configuration, Span<Vector4> source, Span<TPixel> destination)
+        public static void FromRow<TPixel>(
+            PixelOperations<TPixel> pixelOperations, Configuration configuration, Span<Vector4> source, Span<TPixel> destination, bool compand)
             where TPixel : unmanaged, IPixel<TPixel>
-            => pixelOperations.FromScaledVector4Destructive(configuration, source, destination);
+            => pixelOperations.FromVector4Core(
+                configuration, source, destination, ResolveRepresentation<TPixel>(PixelVectorRepresentation.Normalized), compand);
 
         /// <inheritdoc />
         public static bool CompareRow<TBlend>(
@@ -1175,7 +1164,7 @@ internal static class AnimationUtilities
             ref int left,
             ref int right)
             where TBlend : struct, IFrameBlend
-            => DeDuplicatePixelRow<TBlend, TAssociate, TUnassociate>(reference, current, next, replacement, ref left, ref right);
+            => DeDuplicatePixelRow<TBlend, TAssociated, TResult>(reference, current, next, replacement, ref left, ref right);
     }
 
     /// <summary>
@@ -1203,7 +1192,7 @@ internal static class AnimationUtilities
     }
 
     /// <summary>
-    /// Selects <see cref="AnimationBlendMode.Over"/>: the result replaces matching pixels and unblends partly transparent pixels.
+    /// Replaces matching pixels and unblends partly transparent pixels for both source-over modes.
     /// </summary>
     private readonly struct OverBlend : IFrameBlend
     {
@@ -1251,7 +1240,12 @@ internal enum AnimationBlendMode
     Mask,
 
     /// <summary>
-    /// The decoder draws the frame on the reference frame with source-over blending.
+    /// The decoder uses source-over blending in the color space selected by the configuration.
     /// </summary>
     Over,
+
+    /// <summary>
+    /// The decoder uses source-over blending on the stored color samples regardless of the configuration.
+    /// </summary>
+    EncodedOver,
 }

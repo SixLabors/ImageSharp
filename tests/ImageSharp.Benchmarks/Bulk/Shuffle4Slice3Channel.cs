@@ -2,6 +2,7 @@
 // Licensed under the Six Labors Split License.
 
 using BenchmarkDotNet.Attributes;
+using SixLabors.ImageSharp.Common.Helpers.Shuffle;
 
 namespace SixLabors.ImageSharp.Benchmarks.Bulk;
 
@@ -24,11 +25,11 @@ public class Shuffle4Slice3Channel
 
     [Benchmark]
     public void Shuffle4Slice3()
-        => SimdUtils.Shuffle4Slice3<WZYXShuffle4Slice3>(this.source, this.destination);
+        => SimdUtils.Shuffle4Slice3<WZYXShuffle4>(this.source, this.destination);
 
     [Benchmark]
     public void Shuffle4Slice3FastFallback()
-        => SimdUtils.Shuffle4Slice3<XYZWShuffle4Slice3>(this.source, this.destination);
+        => SimdUtils.Shuffle4Slice3<XYZWShuffle4>(this.source, this.destination);
 }
 
 // 2020-10-29

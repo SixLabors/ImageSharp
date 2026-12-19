@@ -21,7 +21,7 @@ public class IntegralImageTests : BaseImageOperationsExtensionTest
         Buffer2D<ulong> integralBuffer = image.CalculateIntegralImage();
 
         // Assert:
-        VerifySumValues(provider, integralBuffer, (Rgba32 pixel) => L8.FromRgba32(pixel).PackedValue);
+        VerifySumValues(provider, integralBuffer, pixel => PixelOperations<L8>.Instance.From(Configuration.Default, pixel).PackedValue);
     }
 
     [Theory]
@@ -38,7 +38,8 @@ public class IntegralImageTests : BaseImageOperationsExtensionTest
         Buffer2D<ulong> integralBuffer = image.CalculateIntegralImage(interest);
 
         // Assert:
-        VerifySumValues(provider, integralBuffer, interest, (Rgba32 pixel) => L8.FromRgba32(pixel).PackedValue);
+        VerifySumValues(provider, integralBuffer, interest, pixel
+            => PixelOperations<L8>.Instance.From(Configuration.Default, pixel).PackedValue);
     }
 
     [Theory]

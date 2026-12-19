@@ -8,6 +8,7 @@ using System.Runtime.Intrinsics;
 using System.Runtime.Intrinsics.Arm;
 using System.Runtime.Intrinsics.X86;
 using SixLabors.ImageSharp.Common.Helpers;
+using static SixLabors.ImageSharp.PixelFormats.Operations.PixelOperations;
 
 namespace SixLabors.ImageSharp;
 
@@ -584,6 +585,7 @@ internal static class Numerics
     /// Approximates the natural exponential with the <see cref="Exp2(float)"/> approximation.
     /// </summary>
     /// <remarks>
+    /// The scalar and SIMD paths use the same multiplier for e^x = 2^(x / ln(2)).
     /// The result is equal to each lane of <see cref="Vector128_.Exp(Vector128{float})"/>,
     /// <see cref="Vector256_.Exp(Vector256{float})"/> and <see cref="Vector512_.Exp(Vector512{float})"/>.
     /// </remarks>
@@ -591,10 +593,7 @@ internal static class Numerics
     /// <returns>The approximate exponential.</returns>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public static float Exp(float value)
-    {
-        // e^x = 2^(x / ln(2)). The SIMD helpers use the same binary32 multiplier.
-        return Exp2(value * InverseLogTwo);
-    }
+        => Exp2(value * InverseLogTwo);
 
     /// <summary>
     /// Approximates the natural logarithm with the <see cref="Log2(float)"/> approximation.
@@ -844,102 +843,21 @@ internal static class Numerics
     }
 
     /// <summary>
-    /// Clamps the associated RGB lanes of one RGBA vector to [0, alpha] while preserving the alpha lane.
-    /// </summary>
-    /// <param name="source">The associated vector to clamp.</param>
-    /// <returns>The clamped vector. NaN RGB maps to zero.</returns>
-    [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    public static Vector128<float> ClampRgbToAlpha(Vector128<float> source)
-    {
-        Vector128<float> alpha = Vector128_.ShuffleNative(source, ShuffleAlphaControl);
-
-        // The clamp also bounds W by itself, so select the original W lane to preserve alpha bit-for-bit.
-        Vector128<float> clamped = ColorNumerics.ClampToFinite(source, Vector128<float>.Zero, alpha);
-        return Vector128.ConditionalSelect(Vector128.Create(0, 0, 0, -1).AsSingle(), source, clamped);
-    }
-
-    /// <summary>
-    /// Clamps the associated RGB lanes of two RGBA vectors to [0, alpha] while preserving the alpha lanes.
-    /// </summary>
-    /// <param name="source">Two associated RGBA vectors.</param>
-    /// <returns>The clamped vectors. NaN RGB maps to zero.</returns>
-    [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    public static Vector256<float> ClampRgbToAlpha(Vector256<float> source)
-    {
-        // The shuffle replicates W inside each 128-bit lane, so each pixel uses its own alpha.
-        Vector256<float> alpha = Vector256_.ShuffleNative(source, ShuffleAlphaControl);
-        Vector256<float> alphaMask = Vector256.Create(0, 0, 0, -1, 0, 0, 0, -1).AsSingle();
-
-        // The clamp also bounds W by itself, so select the original W lanes to preserve alpha bit-for-bit.
-        Vector256<float> clamped = ColorNumerics.ClampToFinite(source, Vector256<float>.Zero, alpha);
-        return Vector256.ConditionalSelect(alphaMask, source, clamped);
-    }
-
-    /// <summary>
-    /// Clamps the associated RGB lanes of four RGBA vectors to [0, alpha] while preserving the alpha lanes.
-    /// </summary>
-    /// <param name="source">Four associated RGBA vectors.</param>
-    /// <returns>The clamped vectors. NaN RGB maps to zero.</returns>
-    [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    public static Vector512<float> ClampRgbToAlpha(Vector512<float> source)
-    {
-        // The shuffle replicates W inside each 128-bit lane, so each pixel uses its own alpha.
-        Vector512<float> alpha = Vector512_.ShuffleNative(source, ShuffleAlphaControl);
-        Vector512<float> alphaMask = Vector512.Create(0, 0, 0, -1, 0, 0, 0, -1, 0, 0, 0, -1, 0, 0, 0, -1).AsSingle();
-
-        // The clamp also bounds W by itself, so select the original W lanes to preserve alpha bit-for-bit.
-        Vector512<float> clamped = ColorNumerics.ClampToFinite(source, Vector512<float>.Zero, alpha);
-        return Vector512.ConditionalSelect(alphaMask, source, clamped);
-    }
-
-    /// <summary>
     /// Clamps the associated RGB lanes of each RGBA vector to [0, alpha] while preserving the alpha lane.
     /// </summary>
     /// <param name="vectors">The associated vectors to clamp.</param>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public static void ClampRgbToAlpha(Span<Vector4> vectors)
-    {
-        if (Vector512.IsHardwareAccelerated)
-        {
-            int vectorsPerVector = Vector512<float>.Count / Vector128<float>.Count;
-            ref Vector512<float> vectorsBase = ref Unsafe.As<Vector4, Vector512<float>>(ref MemoryMarshal.GetReference(vectors));
-            ref Vector512<float> vectorsEnd = ref Unsafe.Add(ref vectorsBase, (uint)(vectors.Length / vectorsPerVector));
+        => Apply<ClampRgbToAlphaOperator>(vectors, vectors);
 
-            while (Unsafe.IsAddressLessThan(ref vectorsBase, ref vectorsEnd))
-            {
-                vectorsBase = ClampRgbToAlpha(vectorsBase);
-                vectorsBase = ref Unsafe.Add(ref vectorsBase, 1U);
-            }
-
-            vectors = vectors[(vectors.Length - (vectors.Length % vectorsPerVector))..];
-        }
-
-        if (Vector256.IsHardwareAccelerated)
-        {
-            int vectorsPerVector = Vector256<float>.Count / Vector128<float>.Count;
-            ref Vector256<float> vectorsBase = ref Unsafe.As<Vector4, Vector256<float>>(ref MemoryMarshal.GetReference(vectors));
-            ref Vector256<float> vectorsEnd = ref Unsafe.Add(ref vectorsBase, (uint)(vectors.Length / vectorsPerVector));
-
-            while (Unsafe.IsAddressLessThan(ref vectorsBase, ref vectorsEnd))
-            {
-                vectorsBase = ClampRgbToAlpha(vectorsBase);
-                vectorsBase = ref Unsafe.Add(ref vectorsBase, 1U);
-            }
-
-            vectors = vectors[(vectors.Length - (vectors.Length % vectorsPerVector))..];
-        }
-
-        // The 128-bit form holds one vector. It serves the final vectors and the path without hardware acceleration,
-        // so each vector uses the same arithmetic at every width.
-        ref Vector128<float> remainderBase = ref Unsafe.As<Vector4, Vector128<float>>(ref MemoryMarshal.GetReference(vectors));
-        ref Vector128<float> remainderEnd = ref Unsafe.Add(ref remainderBase, (uint)vectors.Length);
-
-        while (Unsafe.IsAddressLessThan(ref remainderBase, ref remainderEnd))
-        {
-            remainderBase = ClampRgbToAlpha(remainderBase);
-            remainderBase = ref Unsafe.Add(ref remainderBase, 1U);
-        }
-    }
+    /// <summary>
+    /// Multiplies RGB by alpha and preserves the original alpha.
+    /// </summary>
+    /// <param name="source">One straight RGBA pixel.</param>
+    /// <returns>The associated pixel.</returns>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public static Vector4 Premultiply(Vector4 source)
+        => new(source.X * source.W, source.Y * source.W, source.Z * source.W, source.W);
 
     /// <summary>
     /// Premultiplies the X, Y, and Z components of one RGBA vector by its W component while preserving W.
@@ -952,7 +870,7 @@ internal static class Numerics
         Vector128<float> alpha = Vector128_.ShuffleNative(source, ShuffleAlphaControl);
 
         // Multiplication also squares W, so select the original W lane to preserve alpha bit-for-bit.
-        return Vector128.ConditionalSelect(Vector128.Create(0, 0, 0, -1).AsSingle(), source, source * alpha);
+        return WithW(source * alpha, source);
     }
 
     /// <summary>
@@ -965,10 +883,9 @@ internal static class Numerics
     {
         // The shuffle replicates W inside each 128-bit lane, so each pixel uses its own alpha.
         Vector256<float> alpha = Vector256_.ShuffleNative(source, ShuffleAlphaControl);
-        Vector256<float> alphaMask = Vector256.Create(0, 0, 0, -1, 0, 0, 0, -1).AsSingle();
 
         // Multiplication also squares W, so select the original W lanes to preserve alpha bit-for-bit.
-        return Vector256.ConditionalSelect(alphaMask, source, source * alpha);
+        return WithW(source * alpha, source);
     }
 
     /// <summary>
@@ -981,10 +898,9 @@ internal static class Numerics
     {
         // The shuffle replicates W inside each 128-bit lane, so each pixel uses its own alpha.
         Vector512<float> alpha = Vector512_.ShuffleNative(source, ShuffleAlphaControl);
-        Vector512<float> alphaMask = Vector512.Create(0, 0, 0, -1, 0, 0, 0, -1, 0, 0, 0, -1, 0, 0, 0, -1).AsSingle();
 
         // Multiplication also squares W, so select the original W lanes to preserve alpha bit-for-bit.
-        return Vector512.ConditionalSelect(alphaMask, source, source * alpha);
+        return WithW(source * alpha, source);
     }
 
     /// <summary>
@@ -993,48 +909,7 @@ internal static class Numerics
     /// <param name="vectors">The vectors to premultiply.</param>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public static void Premultiply(Span<Vector4> vectors)
-    {
-        if (Vector512.IsHardwareAccelerated)
-        {
-            int vectorsPerVector = Vector512<float>.Count / Vector128<float>.Count;
-            ref Vector512<float> vectorsBase = ref Unsafe.As<Vector4, Vector512<float>>(ref MemoryMarshal.GetReference(vectors));
-            ref Vector512<float> vectorsEnd = ref Unsafe.Add(ref vectorsBase, (uint)(vectors.Length / vectorsPerVector));
-
-            while (Unsafe.IsAddressLessThan(ref vectorsBase, ref vectorsEnd))
-            {
-                vectorsBase = Premultiply(vectorsBase);
-                vectorsBase = ref Unsafe.Add(ref vectorsBase, 1U);
-            }
-
-            vectors = vectors[(vectors.Length - (vectors.Length % vectorsPerVector))..];
-        }
-
-        if (Vector256.IsHardwareAccelerated)
-        {
-            int vectorsPerVector = Vector256<float>.Count / Vector128<float>.Count;
-            ref Vector256<float> vectorsBase = ref Unsafe.As<Vector4, Vector256<float>>(ref MemoryMarshal.GetReference(vectors));
-            ref Vector256<float> vectorsEnd = ref Unsafe.Add(ref vectorsBase, (uint)(vectors.Length / vectorsPerVector));
-
-            while (Unsafe.IsAddressLessThan(ref vectorsBase, ref vectorsEnd))
-            {
-                vectorsBase = Premultiply(vectorsBase);
-                vectorsBase = ref Unsafe.Add(ref vectorsBase, 1U);
-            }
-
-            vectors = vectors[(vectors.Length - (vectors.Length % vectorsPerVector))..];
-        }
-
-        // The 128-bit form holds one vector. It serves the final vectors and the path without hardware acceleration,
-        // so each vector uses the same arithmetic at every width.
-        ref Vector128<float> remainderBase = ref Unsafe.As<Vector4, Vector128<float>>(ref MemoryMarshal.GetReference(vectors));
-        ref Vector128<float> remainderEnd = ref Unsafe.Add(ref remainderBase, (uint)vectors.Length);
-
-        while (Unsafe.IsAddressLessThan(ref remainderBase, ref remainderEnd))
-        {
-            remainderBase = Premultiply(remainderBase);
-            remainderBase = ref Unsafe.Add(ref remainderBase, 1U);
-        }
-    }
+        => Apply<AssociatedAlphaOperator>(vectors, vectors);
 
     /// <summary>
     /// Unpremultiplies the X, Y, and Z components of each vector by its W component while preserving W.
@@ -1043,47 +918,19 @@ internal static class Numerics
     /// <param name="vectors">The vectors to unpremultiply.</param>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public static void UnPremultiply(Span<Vector4> vectors)
+        => Apply<UnboundedUnassociatedAlphaOperator>(vectors, vectors);
+
+    /// <summary>
+    /// Recovers straight RGB and normalizes alpha. At zero alpha, all four components use the full scale.
+    /// </summary>
+    /// <param name="source">One associated RGBA pixel in storage units.</param>
+    /// <param name="maximum">The stored value for an opaque pixel.</param>
+    /// <returns>The straight pixel.</returns>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public static Vector4 UnPremultiply(Vector4 source, float maximum)
     {
-        if (Vector512.IsHardwareAccelerated)
-        {
-            int vectorsPerVector = Vector512<float>.Count / Vector128<float>.Count;
-            ref Vector512<float> vectorsBase = ref Unsafe.As<Vector4, Vector512<float>>(ref MemoryMarshal.GetReference(vectors));
-            ref Vector512<float> vectorsEnd = ref Unsafe.Add(ref vectorsBase, (uint)(vectors.Length / vectorsPerVector));
-
-            while (Unsafe.IsAddressLessThan(ref vectorsBase, ref vectorsEnd))
-            {
-                vectorsBase = UnPremultiply(vectorsBase);
-                vectorsBase = ref Unsafe.Add(ref vectorsBase, 1U);
-            }
-
-            vectors = vectors[(vectors.Length - (vectors.Length % vectorsPerVector))..];
-        }
-
-        if (Vector256.IsHardwareAccelerated)
-        {
-            int vectorsPerVector = Vector256<float>.Count / Vector128<float>.Count;
-            ref Vector256<float> vectorsBase = ref Unsafe.As<Vector4, Vector256<float>>(ref MemoryMarshal.GetReference(vectors));
-            ref Vector256<float> vectorsEnd = ref Unsafe.Add(ref vectorsBase, (uint)(vectors.Length / vectorsPerVector));
-
-            while (Unsafe.IsAddressLessThan(ref vectorsBase, ref vectorsEnd))
-            {
-                vectorsBase = UnPremultiply(vectorsBase);
-                vectorsBase = ref Unsafe.Add(ref vectorsBase, 1U);
-            }
-
-            vectors = vectors[(vectors.Length - (vectors.Length % vectorsPerVector))..];
-        }
-
-        // The 128-bit form holds one vector. It serves the final vectors and the path without hardware acceleration,
-        // so each vector uses the same arithmetic at every width.
-        ref Vector128<float> remainderBase = ref Unsafe.As<Vector4, Vector128<float>>(ref MemoryMarshal.GetReference(vectors));
-        ref Vector128<float> remainderEnd = ref Unsafe.Add(ref remainderBase, (uint)vectors.Length);
-
-        while (Unsafe.IsAddressLessThan(ref remainderBase, ref remainderEnd))
-        {
-            remainderBase = UnPremultiply(remainderBase);
-            remainderBase = ref Unsafe.Add(ref remainderBase, 1U);
-        }
+        float divisor = source.W == 0F ? maximum : source.W;
+        return new Vector4(source.X / divisor, source.Y / divisor, source.Z / divisor, source.W / maximum);
     }
 
     /// <summary>
@@ -1117,7 +964,7 @@ internal static class Numerics
         => UnPremultiply(source, Vector512_.ShuffleNative(source, ShuffleAlphaControl), 1F);
 
     /// <summary>
-    /// Unpremultiplies the RGB lanes of a vector while preserving its alpha lane.
+    /// Unpremultiplies the RGB lanes and stores the supplied alpha in the fourth lane.
     /// When alpha is zero, the RGB lanes remain unchanged because no unassociated value can be recovered.
     /// </summary>
     /// <param name="source">The associated vector.</param>
@@ -1125,14 +972,10 @@ internal static class Numerics
     /// <returns>The unassociated vector.</returns>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public static Vector128<float> UnPremultiply(Vector128<float> source, Vector128<float> alpha)
-    {
-        // The result keeps the supplied alpha. Write it to the alpha lane first, as the shared rule requires.
-        Vector128<float> alphaMask = Vector128.Create(0, 0, 0, -1).AsSingle();
-        return UnPremultiply(Vector128.ConditionalSelect(alphaMask, alpha, source), alpha, 1F);
-    }
+        => UnPremultiply(WithW(source, alpha), alpha, 1F);
 
     /// <summary>
-    /// Unpremultiplies the RGB lanes of two vectors while preserving their alpha lanes.
+    /// Unpremultiplies two RGB vectors and stores each supplied alpha in its fourth lane.
     /// Vectors with zero alpha retain their RGB lanes because no unassociated value can be recovered.
     /// </summary>
     /// <param name="source">The associated vectors.</param>
@@ -1140,14 +983,10 @@ internal static class Numerics
     /// <returns>The unassociated vectors.</returns>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public static Vector256<float> UnPremultiply(Vector256<float> source, Vector256<float> alpha)
-    {
-        // The result keeps the supplied alpha. Write it to the alpha lanes first, as the shared rule requires.
-        Vector256<float> alphaMask = Vector256.Create(0, 0, 0, -1, 0, 0, 0, -1).AsSingle();
-        return UnPremultiply(Vector256.ConditionalSelect(alphaMask, alpha, source), alpha, 1F);
-    }
+        => UnPremultiply(WithW(source, alpha), alpha, 1F);
 
     /// <summary>
-    /// Unpremultiplies the RGB lanes of four vectors while preserving their alpha lanes.
+    /// Unpremultiplies four RGB vectors and stores each supplied alpha in its fourth lane.
     /// Vectors with zero alpha retain their RGB lanes because no unassociated value can be recovered.
     /// </summary>
     /// <param name="source">The associated vectors.</param>
@@ -1155,20 +994,15 @@ internal static class Numerics
     /// <returns>The unassociated vectors.</returns>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public static Vector512<float> UnPremultiply(Vector512<float> source, Vector512<float> alpha)
-    {
-        // The result keeps the supplied alpha. Write it to the alpha lanes first, as the shared rule requires.
-        Vector512<float> alphaMask = Vector512.Create(0, 0, 0, -1, 0, 0, 0, -1, 0, 0, 0, -1, 0, 0, 0, -1).AsSingle();
-        return UnPremultiply(Vector512.ConditionalSelect(alphaMask, alpha, source), alpha, 1F);
-    }
+        => UnPremultiply(WithW(source, alpha), alpha, 1F);
 
     /// <summary>
-    /// Unpremultiplies the RGB lanes of one RGBA vector by its alpha lane, and divides the result to normalized units.
+    /// Converts one associated RGBA pixel from storage units to normalized straight components.
     /// </summary>
     /// <remarks>
-    /// The rule is the rule of <see cref="UnPremultiply(Vector128{float})"/> applied to <paramref name="source"/> divided by
-    /// <paramref name="maximum"/>. Both divisions are one division, so each lane rounds once:
-    /// RGB divided by alpha is already normalized, and alpha, and RGB at zero alpha, are divided by <paramref name="maximum"/>.
-    /// This keeps exact integer results away from rounding midpoints.
+    /// RGB and alpha use the same scale. Dividing a color code by its alpha code cancels that scale.
+    /// If alpha is zero, the RGB lanes use <paramref name="maximum"/> as their divisor.
+    /// The alpha lane always uses that divisor. Each lane needs only one division and rounds once.
     /// </remarks>
     /// <param name="source">The associated vector, with alpha in [0, <paramref name="maximum"/>].</param>
     /// <param name="maximum">The alpha of full opacity.</param>
@@ -1178,10 +1012,10 @@ internal static class Numerics
         => UnPremultiply(source, Vector128_.ShuffleNative(source, ShuffleAlphaControl), maximum);
 
     /// <summary>
-    /// Unpremultiplies the RGB lanes of two RGBA vectors by their alpha lanes, and divides the results to normalized units.
+    /// Converts two associated RGBA pixels from storage units to normalized straight components.
     /// </summary>
     /// <remarks>
-    /// The rule is the rule of <see cref="UnPremultiply(Vector128{float}, float)"/>.
+    /// Each group of four lanes follows <see cref="UnPremultiply(Vector128{float}, float)"/>.
     /// </remarks>
     /// <param name="source">The associated vectors, with alpha in [0, <paramref name="maximum"/>].</param>
     /// <param name="maximum">The alpha of full opacity.</param>
@@ -1191,10 +1025,10 @@ internal static class Numerics
         => UnPremultiply(source, Vector256_.ShuffleNative(source, ShuffleAlphaControl), maximum);
 
     /// <summary>
-    /// Unpremultiplies the RGB lanes of four RGBA vectors by their alpha lanes, and divides the results to normalized units.
+    /// Converts four associated RGBA pixels from storage units to normalized straight components.
     /// </summary>
     /// <remarks>
-    /// The rule is the rule of <see cref="UnPremultiply(Vector128{float}, float)"/>.
+    /// Each group of four lanes follows <see cref="UnPremultiply(Vector128{float}, float)"/>.
     /// </remarks>
     /// <param name="source">The associated vectors, with alpha in [0, <paramref name="maximum"/>].</param>
     /// <param name="maximum">The alpha of full opacity.</param>
@@ -1204,21 +1038,22 @@ internal static class Numerics
         => UnPremultiply(source, Vector512_.ShuffleNative(source, ShuffleAlphaControl), maximum);
 
     /// <summary>
-    /// Divides RGB by alpha and divides alpha by the maximum. Every unpremultiply form of one RGBA vector uses this rule.
+    /// Divides the RGB numerators by the source alpha and the alpha numerator by the full scale.
     /// </summary>
     /// <remarks>
-    /// The alpha lane of <paramref name="source"/> must equal <paramref name="alpha"/>. The public forms set this lane.
-    /// A maximum of one keeps alpha, and RGB at zero alpha, unchanged, because a division by one is exact.
+    /// The caller can scale all four numerators before division. The divisor stays in the original source units.
+    /// For example, a word times 255 divided by the original alpha gives a straight color in byte units.
+    /// At zero alpha, all four lanes use the full scale. A full scale of one preserves the original components.
     /// </remarks>
-    /// <param name="source">The associated vector, with the alpha lane equal to <paramref name="alpha"/>.</param>
+    /// <param name="source">The associated RGBA numerators in the requested output units.</param>
     /// <param name="alpha">The source alpha replicated to every lane.</param>
     /// <param name="maximum">The alpha of full opacity.</param>
     /// <returns>The unassociated vector.</returns>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    private static Vector128<float> UnPremultiply(Vector128<float> source, Vector128<float> alpha, float maximum)
+    public static Vector128<float> UnPremultiply(Vector128<float> source, Vector128<float> alpha, float maximum)
     {
-        // Zero alpha has no mathematical inverse. Its RGB lanes use the maximum as divisor, so the stored RGB is kept.
-        // The all-ones lane 3 also selects the maximum, so alpha itself is only normalized.
+        // The comparison sets every bit in each lane with zero alpha. The mask always sets lane 3.
+        // These lanes use the full scale. The remaining RGB lanes use the original alpha.
         Vector128<float> alphaMask = Vector128.Create(0, 0, 0, -1).AsSingle();
         Vector128<float> maximumMask = Vector128.Equals(alpha, Vector128<float>.Zero) | alphaMask;
         return source / Vector128.ConditionalSelect(maximumMask, Vector128.Create(maximum), alpha);
@@ -1228,14 +1063,14 @@ internal static class Numerics
     /// Divides RGB by alpha and divides alpha by the maximum for two RGBA vectors.
     /// </summary>
     /// <remarks>
-    /// The contract is the contract of <see cref="UnPremultiply(Vector128{float}, Vector128{float}, float)"/>.
+    /// Each pixel follows <see cref="UnPremultiply(Vector128{float}, Vector128{float}, float)"/>.
     /// </remarks>
-    /// <param name="source">The associated vectors, with the alpha lanes equal to <paramref name="alpha"/>.</param>
+    /// <param name="source">The associated RGBA numerators in the requested output units.</param>
     /// <param name="alpha">Each source alpha replicated across its four lanes.</param>
     /// <param name="maximum">The alpha of full opacity.</param>
     /// <returns>The unassociated vectors.</returns>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    private static Vector256<float> UnPremultiply(Vector256<float> source, Vector256<float> alpha, float maximum)
+    public static Vector256<float> UnPremultiply(Vector256<float> source, Vector256<float> alpha, float maximum)
     {
         // Each four-lane RGBA group uses its own alpha. The all-ones lanes 3 and 7 select the maximum for alpha itself.
         Vector256<float> alphaMask = Vector256.Create(0, 0, 0, -1, 0, 0, 0, -1).AsSingle();
@@ -1247,14 +1082,14 @@ internal static class Numerics
     /// Divides RGB by alpha and divides alpha by the maximum for four RGBA vectors.
     /// </summary>
     /// <remarks>
-    /// The contract is the contract of <see cref="UnPremultiply(Vector128{float}, Vector128{float}, float)"/>.
+    /// Each pixel follows <see cref="UnPremultiply(Vector128{float}, Vector128{float}, float)"/>.
     /// </remarks>
-    /// <param name="source">The associated vectors, with the alpha lanes equal to <paramref name="alpha"/>.</param>
+    /// <param name="source">The associated RGBA numerators in the requested output units.</param>
     /// <param name="alpha">Each source alpha replicated across its four lanes.</param>
     /// <param name="maximum">The alpha of full opacity.</param>
     /// <returns>The unassociated vectors.</returns>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    private static Vector512<float> UnPremultiply(Vector512<float> source, Vector512<float> alpha, float maximum)
+    public static Vector512<float> UnPremultiply(Vector512<float> source, Vector512<float> alpha, float maximum)
     {
         // Each four-lane RGBA group uses its own alpha. The all-ones lanes 3, 7, 11 and 15 select the maximum for alpha itself.
         Vector512<float> alphaMask = Vector512.Create(0, 0, 0, -1, 0, 0, 0, -1, 0, 0, 0, -1, 0, 0, 0, -1).AsSingle();
@@ -1328,7 +1163,13 @@ internal static class Numerics
     public static Vector256<float> WithW(Vector256<float> value, Vector256<float> w)
     {
         // Lanes 3 and 7 are W. The immediate blend preserves every other lane without arithmetic.
-        return Avx.Blend(value, w, BlendAlphaControl);
+        if (Avx.IsSupported)
+        {
+            return Avx.Blend(value, w, BlendAlphaControl);
+        }
+
+        Vector256<float> mask = Vector256.Create(0, 0, 0, -1, 0, 0, 0, -1).AsSingle();
+        return Vector256.ConditionalSelect(mask, w, value);
     }
 
     /// <summary>
@@ -1370,7 +1211,7 @@ internal static class Numerics
                 Vector128<float> input = Vector128.LoadUnsafe(ref weights, (nuint)i);
                 Vector256<float> pair = Vector256.Create(input, input);
                 Vector512<float> expanded = Vector512.ShuffleNative(Vector512.Create(pair, pair), repeatWeights);
-                nuint offset = (nuint)(uint)i * (nuint)Vector128<float>.Count;
+                nuint offset = (uint)i * (nuint)Vector128<float>.Count;
                 Vector512<float> value = Vector512.LoadUnsafe(ref output, offset);
                 WithW(value, expanded).StoreUnsafe(ref output, offset);
             }
@@ -1390,7 +1231,7 @@ internal static class Numerics
                 Vector128<float> input = Vector64.LoadUnsafe(ref weights, (nuint)i).ToVector128();
                 Vector256<float> pair = Vector256.Create(input, Vector128_.ShuffleNative(input, repeatSecond));
                 Vector256<float> expanded = Vector256_.ShuffleNative(pair, repeatFirst);
-                nuint offset = (nuint)(uint)i * (nuint)Vector128<float>.Count;
+                nuint offset = (uint)i * (nuint)Vector128<float>.Count;
                 Vector256<float> value = Vector256.LoadUnsafe(ref output, offset);
                 WithW(value, expanded).StoreUnsafe(ref output, offset);
             }
@@ -1401,7 +1242,7 @@ internal static class Numerics
             for (; i < destination.Length; i++)
             {
                 // One source value supplies lane 3 of one complete vector. Unaligned access needs no row padding.
-                nuint offset = (nuint)(uint)i * (nuint)Vector128<float>.Count;
+                nuint offset = (uint)i * (nuint)Vector128<float>.Count;
                 Vector128<float> value = Vector128.LoadUnsafe(ref output, offset);
                 WithW(value, Vector128.Create(Unsafe.Add(ref weights, (uint)i))).StoreUnsafe(ref output, offset);
             }
@@ -1433,7 +1274,7 @@ internal static class Numerics
             for (int block = 0; block < count; block++, i += vectorsPerRegister)
             {
                 // Four complete vectors share the same W. The shared selector retains all twelve other component bit patterns.
-                nuint offset = (nuint)(uint)i * (nuint)Vector128<float>.Count;
+                nuint offset = (uint)i * (nuint)Vector128<float>.Count;
                 Vector512<float> value = Vector512.LoadUnsafe(ref output, offset);
                 WithW(value, expanded).StoreUnsafe(ref output, offset);
             }
@@ -1447,7 +1288,7 @@ internal static class Numerics
             for (int block = 0; block < count; block++, i += vectorsPerRegister)
             {
                 // Two complete vectors share W in lanes 3 and 7. Only the selected components are written.
-                nuint offset = (nuint)(uint)i * (nuint)Vector128<float>.Count;
+                nuint offset = (uint)i * (nuint)Vector128<float>.Count;
                 Vector256<float> value = Vector256.LoadUnsafe(ref output, offset);
                 WithW(value, expanded).StoreUnsafe(ref output, offset);
             }
@@ -1458,7 +1299,7 @@ internal static class Numerics
             Vector128<float> expanded = Vector128.Create(w);
             for (; i < destination.Length; i++)
             {
-                nuint offset = (nuint)(uint)i * (nuint)Vector128<float>.Count;
+                nuint offset = (uint)i * (nuint)Vector128<float>.Count;
                 Vector128<float> value = Vector128.LoadUnsafe(ref output, offset);
                 WithW(value, expanded).StoreUnsafe(ref output, offset);
             }
@@ -1625,14 +1466,12 @@ internal static class Numerics
     /// <summary>
     /// Gets the base-two logarithm of a positive value, rounded up: the smallest n with 2^n not less than the value.
     /// </summary>
+    /// <remarks>The bit length of value - 1 gives this logarithm. A value of one gives zero bits.</remarks>
     /// <param name="value">The positive value.</param>
     /// <returns>The rounded-up base-two logarithm.</returns>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public static int Log2Ceiling(ulong value)
-    {
-        // The bit length of value - 1 is the rounded-up logarithm. A value of one gives zero bits.
-        return 64 - BitOperations.LeadingZeroCount(value - 1);
-    }
+        => 64 - BitOperations.LeadingZeroCount(value - 1);
 
     /// <summary>
     /// Tells whether input value is outside of the given range.
@@ -1784,4 +1623,77 @@ internal static class Numerics
     public static nuint Vector512Count<TVector>(this int length)
         where TVector : struct
         => (uint)length / (uint)Vector512<TVector>.Count;
+
+    /// <summary>
+    /// Keeps associated colors between zero and alpha. Preserves the original alpha.
+    /// </summary>
+    private readonly struct ClampRgbToAlphaOperator : IRgbaOperator
+    {
+        /// <inheritdoc/>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public static Vector4 Apply(Vector4 source)
+            => new(
+                ColorNumerics.ClampToFinite(source.X, 0F, source.W),
+                ColorNumerics.ClampToFinite(source.Y, 0F, source.W),
+                ColorNumerics.ClampToFinite(source.Z, 0F, source.W),
+                source.W);
+
+        /// <inheritdoc/>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public static Vector128<float> Apply(Vector128<float> source)
+        {
+            Vector128<float> alpha = Vector128_.ShuffleNative(source, ShuffleAlphaControl);
+
+            // The clamp also bounds W by itself, so select the original W lane to preserve alpha bit-for-bit.
+            Vector128<float> clamped = ColorNumerics.ClampToFinite(source, Vector128<float>.Zero, alpha);
+            return WithW(clamped, source);
+        }
+
+        /// <inheritdoc/>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public static Vector256<float> Apply(Vector256<float> source)
+        {
+            // The shuffle replicates W inside each 128-bit lane, so each pixel uses its own alpha.
+            Vector256<float> alpha = Vector256_.ShuffleNative(source, ShuffleAlphaControl);
+
+            // The clamp also bounds W by itself, so select the original W lanes to preserve alpha bit-for-bit.
+            Vector256<float> clamped = ColorNumerics.ClampToFinite(source, Vector256<float>.Zero, alpha);
+            return WithW(clamped, source);
+        }
+
+        /// <inheritdoc/>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public static Vector512<float> Apply(Vector512<float> source)
+        {
+            // The shuffle replicates W inside each 128-bit lane, so each pixel uses its own alpha.
+            Vector512<float> alpha = Vector512_.ShuffleNative(source, ShuffleAlphaControl);
+
+            // The clamp also bounds W by itself, so select the original W lanes to preserve alpha bit-for-bit.
+            Vector512<float> clamped = ColorNumerics.ClampToFinite(source, Vector512<float>.Zero, alpha);
+            return WithW(clamped, source);
+        }
+    }
+
+    /// <summary>
+    /// Recovers straight RGB for processing. The caller controls the color range.
+    /// </summary>
+    private readonly struct UnboundedUnassociatedAlphaOperator : IRgbaOperator
+    {
+        /// <inheritdoc/>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public static Vector4 Apply(Vector4 source)
+            => UnPremultiply(source, 1F);
+
+        /// <inheritdoc/>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public static Vector128<float> Apply(Vector128<float> source) => UnPremultiply(source);
+
+        /// <inheritdoc/>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public static Vector256<float> Apply(Vector256<float> source) => UnPremultiply(source);
+
+        /// <inheritdoc/>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public static Vector512<float> Apply(Vector512<float> source) => UnPremultiply(source);
+    }
 }

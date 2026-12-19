@@ -84,6 +84,17 @@ public class ConvolutionProcessor : IImageProcessor
     public bool PreserveAlpha { get; }
 
     /// <summary>
+    /// Gets a value indicating whether to limit the filter result to the standard color range.
+    /// The default is <see langword="false"/>.
+    /// </summary>
+    /// <remarks>
+    /// When enabled, alpha stays between zero and one. Each associated color channel
+    /// stays between zero and alpha. With <see cref="PreserveAlpha"/>, the filter
+    /// limits straight color channels to the range from zero to one.
+    /// </remarks>
+    public bool ClampOutput { get; init; }
+
+    /// <summary>
     /// Gets the <see cref="BorderWrappingMode"/> to use when mapping pixels outside the border in the X direction.
     /// </summary>
     public BorderWrappingMode BorderWrapModeX { get; }
@@ -110,7 +121,10 @@ public class ConvolutionProcessor : IImageProcessor
                 source,
                 sourceRectangle,
                 this.BorderWrapModeX,
-                this.BorderWrapModeY);
+                this.BorderWrapModeY)
+            {
+                ClampOutput = this.ClampOutput
+            };
         }
 
         return new ConvolutionProcessor<TPixel>(
@@ -122,6 +136,9 @@ public class ConvolutionProcessor : IImageProcessor
             source,
             sourceRectangle,
             this.BorderWrapModeX,
-            this.BorderWrapModeY);
+            this.BorderWrapModeY)
+        {
+            ClampOutput = this.ClampOutput
+        };
     }
 }

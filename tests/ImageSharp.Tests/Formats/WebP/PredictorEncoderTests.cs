@@ -170,7 +170,7 @@ public class PredictorEncoderTests
     private static Bgra32 ToBgra32<TPixel>(TPixel color)
         where TPixel : unmanaged, IPixel<TPixel>
     {
-        Rgba32 rgba = color.ToRgba32();
+        Rgba32 rgba = PixelOperations<TPixel>.Instance.To<Rgba32>(Configuration.Default, color);
         return new Bgra32(rgba.R, rgba.G, rgba.B, rgba.A);
     }
 

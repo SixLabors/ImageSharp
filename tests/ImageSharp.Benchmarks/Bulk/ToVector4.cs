@@ -18,10 +18,10 @@ public abstract class ToVector4<TPixel>
 
     protected IMemoryOwner<Vector4> Destination { get; set; }
 
-    protected Configuration Configuration => Configuration.Default;
+    protected Configuration Configuration { get; } = Configuration.Default;
 
-    // 7 and 67 end in the 4-element steps and the scalar remainder after the vector loops. 7 and 16 are short rows.
-    [Params(7, 16, 64, 67, 256, 2048)] // 512, 1024
+    // Short rows and rows with a remainder exercise the final SIMD and scalar steps.
+    [Params(7, 16, 64, 67, 256, 2048)]
     public int Count { get; set; }
 
     [GlobalSetup]
@@ -29,6 +29,11 @@ public abstract class ToVector4<TPixel>
     {
         this.Source = this.Configuration.MemoryAllocator.Allocate<TPixel>(this.Count);
         this.Destination = this.Configuration.MemoryAllocator.Allocate<Vector4>(this.Count);
+        PixelOperations<TPixel>.Instance.FromVector4WithoutCompanding(
+            this.Configuration,
+            Vector4Factory.CreateVectors(this.Count),
+            this.Source.GetSpan(),
+            PixelVectorRepresentation.UnassociatedNormalized);
     }
 
     [GlobalCleanup]
@@ -46,7 +51,7 @@ public abstract class ToVector4<TPixel>
 
         for (int i = 0; i < this.Count; i++)
         {
-            d[i] = s[i].ToVector4();
+            d[i] = PixelOperations<TPixel>.Instance.ToVector4(this.Configuration, s[i], PixelVectorRepresentation.Native);
         }
     }
 
@@ -54,5 +59,6 @@ public abstract class ToVector4<TPixel>
     public void PixelOperations_Specialized() => PixelOperations<TPixel>.Instance.ToVector4(
             this.Configuration,
             this.Source.GetSpan(),
-            this.Destination.GetSpan());
+            this.Destination.GetSpan(),
+            PixelVectorRepresentation.Native);
 }

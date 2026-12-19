@@ -80,7 +80,7 @@ public class Bgr24Tests
     [Fact]
     public void FromRgba32()
     {
-        Bgr24 rgb = Bgr24.FromRgba32(new Rgba32(1, 2, 3, 4));
+        Bgr24 rgb = PixelOperations<Bgr24>.Instance.From(Configuration.Default, new Rgba32(1, 2, 3, 4));
 
         Assert.Equal(1, rgb.R);
         Assert.Equal(2, rgb.G);
@@ -96,7 +96,7 @@ public class Bgr24Tests
     [Fact]
     public void FromVector4()
     {
-        Bgr24 rgb = Bgr24.FromVector4(Vec(1, 2, 3, 4));
+        Bgr24 rgb = PixelOperations<Bgr24>.Instance.FromVector4(Configuration.Default, Vec(1, 2, 3, 4), PixelVectorRepresentation.Native);
 
         Assert.Equal(1, rgb.R);
         Assert.Equal(2, rgb.G);
@@ -108,14 +108,14 @@ public class Bgr24Tests
     {
         Bgr24 rgb = new(1, 2, 3);
 
-        Assert.Equal(Vec(1, 2, 3), rgb.ToVector4());
+        Assert.Equal(Vec(1, 2, 3), PixelOperations<Bgr24>.Instance.ToVector4(Configuration.Default, rgb, PixelVectorRepresentation.Native));
     }
 
     [Fact]
     public void Bgr24_FromBgra5551()
     {
         // act
-        Bgr24 bgr = Bgr24.FromBgra5551(new Bgra5551(1f, 1f, 1f, 1f));
+        Bgr24 bgr = PixelOperations<Bgr24>.Instance.From(Configuration.Default, new Bgra5551(ushort.MaxValue));
 
         // assert
         Assert.Equal(255, bgr.R);

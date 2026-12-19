@@ -30,6 +30,16 @@ internal static class CompandingUtilities
     public interface ICompandingCurve
     {
         /// <summary>
+        /// Gets a value indicating whether the curve preserves every component.
+        /// </summary>
+        public static virtual bool IsIdentity => false;
+
+        /// <summary>
+        /// Gets the result range for a pixel conversion that uses this curve.
+        /// </summary>
+        public static virtual PixelColorRange ColorRange => PixelColorRange.Extended;
+
+        /// <summary>
         /// Converts one nonlinear component to a linear component.
         /// </summary>
         /// <param name="value">The nonlinear component.</param>
@@ -357,47 +367,44 @@ internal static class CompandingUtilities
         int i = 0;
 
         // The curve can overflow even when its input is bounded. The operator limits its result before any caller consumes it.
-        // The operator evaluates every register lane. The mask restores the original alpha bits even if its curve result is invalid.
+        // The operator evaluates every register lane. Restore the input alpha after the curve runs.
         // Full-register counts prevent overreads. Each narrower loop starts at the unprocessed color boundary.
         if (Vector512.IsHardwareAccelerated)
         {
             nuint count = (components.Length - i).Vector512Count<float>();
-            Vector512<float> alphaMask = Vector512.Create(0, 0, 0, -1, 0, 0, 0, -1, 0, 0, 0, -1, 0, 0, 0, -1).AsSingle();
 
             // Each register holds four RGBA colors. Restore lanes 3, 7, 11 and 15 from the input to retain alpha.
             for (nuint block = 0; block < count; block++, i += Vector512<float>.Count)
             {
                 Vector512<float> input = Vector512.LoadUnsafe(ref first, (uint)i);
                 Vector512<float> result = TOperator.Invoke(input, in prepared);
-                Vector512.ConditionalSelect(alphaMask, input, result).StoreUnsafe(ref first, (uint)i);
+                Numerics.WithW(result, input).StoreUnsafe(ref first, (uint)i);
             }
         }
 
         if (Vector256.IsHardwareAccelerated)
         {
             nuint count = (components.Length - i).Vector256Count<float>();
-            Vector256<float> alphaMask = Vector256.Create(0, 0, 0, -1, 0, 0, 0, -1).AsSingle();
 
             // Each register holds two RGBA colors. Restore lanes 3 and 7 without a separate pass over alpha.
             for (nuint block = 0; block < count; block++, i += Vector256<float>.Count)
             {
                 Vector256<float> input = Vector256.LoadUnsafe(ref first, (uint)i);
                 Vector256<float> result = TOperator.Invoke(input, in prepared);
-                Vector256.ConditionalSelect(alphaMask, input, result).StoreUnsafe(ref first, (uint)i);
+                Numerics.WithW(result, input).StoreUnsafe(ref first, (uint)i);
             }
         }
 
         if (Vector128.IsHardwareAccelerated)
         {
             nuint count = (components.Length - i).Vector128Count<float>();
-            Vector128<float> alphaMask = Vector128.Create(0, 0, 0, -1).AsSingle();
 
             // Each register holds one complete color. The fourth lane always remains alpha.
             for (nuint block = 0; block < count; block++, i += Vector128<float>.Count)
             {
                 Vector128<float> input = Vector128.LoadUnsafe(ref first, (uint)i);
                 Vector128<float> result = TOperator.Invoke(input, in prepared);
-                Vector128.ConditionalSelect(alphaMask, input, result).StoreUnsafe(ref first, (uint)i);
+                Numerics.WithW(result, input).StoreUnsafe(ref first, (uint)i);
             }
         }
 
@@ -424,11 +431,9 @@ internal static class CompandingUtilities
     {
         if (Vector128.IsHardwareAccelerated)
         {
-            Vector4 result = TOperator.Invoke(value.AsVector128(), in state).AsVector4();
-
-            // Restore alpha after the component operation. Transfer curves apply to RGB, not opacity.
-            result.W = value.W;
-            return result;
+            // Keep the original alpha bits. The curve applies only to RGB.
+            Vector128<float> input = value.AsVector128();
+            return Numerics.WithW(TOperator.Invoke(input, in state), input).AsVector4();
         }
 
         return new Vector4(
@@ -443,6 +448,9 @@ internal static class CompandingUtilities
     /// </summary>
     public readonly struct IdentityCurve : ICompandingCurve
     {
+        /// <inheritdoc/>
+        public static bool IsIdentity => true;
+
         /// <inheritdoc/>
         public static float Expand(float value) => value;
 

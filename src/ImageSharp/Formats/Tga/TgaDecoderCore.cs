@@ -126,7 +126,7 @@ internal sealed class TgaDecoderCore : ImageDecoderCore
         if (colors is not null)
         {
             // The method converts each color map entry to the pixel type one time. The index rows then copy the entries.
-            Color.ToPixel(colors, paletteSpan);
+            Color.ToPixel(colors, paletteSpan, this.configuration);
         }
 
         // The state of the current RLE packet. A packet can continue in the next row. The run pixel holds the one stored pixel of a run-length packet, which
@@ -260,35 +260,40 @@ internal sealed class TgaDecoderCore : ImageDecoderCore
         switch (this.fileHeader.PixelDepth)
         {
             case 8:
-                PixelOperations<TPixel>.Instance.FromL8Bytes(this.configuration, source, destination, count);
+                PixelOperations<TPixel>.Instance.From(this.configuration, MemoryMarshal.Cast<byte, L8>(source)[..count], destination);
                 break;
 
             case 15:
             case 16:
                 if (this.fileHeader.ImageType is TgaImageType.BlackAndWhite or TgaImageType.RleBlackAndWhite)
                 {
-                    // Without alpha bits, the second byte is not alpha, so each pixel is opaque.
+                    // La16 reads alpha from the high byte. Without an alpha channel, the decoder sets this byte to 255.
                     if (!this.hasAlpha)
                     {
                         SetAlphaBits16(source, 0xFF00);
                     }
 
-                    PixelOperations<TPixel>.Instance.FromLa16Bytes(this.configuration, source, destination, count);
+                    PixelOperations<TPixel>.Instance.From(this.configuration, MemoryMarshal.Cast<byte, La16>(source)[..count], destination);
                 }
                 else
                 {
+                    // Both 15-bit and 16-bit colors occupy two bytes. Without a declared alpha bit,
+                    // the high bit is unused. The decoder sets it so that Bgra5551 represents an opaque pixel.
                     if (!this.hasAlpha)
                     {
                         SetAlphaBits16(source, 0x8000);
                     }
 
-                    PixelOperations<TPixel>.Instance.FromBgra5551Bytes(this.configuration, source, destination, count);
+                    PixelOperations<TPixel>.Instance.From(
+                        this.configuration,
+                        MemoryMarshal.Cast<byte, Bgra5551>(source)[..count],
+                        destination);
                 }
 
                 break;
 
             case 24:
-                PixelOperations<TPixel>.Instance.FromBgr24Bytes(this.configuration, source, destination, count);
+                PixelOperations<TPixel>.Instance.From(this.configuration, MemoryMarshal.Cast<byte, Bgr24>(source)[..count], destination);
                 break;
 
             default:
@@ -300,7 +305,7 @@ internal sealed class TgaDecoderCore : ImageDecoderCore
                     TensorPrimitives.BitwiseOr(values, 0xFF000000u, values);
                 }
 
-                PixelOperations<TPixel>.Instance.FromBgra32Bytes(this.configuration, source, destination, count);
+                PixelOperations<TPixel>.Instance.From(this.configuration, MemoryMarshal.Cast<byte, Bgra32>(source)[..count], destination);
                 break;
         }
     }

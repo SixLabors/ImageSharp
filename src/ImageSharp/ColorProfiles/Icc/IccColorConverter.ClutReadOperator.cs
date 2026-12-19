@@ -19,14 +19,14 @@ internal static partial class IccColorConverter
         /// <summary>
         /// Gets the sample divisor: the integer maximum code, or one for float samples.
         /// </summary>
-        static abstract float Divisor { get; }
+        public static abstract float Divisor { get; }
 
         /// <summary>
         /// Reads one node as unnormalized component codes.
         /// </summary>
         /// <param name="index">The node index within the validated grid.</param>
         /// <returns>The node's components, with unused components set to zero.</returns>
-        Vector4 Read(int index);
+        public Vector4 Read(int index);
 
         /// <summary>
         /// Reads 4 nodes as unnormalized component planes.
@@ -36,7 +36,7 @@ internal static partial class IccColorConverter
         /// <param name="y">The second component codes.</param>
         /// <param name="z">The third component codes.</param>
         /// <param name="w">The fourth component codes.</param>
-        void Read(Vector128<int> indices, out Vector128<float> x, out Vector128<float> y, out Vector128<float> z, out Vector128<float> w);
+        public void Read(Vector128<int> indices, out Vector128<float> x, out Vector128<float> y, out Vector128<float> z, out Vector128<float> w);
 
         /// <summary>
         /// Reads 8 nodes as unnormalized component planes.
@@ -46,7 +46,7 @@ internal static partial class IccColorConverter
         /// <param name="y">The second component codes.</param>
         /// <param name="z">The third component codes.</param>
         /// <param name="w">The fourth component codes.</param>
-        void Read(Vector256<int> indices, out Vector256<float> x, out Vector256<float> y, out Vector256<float> z, out Vector256<float> w);
+        public void Read(Vector256<int> indices, out Vector256<float> x, out Vector256<float> y, out Vector256<float> z, out Vector256<float> w);
 
         /// <summary>
         /// Reads 16 nodes as unnormalized component planes.
@@ -56,7 +56,7 @@ internal static partial class IccColorConverter
         /// <param name="y">The second component codes.</param>
         /// <param name="z">The third component codes.</param>
         /// <param name="w">The fourth component codes.</param>
-        void Read(Vector512<int> indices, out Vector512<float> x, out Vector512<float> y, out Vector512<float> z, out Vector512<float> w);
+        public void Read(Vector512<int> indices, out Vector512<float> x, out Vector512<float> y, out Vector512<float> z, out Vector512<float> w);
     }
 
     /// <summary>
@@ -83,7 +83,7 @@ internal static partial class IccColorConverter
             this.stride = count * sizeof(byte);
 
             // Byte order determines which end of the loaded word contains the first component.
-            // Skip the leading padding; subsequent components move by one sample in that byte order.
+            // Skip the leading padding. Each subsequent shift moves by one sample in that byte order.
             this.firstShift = BitConverter.IsLittleEndian ? padding * 8 : 32 - ((padding + sizeof(byte)) * 8);
         }
 
@@ -93,7 +93,8 @@ internal static partial class IccColorConverter
         /// <inheritdoc/>
         public Vector4 Read(int index)
         {
-            // The leading padding lets a complete word end at this node's last component, including the final node.
+            // The data starts before the first sample. The offset advances by the node size,
+            // so each unaligned read ends at the last sample of the selected node.
             uint packed = Unsafe.ReadUnaligned<uint>(ref Unsafe.Add(ref this.data, (nuint)(uint)index * (uint)this.stride));
             int direction = BitConverter.IsLittleEndian ? SampleBits : -SampleBits;
 
@@ -110,7 +111,9 @@ internal static partial class IccColorConverter
         {
             Vector128<int> offsets = indices * Vector128.Create(this.stride);
 
-            // One four-byte gather supplies every component of each node. Padding supplies the unused leading bytes.
+            // Each lane reads four bytes ending at the last component of one node.
+            // For short nodes, ignore the preceding bytes. These bytes can belong to
+            // the previous node or to the padding before the first node.
             Vector128<uint> packed = Vector128_.Gather(ref this.data, offsets).AsUInt32();
             Vector128<uint> mask = Vector128.Create((uint)byte.MaxValue);
             int direction = BitConverter.IsLittleEndian ? SampleBits : -SampleBits;
@@ -126,7 +129,9 @@ internal static partial class IccColorConverter
         {
             Vector256<int> offsets = indices * Vector256.Create(this.stride);
 
-            // One four-byte gather supplies every component of each node. Padding supplies the unused leading bytes.
+            // Each lane reads four bytes ending at the last component of one node.
+            // For short nodes, ignore the preceding bytes. These bytes can belong to
+            // the previous node or to the padding before the first node.
             Vector256<uint> packed = Vector256_.Gather(ref this.data, offsets).AsUInt32();
             Vector256<uint> mask = Vector256.Create((uint)byte.MaxValue);
             int direction = BitConverter.IsLittleEndian ? SampleBits : -SampleBits;
@@ -142,7 +147,9 @@ internal static partial class IccColorConverter
         {
             Vector512<int> offsets = indices * Vector512.Create(this.stride);
 
-            // One four-byte gather supplies every component of each node. Padding supplies the unused leading bytes.
+            // Each lane reads four bytes ending at the last component of one node.
+            // For short nodes, ignore the preceding bytes. These bytes can belong to
+            // the previous node or to the padding before the first node.
             Vector512<uint> packed = Vector512_.Gather(ref this.data, offsets).AsUInt32();
             Vector512<uint> mask = Vector512.Create((uint)byte.MaxValue);
             int direction = BitConverter.IsLittleEndian ? SampleBits : -SampleBits;
@@ -178,7 +185,7 @@ internal static partial class IccColorConverter
             this.stride = count * sizeof(ushort);
 
             // Byte order determines which end of the loaded word contains the first component.
-            // Skip the leading padding; subsequent components move by one sample in that byte order.
+            // Skip the leading padding. Each subsequent shift moves by one sample in that byte order.
             this.firstShift = BitConverter.IsLittleEndian ? padding * 8 : 64 - ((padding + sizeof(ushort)) * 8);
             this.padding = padding;
         }
@@ -189,7 +196,8 @@ internal static partial class IccColorConverter
         /// <inheritdoc/>
         public Vector4 Read(int index)
         {
-            // The leading padding lets a complete word end at this node's last component, including the final node.
+            // The data starts before the first sample. The offset advances by the node size,
+            // so each unaligned read ends at the last sample of the selected node.
             ulong packed = Unsafe.ReadUnaligned<ulong>(ref Unsafe.Add(ref this.data, (nuint)(uint)index * (uint)this.stride));
             int direction = BitConverter.IsLittleEndian ? SampleBits : -SampleBits;
 
@@ -207,9 +215,10 @@ internal static partial class IccColorConverter
             Vector128<int> offsets = indices * Vector128.Create(this.stride);
             Vector128<uint> mask = Vector128.Create((uint)ushort.MaxValue);
 
-            // Each gather reads two adjacent 16-bit components into one 32-bit lane. For three-channel nodes,
-            // the second word overlaps the first at the middle component and ends at the node's last byte.
-            // One-channel nodes use the preceding padding; no gather reads beyond the owned storage.
+            // Each 32-bit lane holds two adjacent samples. For three components, the
+            // first read gives [X, Y] and the second gives [Y, Z]. Select Z from the
+            // second half so the last read ends at the last sample of the node.
+            // For one component, read the preceding two bytes and X, then select only X.
             int firstOffset = this.count == 1 ? sizeof(uint) : this.padding;
             Vector128<uint> first = Vector128_.Gather(ref Unsafe.Add(ref this.data, firstOffset), offsets).AsUInt32();
             int firstShift = this.count == 1 ? (BitConverter.IsLittleEndian ? 16 : 0) : (BitConverter.IsLittleEndian ? 0 : 16);
@@ -238,9 +247,10 @@ internal static partial class IccColorConverter
             Vector256<int> offsets = indices * Vector256.Create(this.stride);
             Vector256<uint> mask = Vector256.Create((uint)ushort.MaxValue);
 
-            // Each gather reads two adjacent 16-bit components into one 32-bit lane. For three-channel nodes,
-            // the second word overlaps the first at the middle component and ends at the node's last byte.
-            // One-channel nodes use the preceding padding; no gather reads beyond the owned storage.
+            // Each 32-bit lane holds two adjacent samples. For three components, the
+            // first read gives [X, Y] and the second gives [Y, Z]. Select Z from the
+            // second half so the last read ends at the last sample of the node.
+            // For one component, read the preceding two bytes and X, then select only X.
             int firstOffset = this.count == 1 ? sizeof(uint) : this.padding;
             Vector256<uint> first = Vector256_.Gather(ref Unsafe.Add(ref this.data, firstOffset), offsets).AsUInt32();
             int firstShift = this.count == 1 ? (BitConverter.IsLittleEndian ? 16 : 0) : (BitConverter.IsLittleEndian ? 0 : 16);
@@ -269,9 +279,10 @@ internal static partial class IccColorConverter
             Vector512<int> offsets = indices * Vector512.Create(this.stride);
             Vector512<uint> mask = Vector512.Create((uint)ushort.MaxValue);
 
-            // Each gather reads two adjacent 16-bit components into one 32-bit lane. For three-channel nodes,
-            // the second word overlaps the first at the middle component and ends at the node's last byte.
-            // One-channel nodes use the preceding padding; no gather reads beyond the owned storage.
+            // Each 32-bit lane holds two adjacent samples. For three components, the
+            // first read gives [X, Y] and the second gives [Y, Z]. Select Z from the
+            // second half so the last read ends at the last sample of the node.
+            // For one component, read the preceding two bytes and X, then select only X.
             int firstOffset = this.count == 1 ? sizeof(uint) : this.padding;
             Vector512<uint> first = Vector512_.Gather(ref Unsafe.Add(ref this.data, firstOffset), offsets).AsUInt32();
             int firstShift = this.count == 1 ? (BitConverter.IsLittleEndian ? 16 : 0) : (BitConverter.IsLittleEndian ? 0 : 16);

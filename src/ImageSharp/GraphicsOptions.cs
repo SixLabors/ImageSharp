@@ -11,15 +11,15 @@ namespace SixLabors.ImageSharp;
 /// </summary>
 public class GraphicsOptions : IDeepCloneable<GraphicsOptions>
 {
-    private float blendPercentage = 1F;
-
     /// <summary>
     /// Initializes a new instance of the <see cref="GraphicsOptions"/> class.
     /// </summary>
-    public GraphicsOptions()
-    {
-    }
+    public GraphicsOptions() => this.BlendPercentage = 1F;
 
+    /// <summary>
+    /// Initializes a new instance of the <see cref="GraphicsOptions"/> class with a copy of the specified options.
+    /// </summary>
+    /// <param name="source">The options to copy.</param>
     private GraphicsOptions(GraphicsOptions source)
     {
         this.AlphaCompositionMode = source.AlphaCompositionMode;
@@ -27,29 +27,28 @@ public class GraphicsOptions : IDeepCloneable<GraphicsOptions>
         this.ArithmeticBlend = source.ArithmeticBlend;
         this.BlendPercentage = source.BlendPercentage;
         this.ColorBlendingMode = source.ColorBlendingMode;
+        this.Compand = source.Compand;
     }
 
     /// <summary>
-    /// Gets or sets a value indicating whether antialiasing should be applied.
-    /// When <see langword="true"/>, edges are rendered with smooth sub-pixel coverage.
-    /// When <see langword="false"/>, coverage is snapped to binary (fully opaque or fully transparent).
-    /// Defaults to <see langword="true"/>.
+    /// Gets or sets a value indicating whether to use antialiasing.
+    /// If true, edge pixels can have partial coverage. If false, each pixel has full coverage or no coverage.
+    /// The default is <see langword="true"/>.
     /// </summary>
     public bool Antialias { get; set; } = true;
 
     /// <summary>
     /// Gets or sets the blending percentage applied to the drawing operation.
-    /// A value of <c>1.0</c> applies the operation at full strength; <c>0.0</c> makes it invisible.
-    /// Valid range is 0 to 1. Defaults to <c>1.0F</c>.
+    /// The source weight ranges from 0 to 1. The default is 1.
+    /// The blend mode and alpha composition mode determine the result.
     /// </summary>
     public float BlendPercentage
     {
-        get => this.blendPercentage;
-
+        get;
         set
         {
             Guard.MustBeBetweenOrEqualTo(value, 0F, 1F, nameof(this.BlendPercentage));
-            this.blendPercentage = value;
+            field = value;
         }
     }
 
@@ -72,6 +71,12 @@ public class GraphicsOptions : IDeepCloneable<GraphicsOptions>
     /// Defaults to <see langword="null"/>.
     /// </summary>
     public ArithmeticBlend? ArithmeticBlend { get; set; }
+
+    /// <summary>
+    /// Gets or sets a value indicating whether processors and blenders expand sRGB color channels to linear RGB and
+    /// compress them back to sRGB. The default value is <see langword="false"/>.
+    /// </summary>
+    public bool Compand { get; set; }
 
     /// <inheritdoc/>
     public GraphicsOptions DeepClone() => new(this);

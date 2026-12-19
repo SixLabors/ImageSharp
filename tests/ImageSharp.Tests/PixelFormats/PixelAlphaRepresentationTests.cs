@@ -6,7 +6,6 @@ using System.Runtime.Intrinsics;
 using SixLabors.ImageSharp.ColorProfiles.Companding;
 using SixLabors.ImageSharp.PixelFormats;
 using SixLabors.ImageSharp.Processing;
-using SixLabors.ImageSharp.Tests;
 using SixLabors.ImageSharp.Tests.TestUtilities;
 
 namespace SixLabors.ImageSharp.Tests.PixelFormats;
@@ -39,8 +38,15 @@ public abstract class PixelAlphaRepresentationTests<TPixel>
         foreach (Vector4 unassociated in UnassociatedScaledVectors)
         {
             Vector4 associated = Associate(unassociated);
-            TPixel fromUnassociated = TPixel.FromUnassociatedScaledVector4(unassociated);
-            TPixel fromAssociated = TPixel.FromAssociatedScaledVector4(associated);
+            TPixel fromUnassociated = PixelOperations<TPixel>.Instance.FromVector4(
+                Configuration.Default,
+                unassociated,
+                PixelVectorRepresentation.UnassociatedNormalized);
+
+            TPixel fromAssociated = PixelOperations<TPixel>.Instance.FromVector4(
+                Configuration.Default,
+                associated,
+                PixelVectorRepresentation.AssociatedNormalized);
 
             Assert.Equal(fromUnassociated, fromAssociated);
         }
@@ -51,10 +57,17 @@ public abstract class PixelAlphaRepresentationTests<TPixel>
     {
         foreach (Vector4 source in UnassociatedScaledVectors)
         {
-            TPixel pixel = TPixel.FromUnassociatedScaledVector4(source);
-            Vector4 unassociatedScaled = pixel.ToUnassociatedScaledVector4();
+            TPixel pixel = PixelOperations<TPixel>.Instance.FromVector4(Configuration.Default, source, PixelVectorRepresentation.UnassociatedNormalized);
+            Vector4 unassociatedScaled = PixelOperations<TPixel>.Instance.ToVector4(
+                Configuration.Default,
+                pixel,
+                PixelVectorRepresentation.UnassociatedNormalized);
+
             Vector4 expectedAssociatedScaled = Associate(unassociatedScaled);
-            Vector4 actualAssociatedScaled = pixel.ToAssociatedScaledVector4();
+            Vector4 actualAssociatedScaled = PixelOperations<TPixel>.Instance.ToVector4(
+                Configuration.Default,
+                pixel,
+                PixelVectorRepresentation.AssociatedNormalized);
 
             if (typeof(TPixel) == typeof(NormalizedByte4P))
             {
@@ -70,12 +83,14 @@ public abstract class PixelAlphaRepresentationTests<TPixel>
 
             Assert.Equal(BitConverter.SingleToInt32Bits(expectedAssociatedScaled.W), BitConverter.SingleToInt32Bits(actualAssociatedScaled.W));
 
-            Vector4 unassociatedNative = pixel.ToUnassociatedVector4();
+            Vector4 unassociatedNative = PixelOperations<TPixel>.Instance.ToVector4(Configuration.Default, pixel, PixelVectorRepresentation.Unassociated);
 
             if (unassociatedNative == unassociatedScaled)
             {
                 // Native-equals-scaled formats use the same independent oracle; affine-native formats are verified by AffineNativeAlphaRepresentationTests.
-                AlphaRepresentationTestAssertions.EqualWithinOneUlp(expectedAssociatedScaled, pixel.ToAssociatedVector4());
+                AlphaRepresentationTestAssertions.EqualWithinOneUlp(
+                    expectedAssociatedScaled,
+                    PixelOperations<TPixel>.Instance.ToVector4(Configuration.Default, pixel, PixelVectorRepresentation.Associated));
             }
         }
     }
@@ -96,9 +111,9 @@ public abstract class PixelAlphaRepresentationTests<TPixel>
 
         TPixel[] expected =
         [
-            TPixel.FromUnassociatedScaledVector4(unassociated),
-            TPixel.FromUnassociatedScaledVector4(new Vector4(1F, .5F, 0F, 1F)),
-            TPixel.FromUnassociatedScaledVector4(new Vector4(1F, .5F, 0F, 1F))
+            PixelOperations<TPixel>.Instance.FromVector4(Configuration.Default, unassociated, PixelVectorRepresentation.UnassociatedNormalized),
+            PixelOperations<TPixel>.Instance.FromVector4(Configuration.Default, new Vector4(1F, .5F, 0F, 1F), PixelVectorRepresentation.UnassociatedNormalized),
+            PixelOperations<TPixel>.Instance.FromVector4(Configuration.Default, new Vector4(1F, .5F, 0F, 1F), PixelVectorRepresentation.UnassociatedNormalized)
         ];
 
         PixelTypeInfo pixelInfo = TPixel.GetPixelTypeInfo();
@@ -106,8 +121,16 @@ public abstract class PixelAlphaRepresentationTests<TPixel>
         {
             // Associated floating-point destinations bound each component without undoing association.
             // Native packing supplies only the destination's storage rounding for these explicit bounded values.
-            expected[0] = TPixel.FromAssociatedVector4(new Vector4(inputs[0].X, inputs[0].Y, inputs[0].Z, 1F));
-            expected[1] = TPixel.FromAssociatedVector4(new Vector4(65504F, 65504F, 0F, 1F));
+            expected[0] = PixelOperations<TPixel>.Instance.FromVector4(
+                Configuration.Default,
+                new Vector4(inputs[0].X, inputs[0].Y, inputs[0].Z, 1F),
+                PixelVectorRepresentation.Associated);
+
+            expected[1] = PixelOperations<TPixel>.Instance.FromVector4(
+                Configuration.Default,
+                new Vector4(65504F, 65504F, 0F, 1F),
+                PixelVectorRepresentation.Associated);
+
             expected[2] = expected[1];
         }
 
@@ -117,11 +140,13 @@ public abstract class PixelAlphaRepresentationTests<TPixel>
         for (int i = 0; i < source.Length; i++)
         {
             source[i] = inputs[i % inputs.Length];
-            Assert.Equal(expected[i % expected.Length], TPixel.FromAssociatedScaledVector4(source[i]));
+            Assert.Equal(
+                expected[i % expected.Length],
+                PixelOperations<TPixel>.Instance.FromVector4(Configuration.Default, source[i], PixelVectorRepresentation.AssociatedNormalized));
         }
 
         // Mixed SIMD groups and a scalar tail must follow the same destination rules as the single-pixel API.
-        PixelOperations<TPixel>.Instance.FromAssociatedScaledVector4Destructive(Configuration.Default, source, destination);
+        PixelOperations<TPixel>.Instance.FromVector4(Configuration.Default, source, destination, PixelVectorRepresentation.AssociatedNormalized);
 
         for (int i = 0; i < destination.Length; i++)
         {
@@ -134,16 +159,31 @@ public abstract class PixelAlphaRepresentationTests<TPixel>
     {
         foreach (Vector4 source in UnassociatedScaledVectors)
         {
-            TPixel pixel = TPixel.FromUnassociatedScaledVector4(source);
-            TPixel fromUnassociated = TPixel.FromUnassociatedVector4(pixel.ToUnassociatedVector4());
-            TPixel fromAssociated = TPixel.FromAssociatedVector4(pixel.ToAssociatedVector4());
+            TPixel pixel = PixelOperations<TPixel>.Instance.FromVector4(Configuration.Default, source, PixelVectorRepresentation.UnassociatedNormalized);
+            TPixel fromUnassociated = PixelOperations<TPixel>.Instance.FromVector4(
+                Configuration.Default,
+                PixelOperations<TPixel>.Instance.ToVector4(
+                    Configuration.Default,
+                    pixel,
+                    PixelVectorRepresentation.Unassociated),
+                PixelVectorRepresentation.Unassociated);
+
+            TPixel fromAssociated = PixelOperations<TPixel>.Instance.FromVector4(
+                Configuration.Default,
+                PixelOperations<TPixel>.Instance.ToVector4(
+                    Configuration.Default,
+                    pixel,
+                    PixelVectorRepresentation.Associated),
+                PixelVectorRepresentation.Associated);
 
             Assert.Equal(pixel, fromUnassociated);
 
-            if (pixel.ToUnassociatedScaledVector4().W == 0F)
+            if (PixelOperations<TPixel>.Instance.ToVector4(Configuration.Default, pixel, PixelVectorRepresentation.UnassociatedNormalized).W == 0F)
             {
                 // Associated color cannot encode hidden RGB at zero alpha. The round trip must therefore produce the format's transparent black value.
-                Assert.Equal(TPixel.FromUnassociatedScaledVector4(Vector4.Zero), fromAssociated);
+                Assert.Equal(
+                    PixelOperations<TPixel>.Instance.FromVector4(Configuration.Default, Vector4.Zero, PixelVectorRepresentation.UnassociatedNormalized),
+                    fromAssociated);
             }
             else
             {
@@ -159,27 +199,32 @@ public abstract class PixelAlphaRepresentationTests<TPixel>
 
         foreach (Vector4 source in UnassociatedScaledVectors)
         {
-            TPixel pixel = TPixel.FromUnassociatedScaledVector4(source);
+            TPixel pixel = PixelOperations<TPixel>.Instance.FromVector4(Configuration.Default, source, PixelVectorRepresentation.UnassociatedNormalized);
             Vector4 expectedNative = alphaRepresentation == PixelAlphaRepresentation.Associated
-                ? pixel.ToAssociatedVector4()
-                : pixel.ToUnassociatedVector4();
+                ? PixelOperations<TPixel>.Instance.ToVector4(Configuration.Default, pixel, PixelVectorRepresentation.Associated)
+                : PixelOperations<TPixel>.Instance.ToVector4(Configuration.Default, pixel, PixelVectorRepresentation.Unassociated);
 
             Vector4 expectedScaled = alphaRepresentation == PixelAlphaRepresentation.Associated
-                ? pixel.ToAssociatedScaledVector4()
-                : pixel.ToUnassociatedScaledVector4();
+                ? PixelOperations<TPixel>.Instance.ToVector4(Configuration.Default, pixel, PixelVectorRepresentation.AssociatedNormalized)
+                : PixelOperations<TPixel>.Instance.ToVector4(Configuration.Default, pixel, PixelVectorRepresentation.UnassociatedNormalized);
 
             TPixel expectedFromNative = alphaRepresentation == PixelAlphaRepresentation.Associated
-                ? TPixel.FromAssociatedVector4(expectedNative)
-                : TPixel.FromUnassociatedVector4(expectedNative);
+                ? PixelOperations<TPixel>.Instance.FromVector4(Configuration.Default, expectedNative, PixelVectorRepresentation.Associated)
+                : PixelOperations<TPixel>.Instance.FromVector4(Configuration.Default, expectedNative, PixelVectorRepresentation.Unassociated);
 
             TPixel expectedFromScaled = alphaRepresentation == PixelAlphaRepresentation.Associated
-                ? TPixel.FromAssociatedScaledVector4(expectedScaled)
-                : TPixel.FromUnassociatedScaledVector4(expectedScaled);
+                ? PixelOperations<TPixel>.Instance.FromVector4(Configuration.Default, expectedScaled, PixelVectorRepresentation.AssociatedNormalized)
+                : PixelOperations<TPixel>.Instance.FromVector4(Configuration.Default, expectedScaled, PixelVectorRepresentation.UnassociatedNormalized);
 
-            Assert.Equal(expectedNative, pixel.ToVector4());
-            Assert.Equal(expectedScaled, pixel.ToScaledVector4());
-            Assert.Equal(expectedFromNative, TPixel.FromVector4(expectedNative));
-            Assert.Equal(expectedFromScaled, TPixel.FromScaledVector4(expectedScaled));
+            Assert.Equal(expectedNative, PixelOperations<TPixel>.Instance.ToVector4(Configuration.Default, pixel, PixelVectorRepresentation.Native));
+            Assert.Equal(expectedScaled, PixelOperations<TPixel>.Instance.ToVector4(Configuration.Default, pixel, PixelVectorRepresentation.Normalized));
+            Assert.Equal(
+                expectedFromNative,
+                PixelOperations<TPixel>.Instance.FromVector4(Configuration.Default, expectedNative, PixelVectorRepresentation.Native));
+
+            Assert.Equal(
+                expectedFromScaled,
+                PixelOperations<TPixel>.Instance.FromVector4(Configuration.Default, expectedScaled, PixelVectorRepresentation.Normalized));
         }
     }
 
@@ -192,56 +237,65 @@ public abstract class PixelAlphaRepresentationTests<TPixel>
         for (int i = 0; i < pixels.Length; i++)
         {
             Vector4 source = UnassociatedScaledVectors[i % UnassociatedScaledVectors.Length];
-            pixels[i] = TPixel.FromUnassociatedScaledVector4(source);
+            pixels[i] = PixelOperations<TPixel>.Instance.FromVector4(Configuration.Default, source, PixelVectorRepresentation.UnassociatedNormalized);
         }
 
         AssertBulkToMatchesScalar(
             pixels,
-            static pixel => pixel.ToUnassociatedVector4(),
-            static (operations, source, destination) => operations.ToUnassociatedVector4(Configuration.Default, source, destination));
+            static pixel => PixelOperations<TPixel>.Instance.ToVector4(Configuration.Default, pixel, PixelVectorRepresentation.Unassociated),
+            static (
+                operations,
+                source,
+                destination) => operations.ToVector4(Configuration.Default, source, destination, PixelVectorRepresentation.Unassociated));
 
         AssertBulkToMatchesScalar(
             pixels,
-            static pixel => pixel.ToAssociatedVector4(),
-            static (operations, source, destination) => operations.ToAssociatedVector4(Configuration.Default, source, destination));
+            static pixel => PixelOperations<TPixel>.Instance.ToVector4(Configuration.Default, pixel, PixelVectorRepresentation.Associated),
+            static (operations, source, destination) => operations.ToVector4(Configuration.Default, source, destination, PixelVectorRepresentation.Associated));
 
         AssertBulkToMatchesScalar(
             pixels,
-            static pixel => pixel.ToUnassociatedScaledVector4(),
-            static (operations, source, destination) => operations.ToUnassociatedScaledVector4(Configuration.Default, source, destination));
+            static pixel => PixelOperations<TPixel>.Instance.ToVector4(Configuration.Default, pixel, PixelVectorRepresentation.UnassociatedNormalized),
+            static (
+                operations,
+                source,
+                destination) => operations.ToVector4(Configuration.Default, source, destination, PixelVectorRepresentation.UnassociatedNormalized));
 
         AssertBulkToMatchesScalar(
             pixels,
-            static pixel => pixel.ToAssociatedScaledVector4(),
-            static (operations, source, destination) => operations.ToAssociatedScaledVector4(Configuration.Default, source, destination));
+            static pixel => PixelOperations<TPixel>.Instance.ToVector4(Configuration.Default, pixel, PixelVectorRepresentation.AssociatedNormalized),
+            static (
+                operations,
+                source,
+                destination) => operations.ToVector4(Configuration.Default, source, destination, PixelVectorRepresentation.AssociatedNormalized));
 
         AssertBulkFromMatchesScalar(
             pixels,
-            static pixel => pixel.ToUnassociatedVector4(),
-            static vector => TPixel.FromUnassociatedVector4(vector),
+            static pixel => PixelOperations<TPixel>.Instance.ToVector4(Configuration.Default, pixel, PixelVectorRepresentation.Unassociated),
+            static vector => PixelOperations<TPixel>.Instance.FromVector4(Configuration.Default, vector, PixelVectorRepresentation.Unassociated),
             static (operations, source, destination) =>
-                operations.FromUnassociatedVector4Destructive(Configuration.Default, source, destination));
+                operations.FromVector4(Configuration.Default, source, destination, PixelVectorRepresentation.Unassociated));
 
         AssertBulkFromMatchesScalar(
             pixels,
-            static pixel => pixel.ToAssociatedVector4(),
-            static vector => TPixel.FromAssociatedVector4(vector),
+            static pixel => PixelOperations<TPixel>.Instance.ToVector4(Configuration.Default, pixel, PixelVectorRepresentation.Associated),
+            static vector => PixelOperations<TPixel>.Instance.FromVector4(Configuration.Default, vector, PixelVectorRepresentation.Associated),
             static (operations, source, destination) =>
-                operations.FromAssociatedVector4Destructive(Configuration.Default, source, destination));
+                operations.FromVector4(Configuration.Default, source, destination, PixelVectorRepresentation.Associated));
 
         AssertBulkFromMatchesScalar(
             pixels,
-            static pixel => pixel.ToUnassociatedScaledVector4(),
-            static vector => TPixel.FromUnassociatedScaledVector4(vector),
+            static pixel => PixelOperations<TPixel>.Instance.ToVector4(Configuration.Default, pixel, PixelVectorRepresentation.UnassociatedNormalized),
+            static vector => PixelOperations<TPixel>.Instance.FromVector4(Configuration.Default, vector, PixelVectorRepresentation.UnassociatedNormalized),
             static (operations, source, destination) =>
-                operations.FromUnassociatedScaledVector4Destructive(Configuration.Default, source, destination));
+                operations.FromVector4(Configuration.Default, source, destination, PixelVectorRepresentation.UnassociatedNormalized));
 
         AssertBulkFromMatchesScalar(
             pixels,
-            static pixel => pixel.ToAssociatedScaledVector4(),
-            static vector => TPixel.FromAssociatedScaledVector4(vector),
+            static pixel => PixelOperations<TPixel>.Instance.ToVector4(Configuration.Default, pixel, PixelVectorRepresentation.AssociatedNormalized),
+            static vector => PixelOperations<TPixel>.Instance.FromVector4(Configuration.Default, vector, PixelVectorRepresentation.AssociatedNormalized),
             static (operations, source, destination) =>
-                operations.FromAssociatedScaledVector4Destructive(Configuration.Default, source, destination));
+                operations.FromVector4(Configuration.Default, source, destination, PixelVectorRepresentation.AssociatedNormalized));
     }
 
     [Fact]
@@ -256,15 +310,15 @@ public abstract class PixelAlphaRepresentationTests<TPixel>
 
         AssertBulkFromMatchesScalar(
             OutOfRangeUnassociatedScaledVectors,
-            static vector => TPixel.FromUnassociatedScaledVector4(vector),
+            static vector => PixelOperations<TPixel>.Instance.FromVector4(Configuration.Default, vector, PixelVectorRepresentation.UnassociatedNormalized),
             static (operations, source, destination) =>
-                operations.FromUnassociatedScaledVector4Destructive(Configuration.Default, source, destination));
+                operations.FromVector4(Configuration.Default, source, destination, PixelVectorRepresentation.UnassociatedNormalized));
 
         AssertBulkFromMatchesScalar(
             associated,
-            static vector => TPixel.FromAssociatedScaledVector4(vector),
+            static vector => PixelOperations<TPixel>.Instance.FromVector4(Configuration.Default, vector, PixelVectorRepresentation.AssociatedNormalized),
             static (operations, source, destination) =>
-                operations.FromAssociatedScaledVector4Destructive(Configuration.Default, source, destination));
+                operations.FromVector4(Configuration.Default, source, destination, PixelVectorRepresentation.AssociatedNormalized));
     }
 
     [Theory]
@@ -280,12 +334,13 @@ public abstract class PixelAlphaRepresentationTests<TPixel>
 
         for (int i = 0; i < pixels.Length; i++)
         {
-            pixels[i] = TPixel.FromUnassociatedScaledVector4(UnassociatedScaledVectors[i % UnassociatedScaledVectors.Length]);
+            pixels[i] = PixelOperations<TPixel>.Instance.FromVector4(
+                Configuration.Default, UnassociatedScaledVectors[i % UnassociatedScaledVectors.Length], PixelVectorRepresentation.UnassociatedNormalized);
         }
 
         // The row-processing API owns transfer-function conversion; these options describe its vector range and alpha contract.
-        PixelConversionModifiers modifiers = PixelConversionModifiers.SRgbCompand
-            | (scaled ? PixelConversionModifiers.Scale : PixelConversionModifiers.None)
+        PixelConversionModifiers modifiers = PixelConversionModifiers.SRgbCompand |
+            (scaled ? PixelConversionModifiers.Normalize : PixelConversionModifiers.None)
             | (associated ? PixelConversionModifiers.Premultiply : PixelConversionModifiers.UnPremultiply);
 
         using Image<TPixel> image = new(length, 1);
@@ -305,36 +360,52 @@ public abstract class PixelAlphaRepresentationTests<TPixel>
             },
             modifiers));
 
-        // This test checks row-processing order and alpha handling. Use the scalar companding API with the same
-        // requested precision and range. Separate formula tests check accuracy; table and direct results can pack differently.
+        // This test checks row-processing order and alpha handling. Scaled rows verify against the direct companding
+        // formula; native-range rows verify against companded PixelOperations so sRGB companding runs in [0, 1] space
+        // before native-range mapping.
         PixelTypeInfo pixelInfo = TPixel.GetPixelTypeInfo();
+        Configuration companded = Configuration.Default.Clone();
+        companded.SetGraphicsOptions(options => options.Compand = true);
 
         for (int i = 0; i < pixels.Length; i++)
         {
-            Vector4 expected = scaled ? pixels[i].ToUnassociatedScaledVector4() : pixels[i].ToUnassociatedVector4();
-            expected = scaled
-                ? SRgbCompanding.Expand(expected, pixelInfo.ColorRange)
-                : SRgbCompanding.Expand(expected);
-
-            if (associated)
+            TPixel expectedPixel;
+            if (scaled)
             {
-                expected = Numerics.Premultiply(expected.AsVector128()).AsVector4();
+                Vector4 expected = PixelOperations<TPixel>.Instance.ToVector4(
+                    Configuration.Default,
+                    pixels[i],
+                    PixelVectorRepresentation.UnassociatedNormalized);
+
+                expected = SRgbCompanding.Expand(expected, pixelInfo.ColorRange);
+
+                if (associated)
+                {
+                    expected = Numerics.Premultiply(expected.AsVector128()).AsVector4();
+                }
+
+                expected.X *= .5F;
+
+                if (associated)
+                {
+                    expected = Numerics.UnPremultiply(expected.AsVector128()).AsVector4();
+                }
+
+                expected = SRgbCompanding.Compress(expected, pixelInfo.ColorRange);
+                expectedPixel = PixelOperations<TPixel>.Instance.FromVector4(Configuration.Default, expected, PixelVectorRepresentation.UnassociatedNormalized);
             }
-
-            expected.X *= .5F;
-
-            if (associated)
+            else
             {
-                expected = Numerics.UnPremultiply(expected.AsVector128()).AsVector4();
+                Vector4 expected = associated
+                    ? PixelOperations<TPixel>.Instance.ToVector4(companded, pixels[i], PixelVectorRepresentation.Associated)
+                    : PixelOperations<TPixel>.Instance.ToVector4(companded, pixels[i], PixelVectorRepresentation.Unassociated);
+
+                expected.X *= .5F;
+
+                expectedPixel = associated
+                    ? PixelOperations<TPixel>.Instance.FromVector4(companded, expected, PixelVectorRepresentation.Associated)
+                    : PixelOperations<TPixel>.Instance.FromVector4(companded, expected, PixelVectorRepresentation.Unassociated);
             }
-
-            expected = scaled
-                ? SRgbCompanding.Compress(expected, pixelInfo.ColorRange)
-                : SRgbCompanding.Compress(expected);
-
-            TPixel expectedPixel = scaled
-                ? TPixel.FromUnassociatedScaledVector4(expected)
-                : TPixel.FromUnassociatedVector4(expected);
 
             Assert.Equal(expectedPixel, image[i, 0]);
         }
@@ -375,7 +446,10 @@ public abstract class PixelAlphaRepresentationTests<TPixel>
     {
         TPixel[] expected = new TPixel[source.Length];
         TPixel[] actual = new TPixel[source.Length + 3];
-        TPixel sentinel = TPixel.FromUnassociatedScaledVector4(new Vector4(.125F, .25F, .5F, .75F));
+        TPixel sentinel = PixelOperations<TPixel>.Instance.FromVector4(
+            Configuration.Default,
+            new Vector4(.125F, .25F, .5F, .75F),
+            PixelVectorRepresentation.UnassociatedNormalized);
 
         for (int i = 0; i < source.Length; i++)
         {
@@ -409,7 +483,7 @@ public abstract class PixelAlphaRepresentationTests<TPixel>
 /// Verifies the shared bulk vector conversion used by RGB byte formats.
 /// </summary>
 [Trait("Category", "PixelFormats")]
-public class Rgba32CompatiblePixelOperationsTests
+public class BytePixelOperationsTests
 {
     [Fact]
     public void BulkConversionsMatchScalarAcrossHardwareWidths() =>
@@ -435,16 +509,24 @@ public class Rgba32CompatiblePixelOperationsTests
         foreach (int length in new[] { 127, 128, 129, 255, 256, 257, 511, 512, 513 })
         {
             Vector4 sourceVector = new(.5F, .25F, .125F, 1F);
-            TPixel expectedPixel = TPixel.FromUnassociatedScaledVector4(sourceVector);
+            TPixel expectedPixel = PixelOperations<TPixel>.Instance.FromVector4(
+                Configuration.Default,
+                sourceVector,
+                PixelVectorRepresentation.UnassociatedNormalized);
+
             TPixel[] pixels = new TPixel[length];
             Array.Fill(pixels, expectedPixel);
 
-            Vector4 expectedVector = expectedPixel.ToUnassociatedScaledVector4();
+            Vector4 expectedVector = PixelOperations<TPixel>.Instance.ToVector4(
+                Configuration.Default,
+                expectedPixel,
+                PixelVectorRepresentation.UnassociatedNormalized);
+
             Vector4 vectorSentinel = new(.125F, .5F, .75F, 1F);
             Vector4[] vectors = new Vector4[length + 3];
             vectors.AsSpan(length).Fill(vectorSentinel);
 
-            PixelOperations<TPixel>.Instance.ToUnassociatedScaledVector4(Configuration.Default, pixels, vectors);
+            PixelOperations<TPixel>.Instance.ToVector4(Configuration.Default, pixels, vectors, PixelVectorRepresentation.UnassociatedNormalized);
 
             Assert.All(vectors[..length], vector => Assert.Equal(expectedVector, vector));
             Assert.All(vectors[length..], vector => Assert.Equal(vectorSentinel, vector));
@@ -452,26 +534,35 @@ public class Rgba32CompatiblePixelOperationsTests
             Vector4[] source = new Vector4[length];
             source.AsSpan().Fill(sourceVector);
 
-            TPixel pixelSentinel = TPixel.FromUnassociatedScaledVector4(vectorSentinel);
+            TPixel pixelSentinel = PixelOperations<TPixel>.Instance.FromVector4(
+                Configuration.Default,
+                vectorSentinel,
+                PixelVectorRepresentation.UnassociatedNormalized);
+
             TPixel[] destination = new TPixel[length + 3];
             destination.AsSpan(length).Fill(pixelSentinel);
 
-            PixelOperations<TPixel>.Instance.FromUnassociatedScaledVector4Destructive(Configuration.Default, source, destination);
+            PixelOperations<TPixel>.Instance.FromVector4(Configuration.Default, source, destination, PixelVectorRepresentation.UnassociatedNormalized);
 
             Assert.All(destination[..length], pixel => Assert.Equal(expectedPixel, pixel));
             Assert.All(destination[length..], pixel => Assert.Equal(pixelSentinel, pixel));
 
             // Associated input must use a finite alpha divisor in both the short scalar path and the optimized byte path.
             // These inputs describe straight RGB (1, 0.5, 0), independently of the stored opacity limit.
-            expectedPixel = TPixel.FromUnassociatedScaledVector4(new Vector4(1F, .5F, 0F, 1F));
+            expectedPixel = PixelOperations<TPixel>.Instance.FromVector4(
+                Configuration.Default,
+                new Vector4(1F, .5F, 0F, 1F),
+                PixelVectorRepresentation.UnassociatedNormalized);
 
             for (int i = 0; i < source.Length; i++)
             {
                 source[i] = new Vector4(float.MaxValue, float.MaxValue / 2F, 0F, i % 2 == 0 ? float.PositiveInfinity : float.MaxValue);
-                Assert.Equal(expectedPixel, TPixel.FromAssociatedVector4(source[i]));
+                Assert.Equal(
+                    expectedPixel,
+                    PixelOperations<TPixel>.Instance.FromVector4(Configuration.Default, source[i], PixelVectorRepresentation.Associated));
             }
 
-            PixelOperations<TPixel>.Instance.FromAssociatedVector4Destructive(Configuration.Default, source, destination);
+            PixelOperations<TPixel>.Instance.FromVector4(Configuration.Default, source, destination, PixelVectorRepresentation.Associated);
 
             Assert.All(destination[..length], pixel => Assert.Equal(expectedPixel, pixel));
             Assert.All(destination[length..], pixel => Assert.Equal(pixelSentinel, pixel));
@@ -539,57 +630,85 @@ public class AffineNativeAlphaRepresentationTests
     private static void AssertNativeConversions<TPixel>(Func<Vector4, Vector4> encodeNative)
         where TPixel : unmanaged, IPixel<TPixel>
     {
-        TPixel pixel = TPixel.FromUnassociatedScaledVector4(UnassociatedScaled);
-        Vector4 unassociatedScaled = pixel.ToUnassociatedScaledVector4();
+        TPixel pixel = PixelOperations<TPixel>.Instance.FromVector4(
+            Configuration.Default,
+            UnassociatedScaled,
+            PixelVectorRepresentation.UnassociatedNormalized);
+
+        Vector4 unassociatedScaled = PixelOperations<TPixel>.Instance.ToVector4(Configuration.Default, pixel, PixelVectorRepresentation.UnassociatedNormalized);
         Vector4 associatedScaled = Associate(unassociatedScaled);
 
-        // The matching native representation reads storage directly. Do not reconstruct it by reversing a rounded scaled value.
-        // In particular, fused Short4 scaling can expose a small division error near native zero that separate arithmetic cancels.
-        if (TPixel.GetPixelTypeInfo().AlphaRepresentation == PixelAlphaRepresentation.Associated)
-        {
-            Assert.Equal(pixel.ToVector4(), pixel.ToAssociatedVector4());
-            AlphaRepresentationTestAssertions.EqualWithinOneUlp(encodeNative(unassociatedScaled), pixel.ToUnassociatedVector4());
-        }
-        else
-        {
-            Assert.Equal(pixel.ToVector4(), pixel.ToUnassociatedVector4());
-            AlphaRepresentationTestAssertions.EqualWithinOneUlp(encodeNative(associatedScaled), pixel.ToAssociatedVector4());
-        }
+        Vector4 native = PixelOperations<TPixel>.Instance.ToVector4(Configuration.Default, pixel, PixelVectorRepresentation.Native);
+        Vector4 associated = PixelOperations<TPixel>.Instance.ToVector4(Configuration.Default, pixel, PixelVectorRepresentation.Associated);
+        Vector4 unassociated = PixelOperations<TPixel>.Instance.ToVector4(Configuration.Default, pixel, PixelVectorRepresentation.Unassociated);
+        bool storedAssociated = TPixel.GetPixelTypeInfo().AlphaRepresentation == PixelAlphaRepresentation.Associated;
+        Assert.Equal(native, storedAssociated ? associated : unassociated);
 
-        Assert.Equal(pixel, TPixel.FromUnassociatedVector4(encodeNative(unassociatedScaled)));
-        Assert.Equal(pixel, TPixel.FromAssociatedVector4(encodeNative(associatedScaled)));
+        // Association changes only RGB. Scaling a rounded alpha back to native units can lose the exact stored value near zero.
+        Vector4 converted = storedAssociated ? unassociated : associated;
+        Assert.Equal(native.W, converted.W);
+        Vector4 expected = encodeNative(storedAssociated ? unassociatedScaled : associatedScaled);
+        expected.W = native.W;
+        AlphaRepresentationTestAssertions.EqualWithinOneUlp(expected, converted);
+
+        Assert.Equal(
+            pixel,
+            PixelOperations<TPixel>.Instance.FromVector4(Configuration.Default, encodeNative(unassociatedScaled), PixelVectorRepresentation.Unassociated));
+
+        Assert.Equal(
+            pixel,
+            PixelOperations<TPixel>.Instance.FromVector4(Configuration.Default, encodeNative(associatedScaled), PixelVectorRepresentation.Associated));
     }
 
     private static void AssertSignedNormalizedNativeConversions<TPixel>(Func<Vector4, Vector4> encodeNative)
         where TPixel : unmanaged, IPixel<TPixel>
     {
-        TPixel pixel = TPixel.FromUnassociatedScaledVector4(UnassociatedScaled);
-        Vector4 unassociatedScaled = pixel.ToUnassociatedScaledVector4();
+        TPixel pixel = PixelOperations<TPixel>.Instance.FromVector4(
+            Configuration.Default,
+            UnassociatedScaled,
+            PixelVectorRepresentation.UnassociatedNormalized);
+
+        Vector4 unassociatedScaled = PixelOperations<TPixel>.Instance.ToVector4(Configuration.Default, pixel, PixelVectorRepresentation.UnassociatedNormalized);
         Vector4 associatedScaled = Associate(unassociatedScaled);
 
         // The 2*x-1 affine map is ill-conditioned around native zero, so a native-space ULP tolerance would not measure conversion accuracy.
         // Verify the stored native representation exactly, then verify both inverse paths using independently encoded scaled vectors.
         if (TPixel.GetPixelTypeInfo().AlphaRepresentation == PixelAlphaRepresentation.Associated)
         {
-            Assert.Equal(pixel.ToVector4(), pixel.ToAssociatedVector4());
+            Assert.Equal(
+                PixelOperations<TPixel>.Instance.ToVector4(Configuration.Default, pixel, PixelVectorRepresentation.Native),
+                PixelOperations<TPixel>.Instance.ToVector4(Configuration.Default, pixel, PixelVectorRepresentation.Associated));
         }
         else
         {
-            Assert.Equal(pixel.ToVector4(), pixel.ToUnassociatedVector4());
+            Assert.Equal(
+                PixelOperations<TPixel>.Instance.ToVector4(Configuration.Default, pixel, PixelVectorRepresentation.Native),
+                PixelOperations<TPixel>.Instance.ToVector4(Configuration.Default, pixel, PixelVectorRepresentation.Unassociated));
         }
 
-        Assert.Equal(pixel, TPixel.FromUnassociatedVector4(encodeNative(unassociatedScaled)));
-        Assert.Equal(pixel, TPixel.FromAssociatedVector4(encodeNative(associatedScaled)));
+        Assert.Equal(
+            pixel,
+            PixelOperations<TPixel>.Instance.FromVector4(Configuration.Default, encodeNative(unassociatedScaled), PixelVectorRepresentation.Unassociated));
+
+        Assert.Equal(
+            pixel,
+            PixelOperations<TPixel>.Instance.FromVector4(Configuration.Default, encodeNative(associatedScaled), PixelVectorRepresentation.Associated));
     }
 
     private static void AssertAlphaLessNativeFrom<TPixel>(Func<Vector4, Vector4> encodeNative)
         where TPixel : unmanaged, IPixel<TPixel>
     {
-        TPixel expected = TPixel.FromUnassociatedScaledVector4(UnassociatedScaled);
+        TPixel expected = PixelOperations<TPixel>.Instance.FromVector4(
+            Configuration.Default,
+            UnassociatedScaled,
+            PixelVectorRepresentation.UnassociatedNormalized);
+
         Vector4 associatedScaled = Associate(UnassociatedScaled);
 
         // Formats with implicit alpha still need to unassociate an associated source before discarding its W component.
-        Assert.Equal(expected, TPixel.FromAssociatedVector4(encodeNative(associatedScaled)));
+        Assert.Equal(
+            expected,
+            PixelOperations<TPixel>.Instance.FromVector4(Configuration.Default, encodeNative(associatedScaled), PixelVectorRepresentation.Associated));
     }
 
     private static Vector4 Associate(Vector4 vector)

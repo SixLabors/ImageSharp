@@ -18,6 +18,34 @@ namespace SixLabors.ImageSharp.Processing;
 public static class DisplacementMapExtensions
 {
     /// <summary>
+    /// Displaces the image with the selected map channels and sampling settings.
+    /// </summary>
+    /// <param name="source">The current image processing context.</param>
+    /// <param name="map">The displacement map image.</param>
+    /// <param name="options">The displacement and sampling settings.</param>
+    /// <returns>The <see cref="IImageProcessingContext"/>.</returns>
+    public static IImageProcessingContext DisplacementMap(
+        this IImageProcessingContext source,
+        Image map,
+        DisplacementMapOptions options)
+        => source.ApplyProcessor(new DisplacementMapProcessor(map, options));
+
+    /// <summary>
+    /// Displaces part of the image with the selected map channels and sampling settings.
+    /// </summary>
+    /// <param name="source">The current image processing context.</param>
+    /// <param name="map">The displacement map image.</param>
+    /// <param name="options">The displacement and sampling settings.</param>
+    /// <param name="rectangle">The area of the source image to change.</param>
+    /// <returns>The <see cref="IImageProcessingContext"/>.</returns>
+    public static IImageProcessingContext DisplacementMap(
+        this IImageProcessingContext source,
+        Image map,
+        DisplacementMapOptions options,
+        Rectangle rectangle)
+        => source.ApplyProcessor(new DisplacementMapProcessor(map, options), rectangle);
+
+    /// <summary>
     /// Displaces the image using component values from <paramref name="map"/> with a uniform scale and
     /// <see cref="KnownResamplers.Bicubic"/> resampling.
     /// </summary>

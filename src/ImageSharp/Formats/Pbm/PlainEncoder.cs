@@ -97,7 +97,7 @@ internal static class PlainEncoder
             cancellationToken.ThrowIfCancellationRequested();
 
             Span<TPixel> pixelSpan = pixelBuffer.DangerousGetRowSpan(y);
-            PixelOperations<TPixel>.Instance.ToL8(
+            PixelOperations<TPixel>.Instance.To(
                 configuration,
                 pixelSpan,
                 rowSpan);
@@ -136,7 +136,7 @@ internal static class PlainEncoder
             cancellationToken.ThrowIfCancellationRequested();
 
             Span<TPixel> pixelSpan = pixelBuffer.DangerousGetRowSpan(y);
-            PixelOperations<TPixel>.Instance.ToL16(
+            PixelOperations<TPixel>.Instance.To(
                 configuration,
                 pixelSpan,
                 rowSpan);
@@ -175,7 +175,7 @@ internal static class PlainEncoder
             cancellationToken.ThrowIfCancellationRequested();
 
             Span<TPixel> pixelSpan = pixelBuffer.DangerousGetRowSpan(y);
-            PixelOperations<TPixel>.Instance.ToRgb24(
+            PixelOperations<TPixel>.Instance.To(
                 configuration,
                 pixelSpan,
                 rowSpan);
@@ -220,7 +220,7 @@ internal static class PlainEncoder
             cancellationToken.ThrowIfCancellationRequested();
 
             Span<TPixel> pixelSpan = pixelBuffer.DangerousGetRowSpan(y);
-            PixelOperations<TPixel>.Instance.ToRgb48(
+            PixelOperations<TPixel>.Instance.To(
                 configuration,
                 pixelSpan,
                 rowSpan);
@@ -265,7 +265,7 @@ internal static class PlainEncoder
             cancellationToken.ThrowIfCancellationRequested();
 
             Span<TPixel> pixelSpan = pixelBuffer.DangerousGetRowSpan(y);
-            PixelOperations<TPixel>.Instance.ToL8(
+            PixelOperations<TPixel>.Instance.To(
                 configuration,
                 pixelSpan,
                 rowSpan);

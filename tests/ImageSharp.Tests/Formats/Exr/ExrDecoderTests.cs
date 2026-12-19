@@ -66,8 +66,14 @@ public class ExrDecoderTests
 
         foreach ((int x, int y, Vector4 linear) in samples)
         {
-            RgbaHalfP expected = RgbaHalfP.FromAssociatedScaledVector4(SRgbCompanding.Compress(linear));
-            Assert.Equal(expected.ToVector4(), pixels[x, y].ToVector4());
+            RgbaHalfP expected = PixelOperations<RgbaHalfP>.Instance.FromVector4(
+                Configuration.Default,
+                SRgbCompanding.Compress(linear),
+                PixelVectorRepresentation.AssociatedNormalized);
+
+            Assert.Equal(
+                PixelOperations<RgbaHalfP>.Instance.ToVector4(Configuration.Default, expected, PixelVectorRepresentation.Native),
+                PixelOperations<RgbaHalfP>.Instance.ToVector4(Configuration.Default, pixels[x, y], PixelVectorRepresentation.Native));
         }
     }
 

@@ -101,17 +101,18 @@ public class Resize_Bicubic_Rgba32 : Resize<Rgba32>
     // ImageSharp uses Bicubic. System.Drawing uses its HighQualityBicubic filter.
     // Allocated is managed memory. It excludes the native System.Drawing bitmap.
     //
-    // BenchmarkDotNet v0.15.8, Windows 11 (10.0.26300.10075)
+    // BenchmarkDotNet v0.15.8, Windows 11 (10.0.26300.10253)
     // AMD RYZEN AI MAX+ 395 w/ Radeon 8060S 3.00GHz, 1 CPU, 32 logical and 16 physical cores
-    // .NET SDK 11.0.100
-    //   [Host] : .NET 10.0.15 (10.0.15, 10.0.1526.53008), X64 RyuJIT x86-64-v4
+    // .NET SDK 11.0.101
+    //   [Host] : .NET 10.0.16 (10.0.16, 10.0.1626.57010), X64 RyuJIT x86-64-v4
     //
-    // Arguments=/p:DebugType=portable  Toolchain=InProcessEmitToolchain
+    // Arguments=/p:DebugType=portable  Toolchain=InProcessEmitToolchain  IterationCount=10
+    // LaunchCount=1  WarmupCount=4
     //
-    // | Method                                   | Mean     | Error     | StdDev    | Ratio | Gen0   | Gen1   | Gen2   | Allocated | Alloc Ratio |
-    // |----------------------------------------- |---------:|----------:|----------:|------:|-------:|-------:|-------:|----------:|------------:|
-    // | SystemDrawing                            | 4.601 ms | 0.0335 ms | 0.0280 ms |  1.00 |      - |      - |      - |     129 B |        1.00 |
-    // | 'ImageSharp, MaxDegreeOfParallelism = 1' | 1.852 ms | 0.0066 ms | 0.0055 ms |  0.40 | 3.9063 | 1.9531 | 1.9531 |   50742 B |      393.35 |
+    // | Method                                   | Mean     | Error     | StdDev    | Ratio | RatioSD | Gen0   | Gen1   | Gen2   | Allocated | Alloc Ratio |
+    // |----------------------------------------- |---------:|----------:|----------:|------:|--------:|-------:|-------:|-------:|----------:|------------:|
+    // | SystemDrawing                            | 5.339 ms | 0.3263 ms | 0.1942 ms |  1.00 |    0.05 |      - |      - |      - |     148 B |        1.00 |
+    // | 'ImageSharp, MaxDegreeOfParallelism = 1' | 2.177 ms | 0.0331 ms | 0.0173 ms |  0.41 |    0.01 | 3.9063 | 3.9063 | 3.9063 |   53349 B |      360.47 |
 }
 
 /// <summary>
@@ -160,17 +161,18 @@ public class Resize_Bicubic_Bgra32 : Resize<Bgra32>
 
     // RESULTS (2026 December)
     //
-    // BenchmarkDotNet v0.15.8, Windows 11 (10.0.26300.10075)
+    // BenchmarkDotNet v0.15.8, Windows 11 (10.0.26300.10253)
     // AMD RYZEN AI MAX+ 395 w/ Radeon 8060S 3.00GHz, 1 CPU, 32 logical and 16 physical cores
-    // .NET SDK 11.0.100
-    //   [Host] : .NET 10.0.15 (10.0.15, 10.0.1526.53008), X64 RyuJIT x86-64-v4
+    // .NET SDK 11.0.101
+    //   [Host] : .NET 10.0.16 (10.0.16, 10.0.1626.57010), X64 RyuJIT x86-64-v4
     //
-    // Arguments=/p:DebugType=portable  Toolchain=InProcessEmitToolchain
+    // Arguments=/p:DebugType=portable  Toolchain=InProcessEmitToolchain  IterationCount=10
+    // LaunchCount=1  WarmupCount=4
     //
     // | Method                                   | Mean     | Error     | StdDev    | Ratio | RatioSD | Gen0   | Allocated | Alloc Ratio |
     // |----------------------------------------- |---------:|----------:|----------:|------:|--------:|-------:|----------:|------------:|
-    // | SystemDrawing                            | 5.154 ms | 0.0954 ms | 0.1720 ms |  1.00 |    0.05 |      - |      96 B |        1.00 |
-    // | 'ImageSharp, MaxDegreeOfParallelism = 1' | 1.528 ms | 0.0282 ms | 0.0250 ms |  0.30 |    0.01 | 1.9531 |   48261 B |      502.72 |
+    // | SystemDrawing                            | 5.415 ms | 0.4452 ms | 0.2945 ms |  1.00 |    0.07 |      - |     151 B |        1.00 |
+    // | 'ImageSharp, MaxDegreeOfParallelism = 1' | 1.831 ms | 0.0897 ms | 0.0593 ms |  0.34 |    0.02 | 1.9531 |   50840 B |      336.69 |
 }
 
 public class Resize_Bicubic_Rgb24 : Resize<Rgb24>
@@ -180,17 +182,18 @@ public class Resize_Bicubic_Rgb24 : Resize<Rgb24>
 
     // RESULTS (2026 December)
     //
-    // BenchmarkDotNet v0.15.8, Windows 11 (10.0.26300.10075)
+    // BenchmarkDotNet v0.15.8, Windows 11 (10.0.26300.10253)
     // AMD RYZEN AI MAX+ 395 w/ Radeon 8060S 3.00GHz, 1 CPU, 32 logical and 16 physical cores
-    // .NET SDK 11.0.100
-    //   [Host] : .NET 10.0.15 (10.0.15, 10.0.1526.53008), X64 RyuJIT x86-64-v4
+    // .NET SDK 11.0.101
+    //   [Host] : .NET 10.0.16 (10.0.16, 10.0.1626.57010), X64 RyuJIT x86-64-v4
     //
-    // Arguments=/p:DebugType=portable  Toolchain=InProcessEmitToolchain
+    // Arguments=/p:DebugType=portable  Toolchain=InProcessEmitToolchain  IterationCount=10
+    // LaunchCount=1  WarmupCount=4
     //
-    // | Method                                   | Mean     | Error     | StdDev    | Ratio | RatioSD | Allocated | Alloc Ratio |
-    // |----------------------------------------- |---------:|----------:|----------:|------:|--------:|----------:|------------:|
-    // | SystemDrawing                            | 5.371 ms | 0.1058 ms | 0.1176 ms |  1.00 |    0.03 |      96 B |        1.00 |
-    // | 'ImageSharp, MaxDegreeOfParallelism = 1' | 1.571 ms | 0.0311 ms | 0.0446 ms |  0.29 |    0.01 |   53209 B |      554.26 |
+    // | Method                                   | Mean     | Error     | StdDev    | Ratio | RatioSD | Gen0   | Gen1   | Gen2   | Allocated | Alloc Ratio |
+    // |----------------------------------------- |---------:|----------:|----------:|------:|--------:|-------:|-------:|-------:|----------:|------------:|
+    // | SystemDrawing                            | 5.727 ms | 0.1975 ms | 0.1306 ms |  1.00 |    0.03 |      - |      - |      - |     150 B |        1.00 |
+    // | 'ImageSharp, MaxDegreeOfParallelism = 1' | 1.605 ms | 0.0338 ms | 0.0201 ms |  0.28 |    0.01 | 3.9063 | 1.9531 | 1.9531 |   50863 B |      339.09 |
 }
 
 public class Resize_BicubicCompand_Rgba32 : Resize<Rgba32>
@@ -200,17 +203,18 @@ public class Resize_BicubicCompand_Rgba32 : Resize<Rgba32>
 
     // RESULTS (2026 December)
     //
-    // BenchmarkDotNet v0.15.8, Windows 11 (10.0.26300.10075)
+    // BenchmarkDotNet v0.15.8, Windows 11 (10.0.26300.10253)
     // AMD RYZEN AI MAX+ 395 w/ Radeon 8060S 3.00GHz, 1 CPU, 32 logical and 16 physical cores
-    // .NET SDK 11.0.100
-    //   [Host] : .NET 10.0.15 (10.0.15, 10.0.1526.53008), X64 RyuJIT x86-64-v4
+    // .NET SDK 11.0.101
+    //   [Host] : .NET 10.0.16 (10.0.16, 10.0.1626.57010), X64 RyuJIT x86-64-v4
     //
-    // Arguments=/p:DebugType=portable  Toolchain=InProcessEmitToolchain
+    // Arguments=/p:DebugType=portable  Toolchain=InProcessEmitToolchain  IterationCount=10
+    // LaunchCount=1  WarmupCount=4
     //
-    // | Method                                   | Mean     | Error     | StdDev    | Ratio | RatioSD | Allocated | Alloc Ratio |
-    // |----------------------------------------- |---------:|----------:|----------:|------:|--------:|----------:|------------:|
-    // | SystemDrawing                            | 5.470 ms | 0.1074 ms | 0.1795 ms |  1.00 |    0.05 |      96 B |        1.00 |
-    // | 'ImageSharp, MaxDegreeOfParallelism = 1' | 2.275 ms | 0.0452 ms | 0.0754 ms |  0.42 |    0.02 |   48267 B |      502.78 |
+    // | Method                                   | Mean     | Error     | StdDev    | Ratio | RatioSD | Gen0   | Gen1   | Gen2   | Allocated | Alloc Ratio |
+    // |----------------------------------------- |---------:|----------:|----------:|------:|--------:|-------:|-------:|-------:|----------:|------------:|
+    // | SystemDrawing                            | 5.223 ms | 0.1441 ms | 0.0953 ms |  1.00 |    0.02 |      - |      - |      - |     153 B |        1.00 |
+    // | 'ImageSharp, MaxDegreeOfParallelism = 1' | 2.732 ms | 0.0498 ms | 0.0297 ms |  0.52 |    0.01 | 3.9063 | 3.9063 | 3.9063 |   53333 B |      348.58 |
 }
 
 public class Resize_Bicubic_Compare_Rgba32_Rgb24
@@ -279,14 +283,15 @@ public class Resize_Bicubic_Rgba32_Thumbnail
 
     // RESULTS (2026 December)
     //
-    // BenchmarkDotNet v0.15.8, Windows 11 (10.0.26300.10075)
+    // BenchmarkDotNet v0.15.8, Windows 11 (10.0.26300.10253)
     // AMD RYZEN AI MAX+ 395 w/ Radeon 8060S 3.00GHz, 1 CPU, 32 logical and 16 physical cores
-    // .NET SDK 11.0.100
-    //   [Host] : .NET 10.0.15 (10.0.15, 10.0.1526.53008), X64 RyuJIT x86-64-v4
+    // .NET SDK 11.0.101
+    //   [Host] : .NET 10.0.16 (10.0.16, 10.0.1626.57010), X64 RyuJIT x86-64-v4
     //
-    // Arguments=/p:DebugType=portable  Toolchain=InProcessEmitToolchain
+    // Arguments=/p:DebugType=portable  Toolchain=InProcessEmitToolchain  IterationCount=10
+    // LaunchCount=1  WarmupCount=4
     //
-    // | Method           | Mean     | Error   | StdDev  | Gen0   | Gen1   | Gen2   | Allocated |
-    // |----------------- |---------:|--------:|--------:|-------:|-------:|-------:|----------:|
-    // | ImageSharpResize | 714.6 μs | 5.72 μs | 5.35 μs | 0.9766 | 0.9766 | 0.9766 |  11.09 KB |
+    // | Method           | Mean     | Error    | StdDev   | Allocated |
+    // |----------------- |---------:|---------:|---------:|----------:|
+    // | ImageSharpResize | 909.8 μs | 18.46 μs | 12.21 μs |  11.24 KB |
 }

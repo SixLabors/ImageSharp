@@ -49,7 +49,7 @@ internal class BinaryThresholdProcessor<TPixel> : ImageProcessor<TPixel>
         for (int y = interest.Top; y < interest.Bottom; y++)
         {
             Span<TPixel> row = source.PixelBuffer.DangerousGetRowSpan(y).Slice(interest.X, interest.Width);
-            operations.ToUnassociatedScaledVector4(configuration, row, vectors);
+            operations.ToVector4(configuration, row, vectors, PixelVectorRepresentation.UnassociatedNormalized);
 
             for (int x = 0; x < vectors.Length; x++)
             {
@@ -71,8 +71,8 @@ internal class BinaryThresholdProcessor<TPixel> : ImageProcessor<TPixel>
         RowOperation operation = new(
             interest.X,
             source.PixelBuffer,
-            this.definition.UpperColor.ToPixel<TPixel>(),
-            this.definition.LowerColor.ToPixel<TPixel>(),
+            this.definition.UpperColor.ToPixel<TPixel>(configuration),
+            this.definition.LowerColor.ToPixel<TPixel>(configuration),
             threshold,
             hasFiniteValue,
             this.definition.Mode,
@@ -189,7 +189,7 @@ internal class BinaryThresholdProcessor<TPixel> : ImageProcessor<TPixel>
         public void Invoke(int y, Span<Vector4> span)
         {
             Span<TPixel> row = this.source.DangerousGetRowSpan(y).Slice(this.startX, span.Length);
-            PixelOperations<TPixel>.Instance.ToUnassociatedScaledVector4(this.configuration, row, span);
+            PixelOperations<TPixel>.Instance.ToVector4(this.configuration, row, span, PixelVectorRepresentation.UnassociatedNormalized);
 
             for (int x = 0; x < row.Length; x++)
             {

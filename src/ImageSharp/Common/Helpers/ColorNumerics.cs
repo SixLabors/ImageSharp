@@ -32,10 +32,13 @@ internal static class ColorNumerics
     public const float MinColorValue = -MaxColorValue;
 
     /// <summary>
-    /// Vector for converting pixel to gray value as specified by
-    /// ITU-R Recommendation BT.709.
+    /// The BT.709 weights in RGBA order.
     /// </summary>
-    public static readonly Vector4 Bt709 = new(.2126f, .7152f, .0722f, 0.0f);
+    public static readonly Vector4 Bt709 = new(
+        Bt709LuminanceOperator.RedWeight,
+        Bt709LuminanceOperator.GreenWeight,
+        Bt709LuminanceOperator.BlueWeight,
+        0F);
 
     /// <summary>
     /// Gets the white point and primary chromaticities defined by an H.273 color-primary code.
@@ -47,8 +50,7 @@ internal static class ColorNumerics
         CicpColorPrimaries colorPrimaries,
         out CieXyChromaticityCoordinates whitePoint,
         out RgbPrimariesChromaticityCoordinates primaries)
-    {
-        (whitePoint, primaries) = colorPrimaries switch
+        => (whitePoint, primaries) = colorPrimaries switch
         {
             CicpColorPrimaries.ItuRBt470_6M => (KnownIlluminants.CChromaticity, KnownRgbWorkingSpaces.NTSCRgb.ChromaticityCoordinates),
             CicpColorPrimaries.ItuRBt601_7_625 => (KnownIlluminants.D65Chromaticity, KnownRgbWorkingSpaces.PALSECAMRgb.ChromaticityCoordinates),
@@ -64,75 +66,70 @@ internal static class ColorNumerics
             // Unspecified primaries use the existing BT.709 primaries and D65 white point.
             _ => (KnownIlluminants.D65Chromaticity, KnownRgbWorkingSpaces.SRgb.ChromaticityCoordinates)
         };
-    }
 
     /// <summary>
-    /// Gets unrounded, unsaturated luminance using ITU-R Recommendation BT.709.
+    /// Gets unrounded BT.709 luminance from RGB. The alpha component has no effect.
     /// </summary>
-    /// <param name="vector">The vector to get the luminance from.</param>
+    /// <param name="vector">The RGB components and an unused alpha component.</param>
     /// <returns>The unrounded luminance.</returns>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    public static float GetBT709Luminance(Vector4 vector) => Vector4.Dot(vector, Bt709);
+    public static float GetBT709Luminance(Vector4 vector)
+        => Bt709LuminanceOperator.Invoke(vector.X, vector.Y, vector.Z);
 
     /// <summary>
-    /// Gets the luminance from the rgb components using the formula
-    /// as specified by ITU-R Recommendation BT.709.
+    /// Computes BT.709 luminance from three byte values.
     /// </summary>
     /// <param name="r">The red component.</param>
     /// <param name="g">The green component.</param>
     /// <param name="b">The blue component.</param>
-    /// <returns>The <see cref="byte"/>.</returns>
+    /// <returns>The nearest luminance code. Midpoints round to even.</returns>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public static byte Get8BitBT709Luminance(byte r, byte g, byte b)
-        => (byte)MathF.Round((r * .2126F) + (g * .7152F) + (b * .0722F));
+        => (byte)MathF.Round(Bt709LuminanceOperator.Invoke(r, g, b));
 
     /// <summary>
-    /// Gets the luminance from the rgb components using the formula
-    /// as specified by ITU-R Recommendation BT.709.
+    /// Rounds each 16-bit component to a byte before the BT.709 calculation.
     /// </summary>
     /// <param name="r">The red component.</param>
     /// <param name="g">The green component.</param>
     /// <param name="b">The blue component.</param>
-    /// <returns>The <see cref="byte"/>.</returns>
+    /// <returns>The nearest luminance code. Midpoints round to even.</returns>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public static byte Get8BitBT709Luminance(ushort r, ushort g, ushort b)
-        => (byte)MathF.Round((From16BitTo8Bit(r) * .2126F) + (From16BitTo8Bit(g) * .7152F) + (From16BitTo8Bit(b) * .0722F));
+        => Get8BitBT709Luminance(From16BitTo8Bit(r), From16BitTo8Bit(g), From16BitTo8Bit(b));
 
     /// <summary>
-    /// Gets the luminance from the rgb components using the formula as
-    /// specified by ITU-R Recommendation BT.709.
+    /// Expands each byte to a 16-bit component before the BT.709 calculation.
     /// </summary>
     /// <param name="r">The red component.</param>
     /// <param name="g">The green component.</param>
     /// <param name="b">The blue component.</param>
-    /// <returns>The <see cref="ushort"/>.</returns>
+    /// <returns>The nearest luminance code. Midpoints round to even.</returns>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public static ushort Get16BitBT709Luminance(byte r, byte g, byte b)
-        => (ushort)MathF.Round((From8BitTo16Bit(r) * .2126F) + (From8BitTo16Bit(g) * .7152F) + (From8BitTo16Bit(b) * .0722F));
+        => Get16BitBT709Luminance(From8BitTo16Bit(r), From8BitTo16Bit(g), From8BitTo16Bit(b));
 
     /// <summary>
-    /// Gets the luminance from the rgb components using the formula as
-    /// specified by ITU-R Recommendation BT.709.
+    /// Computes BT.709 luminance from three 16-bit components.
     /// </summary>
     /// <param name="r">The red component.</param>
     /// <param name="g">The green component.</param>
     /// <param name="b">The blue component.</param>
-    /// <returns>The <see cref="ushort"/>.</returns>
+    /// <returns>The nearest luminance code. Midpoints round to even.</returns>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public static ushort Get16BitBT709Luminance(ushort r, ushort g, ushort b)
-        => (ushort)MathF.Round((r * .2126F) + (g * .7152F) + (b * .0722F));
+        => (ushort)MathF.Round(Bt709LuminanceOperator.Invoke(r, g, b));
 
     /// <summary>
-    /// Gets the luminance from the rgb components using the formula as specified
-    /// by ITU-R Recommendation BT.709.
+    /// Computes BT.709 luminance from RGB components in the range [0, 65535].
     /// </summary>
     /// <param name="r">The red component.</param>
     /// <param name="g">The green component.</param>
     /// <param name="b">The blue component.</param>
-    /// <returns>The <see cref="ushort"/>.</returns>
+    /// <returns>The nearest luminance code. Midpoints round to even.</returns>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public static ushort Get16BitBT709Luminance(float r, float g, float b)
-        => (ushort)MathF.Round((r * .2126F) + (g * .7152F) + (b * .0722F));
+        => (ushort)MathF.Round(Bt709LuminanceOperator.Invoke(r, g, b));
 
     /// <summary>
     /// Scales a value from a 16 bit <see cref="ushort"/> to an
@@ -172,6 +169,16 @@ internal static class ColorNumerics
         //
         //    (V * 255 + 32895) >> 16
         (byte)(((component * 255) + 32895) >> 16);
+
+    /// <summary>
+    /// Rounds a 32-bit unsigned component to the nearest 16-bit value.
+    /// </summary>
+    /// <remarks>One 16-bit step equals 65537 input steps. The 64-bit sum prevents overflow near the upper limit.</remarks>
+    /// <param name="component">The 32-bit component.</param>
+    /// <returns>The nearest 16-bit code.</returns>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public static ushort From32BitTo16Bit(uint component)
+        => (ushort)(((ulong)component + 32768) / 65537);
 
     /// <summary>
     /// Scales a value from a 32 bit <see cref="uint"/> to an
@@ -217,49 +224,57 @@ internal static class ColorNumerics
         (byte)((component + 8421504UL) / 16843009UL);
 
     /// <summary>
-    /// Scales a value from an 8 bit <see cref="byte"/> to
-    /// an 16 bit <see cref="ushort"/> equivalent.
+    /// Repeats the byte in both halves of a word.
     /// </summary>
-    /// <param name="component">The 8 bit component value.</param>
-    /// <returns>The <see cref="ushort"/></returns>
+    /// <param name="component">The 8-bit component.</param>
+    /// <returns>The 16-bit code for the same intensity.</returns>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public static ushort From8BitTo16Bit(byte component)
         => (ushort)(component * 257);
 
     /// <summary>
-    /// Scales a value from an 16 bit <see cref="byte"/> to
-    /// an 16 bit <see cref="uint"/> equivalent.
+    /// Repeats the word in both halves of a 32-bit component.
     /// </summary>
-    /// <param name="component">The 16 bit component value.</param>
-    /// <returns>The 32 bit <see cref="uint"/></returns>
+    /// <param name="component">The 16-bit component.</param>
+    /// <returns>The 32-bit code for the same intensity.</returns>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public static uint From16BitTo32Bit(ushort component)
-        => (uint)(component * 65537);
+        => component * 65537U;
 
     /// <summary>
-    /// Scales a value from an 8 bit <see cref="byte"/> to
-    /// an 32 bit <see cref="ushort"/> equivalent.
+    /// Repeats the byte in all four bytes of a 32-bit component.
     /// </summary>
-    /// <param name="component">The 8 bit component value.</param>
-    /// <returns>The 32 bit <see cref="uint"/></returns>
+    /// <param name="component">The 8-bit component.</param>
+    /// <returns>The 32-bit code for the same intensity.</returns>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public static uint From8BitTo32Bit(byte component)
-        => (uint)(component * 16843009);
+        => component * 16843009U;
 
     /// <summary>
-    /// Scales an unsigned normalized value to another bit depth: <c>round(value * destinationMax / sourceMax)</c>.
+    /// Scales a normalized component to an unsigned 32-bit integer.
+    /// </summary>
+    /// <remarks>A float rounds uint.MaxValue to 2^32. A double stores the scale exactly.</remarks>
+    /// <param name="component">The finite component in the range [0, 1].</param>
+    /// <returns>The nearest integer. Ties round to even.</returns>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public static uint FromScaledFloatTo32Bit(float component)
+        => (uint)Math.Round(component * (double)uint.MaxValue);
+
+    /// <summary>
+    /// Scales an unsigned component to the nearest code at the destination bit depth.
     /// </summary>
     /// <remarks>
     /// The Direct3D 11.3 Functional Specification, sections 3.2.3.5 and 3.2.3.6, gives the UNORM to FLOAT and FLOAT to
     /// UNORM conversions. With exact arithmetic, the two conversions in sequence give this result. See
     /// https://microsoft.github.io/DirectX-Specs/d3d/archive/D3D11_3_FunctionalSpec.htm.
     /// <para/>
-    /// Each maximum is <c>2^n - 1</c>, an odd number. <c>value * destinationMax / sourceMax</c> is never <c>k + 1/2</c>
-    /// for an integer <c>k</c>. That result needs <c>2 * value * destinationMax = sourceMax * (2k + 1)</c>, but the
-    /// left side is even and the right side is odd. Thus the integer division of
-    /// <c>value * destinationMax + sourceMax / 2</c> by <c>sourceMax</c> is the rounded value. Callers pass constant
-    /// maximums, so the JIT replaces the division with a multiply and a shift. The caller makes sure that
-    /// <c>value * destinationMax + sourceMax / 2</c> fits in 32 bits.
+    /// The source maximum is odd. An exact midpoint requires
+    /// <c>2 * value * destinationMax = sourceMax * (2k + 1)</c> for an integer <c>k</c>.
+    /// The left side is even and the right side is odd. Thus a midpoint is impossible.
+    /// Adding half the source maximum before integer division rounds the result to the nearest code.
+    /// <para/>
+    /// The product of two 16-bit codes and the rounding offset fit in 32 bits. Larger codes need a 64-bit product.
+    /// For a constant divisor, the JIT can replace division with a multiply and a shift.
     /// </remarks>
     /// <param name="value">The value, from 0 to <paramref name="sourceMax"/>.</param>
     /// <param name="sourceMax">The maximum value at the source bit depth.</param>
@@ -267,7 +282,26 @@ internal static class ColorNumerics
     /// <returns>The scaled value, from 0 to <paramref name="destinationMax"/>.</returns>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public static uint ScaleUnorm(uint value, uint sourceMax, uint destinationMax)
-        => ((value * destinationMax) + (sourceMax / 2)) / sourceMax;
+        => sourceMax <= ushort.MaxValue && destinationMax <= ushort.MaxValue
+            ? ((value * destinationMax) + (sourceMax / 2)) / sourceMax
+            : (uint)((((ulong)value * destinationMax) + (sourceMax / 2)) / sourceMax);
+
+    /// <summary>
+    /// Converts an associated word directly to a straight unsigned component.
+    /// </summary>
+    /// <param name="value">The stored component.</param>
+    /// <param name="alpha">The stored alpha. Zero preserves the stored color.</param>
+    /// <param name="maximum">The largest destination code.</param>
+    /// <returns>The bounded component rounded to the nearest even code at a midpoint.</returns>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public static uint Unassociate(ushort value, ushort alpha, uint maximum)
+    {
+        // A zero alpha has no inverse. In that case, the full word range preserves the stored color.
+        // The product needs at most 48 bits. A double represents it exactly.
+        // An even divisor can give an exact midpoint. Math.Round selects the even code.
+        uint divisor = alpha == 0 ? ushort.MaxValue : alpha;
+        return value >= divisor ? maximum : (uint)Math.Round(((double)value * maximum) / divisor);
+    }
 
     /// <summary>
     /// Returns how many bits are required to store the specified number of colors.
@@ -449,7 +483,13 @@ internal static class ColorNumerics
     /// <returns>The clamped <see cref="Vector4"/>.</returns>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public static Vector4 ClampToFinite(Vector4 value, Vector4 min, Vector4 max)
-        => ClampToFinite(value.AsVector128(), min.AsVector128(), max.AsVector128()).AsVector4();
+        => Vector128.IsHardwareAccelerated
+            ? ClampToFinite(value.AsVector128(), min.AsVector128(), max.AsVector128()).AsVector4()
+            : new Vector4(
+                ClampToFinite(value.X, min.X, max.X),
+                ClampToFinite(value.Y, min.Y, max.Y),
+                ClampToFinite(value.Z, min.Z, max.Z),
+                ClampToFinite(value.W, min.W, max.W));
 
     /// <summary>
     /// Clamps the span values to the inclusive bounds. NaN maps to <paramref name="min"/>.
@@ -482,13 +522,11 @@ internal static class ColorNumerics
     /// <param name="min">The inclusive finite lower bound.</param>
     /// <param name="max">The inclusive finite upper bound.</param>
     /// <returns>The clamped component.</returns>
+    /// <remarks>Ordered comparisons map NaN to the lower bound. Values in range retain their bits, including signed zero.</remarks>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     private static T ClampToFinite<T>(T value, T min, T max)
         where T : struct, IFloatingPointIeee754<T>
-    {
-        // Ordered comparisons map NaN to min; in-range values retain their original bits, including signed zero.
-        return value > max ? max : value >= min ? value : min;
-    }
+        => value > max ? max : value >= min ? value : min;
 
     /// <summary>
     /// Applies the scalar NaN and signed-zero rules to floating-point spans in place.

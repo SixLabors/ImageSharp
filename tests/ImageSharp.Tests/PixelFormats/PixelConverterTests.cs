@@ -1,7 +1,8 @@
 // Copyright (c) Six Labors.
 // Licensed under the Six Labors Split License.
 
-using SixLabors.ImageSharp.PixelFormats.Utils;
+using System.Runtime.InteropServices;
+using SixLabors.ImageSharp.PixelFormats;
 
 namespace SixLabors.ImageSharp.Tests.PixelFormats;
 
@@ -25,6 +26,21 @@ public abstract partial class PixelConverterTests
             { 67, 71, 101, 109 }
         };
 
+    /// <summary>
+    /// Converts a full buffer of packed source pixels to the destination layout.
+    /// </summary>
+    /// <typeparam name="TSource">The source format.</typeparam>
+    /// <typeparam name="TDestination">The destination format.</typeparam>
+    /// <param name="source">The source bytes.</param>
+    /// <param name="destination">The destination bytes.</param>
+    private static void Convert<TSource, TDestination>(ReadOnlySpan<byte> source, Span<byte> destination)
+        where TSource : unmanaged, IPixel<TSource>
+        where TDestination : unmanaged, IPixel<TDestination>
+        => PixelOperations<TSource>.Instance.To(
+            Configuration.Default,
+            MemoryMarshal.Cast<byte, TSource>(source),
+            MemoryMarshal.Cast<byte, TDestination>(destination));
+
     public class FromRgba32 : PixelConverterTests
     {
         [Theory]
@@ -34,7 +50,7 @@ public abstract partial class PixelConverterTests
             byte[] source = ReferenceImplementations.MakeRgba32ByteArray(r, g, b, a);
             byte[] actual = new byte[source.Length];
 
-            PixelConverter.FromRgba32.ToArgb32(source, actual);
+            Convert<Rgba32, Argb32>(source, actual);
 
             byte[] expected = ReferenceImplementations.MakeArgb32ByteArray(r, g, b, a);
 
@@ -48,7 +64,7 @@ public abstract partial class PixelConverterTests
             byte[] source = ReferenceImplementations.MakeRgba32ByteArray(r, g, b, a);
             byte[] actual = new byte[source.Length];
 
-            PixelConverter.FromRgba32.ToBgra32(source, actual);
+            Convert<Rgba32, Bgra32>(source, actual);
 
             byte[] expected = ReferenceImplementations.MakeBgra32ByteArray(r, g, b, a);
 
@@ -62,7 +78,7 @@ public abstract partial class PixelConverterTests
             byte[] source = ReferenceImplementations.MakeRgba32ByteArray(r, g, b, a);
             byte[] actual = new byte[source.Length];
 
-            PixelConverter.FromRgba32.ToAbgr32(source, actual);
+            Convert<Rgba32, Abgr32>(source, actual);
 
             byte[] expected = ReferenceImplementations.MakeAbgr32ByteArray(r, g, b, a);
 
@@ -79,7 +95,7 @@ public abstract partial class PixelConverterTests
             byte[] source = ReferenceImplementations.MakeArgb32ByteArray(r, g, b, a);
             byte[] actual = new byte[source.Length];
 
-            PixelConverter.FromArgb32.ToRgba32(source, actual);
+            Convert<Argb32, Rgba32>(source, actual);
 
             byte[] expected = ReferenceImplementations.MakeRgba32ByteArray(r, g, b, a);
 
@@ -93,7 +109,7 @@ public abstract partial class PixelConverterTests
             byte[] source = ReferenceImplementations.MakeArgb32ByteArray(r, g, b, a);
             byte[] actual = new byte[source.Length];
 
-            PixelConverter.FromArgb32.ToBgra32(source, actual);
+            Convert<Argb32, Bgra32>(source, actual);
 
             byte[] expected = ReferenceImplementations.MakeBgra32ByteArray(r, g, b, a);
 
@@ -110,7 +126,7 @@ public abstract partial class PixelConverterTests
             byte[] source = ReferenceImplementations.MakeBgra32ByteArray(r, g, b, a);
             byte[] actual = new byte[source.Length];
 
-            PixelConverter.FromBgra32.ToArgb32(source, actual);
+            Convert<Bgra32, Argb32>(source, actual);
 
             byte[] expected = ReferenceImplementations.MakeArgb32ByteArray(r, g, b, a);
 
@@ -124,7 +140,7 @@ public abstract partial class PixelConverterTests
             byte[] source = ReferenceImplementations.MakeBgra32ByteArray(r, g, b, a);
             byte[] actual = new byte[source.Length];
 
-            PixelConverter.FromBgra32.ToRgba32(source, actual);
+            Convert<Bgra32, Rgba32>(source, actual);
 
             byte[] expected = ReferenceImplementations.MakeRgba32ByteArray(r, g, b, a);
 
@@ -141,7 +157,7 @@ public abstract partial class PixelConverterTests
             byte[] source = ReferenceImplementations.MakeAbgr32ByteArray(r, g, b, a);
             byte[] actual = new byte[source.Length];
 
-            PixelConverter.FromAbgr32.ToArgb32(source, actual);
+            Convert<Abgr32, Argb32>(source, actual);
 
             byte[] expected = ReferenceImplementations.MakeArgb32ByteArray(r, g, b, a);
 
@@ -155,7 +171,7 @@ public abstract partial class PixelConverterTests
             byte[] source = ReferenceImplementations.MakeAbgr32ByteArray(r, g, b, a);
             byte[] actual = new byte[source.Length];
 
-            PixelConverter.FromAbgr32.ToRgba32(source, actual);
+            Convert<Abgr32, Rgba32>(source, actual);
 
             byte[] expected = ReferenceImplementations.MakeRgba32ByteArray(r, g, b, a);
 
@@ -169,7 +185,7 @@ public abstract partial class PixelConverterTests
             byte[] source = ReferenceImplementations.MakeAbgr32ByteArray(r, g, b, a);
             byte[] actual = new byte[source.Length];
 
-            PixelConverter.FromAbgr32.ToBgra32(source, actual);
+            Convert<Abgr32, Bgra32>(source, actual);
 
             byte[] expected = ReferenceImplementations.MakeBgra32ByteArray(r, g, b, a);
 

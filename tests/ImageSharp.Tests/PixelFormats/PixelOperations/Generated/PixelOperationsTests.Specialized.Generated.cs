@@ -13,11 +13,18 @@ public partial class PixelOperationsTests
 
     public partial class A8_OperationsTests : PixelOperationsTests<A8>
     {
+        /// <summary>
+        /// Initializes a new instance of the <see cref="A8_OperationsTests"/> class.
+        /// </summary>
+        /// <param name="output">The test output.</param>
         public A8_OperationsTests(ITestOutputHelper output)
             : base(output)
         {
         }
 
+        /// <summary>
+        /// Checks that the format declares the expected alpha representation.
+        /// </summary>
         [Fact]
         public void PixelTypeInfoHasCorrectAlphaRepresentation()
         {
@@ -28,11 +35,18 @@ public partial class PixelOperationsTests
 
     public partial class Argb32_OperationsTests : PixelOperationsTests<Argb32>
     {
+        /// <summary>
+        /// Initializes a new instance of the <see cref="Argb32_OperationsTests"/> class.
+        /// </summary>
+        /// <param name="output">The test output.</param>
         public Argb32_OperationsTests(ITestOutputHelper output)
             : base(output)
         {
         }
 
+        /// <summary>
+        /// Checks that the format declares the expected alpha representation.
+        /// </summary>
         [Fact]
         public void PixelTypeInfoHasCorrectAlphaRepresentation()
         {
@@ -43,11 +57,18 @@ public partial class PixelOperationsTests
 
     public partial class Argb32P_OperationsTests : PixelOperationsTests<Argb32P>
     {
+        /// <summary>
+        /// Initializes a new instance of the <see cref="Argb32P_OperationsTests"/> class.
+        /// </summary>
+        /// <param name="output">The test output.</param>
         public Argb32P_OperationsTests(ITestOutputHelper output)
             : base(output)
         {
         }
 
+        /// <summary>
+        /// Checks that the format declares the expected alpha representation.
+        /// </summary>
         [Fact]
         public void PixelTypeInfoHasCorrectAlphaRepresentation()
         {
@@ -58,11 +79,18 @@ public partial class PixelOperationsTests
 
     public partial class Abgr32_OperationsTests : PixelOperationsTests<Abgr32>
     {
+        /// <summary>
+        /// Initializes a new instance of the <see cref="Abgr32_OperationsTests"/> class.
+        /// </summary>
+        /// <param name="output">The test output.</param>
         public Abgr32_OperationsTests(ITestOutputHelper output)
             : base(output)
         {
         }
 
+        /// <summary>
+        /// Checks that the format declares the expected alpha representation.
+        /// </summary>
         [Fact]
         public void PixelTypeInfoHasCorrectAlphaRepresentation()
         {
@@ -73,11 +101,18 @@ public partial class PixelOperationsTests
 
     public partial class Abgr32P_OperationsTests : PixelOperationsTests<Abgr32P>
     {
+        /// <summary>
+        /// Initializes a new instance of the <see cref="Abgr32P_OperationsTests"/> class.
+        /// </summary>
+        /// <param name="output">The test output.</param>
         public Abgr32P_OperationsTests(ITestOutputHelper output)
             : base(output)
         {
         }
 
+        /// <summary>
+        /// Checks that the format declares the expected alpha representation.
+        /// </summary>
         [Fact]
         public void PixelTypeInfoHasCorrectAlphaRepresentation()
         {
@@ -88,11 +123,18 @@ public partial class PixelOperationsTests
 
     public partial class Bgr24_OperationsTests : PixelOperationsTests<Bgr24>
     {
+        /// <summary>
+        /// Initializes a new instance of the <see cref="Bgr24_OperationsTests"/> class.
+        /// </summary>
+        /// <param name="output">The test output.</param>
         public Bgr24_OperationsTests(ITestOutputHelper output)
             : base(output)
         {
         }
 
+        /// <summary>
+        /// Checks that the format declares the expected alpha representation.
+        /// </summary>
         [Fact]
         public void PixelTypeInfoHasCorrectAlphaRepresentation()
         {
@@ -101,13 +143,42 @@ public partial class PixelOperationsTests
         }
     }
 
+    public partial class Bgr48_OperationsTests : PixelOperationsTests<Bgr48>
+    {
+        /// <summary>
+        /// Initializes a new instance of the <see cref="Bgr48_OperationsTests"/> class.
+        /// </summary>
+        /// <param name="output">The test output.</param>
+        public Bgr48_OperationsTests(ITestOutputHelper output)
+            : base(output)
+        {
+        }
+
+        /// <summary>
+        /// Checks that the format declares the expected alpha representation.
+        /// </summary>
+        [Fact]
+        public void PixelTypeInfoHasCorrectAlphaRepresentation()
+        {
+            var alphaRepresentation = Bgr48.GetPixelTypeInfo().AlphaRepresentation;
+            Assert.Equal(PixelAlphaRepresentation.None, alphaRepresentation);
+        }
+    }
+
     public partial class Bgr565_OperationsTests : PixelOperationsTests<Bgr565>
     {
+        /// <summary>
+        /// Initializes a new instance of the <see cref="Bgr565_OperationsTests"/> class.
+        /// </summary>
+        /// <param name="output">The test output.</param>
         public Bgr565_OperationsTests(ITestOutputHelper output)
             : base(output)
         {
         }
 
+        /// <summary>
+        /// Checks that the format declares the expected alpha representation.
+        /// </summary>
         [Fact]
         public void PixelTypeInfoHasCorrectAlphaRepresentation()
         {
@@ -118,11 +189,18 @@ public partial class PixelOperationsTests
 
     public partial class Bgra32_OperationsTests : PixelOperationsTests<Bgra32>
     {
+        /// <summary>
+        /// Initializes a new instance of the <see cref="Bgra32_OperationsTests"/> class.
+        /// </summary>
+        /// <param name="output">The test output.</param>
         public Bgra32_OperationsTests(ITestOutputHelper output)
             : base(output)
         {
         }
 
+        /// <summary>
+        /// Checks that the format declares the expected alpha representation.
+        /// </summary>
         [Fact]
         public void PixelTypeInfoHasCorrectAlphaRepresentation()
         {
@@ -133,11 +211,18 @@ public partial class PixelOperationsTests
 
     public partial class Bgra32P_OperationsTests : PixelOperationsTests<Bgra32P>
     {
+        /// <summary>
+        /// Initializes a new instance of the <see cref="Bgra32P_OperationsTests"/> class.
+        /// </summary>
+        /// <param name="output">The test output.</param>
         public Bgra32P_OperationsTests(ITestOutputHelper output)
             : base(output)
         {
         }
 
+        /// <summary>
+        /// Checks that the format declares the expected alpha representation.
+        /// </summary>
         [Fact]
         public void PixelTypeInfoHasCorrectAlphaRepresentation()
         {
@@ -146,13 +231,64 @@ public partial class PixelOperationsTests
         }
     }
 
+    public partial class Bgra64_OperationsTests : PixelOperationsTests<Bgra64>
+    {
+        /// <summary>
+        /// Initializes a new instance of the <see cref="Bgra64_OperationsTests"/> class.
+        /// </summary>
+        /// <param name="output">The test output.</param>
+        public Bgra64_OperationsTests(ITestOutputHelper output)
+            : base(output)
+        {
+        }
+
+        /// <summary>
+        /// Checks that the format declares the expected alpha representation.
+        /// </summary>
+        [Fact]
+        public void PixelTypeInfoHasCorrectAlphaRepresentation()
+        {
+            var alphaRepresentation = Bgra64.GetPixelTypeInfo().AlphaRepresentation;
+            Assert.Equal(PixelAlphaRepresentation.Unassociated, alphaRepresentation);
+        }
+    }
+
+    public partial class Bgra64P_OperationsTests : PixelOperationsTests<Bgra64P>
+    {
+        /// <summary>
+        /// Initializes a new instance of the <see cref="Bgra64P_OperationsTests"/> class.
+        /// </summary>
+        /// <param name="output">The test output.</param>
+        public Bgra64P_OperationsTests(ITestOutputHelper output)
+            : base(output)
+        {
+        }
+
+        /// <summary>
+        /// Checks that the format declares the expected alpha representation.
+        /// </summary>
+        [Fact]
+        public void PixelTypeInfoHasCorrectAlphaRepresentation()
+        {
+            var alphaRepresentation = Bgra64P.GetPixelTypeInfo().AlphaRepresentation;
+            Assert.Equal(PixelAlphaRepresentation.Associated, alphaRepresentation);
+        }
+    }
+
     public partial class Bgra4444_OperationsTests : PixelOperationsTests<Bgra4444>
     {
+        /// <summary>
+        /// Initializes a new instance of the <see cref="Bgra4444_OperationsTests"/> class.
+        /// </summary>
+        /// <param name="output">The test output.</param>
         public Bgra4444_OperationsTests(ITestOutputHelper output)
             : base(output)
         {
         }
 
+        /// <summary>
+        /// Checks that the format declares the expected alpha representation.
+        /// </summary>
         [Fact]
         public void PixelTypeInfoHasCorrectAlphaRepresentation()
         {
@@ -163,11 +299,18 @@ public partial class PixelOperationsTests
 
     public partial class Bgra5551_OperationsTests : PixelOperationsTests<Bgra5551>
     {
+        /// <summary>
+        /// Initializes a new instance of the <see cref="Bgra5551_OperationsTests"/> class.
+        /// </summary>
+        /// <param name="output">The test output.</param>
         public Bgra5551_OperationsTests(ITestOutputHelper output)
             : base(output)
         {
         }
 
+        /// <summary>
+        /// Checks that the format declares the expected alpha representation.
+        /// </summary>
         [Fact]
         public void PixelTypeInfoHasCorrectAlphaRepresentation()
         {
@@ -178,11 +321,18 @@ public partial class PixelOperationsTests
 
     public partial class Byte4_OperationsTests : PixelOperationsTests<Byte4>
     {
+        /// <summary>
+        /// Initializes a new instance of the <see cref="Byte4_OperationsTests"/> class.
+        /// </summary>
+        /// <param name="output">The test output.</param>
         public Byte4_OperationsTests(ITestOutputHelper output)
             : base(output)
         {
         }
 
+        /// <summary>
+        /// Checks that the format declares the expected alpha representation.
+        /// </summary>
         [Fact]
         public void PixelTypeInfoHasCorrectAlphaRepresentation()
         {
@@ -193,11 +343,18 @@ public partial class PixelOperationsTests
 
     public partial class HalfSingle_OperationsTests : PixelOperationsTests<HalfSingle>
     {
+        /// <summary>
+        /// Initializes a new instance of the <see cref="HalfSingle_OperationsTests"/> class.
+        /// </summary>
+        /// <param name="output">The test output.</param>
         public HalfSingle_OperationsTests(ITestOutputHelper output)
             : base(output)
         {
         }
 
+        /// <summary>
+        /// Checks that the format declares the expected alpha representation.
+        /// </summary>
         [Fact]
         public void PixelTypeInfoHasCorrectAlphaRepresentation()
         {
@@ -208,11 +365,18 @@ public partial class PixelOperationsTests
 
     public partial class HalfVector2_OperationsTests : PixelOperationsTests<HalfVector2>
     {
+        /// <summary>
+        /// Initializes a new instance of the <see cref="HalfVector2_OperationsTests"/> class.
+        /// </summary>
+        /// <param name="output">The test output.</param>
         public HalfVector2_OperationsTests(ITestOutputHelper output)
             : base(output)
         {
         }
 
+        /// <summary>
+        /// Checks that the format declares the expected alpha representation.
+        /// </summary>
         [Fact]
         public void PixelTypeInfoHasCorrectAlphaRepresentation()
         {
@@ -223,11 +387,18 @@ public partial class PixelOperationsTests
 
     public partial class HalfVector4_OperationsTests : PixelOperationsTests<HalfVector4>
     {
+        /// <summary>
+        /// Initializes a new instance of the <see cref="HalfVector4_OperationsTests"/> class.
+        /// </summary>
+        /// <param name="output">The test output.</param>
         public HalfVector4_OperationsTests(ITestOutputHelper output)
             : base(output)
         {
         }
 
+        /// <summary>
+        /// Checks that the format declares the expected alpha representation.
+        /// </summary>
         [Fact]
         public void PixelTypeInfoHasCorrectAlphaRepresentation()
         {
@@ -238,11 +409,18 @@ public partial class PixelOperationsTests
 
     public partial class HalfVector4P_OperationsTests : PixelOperationsTests<HalfVector4P>
     {
+        /// <summary>
+        /// Initializes a new instance of the <see cref="HalfVector4P_OperationsTests"/> class.
+        /// </summary>
+        /// <param name="output">The test output.</param>
         public HalfVector4P_OperationsTests(ITestOutputHelper output)
             : base(output)
         {
         }
 
+        /// <summary>
+        /// Checks that the format declares the expected alpha representation.
+        /// </summary>
         [Fact]
         public void PixelTypeInfoHasCorrectAlphaRepresentation()
         {
@@ -253,11 +431,18 @@ public partial class PixelOperationsTests
 
     public partial class L16_OperationsTests : PixelOperationsTests<L16>
     {
+        /// <summary>
+        /// Initializes a new instance of the <see cref="L16_OperationsTests"/> class.
+        /// </summary>
+        /// <param name="output">The test output.</param>
         public L16_OperationsTests(ITestOutputHelper output)
             : base(output)
         {
         }
 
+        /// <summary>
+        /// Checks that the format declares the expected alpha representation.
+        /// </summary>
         [Fact]
         public void PixelTypeInfoHasCorrectAlphaRepresentation()
         {
@@ -268,11 +453,18 @@ public partial class PixelOperationsTests
 
     public partial class L8_OperationsTests : PixelOperationsTests<L8>
     {
+        /// <summary>
+        /// Initializes a new instance of the <see cref="L8_OperationsTests"/> class.
+        /// </summary>
+        /// <param name="output">The test output.</param>
         public L8_OperationsTests(ITestOutputHelper output)
             : base(output)
         {
         }
 
+        /// <summary>
+        /// Checks that the format declares the expected alpha representation.
+        /// </summary>
         [Fact]
         public void PixelTypeInfoHasCorrectAlphaRepresentation()
         {
@@ -283,11 +475,18 @@ public partial class PixelOperationsTests
 
     public partial class La16_OperationsTests : PixelOperationsTests<La16>
     {
+        /// <summary>
+        /// Initializes a new instance of the <see cref="La16_OperationsTests"/> class.
+        /// </summary>
+        /// <param name="output">The test output.</param>
         public La16_OperationsTests(ITestOutputHelper output)
             : base(output)
         {
         }
 
+        /// <summary>
+        /// Checks that the format declares the expected alpha representation.
+        /// </summary>
         [Fact]
         public void PixelTypeInfoHasCorrectAlphaRepresentation()
         {
@@ -298,11 +497,18 @@ public partial class PixelOperationsTests
 
     public partial class La32_OperationsTests : PixelOperationsTests<La32>
     {
+        /// <summary>
+        /// Initializes a new instance of the <see cref="La32_OperationsTests"/> class.
+        /// </summary>
+        /// <param name="output">The test output.</param>
         public La32_OperationsTests(ITestOutputHelper output)
             : base(output)
         {
         }
 
+        /// <summary>
+        /// Checks that the format declares the expected alpha representation.
+        /// </summary>
         [Fact]
         public void PixelTypeInfoHasCorrectAlphaRepresentation()
         {
@@ -313,11 +519,18 @@ public partial class PixelOperationsTests
 
     public partial class NormalizedByte2_OperationsTests : PixelOperationsTests<NormalizedByte2>
     {
+        /// <summary>
+        /// Initializes a new instance of the <see cref="NormalizedByte2_OperationsTests"/> class.
+        /// </summary>
+        /// <param name="output">The test output.</param>
         public NormalizedByte2_OperationsTests(ITestOutputHelper output)
             : base(output)
         {
         }
 
+        /// <summary>
+        /// Checks that the format declares the expected alpha representation.
+        /// </summary>
         [Fact]
         public void PixelTypeInfoHasCorrectAlphaRepresentation()
         {
@@ -328,11 +541,18 @@ public partial class PixelOperationsTests
 
     public partial class NormalizedByte4_OperationsTests : PixelOperationsTests<NormalizedByte4>
     {
+        /// <summary>
+        /// Initializes a new instance of the <see cref="NormalizedByte4_OperationsTests"/> class.
+        /// </summary>
+        /// <param name="output">The test output.</param>
         public NormalizedByte4_OperationsTests(ITestOutputHelper output)
             : base(output)
         {
         }
 
+        /// <summary>
+        /// Checks that the format declares the expected alpha representation.
+        /// </summary>
         [Fact]
         public void PixelTypeInfoHasCorrectAlphaRepresentation()
         {
@@ -343,11 +563,18 @@ public partial class PixelOperationsTests
 
     public partial class NormalizedByte4P_OperationsTests : PixelOperationsTests<NormalizedByte4P>
     {
+        /// <summary>
+        /// Initializes a new instance of the <see cref="NormalizedByte4P_OperationsTests"/> class.
+        /// </summary>
+        /// <param name="output">The test output.</param>
         public NormalizedByte4P_OperationsTests(ITestOutputHelper output)
             : base(output)
         {
         }
 
+        /// <summary>
+        /// Checks that the format declares the expected alpha representation.
+        /// </summary>
         [Fact]
         public void PixelTypeInfoHasCorrectAlphaRepresentation()
         {
@@ -358,11 +585,18 @@ public partial class PixelOperationsTests
 
     public partial class NormalizedShort2_OperationsTests : PixelOperationsTests<NormalizedShort2>
     {
+        /// <summary>
+        /// Initializes a new instance of the <see cref="NormalizedShort2_OperationsTests"/> class.
+        /// </summary>
+        /// <param name="output">The test output.</param>
         public NormalizedShort2_OperationsTests(ITestOutputHelper output)
             : base(output)
         {
         }
 
+        /// <summary>
+        /// Checks that the format declares the expected alpha representation.
+        /// </summary>
         [Fact]
         public void PixelTypeInfoHasCorrectAlphaRepresentation()
         {
@@ -373,11 +607,18 @@ public partial class PixelOperationsTests
 
     public partial class NormalizedShort4_OperationsTests : PixelOperationsTests<NormalizedShort4>
     {
+        /// <summary>
+        /// Initializes a new instance of the <see cref="NormalizedShort4_OperationsTests"/> class.
+        /// </summary>
+        /// <param name="output">The test output.</param>
         public NormalizedShort4_OperationsTests(ITestOutputHelper output)
             : base(output)
         {
         }
 
+        /// <summary>
+        /// Checks that the format declares the expected alpha representation.
+        /// </summary>
         [Fact]
         public void PixelTypeInfoHasCorrectAlphaRepresentation()
         {
@@ -388,11 +629,18 @@ public partial class PixelOperationsTests
 
     public partial class Rg32_OperationsTests : PixelOperationsTests<Rg32>
     {
+        /// <summary>
+        /// Initializes a new instance of the <see cref="Rg32_OperationsTests"/> class.
+        /// </summary>
+        /// <param name="output">The test output.</param>
         public Rg32_OperationsTests(ITestOutputHelper output)
             : base(output)
         {
         }
 
+        /// <summary>
+        /// Checks that the format declares the expected alpha representation.
+        /// </summary>
         [Fact]
         public void PixelTypeInfoHasCorrectAlphaRepresentation()
         {
@@ -403,11 +651,18 @@ public partial class PixelOperationsTests
 
     public partial class Rgb24_OperationsTests : PixelOperationsTests<Rgb24>
     {
+        /// <summary>
+        /// Initializes a new instance of the <see cref="Rgb24_OperationsTests"/> class.
+        /// </summary>
+        /// <param name="output">The test output.</param>
         public Rgb24_OperationsTests(ITestOutputHelper output)
             : base(output)
         {
         }
 
+        /// <summary>
+        /// Checks that the format declares the expected alpha representation.
+        /// </summary>
         [Fact]
         public void PixelTypeInfoHasCorrectAlphaRepresentation()
         {
@@ -418,11 +673,18 @@ public partial class PixelOperationsTests
 
     public partial class Rgb48_OperationsTests : PixelOperationsTests<Rgb48>
     {
+        /// <summary>
+        /// Initializes a new instance of the <see cref="Rgb48_OperationsTests"/> class.
+        /// </summary>
+        /// <param name="output">The test output.</param>
         public Rgb48_OperationsTests(ITestOutputHelper output)
             : base(output)
         {
         }
 
+        /// <summary>
+        /// Checks that the format declares the expected alpha representation.
+        /// </summary>
         [Fact]
         public void PixelTypeInfoHasCorrectAlphaRepresentation()
         {
@@ -431,13 +693,42 @@ public partial class PixelOperationsTests
         }
     }
 
+    public partial class Rgb96_OperationsTests : PixelOperationsTests<Rgb96>
+    {
+        /// <summary>
+        /// Initializes a new instance of the <see cref="Rgb96_OperationsTests"/> class.
+        /// </summary>
+        /// <param name="output">The test output.</param>
+        public Rgb96_OperationsTests(ITestOutputHelper output)
+            : base(output)
+        {
+        }
+
+        /// <summary>
+        /// Checks that the format declares the expected alpha representation.
+        /// </summary>
+        [Fact]
+        public void PixelTypeInfoHasCorrectAlphaRepresentation()
+        {
+            var alphaRepresentation = Rgb96.GetPixelTypeInfo().AlphaRepresentation;
+            Assert.Equal(PixelAlphaRepresentation.None, alphaRepresentation);
+        }
+    }
+
     public partial class Rgba1010102_OperationsTests : PixelOperationsTests<Rgba1010102>
     {
+        /// <summary>
+        /// Initializes a new instance of the <see cref="Rgba1010102_OperationsTests"/> class.
+        /// </summary>
+        /// <param name="output">The test output.</param>
         public Rgba1010102_OperationsTests(ITestOutputHelper output)
             : base(output)
         {
         }
 
+        /// <summary>
+        /// Checks that the format declares the expected alpha representation.
+        /// </summary>
         [Fact]
         public void PixelTypeInfoHasCorrectAlphaRepresentation()
         {
@@ -446,13 +737,42 @@ public partial class PixelOperationsTests
         }
     }
 
+    public partial class Rgba128_OperationsTests : PixelOperationsTests<Rgba128>
+    {
+        /// <summary>
+        /// Initializes a new instance of the <see cref="Rgba128_OperationsTests"/> class.
+        /// </summary>
+        /// <param name="output">The test output.</param>
+        public Rgba128_OperationsTests(ITestOutputHelper output)
+            : base(output)
+        {
+        }
+
+        /// <summary>
+        /// Checks that the format declares the expected alpha representation.
+        /// </summary>
+        [Fact]
+        public void PixelTypeInfoHasCorrectAlphaRepresentation()
+        {
+            var alphaRepresentation = Rgba128.GetPixelTypeInfo().AlphaRepresentation;
+            Assert.Equal(PixelAlphaRepresentation.Unassociated, alphaRepresentation);
+        }
+    }
+
     public partial class Rgba32_OperationsTests : PixelOperationsTests<Rgba32>
     {
+        /// <summary>
+        /// Initializes a new instance of the <see cref="Rgba32_OperationsTests"/> class.
+        /// </summary>
+        /// <param name="output">The test output.</param>
         public Rgba32_OperationsTests(ITestOutputHelper output)
             : base(output)
         {
         }
 
+        /// <summary>
+        /// Checks that the format declares the expected alpha representation.
+        /// </summary>
         [Fact]
         public void PixelTypeInfoHasCorrectAlphaRepresentation()
         {
@@ -463,11 +783,18 @@ public partial class PixelOperationsTests
 
     public partial class Rgba32P_OperationsTests : PixelOperationsTests<Rgba32P>
     {
+        /// <summary>
+        /// Initializes a new instance of the <see cref="Rgba32P_OperationsTests"/> class.
+        /// </summary>
+        /// <param name="output">The test output.</param>
         public Rgba32P_OperationsTests(ITestOutputHelper output)
             : base(output)
         {
         }
 
+        /// <summary>
+        /// Checks that the format declares the expected alpha representation.
+        /// </summary>
         [Fact]
         public void PixelTypeInfoHasCorrectAlphaRepresentation()
         {
@@ -478,11 +805,18 @@ public partial class PixelOperationsTests
 
     public partial class Rgba64_OperationsTests : PixelOperationsTests<Rgba64>
     {
+        /// <summary>
+        /// Initializes a new instance of the <see cref="Rgba64_OperationsTests"/> class.
+        /// </summary>
+        /// <param name="output">The test output.</param>
         public Rgba64_OperationsTests(ITestOutputHelper output)
             : base(output)
         {
         }
 
+        /// <summary>
+        /// Checks that the format declares the expected alpha representation.
+        /// </summary>
         [Fact]
         public void PixelTypeInfoHasCorrectAlphaRepresentation()
         {
@@ -493,11 +827,18 @@ public partial class PixelOperationsTests
 
     public partial class Rgba64P_OperationsTests : PixelOperationsTests<Rgba64P>
     {
+        /// <summary>
+        /// Initializes a new instance of the <see cref="Rgba64P_OperationsTests"/> class.
+        /// </summary>
+        /// <param name="output">The test output.</param>
         public Rgba64P_OperationsTests(ITestOutputHelper output)
             : base(output)
         {
         }
 
+        /// <summary>
+        /// Checks that the format declares the expected alpha representation.
+        /// </summary>
         [Fact]
         public void PixelTypeInfoHasCorrectAlphaRepresentation()
         {
@@ -508,11 +849,18 @@ public partial class PixelOperationsTests
 
     public partial class RgbaHalf_OperationsTests : PixelOperationsTests<RgbaHalf>
     {
+        /// <summary>
+        /// Initializes a new instance of the <see cref="RgbaHalf_OperationsTests"/> class.
+        /// </summary>
+        /// <param name="output">The test output.</param>
         public RgbaHalf_OperationsTests(ITestOutputHelper output)
             : base(output)
         {
         }
 
+        /// <summary>
+        /// Checks that the format declares the expected alpha representation.
+        /// </summary>
         [Fact]
         public void PixelTypeInfoHasCorrectAlphaRepresentation()
         {
@@ -523,11 +871,18 @@ public partial class PixelOperationsTests
 
     public partial class RgbaHalfP_OperationsTests : PixelOperationsTests<RgbaHalfP>
     {
+        /// <summary>
+        /// Initializes a new instance of the <see cref="RgbaHalfP_OperationsTests"/> class.
+        /// </summary>
+        /// <param name="output">The test output.</param>
         public RgbaHalfP_OperationsTests(ITestOutputHelper output)
             : base(output)
         {
         }
 
+        /// <summary>
+        /// Checks that the format declares the expected alpha representation.
+        /// </summary>
         [Fact]
         public void PixelTypeInfoHasCorrectAlphaRepresentation()
         {
@@ -538,11 +893,18 @@ public partial class PixelOperationsTests
 
     public partial class RgbaVector_OperationsTests : PixelOperationsTests<RgbaVector>
     {
+        /// <summary>
+        /// Initializes a new instance of the <see cref="RgbaVector_OperationsTests"/> class.
+        /// </summary>
+        /// <param name="output">The test output.</param>
         public RgbaVector_OperationsTests(ITestOutputHelper output)
             : base(output)
         {
         }
 
+        /// <summary>
+        /// Checks that the format declares the expected alpha representation.
+        /// </summary>
         [Fact]
         public void PixelTypeInfoHasCorrectAlphaRepresentation()
         {
@@ -551,13 +913,42 @@ public partial class PixelOperationsTests
         }
     }
 
+    public partial class RgbaVectorP_OperationsTests : PixelOperationsTests<RgbaVectorP>
+    {
+        /// <summary>
+        /// Initializes a new instance of the <see cref="RgbaVectorP_OperationsTests"/> class.
+        /// </summary>
+        /// <param name="output">The test output.</param>
+        public RgbaVectorP_OperationsTests(ITestOutputHelper output)
+            : base(output)
+        {
+        }
+
+        /// <summary>
+        /// Checks that the format declares the expected alpha representation.
+        /// </summary>
+        [Fact]
+        public void PixelTypeInfoHasCorrectAlphaRepresentation()
+        {
+            var alphaRepresentation = RgbaVectorP.GetPixelTypeInfo().AlphaRepresentation;
+            Assert.Equal(PixelAlphaRepresentation.Associated, alphaRepresentation);
+        }
+    }
+
     public partial class Short2_OperationsTests : PixelOperationsTests<Short2>
     {
+        /// <summary>
+        /// Initializes a new instance of the <see cref="Short2_OperationsTests"/> class.
+        /// </summary>
+        /// <param name="output">The test output.</param>
         public Short2_OperationsTests(ITestOutputHelper output)
             : base(output)
         {
         }
 
+        /// <summary>
+        /// Checks that the format declares the expected alpha representation.
+        /// </summary>
         [Fact]
         public void PixelTypeInfoHasCorrectAlphaRepresentation()
         {
@@ -568,11 +959,18 @@ public partial class PixelOperationsTests
 
     public partial class Short4_OperationsTests : PixelOperationsTests<Short4>
     {
+        /// <summary>
+        /// Initializes a new instance of the <see cref="Short4_OperationsTests"/> class.
+        /// </summary>
+        /// <param name="output">The test output.</param>
         public Short4_OperationsTests(ITestOutputHelper output)
             : base(output)
         {
         }
 
+        /// <summary>
+        /// Checks that the format declares the expected alpha representation.
+        /// </summary>
         [Fact]
         public void PixelTypeInfoHasCorrectAlphaRepresentation()
         {

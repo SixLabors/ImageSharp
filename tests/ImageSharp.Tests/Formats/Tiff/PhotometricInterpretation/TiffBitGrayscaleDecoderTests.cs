@@ -45,8 +45,8 @@ public class TiffBitGrayscaleDecoderTests : PhotometricInterpretationTestBase
     /// <param name="upper">The expected byte intensity from the higher alternating-bit code.</param>
     private static void DecodePackedRows(ushort bitsPerSample, bool whiteIsZero, byte lower, byte upper)
     {
-        // Sixty-five samples cross four sixteen-pixel groups and leave a tail.
-        const int width = 65;
+        // A full block ends on a byte boundary. The next sample starts in a new byte.
+        const int width = 257;
         const int height = 2;
 
         // Rounding up to whole bytes prevents the next row from consuming the previous row's padding bits.
@@ -78,6 +78,17 @@ public class TiffBitGrayscaleDecoderTests : PhotometricInterpretationTestBase
 
                 byte intensity = high ? upper : lower;
                 expectedRows[y][x] = new Rgba32(intensity, intensity, intensity, 255);
+            }
+
+            if (bitsPerSample == 4)
+            {
+                // Distinct nibbles check their order in a vector and the start of the next block.
+                // The low nibble of the last byte is row padding.
+                packed[y * rowByteCount] = 0x1E;
+                packed[((y + 1) * rowByteCount) - 1] = 0x3F;
+                expectedRows[y][0] = whiteIsZero ? new Rgba32(238, 238, 238) : new Rgba32(17, 17, 17);
+                expectedRows[y][1] = whiteIsZero ? new Rgba32(17, 17, 17) : new Rgba32(238, 238, 238);
+                expectedRows[y][^1] = whiteIsZero ? new Rgba32(204, 204, 204) : new Rgba32(51, 51, 51);
             }
         }
 

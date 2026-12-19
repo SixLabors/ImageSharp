@@ -13,8 +13,12 @@ public interface ICloningImageProcessor<TPixel> : IImageProcessor<TPixel>
     where TPixel : unmanaged, IPixel<TPixel>
 {
     /// <summary>
-    /// Clones the specified <see cref="Image{TPixel}"/> and executes the process against the clone.
+    /// Processes the source image and returns a new image.
     /// </summary>
-    /// <returns>The <see cref="Image{TPixel}"/>.</returns>
-    Image<TPixel> CloneAndExecute();
+    /// <param name="targetConfiguration">
+    /// The configuration for the result image and its frames. The processor uses its own configuration
+    /// for pixel calculations so that temporary graphics options do not change the result configuration.
+    /// </param>
+    /// <returns>The processed image. The caller must dispose it.</returns>
+    public Image<TPixel> CloneAndExecute(Configuration targetConfiguration);
 }

@@ -77,7 +77,7 @@ public class RgbaPlanarTiffColorTests
         {
             // Each stored byte maps to its exact scaled channel value, including alpha and hidden RGB.
             Vector4 expected = new(redSamples[i] / 255F, greenSamples[i] / 255F, blueSamples[i] / 255F, alphaSamples[i] / 255F);
-            Assert.Equal(expected, image[i, 0].ToScaledVector4());
+            Assert.Equal(expected, PixelOperations<RgbaVector>.Instance.ToVector4(Configuration.Default, image[i, 0], PixelVectorRepresentation.Normalized));
         }
     }
 
@@ -143,7 +143,9 @@ public class RgbaPlanarTiffColorTests
         {
             // Associated TIFF RGB is already multiplied by alpha; RgbaVectorP stores those byte/255F values.
             Vector4 expected = new(redSamples[i] / 255F, greenSamples[i] / 255F, blueSamples[i] / 255F, alphaSamples[i] / 255F);
-            Assert.Equal(RgbaVectorP.FromAssociatedScaledVector4(expected), image[i, 0]);
+            Assert.Equal(
+                PixelOperations<RgbaVectorP>.Instance.FromVector4(Configuration.Default, expected, PixelVectorRepresentation.AssociatedNormalized),
+                image[i, 0]);
         }
     }
 

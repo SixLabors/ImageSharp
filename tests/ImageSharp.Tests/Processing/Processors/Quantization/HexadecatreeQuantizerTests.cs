@@ -64,7 +64,7 @@ public class HexadecatreeQuantizerTests
     public void PaletteUsesNormalizedTransparencyThreshold()
     {
         using HexadecatreeQuantizer<Rgba32>.Hexadecatree tree = new(Configuration.Default, 8, 2, .5F);
-        tree.AddColors([new Rgba32(255, 255, 255, 127)]);
+        tree.AddColors([new Rgba32(255, 255, 255, 127)], []);
 
         Span<Rgba32> palette = stackalloc Rgba32[2];
         short paletteIndex = 0;

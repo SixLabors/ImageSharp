@@ -9,6 +9,7 @@ namespace SixLabors.ImageSharp.Processing;
 /// Defines oil painting effect extensions applicable on an <see cref="Image"/>
 /// using Mutate/Clone.
 /// </summary>
+/// <remarks>The brush size is limited to 127 pixels and to the shorter image dimension.</remarks>
 public static class OilPaintExtensions
 {
     /// <summary>

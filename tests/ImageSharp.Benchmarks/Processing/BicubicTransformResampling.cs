@@ -147,24 +147,25 @@ public class BicubicTransformResampling
         return bitmap;
     }
 
-    /* Results 10.12.2026
+    /* Results 17.12.2026
     ImageSharp uses one worker. SkiaSharp 3.119.4 uses a CPU bitmap.
     Both outputs match within one 8-bit code per channel.
     Allocated is managed memory. It excludes Skia's native bitmap memory.
 
-    BenchmarkDotNet v0.15.8, Windows 11 (10.0.26300.10075)
+    BenchmarkDotNet v0.15.8, Windows 11 (10.0.26300.10253)
     AMD RYZEN AI MAX+ 395 w/ Radeon 8060S 3.00GHz, 1 CPU, 32 logical and 16 physical cores
-    .NET SDK 11.0.100
-      [Host] : .NET 10.0.15 (10.0.15, 10.0.1526.53008), X64 RyuJIT x86-64-v4
+    .NET SDK 11.0.101
+      [Host] : .NET 10.0.16 (10.0.16, 10.0.1626.57010), X64 RyuJIT x86-64-v4
 
-    Arguments=/p:DebugType=portable  Toolchain=InProcessEmitToolchain
+    Arguments=/p:DebugType=portable  Toolchain=InProcessEmitToolchain  IterationCount=10
+    LaunchCount=1  WarmupCount=4
 
-    | Method     | Perspective | Mean     | Error     | StdDev    | Ratio | RatioSD | Allocated | Alloc Ratio |
-    |----------- |------------ |---------:|----------:|----------:|------:|--------:|----------:|------------:|
-    | ImageSharp | False       | 1.104 ms | 0.0057 ms | 0.0048 ms |  0.33 |    0.00 |   32472 B |      176.48 |
-    | SkiaSharp  | False       | 3.382 ms | 0.0173 ms | 0.0161 ms |  1.00 |    0.01 |     184 B |        1.00 |
-    |            |             |          |           |           |       |         |           |             |
-    | ImageSharp | True        | 1.282 ms | 0.0250 ms | 0.0277 ms |  0.35 |    0.01 |   32498 B |      164.13 |
-    | SkiaSharp  | True        | 3.662 ms | 0.0585 ms | 0.0519 ms |  1.00 |    0.02 |     198 B |        1.00 |
+    | Method     | Perspective | Mean       | Error    | StdDev   | Ratio | Gen0   | Allocated | Alloc Ratio |
+    |----------- |------------ |-----------:|---------:|---------:|------:|-------:|----------:|------------:|
+    | ImageSharp | False       |   924.1 μs | 52.40 μs | 34.66 μs |  0.27 | 0.9766 |   30040 B |      163.26 |
+    | SkiaSharp  | False       | 3,477.0 μs | 48.76 μs | 32.25 μs |  1.00 |      - |     184 B |        1.00 |
+    |            |             |            |          |          |       |        |           |             |
+    | ImageSharp | True        |   972.3 μs | 64.78 μs | 42.85 μs |  0.27 | 0.9766 |   30057 B |      143.81 |
+    | SkiaSharp  | True        | 3,576.3 μs | 34.93 μs | 23.10 μs |  1.00 |      - |     209 B |        1.00 |
     */
 }

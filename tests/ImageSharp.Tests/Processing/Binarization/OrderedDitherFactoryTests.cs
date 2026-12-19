@@ -8,6 +8,17 @@ namespace SixLabors.ImageSharp.Tests.Processing.Binarization;
 [Trait("Category", "Processors")]
 public class OrderedDitherFactoryTests
 {
+    /// <summary>
+    /// Checks that unsupported sizes fail before the processor creates the matrix.
+    /// </summary>
+    /// <param name="length">The requested side length.</param>
+    [Theory]
+    [InlineData(0U)]
+    [InlineData(4097U)]
+    [InlineData(uint.MaxValue)]
+    public void OrderedDither_RejectsUnsupportedLengths(uint length)
+        => Assert.Throws<ArgumentOutOfRangeException>(() => new OrderedDither(length));
+
 #pragma warning disable SA1025 // Code should not contain multiple whitespace in a row
 
     private static readonly DenseMatrix<uint> Expected2x2Matrix = new(

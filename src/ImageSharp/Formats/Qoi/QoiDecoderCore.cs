@@ -136,6 +136,7 @@ internal class QoiDecoderCore : ImageDecoderCore
         Rgba32 readPixel = default;
         Span<byte> pixelBytes = MemoryMarshal.CreateSpan(ref Unsafe.As<Rgba32, byte>(ref readPixel), 4);
         TPixel pixel = default;
+        PixelOperations<TPixel> pixelOperations = PixelOperations<TPixel>.Instance;
 
         for (int i = 0; i < pixels.Height; i++)
         {
@@ -161,7 +162,7 @@ internal class QoiDecoderCore : ImageDecoderCore
                         }
 
                         readPixel.A = previousPixel.A;
-                        pixel = TPixel.FromRgba32(readPixel);
+                        pixel = pixelOperations.From(this.configuration, readPixel);
                         pixelArrayPosition = GetArrayPosition(readPixel);
                         previouslySeenPixels[pixelArrayPosition] = readPixel;
                         break;
@@ -174,7 +175,7 @@ internal class QoiDecoderCore : ImageDecoderCore
                             return;
                         }
 
-                        pixel = TPixel.FromRgba32(readPixel);
+                        pixel = pixelOperations.From(this.configuration, readPixel);
                         pixelArrayPosition = GetArrayPosition(readPixel);
                         previouslySeenPixels[pixelArrayPosition] = readPixel;
                         break;
@@ -185,7 +186,7 @@ internal class QoiDecoderCore : ImageDecoderCore
                             // Getting one pixel from previously seen pixels
                             case QoiChunk.QoiOpIndex:
                                 readPixel = previouslySeenPixels[operationByte];
-                                pixel = TPixel.FromRgba32(readPixel);
+                                pixel = pixelOperations.From(this.configuration, readPixel);
                                 break;
 
                             // Get one pixel from the difference (-2..1) of the previous pixel
@@ -199,7 +200,7 @@ internal class QoiDecoderCore : ImageDecoderCore
                                     G = (byte)Numerics.Modulo256(previousPixel.G + (greenDifference - 2)),
                                     B = (byte)Numerics.Modulo256(previousPixel.B + (blueDifference - 2))
                                 };
-                                pixel = TPixel.FromRgba32(readPixel);
+                                pixel = pixelOperations.From(this.configuration, readPixel);
                                 pixelArrayPosition = GetArrayPosition(readPixel);
                                 previouslySeenPixels[pixelArrayPosition] = readPixel;
                                 break;
@@ -221,7 +222,7 @@ internal class QoiDecoderCore : ImageDecoderCore
                                 int currentRed = Numerics.Modulo256(diffRedDG - 8 + (diffGreen - 32) + previousPixel.R);
                                 int currentBlue = Numerics.Modulo256(diffBlueDG - 8 + (diffGreen - 32) + previousPixel.B);
                                 readPixel = previousPixel with { R = (byte)currentRed, B = (byte)currentBlue, G = (byte)currentGreen };
-                                pixel = TPixel.FromRgba32(readPixel);
+                                pixel = pixelOperations.From(this.configuration, readPixel);
                                 pixelArrayPosition = GetArrayPosition(readPixel);
                                 previouslySeenPixels[pixelArrayPosition] = readPixel;
                                 break;
@@ -232,7 +233,7 @@ internal class QoiDecoderCore : ImageDecoderCore
                             default:
                                 int repetitions = operationByte & 0b00111111;
                                 readPixel = previousPixel;
-                                pixel = TPixel.FromRgba32(readPixel);
+                                pixel = pixelOperations.From(this.configuration, readPixel);
                                 for (int k = -1; k < repetitions; k++, j++)
                                 {
                                     if (j == row.Length)

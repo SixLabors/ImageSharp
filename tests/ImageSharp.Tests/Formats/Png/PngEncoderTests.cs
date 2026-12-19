@@ -344,10 +344,7 @@ public partial class PngEncoderTests
                     rgba32.A = 0;
                 }
 
-                for (int x = 0; x < image.Width; x++)
-                {
-                    rowSpan[x] = Rgba32.FromRgba32(rgba32);
-                }
+                rowSpan.Fill(rgba32);
             }
         });
 
@@ -807,7 +804,7 @@ public partial class PngEncoderTests
         }
 
         PaletteQuantizer quantizer = new(
-            palette.Select(Color.FromPixel).ToArray(),
+            palette.Select(static pixel => Color.FromPixel(pixel)).ToArray(),
             new QuantizerOptions { ColorMatchingMode = ColorMatchingMode.Exact });
 
         using Image<Rgba32> encoded = image.RoundTripThroughEncoder<Rgba32>(new PngEncoder

@@ -30,22 +30,19 @@ public class Bgra32Tests
     }
 
     /// <summary>
-    /// Verifies normalized component and vector constructors, including bounds and implicit opaque alpha.
+    /// Checks the byte values for fractional and out-of-range components.
     /// </summary>
     [Theory]
     [InlineData(1F, 0.1F, 0.133F, 0.5F, 255, 26, 34, 128)]
     [InlineData(-1F, 2F, float.NaN, float.PositiveInfinity, 0, 255, 0, 255)]
-    public void Constructor_FromNormalizedComponents(float r, float g, float b, float a, byte expectedR, byte expectedG, byte expectedB, byte expectedA)
+    public void FromVector4_ClampsAndRoundsComponents(float r, float g, float b, float a, byte expectedR, byte expectedG, byte expectedB, byte expectedA)
     {
-        Bgra32 expected = new(expectedR, expectedG, expectedB, expectedA);
+        Bgra32 pixel = PixelOperations<Bgra32>.Instance.FromVector4WithoutCompanding(
+            Configuration.Default,
+            new Vector4(r, g, b, a),
+            PixelVectorRepresentation.Normalized);
 
-        Assert.Equal(expected, new Bgra32(r, g, b, a));
-        Assert.Equal(expected, new Bgra32(new Vector4(r, g, b, a)));
-
-        expected.A = byte.MaxValue;
-
-        Assert.Equal(expected, new Bgra32(r, g, b));
-        Assert.Equal(expected, new Bgra32(new Vector3(r, g, b)));
+        Assert.Equal(new Bgra32(expectedR, expectedG, expectedB, expectedA), pixel);
     }
 
     /// <summary>
@@ -134,7 +131,7 @@ public class Bgra32Tests
     [Fact]
     public void FromRgba32()
     {
-        Bgra32 bgra = Bgra32.FromRgba32(new Rgba32(1, 2, 3, 4));
+        Bgra32 bgra = PixelOperations<Bgra32>.Instance.From(Configuration.Default, new Rgba32(1, 2, 3, 4));
 
         Assert.Equal(1, bgra.R);
         Assert.Equal(2, bgra.G);
@@ -151,7 +148,7 @@ public class Bgra32Tests
     [Fact]
     public void FromVector4()
     {
-        Bgra32 c = Bgra32.FromVector4(Vec(1, 2, 3, 4));
+        Bgra32 c = PixelOperations<Bgra32>.Instance.FromVector4(Configuration.Default, Vec(1, 2, 3, 4), PixelVectorRepresentation.Native);
 
         Assert.Equal(1, c.R);
         Assert.Equal(2, c.G);
@@ -164,7 +161,7 @@ public class Bgra32Tests
     {
         Bgra32 rgb = new(1, 2, 3, 4);
 
-        Assert.Equal(Vec(1, 2, 3, 4), rgb.ToVector4());
+        Assert.Equal(Vec(1, 2, 3, 4), PixelOperations<Bgra32>.Instance.ToVector4(Configuration.Default, rgb, PixelVectorRepresentation.Native));
     }
 
     [Fact]
@@ -174,7 +171,7 @@ public class Bgra32Tests
         const uint expected = uint.MaxValue;
 
         // act
-        Bgra32 bgra = Bgra32.FromBgra5551(new Bgra5551(1.0f, 1.0f, 1.0f, 1.0f));
+        Bgra32 bgra = PixelOperations<Bgra32>.Instance.From(Configuration.Default, new Bgra5551(ushort.MaxValue));
 
         // assert
         Assert.Equal(expected, bgra.PackedValue);
@@ -192,6 +189,10 @@ public class Bgra32Tests
         PixelComponentInfo componentInfo = info.ComponentInfo.Value;
         Assert.Equal(4, componentInfo.ComponentCount);
         Assert.Equal(0, componentInfo.Padding);
+        Assert.Equal(PixelColorType.Blue, componentInfo.GetComponentType(0));
+        Assert.Equal(PixelColorType.Green, componentInfo.GetComponentType(1));
+        Assert.Equal(PixelColorType.Red, componentInfo.GetComponentType(2));
+        Assert.Equal(PixelColorType.Alpha, componentInfo.GetComponentType(3));
         Assert.Equal(8, componentInfo.GetComponentPrecision(0));
         Assert.Equal(8, componentInfo.GetComponentPrecision(1));
         Assert.Equal(8, componentInfo.GetComponentPrecision(2));

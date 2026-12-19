@@ -68,7 +68,7 @@ foreach (var composer in composers)
     /// Gets the shared blender for <see cref="PixelColorBlendingMode.<#= blender #>"/> color blending
     /// and <see cref="PixelAlphaCompositionMode.<#= composer #>"/> alpha composition.
     /// </summary>
-    public static PixelBlender<TPixel> <#= blenderComposer #> => TPixel.GetPixelTypeInfo().AlphaRepresentation == PixelAlphaRepresentation.Associated
+    public static PixelBlender<TPixel> <#= blenderComposer #> => PixelOperations<TPixel>.PixelInfo.AlphaRepresentation == PixelAlphaRepresentation.Associated
         ? AssociatedAlphaPixelBlenders<TPixel>.<#= blenderComposer #>
         : DefaultPixelBlenders<TPixel>.<#= blenderComposer #>;
 

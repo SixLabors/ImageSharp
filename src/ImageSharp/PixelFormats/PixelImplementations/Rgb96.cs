@@ -1,43 +1,34 @@
 // Copyright (c) Six Labors.
 // Licensed under the Six Labors Split License.
 
-using System.Numerics;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
+using SixLabors.ImageSharp.PixelFormats.Operations.Unsigned;
 
 namespace SixLabors.ImageSharp.PixelFormats;
 
 /// <summary>
-/// Pixel type containing three 32-bit unsigned normalized values ranging from 0 to 4294967295.
-/// The color components are stored in red, green, blue.
-/// <para>
-/// Ranges from [0, 0, 0] to [1, 1, 1] in vector form.
-/// </para>
+/// Stores red, green and blue as unsigned 32-bit components.
 /// </summary>
+/// <remarks>
+/// Vector conversions return red, green, blue and alpha in that order. Alpha is one.
+/// A normalized float cannot represent every 32-bit component value. A conversion through a vector can lose precision.
+/// </remarks>
 [StructLayout(LayoutKind.Sequential)]
-public partial struct Rgb96 : IPixel<Rgb96>, IEquatable<Rgb96>
+public struct Rgb96 : IPixel<Rgb96>, IEquatable<Rgb96>
 {
-    private const float InvMax = 1.0f / uint.MaxValue;
-
-    // Use double here because at this magnitude a float cannot represent all 32-bit
-    // integer values exactly. A float only has 24 bits of precision, so around
-    // uint.MaxValue it can only represent multiples of 256 and will round
-    // 4294967295 up to 4294967296. Double has 53 bits of precision and can
-    // represent all uint values exactly, avoiding precision loss before scaling.
-    private const double Max = uint.MaxValue;
-
     /// <summary>
-    /// Gets the red component.
+    /// Gets or sets the red component.
     /// </summary>
     public uint R;
 
     /// <summary>
-    /// Gets the green component.
+    /// Gets or sets the green component.
     /// </summary>
     public uint G;
 
     /// <summary>
-    /// Gets the blue component.
+    /// Gets or sets the blue component.
     /// </summary>
     public uint B;
 
@@ -79,174 +70,16 @@ public partial struct Rgb96 : IPixel<Rgb96>, IEquatable<Rgb96>
 
     /// <inheritdoc/>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    public readonly Vector4 ToScaledVector4() => this.ToVector4();
-
-    /// <inheritdoc />
-    [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    public readonly Vector4 ToVector4() => new(
-            this.R * InvMax,
-            this.G * InvMax,
-            this.B * InvMax,
-            1.0f);
-
-    /// <inheritdoc/>
-    [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    public static PixelOperations<Rgb96> CreatePixelOperations() => new PixelOperations();
-
-    /// <inheritdoc />
-    [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    public readonly Vector4 ToUnassociatedScaledVector4() => this.ToScaledVector4();
-
-    /// <inheritdoc />
-    [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    public readonly Vector4 ToAssociatedScaledVector4() => this.ToScaledVector4();
-
-    /// <inheritdoc />
-    [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    public readonly Vector4 ToUnassociatedVector4() => this.ToVector4();
-
-    /// <inheritdoc />
-    [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    public readonly Vector4 ToAssociatedVector4() => this.ToVector4();
-
-    /// <inheritdoc />
-    [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    public static Rgb96 FromUnassociatedScaledVector4(Vector4 source) => FromScaledVector4(source);
-
-    /// <inheritdoc />
-    [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    public static Rgb96 FromAssociatedScaledVector4(Vector4 source)
-        => PixelOperations.FromAssociatedScaledVector4(source);
-
-    /// <inheritdoc />
-    [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    public static Rgb96 FromUnassociatedVector4(Vector4 source) => FromVector4(source);
-
-    /// <inheritdoc />
-    [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    public static Rgb96 FromAssociatedVector4(Vector4 source) => FromAssociatedScaledVector4(source);
-
-    /// <inheritdoc/>
-    [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    public static Rgb96 FromScaledVector4(Vector4 source) => FromVector4(source);
-
-    /// <inheritdoc/>
-    [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    public static Rgb96 FromVector4(Vector4 source)
-    {
-        source = ColorNumerics.ClampToFinite(source, Vector4.Zero, Vector4.One);
-        return new Rgb96(
-            (uint)Math.Round(source.X * Max),
-            (uint)Math.Round(source.Y * Max),
-            (uint)Math.Round(source.Z * Max));
-    }
-
-    /// <inheritdoc/>
-    [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    public static Rgb96 FromAbgr32(Abgr32 source)
-        => new(ColorNumerics.From8BitTo32Bit(source.R), ColorNumerics.From8BitTo32Bit(source.G), ColorNumerics.From8BitTo32Bit(source.B));
-
-    /// <inheritdoc/>
-    [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    public static Rgb96 FromArgb32(Argb32 source)
-        => new(ColorNumerics.From8BitTo32Bit(source.R), ColorNumerics.From8BitTo32Bit(source.G), ColorNumerics.From8BitTo32Bit(source.B));
-
-    /// <inheritdoc/>
-    [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    public static Rgb96 FromBgra5551(Bgra5551 source) => FromScaledVector4(source.ToScaledVector4());
-
-    /// <inheritdoc/>
-    [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    public static Rgb96 FromBgr565(Bgr565 source) => FromScaledVector4(source.ToScaledVector4());
-
-    /// <inheritdoc/>
-    [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    public static Rgb96 FromBgr24(Bgr24 source)
-        => new(ColorNumerics.From8BitTo32Bit(source.R), ColorNumerics.From8BitTo32Bit(source.G), ColorNumerics.From8BitTo32Bit(source.B));
-
-    /// <inheritdoc/>
-    [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    public static Rgb96 FromBgra32(Bgra32 source)
-        => new(ColorNumerics.From8BitTo32Bit(source.R), ColorNumerics.From8BitTo32Bit(source.G), ColorNumerics.From8BitTo32Bit(source.B));
-
-    /// <inheritdoc/>
-    [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    public static Rgb96 FromL8(L8 source)
-    {
-        uint rgb = ColorNumerics.From8BitTo32Bit(source.PackedValue);
-        return new Rgb96(rgb, rgb, rgb);
-    }
-
-    /// <inheritdoc/>
-    [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    public static Rgb96 FromL16(L16 source)
-    {
-        uint rgb = ColorNumerics.From16BitTo32Bit(source.PackedValue);
-        return new Rgb96(rgb, rgb, rgb);
-    }
-
-    /// <inheritdoc/>
-    [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    public static Rgb96 FromLa16(La16 source)
-    {
-        uint rgb = ColorNumerics.From8BitTo32Bit((byte)source.PackedValue);
-        return new Rgb96(rgb, rgb, rgb);
-    }
-
-    /// <inheritdoc/>
-    [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    public static Rgb96 FromLa32(La32 source)
-    {
-        uint rgb = ColorNumerics.From16BitTo32Bit(source.L);
-        return new Rgb96(rgb, rgb, rgb);
-    }
-
-    /// <inheritdoc/>
-    [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    public static Rgb96 FromRgb24(Rgb24 source)
-        => new(ColorNumerics.From8BitTo32Bit(source.R), ColorNumerics.From8BitTo32Bit(source.G), ColorNumerics.From8BitTo32Bit(source.B));
-
-    /// <inheritdoc/>
-    [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    public static Rgb96 FromRgba32(Rgba32 source)
-        => new(ColorNumerics.From8BitTo32Bit(source.R), ColorNumerics.From8BitTo32Bit(source.G), ColorNumerics.From8BitTo32Bit(source.B));
-
-    /// <inheritdoc/>
-    [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    public static Rgb96 FromRgb48(Rgb48 source)
-        => new(ColorNumerics.From16BitTo32Bit(source.R), ColorNumerics.From16BitTo32Bit(source.G), ColorNumerics.From16BitTo32Bit(source.B));
-
-    /// <inheritdoc/>
-    [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    public static Rgb96 FromRgba64(Rgba64 source)
-        => new(ColorNumerics.From16BitTo32Bit(source.R), ColorNumerics.From16BitTo32Bit(source.G), ColorNumerics.From16BitTo32Bit(source.B));
+    public static PixelOperations<Rgb96> CreatePixelOperations()
+        => new UInt32PixelOperations<Rgb96>();
 
     /// <inheritdoc/>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public static PixelTypeInfo GetPixelTypeInfo() => PixelTypeInfo.Create<Rgb96>(
-            PixelComponentInfo.Create<Rgb96>(3, 32, 32, 32),
+            PixelComponentInfo.Create<Rgb96>((PixelColorType.Red, 32), (PixelColorType.Green, 32), (PixelColorType.Blue, 32)),
             PixelColorType.RGB,
             PixelColorRange.Sdr,
             PixelAlphaRepresentation.None);
-
-    /// <inheritdoc />
-    public static Rgb96 FromAbgr32P(Abgr32P source) => FromUnassociatedScaledVector4(source.ToUnassociatedScaledVector4());
-
-    /// <inheritdoc />
-    public static Rgb96 FromArgb32P(Argb32P source) => FromUnassociatedScaledVector4(source.ToUnassociatedScaledVector4());
-
-    /// <inheritdoc />
-    public static Rgb96 FromBgra32P(Bgra32P source) => FromUnassociatedScaledVector4(source.ToUnassociatedScaledVector4());
-
-    /// <inheritdoc />
-    public static Rgb96 FromRgba32P(Rgba32P source) => FromUnassociatedScaledVector4(source.ToUnassociatedScaledVector4());
-
-    /// <inheritdoc />
-    public readonly Rgba32P ToRgba32P() => Rgba32P.FromUnassociatedScaledVector4(this.ToUnassociatedScaledVector4());
-
-    /// <inheritdoc/>
-    [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    public readonly Rgba32 ToRgba32() => Rgba32.FromRgb96(this);
 
     /// <inheritdoc />
     [MethodImpl(MethodImplOptions.AggressiveInlining)]

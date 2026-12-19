@@ -25,7 +25,7 @@ internal class QoiEncoderCore
     private readonly MemoryAllocator memoryAllocator;
 
     /// <summary>
-    /// The configuration instance for the encoding operation.
+    /// The configuration for stored samples.
     /// </summary>
     private readonly Configuration configuration;
 
@@ -94,7 +94,7 @@ internal class QoiEncoderCore
             // We should be cloning individual scanlines instead.
             if (EncodingUtilities.ShouldReplaceTransparentPixels<TPixel>(this.encoder.TransparentColorMode))
             {
-                clonedFrame = image.Frames.RootFrame.Clone();
+                clonedFrame = image.Frames.RootFrame.Clone(this.configuration);
                 EncodingUtilities.ReplaceTransparentPixels(clonedFrame);
             }
 
@@ -109,7 +109,7 @@ internal class QoiEncoderCore
                 cancellationToken.ThrowIfCancellationRequested();
 
                 Span<TPixel> row = pixels.DangerousGetRowSpan(i);
-                PixelOperations<TPixel>.Instance.ToRgba32(this.configuration, row, rgbaRow);
+                PixelOperations<TPixel>.Instance.To(configuration, row, rgbaRow);
                 for (int j = 0; j < row.Length && i < pixels.Height; j++)
                 {
                     // We get the RGBA value from pixels
@@ -142,7 +142,7 @@ internal class QoiEncoderCore
                                 }
 
                                 row = pixels.DangerousGetRowSpan(i);
-                                PixelOperations<TPixel>.Instance.ToRgba32(configuration, row, rgbaRow);
+                                PixelOperations<TPixel>.Instance.To(configuration, row, rgbaRow);
                             }
 
                             currentRgba32 = rgbaRow[j];

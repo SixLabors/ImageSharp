@@ -17,8 +17,8 @@ internal sealed class ParameterizedPixelBlender<TPixel, TOperator> : PixelBlende
     where TPixel : unmanaged, IPixel<TPixel>
     where TOperator : struct, IParameterizedPixelBlenderOperator
 {
-    // This type connects pixel conversion to shared vector blending for operators carrying per-instance parameters.
-    // PixelOperations owns format-specific conversion and bulk optimizations. Pixel formats own rounding and layout.
+    // The coefficients belong to this blender. Use the same operator for one pixel,
+    // complete SIMD groups and the final pixels of a row.
     private readonly TOperator op;
 
     /// <summary>
@@ -28,57 +28,19 @@ internal sealed class ParameterizedPixelBlender<TPixel, TOperator> : PixelBlende
     public ParameterizedPixelBlender(TOperator op) => this.op = op;
 
     /// <inheritdoc />
-    public override TPixel Blend(TPixel background, TPixel source, float amount)
-    {
-        // The operator type uniquely determines the alpha representation, so the JIT folds the static branch away.
-        Vector4 backgroundVector = this.ToBlendVector4(background);
-        Vector4 sourceVector = this.ToBlendVector4(source);
-
-        Vector4 result = this.op.Invoke(backgroundVector, sourceVector, ColorNumerics.ClampToFinite(amount, 0, 1F));
-
-        return TOperator.IsAssociatedAlpha
-            ? TPixel.FromAssociatedScaledVector4(result)
-            : TPixel.FromUnassociatedScaledVector4(result);
-    }
+    protected override bool IsAssociatedAlpha => TOperator.IsAssociatedAlpha;
 
     /// <inheritdoc />
-    protected sealed override void ToBlendVector4<TPixelSource>(
-        Configuration configuration,
-        ReadOnlySpan<TPixelSource> source,
-        Span<Vector4> destination)
+    public override TPixel Blend(Configuration configuration, TPixel background, TPixel source, float amount)
     {
-        // The input format's PixelOperations owns conversion and bulk optimizations, including cross-format overrides.
-        if (TOperator.IsAssociatedAlpha)
-        {
-            PixelOperations<TPixelSource>.Instance.ToAssociatedScaledVector4(configuration, source, destination);
-        }
-        else
-        {
-            PixelOperations<TPixelSource>.Instance.ToUnassociatedScaledVector4(configuration, source, destination);
-        }
-    }
-
-    /// <inheritdoc />
-    protected sealed override Vector4 ToBlendVector4(TPixel source)
-        => TOperator.IsAssociatedAlpha
-            ? source.ToAssociatedScaledVector4()
-            : source.ToUnassociatedScaledVector4();
-
-    /// <inheritdoc />
-    protected sealed override void FromBlendVector4(
-        Configuration configuration,
-        Span<Vector4> source,
-        Span<TPixel> destination)
-    {
-        // Destination PixelOperations owns conversion, range limits, and alpha handling; pixel formats own rounding and layout.
-        if (TOperator.IsAssociatedAlpha)
-        {
-            PixelOperations<TPixel>.Instance.FromAssociatedScaledVector4Destructive(configuration, source, destination);
-        }
-        else
-        {
-            PixelOperations<TPixel>.Instance.FromUnassociatedScaledVector4Destructive(configuration, source, destination);
-        }
+        // Both inputs and the result must use the same transfer curve and alpha representation.
+        bool compand = configuration.Compand;
+        PixelVectorRepresentation representation = this.BlendRepresentation;
+        PixelOperations<TPixel> operations = PixelOperations<TPixel>.Instance;
+        Vector4 back = operations.ToVector4Core(configuration, background, representation, compand);
+        Vector4 front = operations.ToVector4Core(configuration, source, representation, compand);
+        Vector4 result = this.op.Invoke(back, front, ColorNumerics.ClampToFinite(amount, 0F, 1F));
+        return operations.FromVector4Core(configuration, result, representation, compand);
     }
 
     /// <inheritdoc />
@@ -95,7 +57,7 @@ internal sealed class ParameterizedPixelBlender<TPixel, TOperator> : PixelBlende
         ref Vector4 backgroundRef = ref MemoryMarshal.GetReference(background);
         ref Vector4 sourceRef = ref MemoryMarshal.GetReference(source);
 
-        if (Vector512.IsHardwareAccelerated && destination.Length >= 4)
+        if (PixelBlenders.UseVector512 && destination.Length >= 4)
         {
             // Four contiguous [R, G, B, A] pixels fill each 512-bit register.
             ref Vector512<float> destinationBase = ref Unsafe.As<Vector4, Vector512<float>>(ref destinationRef);
@@ -114,7 +76,7 @@ internal sealed class ParameterizedPixelBlender<TPixel, TOperator> : PixelBlende
 
             scalarStart = vectorCount * 4;
         }
-        else if (Vector256.IsHardwareAccelerated && destination.Length >= 2)
+        else if (PixelBlenders.UseVector256 && destination.Length >= 2)
         {
             // Two contiguous [R, G, B, A] pixels fill each 256-bit register.
             ref Vector256<float> destinationBase = ref Unsafe.As<Vector4, Vector256<float>>(ref destinationRef);
@@ -134,7 +96,8 @@ internal sealed class ParameterizedPixelBlender<TPixel, TOperator> : PixelBlende
             scalarStart = vectorCount * 2;
         }
 
-        // Scalar Vector4 handles the tail (0..3 pixels after AVX-512, 0..1 after AVX2) and non-SIMD targets.
+        // Each full register holds four or two pixels. Process any remaining pixels
+        // with the same operator. Without SIMD, scalarStart stays at zero.
         for (int i = scalarStart; i < destination.Length; i++)
         {
             Unsafe.Add(ref destinationRef, (uint)i) = this.op.Invoke(
@@ -157,7 +120,7 @@ internal sealed class ParameterizedPixelBlender<TPixel, TOperator> : PixelBlende
         ref Vector4 destinationRef = ref MemoryMarshal.GetReference(destination);
         ref Vector4 backgroundRef = ref MemoryMarshal.GetReference(background);
 
-        if (Vector512.IsHardwareAccelerated && destination.Length >= 4)
+        if (PixelBlenders.UseVector512 && destination.Length >= 4)
         {
             // Repeat the constant source pixel four times across a 512-bit register.
             ref Vector512<float> destinationBase = ref Unsafe.As<Vector4, Vector512<float>>(ref destinationRef);
@@ -176,7 +139,7 @@ internal sealed class ParameterizedPixelBlender<TPixel, TOperator> : PixelBlende
 
             scalarStart = vectorCount * 4;
         }
-        else if (Vector256.IsHardwareAccelerated && destination.Length >= 2)
+        else if (PixelBlenders.UseVector256 && destination.Length >= 2)
         {
             // Repeat the constant source pixel twice across a 256-bit register.
             ref Vector256<float> destinationBase = ref Unsafe.As<Vector4, Vector256<float>>(ref destinationRef);
@@ -219,7 +182,9 @@ internal sealed class ParameterizedPixelBlender<TPixel, TOperator> : PixelBlende
         ref Vector4 sourceRef = ref MemoryMarshal.GetReference(source);
         ref float amountRef = ref MemoryMarshal.GetReference(amount);
 
-        if (Vector512.IsHardwareAccelerated && destination.Length >= 4)
+        // The vector references advance by a register. The weight reference advances by
+        // one float per pixel. Only complete groups can use the wider references.
+        if (PixelBlenders.UseVector512 && destination.Length >= 4)
         {
             ref Vector512<float> destinationBase = ref Unsafe.As<Vector4, Vector512<float>>(ref destinationRef);
             ref Vector512<float> backgroundBase = ref Unsafe.As<Vector4, Vector512<float>>(ref backgroundRef);
@@ -228,6 +193,8 @@ internal sealed class ParameterizedPixelBlender<TPixel, TOperator> : PixelBlende
 
             for (nuint i = 0; i < (uint)vectorCount; i++)
             {
+                // Four weights correspond to four pixels. Repeat each weight in the
+                // four RGBA lanes of its pixel before the operator applies the coefficients.
                 Vector512<float> amountVector = PixelBlenders.CreateClampedVector512(ref Unsafe.Add(ref amountRef, i * 4));
                 Unsafe.Add(ref destinationBase, i) = this.op.Invoke(
                     Unsafe.Add(ref backgroundBase, i),
@@ -237,7 +204,7 @@ internal sealed class ParameterizedPixelBlender<TPixel, TOperator> : PixelBlende
 
             scalarStart = vectorCount * 4;
         }
-        else if (Vector256.IsHardwareAccelerated && destination.Length >= 2)
+        else if (PixelBlenders.UseVector256 && destination.Length >= 2)
         {
             ref Vector256<float> destinationBase = ref Unsafe.As<Vector4, Vector256<float>>(ref destinationRef);
             ref Vector256<float> backgroundBase = ref Unsafe.As<Vector4, Vector256<float>>(ref backgroundRef);
@@ -246,6 +213,7 @@ internal sealed class ParameterizedPixelBlender<TPixel, TOperator> : PixelBlende
 
             for (nuint i = 0; i < (uint)vectorCount; i++)
             {
+                // The first weight applies to lanes 0 to 3 and the second to lanes 4 to 7.
                 Vector256<float> amountVector = PixelBlenders.CreateClampedVector256(ref Unsafe.Add(ref amountRef, i * 2));
                 Unsafe.Add(ref destinationBase, i) = this.op.Invoke(
                     Unsafe.Add(ref backgroundBase, i),
@@ -278,7 +246,7 @@ internal sealed class ParameterizedPixelBlender<TPixel, TOperator> : PixelBlende
         ref Vector4 backgroundRef = ref MemoryMarshal.GetReference(background);
         ref float amountRef = ref MemoryMarshal.GetReference(amount);
 
-        if (Vector512.IsHardwareAccelerated && destination.Length >= 4)
+        if (PixelBlenders.UseVector512 && destination.Length >= 4)
         {
             ref Vector512<float> destinationBase = ref Unsafe.As<Vector4, Vector512<float>>(ref destinationRef);
             ref Vector512<float> backgroundBase = ref Unsafe.As<Vector4, Vector512<float>>(ref backgroundRef);
@@ -296,7 +264,7 @@ internal sealed class ParameterizedPixelBlender<TPixel, TOperator> : PixelBlende
 
             scalarStart = vectorCount * 4;
         }
-        else if (Vector256.IsHardwareAccelerated && destination.Length >= 2)
+        else if (PixelBlenders.UseVector256 && destination.Length >= 2)
         {
             ref Vector256<float> destinationBase = ref Unsafe.As<Vector4, Vector256<float>>(ref destinationRef);
             ref Vector256<float> backgroundBase = ref Unsafe.As<Vector4, Vector256<float>>(ref backgroundRef);
@@ -321,123 +289,6 @@ internal sealed class ParameterizedPixelBlender<TPixel, TOperator> : PixelBlende
                 Unsafe.Add(ref backgroundRef, (uint)i),
                 source,
                 ColorNumerics.ClampToFinite(Unsafe.Add(ref amountRef, (uint)i), 0, 1F));
-        }
-    }
-
-    /// <inheritdoc />
-    protected sealed override void BlendWithCoverageFunction(
-        Span<Vector4> destination,
-        ReadOnlySpan<Vector4> background,
-        ReadOnlySpan<Vector4> source,
-        float amount,
-        ReadOnlySpan<float> coverage)
-    {
-        this.BlendFunction(destination, background, source, amount);
-        ApplyCoverage(destination, background, coverage);
-    }
-
-    /// <inheritdoc />
-    protected sealed override void BlendWithCoverageFunction(
-        Span<Vector4> destination,
-        ReadOnlySpan<Vector4> background,
-        Vector4 source,
-        float amount,
-        ReadOnlySpan<float> coverage)
-    {
-        this.BlendFunction(destination, background, source, amount);
-        ApplyCoverage(destination, background, coverage);
-    }
-
-    /// <inheritdoc />
-    protected sealed override void BlendWithCoverageFunction(
-        Span<Vector4> destination,
-        ReadOnlySpan<Vector4> background,
-        ReadOnlySpan<Vector4> source,
-        ReadOnlySpan<float> amount,
-        ReadOnlySpan<float> coverage)
-    {
-        this.BlendFunction(destination, background, source, amount);
-        ApplyCoverage(destination, background, coverage);
-    }
-
-    /// <inheritdoc />
-    protected sealed override void BlendWithCoverageFunction(
-        Span<Vector4> destination,
-        ReadOnlySpan<Vector4> background,
-        Vector4 source,
-        ReadOnlySpan<float> amount,
-        ReadOnlySpan<float> coverage)
-    {
-        this.BlendFunction(destination, background, source, amount);
-        ApplyCoverage(destination, background, coverage);
-    }
-
-    /// <summary>
-    /// Mixes <paramref name="destination"/> with <paramref name="background"/> using per-pixel <paramref name="coverage"/>
-    /// in the alpha representation declared by <typeparamref name="TOperator"/>.
-    /// </summary>
-    /// <param name="destination">The composed row, updated in place.</param>
-    /// <param name="background">The original background row.</param>
-    /// <param name="coverage">Per-pixel coverage values in <c>[0, 1]</c>.</param>
-    private static void ApplyCoverage(
-        Span<Vector4> destination,
-        ReadOnlySpan<Vector4> background,
-        ReadOnlySpan<float> coverage)
-    {
-        int scalarStart = 0;
-
-        ref Vector4 destinationRef = ref MemoryMarshal.GetReference(destination);
-        ref Vector4 backgroundRef = ref MemoryMarshal.GetReference(background);
-        ref float coverageRef = ref MemoryMarshal.GetReference(coverage);
-
-        if (Vector512.IsHardwareAccelerated && destination.Length >= 4)
-        {
-            ref Vector512<float> destinationBase = ref Unsafe.As<Vector4, Vector512<float>>(ref destinationRef);
-            ref Vector512<float> backgroundBase = ref Unsafe.As<Vector4, Vector512<float>>(ref backgroundRef);
-            int vectorCount = destination.Length / 4;
-
-            for (nuint i = 0; i < (uint)vectorCount; i++)
-            {
-                Vector512<float> coverageVector = PixelBlenders.CreateClampedVector512(ref Unsafe.Add(ref coverageRef, i * 4));
-                ref Vector512<float> backgroundVector = ref Unsafe.Add(ref backgroundBase, i);
-                ref Vector512<float> blendedVector = ref Unsafe.Add(ref destinationBase, i);
-
-                blendedVector = TOperator.IsAssociatedAlpha
-                    ? AssociatedAlphaPorterDuffFunctions.BlendWithCoverage(backgroundVector, blendedVector, coverageVector)
-                    : PorterDuffFunctions.BlendWithCoverage(backgroundVector, blendedVector, coverageVector);
-            }
-
-            scalarStart = vectorCount * 4;
-        }
-        else if (Vector256.IsHardwareAccelerated && destination.Length >= 2)
-        {
-            ref Vector256<float> destinationBase = ref Unsafe.As<Vector4, Vector256<float>>(ref destinationRef);
-            ref Vector256<float> backgroundBase = ref Unsafe.As<Vector4, Vector256<float>>(ref backgroundRef);
-            int vectorCount = destination.Length / 2;
-
-            for (nuint i = 0; i < (uint)vectorCount; i++)
-            {
-                Vector256<float> coverageVector = PixelBlenders.CreateClampedVector256(ref Unsafe.Add(ref coverageRef, i * 2));
-                ref Vector256<float> backgroundVector = ref Unsafe.Add(ref backgroundBase, i);
-                ref Vector256<float> blendedVector = ref Unsafe.Add(ref destinationBase, i);
-
-                blendedVector = TOperator.IsAssociatedAlpha
-                    ? AssociatedAlphaPorterDuffFunctions.BlendWithCoverage(backgroundVector, blendedVector, coverageVector)
-                    : PorterDuffFunctions.BlendWithCoverage(backgroundVector, blendedVector, coverageVector);
-            }
-
-            scalarStart = vectorCount * 2;
-        }
-
-        for (int i = scalarStart; i < destination.Length; i++)
-        {
-            float clampedCoverage = ColorNumerics.ClampToFinite(Unsafe.Add(ref coverageRef, (uint)i), 0, 1F);
-            Vector4 backgroundPixel = Unsafe.Add(ref backgroundRef, (uint)i);
-            ref Vector4 blendedPixel = ref Unsafe.Add(ref destinationRef, (uint)i);
-
-            blendedPixel = TOperator.IsAssociatedAlpha
-                ? AssociatedAlphaPorterDuffFunctions.BlendWithCoverage(backgroundPixel, blendedPixel, clampedCoverage)
-                : PorterDuffFunctions.BlendWithCoverage(backgroundPixel, blendedPixel, clampedCoverage);
         }
     }
 }

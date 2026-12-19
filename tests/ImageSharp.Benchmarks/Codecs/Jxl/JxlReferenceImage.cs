@@ -4,7 +4,7 @@
 using System.Numerics;
 using System.Runtime.InteropServices;
 using JxlNet;
-using SixLabors.ImageSharp.PixelFormats;
+using SixLabors.ImageSharp.PixelFormats.Operations;
 using NativeJxl = JxlNet.Jxl;
 
 namespace SixLabors.ImageSharp.Benchmarks.Codecs.Jxl;
@@ -29,8 +29,7 @@ internal sealed unsafe class JxlReferenceImage : SafeHandle
         // finite RGB and normalized alpha contract. Apply that same contract directly to the native allocation.
         // This pass is part of every timed reference decode; it creates no pixel copy or second image allocation.
         Span<Vector4> pixels = new(result.Pixels, checked((int)(result.Length / 4)));
-        PixelOperations<RgbaVector>.Instance.FromUnassociatedScaledVector4Destructive(
-            Configuration.Default, pixels, MemoryMarshal.Cast<Vector4, RgbaVector>(pixels));
+        PixelOperations.Apply<PixelOperations.ClampOperator>(pixels, pixels);
 
         // Publish the handle only after conversion succeeds. Until this point, the factory owns failure cleanup.
         // A constructor failure therefore cannot free the same allocation through both its catch and a finalizer.

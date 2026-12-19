@@ -36,11 +36,6 @@ internal sealed class ExrEncoderCore
     private readonly Configuration configuration;
 
     /// <summary>
-    /// The encoder with options.
-    /// </summary>
-    private readonly ExrEncoder encoder;
-
-    /// <summary>
     /// The pixel type of the image.
     /// </summary>
     private ExrPixelType? pixelType;
@@ -54,7 +49,6 @@ internal sealed class ExrEncoderCore
     public ExrEncoderCore(ExrEncoder encoder, Configuration configuration, MemoryAllocator memoryAllocator)
     {
         this.configuration = configuration;
-        this.encoder = encoder;
         this.memoryAllocator = memoryAllocator;
         this.Compression = encoder.Compression ?? ExrCompression.None;
         this.pixelType = encoder.PixelType;
@@ -197,7 +191,9 @@ internal sealed class ExrEncoderCore
         Span<float> alphaBuffer = rgbBuffer.GetSpan().Slice(width * 3, width);
         Span<byte> rowBlocks = rowBlockBuffer.GetSpan();
         InlineArray16<Vector4> colorStorage = default;
+        InlineArray16<Rgba128> unsignedStorage = default;
         Span<Vector4> colors = colorStorage;
+        Span<Rgba128> unsignedSamples = unsignedStorage;
         PixelOperations<Rgba128> unsignedPixelOperations = PixelOperations<Rgba128>.Instance;
 
         ulong[] rowOffsets = new ulong[((height - 1) / (int)rowsPerBlock) + 1];
@@ -225,15 +221,19 @@ internal sealed class ExrEncoderCore
                         Span<Vector4> block = colors[..count];
                         colorConverter.Convert(this.configuration, pixelRowSpan.Slice(x, count), block, PixelAlphaRepresentation.Associated);
 
-                        // The source TPixel supplied its color and alpha. This last pack rounds the converted samples directly to the selected UINT storage of
-                        // the EXR file. It does not use an intermediate pixel pack.
-                        Span<Rgba128> packed = MemoryMarshal.Cast<Vector4, Rgba128>(block);
-                        unsignedPixelOperations.FromUnassociatedScaledVector4Destructive(this.configuration, block, packed);
-
-                        // The deinterleaver copies the component bits and does no float arithmetic. The planes hold the uint bits as float lanes only for the
-                        // shared SIMD shuffles and stores of the deinterleaver.
-                        SimdUtils.DeinterleaveFloatPlanes(
+                        // The converter already multiplied linear RGB by alpha. Rgba128 serves only as storage for four UINT samples.
+                        // The unassociated option scales each component independently so the packer keeps the existing alpha factor.
+                        // A separate output block prevents the packed samples from overwriting the input vectors.
+                        Span<Rgba128> packed = unsignedSamples[..count];
+                        unsignedPixelOperations.FromVector4WithoutCompanding(
+                            this.configuration,
                             block,
+                            packed,
+                            PixelVectorRepresentation.UnassociatedNormalized);
+
+                        // The shuffle moves each 32-bit sample to its plane without changing the UINT bits.
+                        SimdUtils.DeinterleaveFloatPlanes(
+                            MemoryMarshal.Cast<Rgba128, Vector4>(packed),
                             redBuffer.Slice(x, count),
                             greenBuffer.Slice(x, count),
                             blueBuffer.Slice(x, count),
@@ -248,8 +248,7 @@ internal sealed class ExrEncoderCore
                         Span<Vector4> block = colors[..count];
                         colorConverter.Convert(this.configuration, pixelRowSpan.Slice(x, count), block, PixelAlphaRepresentation.Associated);
 
-                        // The typed source supplies its own range and alpha rules. Keep the converted float precision until the selected channel storage of the
-                        // EXR file rounds each component.
+                        // Keep the associated linear samples at float precision until the EXR channel writer selects HALF or FLOAT.
                         SimdUtils.DeinterleaveFloatPlanes(
                             block,
                             redBuffer.Slice(x, count),

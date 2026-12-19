@@ -20,14 +20,17 @@ namespace SixLabors.ImageSharp.PixelFormats;
 public static partial class PixelBlenders<TPixel>
     where TPixel : unmanaged, IPixel<TPixel>
 {
-    // This type owns blender selection. PixelBlender owns composition and calls PixelOperations for pixel-buffer conversion.
-    // PixelOperations owns conversion rules and bulk optimizations. Pixel formats own rounding and storage layout.
-    // Named properties reference only their selected equations. The runtime selector references every supported equation.
-    // This separation lets the trimmer remove unused equations without changing pixel conversion or composition arithmetic.
+    // A named property references one equation. The trimmer can remove unused equations
+    // if the application never selects a blend mode at run time. The runtime selector
+    // needs a reference to each equation that the caller can request.
 
     /// <summary>
     /// Gets the pixel blender for the blending settings in <paramref name="options"/>.
     /// </summary>
+    /// <remarks>
+    /// The options select the blending and composition modes. Pass the configuration to
+    /// <see cref="PixelBlender{TPixel}.Blend(Configuration, TPixel, TPixel, float)"/> to select companding.
+    /// </remarks>
     /// <param name="options">
     /// The options specifying either <see cref="GraphicsOptions.ArithmeticBlend"/> or the color blending and alpha composition modes.
     /// </param>
@@ -49,7 +52,7 @@ public static partial class PixelBlenders<TPixel>
     /// <param name="blend">The arithmetic composition coefficients.</param>
     /// <returns>An arithmetic pixel blender.</returns>
     public static PixelBlender<TPixel> GetPixelBlender(ArithmeticBlend blend)
-        => TPixel.GetPixelTypeInfo().AlphaRepresentation == PixelAlphaRepresentation.Associated
+        => PixelOperations<TPixel>.PixelInfo.AlphaRepresentation == PixelAlphaRepresentation.Associated
             ? new ParameterizedPixelBlender<TPixel, AssociatedAlphaArithmeticPixelBlenderOperator>(
                 new AssociatedAlphaArithmeticPixelBlenderOperator(blend.K1, blend.K2, blend.K3, blend.K4))
             : new ParameterizedPixelBlender<TPixel, ArithmeticPixelBlenderOperator>(
@@ -58,7 +61,8 @@ public static partial class PixelBlenders<TPixel>
     /// <summary>
     /// Gets an arithmetic pixel blender that computes
     /// <c>k1 * source * background + k2 * source + k3 * background + k4</c>
-    /// using the alpha representation declared by <typeparamref name="TPixel"/>.
+    /// for each component. The equation uses RGB multiplied by alpha.
+    /// The source weight scales all four source components before the calculation.
     /// </summary>
     /// <param name="k1">The coefficient multiplying the product of source and background channels.</param>
     /// <param name="k2">The coefficient multiplying source channels.</param>

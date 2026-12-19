@@ -172,7 +172,7 @@ internal sealed class MorphologyProcessor<TPixel> : ImageProcessor<TPixel>
         {
             ReadOnlySpan<TPixel> sourceRow = this.sourcePixels.DangerousGetRowSpan(y).Slice(this.bounds.X, this.bounds.Width);
             Span<Vector4> targetRow = this.intermediate.DangerousGetRowSpan(y - this.bounds.Y);
-            PixelOperations<TPixel>.Instance.ToAssociatedScaledVector4(this.configuration, sourceRow, targetRow);
+            PixelOperations<TPixel>.Instance.ToVector4(this.configuration, sourceRow, targetRow, PixelVectorRepresentation.AssociatedNormalized);
         }
     }
 
@@ -236,10 +236,10 @@ internal sealed class MorphologyProcessor<TPixel> : ImageProcessor<TPixel>
             for (int y = rows.Min; y < rows.Max; y++)
             {
                 Span<TPixel> pixelRow = this.buffer.DangerousGetRowSpan(y).Slice(boundsX, width);
-                ops.ToAssociatedScaledVector4(this.configuration, pixelRow, interior);
+                ops.ToVector4(this.configuration, pixelRow, interior, PixelVectorRepresentation.AssociatedNormalized);
                 ConvolutionBorder.FillHorizontalPadding(paddedRow, width, radius, radius, this.borderWrapModeX);
                 MorphologyOperators.FilterHorizontal(paddedRow, targetRow, windowSize, this.mode);
-                ops.FromAssociatedScaledVector4Destructive(this.configuration, targetRow, pixelRow);
+                ops.FromVector4(this.configuration, targetRow, pixelRow, PixelVectorRepresentation.AssociatedNormalized);
             }
         }
     }
@@ -308,7 +308,7 @@ internal sealed class MorphologyProcessor<TPixel> : ImageProcessor<TPixel>
             {
                 ReadOnlySpan<TPixel> pixelRow = this.sourcePixels.DangerousGetRowSpan(y).Slice(boundsX, width);
                 Span<Vector4> targetRow = this.intermediate.DangerousGetRowSpan(y - boundsY);
-                ops.ToAssociatedScaledVector4(this.configuration, pixelRow, interior);
+                ops.ToVector4(this.configuration, pixelRow, interior, PixelVectorRepresentation.AssociatedNormalized);
                 ConvolutionBorder.FillHorizontalPadding(paddedRow, width, radius, radius, this.borderWrapModeX);
                 MorphologyOperators.FilterHorizontal(paddedRow, targetRow, windowSize, this.mode);
             }
@@ -409,7 +409,7 @@ internal sealed class MorphologyProcessor<TPixel> : ImageProcessor<TPixel>
                     this.mode);
 
                 Span<TPixel> pixelRow = this.targetPixels.DangerousGetRowSpan(y).Slice(boundsX, width);
-                ops.FromAssociatedScaledVector4Destructive(this.configuration, targetRow, pixelRow);
+                ops.FromVector4(this.configuration, targetRow, pixelRow, PixelVectorRepresentation.AssociatedNormalized);
             }
         }
     }

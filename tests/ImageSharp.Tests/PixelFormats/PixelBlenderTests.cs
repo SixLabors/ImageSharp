@@ -387,8 +387,11 @@ public class PixelBlenderTests
         PixelBlender<Rgba32P> associatedBlender = PixelBlenders<Rgba32P>.GetPixelBlender(colorMode, PixelAlphaCompositionMode.SrcOver);
 
         Rgba32 straightResult = straightBlender.Blend(background, source, .625F);
-        Rgba32P expected = Rgba32P.FromRgba32(straightResult);
-        Rgba32P actual = associatedBlender.Blend(Rgba32P.FromRgba32(background), Rgba32P.FromRgba32(source), .625F);
+        Rgba32P expected = PixelOperations<Rgba32P>.Instance.From(Configuration.Default, straightResult);
+        Rgba32P actual = associatedBlender.Blend(
+            PixelOperations<Rgba32P>.Instance.From(Configuration.Default, background),
+            PixelOperations<Rgba32P>.Instance.From(Configuration.Default, source),
+            .625F);
 
         // Associated storage introduces one extra byte quantization, but both paths must describe the same composite.
         Assert.True(Math.Abs(expected.R - actual.R) <= 1, $"{colorMode}: expected {expected}, actual {actual}");
@@ -405,8 +408,11 @@ public class PixelBlenderTests
         PixelBlender<Rgba32> straightBlender = PixelBlenders<Rgba32>.GetPixelBlender(PixelColorBlendingMode.Normal, PixelAlphaCompositionMode.Plus);
         PixelBlender<Rgba32P> associatedBlender = PixelBlenders<Rgba32P>.GetPixelBlender(PixelColorBlendingMode.Normal, PixelAlphaCompositionMode.Plus);
 
-        Rgba32P expected = Rgba32P.FromRgba32(straightBlender.Blend(background, source, .625F));
-        Rgba32P actual = associatedBlender.Blend(Rgba32P.FromRgba32(background), Rgba32P.FromRgba32(source), .625F);
+        Rgba32P expected = PixelOperations<Rgba32P>.Instance.From(Configuration.Default, straightBlender.Blend(background, source, .625F));
+        Rgba32P actual = associatedBlender.Blend(
+            PixelOperations<Rgba32P>.Instance.From(Configuration.Default, background),
+            PixelOperations<Rgba32P>.Instance.From(Configuration.Default, source),
+            .625F);
 
         Assert.True(Math.Abs(expected.R - actual.R) <= 1, $"expected {expected}, actual {actual}");
         Assert.True(Math.Abs(expected.G - actual.G) <= 1, $"expected {expected}, actual {actual}");
@@ -422,8 +428,8 @@ public class PixelBlenderTests
 
     private static void RunAssociatedHardLightDestAtopRoundsExactMidpointToEven()
     {
-        Rgba32P background = Rgba32P.FromRgba32(new Rgba32(220, 80, 40, 160));
-        Rgba32P source = Rgba32P.FromRgba32(new Rgba32(20, 180, 120, 96));
+        Rgba32P background = PixelOperations<Rgba32P>.Instance.From(Configuration.Default, new Rgba32(220, 80, 40, 160));
+        Rgba32P source = PixelOperations<Rgba32P>.Instance.From(Configuration.Default, new Rgba32(20, 180, 120, 96));
         PixelBlender<Rgba32P> blender = PixelBlenders<Rgba32P>.GetPixelBlender(PixelColorBlendingMode.HardLight, PixelAlphaCompositionMode.DestAtop);
 
         // The green component is the exact midpoint 32.5. It rounds to the even byte, as the byte packers do.
@@ -445,8 +451,8 @@ public class PixelBlenderTests
     private static void RunAssociatedBlendWithCoverageAppliesCoverageToColorAndAlpha()
     {
         PixelBlender<Rgba32P> blender = PixelBlenders<Rgba32P>.GetPixelBlender(PixelColorBlendingMode.Normal, PixelAlphaCompositionMode.SrcOver);
-        Rgba32P source = Rgba32P.FromRgba32(new Rgba32(37, 211, 89, 173));
-        Vector4 sourceScaled = source.ToScaledVector4();
+        Rgba32P source = PixelOperations<Rgba32P>.Instance.From(Configuration.Default, new Rgba32(37, 211, 89, 173));
+        Vector4 sourceScaled = PixelOperations<Rgba32P>.Instance.ToVector4(Configuration.Default, source, PixelVectorRepresentation.Normalized);
 
         // Seven pixels exercise one AVX-512 batch plus three tails, or three AVX2 batches plus one tail.
         float[] coverage = [1F, .8F, .6F, .4F, .2F, 0F, .5F];
@@ -464,10 +470,13 @@ public class PixelBlenderTests
         // cancels coverage out of the color lanes entirely at zero backdrop alpha.
         for (int i = 0; i < expected.Length; i++)
         {
-            expected[i] = Rgba32P.FromScaledVector4(sourceScaled * coverage[i]);
+            expected[i] = PixelOperations<Rgba32P>.Instance.FromVector4(
+                Configuration.Default,
+                sourceScaled * coverage[i],
+                PixelVectorRepresentation.Normalized);
         }
 
-        blender.BlendWithCoverage<Rgba32P>(Configuration.Default, destination, background, sourceSpan, 1F, coverage, sourceSpanBuffer);
+        blender.BlendWithCoverage(Configuration.Default, destination, background, sourceSpan, 1F, coverage, sourceSpanBuffer);
         Assert.Equal(expected, destination);
 
         blender.BlendWithCoverage(Configuration.Default, destination, background, source, 1F, coverage, constantSourceBuffer);
@@ -477,6 +486,12 @@ public class PixelBlenderTests
         Assert.Equal(expected, destination);
 
         blender.BlendWithCoverage(Configuration.Default, destination, background, source, amounts, coverage, constantSourceBuffer);
+        Assert.Equal(expected, destination);
+
+        // The arithmetic equation selects the source unchanged. Its inherited coverage
+        // implementation must scale associated RGB and alpha by the same amount.
+        PixelBlender<Rgba32P> arithmetic = PixelBlenders<Rgba32P>.GetPixelBlender(new ArithmeticBlend(0F, 1F, 0F, 0F));
+        arithmetic.BlendWithCoverage(Configuration.Default, destination, background, source, 1F, coverage, constantSourceBuffer);
         Assert.Equal(expected, destination);
     }
 
@@ -506,7 +521,7 @@ public class PixelBlenderTests
 
         for (int i = 0; i < background.Length; i++)
         {
-            associatedBackground[i] = Rgba32P.FromRgba32(background[i]);
+            associatedBackground[i] = PixelOperations<Rgba32P>.Instance.From(Configuration.Default, background[i]);
         }
 
         straightBlender.BlendWithCoverage(Configuration.Default, straightDestination, background, source, 1F, coverage, workingBuffer);
@@ -514,7 +529,7 @@ public class PixelBlenderTests
             Configuration.Default,
             associatedDestination,
             associatedBackground,
-            Rgba32P.FromRgba32(source),
+            PixelOperations<Rgba32P>.Instance.From(Configuration.Default, source),
             1F,
             coverage,
             workingBuffer);
@@ -523,7 +538,7 @@ public class PixelBlenderTests
         // by one quantization step per channel while alpha is representation-independent.
         for (int i = 0; i < background.Length; i++)
         {
-            Rgba32P expected = Rgba32P.FromRgba32(straightDestination[i]);
+            Rgba32P expected = PixelOperations<Rgba32P>.Instance.From(Configuration.Default, straightDestination[i]);
             Rgba32P actual = associatedDestination[i];
 
             Assert.True(Math.Abs(expected.R - actual.R) <= 1, $"[{i}] expected {expected}, actual {actual}");
@@ -705,7 +720,7 @@ public class PixelBlenderTests
 
         float[] coverage = [0F, .5F, 1F];
 
-        blender.BlendWithCoverage<Rgba32>(Configuration.Default, destination, background, source, 1F, coverage);
+        blender.BlendWithCoverage(Configuration.Default, destination, background, source, 1F, coverage);
 
         Assert.Equal(background[0], destination[0]);
         Assert.Equal(new Rgba32(128, 128, 0), destination[1]);
@@ -734,7 +749,7 @@ public class PixelBlenderTests
         float[] coverage = [0F, .5F, 1F];
         Vector4[] workingBuffer = new Vector4[destination.Length * 3];
 
-        blender.BlendWithCoverage<Rgba32>(Configuration.Default, destination, background, source, 1F, coverage, workingBuffer);
+        blender.BlendWithCoverage(Configuration.Default, destination, background, source, 1F, coverage, workingBuffer);
 
         Assert.Equal(background[0], destination[0]);
         Assert.Equal(new Rgba32(128, 128, 0), destination[1]);
@@ -868,7 +883,9 @@ public class PixelBlenderTests
         Rgba32 actualResult = blender.Blend(backdrop, source, opacity);
 
         // var str = actualResult.Rgba.ToString("X8"); // used to extract expectedResults
-        Assert.Equal(actualResult.ToVector4(), expectedResult.ToVector4());
+        Assert.Equal(
+            PixelOperations<Rgba32>.Instance.ToVector4(Configuration.Default, actualResult, PixelVectorRepresentation.Native),
+            PixelOperations<Rgba32>.Instance.ToVector4(Configuration.Default, expectedResult, PixelVectorRepresentation.Native));
     }
 
     public static readonly TheoryData<Rgba32, Rgba32, float, PixelAlphaCompositionMode, Rgba32> AlphaCompositionExpectedResults = new()
@@ -898,7 +915,9 @@ public class PixelBlenderTests
         Rgba32 actualResult = blender.Blend(backdrop, source, opacity);
 
         // var str = actualResult.Rgba.ToString("X8"); // used to extract expectedResults
-        Assert.Equal(actualResult.ToVector4(), expectedResult.ToVector4());
+        Assert.Equal(
+            PixelOperations<Rgba32>.Instance.ToVector4(Configuration.Default, actualResult, PixelVectorRepresentation.Native),
+            PixelOperations<Rgba32>.Instance.ToVector4(Configuration.Default, expectedResult, PixelVectorRepresentation.Native));
     }
 
     private static void AddBlenderModeMappings(
@@ -959,20 +978,20 @@ public class PixelBlenderTests
     {
         Rgba32P[] background =
         [
-            Rgba32P.FromRgba32(new Rgba32(220, 80, 40, 160)),
-            Rgba32P.FromRgba32(new Rgba32(40, 200, 100, 192)),
-            Rgba32P.FromRgba32(new Rgba32(120, 60, 230, 224)),
-            Rgba32P.FromRgba32(new Rgba32(180, 160, 20, 128)),
-            Rgba32P.FromRgba32(new Rgba32(30, 140, 210, 96)),
+            PixelOperations<Rgba32P>.Instance.From(Configuration.Default, new Rgba32(220, 80, 40, 160)),
+            PixelOperations<Rgba32P>.Instance.From(Configuration.Default, new Rgba32(40, 200, 100, 192)),
+            PixelOperations<Rgba32P>.Instance.From(Configuration.Default, new Rgba32(120, 60, 230, 224)),
+            PixelOperations<Rgba32P>.Instance.From(Configuration.Default, new Rgba32(180, 160, 20, 128)),
+            PixelOperations<Rgba32P>.Instance.From(Configuration.Default, new Rgba32(30, 140, 210, 96)),
         ];
 
         Rgba32P[] source =
         [
-            Rgba32P.FromRgba32(new Rgba32(20, 180, 120, 96)),
-            Rgba32P.FromRgba32(new Rgba32(210, 30, 150, 144)),
-            Rgba32P.FromRgba32(new Rgba32(80, 220, 40, 176)),
-            Rgba32P.FromRgba32(new Rgba32(240, 110, 60, 208)),
-            Rgba32P.FromRgba32(new Rgba32(100, 50, 200, 112)),
+            PixelOperations<Rgba32P>.Instance.From(Configuration.Default, new Rgba32(20, 180, 120, 96)),
+            PixelOperations<Rgba32P>.Instance.From(Configuration.Default, new Rgba32(210, 30, 150, 144)),
+            PixelOperations<Rgba32P>.Instance.From(Configuration.Default, new Rgba32(80, 220, 40, 176)),
+            PixelOperations<Rgba32P>.Instance.From(Configuration.Default, new Rgba32(240, 110, 60, 208)),
+            PixelOperations<Rgba32P>.Instance.From(Configuration.Default, new Rgba32(100, 50, 200, 112)),
         ];
 
         foreach (PixelAlphaCompositionMode alphaMode in Enum.GetValues<PixelAlphaCompositionMode>())
@@ -1007,7 +1026,7 @@ public class PixelBlenderTests
             expected[i] = blender.Blend(associatedBackground[i], associatedSource[i], amount);
         }
 
-        blender.Blend<Rgba32P>(Configuration.Default, actual, associatedBackground, associatedSource, amount, actualSourceSpanBuffer);
+        blender.Blend(Configuration.Default, actual, associatedBackground, associatedSource, amount, actualSourceSpanBuffer);
         AssertRgba32PEqual(expected, actual, colorMode, alphaMode, "SourceSpanSingleAmount");
 
         for (int i = 0; i < expected.Length; i++)
@@ -1039,7 +1058,7 @@ public class PixelBlenderTests
             expected[i] = BlendWithCoverageScalar(blender, associatedBackground[i], associatedSource[i], amount, coverage[i]);
         }
 
-        blender.BlendWithCoverage<Rgba32P>(Configuration.Default, actual, associatedBackground, associatedSource, amount, coverage, actualSourceSpanBuffer);
+        blender.BlendWithCoverage(Configuration.Default, actual, associatedBackground, associatedSource, amount, coverage, actualSourceSpanBuffer);
         AssertRgba32PEqual(expected, actual, colorMode, alphaMode, "SourceSpanSingleAmountCoverage");
 
         for (int i = 0; i < expected.Length; i++)
@@ -1076,7 +1095,7 @@ public class PixelBlenderTests
         Span<Vector4> buffer = stackalloc Vector4[3];
 
         // A one-pixel span takes the scalar remainder path, providing an exact oracle for each SIMD coverage result.
-        blender.BlendWithCoverage<Rgba32P>(Configuration.Default, destination, backgroundSpan, sourceSpan, amount, coverageSpan, buffer);
+        blender.BlendWithCoverage(Configuration.Default, destination, backgroundSpan, sourceSpan, amount, coverageSpan, buffer);
         return destination[0];
     }
 
@@ -1129,7 +1148,7 @@ public class PixelBlenderTests
         Array.Fill(sourceSpan, source);
         Array.Fill(expected, blender.Blend(background, source, amount));
 
-        blender.Blend<TPixel>(Configuration.Default, destination, backgroundSpan, sourceSpan, amount, sourceSpanBuffer);
+        blender.Blend(Configuration.Default, destination, backgroundSpan, sourceSpan, amount, sourceSpanBuffer);
         Assert.Equal(expected, destination);
 
         blender.Blend(Configuration.Default, destination, backgroundSpan, source, amount, constantSourceBuffer);
@@ -1151,7 +1170,7 @@ public class PixelBlenderTests
             expected[i] = BlendWithCoverageScalar(blender, background, source, amount, coverage[i]);
         }
 
-        blender.BlendWithCoverage<TPixel>(Configuration.Default, destination, backgroundSpan, sourceSpan, amount, coverage, sourceSpanBuffer);
+        blender.BlendWithCoverage(Configuration.Default, destination, backgroundSpan, sourceSpan, amount, coverage, sourceSpanBuffer);
         Assert.Equal(expected, destination);
 
         blender.BlendWithCoverage(Configuration.Default, destination, backgroundSpan, source, amount, coverage, constantSourceBuffer);

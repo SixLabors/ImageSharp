@@ -2,11 +2,14 @@
 // Licensed under the Six Labors Split License.
 
 using System.Numerics;
+using System.Runtime.InteropServices;
 using System.Runtime.Intrinsics;
 using System.Runtime.Intrinsics.Arm;
 using System.Runtime.Intrinsics.X86;
 using SixLabors.ImageSharp.Common.Helpers;
+using SixLabors.ImageSharp.Common.Helpers.Shuffle;
 using SixLabors.ImageSharp.PixelFormats;
+using SixLabors.ImageSharp.PixelFormats.Operations;
 using SixLabors.ImageSharp.Tests.TestUtilities;
 
 namespace SixLabors.ImageSharp.Tests.Common;
@@ -77,7 +80,7 @@ public partial class SimdUtilsTests
     {
         Vector128<byte> left = Vector128.Create((byte)0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15);
         Vector128<byte> right = Vector128.Create((byte)100, 101, 102, 103, 104, 105, 106, 107, 108, 109, 110, 111, 112, 113, 114, 115);
-        Vector128<byte> mask = Vector128.Create((byte)0x80, 0x7F, 0xFF, 0x00, 0x01, 0xC0, 0x40, 0xFE, 0x81, 0x00, 0x80, 0x80, 0x7F, 0x7F, 0x3C, 0xA5);
+        Vector128<byte> mask = Vector128.Create(0x80, 0x7F, 0xFF, 0x00, 0x01, 0xC0, 0x40, 0xFE, 0x81, 0x00, 0x80, 0x80, 0x7F, 0x7F, 0x3C, 0xA5);
 
         Vector128<byte> actual = Vector128_.BlendVariable(left, right, mask);
 
@@ -196,7 +199,7 @@ public partial class SimdUtilsTests
 
         static void RunTest(string serialized) => TestImpl_BulkConvertNormalizedFloatToByteClampOverflows(
                 FeatureTestRunner.Deserialize<int>(serialized),
-                (s, d) => SimdUtils.HwIntrinsics.NormalizedFloatToByteSaturate(s.Span, d.Span));
+                (s, d) => SimdUtils.HwIntrinsics.PackByteMagnitudes<PixelOperations.WriteUnassociatedUnormOperator<byte>, XYZWShuffle4>(s.Span, d.Span));
 
         FeatureTestRunner.RunWithHwIntrinsicsFeature(
             RunTest,
@@ -309,7 +312,7 @@ public partial class SimdUtilsTests
         List<float> divisors = [219F, 224F];
         for (int bits = 1; bits <= 31; bits++)
         {
-            divisors.Add((float)((1U << bits) - 1U));
+            divisors.Add((1U << bits) - 1U);
         }
 
         foreach (float divisor in divisors)
@@ -445,16 +448,16 @@ public partial class SimdUtilsTests
             float[] red = new float[count];
             float[] green = new float[count];
             float[] blue = new float[count];
-            SimdUtils.UnpackToRgbPlanes(red, green, blue, rgb);
+            SimdUtils.UnpackToRgbPlanes(rgb, red, green, blue);
 
             for (int i = 0; i < count; i++)
             {
                 Assert.Equal(new Rgb24(r[i], g[i], b[i]), rgb[i]);
                 Assert.Equal(new Rgba32(r[i], g[i], b[i], byte.MaxValue), opaque[i]);
                 Assert.Equal(new Rgba32(r[i], g[i], b[i], a[i]), rgba[i]);
-                Assert.Equal((float)r[i], red[i]);
-                Assert.Equal((float)g[i], green[i]);
-                Assert.Equal((float)b[i], blue[i]);
+                Assert.Equal(r[i], red[i]);
+                Assert.Equal(g[i], green[i]);
+                Assert.Equal(b[i], blue[i]);
             }
         }
     }
@@ -475,21 +478,29 @@ public partial class SimdUtilsTests
 
             Assert.Equal(expected, result);
 
-            // The alpha forms take whole RGBA pixels. The oracle applies the operator to each pixel of the oracle row.
+            // Association multiplies each normalized color by alpha and preserves alpha.
             int pixelBytes = count & ~3;
             float[] associated = new float[pixelBytes];
-            SimdUtils.ByteToNormalizedFloat<PixelOperations.AssociateOperator>(source.AsSpan(0, pixelBytes), associated);
+            PixelOperations<Rgba32>.Instance.ToVector4WithoutCompanding(
+                Configuration.Default,
+                MemoryMarshal.Cast<byte, Rgba32>(source.AsSpan(0, pixelBytes)),
+                MemoryMarshal.Cast<float, Vector4>(associated.AsSpan()),
+                PixelVectorRepresentation.AssociatedNormalized);
+
             for (int i = 0; i < pixelBytes; i += 4)
             {
-                Vector128<float> pixel = PixelOperations.AssociateOperator.Apply(Vector128.Create(expected, i));
-                Assert.Equal(pixel, Vector128.Create(associated, i));
+                float alpha = expected[i + 3];
+                Assert.Equal(expected[i] * alpha, associated[i]);
+                Assert.Equal(expected[i + 1] * alpha, associated[i + 1]);
+                Assert.Equal(expected[i + 2] * alpha, associated[i + 2]);
+                Assert.Equal(alpha, associated[i + 3]);
             }
         }
     }
 
     private static void RunByteToNormalizedFloatEveryByteValue()
     {
-        // The scalar contract is Rgba32.ToVector4(): each byte divided by 255 in single precision.
+        // Each byte represents its value divided by 255 in single precision.
         // When a width is accelerated, a row of 4, 16, 32 or 64 bytes runs only one step: the 4-byte step, or the 128-bit,
         // 256-bit or 512-bit loop. Each row length goes through all 256 byte values, so every value passes through every step.
         byte[] values = new byte[256];
@@ -523,14 +534,6 @@ public partial class SimdUtilsTests
             float.NaN, float.PositiveInfinity, float.NegativeInfinity, -0F, 0F, 1F, -1F, 2F, 1e30F, .5F / byte.MaxValue, 254.5F / byte.MaxValue
         ];
 
-        // The scalar conversion changes NaN to 0, clamps to [0, 1], and multiplies by 255. Then it rounds to the nearest
-        // integer, with ties to even.
-        static byte Oracle(float x)
-        {
-            float clamped = x >= 0F ? (x > 1F ? 1F : x) : 0F;
-            return (byte)MathF.Round(clamped * byte.MaxValue, MidpointRounding.ToEven);
-        }
-
         for (int count = 0; count <= 130; count++)
         {
             float[] source = new float[count];
@@ -542,7 +545,7 @@ public partial class SimdUtilsTests
             byte[] result = new byte[count];
             SimdUtils.NormalizedFloatToByteSaturate(source, result);
 
-            Assert.Equal([.. source.Select(Oracle)], result);
+            Assert.Equal([.. source.Select(NormalizedFloatToByte)], result);
 
             // The byte-magnitude form (scale 1, used for associated pixels) clamps to [0, 255] and then rounds the same way.
             // Every third value is an exact midpoint, so the tail steps must round ties to even.
@@ -553,17 +556,25 @@ public partial class SimdUtilsTests
                 [.. magnitudes.Select(x => (byte)MathF.Round(x >= 0F ? (x > byte.MaxValue ? byte.MaxValue : x) : 0F, MidpointRounding.ToEven))],
                 magnitudeResult);
 
-            // The unassociate form takes whole RGBA pixels. The oracle applies the operator to each pixel, then the same rule to each component.
+            // Use the full positive alpha for division. Only the final byte conversion limits it to one.
             int pixelFloats = count & ~3;
             byte[] unassociated = new byte[pixelFloats];
-            SimdUtils.NormalizedFloatToByteSaturate<PixelOperations.UnassociateOperator>(source.AsSpan(0, pixelFloats), unassociated);
+            PixelOperations<Rgba32>.Instance.FromVector4WithoutCompanding(
+                Configuration.Default,
+                MemoryMarshal.Cast<float, Vector4>(source.AsSpan(0, pixelFloats)),
+                MemoryMarshal.Cast<byte, Rgba32>(unassociated.AsSpan()),
+                PixelVectorRepresentation.AssociatedNormalized);
+
             for (int i = 0; i < pixelFloats; i += 4)
             {
-                Vector128<float> pixel = PixelOperations.UnassociateOperator.Apply(Vector128.Create(source, i));
-                for (int c = 0; c < 4; c++)
+                float alpha = source[i + 3];
+                float divisor = alpha > 0F ? MathF.Min(alpha, float.MaxValue) : 1F;
+                for (int c = 0; c < 3; c++)
                 {
-                    Assert.Equal(Oracle(pixel.GetElement(c)), unassociated[i + c]);
+                    Assert.Equal(NormalizedFloatToByte(source[i + c] / divisor), unassociated[i + c]);
                 }
+
+                Assert.Equal(NormalizedFloatToByte(alpha), unassociated[i + 3]);
             }
         }
     }
@@ -623,7 +634,10 @@ public partial class SimdUtilsTests
     [InlineData(1)]
     [InlineData(4)]
     [InlineData(31)]
-    public void PackFromRgbPlanes_Rgb24_ScalarRemainderStopsAtSourceLength(int count)
+    [InlineData(32)]
+    [InlineData(64)]
+    [InlineData(65)]
+    public void PackFromRgbPlanes_Rgb24_StopsAtSourceLength(int count)
     {
         byte[] red = new byte[count + 3];
         byte[] green = new byte[count + 3];
@@ -639,8 +653,7 @@ public partial class SimdUtilsTests
             blue[i] = (byte)(i + 80);
         }
 
-        // All counts stay below the AVX2 group of 32, whose stores legitimately use
-        // the three destination padding pixels; only the scalar remainder runs here.
+        // The last SIMD store and the scalar remainder must both stop before the sentinel.
         SimdUtils.PackFromRgbPlanes(red.AsSpan(0, count), green.AsSpan(0, count), blue.AsSpan(0, count), destination);
 
         for (int i = 0; i < count; i++)
@@ -733,7 +746,7 @@ public partial class SimdUtilsTests
         TPixel[] expected = new TPixel[count];
         for (int i = 0; i < count; i++)
         {
-            expected[i] = TPixel.FromRgb24(new Rgb24(r[i], g[i], b[i]));
+            expected[i] = PixelOperations<TPixel>.Instance.From(Configuration.Default, new Rgb24(r[i], g[i], b[i]));
         }
 
         TPixel[] actual = new TPixel[count];
@@ -766,5 +779,11 @@ public partial class SimdUtilsTests
         Assert.Equal(expected, actual);
     }
 
-    private static byte NormalizedFloatToByte(float f) => float.IsNaN(f) ? (byte)0 : (byte)Math.Min(255f, Math.Max(0f, (f * 255f) + 0.5f));
+    /// <summary>
+    /// Calculates the expected byte. NaN maps to zero and exact midpoints round to even.
+    /// </summary>
+    /// <param name="value">The normalized component.</param>
+    /// <returns>The nearest byte in the storage range.</returns>
+    private static byte NormalizedFloatToByte(float value)
+        => float.IsNaN(value) ? (byte)0 : (byte)MathF.Round(Math.Clamp(value, 0F, 1F) * byte.MaxValue, MidpointRounding.ToEven);
 }

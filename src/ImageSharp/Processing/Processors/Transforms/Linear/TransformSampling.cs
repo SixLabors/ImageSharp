@@ -3,6 +3,7 @@
 
 using System.Numerics;
 using System.Runtime.CompilerServices;
+using System.Runtime.InteropServices;
 using System.Runtime.Intrinsics;
 using SixLabors.ImageSharp.Advanced;
 using SixLabors.ImageSharp.Memory;
@@ -131,8 +132,8 @@ internal static partial class TransformSampling
             vertical,
             target,
             target.Location,
-            false,
             true,
+            configuration.Compand,
             true);
     }
 
@@ -215,9 +216,7 @@ internal static partial class TransformSampling
         BorderWrappingMode borderWrapModeY,
         Span<float> weights)
         where TResampler : struct, IResampler
-        where TWeights : struct, IWeightOperator<TResampler>
-    {
-        return TryGetKernels(
+        where TWeights : struct, IWeightOperator<TResampler> => TryGetKernels(
             bounds,
             edgeX,
             edgeY,
@@ -241,7 +240,6 @@ internal static partial class TransformSampling
                 normalize,
                 weights)
             : Vector4.Zero;
-    }
 
     /// <summary>
     /// Samples one pixel directly from <paramref name="source"/> at the supplied edge coordinates.
@@ -257,7 +255,9 @@ internal static partial class TransformSampling
     /// <param name="filter">The filter scale and radius for this position.</param>
     /// <param name="borderWrapModeX">The horizontal border wrapping mode.</param>
     /// <param name="borderWrapModeY">The vertical border wrapping mode.</param>
-    /// <param name="weights">Worker scratch space for filter weights.</param>
+    /// <param name="configuration">The processing configuration.</param>
+    /// <param name="compand">Whether to filter the source in linear RGB.</param>
+    /// <param name="buffer">The worker buffer for weights and source pixels.</param>
     /// <returns>The sampled color in associated RGBA.</returns>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public static Vector4 SampleDirect<TPixel, TResampler, TWeights>(
@@ -269,7 +269,9 @@ internal static partial class TransformSampling
         in SamplingFilter filter,
         BorderWrappingMode borderWrapModeX,
         BorderWrappingMode borderWrapModeY,
-        Span<float> weights)
+        Configuration configuration,
+        bool compand,
+        ref DirectBuffer buffer)
         where TPixel : unmanaged, IPixel<TPixel>
         where TResampler : struct, IResampler
         where TWeights : struct, IWeightOperator<TResampler>
@@ -285,7 +287,9 @@ internal static partial class TransformSampling
             in filter,
             borderWrapModeX,
             borderWrapModeY,
-            weights);
+            configuration,
+            compand,
+            ref buffer);
 
     /// <summary>
     /// Samples the source directly when the pre-converted strip buffer cannot hold the source region.
@@ -304,7 +308,9 @@ internal static partial class TransformSampling
     /// <param name="filter">The filter scale and radius for this position.</param>
     /// <param name="borderWrapModeX">The horizontal border wrapping mode.</param>
     /// <param name="borderWrapModeY">The vertical border wrapping mode.</param>
-    /// <param name="weights">Worker scratch space for filter weights.</param>
+    /// <param name="configuration">The processing configuration.</param>
+    /// <param name="compand">Whether to filter the source in linear RGB.</param>
+    /// <param name="buffer">The worker buffer for weights and source pixels.</param>
     /// <returns>The sampled color in associated RGBA.</returns>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public static Vector4 SampleDirect<TPixel, TResampler, TWeights>(
@@ -319,7 +325,9 @@ internal static partial class TransformSampling
         in SamplingFilter filter,
         BorderWrappingMode borderWrapModeX,
         BorderWrappingMode borderWrapModeY,
-        Span<float> weights)
+        Configuration configuration,
+        bool compand,
+        ref DirectBuffer buffer)
         where TPixel : unmanaged, IPixel<TPixel>
         where TResampler : struct, IResampler
         where TWeights : struct, IWeightOperator<TResampler>
@@ -348,7 +356,9 @@ internal static partial class TransformSampling
                 borderWrapModeX,
                 borderWrapModeY,
                 normalize,
-                weights)
+                configuration,
+                compand,
+                ref buffer)
             : Vector4.Zero;
 
     /// <summary>
@@ -910,7 +920,9 @@ internal static partial class TransformSampling
     /// <param name="borderWrapModeX">The horizontal border wrapping mode.</param>
     /// <param name="borderWrapModeY">The vertical border wrapping mode.</param>
     /// <param name="normalize">Whether to normalize weights.</param>
-    /// <param name="weights">Worker scratch space for weights.</param>
+    /// <param name="configuration">The processing configuration.</param>
+    /// <param name="compand">Whether to filter the source in linear RGB.</param>
+    /// <param name="buffer">The worker buffer for weights and source pixels.</param>
     /// <returns>The sampled color in associated RGBA.</returns>
     private static Vector4 ConvolveDirect<TPixel, TResampler, TWeights>(
         Buffer2D<TPixel> source,
@@ -927,7 +939,9 @@ internal static partial class TransformSampling
         BorderWrappingMode borderWrapModeX,
         BorderWrappingMode borderWrapModeY,
         bool normalize,
-        Span<float> weights)
+        Configuration configuration,
+        bool compand,
+        ref DirectBuffer buffer)
         where TPixel : unmanaged, IPixel<TPixel>
         where TResampler : struct, IResampler
         where TWeights : struct, IWeightOperator<TResampler>
@@ -942,6 +956,7 @@ internal static partial class TransformSampling
         int firstX = origin.X + horizontalKernel.Start;
         int firstY = origin.Y + verticalKernel.Start;
 
+        Span<float> weights = buffer.Weights;
         Span<float> horizontalWeights = width <= weights.Length ? weights[..width] : default;
         float horizontalSum = horizontalWeights.IsEmpty
             ? horizontalKernel.GetWeightDivisor(in sampler, horizontalScale, normalize)
@@ -974,6 +989,9 @@ internal static partial class TransformSampling
             verticalWeights,
             1F,
             1F,
+            configuration,
+            compand,
+            ref buffer,
             ref verticalSum);
 
         if (!normalize)
@@ -1026,6 +1044,9 @@ internal static partial class TransformSampling
             verticalWeights,
             horizontalDivisor,
             verticalDivisor,
+            configuration,
+            compand,
+            ref buffer,
             ref ignoredVerticalSum);
     }
 
@@ -1054,6 +1075,9 @@ internal static partial class TransformSampling
     /// <param name="verticalWeights">Prepared vertical weights, or empty when evaluated on the fly.</param>
     /// <param name="horizontalDivisor">Divisor for on-the-fly horizontal weights.</param>
     /// <param name="verticalDivisor">Divisor for on-the-fly vertical weights.</param>
+    /// <param name="configuration">The processing configuration.</param>
+    /// <param name="compand">Whether to filter the source in linear RGB.</param>
+    /// <param name="buffer">The worker buffer for wrapped indices and source pixels.</param>
     /// <param name="verticalSum">Accumulated vertical weight sum when evaluated on the fly.</param>
     /// <returns>The accumulated associated RGBA color.</returns>
     private static Vector4 AccumulateDirect<TPixel, TResampler>(
@@ -1077,6 +1101,9 @@ internal static partial class TransformSampling
         ReadOnlySpan<float> verticalWeights,
         float horizontalDivisor,
         float verticalDivisor,
+        Configuration configuration,
+        bool compand,
+        ref DirectBuffer buffer,
         ref float verticalSum)
         where TPixel : unmanaged, IPixel<TPixel>
         where TResampler : struct, IResampler
@@ -1088,8 +1115,10 @@ internal static partial class TransformSampling
         bool hasHorizontal = !horizontalWeights.IsEmpty;
         bool hasVertical = !verticalWeights.IsEmpty;
 
-        InlineArray32<int> wrappedXBuffer = default;
-        Span<int> wrappedX = !horizontalInBounds && width <= 32 ? ((Span<int>)wrappedXBuffer)[..width] : default;
+        // All source rows in this filter use the same columns. If the wrapped indices fit, the worker calculates them once.
+        // For a wider filter, each block calculates the indices that it needs.
+        Span<int> wrappedX = buffer.WrappedX;
+        wrappedX = !horizontalInBounds && width <= wrappedX.Length ? wrappedX[..width] : default;
         if (!wrappedX.IsEmpty)
         {
             int boundsLeft = bounds.Left;
@@ -1101,6 +1130,17 @@ internal static partial class TransformSampling
             }
         }
 
+        PixelOperations<TPixel> operations = PixelOperations<TPixel>.Instance;
+        Span<Vector4> vectorScratch = buffer.Vectors;
+        Span<TPixel> pixelScratch = MemoryMarshal.Cast<Vector4, TPixel>(buffer.Pixels[..]);
+
+        // The scratch buffer has a fixed byte capacity. Its pixel count depends on the size of TPixel.
+        // Only wrapped rows need a copy of the stored pixels. If one pixel exceeds the buffer,
+        // the scalar reader writes directly to the vector block.
+        int blockSize = horizontalInBounds || pixelScratch.IsEmpty
+            ? vectorScratch.Length
+            : Math.Min(vectorScratch.Length, pixelScratch.Length);
+
         Vector4 sum = Vector4.Zero;
 
         for (int y = 0; y < height; y++)
@@ -1109,82 +1149,62 @@ internal static partial class TransformSampling
                 ? firstY + y
                 : WrapIndex(firstY + y, bounds.Top, bounds.Bottom - 1, bounds.Height, borderWrapModeY);
 
+            ReadOnlySpan<TPixel> sourceRow = isContiguous
+                ? sourceSpan.Slice(sy * sourceStride, sourceStride)
+                : source.DangerousGetRowSpan(sy);
+
+            // The row sum spans every block. The block size controls conversion only, so a partial
+            // block or a larger pixel format keeps the same order of the weighted additions.
             Vector4 rowSum = Vector4.Zero;
-
-            if (horizontalInBounds)
+            for (int offset = 0; offset < width; offset += blockSize)
             {
-                ReadOnlySpan<TPixel> sourceRow = isContiguous
-                    ? sourceSpan.Slice((sy * sourceStride) + firstX, width)
-                    : source.DangerousGetRowSpan(sy).Slice(firstX, width);
+                int count = Math.Min(blockSize, width - offset);
+                Span<Vector4> chunk = vectorScratch[..count];
+                if (horizontalInBounds)
+                {
+                    // Consecutive samples need no temporary copy of the stored pixels.
+                    ReadOnlySpan<TPixel> pixels = sourceRow.Slice(firstX + offset, count);
+                    operations.ToVector4Core(configuration, pixels, chunk, PixelVectorRepresentation.AssociatedNormalized, compand);
+                }
+                else
+                {
+                    // The same column can occur more than once. Each occurrence has its own weight.
+                    // The copy keeps filter order so each converted sample retains the correct weight.
+                    for (int i = 0; i < count; i++)
+                    {
+                        int sx = wrappedX.IsEmpty
+                            ? WrapIndex(firstX + offset + i, bounds.Left, bounds.Right - 1, bounds.Width, borderWrapModeX)
+                            : wrappedX[offset + i];
+
+                        if (pixelScratch.IsEmpty)
+                        {
+                            chunk[i] = operations.ToVector4Core(configuration, sourceRow[sx], PixelVectorRepresentation.AssociatedNormalized, compand);
+                        }
+                        else
+                        {
+                            pixelScratch[i] = sourceRow[sx];
+                        }
+                    }
+
+                    if (!pixelScratch.IsEmpty)
+                    {
+                        operations.ToVector4Core(configuration, pixelScratch[..count], chunk, PixelVectorRepresentation.AssociatedNormalized, compand);
+                    }
+                }
 
                 if (hasHorizontal)
                 {
-                    for (int x = 0; x < horizontalWeights.Length; x++)
+                    for (int i = 0; i < count; i++)
                     {
-                        rowSum = Vector4.MultiplyAddEstimate(
-                            sourceRow[x].ToAssociatedScaledVector4(),
-                            new Vector4(horizontalWeights[x]),
-                            rowSum);
+                        rowSum = Vector4.MultiplyAddEstimate(chunk[i], new Vector4(horizontalWeights[offset + i]), rowSum);
                     }
                 }
                 else
                 {
-                    for (int x = 0; x < sourceRow.Length; x++)
+                    for (int i = 0; i < count; i++)
                     {
-                        float wx = horizontalKernel.GetWeight(in sampler, horizontalScale, horizontalKernel.Start + x) / horizontalDivisor;
-                        rowSum = Vector4.MultiplyAddEstimate(
-                            sourceRow[x].ToAssociatedScaledVector4(),
-                            new Vector4(wx),
-                            rowSum);
-                    }
-                }
-            }
-            else
-            {
-                ReadOnlySpan<TPixel> sourceRow = isContiguous
-                    ? sourceSpan.Slice(sy * sourceStride, sourceStride)
-                    : source.DangerousGetRowSpan(sy);
-
-                int boundsLeft = bounds.Left;
-                int boundsLastX = bounds.Right - 1;
-                int boundsWidth = bounds.Width;
-
-                if (hasHorizontal)
-                {
-                    if (!wrappedX.IsEmpty)
-                    {
-                        for (int x = 0; x < horizontalWeights.Length; x++)
-                        {
-                            rowSum = Vector4.MultiplyAddEstimate(
-                                sourceRow[wrappedX[x]].ToAssociatedScaledVector4(),
-                                new Vector4(horizontalWeights[x]),
-                                rowSum);
-                        }
-                    }
-                    else
-                    {
-                        for (int x = 0; x < horizontalWeights.Length; x++)
-                        {
-                            int sx = WrapIndex(firstX + x, boundsLeft, boundsLastX, boundsWidth, borderWrapModeX);
-                            rowSum = Vector4.MultiplyAddEstimate(
-                                sourceRow[sx].ToAssociatedScaledVector4(),
-                                new Vector4(horizontalWeights[x]),
-                                rowSum);
-                        }
-                    }
-                }
-                else
-                {
-                    for (int x = 0; x < width; x++)
-                    {
-                        int sx = !wrappedX.IsEmpty
-                            ? wrappedX[x]
-                            : WrapIndex(firstX + x, boundsLeft, boundsLastX, boundsWidth, borderWrapModeX);
-                        float wx = horizontalKernel.GetWeight(in sampler, horizontalScale, horizontalKernel.Start + x) / horizontalDivisor;
-                        rowSum = Vector4.MultiplyAddEstimate(
-                            sourceRow[sx].ToAssociatedScaledVector4(),
-                            new Vector4(wx),
-                            rowSum);
+                        float wx = horizontalKernel.GetWeight(in sampler, horizontalScale, horizontalKernel.Start + offset + i) / horizontalDivisor;
+                        rowSum = Vector4.MultiplyAddEstimate(chunk[i], new Vector4(wx), rowSum);
                     }
                 }
             }
@@ -1218,6 +1238,38 @@ internal static partial class TransformSampling
     [MethodImpl(InliningOptions.ShortMethod)]
     private static bool HasMultipleSamples(double center, double radius, int first, int last)
         => first < last && center > first - radius && center < last + radius;
+
+    /// <summary>
+    /// Holds the buffers that one worker reuses across direct samples.
+    /// </summary>
+    public ref struct DirectBuffer
+    {
+        /// <summary>
+        /// The wrapped column indices for filters with up to 32 horizontal samples.
+        /// </summary>
+        public InlineArray32<int> WrappedX;
+
+        /// <summary>
+        /// A fixed block of 1024 bytes for source pixels in filter order. The worker views the bytes as the source pixel type.
+        /// </summary>
+        public InlineArray64<Vector4> Pixels;
+
+        /// <summary>
+        /// Space for up to 64 converted pixels. Each vector holds associated RGB and alpha.
+        /// </summary>
+        public InlineArray64<Vector4> Vectors;
+
+        /// <summary>
+        /// Initializes a new instance of the <see cref="DirectBuffer"/> struct.
+        /// </summary>
+        /// <param name="weights">The space for filter weights in the worker buffer.</param>
+        public DirectBuffer(Span<float> weights) => this.Weights = weights;
+
+        /// <summary>
+        /// Gets the space for horizontal and vertical filter weights.
+        /// </summary>
+        public readonly Span<float> Weights { get; }
+    }
 
     /// <summary>
     /// Computes the weights of a resize grid when they cannot be cached.
@@ -1274,7 +1326,9 @@ internal static partial class TransformSampling
         /// <param name="sampler">The resampler.</param>
         /// <param name="x">The column relative to the destination rectangle.</param>
         /// <param name="y">The row relative to the destination rectangle.</param>
-        /// <param name="weights">Worker scratch space.</param>
+        /// <param name="configuration">The processing configuration.</param>
+        /// <param name="compand">Whether to filter the source in linear RGB.</param>
+        /// <param name="buffer">The worker buffer for weights and source pixels.</param>
         /// <returns>The sampled color in associated form.</returns>
         public Vector4 Sample<TPixel, TResampler, TWeights>(
             Buffer2D<TPixel> source,
@@ -1285,7 +1339,9 @@ internal static partial class TransformSampling
             in TResampler sampler,
             int x,
             int y,
-            Span<float> weights)
+            Configuration configuration,
+            bool compand,
+            ref DirectBuffer buffer)
             where TPixel : unmanaged, IPixel<TPixel>
             where TResampler : struct, IResampler
             where TWeights : struct, IWeightOperator<TResampler>
@@ -1308,7 +1364,9 @@ internal static partial class TransformSampling
                 BorderWrappingMode.None,
                 BorderWrappingMode.None,
                 true,
-                weights);
+                configuration,
+                compand,
+                ref buffer);
         }
     }
 

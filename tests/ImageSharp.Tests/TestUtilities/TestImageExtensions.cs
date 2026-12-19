@@ -137,7 +137,7 @@ public static class TestImageExtensions
         => image.CompareToReferenceOutput(
             ImageComparer.Tolerant(),
             provider,
-            (object)testOutputDetails,
+            testOutputDetails,
             extension,
             appendPixelTypeToFileName,
             appendSourceFileOrDescription);
@@ -842,7 +842,7 @@ public static class TestImageExtensions
                 for (int y = rows.Min; y < rows.Max; y++)
                 {
                     Span<TPixel> rowSpan = this.source.DangerousGetRowSpan(y).Slice(this.bounds.Left, this.bounds.Width);
-                    PixelOperations<TPixel>.Instance.ToUnassociatedScaledVector4(this.configuration, rowSpan, span);
+                    PixelOperations<TPixel>.Instance.ToVector4(this.configuration, rowSpan, span, PixelVectorRepresentation.UnassociatedNormalized);
 
                     for (int i = 0; i < span.Length; i++)
                     {
@@ -852,7 +852,7 @@ public static class TestImageExtensions
 
                     // Changing opacity must operate on logical RGB. The representation-aware bulk conversion prevents associated
                     // formats from retaining the darker RGB values that belonged to the old alpha.
-                    PixelOperations<TPixel>.Instance.FromUnassociatedScaledVector4Destructive(this.configuration, span, rowSpan);
+                    PixelOperations<TPixel>.Instance.FromVector4(this.configuration, span, rowSpan, PixelVectorRepresentation.UnassociatedNormalized);
                 }
             }
         }

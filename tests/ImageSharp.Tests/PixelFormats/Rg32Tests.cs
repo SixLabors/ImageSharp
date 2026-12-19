@@ -4,6 +4,7 @@
 using System.Numerics;
 using System.Runtime.CompilerServices;
 using SixLabors.ImageSharp.PixelFormats;
+using SixLabors.ImageSharp.Tests.TestUtilities;
 
 namespace SixLabors.ImageSharp.Tests.PixelFormats;
 
@@ -29,29 +30,35 @@ public class Rg32Tests
     {
         const float x = 0xb6dc;
         const float y = 0xA59f;
-        Assert.Equal(0xa59fb6dc, new Rg32(x / 0xffff, y / 0xffff).PackedValue);
-        Assert.Equal(6554U, new Rg32(0.1f, -0.3f).PackedValue);
+        Assert.Equal(0xa59fb6dc, TestPixel<Rg32>.FromNative(new Vector4(x / 0xffff, y / 0xffff, 0F, 1F)).PackedValue);
+        Assert.Equal(6554U, TestPixel<Rg32>.FromNative(new Vector4(0.1f, -0.3f, 0F, 1F)).PackedValue);
 
         // Test the limits.
-        Assert.Equal(0x0U, new Rg32(Vector2.Zero).PackedValue);
-        Assert.Equal(0xFFFFFFFF, new Rg32(Vector2.One).PackedValue);
+        Assert.Equal(0x0U, TestPixel<Rg32>.FromNative(new Vector4(Vector2.Zero, 0F, 1F)).PackedValue);
+        Assert.Equal(0xFFFFFFFF, TestPixel<Rg32>.FromNative(new Vector4(Vector2.One, 0F, 1F)).PackedValue);
     }
 
     [Fact]
-    public void Rg32_ToVector2()
+    public void Rg32_ToVector4()
     {
-        Assert.Equal(Vector2.Zero, new Rg32(Vector2.Zero).ToVector2());
-        Assert.Equal(Vector2.One, new Rg32(Vector2.One).ToVector2());
+        PixelOperations<Rg32> ops = PixelOperations<Rg32>.Instance;
+        Assert.Equal(
+            new Vector4(Vector2.Zero, 0F, 1F),
+            ops.ToVector4(Configuration.Default, TestPixel<Rg32>.FromNative(new Vector4(Vector2.Zero, 0F, 1F)), PixelVectorRepresentation.Native));
+
+        Assert.Equal(
+            new Vector4(Vector2.One, 0F, 1F),
+            ops.ToVector4(Configuration.Default, TestPixel<Rg32>.FromNative(new Vector4(Vector2.One, 0F, 1F)), PixelVectorRepresentation.Native));
     }
 
     [Fact]
-    public void Rg32_ToScaledVector4()
+    public void Rg32_ToNormalizedVector4()
     {
         // arrange
-        Rg32 rg32 = new(Vector2.One);
+        Rg32 rg32 = TestPixel<Rg32>.FromNative(new Vector4(Vector2.One, 0F, 1F));
 
         // act
-        Vector4 actual = rg32.ToScaledVector4();
+        Vector4 actual = PixelOperations<Rg32>.Instance.ToVector4(Configuration.Default, rg32, PixelVectorRepresentation.Normalized);
 
         // assert
         Assert.Equal(1, actual.X);
@@ -61,15 +68,15 @@ public class Rg32Tests
     }
 
     [Fact]
-    public void Rg32_FromScaledVector4()
+    public void Rg32_FromNormalizedVector4()
     {
         // arrange
-        Rg32 rg32 = new(Vector2.One);
+        Rg32 rg32 = TestPixel<Rg32>.FromNative(new Vector4(Vector2.One, 0F, 1F));
         const uint expected = 0xFFFFFFFF;
 
         // act
-        Vector4 scaled = rg32.ToScaledVector4();
-        Rg32 pixel = Rg32.FromScaledVector4(scaled);
+        Vector4 scaled = PixelOperations<Rg32>.Instance.ToVector4(Configuration.Default, rg32, PixelVectorRepresentation.Normalized);
+        Rg32 pixel = PixelOperations<Rg32>.Instance.FromVector4(Configuration.Default, scaled, PixelVectorRepresentation.Normalized);
         uint actual = pixel.PackedValue;
 
         // assert
@@ -83,7 +90,7 @@ public class Rg32Tests
         const uint expected = 0xFFFFFFFF;
 
         // act
-        Rg32 rg32 = Rg32.FromBgra5551(new Bgra5551(1f, 1f, 1f, 1f));
+        Rg32 rg32 = PixelOperations<Rg32>.Instance.From(Configuration.Default, new Bgra5551(ushort.MaxValue));
 
         // assert
         Assert.Equal(expected, rg32.PackedValue);
@@ -92,9 +99,26 @@ public class Rg32Tests
     [Fact]
     public void Rg32_Clamping()
     {
-        Assert.Equal(Vector2.Zero, new Rg32(Vector2.One * -1234.0f).ToVector2());
-        Assert.Equal(Vector2.One, new Rg32(Vector2.One * 1234.0f).ToVector2());
-        Assert.Equal(0xFFFF0000U, Rg32.FromScaledVector4(new Vector4(float.NaN, float.PositiveInfinity, 0F, 1F)).PackedValue);
+        Assert.Equal(
+            new Vector4(Vector2.Zero, 0F, 1F),
+            PixelOperations<Rg32>.Instance.ToVector4(
+                Configuration.Default,
+                TestPixel<Rg32>.FromNative(new Vector4(Vector2.One * -1234.0f, 0F, 1F)),
+                PixelVectorRepresentation.Native));
+
+        Assert.Equal(
+            new Vector4(Vector2.One, 0F, 1F),
+            PixelOperations<Rg32>.Instance.ToVector4(
+                Configuration.Default,
+                TestPixel<Rg32>.FromNative(new Vector4(Vector2.One * 1234.0f, 0F, 1F)),
+                PixelVectorRepresentation.Native));
+
+        Rg32 pixel = PixelOperations<Rg32>.Instance.FromVector4(
+            Configuration.Default,
+            new Vector4(float.NaN, float.PositiveInfinity, 0F, 1F),
+            PixelVectorRepresentation.Normalized);
+
+        Assert.Equal(0xFFFF0000U, pixel.PackedValue);
     }
 
     [Fact]

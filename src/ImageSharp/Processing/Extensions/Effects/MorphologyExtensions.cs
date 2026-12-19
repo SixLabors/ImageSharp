@@ -10,6 +10,7 @@ namespace SixLabors.ImageSharp.Processing;
 /// Defines morphological erosion and dilation extensions to apply on an <see cref="Image"/>
 /// using Mutate/Clone.
 /// </summary>
+/// <remarks>Erosion and dilation limit each radius to 256 pixels.</remarks>
 public static class MorphologyExtensions
 {
     /// <summary>

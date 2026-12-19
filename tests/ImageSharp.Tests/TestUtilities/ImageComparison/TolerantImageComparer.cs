@@ -106,7 +106,6 @@ public class TolerantImageComparer : ImageComparer
         Span<Vector4> bVectors = MemoryMarshal.Cast<RgbaVector, Vector4>(bBuffer.AsSpan());
 
         float totalDifference = 0F;
-        Configuration configuration = expected.Configuration;
         Buffer2D<TPixelA> expectedBuffer = expected.PixelBuffer;
         Buffer2D<TPixelB> actualBuffer = actual.PixelBuffer;
         bool associated = TPixelA.GetPixelTypeInfo().AlphaRepresentation == PixelAlphaRepresentation.Associated
@@ -120,14 +119,32 @@ public class TolerantImageComparer : ImageComparer
             if (associated)
             {
                 // Compare stored RGB when both formats are associated. Unassociation would amplify differences at low alpha.
-                PixelOperations<TPixelA>.Instance.ToAssociatedScaledVector4(configuration, aSpan, aVectors);
-                PixelOperations<TPixelB>.Instance.ToAssociatedScaledVector4(configuration, bSpan, bVectors);
+                PixelOperations<TPixelA>.Instance.ToVector4WithoutCompanding(
+                    expected.Configuration,
+                    aSpan,
+                    aVectors,
+                    PixelVectorRepresentation.AssociatedNormalized);
+
+                PixelOperations<TPixelB>.Instance.ToVector4WithoutCompanding(
+                    actual.Configuration,
+                    bSpan,
+                    bVectors,
+                    PixelVectorRepresentation.AssociatedNormalized);
             }
             else
             {
                 // Mixed alpha representations need straight RGB on both sides before their components can be compared.
-                PixelOperations<TPixelA>.Instance.ToUnassociatedScaledVector4(configuration, aSpan, aVectors);
-                PixelOperations<TPixelB>.Instance.ToUnassociatedScaledVector4(configuration, bSpan, bVectors);
+                PixelOperations<TPixelA>.Instance.ToVector4WithoutCompanding(
+                    expected.Configuration,
+                    aSpan,
+                    aVectors,
+                    PixelVectorRepresentation.UnassociatedNormalized);
+
+                PixelOperations<TPixelB>.Instance.ToVector4WithoutCompanding(
+                    actual.Configuration,
+                    bSpan,
+                    bVectors,
+                    PixelVectorRepresentation.UnassociatedNormalized);
             }
 
             for (int x = 0; x < width; x++)
@@ -138,7 +155,7 @@ public class TolerantImageComparer : ImageComparer
                     continue;
                 }
 
-                float d = GetManhattanDistanceInRgbaSpace(ref aBuffer[x], ref bBuffer[x]);
+                float d = GetManhattanDistanceInRgbaSpace(aVectors[x], bVectors[x]);
 
                 if (!(d <= this.PerPixelManhattanThreshold))
                 {
@@ -158,10 +175,10 @@ public class TolerantImageComparer : ImageComparer
     /// <param name="b">The second floating-point pixel.</param>
     /// <returns>The component distance, including fractional sixteen-bit codes.</returns>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    private static float GetManhattanDistanceInRgbaSpace(ref RgbaVector a, ref RgbaVector b)
+    private static float GetManhattanDistanceInRgbaSpace(Vector4 a, Vector4 b)
     {
         // The threshold units are sixteen-bit units. One eight-bit code equals 257 sixteen-bit units.
-        Vector4 delta = Vector4.Abs(a.ToScaledVector4() - b.ToScaledVector4()) * ushort.MaxValue;
+        Vector4 delta = Vector4.Abs(a - b) * ushort.MaxValue;
         return delta.X + delta.Y + delta.Z + delta.W;
     }
 }

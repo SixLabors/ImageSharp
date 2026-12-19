@@ -88,7 +88,7 @@ public class DrawImageExtensionsTests : BaseImageOperationsExtensionTest
         Assert.Equal(a.GetHashCode(), b.GetHashCode());
         Assert.True(a.Equals((object)b));
         Assert.False(a.Equals("not a blend"));
-        Assert.False(a.Equals((object)null));
+        Assert.False(a.Equals(null));
 
         Assert.NotEqual(a, new ArithmeticBlend(0.6F, 0.25F, 0.75F, 0.1F));
         Assert.NotEqual(a, new ArithmeticBlend(0.5F, 0.35F, 0.75F, 0.1F));
@@ -142,7 +142,7 @@ public class DrawImageExtensionsTests : BaseImageOperationsExtensionTest
             multiply.Blend(new Rgba32(128, 200, 64, 255), new Rgba32(200, 128, 100, 255), 1F),
             fallback.Blend(new Rgba32(128, 200, 64, 255), new Rgba32(200, 128, 100, 255), 1F));
 
-        Assert.Throws<ArgumentNullException>(() => PixelBlenders<Rgba32>.GetPixelBlender((GraphicsOptions)null));
+        Assert.Throws<ArgumentNullException>(() => PixelBlenders<Rgba32>.GetPixelBlender(null));
     }
 
     [Fact]
@@ -200,8 +200,8 @@ public class DrawImageExtensionsTests : BaseImageOperationsExtensionTest
         // Associated out: R = 0.1 + 0.125 + 0.2 + 0.1 = 0.525, G = 0.05 + 0.05 + 0.25 + 0.1 = 0.45,
         // B = 0.04 + 0.1 + 0.1 + 0.1 = 0.34, A = clamp(0.5 + 0.25 + 0.5 + 0.1) = 1.0.
         ArithmeticBlend blend = new(1F, 0.5F, 0.5F, 0.1F);
-        using Image<RgbaVector> bg = new(4, 4, new RgbaVector(0.4F, 0.5F, 0.2F, 1F));
-        using Image<RgbaVector> fg = new(4, 4, new RgbaVector(0.5F, 0.2F, 0.4F, 1F));
+        using Image<RgbaVector> bg = new(4, 4, new RgbaVector { R = 0.4F, G = 0.5F, B = 0.2F, A = 1F });
+        using Image<RgbaVector> fg = new(4, 4, new RgbaVector { R = 0.5F, G = 0.2F, B = 0.4F, A = 1F });
 
         bg.Mutate(x => x.DrawImage(fg, blend, 0.5F));
 
@@ -253,8 +253,8 @@ public class DrawImageExtensionsTests : BaseImageOperationsExtensionTest
     public void DrawImage_ArithmeticBlendWithK4OnTransparent_ProducesConstantColor()
     {
         ArithmeticBlend blend = new(0F, 0F, 0F, 0.5F);
-        using Image<RgbaVector> bg = new(4, 4, new RgbaVector(0F, 0F, 0F, 0F));
-        using Image<RgbaVector> fg = new(4, 4, new RgbaVector(0F, 0F, 0F, 0F));
+        using Image<RgbaVector> bg = new(4, 4, new RgbaVector { R = 0F, G = 0F, B = 0F, A = 0F });
+        using Image<RgbaVector> fg = new(4, 4, new RgbaVector { R = 0F, G = 0F, B = 0F, A = 0F });
 
         bg.Mutate(x => x.DrawImage(fg, new GraphicsOptions { ArithmeticBlend = blend }));
 
@@ -274,8 +274,8 @@ public class DrawImageExtensionsTests : BaseImageOperationsExtensionTest
         using Image<Rgba32> fg = new(2, 2);
 
         Assert.Throws<ArgumentNullException>(() => bg.Mutate(x => x.DrawImage(null, blend)));
-        Assert.Throws<ArgumentNullException>(() => bg.Mutate(x => x.DrawImage(fg, Point.Empty, (GraphicsOptions)null)));
-        Assert.Throws<ArgumentNullException>(() => bg.Mutate(x => x.DrawImage(fg, Point.Empty, fg.Bounds, (GraphicsOptions)null)));
+        Assert.Throws<ArgumentNullException>(() => bg.Mutate(x => x.DrawImage(fg, Point.Empty, null)));
+        Assert.Throws<ArgumentNullException>(() => bg.Mutate(x => x.DrawImage(fg, Point.Empty, fg.Bounds, null)));
         Assert.Throws<ArgumentOutOfRangeException>(() => bg.Mutate(x => x.DrawImage(fg, blend, -0.1F)));
         Assert.Throws<ArgumentOutOfRangeException>(() => bg.Mutate(x => x.DrawImage(fg, blend, 1.1F)));
         Assert.Throws<ArgumentOutOfRangeException>(() => bg.Mutate(x => x.DrawImage(fg, blend, float.NaN)));

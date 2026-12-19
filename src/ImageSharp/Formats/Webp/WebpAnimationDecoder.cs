@@ -70,21 +70,19 @@ internal class WebpAnimationDecoder : IDisposable
     /// <summary>
     /// Initializes a new instance of the <see cref="WebpAnimationDecoder"/> class.
     /// </summary>
-    /// <param name="memoryAllocator">The memory allocator.</param>
-    /// <param name="configuration">The global configuration.</param>
+    /// <param name="configuration">The configuration for the decoded image.</param>
     /// <param name="maxFrames">The maximum number of frames to decode. Inclusive.</param>
     /// <param name="skipMetadata">Whether to skip metadata.</param>
     /// <param name="backgroundColorHandling">The flag to decide how to handle the background color in the Animation Chunk.</param>
     /// <param name="segmentIntegrityHandling">The segment integrity mode of the decode.</param>
     public WebpAnimationDecoder(
-        MemoryAllocator memoryAllocator,
         Configuration configuration,
         uint maxFrames,
         bool skipMetadata,
         BackgroundColorHandling backgroundColorHandling,
         SegmentIntegrityHandling segmentIntegrityHandling)
     {
-        this.memoryAllocator = memoryAllocator;
+        this.memoryAllocator = configuration.MemoryAllocator;
         this.configuration = configuration;
         this.maxFrames = maxFrames;
         this.skipMetadata = skipMetadata;
@@ -175,11 +173,11 @@ internal class WebpAnimationDecoder : IDisposable
 
         if (colorProfileConverter is not null && this.backgroundColorHandling != BackgroundColorHandling.Ignore)
         {
-            backgroundColor = colorProfileConverter.Convert<TPixel>(backgroundColor);
+            backgroundColor = colorProfileConverter.Convert<TPixel>(this.configuration, backgroundColor);
         }
 
         this.webpMetadata.BackgroundColor = backgroundColor;
-        TPixel backgroundPixel = backgroundColor.ToPixel<TPixel>();
+        TPixel backgroundPixel = backgroundColor.ToPixel<TPixel>(this.configuration);
 
         InlineArray4<byte> bufferStorage = default;
         Span<byte> buffer = bufferStorage;
@@ -517,7 +515,7 @@ internal class WebpAnimationDecoder : IDisposable
             Span<TPixel> framePixelRow = imageFramePixels.DangerousGetRowSpan(y);
             Span<TPixel> decodedPixelRow = decodedImageFrame.DangerousGetRowSpan(y)[..restoreArea.Width];
 
-            blender.Blend<TPixel>(imageFrame.Configuration, framePixelRow, framePixelRow, decodedPixelRow, 1f, workingBuffer);
+            blender.Blend(imageFrame.Configuration, framePixelRow, framePixelRow, decodedPixelRow, 1f, workingBuffer);
         }
     }
 

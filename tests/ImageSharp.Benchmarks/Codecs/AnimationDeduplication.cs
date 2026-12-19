@@ -113,7 +113,7 @@ public class AnimationDeduplication
                 ReadOnlySpan<RgbaVector> actualVectors = this.vectorDestination.Frames.RootFrame.PixelBuffer.DangerousGetRowSpan(y);
                 for (int x = 0; x < expected.Length; x++)
                 {
-                    if (actualVectors[x].ToRgba32() != expected[x])
+                    if (PixelOperations<RgbaVector>.Instance.To<Rgba32>(Configuration.Default, actualVectors[x]) != expected[x])
                     {
                         throw new InvalidOperationException(
                             $"Vector4 deduplication pixels differ for {this.FileName}, frame {frame}, row {y}, blend {this.Blend}.");

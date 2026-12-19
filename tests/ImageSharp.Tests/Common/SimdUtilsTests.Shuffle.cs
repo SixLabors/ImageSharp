@@ -1,6 +1,7 @@
 // Copyright (c) Six Labors.
 // Licensed under the Six Labors Split License.
 
+using SixLabors.ImageSharp.Common.Helpers.Shuffle;
 using SixLabors.ImageSharp.Tests.TestUtilities;
 
 namespace SixLabors.ImageSharp.Tests.Common;
@@ -305,7 +306,10 @@ public partial class SimdUtilsTests
         {
             int size = FeatureTestRunner.Deserialize<int>(serialized);
 
-            TestShuffleByte3Channel(size, (s, d) => SimdUtils.Shuffle3<ZYXShuffle3>(s.Span, d.Span), SimdUtils.Shuffle.MMShuffle3012);
+            TestShuffleByte3Channel(size, (s, d) => SimdUtils.Shuffle3<ZYXWShuffle4>(s.Span, d.Span), SimdUtils.Shuffle.MMShuffle3012);
+
+            // W must be zero even when another triplet follows this pixel.
+            TestShuffleByte3Channel(size, (s, d) => SimdUtils.Shuffle3<WXYZShuffle4>(s.Span, d.Span), SimdUtils.Shuffle.MMShuffle2103);
         }
 
         FeatureTestRunner.RunWithHwIntrinsicsFeature(
@@ -322,13 +326,13 @@ public partial class SimdUtilsTests
         {
             int size = FeatureTestRunner.Deserialize<int>(serialized);
 
-            TestPad3Shuffle4Channel(size, (s, d) => SimdUtils.Pad3Shuffle4<XYZWPad3Shuffle4>(s.Span, d.Span), SimdUtils.Shuffle.MMShuffle3210);
+            TestPad3Shuffle4Channel(size, (s, d) => SimdUtils.Pad3Shuffle4<XYZWShuffle4>(s.Span, d.Span), SimdUtils.Shuffle.MMShuffle3210);
 
-            TestPad3Shuffle4Channel(size, (s, d) => SimdUtils.Pad3Shuffle4<WXYZPad3Shuffle4>(s.Span, d.Span), SimdUtils.Shuffle.MMShuffle2103);
+            TestPad3Shuffle4Channel(size, (s, d) => SimdUtils.Pad3Shuffle4<WXYZShuffle4>(s.Span, d.Span), SimdUtils.Shuffle.MMShuffle2103);
 
-            TestPad3Shuffle4Channel(size, (s, d) => SimdUtils.Pad3Shuffle4<WZYXPad3Shuffle4>(s.Span, d.Span), SimdUtils.Shuffle.MMShuffle0123);
+            TestPad3Shuffle4Channel(size, (s, d) => SimdUtils.Pad3Shuffle4<WZYXShuffle4>(s.Span, d.Span), SimdUtils.Shuffle.MMShuffle0123);
 
-            TestPad3Shuffle4Channel(size, (s, d) => SimdUtils.Pad3Shuffle4<ZYXWPad3Shuffle4>(s.Span, d.Span), SimdUtils.Shuffle.MMShuffle3012);
+            TestPad3Shuffle4Channel(size, (s, d) => SimdUtils.Pad3Shuffle4<ZYXWShuffle4>(s.Span, d.Span), SimdUtils.Shuffle.MMShuffle3012);
         }
 
         FeatureTestRunner.RunWithHwIntrinsicsFeature(
@@ -345,13 +349,13 @@ public partial class SimdUtilsTests
         {
             int size = FeatureTestRunner.Deserialize<int>(serialized);
 
-            TestShuffle4Slice3Channel(size, (s, d) => SimdUtils.Shuffle4Slice3<XYZWShuffle4Slice3>(s.Span, d.Span), SimdUtils.Shuffle.MMShuffle3210);
+            TestShuffle4Slice3Channel(size, (s, d) => SimdUtils.Shuffle4Slice3<XYZWShuffle4>(s.Span, d.Span), SimdUtils.Shuffle.MMShuffle3210);
 
-            TestShuffle4Slice3Channel(size, (s, d) => SimdUtils.Shuffle4Slice3<YZWXShuffle4Slice3>(s.Span, d.Span), SimdUtils.Shuffle.MMShuffle0321);
+            TestShuffle4Slice3Channel(size, (s, d) => SimdUtils.Shuffle4Slice3<YZWXShuffle4>(s.Span, d.Span), SimdUtils.Shuffle.MMShuffle0321);
 
-            TestShuffle4Slice3Channel(size, (s, d) => SimdUtils.Shuffle4Slice3<WZYXShuffle4Slice3>(s.Span, d.Span), SimdUtils.Shuffle.MMShuffle0123);
+            TestShuffle4Slice3Channel(size, (s, d) => SimdUtils.Shuffle4Slice3<WZYXShuffle4>(s.Span, d.Span), SimdUtils.Shuffle.MMShuffle0123);
 
-            TestShuffle4Slice3Channel(size, (s, d) => SimdUtils.Shuffle4Slice3<ZYXWShuffle4Slice3>(s.Span, d.Span), SimdUtils.Shuffle.MMShuffle3012);
+            TestShuffle4Slice3Channel(size, (s, d) => SimdUtils.Shuffle4Slice3<ZYXWShuffle4>(s.Span, d.Span), SimdUtils.Shuffle.MMShuffle3012);
         }
 
         FeatureTestRunner.RunWithHwIntrinsicsFeature(
@@ -411,9 +415,9 @@ public partial class SimdUtilsTests
 
         for (int i = 0; i < expected.Length; i += 3)
         {
-            expected[i] = source[p0 + i];
-            expected[i + 1] = source[p1 + i];
-            expected[i + 2] = source[p2 + i];
+            expected[i] = p0 == 3 ? (byte)0 : source[p0 + i];
+            expected[i + 1] = p1 == 3 ? (byte)0 : source[p1 + i];
+            expected[i + 2] = p2 == 3 ? (byte)0 : source[p2 + i];
         }
 
         convert(source, result);

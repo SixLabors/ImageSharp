@@ -21,10 +21,9 @@ public abstract class FromVector4<TPixel>
 
     protected IMemoryOwner<TPixel> Destination { get; set; }
 
-    protected Configuration Configuration => Configuration.Default;
+    protected Configuration Configuration { get; } = Configuration.Default;
 
-    // [Params(64, 2048)]
-    // 7 and 67 end in the 4-element steps and the scalar remainder after the vector loops. 7 and 16 are short rows.
+    // Short rows and rows with a remainder exercise the final SIMD and scalar steps.
     [Params(7, 16, 64, 67, 256, 2048)]
     public int Count { get; set; }
 
@@ -33,6 +32,14 @@ public abstract class FromVector4<TPixel>
     {
         this.Destination = this.Configuration.MemoryAllocator.Allocate<TPixel>(this.Count);
         this.Source = this.Configuration.MemoryAllocator.Allocate<Vector4>(this.Count);
+        Span<Vector4> source = this.Source.GetSpan();
+        Vector4Factory.CreateVectors(this.Count).AsSpan().CopyTo(source);
+
+        // Native input has the same alpha representation as the destination.
+        if (TPixel.GetPixelTypeInfo().AlphaRepresentation == PixelAlphaRepresentation.Associated)
+        {
+            Numerics.Premultiply(source);
+        }
     }
 
     [GlobalCleanup]
@@ -49,48 +56,57 @@ public abstract class FromVector4<TPixel>
         ref TPixel d = ref MemoryMarshal.GetReference(this.Destination.GetSpan());
         for (nuint i = 0; i < (uint)this.Count; i++)
         {
-            Unsafe.Add(ref d, i) = TPixel.FromVector4(Unsafe.Add(ref s, i));
+            Unsafe.Add(ref d, i) = PixelOperations<TPixel>.Instance.FromVector4(this.Configuration, Unsafe.Add(ref s, i), PixelVectorRepresentation.Native);
         }
     }
 
     [Benchmark(Baseline = true)]
     public void PixelOperations_Base()
-        => new PixelOperations<TPixel>().FromVector4Destructive(this.Configuration, this.Source.GetSpan(), this.Destination.GetSpan());
+        => BasePixelOperations<TPixel>.Shared.FromVector4(
+            this.Configuration,
+            this.Source.GetSpan(),
+            this.Destination.GetSpan(),
+            PixelVectorRepresentation.Native);
 
     [Benchmark]
     public void PixelOperations_Specialized()
-        => PixelOperations<TPixel>.Instance.FromVector4Destructive(this.Configuration, this.Source.GetSpan(), this.Destination.GetSpan());
+        => PixelOperations<TPixel>.Instance.FromVector4(
+            this.Configuration,
+            this.Source.GetSpan(),
+            this.Destination.GetSpan(),
+            PixelVectorRepresentation.Native);
 }
 
 [Config(typeof(Config.Short))]
 public class FromVector4Rgba32 : FromVector4<Rgba32>
 {
     /// <summary>
-    /// Measures the raw SIMD kernel that converts normalized pixel vector components to bytes.
+    /// Measures conversion from normalized components to bytes with the available hardware.
     /// </summary>
     [Benchmark]
     public void UseHwIntrinsics()
     {
-        Span<float> sBytes = MemoryMarshal.Cast<Vector4, float>(this.Source.GetSpan());
-        Span<byte> dFloats = MemoryMarshal.Cast<Rgba32, byte>(this.Destination.GetSpan());
-
-        // Four components per pixel make every configured count divisible by the supported 128-, 256-, and 512-bit
-        // byte-vector widths. Calling the block kernel directly therefore excludes PixelOperations contract handling
-        // and the general conversion wrapper's remainder dispatch, establishing the lower bound for the SIMD conversion.
-        SimdUtils.HwIntrinsics.NormalizedFloatToByteSaturate(sBytes, dFloats);
+        ReadOnlySpan<float> source = MemoryMarshal.Cast<Vector4, float>(this.Source.GetSpan());
+        Span<byte> destination = MemoryMarshal.Cast<Rgba32, byte>(this.Destination.GetSpan());
+        SimdUtils.NormalizedFloatToByteSaturate(source, destination);
     }
 
     private static ReadOnlySpan<byte> PermuteMaskDeinterleave8x32
         => [0, 0, 0, 0, 4, 0, 0, 0, 1, 0, 0, 0, 5, 0, 0, 0, 2, 0, 0, 0, 6, 0, 0, 0, 3, 0, 0, 0, 7, 0, 0, 0
     ];
 
+    /// <summary>
+    /// Packs groups of eight pixels with AVX2. The shared kernel handles the remaining pixels.
+    /// </summary>
     [Benchmark]
     public void UseAvx2_Grouped()
     {
         Span<float> src = MemoryMarshal.Cast<Vector4, float>(this.Source.GetSpan());
         Span<byte> dest = MemoryMarshal.Cast<Rgba32, byte>(this.Destination.GetSpan());
 
-        nuint n = (uint)dest.Length / (uint)Vector<byte>.Count;
+        // Each group reads four vectors of eight components and stores 32 bytes.
+        // Without AVX2 the shared kernel converts the whole row.
+        int groups = Avx2.IsSupported ? dest.Length / Vector256<byte>.Count : 0;
 
         ref Vector256<float> sourceBase = ref Unsafe.As<float, Vector256<float>>(ref MemoryMarshal.GetReference(src));
         ref Vector256<byte> destBase = ref Unsafe.As<byte, Vector256<byte>>(ref MemoryMarshal.GetReference(dest));
@@ -100,7 +116,7 @@ public class FromVector4Rgba32 : FromVector4<Rgba32>
 
         Vector256<float> maxBytes = Vector256.Create(255f);
 
-        for (nuint i = 0; i < n; i++)
+        for (int i = 0; i < groups; i++)
         {
             ref Vector256<float> s = ref Unsafe.Add(ref sourceBase, i * 4);
 
@@ -126,27 +142,55 @@ public class FromVector4Rgba32 : FromVector4<Rgba32>
 
             Unsafe.Add(ref destBase, i) = b;
         }
+
+        int offset = groups * Vector256<byte>.Count;
+        if (offset < dest.Length)
+        {
+            SimdUtils.NormalizedFloatToByteSaturate(src[offset..], dest[offset..]);
+        }
     }
 
-    /*
-    BenchmarkDotNet v0.15.8, Windows 11 (10.0.26200.8737/25H2/2025Update/HudsonValley2)
+    /* Results 17.12.2026
+    BenchmarkDotNet v0.15.8, Windows 11 (10.0.26300.10253)
     AMD RYZEN AI MAX+ 395 w/ Radeon 8060S 3.00GHz, 1 CPU, 32 logical and 16 physical cores
-    .NET 8.0.28, X64 RyuJIT x86-64-v4
+    .NET SDK 11.0.101
+      [Host]     : .NET 10.0.16 (10.0.16, 10.0.1626.57010), X64 RyuJIT x86-64-v4
+      Job-QJIJER : .NET 10.0.16 (10.0.16, 10.0.1626.57010), X64 RyuJIT x86-64-v4
 
-    | Method                      | Count | Mean        | Error      | StdDev    | Ratio | RatioSD | Allocated |
-    |---------------------------- |------ |------------:|-----------:|----------:|------:|--------:|----------:|
-    | PixelOperations_Base        | 64    |    60.19 ns |  32.376 ns |  1.775 ns |  1.00 |    0.04 |         - |
-    | PixelOperations_Specialized | 64    |    22.94 ns |  66.082 ns |  3.622 ns |  0.38 |    0.05 |         - |
-    | UseHwIntrinsics             | 64    |    10.64 ns |   9.535 ns |  0.523 ns |  0.18 |    0.01 |         - |
-    | UseAvx2_Grouped             | 64    |    11.69 ns |   0.997 ns |  0.055 ns |  0.19 |    0.01 |         - |
-    | PixelOperations_Base        | 256   |   232.65 ns |  37.948 ns |  2.080 ns |  1.00 |    0.01 |         - |
-    | PixelOperations_Specialized | 256   |    33.75 ns |   3.906 ns |  0.214 ns |  0.15 |    0.00 |         - |
-    | UseHwIntrinsics             | 256   |    21.91 ns |   2.732 ns |  0.150 ns |  0.09 |    0.00 |         - |
-    | UseAvx2_Grouped             | 256   |    24.84 ns |   5.333 ns |  0.292 ns |  0.11 |    0.00 |         - |
-    | PixelOperations_Base        | 2048  | 1,500.98 ns | 951.510 ns | 52.155 ns |  1.00 |    0.04 |         - |
-    | PixelOperations_Specialized | 2048  |   156.21 ns |  65.074 ns |  3.567 ns |  0.10 |    0.00 |         - |
-    | UseHwIntrinsics             | 2048  |   144.38 ns |  40.947 ns |  2.244 ns |  0.10 |    0.00 |         - |
-    | UseAvx2_Grouped             | 2048  |   189.80 ns |  54.098 ns |  2.965 ns |  0.13 |    0.00 |         - |
+    Arguments=/p:DebugType=portable  IterationCount=5  IterationTime=150ms
+    LaunchCount=1  WarmupCount=3
+
+    | Method                      | Count | Mean         | Error         | StdDev      | Ratio | RatioSD | Allocated | Alloc Ratio |
+    |---------------------------- |------ |-------------:|--------------:|------------:|------:|--------:|----------:|------------:|
+    | PixelOperations_Base        | 7     |    10.382 ns |     0.5466 ns |   0.1420 ns |  1.00 |    0.02 |         - |          NA |
+    | PixelOperations_Specialized | 7     |    21.743 ns |     1.3709 ns |   0.2121 ns |  2.09 |    0.03 |         - |          NA |
+    | UseHwIntrinsics             | 7     |    12.485 ns |     3.4692 ns |   0.9009 ns |  1.20 |    0.08 |         - |          NA |
+    | UseAvx2_Grouped             | 7     |    13.794 ns |     8.8678 ns |   2.3029 ns |  1.33 |    0.20 |         - |          NA |
+    |                             |       |              |               |             |       |         |           |             |
+    | PixelOperations_Base        | 16    |    22.908 ns |    10.1582 ns |   2.6381 ns |  1.01 |    0.16 |         - |          NA |
+    | PixelOperations_Specialized | 16    |    13.064 ns |     2.2320 ns |   0.5796 ns |  0.58 |    0.08 |         - |          NA |
+    | UseHwIntrinsics             | 16    |     7.949 ns |     2.0990 ns |   0.5451 ns |  0.35 |    0.05 |         - |          NA |
+    | UseAvx2_Grouped             | 16    |     5.048 ns |     0.1413 ns |   0.0219 ns |  0.22 |    0.03 |         - |          NA |
+    |                             |       |              |               |             |       |         |           |             |
+    | PixelOperations_Base        | 64    |    67.196 ns |     9.3813 ns |   2.4363 ns |  1.00 |    0.05 |         - |          NA |
+    | PixelOperations_Specialized | 64    |    20.841 ns |     4.2025 ns |   1.0914 ns |  0.31 |    0.02 |         - |          NA |
+    | UseHwIntrinsics             | 64    |    11.153 ns |     1.4646 ns |   0.2267 ns |  0.17 |    0.01 |         - |          NA |
+    | UseAvx2_Grouped             | 64    |    12.998 ns |     0.9611 ns |   0.1487 ns |  0.19 |    0.01 |         - |          NA |
+    |                             |       |              |               |             |       |         |           |             |
+    | PixelOperations_Base        | 67    |    69.889 ns |     8.1119 ns |   2.1066 ns |  1.00 |    0.04 |         - |          NA |
+    | PixelOperations_Specialized | 67    |    24.776 ns |     4.2258 ns |   1.0974 ns |  0.35 |    0.02 |         - |          NA |
+    | UseHwIntrinsics             | 67    |    14.325 ns |     1.5866 ns |   0.4120 ns |  0.21 |    0.01 |         - |          NA |
+    | UseAvx2_Grouped             | 67    |    14.630 ns |     4.0712 ns |   1.0573 ns |  0.21 |    0.01 |         - |          NA |
+    |                             |       |              |               |             |       |         |           |             |
+    | PixelOperations_Base        | 256   |   271.076 ns |    65.8753 ns |  17.1076 ns |  1.00 |    0.08 |         - |          NA |
+    | PixelOperations_Specialized | 256   |    66.577 ns |     7.9462 ns |   2.0636 ns |  0.25 |    0.02 |         - |          NA |
+    | UseHwIntrinsics             | 256   |    45.104 ns |     4.1702 ns |   1.0830 ns |  0.17 |    0.01 |         - |          NA |
+    | UseAvx2_Grouped             | 256   |    29.108 ns |     4.6700 ns |   1.2128 ns |  0.11 |    0.01 |         - |          NA |
+    |                             |       |              |               |             |       |         |           |             |
+    | PixelOperations_Base        | 2048  | 2,471.942 ns | 1,625.4204 ns | 422.1165 ns |  1.02 |    0.22 |         - |          NA |
+    | PixelOperations_Specialized | 2048  |   451.542 ns |    58.2260 ns |  15.1211 ns |  0.19 |    0.03 |         - |          NA |
+    | UseHwIntrinsics             | 2048  |   302.104 ns |    26.7213 ns |   4.1352 ns |  0.12 |    0.02 |         - |          NA |
+    | UseAvx2_Grouped             | 2048  |   218.339 ns |    16.8549 ns |   2.6083 ns |  0.09 |    0.01 |         - |          NA |
     */
 }
 
@@ -156,18 +200,34 @@ public class FromVector4Rgba32 : FromVector4<Rgba32>
 [Config(typeof(Config.Analysis))]
 public class FromVector4Bgra32P : FromVector4<Bgra32P>
 {
-    /*
-    BenchmarkDotNet v0.15.8, Windows 11 (10.0.26200.8737/25H2/2025Update/HudsonValley2)
+    /* Results 17.12.2026
+    BenchmarkDotNet v0.15.8, Windows 11 (10.0.26300.10253)
     AMD RYZEN AI MAX+ 395 w/ Radeon 8060S 3.00GHz, 1 CPU, 32 logical and 16 physical cores
-    .NET 8.0.28, X64 RyuJIT x86-64-v4
+    .NET SDK 11.0.101
+      [Host]   : .NET 10.0.16 (10.0.16, 10.0.1626.57010), X64 RyuJIT x86-64-v4
+      ShortRun : .NET 10.0.16 (10.0.16, 10.0.1626.57010), X64 RyuJIT x86-64-v4
 
-    | Method                      | Count | Mean        | Error    | StdDev    | Ratio | Code Size | Allocated |
-    |---------------------------- |------ |------------:|---------:|----------:|------:|----------:|----------:|
-    | PixelOperations_Base        | 64    |    53.35 ns | 0.208 ns |  0.311 ns |  1.00 |   1,152 B |         - |
-    | PixelOperations_Specialized | 64    |    46.61 ns | 0.195 ns |  0.280 ns |  0.87 |   2,975 B |         - |
-    | PixelOperations_Base        | 256   |   212.11 ns | 0.719 ns |  1.076 ns |  1.00 |   1,152 B |         - |
-    | PixelOperations_Specialized | 256   |    77.12 ns | 0.824 ns |  1.233 ns |  0.36 |   2,992 B |         - |
-    | PixelOperations_Base        | 2048  | 1,435.87 ns | 9.402 ns | 13.781 ns |  1.00 |   1,152 B |         - |
-    | PixelOperations_Specialized | 2048  |   250.89 ns | 9.354 ns | 13.416 ns |  0.17 |   2,992 B |         - |
+    Job=ShortRun  Arguments=/p:DebugType=portable  IterationCount=5
+    IterationTime=150ms  LaunchCount=1  WarmupCount=3
+
+    | Method                      | Count | Mean        | Error        | StdDev     | Ratio | RatioSD | Code Size | Allocated | Alloc Ratio |
+    |---------------------------- |------ |------------:|-------------:|-----------:|------:|--------:|----------:|----------:|------------:|
+    | PixelOperations_Base        | 7     |    21.88 ns |     8.013 ns |   1.240 ns |  1.00 |    0.07 |   1,266 B |         - |          NA |
+    | PixelOperations_Specialized | 7     |    24.77 ns |     7.529 ns |   1.955 ns |  1.13 |    0.10 |   1,580 B |         - |          NA |
+    |                             |       |             |              |            |       |         |           |           |             |
+    | PixelOperations_Base        | 16    |    46.35 ns |     8.568 ns |   2.225 ns |  1.00 |    0.06 |   1,266 B |         - |          NA |
+    | PixelOperations_Specialized | 16    |    17.57 ns |     9.387 ns |   1.453 ns |  0.38 |    0.03 |   1,580 B |         - |          NA |
+    |                             |       |             |              |            |       |         |           |           |             |
+    | PixelOperations_Base        | 64    |   193.56 ns |    34.074 ns |   8.849 ns |  1.00 |    0.06 |   1,266 B |         - |          NA |
+    | PixelOperations_Specialized | 64    |    61.51 ns |    16.369 ns |   4.251 ns |  0.32 |    0.02 |   1,581 B |         - |          NA |
+    |                             |       |             |              |            |       |         |           |           |             |
+    | PixelOperations_Base        | 67    |   207.46 ns |    41.082 ns |  10.669 ns |  1.00 |    0.07 |   1,266 B |         - |          NA |
+    | PixelOperations_Specialized | 67    |    65.27 ns |    13.632 ns |   2.110 ns |  0.32 |    0.02 |   1,581 B |         - |          NA |
+    |                             |       |             |              |            |       |         |           |           |             |
+    | PixelOperations_Base        | 256   |   808.42 ns |   336.093 ns |  52.011 ns |  1.00 |    0.08 |   1,266 B |         - |          NA |
+    | PixelOperations_Specialized | 256   |   240.23 ns |   146.683 ns |  38.093 ns |  0.30 |    0.05 |   1,581 B |         - |          NA |
+    |                             |       |             |              |            |       |         |           |           |             |
+    | PixelOperations_Base        | 2048  | 6,151.14 ns | 1,028.846 ns | 267.188 ns |  1.00 |    0.06 |   1,266 B |         - |          NA |
+    | PixelOperations_Specialized | 2048  | 1,672.18 ns |   377.225 ns |  58.376 ns |  0.27 |    0.01 |   1,581 B |         - |          NA |
     */
 }

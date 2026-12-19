@@ -176,7 +176,7 @@ internal ref partial struct BmpRleWriter<TPixel>
         while (count > 0 && !this.IsComplete)
         {
             Span<TPixel> span = this.Take(count);
-            PixelOperations<TPixel>.Instance.FromBgr24Bytes(configuration, bgr, span, span.Length);
+            PixelOperations<TPixel>.Instance.From(configuration, MemoryMarshal.Cast<byte, Bgr24>(bgr)[..span.Length], span);
             bgr = bgr[(span.Length * 3)..];
             count -= span.Length;
         }

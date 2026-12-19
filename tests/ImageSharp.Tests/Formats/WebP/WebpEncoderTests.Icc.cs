@@ -113,7 +113,7 @@ public partial class WebpEncoderTests
         Assert.NotNull(converter);
 
         // The profile-free reference stores device colors, including the same resolved ANIM background.
-        expected.Metadata.GetWebpMetadata().BackgroundColor = converter.Convert<Bgra32>(background);
+        expected.Metadata.GetWebpMetadata().BackgroundColor = converter.Convert<Bgra32>(Configuration.Default, background);
         WebpEncoder referenceEncoder = new()
         {
             FileFormat = fileFormat,
@@ -168,7 +168,11 @@ public partial class WebpEncoderTests
             for (int y = 0; y < frame.Height; y++)
             {
                 Span<Vector4> row = MemoryMarshal.Cast<RgbaVector, Vector4>(referenceFrame.PixelBuffer.DangerousGetRowSpan(y));
-                PixelOperations<TPixel>.Instance.ToUnassociatedScaledVector4(source.Configuration, frame.PixelBuffer.DangerousGetRowSpan(y), row);
+                PixelOperations<TPixel>.Instance.ToVector4(
+                    source.Configuration,
+                    frame.PixelBuffer.DangerousGetRowSpan(y),
+                    row,
+                    PixelVectorRepresentation.UnassociatedNormalized);
             }
         }
 

@@ -1,6 +1,7 @@
 // Copyright (c) Six Labors.
 // Licensed under the Six Labors Split License.
 
+using System.Numerics;
 using System.Runtime.InteropServices;
 using SixLabors.ImageSharp.Formats.Tiff;
 using SixLabors.ImageSharp.Formats.Tiff.ColorConverters;
@@ -16,6 +17,33 @@ namespace SixLabors.ImageSharp.Tests.Formats.Tiff;
 [Trait("Format", "Tiff")]
 public class TiffFloatRowTests
 {
+    /// <summary>
+    /// Checks that the default floating-point layout preserves the source components.
+    /// </summary>
+    [Fact]
+    public void FloatEncoder_SelectsDepthFromSourceComponents()
+    {
+        // Alpha needs RGBA even if the source has no color or only luminance.
+        Verify(new A8(85), TiffBitsPerPixel.Bit128, new Rgba32(0, 0, 0, 85));
+        Verify(new La16(85, 170), TiffBitsPerPixel.Bit128, new Rgba32(85, 85, 85, 170));
+
+        // The low word stores red and the high word stores green. Both need independent samples.
+        Verify(new Rg32(0xAAAA5555), TiffBitsPerPixel.Bit96, new Rgba32(85, 170, 0, 255));
+
+        static void Verify<TPixel>(TPixel pixel, TiffBitsPerPixel depth, Rgba32 expected)
+            where TPixel : unmanaged, IPixel<TPixel>
+        {
+            using Image<TPixel> input = new(1, 1, pixel);
+            TiffEncoder encoder = new() { SampleFormat = TiffSampleFormat.Float };
+            using Image<Rgba32> output = input.RoundTripThroughEncoder<Rgba32>(encoder);
+            TiffFrameMetadata metadata = output.Frames.RootFrame.Metadata.GetTiffMetadata();
+
+            Assert.Equal(TiffSampleFormat.Float, metadata.SampleFormat);
+            Assert.Equal(depth, metadata.BitsPerPixel);
+            Assert.Equal(expected, output[0, 0]);
+        }
+    }
+
     /// <summary>
     /// Checks finite color bounds and exact finite samples through the float writer at each SIMD width and scalar fallback.
     /// </summary>
@@ -35,7 +63,7 @@ public class TiffFloatRowTests
             HwIntrinsics.AllowAll | HwIntrinsics.DisableAVX512F | HwIntrinsics.DisableAVX | HwIntrinsics.DisableHWIntrinsic);
 
     /// <summary>
-    /// Checks single-component float output in both grayscale interpretations.
+    /// Checks grayscale output from single-channel and luminance-alpha pixels.
     /// </summary>
     /// <param name="whiteIsZero">Whether the stored grayscale samples are inverted.</param>
     [Theory]
@@ -63,7 +91,7 @@ public class TiffFloatRowTests
     {
         // The writer uses 64-pixel blocks. Width 71 gives a full block, then
         // a four-pixel SIMD group and a three-pixel scalar tail.
-        const int Width = 71;
+        const int width = 71;
 
         // Signed zero must survive finite color conversion. The NaN payload verifies that invalid input
         // becomes the finite minimum rather than surviving through a raw storage path.
@@ -75,24 +103,26 @@ public class TiffFloatRowTests
             BitConverter.Int32BitsToSingle(unchecked((int)0x80000000)),
             float.PositiveInfinity,
             float.NegativeInfinity,
-            BitConverter.Int32BitsToSingle(unchecked((int)0x7FC01234)),
+            BitConverter.Int32BitsToSingle(unchecked(0x7FC01234)),
             .25F
         ];
 
-        using Image<RgbaVector> input = new(Width, 1);
-        for (int x = 0; x < Width; x++)
+        using Image<RgbaVector> input = new(width, 1);
+        for (int x = 0; x < width; x++)
         {
-            input[x, 0] = new RgbaVector(
-                samples[x % samples.Length],
-                samples[(x + 2) % samples.Length],
-                samples[(x + 4) % samples.Length],
-                .5F);
+            input[x, 0] = new RgbaVector
+            {
+                R = samples[x % samples.Length],
+                G = samples[(x + 2) % samples.Length],
+                B = samples[(x + 4) % samples.Length],
+                A = .5F
+            };
         }
 
         using Image<RgbaVector> output = input.RoundTripThroughEncoder<RgbaVector>(
             new TiffEncoder { SampleFormat = TiffSampleFormat.Float, BitsPerPixel = TiffBitsPerPixel.Bit96, Compression = TiffCompression.None });
 
-        for (int x = 0; x < Width; x++)
+        for (int x = 0; x < width; x++)
         {
             RgbaVector expected = input[x, 0];
             RgbaVector actual = output[x, 0];
@@ -109,18 +139,18 @@ public class TiffFloatRowTests
     private static void RunFloatRgbaWriter()
     {
         // The second block includes one full SIMD group and a three-pixel tail.
-        const int Width = 71;
+        const int width = 71;
 
-        using Image<RgbaVectorP> input = new(Width, 1);
-        for (int x = 0; x < Width; x++)
+        using Image<RgbaVectorP> input = new(width, 1);
+        for (int x = 0; x < width; x++)
         {
-            input[x, 0] = new RgbaVectorP(2.5F + (x * .125F), -.5F, .25F, x % 2 == 0 ? 0F : .5F);
+            input[x, 0] = new RgbaVectorP { R = 2.5F + (x * .125F), G = -.5F, B = .25F, A = x % 2 == 0 ? 0F : .5F };
         }
 
         using Image<RgbaVectorP> output = input.RoundTripThroughEncoder<RgbaVectorP>(
             new TiffEncoder { SampleFormat = TiffSampleFormat.Float, BitsPerPixel = TiffBitsPerPixel.Bit128, Compression = TiffCompression.None });
 
-        for (int x = 0; x < Width; x++)
+        for (int x = 0; x < width; x++)
         {
             RgbaVectorP expected = input[x, 0];
             RgbaVectorP actual = output[x, 0];
@@ -132,7 +162,7 @@ public class TiffFloatRowTests
     }
 
     /// <summary>
-    /// Encodes one-component float samples and checks the result after TIFF decoding.
+    /// Checks that a grayscale TIFF preserves each intensity when it drops alpha.
     /// </summary>
     /// <param name="serialized">Whether to use the WhiteIsZero interpretation.</param>
     private static void RunFloatSingleComponentWriter(string serialized)
@@ -140,27 +170,41 @@ public class TiffFloatRowTests
         bool whiteIsZero = FeatureTestRunner.Deserialize<bool>(serialized);
 
         // Exercise the 64-pixel block boundary, a full SIMD group, and its tail.
-        const int Width = 71;
+        const int width = 71;
         float[] samples = [2.5F, -.5F, .25F, 1F, 0F, 4F];
 
-        using Image<HalfSingle> input = new(Width, 1);
-        for (int x = 0; x < Width; x++)
+        using Image<HalfSingle> input = new(width, 1);
+        for (int x = 0; x < width; x++)
         {
-            input[x, 0] = new HalfSingle(samples[x % samples.Length]);
+            input[x, 0] = PixelOperations<HalfSingle>.Instance.FromVector4WithoutCompanding(
+                input.Configuration,
+                new Vector4(samples[x % samples.Length], 0F, 0F, 1F),
+                PixelVectorRepresentation.Native);
         }
 
-        using Image<RgbaVector> output = input.RoundTripThroughEncoder<RgbaVector>(
-            new TiffEncoder
-            {
-                SampleFormat = TiffSampleFormat.Float,
-                BitsPerPixel = TiffBitsPerPixel.Bit32,
-                PhotometricInterpretation = whiteIsZero ? TiffPhotometricInterpretation.WhiteIsZero : TiffPhotometricInterpretation.BlackIsZero,
-                Compression = TiffCompression.None
-            });
-
-        for (int x = 0; x < Width; x++)
+        TiffEncoder encoder = new()
         {
-            Assert.Equal(BitConverter.SingleToInt32Bits(input[x, 0].ToSingle()), BitConverter.SingleToInt32Bits(output[x, 0].R));
+            SampleFormat = TiffSampleFormat.Float,
+            BitsPerPixel = TiffBitsPerPixel.Bit32,
+            PhotometricInterpretation = whiteIsZero ? TiffPhotometricInterpretation.WhiteIsZero : TiffPhotometricInterpretation.BlackIsZero,
+            Compression = TiffCompression.None
+        };
+
+        using Image<RgbaVector> output = input.RoundTripThroughEncoder<RgbaVector>(encoder);
+
+        // A second BT.709 calculation on three copies of 140 / 255 changes the last bit.
+        // The same intensity in 16-bit storage is 140 * 257. Alpha must not change either sample.
+        using Image<La16> bytes = new(width, 1, new La16(140, 127));
+        using Image<La32> words = new(width, 1, new La32(140 * 257, 32768));
+        using Image<RgbaVector> byteOutput = bytes.RoundTripThroughEncoder<RgbaVector>(encoder);
+        using Image<RgbaVector> wordOutput = words.RoundTripThroughEncoder<RgbaVector>(encoder);
+
+        for (int x = 0; x < width; x++)
+        {
+            float expectedSample = PixelOperations<HalfSingle>.Instance.ToVector4(input.Configuration, input[x, 0], PixelVectorRepresentation.Native).X;
+            Assert.Equal(BitConverter.SingleToInt32Bits(expectedSample), BitConverter.SingleToInt32Bits(output[x, 0].R));
+            Assert.Equal(140F / 255F, byteOutput[x, 0].R);
+            Assert.Equal(140F / 255F, wordOutput[x, 0].R);
         }
     }
 
@@ -170,19 +214,25 @@ public class TiffFloatRowTests
     private static void RunFloatColorToGrayscaleWriter()
     {
         // The seven pixels after the first block exercise both SIMD and scalar packing.
-        const int Width = 71;
-        using Image<RgbaVector> input = new(Width, 1);
+        const int width = 71;
+        using Image<RgbaVector> input = new(width, 1);
 
-        // One nonzero component per pixel makes the expected luminance independent
-        // of floating-point addition order while exposing component-order mistakes.
-        for (int x = 0; x < Width; x++)
+        // A single active channel distinguishes clamping before the weighted sum from clamping after it.
+        // The first three samples also check that extended values keep their original magnitude.
+        ReadOnlySpan<RgbaVector> samples =
+        [
+            new() { R = 2F, G = 0F, B = 0F, A = 1F },
+            new() { R = 0F, G = -2F, B = 0F, A = 1F },
+            new() { R = 0F, G = 0F, B = 4F, A = 1F },
+            new() { R = float.PositiveInfinity, G = 0F, B = 0F, A = 1F },
+            new() { R = 0F, G = float.NegativeInfinity, B = 0F, A = 1F },
+            new() { R = 0F, G = 0F, B = float.NaN, A = 1F },
+            new() { R = float.MaxValue, G = 0F, B = 0F, A = 0.5F }
+        ];
+
+        for (int x = 0; x < width; x++)
         {
-            input[x, 0] = (x % 3) switch
-            {
-                0 => new RgbaVector(2F, 0F, 0F),
-                1 => new RgbaVector(0F, -2F, 0F),
-                _ => new RgbaVector(0F, 0F, 4F)
-            };
+            input[x, 0] = samples[x % samples.Length];
         }
 
         using Image<RgbaVector> output = input.RoundTripThroughEncoder<RgbaVector>(
@@ -194,16 +244,22 @@ public class TiffFloatRowTests
                 Compression = TiffCompression.None
             });
 
-        for (int x = 0; x < Width; x++)
-        {
-            float expected = (x % 3) switch
-            {
-                0 => 2F * ColorNumerics.Bt709.X,
-                1 => -2F * ColorNumerics.Bt709.Y,
-                _ => 4F * ColorNumerics.Bt709.Z
-            };
+        // NaN maps to the lower bound. Each finite component contributes its BT.709 weight.
+        ReadOnlySpan<float> expected =
+        [
+            2F * .2126F,
+            -2F * .7152F,
+            4F * .0722F,
+            65504F * .2126F,
+            -65504F * .7152F,
+            -65504F * .0722F,
+            65504F * .2126F
+        ];
 
-            Assert.Equal(BitConverter.SingleToInt32Bits(expected), BitConverter.SingleToInt32Bits(output[x, 0].R));
+        for (int x = 0; x < width; x++)
+        {
+            float luminance = expected[x % expected.Length];
+            Assert.Equal(BitConverter.SingleToInt32Bits(luminance), BitConverter.SingleToInt32Bits(output[x, 0].R));
         }
     }
 
@@ -233,7 +289,7 @@ public class TiffFloatRowTests
         // and finite HDR samples, which must not be clipped to the SDR interval.
         float[] values =
         [
-            BitConverter.Int32BitsToSingle(unchecked((int)0x7FC01234)),
+            BitConverter.Int32BitsToSingle(unchecked(0x7FC01234)),
             float.PositiveInfinity,
             float.NegativeInfinity,
             BitConverter.Int32BitsToSingle(unchecked((int)0x80000000)),

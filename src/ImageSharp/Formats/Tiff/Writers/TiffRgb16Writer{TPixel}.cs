@@ -1,6 +1,7 @@
 // Copyright (c) Six Labors.
 // Licensed under the Six Labors Split License.
 
+using System.Runtime.InteropServices;
 using SixLabors.ImageSharp.ColorProfiles;
 using SixLabors.ImageSharp.Memory;
 using SixLabors.ImageSharp.PixelFormats;
@@ -47,11 +48,11 @@ internal sealed class TiffRgb16Writer<TPixel> : TiffCompositeColorWriter<TPixel>
         // RGB output omits alpha; RGBA output uses the straight alpha representation of Rgba64.
         if (this.BitsPerPixel == 48)
         {
-            PixelOperations<TPixelSource>.Instance.ToRgb48Bytes(this.Configuration, source, destination, source.Length);
+            PixelOperations<TPixelSource>.Instance.To(this.Configuration, source, MemoryMarshal.Cast<byte, Rgb48>(destination));
         }
         else
         {
-            PixelOperations<TPixelSource>.Instance.ToRgba64Bytes(this.Configuration, source, destination, source.Length);
+            PixelOperations<TPixelSource>.Instance.To(this.Configuration, source, MemoryMarshal.Cast<byte, Rgba64>(destination));
         }
     }
 }

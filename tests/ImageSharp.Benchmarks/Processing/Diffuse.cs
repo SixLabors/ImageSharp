@@ -29,24 +29,18 @@ public class Diffuse
     }
 }
 
-// #### 20th February 2020 ####
+// #### 2026-12-17 ####
 //
-// BenchmarkDotNet=v0.12.0, OS=Windows 10.0.18363
-// Intel Core i7-8650U CPU 1.90GHz(Kaby Lake R), 1 CPU, 8 logical and 4 physical cores
-// .NET Core SDK = 3.1.101
+// BenchmarkDotNet v0.15.8, Windows 11 (10.0.26300.10253)
+// AMD RYZEN AI MAX+ 395 w/ Radeon 8060S 3.00GHz, 1 CPU, 32 logical and 16 physical cores
+// .NET SDK 11.0.101
+//   [Host]     : .NET 10.0.16 (10.0.16, 10.0.1626.57010), X64 RyuJIT x86-64-v4
+//   Job-RCQXAA : .NET 10.0.16 (10.0.16, 10.0.1626.57010), X64 RyuJIT x86-64-v4
 //
-// [Host]     : .NET Core 3.1.1 (CoreCLR 4.700.19.60701, CoreFX 4.700.19.60801), X64 RyuJIT
-//  Job-OJKYBT : .NET Framework 4.8 (4.8.4121.0), X64 RyuJIT
-//  Job-RZWLFP : .NET Core 2.1.15 (CoreCLR 4.6.28325.01, CoreFX 4.6.28327.02), X64 RyuJIT
-//  Job-NUYUQV : .NET Core 3.1.1 (CoreCLR 4.700.19.60701, CoreFX 4.700.19.60801), X64 RyuJIT
+// Arguments=/p:DebugType=portable  IterationCount=3  LaunchCount=1
+// WarmupCount=3
 //
-// IterationCount=3  LaunchCount=1  WarmupCount=3
-//
-// |    Method |       Runtime |      Mean |     Error |    StdDev | Gen 0 | Gen 1 | Gen 2 | Allocated |
-// |---------- |-------------- |----------:|----------:|----------:|------:|------:|------:|----------:|
-// | DoDiffuse |    .NET 4.7.2 | 30.535 ms | 19.217 ms | 1.0534 ms |     - |     - |     - |  26.25 KB |
-// |  DoDither |    .NET 4.7.2 | 14.174 ms |  1.625 ms | 0.0891 ms |     - |     - |     - |  31.38 KB |
-// | DoDiffuse | .NET Core 2.1 | 15.984 ms |  3.686 ms | 0.2020 ms |     - |     - |     - |  25.98 KB |
-// |  DoDither | .NET Core 2.1 |  8.646 ms |  1.635 ms | 0.0896 ms |     - |     - |     - |  28.99 KB |
-// | DoDiffuse | .NET Core 3.1 | 16.235 ms |  9.612 ms | 0.5269 ms |     - |     - |     - |  25.96 KB |
-// |  DoDither | .NET Core 3.1 |  8.429 ms |  1.270 ms | 0.0696 ms |     - |     - |     - |  31.61 KB |
+// | Method    | Mean      | Error     | StdDev    | Allocated |
+// |---------- |----------:|----------:|----------:|----------:|
+// | DoDiffuse |  5.318 ms | 0.5406 ms | 0.0296 ms |   3.87 KB |
+// | DoDither  | 10.800 ms | 8.1891 ms | 0.4489 ms |   3.87 KB |

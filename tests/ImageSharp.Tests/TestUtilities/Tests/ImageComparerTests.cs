@@ -45,11 +45,11 @@ public class ImageComparerTests
         // A quarter of a sixteen-bit code would disappear during integer pixel conversion.
         // Start at zero so both values would round to the same Rgba64 red code.
         float difference = .25F / ushort.MaxValue;
-        Vector4 sample = expected[0, 0].ToUnassociatedScaledVector4();
+        Vector4 sample = PixelOperations<TPixel>.Instance.ToVector4(Configuration.Default, expected[0, 0], PixelVectorRepresentation.UnassociatedNormalized);
         sample.X = 0F;
-        expected[0, 0] = TPixel.FromUnassociatedScaledVector4(sample);
+        expected[0, 0] = PixelOperations<TPixel>.Instance.FromVector4(Configuration.Default, sample, PixelVectorRepresentation.UnassociatedNormalized);
         sample.X = difference;
-        actual[0, 0] = TPixel.FromUnassociatedScaledVector4(sample);
+        actual[0, 0] = PixelOperations<TPixel>.Instance.FromVector4(Configuration.Default, sample, PixelVectorRepresentation.UnassociatedNormalized);
 
         PixelDifference pixel = ImageComparer.Exact.CompareImages(expected, actual).Single().Differences.Single();
 
@@ -76,11 +76,11 @@ public class ImageComparerTests
         using Image<TPixel> actual = expected.Clone();
 
         // Both red values are outside the integer range and would clip to the same endpoint during Rgba64 conversion.
-        Vector4 sample = expected[0, 0].ToUnassociatedScaledVector4();
+        Vector4 sample = PixelOperations<TPixel>.Instance.ToVector4(Configuration.Default, expected[0, 0], PixelVectorRepresentation.UnassociatedNormalized);
         sample.X = red;
-        expected[0, 0] = TPixel.FromUnassociatedScaledVector4(sample);
+        expected[0, 0] = PixelOperations<TPixel>.Instance.FromVector4(Configuration.Default, sample, PixelVectorRepresentation.UnassociatedNormalized);
         sample.X = red < 0F ? red - 1F : red + 1F;
-        actual[0, 0] = TPixel.FromUnassociatedScaledVector4(sample);
+        actual[0, 0] = PixelOperations<TPixel>.Instance.FromVector4(Configuration.Default, sample, PixelVectorRepresentation.UnassociatedNormalized);
 
         PixelDifference pixel = ImageComparer.Exact.CompareImages(expected, actual).Single().Differences.Single();
 

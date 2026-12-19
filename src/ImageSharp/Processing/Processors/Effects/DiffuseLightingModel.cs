@@ -56,7 +56,7 @@ public sealed class DiffuseLightingModel : LightingModel, IEquatable<DiffuseLigh
         this.LightColor = lightColor;
         this.DiffuseConstant = diffuseConstant + 0F;
 
-        Vector4 rgb = lightColor.ToScaledVector4(PixelAlphaRepresentation.Unassociated);
+        Vector4 rgb = lightColor.ToNormalizedVector4(PixelAlphaRepresentation.Unassociated);
         this.colorR = rgb.X;
         this.colorG = rgb.Y;
         this.colorB = rgb.Z;
@@ -200,6 +200,10 @@ public sealed class DiffuseLightingModel : LightingModel, IEquatable<DiffuseLigh
             destination[i] = this.Shade(normals[i], lights[i]);
         }
     }
+
+    /// <inheritdoc />
+    protected internal override LightingModel ToLinearRgb()
+        => new DiffuseLightingModel(ExpandLightColor(this.LightColor), this.DiffuseConstant);
 
     /// <inheritdoc />
     public bool Equals(DiffuseLightingModel? other)

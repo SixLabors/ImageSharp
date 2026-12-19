@@ -9,6 +9,7 @@ namespace SixLabors.ImageSharp.Processing;
 /// Defines extension methods to apply box blurring to an <see cref="Image"/>
 /// using Mutate/Clone.
 /// </summary>
+/// <remarks>Box blur limits each radius to 1,596 pixels.</remarks>
 public static class BoxBlurExtensions
 {
     /// <summary>

@@ -106,6 +106,7 @@ internal sealed class WebpEncoderCore
     /// <param name="configuration">The global configuration.</param>
     public WebpEncoderCore(WebpEncoder encoder, Configuration configuration)
     {
+        // The encoder works with stored colors. Keep the caller's settings and skip the processing transfer curve.
         this.configuration = configuration;
         this.memoryAllocator = configuration.MemoryAllocator;
         this.alphaCompression = encoder.UseAlphaCompression;
@@ -161,7 +162,7 @@ internal sealed class WebpEncoderCore
         // Only the ANIM output copy enters the retained profile's space.
         bool hasAnimation = image.Frames.Count > 1;
         Color background = this.backgroundColor ?? webpMetadata.BackgroundColor;
-        Color outputBackground = hasAnimation && converter is not null ? converter.Convert<Bgra32>(background) : background;
+        Color outputBackground = hasAnimation && converter is not null ? converter.Convert<Bgra32>(this.configuration, background) : background;
         ushort repeatCount = this.repeatCount ?? webpMetadata.RepeatCount;
 
         // Borrow the same row scratch for every frame and both compression paths. Direct sRGB packing needs no scratch.
@@ -221,7 +222,7 @@ internal sealed class WebpEncoderCore
                     AnimationBlendMode blendMode = frameMetadata.BlendMode == FrameBlendMode.Over ? AnimationBlendMode.Over : AnimationBlendMode.Source;
                     (_, Rectangle bounds) =
                         AnimationUtilities.DeDuplicatePixels(
-                            image.Configuration,
+                            this.configuration,
                             prev,
                             currentFrame,
                             nextFrame,
@@ -299,7 +300,7 @@ internal sealed class WebpEncoderCore
                     AnimationBlendMode blendMode = frameMetadata.BlendMode == FrameBlendMode.Over ? AnimationBlendMode.Over : AnimationBlendMode.Source;
                     (_, Rectangle bounds) =
                         AnimationUtilities.DeDuplicatePixels(
-                            image.Configuration,
+                            this.configuration,
                             prev,
                             currentFrame,
                             nextFrame,

@@ -73,19 +73,19 @@ public class IccRgbConversion
         }
     }
 
-    /* Results 10.11.2026, Jpg/icc-profiles/Momiji-AdobeRGB-yes.jpg
-    BenchmarkDotNet v0.15.8, Windows 11 (10.0.26300.9818)
+    /* Results 17.12.2026, Jpg/icc-profiles/Momiji-AdobeRGB-yes.jpg
+    BenchmarkDotNet v0.15.8, Windows 11 (10.0.26300.10253)
     AMD RYZEN AI MAX+ 395 w/ Radeon 8060S 3.00GHz, 1 CPU, 32 logical and 16 physical cores
-    .NET SDK 11.0.100-preview.7.26381.103
-      [Host]     : .NET 10.0.14 (10.0.14, 10.0.1426.52326), X64 RyuJIT x86-64-v4
-      Job-RCQXAA : .NET 10.0.14 (10.0.14, 10.0.1426.52326), X64 RyuJIT x86-64-v4
+    .NET SDK 11.0.101
+      [Host]     : .NET 10.0.16 (10.0.16, 10.0.1626.57010), X64 RyuJIT x86-64-v4
+      Job-RCQXAA : .NET 10.0.16 (10.0.16, 10.0.1626.57010), X64 RyuJIT x86-64-v4
 
     Arguments=/p:DebugType=portable  IterationCount=3  LaunchCount=1
     WarmupCount=3
 
-    | Method           | Mean       | Error       | StdDev    | Gen0   | Allocated |
-    |----------------- |-----------:|------------:|----------:|-------:|----------:|
-    | CreateTransform  |   1.069 us |   0.1250 us | 0.0069 us | 0.2804 |    4720 B |
-    | ConvertImageRows | 912.072 us | 170.9662 us | 9.3712 us |      - |         - |
+    | Method           | Mean         | Error       | StdDev      | Gen0   | Allocated |
+    |----------------- |-------------:|------------:|------------:|-------:|----------:|
+    | CreateTransform  |     800.7 ns |    442.0 ns |    24.23 ns | 0.1326 |    2224 B |
+    | ConvertImageRows | 619,391.9 ns | 76,279.8 ns | 4,181.15 ns |      - |         - |
     */
 }

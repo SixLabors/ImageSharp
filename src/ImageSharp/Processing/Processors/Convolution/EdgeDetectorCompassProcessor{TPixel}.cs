@@ -237,10 +237,11 @@ internal class EdgeDetectorCompassProcessor<TPixel> : ImageProcessor<TPixel>
 
                 ConvolutionOperators.RestoreAlpha(targetRow, ring.GetAnchorRow(this.anchorY));
 
-                PixelOperations<TPixel>.Instance.FromUnassociatedScaledVector4Destructive(
+                PixelOperations<TPixel>.Instance.FromVector4(
                     this.configuration,
                     targetRow,
-                    this.targetPixels.DangerousGetRowSpan(localY));
+                    this.targetPixels.DangerousGetRowSpan(localY),
+                    PixelVectorRepresentation.UnassociatedNormalized);
             }
         }
     }

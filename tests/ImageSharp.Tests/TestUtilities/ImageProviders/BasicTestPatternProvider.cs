@@ -2,6 +2,7 @@
 // Licensed under the Six Labors Split License.
 
 using System.Numerics;
+using SixLabors.ImageSharp.PixelFormats;
 using Xunit.Sdk;
 
 namespace SixLabors.ImageSharp.Tests;
@@ -73,6 +74,14 @@ public abstract partial class TestImageProvider<TPixel> : IXunitSerializable
             return x < midX ? BottomLeftColor : BottomRightColor;
         }
 
-        private static TPixel GetBottomRightColor() => TPixel.FromUnassociatedScaledVector4(new Vector4(1f, 0f, 1f, 0.5f));
+        /// <summary>
+        /// Gets the color of the bottom right quarter of the test image.
+        /// </summary>
+        /// <returns>Magenta at half opacity in the test pixel format.</returns>
+        private static TPixel GetBottomRightColor()
+            => PixelOperations<TPixel>.Instance.FromVector4(
+                Configuration.Default,
+                new Vector4(1f, 0f, 1f, 0.5f),
+                PixelVectorRepresentation.UnassociatedNormalized);
     }
 }

@@ -3,6 +3,7 @@
 #nullable disable
 
 using System.Buffers;
+using System.Runtime.InteropServices;
 using SixLabors.ImageSharp.ColorProfiles;
 using SixLabors.ImageSharp.Formats.Tiff.Compression;
 using SixLabors.ImageSharp.Formats.Tiff.Constants;
@@ -82,7 +83,11 @@ internal sealed class TiffBiColorWriter<TPixel> : TiffBaseColorWriter<TPixel>
                 {
                     Span<TPixel> pixelsBlackWhiteRow = accessor.GetRowSpan(row);
                     Span<byte> pixelAsGrayRow = pixelAsGraySpan.Slice(grayRowIdx * width, width);
-                    PixelOperations<TPixel>.Instance.ToL8Bytes(this.Configuration, pixelsBlackWhiteRow, pixelAsGrayRow, width);
+                    PixelOperations<TPixel>.Instance.To(
+                        this.Configuration,
+                        pixelsBlackWhiteRow[..width],
+                        MemoryMarshal.Cast<byte, L8>(pixelAsGrayRow));
+
                     grayRowIdx++;
                 }
 
@@ -111,7 +116,10 @@ internal sealed class TiffBiColorWriter<TPixel> : TiffBaseColorWriter<TPixel>
                 int byteIndex = 0;
                 Span<byte> outputRow = rows[(outputRowIdx * this.BytesPerRow)..];
                 Span<TPixel> pixelsBlackWhiteRow = blackWhiteBuffer.DangerousGetRowSpan(row)[..width];
-                PixelOperations<TPixel>.Instance.ToL8Bytes(this.Configuration, pixelsBlackWhiteRow, pixelAsGraySpan, width);
+                PixelOperations<TPixel>.Instance.To(
+                    this.Configuration,
+                    pixelsBlackWhiteRow[..width],
+                    MemoryMarshal.Cast<byte, L8>(pixelAsGraySpan));
 
                 // TIFF stores the leftmost pixel in the high bit. Advance to the next byte after eight dithered samples.
                 for (int x = 0; x < this.Width; x++)

@@ -45,10 +45,15 @@ internal class Rgba8888TiffColor<TPixel> : TiffBaseColorDecoder<TPixel>
 
             if (hasAssociatedAlpha)
             {
-                // The TIFF samples already contain associated RGB. Reinterpret them as Rgba32 only to normalize and unpack the
-                // channels; asking that unassociated storage type to associate them would multiply RGB a second time.
+                // The stored RGB values already include alpha. The Rgba32 view and the unassociated option
+                // normalize each byte without another multiplication. The TIFF alpha tag still describes the result.
                 ReadOnlySpan<Rgba32> associatedSamples = MemoryMarshal.Cast<byte, Rgba32>(data.Slice(offset, byteCount));
-                PixelOperations<Rgba32>.Instance.ToUnassociatedScaledVector4(this.configuration, associatedSamples, vectorsSpan);
+                PixelOperations<Rgba32>.Instance.ToVector4WithoutCompanding(
+                    this.configuration,
+                    associatedSamples,
+                    vectorsSpan,
+                    PixelVectorRepresentation.UnassociatedNormalized);
+
                 this.StoreColorVectors(this.configuration, vectorsSpan, pixelRow, alphaRepresentation);
             }
             else
@@ -57,7 +62,10 @@ internal class Rgba8888TiffColor<TPixel> : TiffBaseColorDecoder<TPixel>
 
                 if (!this.TryStoreColorPixels(this.configuration, samples, vectorsSpan, 0))
                 {
-                    PixelOperations<TPixel>.Instance.FromRgba32Bytes(this.configuration, data.Slice(offset, byteCount), pixelRow, pixelRow.Length);
+                    PixelOperations<TPixel>.Instance.From(
+                        this.configuration,
+                        MemoryMarshal.Cast<byte, Rgba32>(data.Slice(offset, byteCount))[..pixelRow.Length],
+                        pixelRow);
                 }
             }
 

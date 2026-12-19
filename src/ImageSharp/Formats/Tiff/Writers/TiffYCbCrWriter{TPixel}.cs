@@ -88,7 +88,7 @@ internal sealed class TiffYCbCrWriter<TPixel> : TiffBaseColorWriter<TPixel>
         for (int row = y; row < y + height; row++)
         {
             ReadOnlySpan<TPixel> source = this.Image.PixelBuffer.DangerousGetRowSpan(row)[..width];
-            PixelOperations<TPixel>.Instance.ToUnassociatedScaledVector4(this.Configuration, source, vectors);
+            PixelOperations<TPixel>.Instance.ToVector4WithoutCompanding(this.Configuration, source, vectors, PixelVectorRepresentation.UnassociatedNormalized);
 
             if (this.clearTransparentPixels)
             {

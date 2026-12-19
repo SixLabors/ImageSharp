@@ -69,27 +69,28 @@ internal sealed class TiffRgba64BigEndianDecoder<TPixel> : TiffBaseColorDecoder<
                         colorOperator,
                         store);
 
-                    // The corrected words are associated RGBA in Rgba64P layout. Each destination format converts them in one bulk call.
-                    // ICC stages them as straight vectors instead, so the completed row is unassociated in both branches.
+                    // Rgba64P identifies the stored RGB values as associated. Without ICC conversion, the destination
+                    // reads these words directly. With ICC conversion, TryStoreColorPixels writes straight RGB to the row.
+                    // CompleteColorRow must then treat that row as straight to avoid a second division by alpha.
                     ReadOnlySpan<Rgba64P> associatedBlock = MemoryMarshal.Cast<Rgba64, Rgba64P>(sampleBlock);
 
                     if (!this.TryStoreColorPixels(this.configuration, associatedBlock, vectors, x))
                     {
-                        PixelOperations<TPixel>.Instance.FromRgba64P(this.configuration, associatedBlock, pixelRow.Slice(x, count));
+                        PixelOperations<TPixel>.Instance.From(this.configuration, associatedBlock, pixelRow.Slice(x, count));
                     }
                 }
                 else
                 {
-                    // FromRgba64 receives exact 16-bit channel codes after byte-order correction.
+                    // Correct the byte order before the destination reads the 16-bit channels.
                     TiffUtilities.CopyUShorts(
                         data.Slice(rowOffset + (x * 8), count * 8),
                         MemoryMarshal.Cast<Rgba64, ushort>(sampleBlock),
                         bigEndian: true,
                         invert: false);
 
-                    if (!this.TryStoreColorPixels(this.configuration, (ReadOnlySpan<Rgba64>)sampleBlock, vectors, x))
+                    if (!this.TryStoreColorPixels(this.configuration, sampleBlock, vectors, x))
                     {
-                        PixelOperations<TPixel>.Instance.FromRgba64(this.configuration, sampleBlock, pixelRow.Slice(x, count));
+                        PixelOperations<TPixel>.Instance.From(this.configuration, sampleBlock, pixelRow.Slice(x, count));
                     }
                 }
             }

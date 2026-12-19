@@ -20,15 +20,15 @@ public class AutoLevelProcessorTests
     public void AutoLevel_AdjustsImageWithOneCall()
     {
         using Image<RgbaVector> image = new(3, 1);
-        image[0, 0] = new RgbaVector(0F, 0F, 0F, 0.625F);
-        image[1, 0] = new RgbaVector(0.25F, 0.25F, 0.25F, 0.625F);
-        image[2, 0] = new RgbaVector(0.5F, 0.5F, 0.5F, 0.625F);
+        image[0, 0] = new RgbaVector { R = 0F, G = 0F, B = 0F, A = 0.625F };
+        image[1, 0] = new RgbaVector { R = 0.25F, G = 0.25F, B = 0.25F, A = 0.625F };
+        image[2, 0] = new RgbaVector { R = 0.5F, G = 0.5F, B = 0.5F, A = 0.625F };
 
         image.Mutate(ctx => ctx.AutoLevel());
 
-        Assert.Equal(new RgbaVector(0F, 0F, 0F, 0.625F), image[0, 0]);
-        Assert.Equal(new RgbaVector(0.5F, 0.5F, 0.5F, 0.625F), image[1, 0]);
-        Assert.Equal(new RgbaVector(1F, 1F, 1F, 0.625F), image[2, 0]);
+        Assert.Equal(new RgbaVector { R = 0F, G = 0F, B = 0F, A = 0.625F }, image[0, 0]);
+        Assert.Equal(new RgbaVector { R = 0.5F, G = 0.5F, B = 0.5F, A = 0.625F }, image[1, 0]);
+        Assert.Equal(new RgbaVector { R = 1F, G = 1F, B = 1F, A = 0.625F }, image[2, 0]);
     }
 
     /// <summary>
@@ -48,8 +48,8 @@ public class AutoLevelProcessorTests
             for (int x = 0; x < actual.Width; x++)
             {
                 int sample = (x + y) % samples.Length;
-                actual[x, y] = new RgbaVector(samples[sample], samples[sample], samples[sample], 0.625F);
-                reference[x, y] = new RgbaVector(samples[sample] * 2F, samples[sample] * 2F, samples[sample] * 2F, 0.625F);
+                actual[x, y] = new RgbaVector { R = samples[sample], G = samples[sample], B = samples[sample], A = 0.625F };
+                reference[x, y] = new RgbaVector { R = samples[sample] * 2F, G = samples[sample] * 2F, B = samples[sample] * 2F, A = 0.625F };
             }
         }
 
@@ -72,15 +72,15 @@ public class AutoLevelProcessorTests
 
         for (int x = 0; x < samples.Length; x++)
         {
-            image[x, 0] = new RgbaVector(samples[x], samples[x], samples[x], 0.625F);
+            image[x, 0] = new RgbaVector { R = samples[x], G = samples[x], B = samples[x], A = 0.625F };
         }
 
         image.Mutate(ctx => ctx.ApplyProcessor(new AutoLevelProcessor(5, false, 350, true)));
 
         // Two inputs share the finite minimum. Subtracting their count leaves five samples:
         // the 2.0 sample has cumulative count four and the finite maximum has count five.
-        Assert.Equal(new RgbaVector(0.8F, 0.8F, 0.8F, 0.625F), image[5, 0]);
-        Assert.Equal(new RgbaVector(1F, 1F, 1F, 0.625F), image[6, 0]);
+        Assert.Equal(new RgbaVector { R = 0.8F, G = 0.8F, B = 0.8F, A = 0.625F }, image[5, 0]);
+        Assert.Equal(new RgbaVector { R = 1F, G = 1F, B = 1F, A = 0.625F }, image[6, 0]);
     }
 
     /// <summary>
@@ -90,15 +90,15 @@ public class AutoLevelProcessorTests
     public void SynchronizedChannels_MapsBlackAndHdrColor()
     {
         using Image<RgbaVector> image = new(3, 1);
-        image[0, 0] = new RgbaVector(0F, 0F, 0F, 0.625F);
-        image[1, 0] = new RgbaVector(0.5F, 0.5F, 0.5F, 0.625F);
-        image[2, 0] = new RgbaVector(2F, 2F, 2F, 0.625F);
+        image[0, 0] = new RgbaVector { R = 0F, G = 0F, B = 0F, A = 0.625F };
+        image[1, 0] = new RgbaVector { R = 0.5F, G = 0.5F, B = 0.5F, A = 0.625F };
+        image[2, 0] = new RgbaVector { R = 2F, G = 2F, B = 2F, A = 0.625F };
 
         image.Mutate(ctx => ctx.ApplyProcessor(new AutoLevelProcessor(5, false, 350, true)));
 
-        Assert.Equal(new RgbaVector(0F, 0F, 0F, 0.625F), image[0, 0]);
-        Assert.Equal(new RgbaVector(0.5F, 0.5F, 0.5F, 0.625F), image[1, 0]);
-        Assert.Equal(new RgbaVector(1F, 1F, 1F, 0.625F), image[2, 0]);
+        Assert.Equal(new RgbaVector { R = 0F, G = 0F, B = 0F, A = 0.625F }, image[0, 0]);
+        Assert.Equal(new RgbaVector { R = 0.5F, G = 0.5F, B = 0.5F, A = 0.625F }, image[1, 0]);
+        Assert.Equal(new RgbaVector { R = 1F, G = 1F, B = 1F, A = 0.625F }, image[2, 0]);
     }
 
     /// <summary>
@@ -108,15 +108,15 @@ public class AutoLevelProcessorTests
     public void SeparateChannels_MapsDistinctHdrComponents()
     {
         using Image<RgbaVector> image = new(3, 1);
-        image[0, 0] = new RgbaVector(0F, 0F, 0F, 0.625F);
-        image[1, 0] = new RgbaVector(0.5F, 0.5F, 0.5F, 0.625F);
-        image[2, 0] = new RgbaVector(2F, 2F, 2F, 0.625F);
+        image[0, 0] = new RgbaVector { R = 0F, G = 0F, B = 0F, A = 0.625F };
+        image[1, 0] = new RgbaVector { R = 0.5F, G = 0.5F, B = 0.5F, A = 0.625F };
+        image[2, 0] = new RgbaVector { R = 2F, G = 2F, B = 2F, A = 0.625F };
 
         image.Mutate(ctx => ctx.ApplyProcessor(new AutoLevelProcessor(5, false, 350, false)));
 
-        Assert.Equal(new RgbaVector(0F, 0F, 0F, 0.625F), image[0, 0]);
-        Assert.Equal(new RgbaVector(0.5F, 0.5F, 0.5F, 0.625F), image[1, 0]);
-        Assert.Equal(new RgbaVector(1F, 1F, 1F, 0.625F), image[2, 0]);
+        Assert.Equal(new RgbaVector { R = 0F, G = 0F, B = 0F, A = 0.625F }, image[0, 0]);
+        Assert.Equal(new RgbaVector { R = 0.5F, G = 0.5F, B = 0.5F, A = 0.625F }, image[1, 0]);
+        Assert.Equal(new RgbaVector { R = 1F, G = 1F, B = 1F, A = 0.625F }, image[2, 0]);
     }
 
     [Theory]

@@ -225,6 +225,21 @@ public enum PixelTypes : long
     RgbaHalfP = 1L << 40,
 
     /// <summary>
+    /// Selects the <see cref="ImageSharp.PixelFormats.Bgr48"/> pixel format.
+    /// </summary>
+    Bgr48 = 1L << 41,
+
+    /// <summary>
+    /// Selects the <see cref="ImageSharp.PixelFormats.Bgra64"/> pixel format.
+    /// </summary>
+    Bgra64 = 1L << 42,
+
+    /// <summary>
+    /// Selects the <see cref="ImageSharp.PixelFormats.Bgra64P"/> pixel format.
+    /// </summary>
+    Bgra64P = 1L << 43,
+
+    /// <summary>
     /// Selects every pixel format.
     /// </summary>
     /// <remarks>

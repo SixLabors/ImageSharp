@@ -306,7 +306,7 @@ public static partial class PixelBlenders<TPixel>
     /// Gets the shared blender for <see cref="PixelColorBlendingMode.Normal"/> color blending
     /// and <see cref="PixelAlphaCompositionMode.Src"/> alpha composition.
     /// </summary>
-    public static PixelBlender<TPixel> NormalSrc => TPixel.GetPixelTypeInfo().AlphaRepresentation == PixelAlphaRepresentation.Associated
+    public static PixelBlender<TPixel> NormalSrc => PixelOperations<TPixel>.PixelInfo.AlphaRepresentation == PixelAlphaRepresentation.Associated
         ? AssociatedAlphaPixelBlenders<TPixel>.NormalSrc
         : DefaultPixelBlenders<TPixel>.NormalSrc;
 
@@ -314,7 +314,7 @@ public static partial class PixelBlenders<TPixel>
     /// Gets the shared blender for <see cref="PixelColorBlendingMode.Multiply"/> color blending
     /// and <see cref="PixelAlphaCompositionMode.Src"/> alpha composition.
     /// </summary>
-    public static PixelBlender<TPixel> MultiplySrc => TPixel.GetPixelTypeInfo().AlphaRepresentation == PixelAlphaRepresentation.Associated
+    public static PixelBlender<TPixel> MultiplySrc => PixelOperations<TPixel>.PixelInfo.AlphaRepresentation == PixelAlphaRepresentation.Associated
         ? AssociatedAlphaPixelBlenders<TPixel>.MultiplySrc
         : DefaultPixelBlenders<TPixel>.MultiplySrc;
 
@@ -322,7 +322,7 @@ public static partial class PixelBlenders<TPixel>
     /// Gets the shared blender for <see cref="PixelColorBlendingMode.Add"/> color blending
     /// and <see cref="PixelAlphaCompositionMode.Src"/> alpha composition.
     /// </summary>
-    public static PixelBlender<TPixel> AddSrc => TPixel.GetPixelTypeInfo().AlphaRepresentation == PixelAlphaRepresentation.Associated
+    public static PixelBlender<TPixel> AddSrc => PixelOperations<TPixel>.PixelInfo.AlphaRepresentation == PixelAlphaRepresentation.Associated
         ? AssociatedAlphaPixelBlenders<TPixel>.AddSrc
         : DefaultPixelBlenders<TPixel>.AddSrc;
 
@@ -330,7 +330,7 @@ public static partial class PixelBlenders<TPixel>
     /// Gets the shared blender for <see cref="PixelColorBlendingMode.Subtract"/> color blending
     /// and <see cref="PixelAlphaCompositionMode.Src"/> alpha composition.
     /// </summary>
-    public static PixelBlender<TPixel> SubtractSrc => TPixel.GetPixelTypeInfo().AlphaRepresentation == PixelAlphaRepresentation.Associated
+    public static PixelBlender<TPixel> SubtractSrc => PixelOperations<TPixel>.PixelInfo.AlphaRepresentation == PixelAlphaRepresentation.Associated
         ? AssociatedAlphaPixelBlenders<TPixel>.SubtractSrc
         : DefaultPixelBlenders<TPixel>.SubtractSrc;
 
@@ -338,7 +338,7 @@ public static partial class PixelBlenders<TPixel>
     /// Gets the shared blender for <see cref="PixelColorBlendingMode.Screen"/> color blending
     /// and <see cref="PixelAlphaCompositionMode.Src"/> alpha composition.
     /// </summary>
-    public static PixelBlender<TPixel> ScreenSrc => TPixel.GetPixelTypeInfo().AlphaRepresentation == PixelAlphaRepresentation.Associated
+    public static PixelBlender<TPixel> ScreenSrc => PixelOperations<TPixel>.PixelInfo.AlphaRepresentation == PixelAlphaRepresentation.Associated
         ? AssociatedAlphaPixelBlenders<TPixel>.ScreenSrc
         : DefaultPixelBlenders<TPixel>.ScreenSrc;
 
@@ -346,7 +346,7 @@ public static partial class PixelBlenders<TPixel>
     /// Gets the shared blender for <see cref="PixelColorBlendingMode.Darken"/> color blending
     /// and <see cref="PixelAlphaCompositionMode.Src"/> alpha composition.
     /// </summary>
-    public static PixelBlender<TPixel> DarkenSrc => TPixel.GetPixelTypeInfo().AlphaRepresentation == PixelAlphaRepresentation.Associated
+    public static PixelBlender<TPixel> DarkenSrc => PixelOperations<TPixel>.PixelInfo.AlphaRepresentation == PixelAlphaRepresentation.Associated
         ? AssociatedAlphaPixelBlenders<TPixel>.DarkenSrc
         : DefaultPixelBlenders<TPixel>.DarkenSrc;
 
@@ -354,7 +354,7 @@ public static partial class PixelBlenders<TPixel>
     /// Gets the shared blender for <see cref="PixelColorBlendingMode.Lighten"/> color blending
     /// and <see cref="PixelAlphaCompositionMode.Src"/> alpha composition.
     /// </summary>
-    public static PixelBlender<TPixel> LightenSrc => TPixel.GetPixelTypeInfo().AlphaRepresentation == PixelAlphaRepresentation.Associated
+    public static PixelBlender<TPixel> LightenSrc => PixelOperations<TPixel>.PixelInfo.AlphaRepresentation == PixelAlphaRepresentation.Associated
         ? AssociatedAlphaPixelBlenders<TPixel>.LightenSrc
         : DefaultPixelBlenders<TPixel>.LightenSrc;
 
@@ -362,7 +362,7 @@ public static partial class PixelBlenders<TPixel>
     /// Gets the shared blender for <see cref="PixelColorBlendingMode.Overlay"/> color blending
     /// and <see cref="PixelAlphaCompositionMode.Src"/> alpha composition.
     /// </summary>
-    public static PixelBlender<TPixel> OverlaySrc => TPixel.GetPixelTypeInfo().AlphaRepresentation == PixelAlphaRepresentation.Associated
+    public static PixelBlender<TPixel> OverlaySrc => PixelOperations<TPixel>.PixelInfo.AlphaRepresentation == PixelAlphaRepresentation.Associated
         ? AssociatedAlphaPixelBlenders<TPixel>.OverlaySrc
         : DefaultPixelBlenders<TPixel>.OverlaySrc;
 
@@ -370,7 +370,7 @@ public static partial class PixelBlenders<TPixel>
     /// Gets the shared blender for <see cref="PixelColorBlendingMode.HardLight"/> color blending
     /// and <see cref="PixelAlphaCompositionMode.Src"/> alpha composition.
     /// </summary>
-    public static PixelBlender<TPixel> HardLightSrc => TPixel.GetPixelTypeInfo().AlphaRepresentation == PixelAlphaRepresentation.Associated
+    public static PixelBlender<TPixel> HardLightSrc => PixelOperations<TPixel>.PixelInfo.AlphaRepresentation == PixelAlphaRepresentation.Associated
         ? AssociatedAlphaPixelBlenders<TPixel>.HardLightSrc
         : DefaultPixelBlenders<TPixel>.HardLightSrc;
 
@@ -378,7 +378,7 @@ public static partial class PixelBlenders<TPixel>
     /// Gets the shared blender for <see cref="PixelColorBlendingMode.ColorDodge"/> color blending
     /// and <see cref="PixelAlphaCompositionMode.Src"/> alpha composition.
     /// </summary>
-    public static PixelBlender<TPixel> ColorDodgeSrc => TPixel.GetPixelTypeInfo().AlphaRepresentation == PixelAlphaRepresentation.Associated
+    public static PixelBlender<TPixel> ColorDodgeSrc => PixelOperations<TPixel>.PixelInfo.AlphaRepresentation == PixelAlphaRepresentation.Associated
         ? AssociatedAlphaPixelBlenders<TPixel>.ColorDodgeSrc
         : DefaultPixelBlenders<TPixel>.ColorDodgeSrc;
 
@@ -386,7 +386,7 @@ public static partial class PixelBlenders<TPixel>
     /// Gets the shared blender for <see cref="PixelColorBlendingMode.ColorBurn"/> color blending
     /// and <see cref="PixelAlphaCompositionMode.Src"/> alpha composition.
     /// </summary>
-    public static PixelBlender<TPixel> ColorBurnSrc => TPixel.GetPixelTypeInfo().AlphaRepresentation == PixelAlphaRepresentation.Associated
+    public static PixelBlender<TPixel> ColorBurnSrc => PixelOperations<TPixel>.PixelInfo.AlphaRepresentation == PixelAlphaRepresentation.Associated
         ? AssociatedAlphaPixelBlenders<TPixel>.ColorBurnSrc
         : DefaultPixelBlenders<TPixel>.ColorBurnSrc;
 
@@ -394,7 +394,7 @@ public static partial class PixelBlenders<TPixel>
     /// Gets the shared blender for <see cref="PixelColorBlendingMode.SoftLight"/> color blending
     /// and <see cref="PixelAlphaCompositionMode.Src"/> alpha composition.
     /// </summary>
-    public static PixelBlender<TPixel> SoftLightSrc => TPixel.GetPixelTypeInfo().AlphaRepresentation == PixelAlphaRepresentation.Associated
+    public static PixelBlender<TPixel> SoftLightSrc => PixelOperations<TPixel>.PixelInfo.AlphaRepresentation == PixelAlphaRepresentation.Associated
         ? AssociatedAlphaPixelBlenders<TPixel>.SoftLightSrc
         : DefaultPixelBlenders<TPixel>.SoftLightSrc;
 
@@ -402,7 +402,7 @@ public static partial class PixelBlenders<TPixel>
     /// Gets the shared blender for <see cref="PixelColorBlendingMode.Difference"/> color blending
     /// and <see cref="PixelAlphaCompositionMode.Src"/> alpha composition.
     /// </summary>
-    public static PixelBlender<TPixel> DifferenceSrc => TPixel.GetPixelTypeInfo().AlphaRepresentation == PixelAlphaRepresentation.Associated
+    public static PixelBlender<TPixel> DifferenceSrc => PixelOperations<TPixel>.PixelInfo.AlphaRepresentation == PixelAlphaRepresentation.Associated
         ? AssociatedAlphaPixelBlenders<TPixel>.DifferenceSrc
         : DefaultPixelBlenders<TPixel>.DifferenceSrc;
 
@@ -410,7 +410,7 @@ public static partial class PixelBlenders<TPixel>
     /// Gets the shared blender for <see cref="PixelColorBlendingMode.Exclusion"/> color blending
     /// and <see cref="PixelAlphaCompositionMode.Src"/> alpha composition.
     /// </summary>
-    public static PixelBlender<TPixel> ExclusionSrc => TPixel.GetPixelTypeInfo().AlphaRepresentation == PixelAlphaRepresentation.Associated
+    public static PixelBlender<TPixel> ExclusionSrc => PixelOperations<TPixel>.PixelInfo.AlphaRepresentation == PixelAlphaRepresentation.Associated
         ? AssociatedAlphaPixelBlenders<TPixel>.ExclusionSrc
         : DefaultPixelBlenders<TPixel>.ExclusionSrc;
 
@@ -418,7 +418,7 @@ public static partial class PixelBlenders<TPixel>
     /// Gets the shared blender for <see cref="PixelColorBlendingMode.Hue"/> color blending
     /// and <see cref="PixelAlphaCompositionMode.Src"/> alpha composition.
     /// </summary>
-    public static PixelBlender<TPixel> HueSrc => TPixel.GetPixelTypeInfo().AlphaRepresentation == PixelAlphaRepresentation.Associated
+    public static PixelBlender<TPixel> HueSrc => PixelOperations<TPixel>.PixelInfo.AlphaRepresentation == PixelAlphaRepresentation.Associated
         ? AssociatedAlphaPixelBlenders<TPixel>.HueSrc
         : DefaultPixelBlenders<TPixel>.HueSrc;
 
@@ -426,7 +426,7 @@ public static partial class PixelBlenders<TPixel>
     /// Gets the shared blender for <see cref="PixelColorBlendingMode.Saturation"/> color blending
     /// and <see cref="PixelAlphaCompositionMode.Src"/> alpha composition.
     /// </summary>
-    public static PixelBlender<TPixel> SaturationSrc => TPixel.GetPixelTypeInfo().AlphaRepresentation == PixelAlphaRepresentation.Associated
+    public static PixelBlender<TPixel> SaturationSrc => PixelOperations<TPixel>.PixelInfo.AlphaRepresentation == PixelAlphaRepresentation.Associated
         ? AssociatedAlphaPixelBlenders<TPixel>.SaturationSrc
         : DefaultPixelBlenders<TPixel>.SaturationSrc;
 
@@ -434,7 +434,7 @@ public static partial class PixelBlenders<TPixel>
     /// Gets the shared blender for <see cref="PixelColorBlendingMode.Color"/> color blending
     /// and <see cref="PixelAlphaCompositionMode.Src"/> alpha composition.
     /// </summary>
-    public static PixelBlender<TPixel> ColorSrc => TPixel.GetPixelTypeInfo().AlphaRepresentation == PixelAlphaRepresentation.Associated
+    public static PixelBlender<TPixel> ColorSrc => PixelOperations<TPixel>.PixelInfo.AlphaRepresentation == PixelAlphaRepresentation.Associated
         ? AssociatedAlphaPixelBlenders<TPixel>.ColorSrc
         : DefaultPixelBlenders<TPixel>.ColorSrc;
 
@@ -442,7 +442,7 @@ public static partial class PixelBlenders<TPixel>
     /// Gets the shared blender for <see cref="PixelColorBlendingMode.Luminosity"/> color blending
     /// and <see cref="PixelAlphaCompositionMode.Src"/> alpha composition.
     /// </summary>
-    public static PixelBlender<TPixel> LuminositySrc => TPixel.GetPixelTypeInfo().AlphaRepresentation == PixelAlphaRepresentation.Associated
+    public static PixelBlender<TPixel> LuminositySrc => PixelOperations<TPixel>.PixelInfo.AlphaRepresentation == PixelAlphaRepresentation.Associated
         ? AssociatedAlphaPixelBlenders<TPixel>.LuminositySrc
         : DefaultPixelBlenders<TPixel>.LuminositySrc;
 
@@ -450,7 +450,7 @@ public static partial class PixelBlenders<TPixel>
     /// Gets the shared blender for <see cref="PixelColorBlendingMode.Normal"/> color blending
     /// and <see cref="PixelAlphaCompositionMode.SrcAtop"/> alpha composition.
     /// </summary>
-    public static PixelBlender<TPixel> NormalSrcAtop => TPixel.GetPixelTypeInfo().AlphaRepresentation == PixelAlphaRepresentation.Associated
+    public static PixelBlender<TPixel> NormalSrcAtop => PixelOperations<TPixel>.PixelInfo.AlphaRepresentation == PixelAlphaRepresentation.Associated
         ? AssociatedAlphaPixelBlenders<TPixel>.NormalSrcAtop
         : DefaultPixelBlenders<TPixel>.NormalSrcAtop;
 
@@ -458,7 +458,7 @@ public static partial class PixelBlenders<TPixel>
     /// Gets the shared blender for <see cref="PixelColorBlendingMode.Multiply"/> color blending
     /// and <see cref="PixelAlphaCompositionMode.SrcAtop"/> alpha composition.
     /// </summary>
-    public static PixelBlender<TPixel> MultiplySrcAtop => TPixel.GetPixelTypeInfo().AlphaRepresentation == PixelAlphaRepresentation.Associated
+    public static PixelBlender<TPixel> MultiplySrcAtop => PixelOperations<TPixel>.PixelInfo.AlphaRepresentation == PixelAlphaRepresentation.Associated
         ? AssociatedAlphaPixelBlenders<TPixel>.MultiplySrcAtop
         : DefaultPixelBlenders<TPixel>.MultiplySrcAtop;
 
@@ -466,7 +466,7 @@ public static partial class PixelBlenders<TPixel>
     /// Gets the shared blender for <see cref="PixelColorBlendingMode.Add"/> color blending
     /// and <see cref="PixelAlphaCompositionMode.SrcAtop"/> alpha composition.
     /// </summary>
-    public static PixelBlender<TPixel> AddSrcAtop => TPixel.GetPixelTypeInfo().AlphaRepresentation == PixelAlphaRepresentation.Associated
+    public static PixelBlender<TPixel> AddSrcAtop => PixelOperations<TPixel>.PixelInfo.AlphaRepresentation == PixelAlphaRepresentation.Associated
         ? AssociatedAlphaPixelBlenders<TPixel>.AddSrcAtop
         : DefaultPixelBlenders<TPixel>.AddSrcAtop;
 
@@ -474,7 +474,7 @@ public static partial class PixelBlenders<TPixel>
     /// Gets the shared blender for <see cref="PixelColorBlendingMode.Subtract"/> color blending
     /// and <see cref="PixelAlphaCompositionMode.SrcAtop"/> alpha composition.
     /// </summary>
-    public static PixelBlender<TPixel> SubtractSrcAtop => TPixel.GetPixelTypeInfo().AlphaRepresentation == PixelAlphaRepresentation.Associated
+    public static PixelBlender<TPixel> SubtractSrcAtop => PixelOperations<TPixel>.PixelInfo.AlphaRepresentation == PixelAlphaRepresentation.Associated
         ? AssociatedAlphaPixelBlenders<TPixel>.SubtractSrcAtop
         : DefaultPixelBlenders<TPixel>.SubtractSrcAtop;
 
@@ -482,7 +482,7 @@ public static partial class PixelBlenders<TPixel>
     /// Gets the shared blender for <see cref="PixelColorBlendingMode.Screen"/> color blending
     /// and <see cref="PixelAlphaCompositionMode.SrcAtop"/> alpha composition.
     /// </summary>
-    public static PixelBlender<TPixel> ScreenSrcAtop => TPixel.GetPixelTypeInfo().AlphaRepresentation == PixelAlphaRepresentation.Associated
+    public static PixelBlender<TPixel> ScreenSrcAtop => PixelOperations<TPixel>.PixelInfo.AlphaRepresentation == PixelAlphaRepresentation.Associated
         ? AssociatedAlphaPixelBlenders<TPixel>.ScreenSrcAtop
         : DefaultPixelBlenders<TPixel>.ScreenSrcAtop;
 
@@ -490,7 +490,7 @@ public static partial class PixelBlenders<TPixel>
     /// Gets the shared blender for <see cref="PixelColorBlendingMode.Darken"/> color blending
     /// and <see cref="PixelAlphaCompositionMode.SrcAtop"/> alpha composition.
     /// </summary>
-    public static PixelBlender<TPixel> DarkenSrcAtop => TPixel.GetPixelTypeInfo().AlphaRepresentation == PixelAlphaRepresentation.Associated
+    public static PixelBlender<TPixel> DarkenSrcAtop => PixelOperations<TPixel>.PixelInfo.AlphaRepresentation == PixelAlphaRepresentation.Associated
         ? AssociatedAlphaPixelBlenders<TPixel>.DarkenSrcAtop
         : DefaultPixelBlenders<TPixel>.DarkenSrcAtop;
 
@@ -498,7 +498,7 @@ public static partial class PixelBlenders<TPixel>
     /// Gets the shared blender for <see cref="PixelColorBlendingMode.Lighten"/> color blending
     /// and <see cref="PixelAlphaCompositionMode.SrcAtop"/> alpha composition.
     /// </summary>
-    public static PixelBlender<TPixel> LightenSrcAtop => TPixel.GetPixelTypeInfo().AlphaRepresentation == PixelAlphaRepresentation.Associated
+    public static PixelBlender<TPixel> LightenSrcAtop => PixelOperations<TPixel>.PixelInfo.AlphaRepresentation == PixelAlphaRepresentation.Associated
         ? AssociatedAlphaPixelBlenders<TPixel>.LightenSrcAtop
         : DefaultPixelBlenders<TPixel>.LightenSrcAtop;
 
@@ -506,7 +506,7 @@ public static partial class PixelBlenders<TPixel>
     /// Gets the shared blender for <see cref="PixelColorBlendingMode.Overlay"/> color blending
     /// and <see cref="PixelAlphaCompositionMode.SrcAtop"/> alpha composition.
     /// </summary>
-    public static PixelBlender<TPixel> OverlaySrcAtop => TPixel.GetPixelTypeInfo().AlphaRepresentation == PixelAlphaRepresentation.Associated
+    public static PixelBlender<TPixel> OverlaySrcAtop => PixelOperations<TPixel>.PixelInfo.AlphaRepresentation == PixelAlphaRepresentation.Associated
         ? AssociatedAlphaPixelBlenders<TPixel>.OverlaySrcAtop
         : DefaultPixelBlenders<TPixel>.OverlaySrcAtop;
 
@@ -514,7 +514,7 @@ public static partial class PixelBlenders<TPixel>
     /// Gets the shared blender for <see cref="PixelColorBlendingMode.HardLight"/> color blending
     /// and <see cref="PixelAlphaCompositionMode.SrcAtop"/> alpha composition.
     /// </summary>
-    public static PixelBlender<TPixel> HardLightSrcAtop => TPixel.GetPixelTypeInfo().AlphaRepresentation == PixelAlphaRepresentation.Associated
+    public static PixelBlender<TPixel> HardLightSrcAtop => PixelOperations<TPixel>.PixelInfo.AlphaRepresentation == PixelAlphaRepresentation.Associated
         ? AssociatedAlphaPixelBlenders<TPixel>.HardLightSrcAtop
         : DefaultPixelBlenders<TPixel>.HardLightSrcAtop;
 
@@ -522,7 +522,7 @@ public static partial class PixelBlenders<TPixel>
     /// Gets the shared blender for <see cref="PixelColorBlendingMode.ColorDodge"/> color blending
     /// and <see cref="PixelAlphaCompositionMode.SrcAtop"/> alpha composition.
     /// </summary>
-    public static PixelBlender<TPixel> ColorDodgeSrcAtop => TPixel.GetPixelTypeInfo().AlphaRepresentation == PixelAlphaRepresentation.Associated
+    public static PixelBlender<TPixel> ColorDodgeSrcAtop => PixelOperations<TPixel>.PixelInfo.AlphaRepresentation == PixelAlphaRepresentation.Associated
         ? AssociatedAlphaPixelBlenders<TPixel>.ColorDodgeSrcAtop
         : DefaultPixelBlenders<TPixel>.ColorDodgeSrcAtop;
 
@@ -530,7 +530,7 @@ public static partial class PixelBlenders<TPixel>
     /// Gets the shared blender for <see cref="PixelColorBlendingMode.ColorBurn"/> color blending
     /// and <see cref="PixelAlphaCompositionMode.SrcAtop"/> alpha composition.
     /// </summary>
-    public static PixelBlender<TPixel> ColorBurnSrcAtop => TPixel.GetPixelTypeInfo().AlphaRepresentation == PixelAlphaRepresentation.Associated
+    public static PixelBlender<TPixel> ColorBurnSrcAtop => PixelOperations<TPixel>.PixelInfo.AlphaRepresentation == PixelAlphaRepresentation.Associated
         ? AssociatedAlphaPixelBlenders<TPixel>.ColorBurnSrcAtop
         : DefaultPixelBlenders<TPixel>.ColorBurnSrcAtop;
 
@@ -538,7 +538,7 @@ public static partial class PixelBlenders<TPixel>
     /// Gets the shared blender for <see cref="PixelColorBlendingMode.SoftLight"/> color blending
     /// and <see cref="PixelAlphaCompositionMode.SrcAtop"/> alpha composition.
     /// </summary>
-    public static PixelBlender<TPixel> SoftLightSrcAtop => TPixel.GetPixelTypeInfo().AlphaRepresentation == PixelAlphaRepresentation.Associated
+    public static PixelBlender<TPixel> SoftLightSrcAtop => PixelOperations<TPixel>.PixelInfo.AlphaRepresentation == PixelAlphaRepresentation.Associated
         ? AssociatedAlphaPixelBlenders<TPixel>.SoftLightSrcAtop
         : DefaultPixelBlenders<TPixel>.SoftLightSrcAtop;
 
@@ -546,7 +546,7 @@ public static partial class PixelBlenders<TPixel>
     /// Gets the shared blender for <see cref="PixelColorBlendingMode.Difference"/> color blending
     /// and <see cref="PixelAlphaCompositionMode.SrcAtop"/> alpha composition.
     /// </summary>
-    public static PixelBlender<TPixel> DifferenceSrcAtop => TPixel.GetPixelTypeInfo().AlphaRepresentation == PixelAlphaRepresentation.Associated
+    public static PixelBlender<TPixel> DifferenceSrcAtop => PixelOperations<TPixel>.PixelInfo.AlphaRepresentation == PixelAlphaRepresentation.Associated
         ? AssociatedAlphaPixelBlenders<TPixel>.DifferenceSrcAtop
         : DefaultPixelBlenders<TPixel>.DifferenceSrcAtop;
 
@@ -554,7 +554,7 @@ public static partial class PixelBlenders<TPixel>
     /// Gets the shared blender for <see cref="PixelColorBlendingMode.Exclusion"/> color blending
     /// and <see cref="PixelAlphaCompositionMode.SrcAtop"/> alpha composition.
     /// </summary>
-    public static PixelBlender<TPixel> ExclusionSrcAtop => TPixel.GetPixelTypeInfo().AlphaRepresentation == PixelAlphaRepresentation.Associated
+    public static PixelBlender<TPixel> ExclusionSrcAtop => PixelOperations<TPixel>.PixelInfo.AlphaRepresentation == PixelAlphaRepresentation.Associated
         ? AssociatedAlphaPixelBlenders<TPixel>.ExclusionSrcAtop
         : DefaultPixelBlenders<TPixel>.ExclusionSrcAtop;
 
@@ -562,7 +562,7 @@ public static partial class PixelBlenders<TPixel>
     /// Gets the shared blender for <see cref="PixelColorBlendingMode.Hue"/> color blending
     /// and <see cref="PixelAlphaCompositionMode.SrcAtop"/> alpha composition.
     /// </summary>
-    public static PixelBlender<TPixel> HueSrcAtop => TPixel.GetPixelTypeInfo().AlphaRepresentation == PixelAlphaRepresentation.Associated
+    public static PixelBlender<TPixel> HueSrcAtop => PixelOperations<TPixel>.PixelInfo.AlphaRepresentation == PixelAlphaRepresentation.Associated
         ? AssociatedAlphaPixelBlenders<TPixel>.HueSrcAtop
         : DefaultPixelBlenders<TPixel>.HueSrcAtop;
 
@@ -570,7 +570,7 @@ public static partial class PixelBlenders<TPixel>
     /// Gets the shared blender for <see cref="PixelColorBlendingMode.Saturation"/> color blending
     /// and <see cref="PixelAlphaCompositionMode.SrcAtop"/> alpha composition.
     /// </summary>
-    public static PixelBlender<TPixel> SaturationSrcAtop => TPixel.GetPixelTypeInfo().AlphaRepresentation == PixelAlphaRepresentation.Associated
+    public static PixelBlender<TPixel> SaturationSrcAtop => PixelOperations<TPixel>.PixelInfo.AlphaRepresentation == PixelAlphaRepresentation.Associated
         ? AssociatedAlphaPixelBlenders<TPixel>.SaturationSrcAtop
         : DefaultPixelBlenders<TPixel>.SaturationSrcAtop;
 
@@ -578,7 +578,7 @@ public static partial class PixelBlenders<TPixel>
     /// Gets the shared blender for <see cref="PixelColorBlendingMode.Color"/> color blending
     /// and <see cref="PixelAlphaCompositionMode.SrcAtop"/> alpha composition.
     /// </summary>
-    public static PixelBlender<TPixel> ColorSrcAtop => TPixel.GetPixelTypeInfo().AlphaRepresentation == PixelAlphaRepresentation.Associated
+    public static PixelBlender<TPixel> ColorSrcAtop => PixelOperations<TPixel>.PixelInfo.AlphaRepresentation == PixelAlphaRepresentation.Associated
         ? AssociatedAlphaPixelBlenders<TPixel>.ColorSrcAtop
         : DefaultPixelBlenders<TPixel>.ColorSrcAtop;
 
@@ -586,7 +586,7 @@ public static partial class PixelBlenders<TPixel>
     /// Gets the shared blender for <see cref="PixelColorBlendingMode.Luminosity"/> color blending
     /// and <see cref="PixelAlphaCompositionMode.SrcAtop"/> alpha composition.
     /// </summary>
-    public static PixelBlender<TPixel> LuminositySrcAtop => TPixel.GetPixelTypeInfo().AlphaRepresentation == PixelAlphaRepresentation.Associated
+    public static PixelBlender<TPixel> LuminositySrcAtop => PixelOperations<TPixel>.PixelInfo.AlphaRepresentation == PixelAlphaRepresentation.Associated
         ? AssociatedAlphaPixelBlenders<TPixel>.LuminositySrcAtop
         : DefaultPixelBlenders<TPixel>.LuminositySrcAtop;
 
@@ -594,7 +594,7 @@ public static partial class PixelBlenders<TPixel>
     /// Gets the shared blender for <see cref="PixelColorBlendingMode.Normal"/> color blending
     /// and <see cref="PixelAlphaCompositionMode.SrcOver"/> alpha composition.
     /// </summary>
-    public static PixelBlender<TPixel> NormalSrcOver => TPixel.GetPixelTypeInfo().AlphaRepresentation == PixelAlphaRepresentation.Associated
+    public static PixelBlender<TPixel> NormalSrcOver => PixelOperations<TPixel>.PixelInfo.AlphaRepresentation == PixelAlphaRepresentation.Associated
         ? AssociatedAlphaPixelBlenders<TPixel>.NormalSrcOver
         : DefaultPixelBlenders<TPixel>.NormalSrcOver;
 
@@ -602,7 +602,7 @@ public static partial class PixelBlenders<TPixel>
     /// Gets the shared blender for <see cref="PixelColorBlendingMode.Multiply"/> color blending
     /// and <see cref="PixelAlphaCompositionMode.SrcOver"/> alpha composition.
     /// </summary>
-    public static PixelBlender<TPixel> MultiplySrcOver => TPixel.GetPixelTypeInfo().AlphaRepresentation == PixelAlphaRepresentation.Associated
+    public static PixelBlender<TPixel> MultiplySrcOver => PixelOperations<TPixel>.PixelInfo.AlphaRepresentation == PixelAlphaRepresentation.Associated
         ? AssociatedAlphaPixelBlenders<TPixel>.MultiplySrcOver
         : DefaultPixelBlenders<TPixel>.MultiplySrcOver;
 
@@ -610,7 +610,7 @@ public static partial class PixelBlenders<TPixel>
     /// Gets the shared blender for <see cref="PixelColorBlendingMode.Add"/> color blending
     /// and <see cref="PixelAlphaCompositionMode.SrcOver"/> alpha composition.
     /// </summary>
-    public static PixelBlender<TPixel> AddSrcOver => TPixel.GetPixelTypeInfo().AlphaRepresentation == PixelAlphaRepresentation.Associated
+    public static PixelBlender<TPixel> AddSrcOver => PixelOperations<TPixel>.PixelInfo.AlphaRepresentation == PixelAlphaRepresentation.Associated
         ? AssociatedAlphaPixelBlenders<TPixel>.AddSrcOver
         : DefaultPixelBlenders<TPixel>.AddSrcOver;
 
@@ -618,7 +618,7 @@ public static partial class PixelBlenders<TPixel>
     /// Gets the shared blender for <see cref="PixelColorBlendingMode.Subtract"/> color blending
     /// and <see cref="PixelAlphaCompositionMode.SrcOver"/> alpha composition.
     /// </summary>
-    public static PixelBlender<TPixel> SubtractSrcOver => TPixel.GetPixelTypeInfo().AlphaRepresentation == PixelAlphaRepresentation.Associated
+    public static PixelBlender<TPixel> SubtractSrcOver => PixelOperations<TPixel>.PixelInfo.AlphaRepresentation == PixelAlphaRepresentation.Associated
         ? AssociatedAlphaPixelBlenders<TPixel>.SubtractSrcOver
         : DefaultPixelBlenders<TPixel>.SubtractSrcOver;
 
@@ -626,7 +626,7 @@ public static partial class PixelBlenders<TPixel>
     /// Gets the shared blender for <see cref="PixelColorBlendingMode.Screen"/> color blending
     /// and <see cref="PixelAlphaCompositionMode.SrcOver"/> alpha composition.
     /// </summary>
-    public static PixelBlender<TPixel> ScreenSrcOver => TPixel.GetPixelTypeInfo().AlphaRepresentation == PixelAlphaRepresentation.Associated
+    public static PixelBlender<TPixel> ScreenSrcOver => PixelOperations<TPixel>.PixelInfo.AlphaRepresentation == PixelAlphaRepresentation.Associated
         ? AssociatedAlphaPixelBlenders<TPixel>.ScreenSrcOver
         : DefaultPixelBlenders<TPixel>.ScreenSrcOver;
 
@@ -634,7 +634,7 @@ public static partial class PixelBlenders<TPixel>
     /// Gets the shared blender for <see cref="PixelColorBlendingMode.Darken"/> color blending
     /// and <see cref="PixelAlphaCompositionMode.SrcOver"/> alpha composition.
     /// </summary>
-    public static PixelBlender<TPixel> DarkenSrcOver => TPixel.GetPixelTypeInfo().AlphaRepresentation == PixelAlphaRepresentation.Associated
+    public static PixelBlender<TPixel> DarkenSrcOver => PixelOperations<TPixel>.PixelInfo.AlphaRepresentation == PixelAlphaRepresentation.Associated
         ? AssociatedAlphaPixelBlenders<TPixel>.DarkenSrcOver
         : DefaultPixelBlenders<TPixel>.DarkenSrcOver;
 
@@ -642,7 +642,7 @@ public static partial class PixelBlenders<TPixel>
     /// Gets the shared blender for <see cref="PixelColorBlendingMode.Lighten"/> color blending
     /// and <see cref="PixelAlphaCompositionMode.SrcOver"/> alpha composition.
     /// </summary>
-    public static PixelBlender<TPixel> LightenSrcOver => TPixel.GetPixelTypeInfo().AlphaRepresentation == PixelAlphaRepresentation.Associated
+    public static PixelBlender<TPixel> LightenSrcOver => PixelOperations<TPixel>.PixelInfo.AlphaRepresentation == PixelAlphaRepresentation.Associated
         ? AssociatedAlphaPixelBlenders<TPixel>.LightenSrcOver
         : DefaultPixelBlenders<TPixel>.LightenSrcOver;
 
@@ -650,7 +650,7 @@ public static partial class PixelBlenders<TPixel>
     /// Gets the shared blender for <see cref="PixelColorBlendingMode.Overlay"/> color blending
     /// and <see cref="PixelAlphaCompositionMode.SrcOver"/> alpha composition.
     /// </summary>
-    public static PixelBlender<TPixel> OverlaySrcOver => TPixel.GetPixelTypeInfo().AlphaRepresentation == PixelAlphaRepresentation.Associated
+    public static PixelBlender<TPixel> OverlaySrcOver => PixelOperations<TPixel>.PixelInfo.AlphaRepresentation == PixelAlphaRepresentation.Associated
         ? AssociatedAlphaPixelBlenders<TPixel>.OverlaySrcOver
         : DefaultPixelBlenders<TPixel>.OverlaySrcOver;
 
@@ -658,7 +658,7 @@ public static partial class PixelBlenders<TPixel>
     /// Gets the shared blender for <see cref="PixelColorBlendingMode.HardLight"/> color blending
     /// and <see cref="PixelAlphaCompositionMode.SrcOver"/> alpha composition.
     /// </summary>
-    public static PixelBlender<TPixel> HardLightSrcOver => TPixel.GetPixelTypeInfo().AlphaRepresentation == PixelAlphaRepresentation.Associated
+    public static PixelBlender<TPixel> HardLightSrcOver => PixelOperations<TPixel>.PixelInfo.AlphaRepresentation == PixelAlphaRepresentation.Associated
         ? AssociatedAlphaPixelBlenders<TPixel>.HardLightSrcOver
         : DefaultPixelBlenders<TPixel>.HardLightSrcOver;
 
@@ -666,7 +666,7 @@ public static partial class PixelBlenders<TPixel>
     /// Gets the shared blender for <see cref="PixelColorBlendingMode.ColorDodge"/> color blending
     /// and <see cref="PixelAlphaCompositionMode.SrcOver"/> alpha composition.
     /// </summary>
-    public static PixelBlender<TPixel> ColorDodgeSrcOver => TPixel.GetPixelTypeInfo().AlphaRepresentation == PixelAlphaRepresentation.Associated
+    public static PixelBlender<TPixel> ColorDodgeSrcOver => PixelOperations<TPixel>.PixelInfo.AlphaRepresentation == PixelAlphaRepresentation.Associated
         ? AssociatedAlphaPixelBlenders<TPixel>.ColorDodgeSrcOver
         : DefaultPixelBlenders<TPixel>.ColorDodgeSrcOver;
 
@@ -674,7 +674,7 @@ public static partial class PixelBlenders<TPixel>
     /// Gets the shared blender for <see cref="PixelColorBlendingMode.ColorBurn"/> color blending
     /// and <see cref="PixelAlphaCompositionMode.SrcOver"/> alpha composition.
     /// </summary>
-    public static PixelBlender<TPixel> ColorBurnSrcOver => TPixel.GetPixelTypeInfo().AlphaRepresentation == PixelAlphaRepresentation.Associated
+    public static PixelBlender<TPixel> ColorBurnSrcOver => PixelOperations<TPixel>.PixelInfo.AlphaRepresentation == PixelAlphaRepresentation.Associated
         ? AssociatedAlphaPixelBlenders<TPixel>.ColorBurnSrcOver
         : DefaultPixelBlenders<TPixel>.ColorBurnSrcOver;
 
@@ -682,7 +682,7 @@ public static partial class PixelBlenders<TPixel>
     /// Gets the shared blender for <see cref="PixelColorBlendingMode.SoftLight"/> color blending
     /// and <see cref="PixelAlphaCompositionMode.SrcOver"/> alpha composition.
     /// </summary>
-    public static PixelBlender<TPixel> SoftLightSrcOver => TPixel.GetPixelTypeInfo().AlphaRepresentation == PixelAlphaRepresentation.Associated
+    public static PixelBlender<TPixel> SoftLightSrcOver => PixelOperations<TPixel>.PixelInfo.AlphaRepresentation == PixelAlphaRepresentation.Associated
         ? AssociatedAlphaPixelBlenders<TPixel>.SoftLightSrcOver
         : DefaultPixelBlenders<TPixel>.SoftLightSrcOver;
 
@@ -690,7 +690,7 @@ public static partial class PixelBlenders<TPixel>
     /// Gets the shared blender for <see cref="PixelColorBlendingMode.Difference"/> color blending
     /// and <see cref="PixelAlphaCompositionMode.SrcOver"/> alpha composition.
     /// </summary>
-    public static PixelBlender<TPixel> DifferenceSrcOver => TPixel.GetPixelTypeInfo().AlphaRepresentation == PixelAlphaRepresentation.Associated
+    public static PixelBlender<TPixel> DifferenceSrcOver => PixelOperations<TPixel>.PixelInfo.AlphaRepresentation == PixelAlphaRepresentation.Associated
         ? AssociatedAlphaPixelBlenders<TPixel>.DifferenceSrcOver
         : DefaultPixelBlenders<TPixel>.DifferenceSrcOver;
 
@@ -698,7 +698,7 @@ public static partial class PixelBlenders<TPixel>
     /// Gets the shared blender for <see cref="PixelColorBlendingMode.Exclusion"/> color blending
     /// and <see cref="PixelAlphaCompositionMode.SrcOver"/> alpha composition.
     /// </summary>
-    public static PixelBlender<TPixel> ExclusionSrcOver => TPixel.GetPixelTypeInfo().AlphaRepresentation == PixelAlphaRepresentation.Associated
+    public static PixelBlender<TPixel> ExclusionSrcOver => PixelOperations<TPixel>.PixelInfo.AlphaRepresentation == PixelAlphaRepresentation.Associated
         ? AssociatedAlphaPixelBlenders<TPixel>.ExclusionSrcOver
         : DefaultPixelBlenders<TPixel>.ExclusionSrcOver;
 
@@ -706,7 +706,7 @@ public static partial class PixelBlenders<TPixel>
     /// Gets the shared blender for <see cref="PixelColorBlendingMode.Hue"/> color blending
     /// and <see cref="PixelAlphaCompositionMode.SrcOver"/> alpha composition.
     /// </summary>
-    public static PixelBlender<TPixel> HueSrcOver => TPixel.GetPixelTypeInfo().AlphaRepresentation == PixelAlphaRepresentation.Associated
+    public static PixelBlender<TPixel> HueSrcOver => PixelOperations<TPixel>.PixelInfo.AlphaRepresentation == PixelAlphaRepresentation.Associated
         ? AssociatedAlphaPixelBlenders<TPixel>.HueSrcOver
         : DefaultPixelBlenders<TPixel>.HueSrcOver;
 
@@ -714,7 +714,7 @@ public static partial class PixelBlenders<TPixel>
     /// Gets the shared blender for <see cref="PixelColorBlendingMode.Saturation"/> color blending
     /// and <see cref="PixelAlphaCompositionMode.SrcOver"/> alpha composition.
     /// </summary>
-    public static PixelBlender<TPixel> SaturationSrcOver => TPixel.GetPixelTypeInfo().AlphaRepresentation == PixelAlphaRepresentation.Associated
+    public static PixelBlender<TPixel> SaturationSrcOver => PixelOperations<TPixel>.PixelInfo.AlphaRepresentation == PixelAlphaRepresentation.Associated
         ? AssociatedAlphaPixelBlenders<TPixel>.SaturationSrcOver
         : DefaultPixelBlenders<TPixel>.SaturationSrcOver;
 
@@ -722,7 +722,7 @@ public static partial class PixelBlenders<TPixel>
     /// Gets the shared blender for <see cref="PixelColorBlendingMode.Color"/> color blending
     /// and <see cref="PixelAlphaCompositionMode.SrcOver"/> alpha composition.
     /// </summary>
-    public static PixelBlender<TPixel> ColorSrcOver => TPixel.GetPixelTypeInfo().AlphaRepresentation == PixelAlphaRepresentation.Associated
+    public static PixelBlender<TPixel> ColorSrcOver => PixelOperations<TPixel>.PixelInfo.AlphaRepresentation == PixelAlphaRepresentation.Associated
         ? AssociatedAlphaPixelBlenders<TPixel>.ColorSrcOver
         : DefaultPixelBlenders<TPixel>.ColorSrcOver;
 
@@ -730,7 +730,7 @@ public static partial class PixelBlenders<TPixel>
     /// Gets the shared blender for <see cref="PixelColorBlendingMode.Luminosity"/> color blending
     /// and <see cref="PixelAlphaCompositionMode.SrcOver"/> alpha composition.
     /// </summary>
-    public static PixelBlender<TPixel> LuminositySrcOver => TPixel.GetPixelTypeInfo().AlphaRepresentation == PixelAlphaRepresentation.Associated
+    public static PixelBlender<TPixel> LuminositySrcOver => PixelOperations<TPixel>.PixelInfo.AlphaRepresentation == PixelAlphaRepresentation.Associated
         ? AssociatedAlphaPixelBlenders<TPixel>.LuminositySrcOver
         : DefaultPixelBlenders<TPixel>.LuminositySrcOver;
 
@@ -738,7 +738,7 @@ public static partial class PixelBlenders<TPixel>
     /// Gets the shared blender for <see cref="PixelColorBlendingMode.Normal"/> color blending
     /// and <see cref="PixelAlphaCompositionMode.SrcIn"/> alpha composition.
     /// </summary>
-    public static PixelBlender<TPixel> NormalSrcIn => TPixel.GetPixelTypeInfo().AlphaRepresentation == PixelAlphaRepresentation.Associated
+    public static PixelBlender<TPixel> NormalSrcIn => PixelOperations<TPixel>.PixelInfo.AlphaRepresentation == PixelAlphaRepresentation.Associated
         ? AssociatedAlphaPixelBlenders<TPixel>.NormalSrcIn
         : DefaultPixelBlenders<TPixel>.NormalSrcIn;
 
@@ -746,7 +746,7 @@ public static partial class PixelBlenders<TPixel>
     /// Gets the shared blender for <see cref="PixelColorBlendingMode.Multiply"/> color blending
     /// and <see cref="PixelAlphaCompositionMode.SrcIn"/> alpha composition.
     /// </summary>
-    public static PixelBlender<TPixel> MultiplySrcIn => TPixel.GetPixelTypeInfo().AlphaRepresentation == PixelAlphaRepresentation.Associated
+    public static PixelBlender<TPixel> MultiplySrcIn => PixelOperations<TPixel>.PixelInfo.AlphaRepresentation == PixelAlphaRepresentation.Associated
         ? AssociatedAlphaPixelBlenders<TPixel>.MultiplySrcIn
         : DefaultPixelBlenders<TPixel>.MultiplySrcIn;
 
@@ -754,7 +754,7 @@ public static partial class PixelBlenders<TPixel>
     /// Gets the shared blender for <see cref="PixelColorBlendingMode.Add"/> color blending
     /// and <see cref="PixelAlphaCompositionMode.SrcIn"/> alpha composition.
     /// </summary>
-    public static PixelBlender<TPixel> AddSrcIn => TPixel.GetPixelTypeInfo().AlphaRepresentation == PixelAlphaRepresentation.Associated
+    public static PixelBlender<TPixel> AddSrcIn => PixelOperations<TPixel>.PixelInfo.AlphaRepresentation == PixelAlphaRepresentation.Associated
         ? AssociatedAlphaPixelBlenders<TPixel>.AddSrcIn
         : DefaultPixelBlenders<TPixel>.AddSrcIn;
 
@@ -762,7 +762,7 @@ public static partial class PixelBlenders<TPixel>
     /// Gets the shared blender for <see cref="PixelColorBlendingMode.Subtract"/> color blending
     /// and <see cref="PixelAlphaCompositionMode.SrcIn"/> alpha composition.
     /// </summary>
-    public static PixelBlender<TPixel> SubtractSrcIn => TPixel.GetPixelTypeInfo().AlphaRepresentation == PixelAlphaRepresentation.Associated
+    public static PixelBlender<TPixel> SubtractSrcIn => PixelOperations<TPixel>.PixelInfo.AlphaRepresentation == PixelAlphaRepresentation.Associated
         ? AssociatedAlphaPixelBlenders<TPixel>.SubtractSrcIn
         : DefaultPixelBlenders<TPixel>.SubtractSrcIn;
 
@@ -770,7 +770,7 @@ public static partial class PixelBlenders<TPixel>
     /// Gets the shared blender for <see cref="PixelColorBlendingMode.Screen"/> color blending
     /// and <see cref="PixelAlphaCompositionMode.SrcIn"/> alpha composition.
     /// </summary>
-    public static PixelBlender<TPixel> ScreenSrcIn => TPixel.GetPixelTypeInfo().AlphaRepresentation == PixelAlphaRepresentation.Associated
+    public static PixelBlender<TPixel> ScreenSrcIn => PixelOperations<TPixel>.PixelInfo.AlphaRepresentation == PixelAlphaRepresentation.Associated
         ? AssociatedAlphaPixelBlenders<TPixel>.ScreenSrcIn
         : DefaultPixelBlenders<TPixel>.ScreenSrcIn;
 
@@ -778,7 +778,7 @@ public static partial class PixelBlenders<TPixel>
     /// Gets the shared blender for <see cref="PixelColorBlendingMode.Darken"/> color blending
     /// and <see cref="PixelAlphaCompositionMode.SrcIn"/> alpha composition.
     /// </summary>
-    public static PixelBlender<TPixel> DarkenSrcIn => TPixel.GetPixelTypeInfo().AlphaRepresentation == PixelAlphaRepresentation.Associated
+    public static PixelBlender<TPixel> DarkenSrcIn => PixelOperations<TPixel>.PixelInfo.AlphaRepresentation == PixelAlphaRepresentation.Associated
         ? AssociatedAlphaPixelBlenders<TPixel>.DarkenSrcIn
         : DefaultPixelBlenders<TPixel>.DarkenSrcIn;
 
@@ -786,7 +786,7 @@ public static partial class PixelBlenders<TPixel>
     /// Gets the shared blender for <see cref="PixelColorBlendingMode.Lighten"/> color blending
     /// and <see cref="PixelAlphaCompositionMode.SrcIn"/> alpha composition.
     /// </summary>
-    public static PixelBlender<TPixel> LightenSrcIn => TPixel.GetPixelTypeInfo().AlphaRepresentation == PixelAlphaRepresentation.Associated
+    public static PixelBlender<TPixel> LightenSrcIn => PixelOperations<TPixel>.PixelInfo.AlphaRepresentation == PixelAlphaRepresentation.Associated
         ? AssociatedAlphaPixelBlenders<TPixel>.LightenSrcIn
         : DefaultPixelBlenders<TPixel>.LightenSrcIn;
 
@@ -794,7 +794,7 @@ public static partial class PixelBlenders<TPixel>
     /// Gets the shared blender for <see cref="PixelColorBlendingMode.Overlay"/> color blending
     /// and <see cref="PixelAlphaCompositionMode.SrcIn"/> alpha composition.
     /// </summary>
-    public static PixelBlender<TPixel> OverlaySrcIn => TPixel.GetPixelTypeInfo().AlphaRepresentation == PixelAlphaRepresentation.Associated
+    public static PixelBlender<TPixel> OverlaySrcIn => PixelOperations<TPixel>.PixelInfo.AlphaRepresentation == PixelAlphaRepresentation.Associated
         ? AssociatedAlphaPixelBlenders<TPixel>.OverlaySrcIn
         : DefaultPixelBlenders<TPixel>.OverlaySrcIn;
 
@@ -802,7 +802,7 @@ public static partial class PixelBlenders<TPixel>
     /// Gets the shared blender for <see cref="PixelColorBlendingMode.HardLight"/> color blending
     /// and <see cref="PixelAlphaCompositionMode.SrcIn"/> alpha composition.
     /// </summary>
-    public static PixelBlender<TPixel> HardLightSrcIn => TPixel.GetPixelTypeInfo().AlphaRepresentation == PixelAlphaRepresentation.Associated
+    public static PixelBlender<TPixel> HardLightSrcIn => PixelOperations<TPixel>.PixelInfo.AlphaRepresentation == PixelAlphaRepresentation.Associated
         ? AssociatedAlphaPixelBlenders<TPixel>.HardLightSrcIn
         : DefaultPixelBlenders<TPixel>.HardLightSrcIn;
 
@@ -810,7 +810,7 @@ public static partial class PixelBlenders<TPixel>
     /// Gets the shared blender for <see cref="PixelColorBlendingMode.ColorDodge"/> color blending
     /// and <see cref="PixelAlphaCompositionMode.SrcIn"/> alpha composition.
     /// </summary>
-    public static PixelBlender<TPixel> ColorDodgeSrcIn => TPixel.GetPixelTypeInfo().AlphaRepresentation == PixelAlphaRepresentation.Associated
+    public static PixelBlender<TPixel> ColorDodgeSrcIn => PixelOperations<TPixel>.PixelInfo.AlphaRepresentation == PixelAlphaRepresentation.Associated
         ? AssociatedAlphaPixelBlenders<TPixel>.ColorDodgeSrcIn
         : DefaultPixelBlenders<TPixel>.ColorDodgeSrcIn;
 
@@ -818,7 +818,7 @@ public static partial class PixelBlenders<TPixel>
     /// Gets the shared blender for <see cref="PixelColorBlendingMode.ColorBurn"/> color blending
     /// and <see cref="PixelAlphaCompositionMode.SrcIn"/> alpha composition.
     /// </summary>
-    public static PixelBlender<TPixel> ColorBurnSrcIn => TPixel.GetPixelTypeInfo().AlphaRepresentation == PixelAlphaRepresentation.Associated
+    public static PixelBlender<TPixel> ColorBurnSrcIn => PixelOperations<TPixel>.PixelInfo.AlphaRepresentation == PixelAlphaRepresentation.Associated
         ? AssociatedAlphaPixelBlenders<TPixel>.ColorBurnSrcIn
         : DefaultPixelBlenders<TPixel>.ColorBurnSrcIn;
 
@@ -826,7 +826,7 @@ public static partial class PixelBlenders<TPixel>
     /// Gets the shared blender for <see cref="PixelColorBlendingMode.SoftLight"/> color blending
     /// and <see cref="PixelAlphaCompositionMode.SrcIn"/> alpha composition.
     /// </summary>
-    public static PixelBlender<TPixel> SoftLightSrcIn => TPixel.GetPixelTypeInfo().AlphaRepresentation == PixelAlphaRepresentation.Associated
+    public static PixelBlender<TPixel> SoftLightSrcIn => PixelOperations<TPixel>.PixelInfo.AlphaRepresentation == PixelAlphaRepresentation.Associated
         ? AssociatedAlphaPixelBlenders<TPixel>.SoftLightSrcIn
         : DefaultPixelBlenders<TPixel>.SoftLightSrcIn;
 
@@ -834,7 +834,7 @@ public static partial class PixelBlenders<TPixel>
     /// Gets the shared blender for <see cref="PixelColorBlendingMode.Difference"/> color blending
     /// and <see cref="PixelAlphaCompositionMode.SrcIn"/> alpha composition.
     /// </summary>
-    public static PixelBlender<TPixel> DifferenceSrcIn => TPixel.GetPixelTypeInfo().AlphaRepresentation == PixelAlphaRepresentation.Associated
+    public static PixelBlender<TPixel> DifferenceSrcIn => PixelOperations<TPixel>.PixelInfo.AlphaRepresentation == PixelAlphaRepresentation.Associated
         ? AssociatedAlphaPixelBlenders<TPixel>.DifferenceSrcIn
         : DefaultPixelBlenders<TPixel>.DifferenceSrcIn;
 
@@ -842,7 +842,7 @@ public static partial class PixelBlenders<TPixel>
     /// Gets the shared blender for <see cref="PixelColorBlendingMode.Exclusion"/> color blending
     /// and <see cref="PixelAlphaCompositionMode.SrcIn"/> alpha composition.
     /// </summary>
-    public static PixelBlender<TPixel> ExclusionSrcIn => TPixel.GetPixelTypeInfo().AlphaRepresentation == PixelAlphaRepresentation.Associated
+    public static PixelBlender<TPixel> ExclusionSrcIn => PixelOperations<TPixel>.PixelInfo.AlphaRepresentation == PixelAlphaRepresentation.Associated
         ? AssociatedAlphaPixelBlenders<TPixel>.ExclusionSrcIn
         : DefaultPixelBlenders<TPixel>.ExclusionSrcIn;
 
@@ -850,7 +850,7 @@ public static partial class PixelBlenders<TPixel>
     /// Gets the shared blender for <see cref="PixelColorBlendingMode.Hue"/> color blending
     /// and <see cref="PixelAlphaCompositionMode.SrcIn"/> alpha composition.
     /// </summary>
-    public static PixelBlender<TPixel> HueSrcIn => TPixel.GetPixelTypeInfo().AlphaRepresentation == PixelAlphaRepresentation.Associated
+    public static PixelBlender<TPixel> HueSrcIn => PixelOperations<TPixel>.PixelInfo.AlphaRepresentation == PixelAlphaRepresentation.Associated
         ? AssociatedAlphaPixelBlenders<TPixel>.HueSrcIn
         : DefaultPixelBlenders<TPixel>.HueSrcIn;
 
@@ -858,7 +858,7 @@ public static partial class PixelBlenders<TPixel>
     /// Gets the shared blender for <see cref="PixelColorBlendingMode.Saturation"/> color blending
     /// and <see cref="PixelAlphaCompositionMode.SrcIn"/> alpha composition.
     /// </summary>
-    public static PixelBlender<TPixel> SaturationSrcIn => TPixel.GetPixelTypeInfo().AlphaRepresentation == PixelAlphaRepresentation.Associated
+    public static PixelBlender<TPixel> SaturationSrcIn => PixelOperations<TPixel>.PixelInfo.AlphaRepresentation == PixelAlphaRepresentation.Associated
         ? AssociatedAlphaPixelBlenders<TPixel>.SaturationSrcIn
         : DefaultPixelBlenders<TPixel>.SaturationSrcIn;
 
@@ -866,7 +866,7 @@ public static partial class PixelBlenders<TPixel>
     /// Gets the shared blender for <see cref="PixelColorBlendingMode.Color"/> color blending
     /// and <see cref="PixelAlphaCompositionMode.SrcIn"/> alpha composition.
     /// </summary>
-    public static PixelBlender<TPixel> ColorSrcIn => TPixel.GetPixelTypeInfo().AlphaRepresentation == PixelAlphaRepresentation.Associated
+    public static PixelBlender<TPixel> ColorSrcIn => PixelOperations<TPixel>.PixelInfo.AlphaRepresentation == PixelAlphaRepresentation.Associated
         ? AssociatedAlphaPixelBlenders<TPixel>.ColorSrcIn
         : DefaultPixelBlenders<TPixel>.ColorSrcIn;
 
@@ -874,7 +874,7 @@ public static partial class PixelBlenders<TPixel>
     /// Gets the shared blender for <see cref="PixelColorBlendingMode.Luminosity"/> color blending
     /// and <see cref="PixelAlphaCompositionMode.SrcIn"/> alpha composition.
     /// </summary>
-    public static PixelBlender<TPixel> LuminositySrcIn => TPixel.GetPixelTypeInfo().AlphaRepresentation == PixelAlphaRepresentation.Associated
+    public static PixelBlender<TPixel> LuminositySrcIn => PixelOperations<TPixel>.PixelInfo.AlphaRepresentation == PixelAlphaRepresentation.Associated
         ? AssociatedAlphaPixelBlenders<TPixel>.LuminositySrcIn
         : DefaultPixelBlenders<TPixel>.LuminositySrcIn;
 
@@ -882,7 +882,7 @@ public static partial class PixelBlenders<TPixel>
     /// Gets the shared blender for <see cref="PixelColorBlendingMode.Normal"/> color blending
     /// and <see cref="PixelAlphaCompositionMode.SrcOut"/> alpha composition.
     /// </summary>
-    public static PixelBlender<TPixel> NormalSrcOut => TPixel.GetPixelTypeInfo().AlphaRepresentation == PixelAlphaRepresentation.Associated
+    public static PixelBlender<TPixel> NormalSrcOut => PixelOperations<TPixel>.PixelInfo.AlphaRepresentation == PixelAlphaRepresentation.Associated
         ? AssociatedAlphaPixelBlenders<TPixel>.NormalSrcOut
         : DefaultPixelBlenders<TPixel>.NormalSrcOut;
 
@@ -890,7 +890,7 @@ public static partial class PixelBlenders<TPixel>
     /// Gets the shared blender for <see cref="PixelColorBlendingMode.Multiply"/> color blending
     /// and <see cref="PixelAlphaCompositionMode.SrcOut"/> alpha composition.
     /// </summary>
-    public static PixelBlender<TPixel> MultiplySrcOut => TPixel.GetPixelTypeInfo().AlphaRepresentation == PixelAlphaRepresentation.Associated
+    public static PixelBlender<TPixel> MultiplySrcOut => PixelOperations<TPixel>.PixelInfo.AlphaRepresentation == PixelAlphaRepresentation.Associated
         ? AssociatedAlphaPixelBlenders<TPixel>.MultiplySrcOut
         : DefaultPixelBlenders<TPixel>.MultiplySrcOut;
 
@@ -898,7 +898,7 @@ public static partial class PixelBlenders<TPixel>
     /// Gets the shared blender for <see cref="PixelColorBlendingMode.Add"/> color blending
     /// and <see cref="PixelAlphaCompositionMode.SrcOut"/> alpha composition.
     /// </summary>
-    public static PixelBlender<TPixel> AddSrcOut => TPixel.GetPixelTypeInfo().AlphaRepresentation == PixelAlphaRepresentation.Associated
+    public static PixelBlender<TPixel> AddSrcOut => PixelOperations<TPixel>.PixelInfo.AlphaRepresentation == PixelAlphaRepresentation.Associated
         ? AssociatedAlphaPixelBlenders<TPixel>.AddSrcOut
         : DefaultPixelBlenders<TPixel>.AddSrcOut;
 
@@ -906,7 +906,7 @@ public static partial class PixelBlenders<TPixel>
     /// Gets the shared blender for <see cref="PixelColorBlendingMode.Subtract"/> color blending
     /// and <see cref="PixelAlphaCompositionMode.SrcOut"/> alpha composition.
     /// </summary>
-    public static PixelBlender<TPixel> SubtractSrcOut => TPixel.GetPixelTypeInfo().AlphaRepresentation == PixelAlphaRepresentation.Associated
+    public static PixelBlender<TPixel> SubtractSrcOut => PixelOperations<TPixel>.PixelInfo.AlphaRepresentation == PixelAlphaRepresentation.Associated
         ? AssociatedAlphaPixelBlenders<TPixel>.SubtractSrcOut
         : DefaultPixelBlenders<TPixel>.SubtractSrcOut;
 
@@ -914,7 +914,7 @@ public static partial class PixelBlenders<TPixel>
     /// Gets the shared blender for <see cref="PixelColorBlendingMode.Screen"/> color blending
     /// and <see cref="PixelAlphaCompositionMode.SrcOut"/> alpha composition.
     /// </summary>
-    public static PixelBlender<TPixel> ScreenSrcOut => TPixel.GetPixelTypeInfo().AlphaRepresentation == PixelAlphaRepresentation.Associated
+    public static PixelBlender<TPixel> ScreenSrcOut => PixelOperations<TPixel>.PixelInfo.AlphaRepresentation == PixelAlphaRepresentation.Associated
         ? AssociatedAlphaPixelBlenders<TPixel>.ScreenSrcOut
         : DefaultPixelBlenders<TPixel>.ScreenSrcOut;
 
@@ -922,7 +922,7 @@ public static partial class PixelBlenders<TPixel>
     /// Gets the shared blender for <see cref="PixelColorBlendingMode.Darken"/> color blending
     /// and <see cref="PixelAlphaCompositionMode.SrcOut"/> alpha composition.
     /// </summary>
-    public static PixelBlender<TPixel> DarkenSrcOut => TPixel.GetPixelTypeInfo().AlphaRepresentation == PixelAlphaRepresentation.Associated
+    public static PixelBlender<TPixel> DarkenSrcOut => PixelOperations<TPixel>.PixelInfo.AlphaRepresentation == PixelAlphaRepresentation.Associated
         ? AssociatedAlphaPixelBlenders<TPixel>.DarkenSrcOut
         : DefaultPixelBlenders<TPixel>.DarkenSrcOut;
 
@@ -930,7 +930,7 @@ public static partial class PixelBlenders<TPixel>
     /// Gets the shared blender for <see cref="PixelColorBlendingMode.Lighten"/> color blending
     /// and <see cref="PixelAlphaCompositionMode.SrcOut"/> alpha composition.
     /// </summary>
-    public static PixelBlender<TPixel> LightenSrcOut => TPixel.GetPixelTypeInfo().AlphaRepresentation == PixelAlphaRepresentation.Associated
+    public static PixelBlender<TPixel> LightenSrcOut => PixelOperations<TPixel>.PixelInfo.AlphaRepresentation == PixelAlphaRepresentation.Associated
         ? AssociatedAlphaPixelBlenders<TPixel>.LightenSrcOut
         : DefaultPixelBlenders<TPixel>.LightenSrcOut;
 
@@ -938,7 +938,7 @@ public static partial class PixelBlenders<TPixel>
     /// Gets the shared blender for <see cref="PixelColorBlendingMode.Overlay"/> color blending
     /// and <see cref="PixelAlphaCompositionMode.SrcOut"/> alpha composition.
     /// </summary>
-    public static PixelBlender<TPixel> OverlaySrcOut => TPixel.GetPixelTypeInfo().AlphaRepresentation == PixelAlphaRepresentation.Associated
+    public static PixelBlender<TPixel> OverlaySrcOut => PixelOperations<TPixel>.PixelInfo.AlphaRepresentation == PixelAlphaRepresentation.Associated
         ? AssociatedAlphaPixelBlenders<TPixel>.OverlaySrcOut
         : DefaultPixelBlenders<TPixel>.OverlaySrcOut;
 
@@ -946,7 +946,7 @@ public static partial class PixelBlenders<TPixel>
     /// Gets the shared blender for <see cref="PixelColorBlendingMode.HardLight"/> color blending
     /// and <see cref="PixelAlphaCompositionMode.SrcOut"/> alpha composition.
     /// </summary>
-    public static PixelBlender<TPixel> HardLightSrcOut => TPixel.GetPixelTypeInfo().AlphaRepresentation == PixelAlphaRepresentation.Associated
+    public static PixelBlender<TPixel> HardLightSrcOut => PixelOperations<TPixel>.PixelInfo.AlphaRepresentation == PixelAlphaRepresentation.Associated
         ? AssociatedAlphaPixelBlenders<TPixel>.HardLightSrcOut
         : DefaultPixelBlenders<TPixel>.HardLightSrcOut;
 
@@ -954,7 +954,7 @@ public static partial class PixelBlenders<TPixel>
     /// Gets the shared blender for <see cref="PixelColorBlendingMode.ColorDodge"/> color blending
     /// and <see cref="PixelAlphaCompositionMode.SrcOut"/> alpha composition.
     /// </summary>
-    public static PixelBlender<TPixel> ColorDodgeSrcOut => TPixel.GetPixelTypeInfo().AlphaRepresentation == PixelAlphaRepresentation.Associated
+    public static PixelBlender<TPixel> ColorDodgeSrcOut => PixelOperations<TPixel>.PixelInfo.AlphaRepresentation == PixelAlphaRepresentation.Associated
         ? AssociatedAlphaPixelBlenders<TPixel>.ColorDodgeSrcOut
         : DefaultPixelBlenders<TPixel>.ColorDodgeSrcOut;
 
@@ -962,7 +962,7 @@ public static partial class PixelBlenders<TPixel>
     /// Gets the shared blender for <see cref="PixelColorBlendingMode.ColorBurn"/> color blending
     /// and <see cref="PixelAlphaCompositionMode.SrcOut"/> alpha composition.
     /// </summary>
-    public static PixelBlender<TPixel> ColorBurnSrcOut => TPixel.GetPixelTypeInfo().AlphaRepresentation == PixelAlphaRepresentation.Associated
+    public static PixelBlender<TPixel> ColorBurnSrcOut => PixelOperations<TPixel>.PixelInfo.AlphaRepresentation == PixelAlphaRepresentation.Associated
         ? AssociatedAlphaPixelBlenders<TPixel>.ColorBurnSrcOut
         : DefaultPixelBlenders<TPixel>.ColorBurnSrcOut;
 
@@ -970,7 +970,7 @@ public static partial class PixelBlenders<TPixel>
     /// Gets the shared blender for <see cref="PixelColorBlendingMode.SoftLight"/> color blending
     /// and <see cref="PixelAlphaCompositionMode.SrcOut"/> alpha composition.
     /// </summary>
-    public static PixelBlender<TPixel> SoftLightSrcOut => TPixel.GetPixelTypeInfo().AlphaRepresentation == PixelAlphaRepresentation.Associated
+    public static PixelBlender<TPixel> SoftLightSrcOut => PixelOperations<TPixel>.PixelInfo.AlphaRepresentation == PixelAlphaRepresentation.Associated
         ? AssociatedAlphaPixelBlenders<TPixel>.SoftLightSrcOut
         : DefaultPixelBlenders<TPixel>.SoftLightSrcOut;
 
@@ -978,7 +978,7 @@ public static partial class PixelBlenders<TPixel>
     /// Gets the shared blender for <see cref="PixelColorBlendingMode.Difference"/> color blending
     /// and <see cref="PixelAlphaCompositionMode.SrcOut"/> alpha composition.
     /// </summary>
-    public static PixelBlender<TPixel> DifferenceSrcOut => TPixel.GetPixelTypeInfo().AlphaRepresentation == PixelAlphaRepresentation.Associated
+    public static PixelBlender<TPixel> DifferenceSrcOut => PixelOperations<TPixel>.PixelInfo.AlphaRepresentation == PixelAlphaRepresentation.Associated
         ? AssociatedAlphaPixelBlenders<TPixel>.DifferenceSrcOut
         : DefaultPixelBlenders<TPixel>.DifferenceSrcOut;
 
@@ -986,7 +986,7 @@ public static partial class PixelBlenders<TPixel>
     /// Gets the shared blender for <see cref="PixelColorBlendingMode.Exclusion"/> color blending
     /// and <see cref="PixelAlphaCompositionMode.SrcOut"/> alpha composition.
     /// </summary>
-    public static PixelBlender<TPixel> ExclusionSrcOut => TPixel.GetPixelTypeInfo().AlphaRepresentation == PixelAlphaRepresentation.Associated
+    public static PixelBlender<TPixel> ExclusionSrcOut => PixelOperations<TPixel>.PixelInfo.AlphaRepresentation == PixelAlphaRepresentation.Associated
         ? AssociatedAlphaPixelBlenders<TPixel>.ExclusionSrcOut
         : DefaultPixelBlenders<TPixel>.ExclusionSrcOut;
 
@@ -994,7 +994,7 @@ public static partial class PixelBlenders<TPixel>
     /// Gets the shared blender for <see cref="PixelColorBlendingMode.Hue"/> color blending
     /// and <see cref="PixelAlphaCompositionMode.SrcOut"/> alpha composition.
     /// </summary>
-    public static PixelBlender<TPixel> HueSrcOut => TPixel.GetPixelTypeInfo().AlphaRepresentation == PixelAlphaRepresentation.Associated
+    public static PixelBlender<TPixel> HueSrcOut => PixelOperations<TPixel>.PixelInfo.AlphaRepresentation == PixelAlphaRepresentation.Associated
         ? AssociatedAlphaPixelBlenders<TPixel>.HueSrcOut
         : DefaultPixelBlenders<TPixel>.HueSrcOut;
 
@@ -1002,7 +1002,7 @@ public static partial class PixelBlenders<TPixel>
     /// Gets the shared blender for <see cref="PixelColorBlendingMode.Saturation"/> color blending
     /// and <see cref="PixelAlphaCompositionMode.SrcOut"/> alpha composition.
     /// </summary>
-    public static PixelBlender<TPixel> SaturationSrcOut => TPixel.GetPixelTypeInfo().AlphaRepresentation == PixelAlphaRepresentation.Associated
+    public static PixelBlender<TPixel> SaturationSrcOut => PixelOperations<TPixel>.PixelInfo.AlphaRepresentation == PixelAlphaRepresentation.Associated
         ? AssociatedAlphaPixelBlenders<TPixel>.SaturationSrcOut
         : DefaultPixelBlenders<TPixel>.SaturationSrcOut;
 
@@ -1010,7 +1010,7 @@ public static partial class PixelBlenders<TPixel>
     /// Gets the shared blender for <see cref="PixelColorBlendingMode.Color"/> color blending
     /// and <see cref="PixelAlphaCompositionMode.SrcOut"/> alpha composition.
     /// </summary>
-    public static PixelBlender<TPixel> ColorSrcOut => TPixel.GetPixelTypeInfo().AlphaRepresentation == PixelAlphaRepresentation.Associated
+    public static PixelBlender<TPixel> ColorSrcOut => PixelOperations<TPixel>.PixelInfo.AlphaRepresentation == PixelAlphaRepresentation.Associated
         ? AssociatedAlphaPixelBlenders<TPixel>.ColorSrcOut
         : DefaultPixelBlenders<TPixel>.ColorSrcOut;
 
@@ -1018,7 +1018,7 @@ public static partial class PixelBlenders<TPixel>
     /// Gets the shared blender for <see cref="PixelColorBlendingMode.Luminosity"/> color blending
     /// and <see cref="PixelAlphaCompositionMode.SrcOut"/> alpha composition.
     /// </summary>
-    public static PixelBlender<TPixel> LuminositySrcOut => TPixel.GetPixelTypeInfo().AlphaRepresentation == PixelAlphaRepresentation.Associated
+    public static PixelBlender<TPixel> LuminositySrcOut => PixelOperations<TPixel>.PixelInfo.AlphaRepresentation == PixelAlphaRepresentation.Associated
         ? AssociatedAlphaPixelBlenders<TPixel>.LuminositySrcOut
         : DefaultPixelBlenders<TPixel>.LuminositySrcOut;
 
@@ -1026,7 +1026,7 @@ public static partial class PixelBlenders<TPixel>
     /// Gets the shared blender for <see cref="PixelColorBlendingMode.Normal"/> color blending
     /// and <see cref="PixelAlphaCompositionMode.Dest"/> alpha composition.
     /// </summary>
-    public static PixelBlender<TPixel> NormalDest => TPixel.GetPixelTypeInfo().AlphaRepresentation == PixelAlphaRepresentation.Associated
+    public static PixelBlender<TPixel> NormalDest => PixelOperations<TPixel>.PixelInfo.AlphaRepresentation == PixelAlphaRepresentation.Associated
         ? AssociatedAlphaPixelBlenders<TPixel>.NormalDest
         : DefaultPixelBlenders<TPixel>.NormalDest;
 
@@ -1034,7 +1034,7 @@ public static partial class PixelBlenders<TPixel>
     /// Gets the shared blender for <see cref="PixelColorBlendingMode.Multiply"/> color blending
     /// and <see cref="PixelAlphaCompositionMode.Dest"/> alpha composition.
     /// </summary>
-    public static PixelBlender<TPixel> MultiplyDest => TPixel.GetPixelTypeInfo().AlphaRepresentation == PixelAlphaRepresentation.Associated
+    public static PixelBlender<TPixel> MultiplyDest => PixelOperations<TPixel>.PixelInfo.AlphaRepresentation == PixelAlphaRepresentation.Associated
         ? AssociatedAlphaPixelBlenders<TPixel>.MultiplyDest
         : DefaultPixelBlenders<TPixel>.MultiplyDest;
 
@@ -1042,7 +1042,7 @@ public static partial class PixelBlenders<TPixel>
     /// Gets the shared blender for <see cref="PixelColorBlendingMode.Add"/> color blending
     /// and <see cref="PixelAlphaCompositionMode.Dest"/> alpha composition.
     /// </summary>
-    public static PixelBlender<TPixel> AddDest => TPixel.GetPixelTypeInfo().AlphaRepresentation == PixelAlphaRepresentation.Associated
+    public static PixelBlender<TPixel> AddDest => PixelOperations<TPixel>.PixelInfo.AlphaRepresentation == PixelAlphaRepresentation.Associated
         ? AssociatedAlphaPixelBlenders<TPixel>.AddDest
         : DefaultPixelBlenders<TPixel>.AddDest;
 
@@ -1050,7 +1050,7 @@ public static partial class PixelBlenders<TPixel>
     /// Gets the shared blender for <see cref="PixelColorBlendingMode.Subtract"/> color blending
     /// and <see cref="PixelAlphaCompositionMode.Dest"/> alpha composition.
     /// </summary>
-    public static PixelBlender<TPixel> SubtractDest => TPixel.GetPixelTypeInfo().AlphaRepresentation == PixelAlphaRepresentation.Associated
+    public static PixelBlender<TPixel> SubtractDest => PixelOperations<TPixel>.PixelInfo.AlphaRepresentation == PixelAlphaRepresentation.Associated
         ? AssociatedAlphaPixelBlenders<TPixel>.SubtractDest
         : DefaultPixelBlenders<TPixel>.SubtractDest;
 
@@ -1058,7 +1058,7 @@ public static partial class PixelBlenders<TPixel>
     /// Gets the shared blender for <see cref="PixelColorBlendingMode.Screen"/> color blending
     /// and <see cref="PixelAlphaCompositionMode.Dest"/> alpha composition.
     /// </summary>
-    public static PixelBlender<TPixel> ScreenDest => TPixel.GetPixelTypeInfo().AlphaRepresentation == PixelAlphaRepresentation.Associated
+    public static PixelBlender<TPixel> ScreenDest => PixelOperations<TPixel>.PixelInfo.AlphaRepresentation == PixelAlphaRepresentation.Associated
         ? AssociatedAlphaPixelBlenders<TPixel>.ScreenDest
         : DefaultPixelBlenders<TPixel>.ScreenDest;
 
@@ -1066,7 +1066,7 @@ public static partial class PixelBlenders<TPixel>
     /// Gets the shared blender for <see cref="PixelColorBlendingMode.Darken"/> color blending
     /// and <see cref="PixelAlphaCompositionMode.Dest"/> alpha composition.
     /// </summary>
-    public static PixelBlender<TPixel> DarkenDest => TPixel.GetPixelTypeInfo().AlphaRepresentation == PixelAlphaRepresentation.Associated
+    public static PixelBlender<TPixel> DarkenDest => PixelOperations<TPixel>.PixelInfo.AlphaRepresentation == PixelAlphaRepresentation.Associated
         ? AssociatedAlphaPixelBlenders<TPixel>.DarkenDest
         : DefaultPixelBlenders<TPixel>.DarkenDest;
 
@@ -1074,7 +1074,7 @@ public static partial class PixelBlenders<TPixel>
     /// Gets the shared blender for <see cref="PixelColorBlendingMode.Lighten"/> color blending
     /// and <see cref="PixelAlphaCompositionMode.Dest"/> alpha composition.
     /// </summary>
-    public static PixelBlender<TPixel> LightenDest => TPixel.GetPixelTypeInfo().AlphaRepresentation == PixelAlphaRepresentation.Associated
+    public static PixelBlender<TPixel> LightenDest => PixelOperations<TPixel>.PixelInfo.AlphaRepresentation == PixelAlphaRepresentation.Associated
         ? AssociatedAlphaPixelBlenders<TPixel>.LightenDest
         : DefaultPixelBlenders<TPixel>.LightenDest;
 
@@ -1082,7 +1082,7 @@ public static partial class PixelBlenders<TPixel>
     /// Gets the shared blender for <see cref="PixelColorBlendingMode.Overlay"/> color blending
     /// and <see cref="PixelAlphaCompositionMode.Dest"/> alpha composition.
     /// </summary>
-    public static PixelBlender<TPixel> OverlayDest => TPixel.GetPixelTypeInfo().AlphaRepresentation == PixelAlphaRepresentation.Associated
+    public static PixelBlender<TPixel> OverlayDest => PixelOperations<TPixel>.PixelInfo.AlphaRepresentation == PixelAlphaRepresentation.Associated
         ? AssociatedAlphaPixelBlenders<TPixel>.OverlayDest
         : DefaultPixelBlenders<TPixel>.OverlayDest;
 
@@ -1090,7 +1090,7 @@ public static partial class PixelBlenders<TPixel>
     /// Gets the shared blender for <see cref="PixelColorBlendingMode.HardLight"/> color blending
     /// and <see cref="PixelAlphaCompositionMode.Dest"/> alpha composition.
     /// </summary>
-    public static PixelBlender<TPixel> HardLightDest => TPixel.GetPixelTypeInfo().AlphaRepresentation == PixelAlphaRepresentation.Associated
+    public static PixelBlender<TPixel> HardLightDest => PixelOperations<TPixel>.PixelInfo.AlphaRepresentation == PixelAlphaRepresentation.Associated
         ? AssociatedAlphaPixelBlenders<TPixel>.HardLightDest
         : DefaultPixelBlenders<TPixel>.HardLightDest;
 
@@ -1098,7 +1098,7 @@ public static partial class PixelBlenders<TPixel>
     /// Gets the shared blender for <see cref="PixelColorBlendingMode.ColorDodge"/> color blending
     /// and <see cref="PixelAlphaCompositionMode.Dest"/> alpha composition.
     /// </summary>
-    public static PixelBlender<TPixel> ColorDodgeDest => TPixel.GetPixelTypeInfo().AlphaRepresentation == PixelAlphaRepresentation.Associated
+    public static PixelBlender<TPixel> ColorDodgeDest => PixelOperations<TPixel>.PixelInfo.AlphaRepresentation == PixelAlphaRepresentation.Associated
         ? AssociatedAlphaPixelBlenders<TPixel>.ColorDodgeDest
         : DefaultPixelBlenders<TPixel>.ColorDodgeDest;
 
@@ -1106,7 +1106,7 @@ public static partial class PixelBlenders<TPixel>
     /// Gets the shared blender for <see cref="PixelColorBlendingMode.ColorBurn"/> color blending
     /// and <see cref="PixelAlphaCompositionMode.Dest"/> alpha composition.
     /// </summary>
-    public static PixelBlender<TPixel> ColorBurnDest => TPixel.GetPixelTypeInfo().AlphaRepresentation == PixelAlphaRepresentation.Associated
+    public static PixelBlender<TPixel> ColorBurnDest => PixelOperations<TPixel>.PixelInfo.AlphaRepresentation == PixelAlphaRepresentation.Associated
         ? AssociatedAlphaPixelBlenders<TPixel>.ColorBurnDest
         : DefaultPixelBlenders<TPixel>.ColorBurnDest;
 
@@ -1114,7 +1114,7 @@ public static partial class PixelBlenders<TPixel>
     /// Gets the shared blender for <see cref="PixelColorBlendingMode.SoftLight"/> color blending
     /// and <see cref="PixelAlphaCompositionMode.Dest"/> alpha composition.
     /// </summary>
-    public static PixelBlender<TPixel> SoftLightDest => TPixel.GetPixelTypeInfo().AlphaRepresentation == PixelAlphaRepresentation.Associated
+    public static PixelBlender<TPixel> SoftLightDest => PixelOperations<TPixel>.PixelInfo.AlphaRepresentation == PixelAlphaRepresentation.Associated
         ? AssociatedAlphaPixelBlenders<TPixel>.SoftLightDest
         : DefaultPixelBlenders<TPixel>.SoftLightDest;
 
@@ -1122,7 +1122,7 @@ public static partial class PixelBlenders<TPixel>
     /// Gets the shared blender for <see cref="PixelColorBlendingMode.Difference"/> color blending
     /// and <see cref="PixelAlphaCompositionMode.Dest"/> alpha composition.
     /// </summary>
-    public static PixelBlender<TPixel> DifferenceDest => TPixel.GetPixelTypeInfo().AlphaRepresentation == PixelAlphaRepresentation.Associated
+    public static PixelBlender<TPixel> DifferenceDest => PixelOperations<TPixel>.PixelInfo.AlphaRepresentation == PixelAlphaRepresentation.Associated
         ? AssociatedAlphaPixelBlenders<TPixel>.DifferenceDest
         : DefaultPixelBlenders<TPixel>.DifferenceDest;
 
@@ -1130,7 +1130,7 @@ public static partial class PixelBlenders<TPixel>
     /// Gets the shared blender for <see cref="PixelColorBlendingMode.Exclusion"/> color blending
     /// and <see cref="PixelAlphaCompositionMode.Dest"/> alpha composition.
     /// </summary>
-    public static PixelBlender<TPixel> ExclusionDest => TPixel.GetPixelTypeInfo().AlphaRepresentation == PixelAlphaRepresentation.Associated
+    public static PixelBlender<TPixel> ExclusionDest => PixelOperations<TPixel>.PixelInfo.AlphaRepresentation == PixelAlphaRepresentation.Associated
         ? AssociatedAlphaPixelBlenders<TPixel>.ExclusionDest
         : DefaultPixelBlenders<TPixel>.ExclusionDest;
 
@@ -1138,7 +1138,7 @@ public static partial class PixelBlenders<TPixel>
     /// Gets the shared blender for <see cref="PixelColorBlendingMode.Hue"/> color blending
     /// and <see cref="PixelAlphaCompositionMode.Dest"/> alpha composition.
     /// </summary>
-    public static PixelBlender<TPixel> HueDest => TPixel.GetPixelTypeInfo().AlphaRepresentation == PixelAlphaRepresentation.Associated
+    public static PixelBlender<TPixel> HueDest => PixelOperations<TPixel>.PixelInfo.AlphaRepresentation == PixelAlphaRepresentation.Associated
         ? AssociatedAlphaPixelBlenders<TPixel>.HueDest
         : DefaultPixelBlenders<TPixel>.HueDest;
 
@@ -1146,7 +1146,7 @@ public static partial class PixelBlenders<TPixel>
     /// Gets the shared blender for <see cref="PixelColorBlendingMode.Saturation"/> color blending
     /// and <see cref="PixelAlphaCompositionMode.Dest"/> alpha composition.
     /// </summary>
-    public static PixelBlender<TPixel> SaturationDest => TPixel.GetPixelTypeInfo().AlphaRepresentation == PixelAlphaRepresentation.Associated
+    public static PixelBlender<TPixel> SaturationDest => PixelOperations<TPixel>.PixelInfo.AlphaRepresentation == PixelAlphaRepresentation.Associated
         ? AssociatedAlphaPixelBlenders<TPixel>.SaturationDest
         : DefaultPixelBlenders<TPixel>.SaturationDest;
 
@@ -1154,7 +1154,7 @@ public static partial class PixelBlenders<TPixel>
     /// Gets the shared blender for <see cref="PixelColorBlendingMode.Color"/> color blending
     /// and <see cref="PixelAlphaCompositionMode.Dest"/> alpha composition.
     /// </summary>
-    public static PixelBlender<TPixel> ColorDest => TPixel.GetPixelTypeInfo().AlphaRepresentation == PixelAlphaRepresentation.Associated
+    public static PixelBlender<TPixel> ColorDest => PixelOperations<TPixel>.PixelInfo.AlphaRepresentation == PixelAlphaRepresentation.Associated
         ? AssociatedAlphaPixelBlenders<TPixel>.ColorDest
         : DefaultPixelBlenders<TPixel>.ColorDest;
 
@@ -1162,7 +1162,7 @@ public static partial class PixelBlenders<TPixel>
     /// Gets the shared blender for <see cref="PixelColorBlendingMode.Luminosity"/> color blending
     /// and <see cref="PixelAlphaCompositionMode.Dest"/> alpha composition.
     /// </summary>
-    public static PixelBlender<TPixel> LuminosityDest => TPixel.GetPixelTypeInfo().AlphaRepresentation == PixelAlphaRepresentation.Associated
+    public static PixelBlender<TPixel> LuminosityDest => PixelOperations<TPixel>.PixelInfo.AlphaRepresentation == PixelAlphaRepresentation.Associated
         ? AssociatedAlphaPixelBlenders<TPixel>.LuminosityDest
         : DefaultPixelBlenders<TPixel>.LuminosityDest;
 
@@ -1170,7 +1170,7 @@ public static partial class PixelBlenders<TPixel>
     /// Gets the shared blender for <see cref="PixelColorBlendingMode.Normal"/> color blending
     /// and <see cref="PixelAlphaCompositionMode.DestAtop"/> alpha composition.
     /// </summary>
-    public static PixelBlender<TPixel> NormalDestAtop => TPixel.GetPixelTypeInfo().AlphaRepresentation == PixelAlphaRepresentation.Associated
+    public static PixelBlender<TPixel> NormalDestAtop => PixelOperations<TPixel>.PixelInfo.AlphaRepresentation == PixelAlphaRepresentation.Associated
         ? AssociatedAlphaPixelBlenders<TPixel>.NormalDestAtop
         : DefaultPixelBlenders<TPixel>.NormalDestAtop;
 
@@ -1178,7 +1178,7 @@ public static partial class PixelBlenders<TPixel>
     /// Gets the shared blender for <see cref="PixelColorBlendingMode.Multiply"/> color blending
     /// and <see cref="PixelAlphaCompositionMode.DestAtop"/> alpha composition.
     /// </summary>
-    public static PixelBlender<TPixel> MultiplyDestAtop => TPixel.GetPixelTypeInfo().AlphaRepresentation == PixelAlphaRepresentation.Associated
+    public static PixelBlender<TPixel> MultiplyDestAtop => PixelOperations<TPixel>.PixelInfo.AlphaRepresentation == PixelAlphaRepresentation.Associated
         ? AssociatedAlphaPixelBlenders<TPixel>.MultiplyDestAtop
         : DefaultPixelBlenders<TPixel>.MultiplyDestAtop;
 
@@ -1186,7 +1186,7 @@ public static partial class PixelBlenders<TPixel>
     /// Gets the shared blender for <see cref="PixelColorBlendingMode.Add"/> color blending
     /// and <see cref="PixelAlphaCompositionMode.DestAtop"/> alpha composition.
     /// </summary>
-    public static PixelBlender<TPixel> AddDestAtop => TPixel.GetPixelTypeInfo().AlphaRepresentation == PixelAlphaRepresentation.Associated
+    public static PixelBlender<TPixel> AddDestAtop => PixelOperations<TPixel>.PixelInfo.AlphaRepresentation == PixelAlphaRepresentation.Associated
         ? AssociatedAlphaPixelBlenders<TPixel>.AddDestAtop
         : DefaultPixelBlenders<TPixel>.AddDestAtop;
 
@@ -1194,7 +1194,7 @@ public static partial class PixelBlenders<TPixel>
     /// Gets the shared blender for <see cref="PixelColorBlendingMode.Subtract"/> color blending
     /// and <see cref="PixelAlphaCompositionMode.DestAtop"/> alpha composition.
     /// </summary>
-    public static PixelBlender<TPixel> SubtractDestAtop => TPixel.GetPixelTypeInfo().AlphaRepresentation == PixelAlphaRepresentation.Associated
+    public static PixelBlender<TPixel> SubtractDestAtop => PixelOperations<TPixel>.PixelInfo.AlphaRepresentation == PixelAlphaRepresentation.Associated
         ? AssociatedAlphaPixelBlenders<TPixel>.SubtractDestAtop
         : DefaultPixelBlenders<TPixel>.SubtractDestAtop;
 
@@ -1202,7 +1202,7 @@ public static partial class PixelBlenders<TPixel>
     /// Gets the shared blender for <see cref="PixelColorBlendingMode.Screen"/> color blending
     /// and <see cref="PixelAlphaCompositionMode.DestAtop"/> alpha composition.
     /// </summary>
-    public static PixelBlender<TPixel> ScreenDestAtop => TPixel.GetPixelTypeInfo().AlphaRepresentation == PixelAlphaRepresentation.Associated
+    public static PixelBlender<TPixel> ScreenDestAtop => PixelOperations<TPixel>.PixelInfo.AlphaRepresentation == PixelAlphaRepresentation.Associated
         ? AssociatedAlphaPixelBlenders<TPixel>.ScreenDestAtop
         : DefaultPixelBlenders<TPixel>.ScreenDestAtop;
 
@@ -1210,7 +1210,7 @@ public static partial class PixelBlenders<TPixel>
     /// Gets the shared blender for <see cref="PixelColorBlendingMode.Darken"/> color blending
     /// and <see cref="PixelAlphaCompositionMode.DestAtop"/> alpha composition.
     /// </summary>
-    public static PixelBlender<TPixel> DarkenDestAtop => TPixel.GetPixelTypeInfo().AlphaRepresentation == PixelAlphaRepresentation.Associated
+    public static PixelBlender<TPixel> DarkenDestAtop => PixelOperations<TPixel>.PixelInfo.AlphaRepresentation == PixelAlphaRepresentation.Associated
         ? AssociatedAlphaPixelBlenders<TPixel>.DarkenDestAtop
         : DefaultPixelBlenders<TPixel>.DarkenDestAtop;
 
@@ -1218,7 +1218,7 @@ public static partial class PixelBlenders<TPixel>
     /// Gets the shared blender for <see cref="PixelColorBlendingMode.Lighten"/> color blending
     /// and <see cref="PixelAlphaCompositionMode.DestAtop"/> alpha composition.
     /// </summary>
-    public static PixelBlender<TPixel> LightenDestAtop => TPixel.GetPixelTypeInfo().AlphaRepresentation == PixelAlphaRepresentation.Associated
+    public static PixelBlender<TPixel> LightenDestAtop => PixelOperations<TPixel>.PixelInfo.AlphaRepresentation == PixelAlphaRepresentation.Associated
         ? AssociatedAlphaPixelBlenders<TPixel>.LightenDestAtop
         : DefaultPixelBlenders<TPixel>.LightenDestAtop;
 
@@ -1226,7 +1226,7 @@ public static partial class PixelBlenders<TPixel>
     /// Gets the shared blender for <see cref="PixelColorBlendingMode.Overlay"/> color blending
     /// and <see cref="PixelAlphaCompositionMode.DestAtop"/> alpha composition.
     /// </summary>
-    public static PixelBlender<TPixel> OverlayDestAtop => TPixel.GetPixelTypeInfo().AlphaRepresentation == PixelAlphaRepresentation.Associated
+    public static PixelBlender<TPixel> OverlayDestAtop => PixelOperations<TPixel>.PixelInfo.AlphaRepresentation == PixelAlphaRepresentation.Associated
         ? AssociatedAlphaPixelBlenders<TPixel>.OverlayDestAtop
         : DefaultPixelBlenders<TPixel>.OverlayDestAtop;
 
@@ -1234,7 +1234,7 @@ public static partial class PixelBlenders<TPixel>
     /// Gets the shared blender for <see cref="PixelColorBlendingMode.HardLight"/> color blending
     /// and <see cref="PixelAlphaCompositionMode.DestAtop"/> alpha composition.
     /// </summary>
-    public static PixelBlender<TPixel> HardLightDestAtop => TPixel.GetPixelTypeInfo().AlphaRepresentation == PixelAlphaRepresentation.Associated
+    public static PixelBlender<TPixel> HardLightDestAtop => PixelOperations<TPixel>.PixelInfo.AlphaRepresentation == PixelAlphaRepresentation.Associated
         ? AssociatedAlphaPixelBlenders<TPixel>.HardLightDestAtop
         : DefaultPixelBlenders<TPixel>.HardLightDestAtop;
 
@@ -1242,7 +1242,7 @@ public static partial class PixelBlenders<TPixel>
     /// Gets the shared blender for <see cref="PixelColorBlendingMode.ColorDodge"/> color blending
     /// and <see cref="PixelAlphaCompositionMode.DestAtop"/> alpha composition.
     /// </summary>
-    public static PixelBlender<TPixel> ColorDodgeDestAtop => TPixel.GetPixelTypeInfo().AlphaRepresentation == PixelAlphaRepresentation.Associated
+    public static PixelBlender<TPixel> ColorDodgeDestAtop => PixelOperations<TPixel>.PixelInfo.AlphaRepresentation == PixelAlphaRepresentation.Associated
         ? AssociatedAlphaPixelBlenders<TPixel>.ColorDodgeDestAtop
         : DefaultPixelBlenders<TPixel>.ColorDodgeDestAtop;
 
@@ -1250,7 +1250,7 @@ public static partial class PixelBlenders<TPixel>
     /// Gets the shared blender for <see cref="PixelColorBlendingMode.ColorBurn"/> color blending
     /// and <see cref="PixelAlphaCompositionMode.DestAtop"/> alpha composition.
     /// </summary>
-    public static PixelBlender<TPixel> ColorBurnDestAtop => TPixel.GetPixelTypeInfo().AlphaRepresentation == PixelAlphaRepresentation.Associated
+    public static PixelBlender<TPixel> ColorBurnDestAtop => PixelOperations<TPixel>.PixelInfo.AlphaRepresentation == PixelAlphaRepresentation.Associated
         ? AssociatedAlphaPixelBlenders<TPixel>.ColorBurnDestAtop
         : DefaultPixelBlenders<TPixel>.ColorBurnDestAtop;
 
@@ -1258,7 +1258,7 @@ public static partial class PixelBlenders<TPixel>
     /// Gets the shared blender for <see cref="PixelColorBlendingMode.SoftLight"/> color blending
     /// and <see cref="PixelAlphaCompositionMode.DestAtop"/> alpha composition.
     /// </summary>
-    public static PixelBlender<TPixel> SoftLightDestAtop => TPixel.GetPixelTypeInfo().AlphaRepresentation == PixelAlphaRepresentation.Associated
+    public static PixelBlender<TPixel> SoftLightDestAtop => PixelOperations<TPixel>.PixelInfo.AlphaRepresentation == PixelAlphaRepresentation.Associated
         ? AssociatedAlphaPixelBlenders<TPixel>.SoftLightDestAtop
         : DefaultPixelBlenders<TPixel>.SoftLightDestAtop;
 
@@ -1266,7 +1266,7 @@ public static partial class PixelBlenders<TPixel>
     /// Gets the shared blender for <see cref="PixelColorBlendingMode.Difference"/> color blending
     /// and <see cref="PixelAlphaCompositionMode.DestAtop"/> alpha composition.
     /// </summary>
-    public static PixelBlender<TPixel> DifferenceDestAtop => TPixel.GetPixelTypeInfo().AlphaRepresentation == PixelAlphaRepresentation.Associated
+    public static PixelBlender<TPixel> DifferenceDestAtop => PixelOperations<TPixel>.PixelInfo.AlphaRepresentation == PixelAlphaRepresentation.Associated
         ? AssociatedAlphaPixelBlenders<TPixel>.DifferenceDestAtop
         : DefaultPixelBlenders<TPixel>.DifferenceDestAtop;
 
@@ -1274,7 +1274,7 @@ public static partial class PixelBlenders<TPixel>
     /// Gets the shared blender for <see cref="PixelColorBlendingMode.Exclusion"/> color blending
     /// and <see cref="PixelAlphaCompositionMode.DestAtop"/> alpha composition.
     /// </summary>
-    public static PixelBlender<TPixel> ExclusionDestAtop => TPixel.GetPixelTypeInfo().AlphaRepresentation == PixelAlphaRepresentation.Associated
+    public static PixelBlender<TPixel> ExclusionDestAtop => PixelOperations<TPixel>.PixelInfo.AlphaRepresentation == PixelAlphaRepresentation.Associated
         ? AssociatedAlphaPixelBlenders<TPixel>.ExclusionDestAtop
         : DefaultPixelBlenders<TPixel>.ExclusionDestAtop;
 
@@ -1282,7 +1282,7 @@ public static partial class PixelBlenders<TPixel>
     /// Gets the shared blender for <see cref="PixelColorBlendingMode.Hue"/> color blending
     /// and <see cref="PixelAlphaCompositionMode.DestAtop"/> alpha composition.
     /// </summary>
-    public static PixelBlender<TPixel> HueDestAtop => TPixel.GetPixelTypeInfo().AlphaRepresentation == PixelAlphaRepresentation.Associated
+    public static PixelBlender<TPixel> HueDestAtop => PixelOperations<TPixel>.PixelInfo.AlphaRepresentation == PixelAlphaRepresentation.Associated
         ? AssociatedAlphaPixelBlenders<TPixel>.HueDestAtop
         : DefaultPixelBlenders<TPixel>.HueDestAtop;
 
@@ -1290,7 +1290,7 @@ public static partial class PixelBlenders<TPixel>
     /// Gets the shared blender for <see cref="PixelColorBlendingMode.Saturation"/> color blending
     /// and <see cref="PixelAlphaCompositionMode.DestAtop"/> alpha composition.
     /// </summary>
-    public static PixelBlender<TPixel> SaturationDestAtop => TPixel.GetPixelTypeInfo().AlphaRepresentation == PixelAlphaRepresentation.Associated
+    public static PixelBlender<TPixel> SaturationDestAtop => PixelOperations<TPixel>.PixelInfo.AlphaRepresentation == PixelAlphaRepresentation.Associated
         ? AssociatedAlphaPixelBlenders<TPixel>.SaturationDestAtop
         : DefaultPixelBlenders<TPixel>.SaturationDestAtop;
 
@@ -1298,7 +1298,7 @@ public static partial class PixelBlenders<TPixel>
     /// Gets the shared blender for <see cref="PixelColorBlendingMode.Color"/> color blending
     /// and <see cref="PixelAlphaCompositionMode.DestAtop"/> alpha composition.
     /// </summary>
-    public static PixelBlender<TPixel> ColorDestAtop => TPixel.GetPixelTypeInfo().AlphaRepresentation == PixelAlphaRepresentation.Associated
+    public static PixelBlender<TPixel> ColorDestAtop => PixelOperations<TPixel>.PixelInfo.AlphaRepresentation == PixelAlphaRepresentation.Associated
         ? AssociatedAlphaPixelBlenders<TPixel>.ColorDestAtop
         : DefaultPixelBlenders<TPixel>.ColorDestAtop;
 
@@ -1306,7 +1306,7 @@ public static partial class PixelBlenders<TPixel>
     /// Gets the shared blender for <see cref="PixelColorBlendingMode.Luminosity"/> color blending
     /// and <see cref="PixelAlphaCompositionMode.DestAtop"/> alpha composition.
     /// </summary>
-    public static PixelBlender<TPixel> LuminosityDestAtop => TPixel.GetPixelTypeInfo().AlphaRepresentation == PixelAlphaRepresentation.Associated
+    public static PixelBlender<TPixel> LuminosityDestAtop => PixelOperations<TPixel>.PixelInfo.AlphaRepresentation == PixelAlphaRepresentation.Associated
         ? AssociatedAlphaPixelBlenders<TPixel>.LuminosityDestAtop
         : DefaultPixelBlenders<TPixel>.LuminosityDestAtop;
 
@@ -1314,7 +1314,7 @@ public static partial class PixelBlenders<TPixel>
     /// Gets the shared blender for <see cref="PixelColorBlendingMode.Normal"/> color blending
     /// and <see cref="PixelAlphaCompositionMode.DestOver"/> alpha composition.
     /// </summary>
-    public static PixelBlender<TPixel> NormalDestOver => TPixel.GetPixelTypeInfo().AlphaRepresentation == PixelAlphaRepresentation.Associated
+    public static PixelBlender<TPixel> NormalDestOver => PixelOperations<TPixel>.PixelInfo.AlphaRepresentation == PixelAlphaRepresentation.Associated
         ? AssociatedAlphaPixelBlenders<TPixel>.NormalDestOver
         : DefaultPixelBlenders<TPixel>.NormalDestOver;
 
@@ -1322,7 +1322,7 @@ public static partial class PixelBlenders<TPixel>
     /// Gets the shared blender for <see cref="PixelColorBlendingMode.Multiply"/> color blending
     /// and <see cref="PixelAlphaCompositionMode.DestOver"/> alpha composition.
     /// </summary>
-    public static PixelBlender<TPixel> MultiplyDestOver => TPixel.GetPixelTypeInfo().AlphaRepresentation == PixelAlphaRepresentation.Associated
+    public static PixelBlender<TPixel> MultiplyDestOver => PixelOperations<TPixel>.PixelInfo.AlphaRepresentation == PixelAlphaRepresentation.Associated
         ? AssociatedAlphaPixelBlenders<TPixel>.MultiplyDestOver
         : DefaultPixelBlenders<TPixel>.MultiplyDestOver;
 
@@ -1330,7 +1330,7 @@ public static partial class PixelBlenders<TPixel>
     /// Gets the shared blender for <see cref="PixelColorBlendingMode.Add"/> color blending
     /// and <see cref="PixelAlphaCompositionMode.DestOver"/> alpha composition.
     /// </summary>
-    public static PixelBlender<TPixel> AddDestOver => TPixel.GetPixelTypeInfo().AlphaRepresentation == PixelAlphaRepresentation.Associated
+    public static PixelBlender<TPixel> AddDestOver => PixelOperations<TPixel>.PixelInfo.AlphaRepresentation == PixelAlphaRepresentation.Associated
         ? AssociatedAlphaPixelBlenders<TPixel>.AddDestOver
         : DefaultPixelBlenders<TPixel>.AddDestOver;
 
@@ -1338,7 +1338,7 @@ public static partial class PixelBlenders<TPixel>
     /// Gets the shared blender for <see cref="PixelColorBlendingMode.Subtract"/> color blending
     /// and <see cref="PixelAlphaCompositionMode.DestOver"/> alpha composition.
     /// </summary>
-    public static PixelBlender<TPixel> SubtractDestOver => TPixel.GetPixelTypeInfo().AlphaRepresentation == PixelAlphaRepresentation.Associated
+    public static PixelBlender<TPixel> SubtractDestOver => PixelOperations<TPixel>.PixelInfo.AlphaRepresentation == PixelAlphaRepresentation.Associated
         ? AssociatedAlphaPixelBlenders<TPixel>.SubtractDestOver
         : DefaultPixelBlenders<TPixel>.SubtractDestOver;
 
@@ -1346,7 +1346,7 @@ public static partial class PixelBlenders<TPixel>
     /// Gets the shared blender for <see cref="PixelColorBlendingMode.Screen"/> color blending
     /// and <see cref="PixelAlphaCompositionMode.DestOver"/> alpha composition.
     /// </summary>
-    public static PixelBlender<TPixel> ScreenDestOver => TPixel.GetPixelTypeInfo().AlphaRepresentation == PixelAlphaRepresentation.Associated
+    public static PixelBlender<TPixel> ScreenDestOver => PixelOperations<TPixel>.PixelInfo.AlphaRepresentation == PixelAlphaRepresentation.Associated
         ? AssociatedAlphaPixelBlenders<TPixel>.ScreenDestOver
         : DefaultPixelBlenders<TPixel>.ScreenDestOver;
 
@@ -1354,7 +1354,7 @@ public static partial class PixelBlenders<TPixel>
     /// Gets the shared blender for <see cref="PixelColorBlendingMode.Darken"/> color blending
     /// and <see cref="PixelAlphaCompositionMode.DestOver"/> alpha composition.
     /// </summary>
-    public static PixelBlender<TPixel> DarkenDestOver => TPixel.GetPixelTypeInfo().AlphaRepresentation == PixelAlphaRepresentation.Associated
+    public static PixelBlender<TPixel> DarkenDestOver => PixelOperations<TPixel>.PixelInfo.AlphaRepresentation == PixelAlphaRepresentation.Associated
         ? AssociatedAlphaPixelBlenders<TPixel>.DarkenDestOver
         : DefaultPixelBlenders<TPixel>.DarkenDestOver;
 
@@ -1362,7 +1362,7 @@ public static partial class PixelBlenders<TPixel>
     /// Gets the shared blender for <see cref="PixelColorBlendingMode.Lighten"/> color blending
     /// and <see cref="PixelAlphaCompositionMode.DestOver"/> alpha composition.
     /// </summary>
-    public static PixelBlender<TPixel> LightenDestOver => TPixel.GetPixelTypeInfo().AlphaRepresentation == PixelAlphaRepresentation.Associated
+    public static PixelBlender<TPixel> LightenDestOver => PixelOperations<TPixel>.PixelInfo.AlphaRepresentation == PixelAlphaRepresentation.Associated
         ? AssociatedAlphaPixelBlenders<TPixel>.LightenDestOver
         : DefaultPixelBlenders<TPixel>.LightenDestOver;
 
@@ -1370,7 +1370,7 @@ public static partial class PixelBlenders<TPixel>
     /// Gets the shared blender for <see cref="PixelColorBlendingMode.Overlay"/> color blending
     /// and <see cref="PixelAlphaCompositionMode.DestOver"/> alpha composition.
     /// </summary>
-    public static PixelBlender<TPixel> OverlayDestOver => TPixel.GetPixelTypeInfo().AlphaRepresentation == PixelAlphaRepresentation.Associated
+    public static PixelBlender<TPixel> OverlayDestOver => PixelOperations<TPixel>.PixelInfo.AlphaRepresentation == PixelAlphaRepresentation.Associated
         ? AssociatedAlphaPixelBlenders<TPixel>.OverlayDestOver
         : DefaultPixelBlenders<TPixel>.OverlayDestOver;
 
@@ -1378,7 +1378,7 @@ public static partial class PixelBlenders<TPixel>
     /// Gets the shared blender for <see cref="PixelColorBlendingMode.HardLight"/> color blending
     /// and <see cref="PixelAlphaCompositionMode.DestOver"/> alpha composition.
     /// </summary>
-    public static PixelBlender<TPixel> HardLightDestOver => TPixel.GetPixelTypeInfo().AlphaRepresentation == PixelAlphaRepresentation.Associated
+    public static PixelBlender<TPixel> HardLightDestOver => PixelOperations<TPixel>.PixelInfo.AlphaRepresentation == PixelAlphaRepresentation.Associated
         ? AssociatedAlphaPixelBlenders<TPixel>.HardLightDestOver
         : DefaultPixelBlenders<TPixel>.HardLightDestOver;
 
@@ -1386,7 +1386,7 @@ public static partial class PixelBlenders<TPixel>
     /// Gets the shared blender for <see cref="PixelColorBlendingMode.ColorDodge"/> color blending
     /// and <see cref="PixelAlphaCompositionMode.DestOver"/> alpha composition.
     /// </summary>
-    public static PixelBlender<TPixel> ColorDodgeDestOver => TPixel.GetPixelTypeInfo().AlphaRepresentation == PixelAlphaRepresentation.Associated
+    public static PixelBlender<TPixel> ColorDodgeDestOver => PixelOperations<TPixel>.PixelInfo.AlphaRepresentation == PixelAlphaRepresentation.Associated
         ? AssociatedAlphaPixelBlenders<TPixel>.ColorDodgeDestOver
         : DefaultPixelBlenders<TPixel>.ColorDodgeDestOver;
 
@@ -1394,7 +1394,7 @@ public static partial class PixelBlenders<TPixel>
     /// Gets the shared blender for <see cref="PixelColorBlendingMode.ColorBurn"/> color blending
     /// and <see cref="PixelAlphaCompositionMode.DestOver"/> alpha composition.
     /// </summary>
-    public static PixelBlender<TPixel> ColorBurnDestOver => TPixel.GetPixelTypeInfo().AlphaRepresentation == PixelAlphaRepresentation.Associated
+    public static PixelBlender<TPixel> ColorBurnDestOver => PixelOperations<TPixel>.PixelInfo.AlphaRepresentation == PixelAlphaRepresentation.Associated
         ? AssociatedAlphaPixelBlenders<TPixel>.ColorBurnDestOver
         : DefaultPixelBlenders<TPixel>.ColorBurnDestOver;
 
@@ -1402,7 +1402,7 @@ public static partial class PixelBlenders<TPixel>
     /// Gets the shared blender for <see cref="PixelColorBlendingMode.SoftLight"/> color blending
     /// and <see cref="PixelAlphaCompositionMode.DestOver"/> alpha composition.
     /// </summary>
-    public static PixelBlender<TPixel> SoftLightDestOver => TPixel.GetPixelTypeInfo().AlphaRepresentation == PixelAlphaRepresentation.Associated
+    public static PixelBlender<TPixel> SoftLightDestOver => PixelOperations<TPixel>.PixelInfo.AlphaRepresentation == PixelAlphaRepresentation.Associated
         ? AssociatedAlphaPixelBlenders<TPixel>.SoftLightDestOver
         : DefaultPixelBlenders<TPixel>.SoftLightDestOver;
 
@@ -1410,7 +1410,7 @@ public static partial class PixelBlenders<TPixel>
     /// Gets the shared blender for <see cref="PixelColorBlendingMode.Difference"/> color blending
     /// and <see cref="PixelAlphaCompositionMode.DestOver"/> alpha composition.
     /// </summary>
-    public static PixelBlender<TPixel> DifferenceDestOver => TPixel.GetPixelTypeInfo().AlphaRepresentation == PixelAlphaRepresentation.Associated
+    public static PixelBlender<TPixel> DifferenceDestOver => PixelOperations<TPixel>.PixelInfo.AlphaRepresentation == PixelAlphaRepresentation.Associated
         ? AssociatedAlphaPixelBlenders<TPixel>.DifferenceDestOver
         : DefaultPixelBlenders<TPixel>.DifferenceDestOver;
 
@@ -1418,7 +1418,7 @@ public static partial class PixelBlenders<TPixel>
     /// Gets the shared blender for <see cref="PixelColorBlendingMode.Exclusion"/> color blending
     /// and <see cref="PixelAlphaCompositionMode.DestOver"/> alpha composition.
     /// </summary>
-    public static PixelBlender<TPixel> ExclusionDestOver => TPixel.GetPixelTypeInfo().AlphaRepresentation == PixelAlphaRepresentation.Associated
+    public static PixelBlender<TPixel> ExclusionDestOver => PixelOperations<TPixel>.PixelInfo.AlphaRepresentation == PixelAlphaRepresentation.Associated
         ? AssociatedAlphaPixelBlenders<TPixel>.ExclusionDestOver
         : DefaultPixelBlenders<TPixel>.ExclusionDestOver;
 
@@ -1426,7 +1426,7 @@ public static partial class PixelBlenders<TPixel>
     /// Gets the shared blender for <see cref="PixelColorBlendingMode.Hue"/> color blending
     /// and <see cref="PixelAlphaCompositionMode.DestOver"/> alpha composition.
     /// </summary>
-    public static PixelBlender<TPixel> HueDestOver => TPixel.GetPixelTypeInfo().AlphaRepresentation == PixelAlphaRepresentation.Associated
+    public static PixelBlender<TPixel> HueDestOver => PixelOperations<TPixel>.PixelInfo.AlphaRepresentation == PixelAlphaRepresentation.Associated
         ? AssociatedAlphaPixelBlenders<TPixel>.HueDestOver
         : DefaultPixelBlenders<TPixel>.HueDestOver;
 
@@ -1434,7 +1434,7 @@ public static partial class PixelBlenders<TPixel>
     /// Gets the shared blender for <see cref="PixelColorBlendingMode.Saturation"/> color blending
     /// and <see cref="PixelAlphaCompositionMode.DestOver"/> alpha composition.
     /// </summary>
-    public static PixelBlender<TPixel> SaturationDestOver => TPixel.GetPixelTypeInfo().AlphaRepresentation == PixelAlphaRepresentation.Associated
+    public static PixelBlender<TPixel> SaturationDestOver => PixelOperations<TPixel>.PixelInfo.AlphaRepresentation == PixelAlphaRepresentation.Associated
         ? AssociatedAlphaPixelBlenders<TPixel>.SaturationDestOver
         : DefaultPixelBlenders<TPixel>.SaturationDestOver;
 
@@ -1442,7 +1442,7 @@ public static partial class PixelBlenders<TPixel>
     /// Gets the shared blender for <see cref="PixelColorBlendingMode.Color"/> color blending
     /// and <see cref="PixelAlphaCompositionMode.DestOver"/> alpha composition.
     /// </summary>
-    public static PixelBlender<TPixel> ColorDestOver => TPixel.GetPixelTypeInfo().AlphaRepresentation == PixelAlphaRepresentation.Associated
+    public static PixelBlender<TPixel> ColorDestOver => PixelOperations<TPixel>.PixelInfo.AlphaRepresentation == PixelAlphaRepresentation.Associated
         ? AssociatedAlphaPixelBlenders<TPixel>.ColorDestOver
         : DefaultPixelBlenders<TPixel>.ColorDestOver;
 
@@ -1450,7 +1450,7 @@ public static partial class PixelBlenders<TPixel>
     /// Gets the shared blender for <see cref="PixelColorBlendingMode.Luminosity"/> color blending
     /// and <see cref="PixelAlphaCompositionMode.DestOver"/> alpha composition.
     /// </summary>
-    public static PixelBlender<TPixel> LuminosityDestOver => TPixel.GetPixelTypeInfo().AlphaRepresentation == PixelAlphaRepresentation.Associated
+    public static PixelBlender<TPixel> LuminosityDestOver => PixelOperations<TPixel>.PixelInfo.AlphaRepresentation == PixelAlphaRepresentation.Associated
         ? AssociatedAlphaPixelBlenders<TPixel>.LuminosityDestOver
         : DefaultPixelBlenders<TPixel>.LuminosityDestOver;
 
@@ -1458,7 +1458,7 @@ public static partial class PixelBlenders<TPixel>
     /// Gets the shared blender for <see cref="PixelColorBlendingMode.Normal"/> color blending
     /// and <see cref="PixelAlphaCompositionMode.DestIn"/> alpha composition.
     /// </summary>
-    public static PixelBlender<TPixel> NormalDestIn => TPixel.GetPixelTypeInfo().AlphaRepresentation == PixelAlphaRepresentation.Associated
+    public static PixelBlender<TPixel> NormalDestIn => PixelOperations<TPixel>.PixelInfo.AlphaRepresentation == PixelAlphaRepresentation.Associated
         ? AssociatedAlphaPixelBlenders<TPixel>.NormalDestIn
         : DefaultPixelBlenders<TPixel>.NormalDestIn;
 
@@ -1466,7 +1466,7 @@ public static partial class PixelBlenders<TPixel>
     /// Gets the shared blender for <see cref="PixelColorBlendingMode.Multiply"/> color blending
     /// and <see cref="PixelAlphaCompositionMode.DestIn"/> alpha composition.
     /// </summary>
-    public static PixelBlender<TPixel> MultiplyDestIn => TPixel.GetPixelTypeInfo().AlphaRepresentation == PixelAlphaRepresentation.Associated
+    public static PixelBlender<TPixel> MultiplyDestIn => PixelOperations<TPixel>.PixelInfo.AlphaRepresentation == PixelAlphaRepresentation.Associated
         ? AssociatedAlphaPixelBlenders<TPixel>.MultiplyDestIn
         : DefaultPixelBlenders<TPixel>.MultiplyDestIn;
 
@@ -1474,7 +1474,7 @@ public static partial class PixelBlenders<TPixel>
     /// Gets the shared blender for <see cref="PixelColorBlendingMode.Add"/> color blending
     /// and <see cref="PixelAlphaCompositionMode.DestIn"/> alpha composition.
     /// </summary>
-    public static PixelBlender<TPixel> AddDestIn => TPixel.GetPixelTypeInfo().AlphaRepresentation == PixelAlphaRepresentation.Associated
+    public static PixelBlender<TPixel> AddDestIn => PixelOperations<TPixel>.PixelInfo.AlphaRepresentation == PixelAlphaRepresentation.Associated
         ? AssociatedAlphaPixelBlenders<TPixel>.AddDestIn
         : DefaultPixelBlenders<TPixel>.AddDestIn;
 
@@ -1482,7 +1482,7 @@ public static partial class PixelBlenders<TPixel>
     /// Gets the shared blender for <see cref="PixelColorBlendingMode.Subtract"/> color blending
     /// and <see cref="PixelAlphaCompositionMode.DestIn"/> alpha composition.
     /// </summary>
-    public static PixelBlender<TPixel> SubtractDestIn => TPixel.GetPixelTypeInfo().AlphaRepresentation == PixelAlphaRepresentation.Associated
+    public static PixelBlender<TPixel> SubtractDestIn => PixelOperations<TPixel>.PixelInfo.AlphaRepresentation == PixelAlphaRepresentation.Associated
         ? AssociatedAlphaPixelBlenders<TPixel>.SubtractDestIn
         : DefaultPixelBlenders<TPixel>.SubtractDestIn;
 
@@ -1490,7 +1490,7 @@ public static partial class PixelBlenders<TPixel>
     /// Gets the shared blender for <see cref="PixelColorBlendingMode.Screen"/> color blending
     /// and <see cref="PixelAlphaCompositionMode.DestIn"/> alpha composition.
     /// </summary>
-    public static PixelBlender<TPixel> ScreenDestIn => TPixel.GetPixelTypeInfo().AlphaRepresentation == PixelAlphaRepresentation.Associated
+    public static PixelBlender<TPixel> ScreenDestIn => PixelOperations<TPixel>.PixelInfo.AlphaRepresentation == PixelAlphaRepresentation.Associated
         ? AssociatedAlphaPixelBlenders<TPixel>.ScreenDestIn
         : DefaultPixelBlenders<TPixel>.ScreenDestIn;
 
@@ -1498,7 +1498,7 @@ public static partial class PixelBlenders<TPixel>
     /// Gets the shared blender for <see cref="PixelColorBlendingMode.Darken"/> color blending
     /// and <see cref="PixelAlphaCompositionMode.DestIn"/> alpha composition.
     /// </summary>
-    public static PixelBlender<TPixel> DarkenDestIn => TPixel.GetPixelTypeInfo().AlphaRepresentation == PixelAlphaRepresentation.Associated
+    public static PixelBlender<TPixel> DarkenDestIn => PixelOperations<TPixel>.PixelInfo.AlphaRepresentation == PixelAlphaRepresentation.Associated
         ? AssociatedAlphaPixelBlenders<TPixel>.DarkenDestIn
         : DefaultPixelBlenders<TPixel>.DarkenDestIn;
 
@@ -1506,7 +1506,7 @@ public static partial class PixelBlenders<TPixel>
     /// Gets the shared blender for <see cref="PixelColorBlendingMode.Lighten"/> color blending
     /// and <see cref="PixelAlphaCompositionMode.DestIn"/> alpha composition.
     /// </summary>
-    public static PixelBlender<TPixel> LightenDestIn => TPixel.GetPixelTypeInfo().AlphaRepresentation == PixelAlphaRepresentation.Associated
+    public static PixelBlender<TPixel> LightenDestIn => PixelOperations<TPixel>.PixelInfo.AlphaRepresentation == PixelAlphaRepresentation.Associated
         ? AssociatedAlphaPixelBlenders<TPixel>.LightenDestIn
         : DefaultPixelBlenders<TPixel>.LightenDestIn;
 
@@ -1514,7 +1514,7 @@ public static partial class PixelBlenders<TPixel>
     /// Gets the shared blender for <see cref="PixelColorBlendingMode.Overlay"/> color blending
     /// and <see cref="PixelAlphaCompositionMode.DestIn"/> alpha composition.
     /// </summary>
-    public static PixelBlender<TPixel> OverlayDestIn => TPixel.GetPixelTypeInfo().AlphaRepresentation == PixelAlphaRepresentation.Associated
+    public static PixelBlender<TPixel> OverlayDestIn => PixelOperations<TPixel>.PixelInfo.AlphaRepresentation == PixelAlphaRepresentation.Associated
         ? AssociatedAlphaPixelBlenders<TPixel>.OverlayDestIn
         : DefaultPixelBlenders<TPixel>.OverlayDestIn;
 
@@ -1522,7 +1522,7 @@ public static partial class PixelBlenders<TPixel>
     /// Gets the shared blender for <see cref="PixelColorBlendingMode.HardLight"/> color blending
     /// and <see cref="PixelAlphaCompositionMode.DestIn"/> alpha composition.
     /// </summary>
-    public static PixelBlender<TPixel> HardLightDestIn => TPixel.GetPixelTypeInfo().AlphaRepresentation == PixelAlphaRepresentation.Associated
+    public static PixelBlender<TPixel> HardLightDestIn => PixelOperations<TPixel>.PixelInfo.AlphaRepresentation == PixelAlphaRepresentation.Associated
         ? AssociatedAlphaPixelBlenders<TPixel>.HardLightDestIn
         : DefaultPixelBlenders<TPixel>.HardLightDestIn;
 
@@ -1530,7 +1530,7 @@ public static partial class PixelBlenders<TPixel>
     /// Gets the shared blender for <see cref="PixelColorBlendingMode.ColorDodge"/> color blending
     /// and <see cref="PixelAlphaCompositionMode.DestIn"/> alpha composition.
     /// </summary>
-    public static PixelBlender<TPixel> ColorDodgeDestIn => TPixel.GetPixelTypeInfo().AlphaRepresentation == PixelAlphaRepresentation.Associated
+    public static PixelBlender<TPixel> ColorDodgeDestIn => PixelOperations<TPixel>.PixelInfo.AlphaRepresentation == PixelAlphaRepresentation.Associated
         ? AssociatedAlphaPixelBlenders<TPixel>.ColorDodgeDestIn
         : DefaultPixelBlenders<TPixel>.ColorDodgeDestIn;
 
@@ -1538,7 +1538,7 @@ public static partial class PixelBlenders<TPixel>
     /// Gets the shared blender for <see cref="PixelColorBlendingMode.ColorBurn"/> color blending
     /// and <see cref="PixelAlphaCompositionMode.DestIn"/> alpha composition.
     /// </summary>
-    public static PixelBlender<TPixel> ColorBurnDestIn => TPixel.GetPixelTypeInfo().AlphaRepresentation == PixelAlphaRepresentation.Associated
+    public static PixelBlender<TPixel> ColorBurnDestIn => PixelOperations<TPixel>.PixelInfo.AlphaRepresentation == PixelAlphaRepresentation.Associated
         ? AssociatedAlphaPixelBlenders<TPixel>.ColorBurnDestIn
         : DefaultPixelBlenders<TPixel>.ColorBurnDestIn;
 
@@ -1546,7 +1546,7 @@ public static partial class PixelBlenders<TPixel>
     /// Gets the shared blender for <see cref="PixelColorBlendingMode.SoftLight"/> color blending
     /// and <see cref="PixelAlphaCompositionMode.DestIn"/> alpha composition.
     /// </summary>
-    public static PixelBlender<TPixel> SoftLightDestIn => TPixel.GetPixelTypeInfo().AlphaRepresentation == PixelAlphaRepresentation.Associated
+    public static PixelBlender<TPixel> SoftLightDestIn => PixelOperations<TPixel>.PixelInfo.AlphaRepresentation == PixelAlphaRepresentation.Associated
         ? AssociatedAlphaPixelBlenders<TPixel>.SoftLightDestIn
         : DefaultPixelBlenders<TPixel>.SoftLightDestIn;
 
@@ -1554,7 +1554,7 @@ public static partial class PixelBlenders<TPixel>
     /// Gets the shared blender for <see cref="PixelColorBlendingMode.Difference"/> color blending
     /// and <see cref="PixelAlphaCompositionMode.DestIn"/> alpha composition.
     /// </summary>
-    public static PixelBlender<TPixel> DifferenceDestIn => TPixel.GetPixelTypeInfo().AlphaRepresentation == PixelAlphaRepresentation.Associated
+    public static PixelBlender<TPixel> DifferenceDestIn => PixelOperations<TPixel>.PixelInfo.AlphaRepresentation == PixelAlphaRepresentation.Associated
         ? AssociatedAlphaPixelBlenders<TPixel>.DifferenceDestIn
         : DefaultPixelBlenders<TPixel>.DifferenceDestIn;
 
@@ -1562,7 +1562,7 @@ public static partial class PixelBlenders<TPixel>
     /// Gets the shared blender for <see cref="PixelColorBlendingMode.Exclusion"/> color blending
     /// and <see cref="PixelAlphaCompositionMode.DestIn"/> alpha composition.
     /// </summary>
-    public static PixelBlender<TPixel> ExclusionDestIn => TPixel.GetPixelTypeInfo().AlphaRepresentation == PixelAlphaRepresentation.Associated
+    public static PixelBlender<TPixel> ExclusionDestIn => PixelOperations<TPixel>.PixelInfo.AlphaRepresentation == PixelAlphaRepresentation.Associated
         ? AssociatedAlphaPixelBlenders<TPixel>.ExclusionDestIn
         : DefaultPixelBlenders<TPixel>.ExclusionDestIn;
 
@@ -1570,7 +1570,7 @@ public static partial class PixelBlenders<TPixel>
     /// Gets the shared blender for <see cref="PixelColorBlendingMode.Hue"/> color blending
     /// and <see cref="PixelAlphaCompositionMode.DestIn"/> alpha composition.
     /// </summary>
-    public static PixelBlender<TPixel> HueDestIn => TPixel.GetPixelTypeInfo().AlphaRepresentation == PixelAlphaRepresentation.Associated
+    public static PixelBlender<TPixel> HueDestIn => PixelOperations<TPixel>.PixelInfo.AlphaRepresentation == PixelAlphaRepresentation.Associated
         ? AssociatedAlphaPixelBlenders<TPixel>.HueDestIn
         : DefaultPixelBlenders<TPixel>.HueDestIn;
 
@@ -1578,7 +1578,7 @@ public static partial class PixelBlenders<TPixel>
     /// Gets the shared blender for <see cref="PixelColorBlendingMode.Saturation"/> color blending
     /// and <see cref="PixelAlphaCompositionMode.DestIn"/> alpha composition.
     /// </summary>
-    public static PixelBlender<TPixel> SaturationDestIn => TPixel.GetPixelTypeInfo().AlphaRepresentation == PixelAlphaRepresentation.Associated
+    public static PixelBlender<TPixel> SaturationDestIn => PixelOperations<TPixel>.PixelInfo.AlphaRepresentation == PixelAlphaRepresentation.Associated
         ? AssociatedAlphaPixelBlenders<TPixel>.SaturationDestIn
         : DefaultPixelBlenders<TPixel>.SaturationDestIn;
 
@@ -1586,7 +1586,7 @@ public static partial class PixelBlenders<TPixel>
     /// Gets the shared blender for <see cref="PixelColorBlendingMode.Color"/> color blending
     /// and <see cref="PixelAlphaCompositionMode.DestIn"/> alpha composition.
     /// </summary>
-    public static PixelBlender<TPixel> ColorDestIn => TPixel.GetPixelTypeInfo().AlphaRepresentation == PixelAlphaRepresentation.Associated
+    public static PixelBlender<TPixel> ColorDestIn => PixelOperations<TPixel>.PixelInfo.AlphaRepresentation == PixelAlphaRepresentation.Associated
         ? AssociatedAlphaPixelBlenders<TPixel>.ColorDestIn
         : DefaultPixelBlenders<TPixel>.ColorDestIn;
 
@@ -1594,7 +1594,7 @@ public static partial class PixelBlenders<TPixel>
     /// Gets the shared blender for <see cref="PixelColorBlendingMode.Luminosity"/> color blending
     /// and <see cref="PixelAlphaCompositionMode.DestIn"/> alpha composition.
     /// </summary>
-    public static PixelBlender<TPixel> LuminosityDestIn => TPixel.GetPixelTypeInfo().AlphaRepresentation == PixelAlphaRepresentation.Associated
+    public static PixelBlender<TPixel> LuminosityDestIn => PixelOperations<TPixel>.PixelInfo.AlphaRepresentation == PixelAlphaRepresentation.Associated
         ? AssociatedAlphaPixelBlenders<TPixel>.LuminosityDestIn
         : DefaultPixelBlenders<TPixel>.LuminosityDestIn;
 
@@ -1602,7 +1602,7 @@ public static partial class PixelBlenders<TPixel>
     /// Gets the shared blender for <see cref="PixelColorBlendingMode.Normal"/> color blending
     /// and <see cref="PixelAlphaCompositionMode.DestOut"/> alpha composition.
     /// </summary>
-    public static PixelBlender<TPixel> NormalDestOut => TPixel.GetPixelTypeInfo().AlphaRepresentation == PixelAlphaRepresentation.Associated
+    public static PixelBlender<TPixel> NormalDestOut => PixelOperations<TPixel>.PixelInfo.AlphaRepresentation == PixelAlphaRepresentation.Associated
         ? AssociatedAlphaPixelBlenders<TPixel>.NormalDestOut
         : DefaultPixelBlenders<TPixel>.NormalDestOut;
 
@@ -1610,7 +1610,7 @@ public static partial class PixelBlenders<TPixel>
     /// Gets the shared blender for <see cref="PixelColorBlendingMode.Multiply"/> color blending
     /// and <see cref="PixelAlphaCompositionMode.DestOut"/> alpha composition.
     /// </summary>
-    public static PixelBlender<TPixel> MultiplyDestOut => TPixel.GetPixelTypeInfo().AlphaRepresentation == PixelAlphaRepresentation.Associated
+    public static PixelBlender<TPixel> MultiplyDestOut => PixelOperations<TPixel>.PixelInfo.AlphaRepresentation == PixelAlphaRepresentation.Associated
         ? AssociatedAlphaPixelBlenders<TPixel>.MultiplyDestOut
         : DefaultPixelBlenders<TPixel>.MultiplyDestOut;
 
@@ -1618,7 +1618,7 @@ public static partial class PixelBlenders<TPixel>
     /// Gets the shared blender for <see cref="PixelColorBlendingMode.Add"/> color blending
     /// and <see cref="PixelAlphaCompositionMode.DestOut"/> alpha composition.
     /// </summary>
-    public static PixelBlender<TPixel> AddDestOut => TPixel.GetPixelTypeInfo().AlphaRepresentation == PixelAlphaRepresentation.Associated
+    public static PixelBlender<TPixel> AddDestOut => PixelOperations<TPixel>.PixelInfo.AlphaRepresentation == PixelAlphaRepresentation.Associated
         ? AssociatedAlphaPixelBlenders<TPixel>.AddDestOut
         : DefaultPixelBlenders<TPixel>.AddDestOut;
 
@@ -1626,7 +1626,7 @@ public static partial class PixelBlenders<TPixel>
     /// Gets the shared blender for <see cref="PixelColorBlendingMode.Subtract"/> color blending
     /// and <see cref="PixelAlphaCompositionMode.DestOut"/> alpha composition.
     /// </summary>
-    public static PixelBlender<TPixel> SubtractDestOut => TPixel.GetPixelTypeInfo().AlphaRepresentation == PixelAlphaRepresentation.Associated
+    public static PixelBlender<TPixel> SubtractDestOut => PixelOperations<TPixel>.PixelInfo.AlphaRepresentation == PixelAlphaRepresentation.Associated
         ? AssociatedAlphaPixelBlenders<TPixel>.SubtractDestOut
         : DefaultPixelBlenders<TPixel>.SubtractDestOut;
 
@@ -1634,7 +1634,7 @@ public static partial class PixelBlenders<TPixel>
     /// Gets the shared blender for <see cref="PixelColorBlendingMode.Screen"/> color blending
     /// and <see cref="PixelAlphaCompositionMode.DestOut"/> alpha composition.
     /// </summary>
-    public static PixelBlender<TPixel> ScreenDestOut => TPixel.GetPixelTypeInfo().AlphaRepresentation == PixelAlphaRepresentation.Associated
+    public static PixelBlender<TPixel> ScreenDestOut => PixelOperations<TPixel>.PixelInfo.AlphaRepresentation == PixelAlphaRepresentation.Associated
         ? AssociatedAlphaPixelBlenders<TPixel>.ScreenDestOut
         : DefaultPixelBlenders<TPixel>.ScreenDestOut;
 
@@ -1642,7 +1642,7 @@ public static partial class PixelBlenders<TPixel>
     /// Gets the shared blender for <see cref="PixelColorBlendingMode.Darken"/> color blending
     /// and <see cref="PixelAlphaCompositionMode.DestOut"/> alpha composition.
     /// </summary>
-    public static PixelBlender<TPixel> DarkenDestOut => TPixel.GetPixelTypeInfo().AlphaRepresentation == PixelAlphaRepresentation.Associated
+    public static PixelBlender<TPixel> DarkenDestOut => PixelOperations<TPixel>.PixelInfo.AlphaRepresentation == PixelAlphaRepresentation.Associated
         ? AssociatedAlphaPixelBlenders<TPixel>.DarkenDestOut
         : DefaultPixelBlenders<TPixel>.DarkenDestOut;
 
@@ -1650,7 +1650,7 @@ public static partial class PixelBlenders<TPixel>
     /// Gets the shared blender for <see cref="PixelColorBlendingMode.Lighten"/> color blending
     /// and <see cref="PixelAlphaCompositionMode.DestOut"/> alpha composition.
     /// </summary>
-    public static PixelBlender<TPixel> LightenDestOut => TPixel.GetPixelTypeInfo().AlphaRepresentation == PixelAlphaRepresentation.Associated
+    public static PixelBlender<TPixel> LightenDestOut => PixelOperations<TPixel>.PixelInfo.AlphaRepresentation == PixelAlphaRepresentation.Associated
         ? AssociatedAlphaPixelBlenders<TPixel>.LightenDestOut
         : DefaultPixelBlenders<TPixel>.LightenDestOut;
 
@@ -1658,7 +1658,7 @@ public static partial class PixelBlenders<TPixel>
     /// Gets the shared blender for <see cref="PixelColorBlendingMode.Overlay"/> color blending
     /// and <see cref="PixelAlphaCompositionMode.DestOut"/> alpha composition.
     /// </summary>
-    public static PixelBlender<TPixel> OverlayDestOut => TPixel.GetPixelTypeInfo().AlphaRepresentation == PixelAlphaRepresentation.Associated
+    public static PixelBlender<TPixel> OverlayDestOut => PixelOperations<TPixel>.PixelInfo.AlphaRepresentation == PixelAlphaRepresentation.Associated
         ? AssociatedAlphaPixelBlenders<TPixel>.OverlayDestOut
         : DefaultPixelBlenders<TPixel>.OverlayDestOut;
 
@@ -1666,7 +1666,7 @@ public static partial class PixelBlenders<TPixel>
     /// Gets the shared blender for <see cref="PixelColorBlendingMode.HardLight"/> color blending
     /// and <see cref="PixelAlphaCompositionMode.DestOut"/> alpha composition.
     /// </summary>
-    public static PixelBlender<TPixel> HardLightDestOut => TPixel.GetPixelTypeInfo().AlphaRepresentation == PixelAlphaRepresentation.Associated
+    public static PixelBlender<TPixel> HardLightDestOut => PixelOperations<TPixel>.PixelInfo.AlphaRepresentation == PixelAlphaRepresentation.Associated
         ? AssociatedAlphaPixelBlenders<TPixel>.HardLightDestOut
         : DefaultPixelBlenders<TPixel>.HardLightDestOut;
 
@@ -1674,7 +1674,7 @@ public static partial class PixelBlenders<TPixel>
     /// Gets the shared blender for <see cref="PixelColorBlendingMode.ColorDodge"/> color blending
     /// and <see cref="PixelAlphaCompositionMode.DestOut"/> alpha composition.
     /// </summary>
-    public static PixelBlender<TPixel> ColorDodgeDestOut => TPixel.GetPixelTypeInfo().AlphaRepresentation == PixelAlphaRepresentation.Associated
+    public static PixelBlender<TPixel> ColorDodgeDestOut => PixelOperations<TPixel>.PixelInfo.AlphaRepresentation == PixelAlphaRepresentation.Associated
         ? AssociatedAlphaPixelBlenders<TPixel>.ColorDodgeDestOut
         : DefaultPixelBlenders<TPixel>.ColorDodgeDestOut;
 
@@ -1682,7 +1682,7 @@ public static partial class PixelBlenders<TPixel>
     /// Gets the shared blender for <see cref="PixelColorBlendingMode.ColorBurn"/> color blending
     /// and <see cref="PixelAlphaCompositionMode.DestOut"/> alpha composition.
     /// </summary>
-    public static PixelBlender<TPixel> ColorBurnDestOut => TPixel.GetPixelTypeInfo().AlphaRepresentation == PixelAlphaRepresentation.Associated
+    public static PixelBlender<TPixel> ColorBurnDestOut => PixelOperations<TPixel>.PixelInfo.AlphaRepresentation == PixelAlphaRepresentation.Associated
         ? AssociatedAlphaPixelBlenders<TPixel>.ColorBurnDestOut
         : DefaultPixelBlenders<TPixel>.ColorBurnDestOut;
 
@@ -1690,7 +1690,7 @@ public static partial class PixelBlenders<TPixel>
     /// Gets the shared blender for <see cref="PixelColorBlendingMode.SoftLight"/> color blending
     /// and <see cref="PixelAlphaCompositionMode.DestOut"/> alpha composition.
     /// </summary>
-    public static PixelBlender<TPixel> SoftLightDestOut => TPixel.GetPixelTypeInfo().AlphaRepresentation == PixelAlphaRepresentation.Associated
+    public static PixelBlender<TPixel> SoftLightDestOut => PixelOperations<TPixel>.PixelInfo.AlphaRepresentation == PixelAlphaRepresentation.Associated
         ? AssociatedAlphaPixelBlenders<TPixel>.SoftLightDestOut
         : DefaultPixelBlenders<TPixel>.SoftLightDestOut;
 
@@ -1698,7 +1698,7 @@ public static partial class PixelBlenders<TPixel>
     /// Gets the shared blender for <see cref="PixelColorBlendingMode.Difference"/> color blending
     /// and <see cref="PixelAlphaCompositionMode.DestOut"/> alpha composition.
     /// </summary>
-    public static PixelBlender<TPixel> DifferenceDestOut => TPixel.GetPixelTypeInfo().AlphaRepresentation == PixelAlphaRepresentation.Associated
+    public static PixelBlender<TPixel> DifferenceDestOut => PixelOperations<TPixel>.PixelInfo.AlphaRepresentation == PixelAlphaRepresentation.Associated
         ? AssociatedAlphaPixelBlenders<TPixel>.DifferenceDestOut
         : DefaultPixelBlenders<TPixel>.DifferenceDestOut;
 
@@ -1706,7 +1706,7 @@ public static partial class PixelBlenders<TPixel>
     /// Gets the shared blender for <see cref="PixelColorBlendingMode.Exclusion"/> color blending
     /// and <see cref="PixelAlphaCompositionMode.DestOut"/> alpha composition.
     /// </summary>
-    public static PixelBlender<TPixel> ExclusionDestOut => TPixel.GetPixelTypeInfo().AlphaRepresentation == PixelAlphaRepresentation.Associated
+    public static PixelBlender<TPixel> ExclusionDestOut => PixelOperations<TPixel>.PixelInfo.AlphaRepresentation == PixelAlphaRepresentation.Associated
         ? AssociatedAlphaPixelBlenders<TPixel>.ExclusionDestOut
         : DefaultPixelBlenders<TPixel>.ExclusionDestOut;
 
@@ -1714,7 +1714,7 @@ public static partial class PixelBlenders<TPixel>
     /// Gets the shared blender for <see cref="PixelColorBlendingMode.Hue"/> color blending
     /// and <see cref="PixelAlphaCompositionMode.DestOut"/> alpha composition.
     /// </summary>
-    public static PixelBlender<TPixel> HueDestOut => TPixel.GetPixelTypeInfo().AlphaRepresentation == PixelAlphaRepresentation.Associated
+    public static PixelBlender<TPixel> HueDestOut => PixelOperations<TPixel>.PixelInfo.AlphaRepresentation == PixelAlphaRepresentation.Associated
         ? AssociatedAlphaPixelBlenders<TPixel>.HueDestOut
         : DefaultPixelBlenders<TPixel>.HueDestOut;
 
@@ -1722,7 +1722,7 @@ public static partial class PixelBlenders<TPixel>
     /// Gets the shared blender for <see cref="PixelColorBlendingMode.Saturation"/> color blending
     /// and <see cref="PixelAlphaCompositionMode.DestOut"/> alpha composition.
     /// </summary>
-    public static PixelBlender<TPixel> SaturationDestOut => TPixel.GetPixelTypeInfo().AlphaRepresentation == PixelAlphaRepresentation.Associated
+    public static PixelBlender<TPixel> SaturationDestOut => PixelOperations<TPixel>.PixelInfo.AlphaRepresentation == PixelAlphaRepresentation.Associated
         ? AssociatedAlphaPixelBlenders<TPixel>.SaturationDestOut
         : DefaultPixelBlenders<TPixel>.SaturationDestOut;
 
@@ -1730,7 +1730,7 @@ public static partial class PixelBlenders<TPixel>
     /// Gets the shared blender for <see cref="PixelColorBlendingMode.Color"/> color blending
     /// and <see cref="PixelAlphaCompositionMode.DestOut"/> alpha composition.
     /// </summary>
-    public static PixelBlender<TPixel> ColorDestOut => TPixel.GetPixelTypeInfo().AlphaRepresentation == PixelAlphaRepresentation.Associated
+    public static PixelBlender<TPixel> ColorDestOut => PixelOperations<TPixel>.PixelInfo.AlphaRepresentation == PixelAlphaRepresentation.Associated
         ? AssociatedAlphaPixelBlenders<TPixel>.ColorDestOut
         : DefaultPixelBlenders<TPixel>.ColorDestOut;
 
@@ -1738,7 +1738,7 @@ public static partial class PixelBlenders<TPixel>
     /// Gets the shared blender for <see cref="PixelColorBlendingMode.Luminosity"/> color blending
     /// and <see cref="PixelAlphaCompositionMode.DestOut"/> alpha composition.
     /// </summary>
-    public static PixelBlender<TPixel> LuminosityDestOut => TPixel.GetPixelTypeInfo().AlphaRepresentation == PixelAlphaRepresentation.Associated
+    public static PixelBlender<TPixel> LuminosityDestOut => PixelOperations<TPixel>.PixelInfo.AlphaRepresentation == PixelAlphaRepresentation.Associated
         ? AssociatedAlphaPixelBlenders<TPixel>.LuminosityDestOut
         : DefaultPixelBlenders<TPixel>.LuminosityDestOut;
 
@@ -1746,7 +1746,7 @@ public static partial class PixelBlenders<TPixel>
     /// Gets the shared blender for <see cref="PixelColorBlendingMode.Normal"/> color blending
     /// and <see cref="PixelAlphaCompositionMode.Clear"/> alpha composition.
     /// </summary>
-    public static PixelBlender<TPixel> NormalClear => TPixel.GetPixelTypeInfo().AlphaRepresentation == PixelAlphaRepresentation.Associated
+    public static PixelBlender<TPixel> NormalClear => PixelOperations<TPixel>.PixelInfo.AlphaRepresentation == PixelAlphaRepresentation.Associated
         ? AssociatedAlphaPixelBlenders<TPixel>.NormalClear
         : DefaultPixelBlenders<TPixel>.NormalClear;
 
@@ -1754,7 +1754,7 @@ public static partial class PixelBlenders<TPixel>
     /// Gets the shared blender for <see cref="PixelColorBlendingMode.Multiply"/> color blending
     /// and <see cref="PixelAlphaCompositionMode.Clear"/> alpha composition.
     /// </summary>
-    public static PixelBlender<TPixel> MultiplyClear => TPixel.GetPixelTypeInfo().AlphaRepresentation == PixelAlphaRepresentation.Associated
+    public static PixelBlender<TPixel> MultiplyClear => PixelOperations<TPixel>.PixelInfo.AlphaRepresentation == PixelAlphaRepresentation.Associated
         ? AssociatedAlphaPixelBlenders<TPixel>.MultiplyClear
         : DefaultPixelBlenders<TPixel>.MultiplyClear;
 
@@ -1762,7 +1762,7 @@ public static partial class PixelBlenders<TPixel>
     /// Gets the shared blender for <see cref="PixelColorBlendingMode.Add"/> color blending
     /// and <see cref="PixelAlphaCompositionMode.Clear"/> alpha composition.
     /// </summary>
-    public static PixelBlender<TPixel> AddClear => TPixel.GetPixelTypeInfo().AlphaRepresentation == PixelAlphaRepresentation.Associated
+    public static PixelBlender<TPixel> AddClear => PixelOperations<TPixel>.PixelInfo.AlphaRepresentation == PixelAlphaRepresentation.Associated
         ? AssociatedAlphaPixelBlenders<TPixel>.AddClear
         : DefaultPixelBlenders<TPixel>.AddClear;
 
@@ -1770,7 +1770,7 @@ public static partial class PixelBlenders<TPixel>
     /// Gets the shared blender for <see cref="PixelColorBlendingMode.Subtract"/> color blending
     /// and <see cref="PixelAlphaCompositionMode.Clear"/> alpha composition.
     /// </summary>
-    public static PixelBlender<TPixel> SubtractClear => TPixel.GetPixelTypeInfo().AlphaRepresentation == PixelAlphaRepresentation.Associated
+    public static PixelBlender<TPixel> SubtractClear => PixelOperations<TPixel>.PixelInfo.AlphaRepresentation == PixelAlphaRepresentation.Associated
         ? AssociatedAlphaPixelBlenders<TPixel>.SubtractClear
         : DefaultPixelBlenders<TPixel>.SubtractClear;
 
@@ -1778,7 +1778,7 @@ public static partial class PixelBlenders<TPixel>
     /// Gets the shared blender for <see cref="PixelColorBlendingMode.Screen"/> color blending
     /// and <see cref="PixelAlphaCompositionMode.Clear"/> alpha composition.
     /// </summary>
-    public static PixelBlender<TPixel> ScreenClear => TPixel.GetPixelTypeInfo().AlphaRepresentation == PixelAlphaRepresentation.Associated
+    public static PixelBlender<TPixel> ScreenClear => PixelOperations<TPixel>.PixelInfo.AlphaRepresentation == PixelAlphaRepresentation.Associated
         ? AssociatedAlphaPixelBlenders<TPixel>.ScreenClear
         : DefaultPixelBlenders<TPixel>.ScreenClear;
 
@@ -1786,7 +1786,7 @@ public static partial class PixelBlenders<TPixel>
     /// Gets the shared blender for <see cref="PixelColorBlendingMode.Darken"/> color blending
     /// and <see cref="PixelAlphaCompositionMode.Clear"/> alpha composition.
     /// </summary>
-    public static PixelBlender<TPixel> DarkenClear => TPixel.GetPixelTypeInfo().AlphaRepresentation == PixelAlphaRepresentation.Associated
+    public static PixelBlender<TPixel> DarkenClear => PixelOperations<TPixel>.PixelInfo.AlphaRepresentation == PixelAlphaRepresentation.Associated
         ? AssociatedAlphaPixelBlenders<TPixel>.DarkenClear
         : DefaultPixelBlenders<TPixel>.DarkenClear;
 
@@ -1794,7 +1794,7 @@ public static partial class PixelBlenders<TPixel>
     /// Gets the shared blender for <see cref="PixelColorBlendingMode.Lighten"/> color blending
     /// and <see cref="PixelAlphaCompositionMode.Clear"/> alpha composition.
     /// </summary>
-    public static PixelBlender<TPixel> LightenClear => TPixel.GetPixelTypeInfo().AlphaRepresentation == PixelAlphaRepresentation.Associated
+    public static PixelBlender<TPixel> LightenClear => PixelOperations<TPixel>.PixelInfo.AlphaRepresentation == PixelAlphaRepresentation.Associated
         ? AssociatedAlphaPixelBlenders<TPixel>.LightenClear
         : DefaultPixelBlenders<TPixel>.LightenClear;
 
@@ -1802,7 +1802,7 @@ public static partial class PixelBlenders<TPixel>
     /// Gets the shared blender for <see cref="PixelColorBlendingMode.Overlay"/> color blending
     /// and <see cref="PixelAlphaCompositionMode.Clear"/> alpha composition.
     /// </summary>
-    public static PixelBlender<TPixel> OverlayClear => TPixel.GetPixelTypeInfo().AlphaRepresentation == PixelAlphaRepresentation.Associated
+    public static PixelBlender<TPixel> OverlayClear => PixelOperations<TPixel>.PixelInfo.AlphaRepresentation == PixelAlphaRepresentation.Associated
         ? AssociatedAlphaPixelBlenders<TPixel>.OverlayClear
         : DefaultPixelBlenders<TPixel>.OverlayClear;
 
@@ -1810,7 +1810,7 @@ public static partial class PixelBlenders<TPixel>
     /// Gets the shared blender for <see cref="PixelColorBlendingMode.HardLight"/> color blending
     /// and <see cref="PixelAlphaCompositionMode.Clear"/> alpha composition.
     /// </summary>
-    public static PixelBlender<TPixel> HardLightClear => TPixel.GetPixelTypeInfo().AlphaRepresentation == PixelAlphaRepresentation.Associated
+    public static PixelBlender<TPixel> HardLightClear => PixelOperations<TPixel>.PixelInfo.AlphaRepresentation == PixelAlphaRepresentation.Associated
         ? AssociatedAlphaPixelBlenders<TPixel>.HardLightClear
         : DefaultPixelBlenders<TPixel>.HardLightClear;
 
@@ -1818,7 +1818,7 @@ public static partial class PixelBlenders<TPixel>
     /// Gets the shared blender for <see cref="PixelColorBlendingMode.ColorDodge"/> color blending
     /// and <see cref="PixelAlphaCompositionMode.Clear"/> alpha composition.
     /// </summary>
-    public static PixelBlender<TPixel> ColorDodgeClear => TPixel.GetPixelTypeInfo().AlphaRepresentation == PixelAlphaRepresentation.Associated
+    public static PixelBlender<TPixel> ColorDodgeClear => PixelOperations<TPixel>.PixelInfo.AlphaRepresentation == PixelAlphaRepresentation.Associated
         ? AssociatedAlphaPixelBlenders<TPixel>.ColorDodgeClear
         : DefaultPixelBlenders<TPixel>.ColorDodgeClear;
 
@@ -1826,7 +1826,7 @@ public static partial class PixelBlenders<TPixel>
     /// Gets the shared blender for <see cref="PixelColorBlendingMode.ColorBurn"/> color blending
     /// and <see cref="PixelAlphaCompositionMode.Clear"/> alpha composition.
     /// </summary>
-    public static PixelBlender<TPixel> ColorBurnClear => TPixel.GetPixelTypeInfo().AlphaRepresentation == PixelAlphaRepresentation.Associated
+    public static PixelBlender<TPixel> ColorBurnClear => PixelOperations<TPixel>.PixelInfo.AlphaRepresentation == PixelAlphaRepresentation.Associated
         ? AssociatedAlphaPixelBlenders<TPixel>.ColorBurnClear
         : DefaultPixelBlenders<TPixel>.ColorBurnClear;
 
@@ -1834,7 +1834,7 @@ public static partial class PixelBlenders<TPixel>
     /// Gets the shared blender for <see cref="PixelColorBlendingMode.SoftLight"/> color blending
     /// and <see cref="PixelAlphaCompositionMode.Clear"/> alpha composition.
     /// </summary>
-    public static PixelBlender<TPixel> SoftLightClear => TPixel.GetPixelTypeInfo().AlphaRepresentation == PixelAlphaRepresentation.Associated
+    public static PixelBlender<TPixel> SoftLightClear => PixelOperations<TPixel>.PixelInfo.AlphaRepresentation == PixelAlphaRepresentation.Associated
         ? AssociatedAlphaPixelBlenders<TPixel>.SoftLightClear
         : DefaultPixelBlenders<TPixel>.SoftLightClear;
 
@@ -1842,7 +1842,7 @@ public static partial class PixelBlenders<TPixel>
     /// Gets the shared blender for <see cref="PixelColorBlendingMode.Difference"/> color blending
     /// and <see cref="PixelAlphaCompositionMode.Clear"/> alpha composition.
     /// </summary>
-    public static PixelBlender<TPixel> DifferenceClear => TPixel.GetPixelTypeInfo().AlphaRepresentation == PixelAlphaRepresentation.Associated
+    public static PixelBlender<TPixel> DifferenceClear => PixelOperations<TPixel>.PixelInfo.AlphaRepresentation == PixelAlphaRepresentation.Associated
         ? AssociatedAlphaPixelBlenders<TPixel>.DifferenceClear
         : DefaultPixelBlenders<TPixel>.DifferenceClear;
 
@@ -1850,7 +1850,7 @@ public static partial class PixelBlenders<TPixel>
     /// Gets the shared blender for <see cref="PixelColorBlendingMode.Exclusion"/> color blending
     /// and <see cref="PixelAlphaCompositionMode.Clear"/> alpha composition.
     /// </summary>
-    public static PixelBlender<TPixel> ExclusionClear => TPixel.GetPixelTypeInfo().AlphaRepresentation == PixelAlphaRepresentation.Associated
+    public static PixelBlender<TPixel> ExclusionClear => PixelOperations<TPixel>.PixelInfo.AlphaRepresentation == PixelAlphaRepresentation.Associated
         ? AssociatedAlphaPixelBlenders<TPixel>.ExclusionClear
         : DefaultPixelBlenders<TPixel>.ExclusionClear;
 
@@ -1858,7 +1858,7 @@ public static partial class PixelBlenders<TPixel>
     /// Gets the shared blender for <see cref="PixelColorBlendingMode.Hue"/> color blending
     /// and <see cref="PixelAlphaCompositionMode.Clear"/> alpha composition.
     /// </summary>
-    public static PixelBlender<TPixel> HueClear => TPixel.GetPixelTypeInfo().AlphaRepresentation == PixelAlphaRepresentation.Associated
+    public static PixelBlender<TPixel> HueClear => PixelOperations<TPixel>.PixelInfo.AlphaRepresentation == PixelAlphaRepresentation.Associated
         ? AssociatedAlphaPixelBlenders<TPixel>.HueClear
         : DefaultPixelBlenders<TPixel>.HueClear;
 
@@ -1866,7 +1866,7 @@ public static partial class PixelBlenders<TPixel>
     /// Gets the shared blender for <see cref="PixelColorBlendingMode.Saturation"/> color blending
     /// and <see cref="PixelAlphaCompositionMode.Clear"/> alpha composition.
     /// </summary>
-    public static PixelBlender<TPixel> SaturationClear => TPixel.GetPixelTypeInfo().AlphaRepresentation == PixelAlphaRepresentation.Associated
+    public static PixelBlender<TPixel> SaturationClear => PixelOperations<TPixel>.PixelInfo.AlphaRepresentation == PixelAlphaRepresentation.Associated
         ? AssociatedAlphaPixelBlenders<TPixel>.SaturationClear
         : DefaultPixelBlenders<TPixel>.SaturationClear;
 
@@ -1874,7 +1874,7 @@ public static partial class PixelBlenders<TPixel>
     /// Gets the shared blender for <see cref="PixelColorBlendingMode.Color"/> color blending
     /// and <see cref="PixelAlphaCompositionMode.Clear"/> alpha composition.
     /// </summary>
-    public static PixelBlender<TPixel> ColorClear => TPixel.GetPixelTypeInfo().AlphaRepresentation == PixelAlphaRepresentation.Associated
+    public static PixelBlender<TPixel> ColorClear => PixelOperations<TPixel>.PixelInfo.AlphaRepresentation == PixelAlphaRepresentation.Associated
         ? AssociatedAlphaPixelBlenders<TPixel>.ColorClear
         : DefaultPixelBlenders<TPixel>.ColorClear;
 
@@ -1882,7 +1882,7 @@ public static partial class PixelBlenders<TPixel>
     /// Gets the shared blender for <see cref="PixelColorBlendingMode.Luminosity"/> color blending
     /// and <see cref="PixelAlphaCompositionMode.Clear"/> alpha composition.
     /// </summary>
-    public static PixelBlender<TPixel> LuminosityClear => TPixel.GetPixelTypeInfo().AlphaRepresentation == PixelAlphaRepresentation.Associated
+    public static PixelBlender<TPixel> LuminosityClear => PixelOperations<TPixel>.PixelInfo.AlphaRepresentation == PixelAlphaRepresentation.Associated
         ? AssociatedAlphaPixelBlenders<TPixel>.LuminosityClear
         : DefaultPixelBlenders<TPixel>.LuminosityClear;
 
@@ -1890,7 +1890,7 @@ public static partial class PixelBlenders<TPixel>
     /// Gets the shared blender for <see cref="PixelColorBlendingMode.Normal"/> color blending
     /// and <see cref="PixelAlphaCompositionMode.Xor"/> alpha composition.
     /// </summary>
-    public static PixelBlender<TPixel> NormalXor => TPixel.GetPixelTypeInfo().AlphaRepresentation == PixelAlphaRepresentation.Associated
+    public static PixelBlender<TPixel> NormalXor => PixelOperations<TPixel>.PixelInfo.AlphaRepresentation == PixelAlphaRepresentation.Associated
         ? AssociatedAlphaPixelBlenders<TPixel>.NormalXor
         : DefaultPixelBlenders<TPixel>.NormalXor;
 
@@ -1898,7 +1898,7 @@ public static partial class PixelBlenders<TPixel>
     /// Gets the shared blender for <see cref="PixelColorBlendingMode.Multiply"/> color blending
     /// and <see cref="PixelAlphaCompositionMode.Xor"/> alpha composition.
     /// </summary>
-    public static PixelBlender<TPixel> MultiplyXor => TPixel.GetPixelTypeInfo().AlphaRepresentation == PixelAlphaRepresentation.Associated
+    public static PixelBlender<TPixel> MultiplyXor => PixelOperations<TPixel>.PixelInfo.AlphaRepresentation == PixelAlphaRepresentation.Associated
         ? AssociatedAlphaPixelBlenders<TPixel>.MultiplyXor
         : DefaultPixelBlenders<TPixel>.MultiplyXor;
 
@@ -1906,7 +1906,7 @@ public static partial class PixelBlenders<TPixel>
     /// Gets the shared blender for <see cref="PixelColorBlendingMode.Add"/> color blending
     /// and <see cref="PixelAlphaCompositionMode.Xor"/> alpha composition.
     /// </summary>
-    public static PixelBlender<TPixel> AddXor => TPixel.GetPixelTypeInfo().AlphaRepresentation == PixelAlphaRepresentation.Associated
+    public static PixelBlender<TPixel> AddXor => PixelOperations<TPixel>.PixelInfo.AlphaRepresentation == PixelAlphaRepresentation.Associated
         ? AssociatedAlphaPixelBlenders<TPixel>.AddXor
         : DefaultPixelBlenders<TPixel>.AddXor;
 
@@ -1914,7 +1914,7 @@ public static partial class PixelBlenders<TPixel>
     /// Gets the shared blender for <see cref="PixelColorBlendingMode.Subtract"/> color blending
     /// and <see cref="PixelAlphaCompositionMode.Xor"/> alpha composition.
     /// </summary>
-    public static PixelBlender<TPixel> SubtractXor => TPixel.GetPixelTypeInfo().AlphaRepresentation == PixelAlphaRepresentation.Associated
+    public static PixelBlender<TPixel> SubtractXor => PixelOperations<TPixel>.PixelInfo.AlphaRepresentation == PixelAlphaRepresentation.Associated
         ? AssociatedAlphaPixelBlenders<TPixel>.SubtractXor
         : DefaultPixelBlenders<TPixel>.SubtractXor;
 
@@ -1922,7 +1922,7 @@ public static partial class PixelBlenders<TPixel>
     /// Gets the shared blender for <see cref="PixelColorBlendingMode.Screen"/> color blending
     /// and <see cref="PixelAlphaCompositionMode.Xor"/> alpha composition.
     /// </summary>
-    public static PixelBlender<TPixel> ScreenXor => TPixel.GetPixelTypeInfo().AlphaRepresentation == PixelAlphaRepresentation.Associated
+    public static PixelBlender<TPixel> ScreenXor => PixelOperations<TPixel>.PixelInfo.AlphaRepresentation == PixelAlphaRepresentation.Associated
         ? AssociatedAlphaPixelBlenders<TPixel>.ScreenXor
         : DefaultPixelBlenders<TPixel>.ScreenXor;
 
@@ -1930,7 +1930,7 @@ public static partial class PixelBlenders<TPixel>
     /// Gets the shared blender for <see cref="PixelColorBlendingMode.Darken"/> color blending
     /// and <see cref="PixelAlphaCompositionMode.Xor"/> alpha composition.
     /// </summary>
-    public static PixelBlender<TPixel> DarkenXor => TPixel.GetPixelTypeInfo().AlphaRepresentation == PixelAlphaRepresentation.Associated
+    public static PixelBlender<TPixel> DarkenXor => PixelOperations<TPixel>.PixelInfo.AlphaRepresentation == PixelAlphaRepresentation.Associated
         ? AssociatedAlphaPixelBlenders<TPixel>.DarkenXor
         : DefaultPixelBlenders<TPixel>.DarkenXor;
 
@@ -1938,7 +1938,7 @@ public static partial class PixelBlenders<TPixel>
     /// Gets the shared blender for <see cref="PixelColorBlendingMode.Lighten"/> color blending
     /// and <see cref="PixelAlphaCompositionMode.Xor"/> alpha composition.
     /// </summary>
-    public static PixelBlender<TPixel> LightenXor => TPixel.GetPixelTypeInfo().AlphaRepresentation == PixelAlphaRepresentation.Associated
+    public static PixelBlender<TPixel> LightenXor => PixelOperations<TPixel>.PixelInfo.AlphaRepresentation == PixelAlphaRepresentation.Associated
         ? AssociatedAlphaPixelBlenders<TPixel>.LightenXor
         : DefaultPixelBlenders<TPixel>.LightenXor;
 
@@ -1946,7 +1946,7 @@ public static partial class PixelBlenders<TPixel>
     /// Gets the shared blender for <see cref="PixelColorBlendingMode.Overlay"/> color blending
     /// and <see cref="PixelAlphaCompositionMode.Xor"/> alpha composition.
     /// </summary>
-    public static PixelBlender<TPixel> OverlayXor => TPixel.GetPixelTypeInfo().AlphaRepresentation == PixelAlphaRepresentation.Associated
+    public static PixelBlender<TPixel> OverlayXor => PixelOperations<TPixel>.PixelInfo.AlphaRepresentation == PixelAlphaRepresentation.Associated
         ? AssociatedAlphaPixelBlenders<TPixel>.OverlayXor
         : DefaultPixelBlenders<TPixel>.OverlayXor;
 
@@ -1954,7 +1954,7 @@ public static partial class PixelBlenders<TPixel>
     /// Gets the shared blender for <see cref="PixelColorBlendingMode.HardLight"/> color blending
     /// and <see cref="PixelAlphaCompositionMode.Xor"/> alpha composition.
     /// </summary>
-    public static PixelBlender<TPixel> HardLightXor => TPixel.GetPixelTypeInfo().AlphaRepresentation == PixelAlphaRepresentation.Associated
+    public static PixelBlender<TPixel> HardLightXor => PixelOperations<TPixel>.PixelInfo.AlphaRepresentation == PixelAlphaRepresentation.Associated
         ? AssociatedAlphaPixelBlenders<TPixel>.HardLightXor
         : DefaultPixelBlenders<TPixel>.HardLightXor;
 
@@ -1962,7 +1962,7 @@ public static partial class PixelBlenders<TPixel>
     /// Gets the shared blender for <see cref="PixelColorBlendingMode.ColorDodge"/> color blending
     /// and <see cref="PixelAlphaCompositionMode.Xor"/> alpha composition.
     /// </summary>
-    public static PixelBlender<TPixel> ColorDodgeXor => TPixel.GetPixelTypeInfo().AlphaRepresentation == PixelAlphaRepresentation.Associated
+    public static PixelBlender<TPixel> ColorDodgeXor => PixelOperations<TPixel>.PixelInfo.AlphaRepresentation == PixelAlphaRepresentation.Associated
         ? AssociatedAlphaPixelBlenders<TPixel>.ColorDodgeXor
         : DefaultPixelBlenders<TPixel>.ColorDodgeXor;
 
@@ -1970,7 +1970,7 @@ public static partial class PixelBlenders<TPixel>
     /// Gets the shared blender for <see cref="PixelColorBlendingMode.ColorBurn"/> color blending
     /// and <see cref="PixelAlphaCompositionMode.Xor"/> alpha composition.
     /// </summary>
-    public static PixelBlender<TPixel> ColorBurnXor => TPixel.GetPixelTypeInfo().AlphaRepresentation == PixelAlphaRepresentation.Associated
+    public static PixelBlender<TPixel> ColorBurnXor => PixelOperations<TPixel>.PixelInfo.AlphaRepresentation == PixelAlphaRepresentation.Associated
         ? AssociatedAlphaPixelBlenders<TPixel>.ColorBurnXor
         : DefaultPixelBlenders<TPixel>.ColorBurnXor;
 
@@ -1978,7 +1978,7 @@ public static partial class PixelBlenders<TPixel>
     /// Gets the shared blender for <see cref="PixelColorBlendingMode.SoftLight"/> color blending
     /// and <see cref="PixelAlphaCompositionMode.Xor"/> alpha composition.
     /// </summary>
-    public static PixelBlender<TPixel> SoftLightXor => TPixel.GetPixelTypeInfo().AlphaRepresentation == PixelAlphaRepresentation.Associated
+    public static PixelBlender<TPixel> SoftLightXor => PixelOperations<TPixel>.PixelInfo.AlphaRepresentation == PixelAlphaRepresentation.Associated
         ? AssociatedAlphaPixelBlenders<TPixel>.SoftLightXor
         : DefaultPixelBlenders<TPixel>.SoftLightXor;
 
@@ -1986,7 +1986,7 @@ public static partial class PixelBlenders<TPixel>
     /// Gets the shared blender for <see cref="PixelColorBlendingMode.Difference"/> color blending
     /// and <see cref="PixelAlphaCompositionMode.Xor"/> alpha composition.
     /// </summary>
-    public static PixelBlender<TPixel> DifferenceXor => TPixel.GetPixelTypeInfo().AlphaRepresentation == PixelAlphaRepresentation.Associated
+    public static PixelBlender<TPixel> DifferenceXor => PixelOperations<TPixel>.PixelInfo.AlphaRepresentation == PixelAlphaRepresentation.Associated
         ? AssociatedAlphaPixelBlenders<TPixel>.DifferenceXor
         : DefaultPixelBlenders<TPixel>.DifferenceXor;
 
@@ -1994,7 +1994,7 @@ public static partial class PixelBlenders<TPixel>
     /// Gets the shared blender for <see cref="PixelColorBlendingMode.Exclusion"/> color blending
     /// and <see cref="PixelAlphaCompositionMode.Xor"/> alpha composition.
     /// </summary>
-    public static PixelBlender<TPixel> ExclusionXor => TPixel.GetPixelTypeInfo().AlphaRepresentation == PixelAlphaRepresentation.Associated
+    public static PixelBlender<TPixel> ExclusionXor => PixelOperations<TPixel>.PixelInfo.AlphaRepresentation == PixelAlphaRepresentation.Associated
         ? AssociatedAlphaPixelBlenders<TPixel>.ExclusionXor
         : DefaultPixelBlenders<TPixel>.ExclusionXor;
 
@@ -2002,7 +2002,7 @@ public static partial class PixelBlenders<TPixel>
     /// Gets the shared blender for <see cref="PixelColorBlendingMode.Hue"/> color blending
     /// and <see cref="PixelAlphaCompositionMode.Xor"/> alpha composition.
     /// </summary>
-    public static PixelBlender<TPixel> HueXor => TPixel.GetPixelTypeInfo().AlphaRepresentation == PixelAlphaRepresentation.Associated
+    public static PixelBlender<TPixel> HueXor => PixelOperations<TPixel>.PixelInfo.AlphaRepresentation == PixelAlphaRepresentation.Associated
         ? AssociatedAlphaPixelBlenders<TPixel>.HueXor
         : DefaultPixelBlenders<TPixel>.HueXor;
 
@@ -2010,7 +2010,7 @@ public static partial class PixelBlenders<TPixel>
     /// Gets the shared blender for <see cref="PixelColorBlendingMode.Saturation"/> color blending
     /// and <see cref="PixelAlphaCompositionMode.Xor"/> alpha composition.
     /// </summary>
-    public static PixelBlender<TPixel> SaturationXor => TPixel.GetPixelTypeInfo().AlphaRepresentation == PixelAlphaRepresentation.Associated
+    public static PixelBlender<TPixel> SaturationXor => PixelOperations<TPixel>.PixelInfo.AlphaRepresentation == PixelAlphaRepresentation.Associated
         ? AssociatedAlphaPixelBlenders<TPixel>.SaturationXor
         : DefaultPixelBlenders<TPixel>.SaturationXor;
 
@@ -2018,7 +2018,7 @@ public static partial class PixelBlenders<TPixel>
     /// Gets the shared blender for <see cref="PixelColorBlendingMode.Color"/> color blending
     /// and <see cref="PixelAlphaCompositionMode.Xor"/> alpha composition.
     /// </summary>
-    public static PixelBlender<TPixel> ColorXor => TPixel.GetPixelTypeInfo().AlphaRepresentation == PixelAlphaRepresentation.Associated
+    public static PixelBlender<TPixel> ColorXor => PixelOperations<TPixel>.PixelInfo.AlphaRepresentation == PixelAlphaRepresentation.Associated
         ? AssociatedAlphaPixelBlenders<TPixel>.ColorXor
         : DefaultPixelBlenders<TPixel>.ColorXor;
 
@@ -2026,7 +2026,7 @@ public static partial class PixelBlenders<TPixel>
     /// Gets the shared blender for <see cref="PixelColorBlendingMode.Luminosity"/> color blending
     /// and <see cref="PixelAlphaCompositionMode.Xor"/> alpha composition.
     /// </summary>
-    public static PixelBlender<TPixel> LuminosityXor => TPixel.GetPixelTypeInfo().AlphaRepresentation == PixelAlphaRepresentation.Associated
+    public static PixelBlender<TPixel> LuminosityXor => PixelOperations<TPixel>.PixelInfo.AlphaRepresentation == PixelAlphaRepresentation.Associated
         ? AssociatedAlphaPixelBlenders<TPixel>.LuminosityXor
         : DefaultPixelBlenders<TPixel>.LuminosityXor;
 
@@ -2034,7 +2034,7 @@ public static partial class PixelBlenders<TPixel>
     /// Gets the shared blender for <see cref="PixelColorBlendingMode.Normal"/> color blending
     /// and <see cref="PixelAlphaCompositionMode.Plus"/> alpha composition.
     /// </summary>
-    public static PixelBlender<TPixel> NormalPlus => TPixel.GetPixelTypeInfo().AlphaRepresentation == PixelAlphaRepresentation.Associated
+    public static PixelBlender<TPixel> NormalPlus => PixelOperations<TPixel>.PixelInfo.AlphaRepresentation == PixelAlphaRepresentation.Associated
         ? AssociatedAlphaPixelBlenders<TPixel>.NormalPlus
         : DefaultPixelBlenders<TPixel>.NormalPlus;
 
@@ -2042,7 +2042,7 @@ public static partial class PixelBlenders<TPixel>
     /// Gets the shared blender for <see cref="PixelColorBlendingMode.Multiply"/> color blending
     /// and <see cref="PixelAlphaCompositionMode.Plus"/> alpha composition.
     /// </summary>
-    public static PixelBlender<TPixel> MultiplyPlus => TPixel.GetPixelTypeInfo().AlphaRepresentation == PixelAlphaRepresentation.Associated
+    public static PixelBlender<TPixel> MultiplyPlus => PixelOperations<TPixel>.PixelInfo.AlphaRepresentation == PixelAlphaRepresentation.Associated
         ? AssociatedAlphaPixelBlenders<TPixel>.MultiplyPlus
         : DefaultPixelBlenders<TPixel>.MultiplyPlus;
 
@@ -2050,7 +2050,7 @@ public static partial class PixelBlenders<TPixel>
     /// Gets the shared blender for <see cref="PixelColorBlendingMode.Add"/> color blending
     /// and <see cref="PixelAlphaCompositionMode.Plus"/> alpha composition.
     /// </summary>
-    public static PixelBlender<TPixel> AddPlus => TPixel.GetPixelTypeInfo().AlphaRepresentation == PixelAlphaRepresentation.Associated
+    public static PixelBlender<TPixel> AddPlus => PixelOperations<TPixel>.PixelInfo.AlphaRepresentation == PixelAlphaRepresentation.Associated
         ? AssociatedAlphaPixelBlenders<TPixel>.AddPlus
         : DefaultPixelBlenders<TPixel>.AddPlus;
 
@@ -2058,7 +2058,7 @@ public static partial class PixelBlenders<TPixel>
     /// Gets the shared blender for <see cref="PixelColorBlendingMode.Subtract"/> color blending
     /// and <see cref="PixelAlphaCompositionMode.Plus"/> alpha composition.
     /// </summary>
-    public static PixelBlender<TPixel> SubtractPlus => TPixel.GetPixelTypeInfo().AlphaRepresentation == PixelAlphaRepresentation.Associated
+    public static PixelBlender<TPixel> SubtractPlus => PixelOperations<TPixel>.PixelInfo.AlphaRepresentation == PixelAlphaRepresentation.Associated
         ? AssociatedAlphaPixelBlenders<TPixel>.SubtractPlus
         : DefaultPixelBlenders<TPixel>.SubtractPlus;
 
@@ -2066,7 +2066,7 @@ public static partial class PixelBlenders<TPixel>
     /// Gets the shared blender for <see cref="PixelColorBlendingMode.Screen"/> color blending
     /// and <see cref="PixelAlphaCompositionMode.Plus"/> alpha composition.
     /// </summary>
-    public static PixelBlender<TPixel> ScreenPlus => TPixel.GetPixelTypeInfo().AlphaRepresentation == PixelAlphaRepresentation.Associated
+    public static PixelBlender<TPixel> ScreenPlus => PixelOperations<TPixel>.PixelInfo.AlphaRepresentation == PixelAlphaRepresentation.Associated
         ? AssociatedAlphaPixelBlenders<TPixel>.ScreenPlus
         : DefaultPixelBlenders<TPixel>.ScreenPlus;
 
@@ -2074,7 +2074,7 @@ public static partial class PixelBlenders<TPixel>
     /// Gets the shared blender for <see cref="PixelColorBlendingMode.Darken"/> color blending
     /// and <see cref="PixelAlphaCompositionMode.Plus"/> alpha composition.
     /// </summary>
-    public static PixelBlender<TPixel> DarkenPlus => TPixel.GetPixelTypeInfo().AlphaRepresentation == PixelAlphaRepresentation.Associated
+    public static PixelBlender<TPixel> DarkenPlus => PixelOperations<TPixel>.PixelInfo.AlphaRepresentation == PixelAlphaRepresentation.Associated
         ? AssociatedAlphaPixelBlenders<TPixel>.DarkenPlus
         : DefaultPixelBlenders<TPixel>.DarkenPlus;
 
@@ -2082,7 +2082,7 @@ public static partial class PixelBlenders<TPixel>
     /// Gets the shared blender for <see cref="PixelColorBlendingMode.Lighten"/> color blending
     /// and <see cref="PixelAlphaCompositionMode.Plus"/> alpha composition.
     /// </summary>
-    public static PixelBlender<TPixel> LightenPlus => TPixel.GetPixelTypeInfo().AlphaRepresentation == PixelAlphaRepresentation.Associated
+    public static PixelBlender<TPixel> LightenPlus => PixelOperations<TPixel>.PixelInfo.AlphaRepresentation == PixelAlphaRepresentation.Associated
         ? AssociatedAlphaPixelBlenders<TPixel>.LightenPlus
         : DefaultPixelBlenders<TPixel>.LightenPlus;
 
@@ -2090,7 +2090,7 @@ public static partial class PixelBlenders<TPixel>
     /// Gets the shared blender for <see cref="PixelColorBlendingMode.Overlay"/> color blending
     /// and <see cref="PixelAlphaCompositionMode.Plus"/> alpha composition.
     /// </summary>
-    public static PixelBlender<TPixel> OverlayPlus => TPixel.GetPixelTypeInfo().AlphaRepresentation == PixelAlphaRepresentation.Associated
+    public static PixelBlender<TPixel> OverlayPlus => PixelOperations<TPixel>.PixelInfo.AlphaRepresentation == PixelAlphaRepresentation.Associated
         ? AssociatedAlphaPixelBlenders<TPixel>.OverlayPlus
         : DefaultPixelBlenders<TPixel>.OverlayPlus;
 
@@ -2098,7 +2098,7 @@ public static partial class PixelBlenders<TPixel>
     /// Gets the shared blender for <see cref="PixelColorBlendingMode.HardLight"/> color blending
     /// and <see cref="PixelAlphaCompositionMode.Plus"/> alpha composition.
     /// </summary>
-    public static PixelBlender<TPixel> HardLightPlus => TPixel.GetPixelTypeInfo().AlphaRepresentation == PixelAlphaRepresentation.Associated
+    public static PixelBlender<TPixel> HardLightPlus => PixelOperations<TPixel>.PixelInfo.AlphaRepresentation == PixelAlphaRepresentation.Associated
         ? AssociatedAlphaPixelBlenders<TPixel>.HardLightPlus
         : DefaultPixelBlenders<TPixel>.HardLightPlus;
 
@@ -2106,7 +2106,7 @@ public static partial class PixelBlenders<TPixel>
     /// Gets the shared blender for <see cref="PixelColorBlendingMode.ColorDodge"/> color blending
     /// and <see cref="PixelAlphaCompositionMode.Plus"/> alpha composition.
     /// </summary>
-    public static PixelBlender<TPixel> ColorDodgePlus => TPixel.GetPixelTypeInfo().AlphaRepresentation == PixelAlphaRepresentation.Associated
+    public static PixelBlender<TPixel> ColorDodgePlus => PixelOperations<TPixel>.PixelInfo.AlphaRepresentation == PixelAlphaRepresentation.Associated
         ? AssociatedAlphaPixelBlenders<TPixel>.ColorDodgePlus
         : DefaultPixelBlenders<TPixel>.ColorDodgePlus;
 
@@ -2114,7 +2114,7 @@ public static partial class PixelBlenders<TPixel>
     /// Gets the shared blender for <see cref="PixelColorBlendingMode.ColorBurn"/> color blending
     /// and <see cref="PixelAlphaCompositionMode.Plus"/> alpha composition.
     /// </summary>
-    public static PixelBlender<TPixel> ColorBurnPlus => TPixel.GetPixelTypeInfo().AlphaRepresentation == PixelAlphaRepresentation.Associated
+    public static PixelBlender<TPixel> ColorBurnPlus => PixelOperations<TPixel>.PixelInfo.AlphaRepresentation == PixelAlphaRepresentation.Associated
         ? AssociatedAlphaPixelBlenders<TPixel>.ColorBurnPlus
         : DefaultPixelBlenders<TPixel>.ColorBurnPlus;
 
@@ -2122,7 +2122,7 @@ public static partial class PixelBlenders<TPixel>
     /// Gets the shared blender for <see cref="PixelColorBlendingMode.SoftLight"/> color blending
     /// and <see cref="PixelAlphaCompositionMode.Plus"/> alpha composition.
     /// </summary>
-    public static PixelBlender<TPixel> SoftLightPlus => TPixel.GetPixelTypeInfo().AlphaRepresentation == PixelAlphaRepresentation.Associated
+    public static PixelBlender<TPixel> SoftLightPlus => PixelOperations<TPixel>.PixelInfo.AlphaRepresentation == PixelAlphaRepresentation.Associated
         ? AssociatedAlphaPixelBlenders<TPixel>.SoftLightPlus
         : DefaultPixelBlenders<TPixel>.SoftLightPlus;
 
@@ -2130,7 +2130,7 @@ public static partial class PixelBlenders<TPixel>
     /// Gets the shared blender for <see cref="PixelColorBlendingMode.Difference"/> color blending
     /// and <see cref="PixelAlphaCompositionMode.Plus"/> alpha composition.
     /// </summary>
-    public static PixelBlender<TPixel> DifferencePlus => TPixel.GetPixelTypeInfo().AlphaRepresentation == PixelAlphaRepresentation.Associated
+    public static PixelBlender<TPixel> DifferencePlus => PixelOperations<TPixel>.PixelInfo.AlphaRepresentation == PixelAlphaRepresentation.Associated
         ? AssociatedAlphaPixelBlenders<TPixel>.DifferencePlus
         : DefaultPixelBlenders<TPixel>.DifferencePlus;
 
@@ -2138,7 +2138,7 @@ public static partial class PixelBlenders<TPixel>
     /// Gets the shared blender for <see cref="PixelColorBlendingMode.Exclusion"/> color blending
     /// and <see cref="PixelAlphaCompositionMode.Plus"/> alpha composition.
     /// </summary>
-    public static PixelBlender<TPixel> ExclusionPlus => TPixel.GetPixelTypeInfo().AlphaRepresentation == PixelAlphaRepresentation.Associated
+    public static PixelBlender<TPixel> ExclusionPlus => PixelOperations<TPixel>.PixelInfo.AlphaRepresentation == PixelAlphaRepresentation.Associated
         ? AssociatedAlphaPixelBlenders<TPixel>.ExclusionPlus
         : DefaultPixelBlenders<TPixel>.ExclusionPlus;
 
@@ -2146,7 +2146,7 @@ public static partial class PixelBlenders<TPixel>
     /// Gets the shared blender for <see cref="PixelColorBlendingMode.Hue"/> color blending
     /// and <see cref="PixelAlphaCompositionMode.Plus"/> alpha composition.
     /// </summary>
-    public static PixelBlender<TPixel> HuePlus => TPixel.GetPixelTypeInfo().AlphaRepresentation == PixelAlphaRepresentation.Associated
+    public static PixelBlender<TPixel> HuePlus => PixelOperations<TPixel>.PixelInfo.AlphaRepresentation == PixelAlphaRepresentation.Associated
         ? AssociatedAlphaPixelBlenders<TPixel>.HuePlus
         : DefaultPixelBlenders<TPixel>.HuePlus;
 
@@ -2154,7 +2154,7 @@ public static partial class PixelBlenders<TPixel>
     /// Gets the shared blender for <see cref="PixelColorBlendingMode.Saturation"/> color blending
     /// and <see cref="PixelAlphaCompositionMode.Plus"/> alpha composition.
     /// </summary>
-    public static PixelBlender<TPixel> SaturationPlus => TPixel.GetPixelTypeInfo().AlphaRepresentation == PixelAlphaRepresentation.Associated
+    public static PixelBlender<TPixel> SaturationPlus => PixelOperations<TPixel>.PixelInfo.AlphaRepresentation == PixelAlphaRepresentation.Associated
         ? AssociatedAlphaPixelBlenders<TPixel>.SaturationPlus
         : DefaultPixelBlenders<TPixel>.SaturationPlus;
 
@@ -2162,7 +2162,7 @@ public static partial class PixelBlenders<TPixel>
     /// Gets the shared blender for <see cref="PixelColorBlendingMode.Color"/> color blending
     /// and <see cref="PixelAlphaCompositionMode.Plus"/> alpha composition.
     /// </summary>
-    public static PixelBlender<TPixel> ColorPlus => TPixel.GetPixelTypeInfo().AlphaRepresentation == PixelAlphaRepresentation.Associated
+    public static PixelBlender<TPixel> ColorPlus => PixelOperations<TPixel>.PixelInfo.AlphaRepresentation == PixelAlphaRepresentation.Associated
         ? AssociatedAlphaPixelBlenders<TPixel>.ColorPlus
         : DefaultPixelBlenders<TPixel>.ColorPlus;
 
@@ -2170,7 +2170,7 @@ public static partial class PixelBlenders<TPixel>
     /// Gets the shared blender for <see cref="PixelColorBlendingMode.Luminosity"/> color blending
     /// and <see cref="PixelAlphaCompositionMode.Plus"/> alpha composition.
     /// </summary>
-    public static PixelBlender<TPixel> LuminosityPlus => TPixel.GetPixelTypeInfo().AlphaRepresentation == PixelAlphaRepresentation.Associated
+    public static PixelBlender<TPixel> LuminosityPlus => PixelOperations<TPixel>.PixelInfo.AlphaRepresentation == PixelAlphaRepresentation.Associated
         ? AssociatedAlphaPixelBlenders<TPixel>.LuminosityPlus
         : DefaultPixelBlenders<TPixel>.LuminosityPlus;
 

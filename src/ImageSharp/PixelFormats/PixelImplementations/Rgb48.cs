@@ -1,23 +1,21 @@
 // Copyright (c) Six Labors.
 // Licensed under the Six Labors Split License.
 
-using System.Numerics;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
+using SixLabors.ImageSharp.PixelFormats.Operations.Unsigned;
 
 namespace SixLabors.ImageSharp.PixelFormats;
 
 /// <summary>
-/// Packed pixel type containing three 16-bit unsigned normalized values ranging from 0 to 65535.
-/// <para>
-/// Ranges from [0, 0, 0, 1] to [1, 1, 1, 1] in vector form.
-/// </para>
+/// Stores red, green and blue as unsigned 16-bit components.
 /// </summary>
+/// <remarks>
+/// Vector conversions return red, green, blue and alpha in that order. Alpha is one.
+/// </remarks>
 [StructLayout(LayoutKind.Sequential)]
-public partial struct Rgb48 : IPixel<Rgb48>
+public struct Rgb48 : IPixel<Rgb48>
 {
-    private const float Max = ushort.MaxValue;
-
     /// <summary>
     /// Gets or sets the red component.
     /// </summary>
@@ -70,157 +68,16 @@ public partial struct Rgb48 : IPixel<Rgb48>
     public static bool operator !=(Rgb48 left, Rgb48 right) => !left.Equals(right);
 
     /// <inheritdoc />
-    public static Rgb48 FromAbgr32P(Abgr32P source) => FromUnassociatedScaledVector4(source.ToUnassociatedScaledVector4());
-
-    /// <inheritdoc />
-    public static Rgb48 FromArgb32P(Argb32P source) => FromUnassociatedScaledVector4(source.ToUnassociatedScaledVector4());
-
-    /// <inheritdoc />
-    public static Rgb48 FromBgra32P(Bgra32P source) => FromUnassociatedScaledVector4(source.ToUnassociatedScaledVector4());
-
-    /// <inheritdoc />
-    public static Rgb48 FromRgba32P(Rgba32P source) => FromUnassociatedScaledVector4(source.ToUnassociatedScaledVector4());
-
-    /// <inheritdoc />
-    public readonly Rgba32P ToRgba32P() => Rgba32P.FromUnassociatedScaledVector4(this.ToUnassociatedScaledVector4());
-
-    /// <inheritdoc />
-    [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    public readonly Rgba32 ToRgba32() => Rgba32.FromRgb48(this);
-
-    /// <inheritdoc/>
-    [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    public readonly Vector4 ToScaledVector4() => this.ToVector4();
-
-    /// <inheritdoc />
-    [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    public readonly Vector4 ToVector4() => new(this.R / Max, this.G / Max, this.B / Max, 1f);
-
-    /// <inheritdoc />
     public static PixelTypeInfo GetPixelTypeInfo()
         => PixelTypeInfo.Create<Rgb48>(
-            PixelComponentInfo.Create<Rgb48>(3, 16, 16, 16),
+            PixelComponentInfo.Create<Rgb48>((PixelColorType.Red, 16), (PixelColorType.Green, 16), (PixelColorType.Blue, 16)),
             PixelColorType.RGB,
             PixelColorRange.Sdr,
             PixelAlphaRepresentation.None);
 
     /// <inheritdoc />
-    public static PixelOperations<Rgb48> CreatePixelOperations() => new PixelOperations();
-
-    /// <inheritdoc />
-    [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    public readonly Vector4 ToUnassociatedScaledVector4() => this.ToScaledVector4();
-
-    /// <inheritdoc />
-    [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    public readonly Vector4 ToAssociatedScaledVector4() => this.ToScaledVector4();
-
-    /// <inheritdoc />
-    [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    public readonly Vector4 ToUnassociatedVector4() => this.ToVector4();
-
-    /// <inheritdoc />
-    [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    public readonly Vector4 ToAssociatedVector4() => this.ToVector4();
-
-    /// <inheritdoc />
-    [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    public static Rgb48 FromUnassociatedScaledVector4(Vector4 source) => FromScaledVector4(source);
-
-    /// <inheritdoc />
-    [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    public static Rgb48 FromAssociatedScaledVector4(Vector4 source)
-        => PixelOperations.FromAssociatedScaledVector4(source);
-
-    /// <inheritdoc />
-    [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    public static Rgb48 FromUnassociatedVector4(Vector4 source) => FromVector4(source);
-
-    /// <inheritdoc />
-    [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    public static Rgb48 FromAssociatedVector4(Vector4 source) => FromAssociatedScaledVector4(source);
-
-    /// <inheritdoc/>
-    [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    public static Rgb48 FromScaledVector4(Vector4 source) => FromVector4(source);
-
-    /// <inheritdoc />
-    [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    public static Rgb48 FromVector4(Vector4 source)
-    {
-        source = ColorNumerics.ClampToFinite(source, Vector4.Zero, Vector4.One) * Max;
-        return new Rgb48((ushort)MathF.Round(source.X), (ushort)MathF.Round(source.Y), (ushort)MathF.Round(source.Z));
-    }
-
-    /// <inheritdoc />
-    [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    public static Rgb48 FromAbgr32(Abgr32 source)
-        => new(ColorNumerics.From8BitTo16Bit(source.R), ColorNumerics.From8BitTo16Bit(source.G), ColorNumerics.From8BitTo16Bit(source.B));
-
-    /// <inheritdoc />
-    [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    public static Rgb48 FromArgb32(Argb32 source)
-        => new(ColorNumerics.From8BitTo16Bit(source.R), ColorNumerics.From8BitTo16Bit(source.G), ColorNumerics.From8BitTo16Bit(source.B));
-
-    /// <inheritdoc />
-    [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    public static Rgb48 FromBgra5551(Bgra5551 source) => FromScaledVector4(source.ToScaledVector4());
-
-    /// <inheritdoc />
-    [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    public static Rgb48 FromBgr565(Bgr565 source) => FromScaledVector4(source.ToScaledVector4());
-
-    /// <inheritdoc />
-    [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    public static Rgb48 FromBgr24(Bgr24 source)
-        => new(ColorNumerics.From8BitTo16Bit(source.R), ColorNumerics.From8BitTo16Bit(source.G), ColorNumerics.From8BitTo16Bit(source.B));
-
-    /// <inheritdoc />
-    [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    public static Rgb48 FromBgra32(Bgra32 source)
-        => new(ColorNumerics.From8BitTo16Bit(source.R), ColorNumerics.From8BitTo16Bit(source.G), ColorNumerics.From8BitTo16Bit(source.B));
-
-    /// <inheritdoc/>
-    [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    public static Rgb48 FromL8(L8 source)
-    {
-        ushort rgb = ColorNumerics.From8BitTo16Bit(source.PackedValue);
-        return new Rgb48(rgb, rgb, rgb);
-    }
-
-    /// <inheritdoc/>
-    [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    public static Rgb48 FromL16(L16 source) => new(source.PackedValue, source.PackedValue, source.PackedValue);
-
-    /// <inheritdoc/>
-    [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    public static Rgb48 FromLa16(La16 source)
-    {
-        ushort rgb = ColorNumerics.From8BitTo16Bit(source.L);
-        return new Rgb48(rgb, rgb, rgb);
-    }
-
-    /// <inheritdoc/>
-    [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    public static Rgb48 FromLa32(La32 source) => new(source.L, source.L, source.L);
-
-    /// <inheritdoc />
-    [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    public static Rgb48 FromRgb24(Rgb24 source)
-        => new(ColorNumerics.From8BitTo16Bit(source.R), ColorNumerics.From8BitTo16Bit(source.G), ColorNumerics.From8BitTo16Bit(source.B));
-
-    /// <inheritdoc />
-    [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    public static Rgb48 FromRgba32(Rgba32 source)
-        => new(ColorNumerics.From8BitTo16Bit(source.R), ColorNumerics.From8BitTo16Bit(source.G), ColorNumerics.From8BitTo16Bit(source.B));
-
-    /// <inheritdoc/>
-    [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    public static Rgb48 FromRgb48(Rgb48 source) => new(source.R, source.G, source.B);
-
-    /// <inheritdoc/>
-    [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    public static Rgb48 FromRgba64(Rgba64 source) => new(source.R, source.G, source.B);
+    public static PixelOperations<Rgb48> CreatePixelOperations()
+        => new UInt16PixelOperations<Rgb48>();
 
     /// <inheritdoc />
     public override readonly bool Equals(object? obj) => obj is Rgb48 rgb48 && this.Equals(rgb48);

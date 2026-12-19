@@ -70,14 +70,21 @@ public class QuantizerTests
         DitherScale = .75F
     };
 
-    public static readonly TheoryData<IQuantizer> Quantizers
+    /// <summary>
+    /// The default quantizers use error diffusion for both fixed and adaptive palettes.
+    /// </summary>
+    public static readonly TheoryData<IQuantizer> ErrorDiffusionQuantizers
     = new()
     {
-        // Known uses error diffusion by default.
         KnownQuantizers.Hexadecatree,
         KnownQuantizers.WebSafe,
         KnownQuantizers.Werner,
-        KnownQuantizers.Wu,
+        KnownQuantizers.Wu
+    };
+
+    public static readonly TheoryData<IQuantizer> Quantizers
+    = new(ErrorDiffusionQuantizers)
+    {
         (IQuantizer)new HexadecatreeQuantizer(NoDitherOptions),
         (IQuantizer)new WebSafePaletteQuantizer(NoDitherOptions),
         (IQuantizer)new WernerPaletteQuantizer(NoDitherOptions),
@@ -150,6 +157,35 @@ public class QuantizerTests
         };
 
     private static readonly ImageComparer ValidatorComparer = ImageComparer.TolerantPercentage(0.05F);
+
+    /// <summary>
+    /// Checks that moving the same pixels to the origin does not change error diffusion.
+    /// </summary>
+    /// <typeparam name="TPixel">The source pixel format.</typeparam>
+    /// <param name="provider">The source image.</param>
+    /// <param name="quantizer">The palette and diffusion algorithm.</param>
+    [Theory]
+    [WithFileCollection(nameof(CommonTestImages), nameof(ErrorDiffusionQuantizers), PixelTypes.Rgba32)]
+    public void ErrorDiffusionInBoxMatchesCrop<TPixel>(TestImageProvider<TPixel> provider, IQuantizer quantizer)
+        where TPixel : unmanaged, IPixel<TPixel>
+    {
+        using Image<TPixel> expected = provider.GetImage();
+        Rectangle bounds = new(expected.Width / 4, expected.Width / 4, expected.Width / 2, expected.Height / 2);
+        using Image<TPixel> actual = expected.Clone(x => x.Quantize(quantizer, bounds));
+
+        // At the origin the source and palette indices use the same coordinates.
+        // Paste only the crop so the comparison also checks every pixel outside the box.
+        using Image<TPixel> crop = expected.Clone(x => x.Crop(bounds).Quantize(quantizer));
+        crop.ProcessPixelRows(expected, (source, destination) =>
+        {
+            for (int y = 0; y < source.Height; y++)
+            {
+                source.GetRowSpan(y).CopyTo(destination.GetRowSpan(y + bounds.Y)[bounds.X..]);
+            }
+        });
+
+        ImageComparer.Exact.VerifySimilarity(expected, actual);
+    }
 
     [Theory]
     [WithFileCollection(nameof(CommonTestImages), nameof(Quantizers), PixelTypes.Rgba32)]

@@ -72,11 +72,11 @@ public partial class ColorProfileConverterTests(ITestOutputHelper testOutputHelp
         {
             Span<TPixel> row = actual.Frames.RootFrame.PixelBuffer.DangerousGetRowSpan(y);
             row.CopyTo(originalRow);
-            converter.Convert<TPixel>(provider.Configuration, row, vectors);
+            converter.Convert(provider.Configuration, row, vectors);
 
             // Verify the input before explicitly packing the result. ICC output is straight; the pixel API restores target association.
             Assert.True(row.SequenceEqual(originalRow));
-            pixelOperations.FromUnassociatedScaledVector4Destructive(provider.Configuration, vectors, row);
+            pixelOperations.FromVector4WithoutCompanding(provider.Configuration, vectors, row, PixelVectorRepresentation.UnassociatedNormalized);
         }
 
         ImageComparer.Exact.VerifySimilarity(expected, actual);
@@ -139,6 +139,53 @@ public partial class ColorProfileConverterTests(ITestOutputHelper testOutputHelp
     }
 
     /// <summary>
+    /// Checks that only the ICC profiles apply transfer curves when the caller enables companding.
+    /// </summary>
+    [Fact]
+    public void Convert_WithCompandingEnabled_AppliesOnlyProfileCurves()
+    {
+        Configuration configuration = Configuration.Default.GetCompandingConfiguration(true);
+        ColorProfileConverter converter = new(new ColorConversionOptions
+        {
+            SourceIccProfile = TestIccProfiles.GetProfile(TestIccProfiles.StandardRgbV2),
+            TargetIccProfile = TestIccProfiles.GetProfile(TestIccProfiles.RommRgb)
+        });
+
+        // The RGB converter applies the profiles without going through pixel operations.
+        Rgba32[] source = [new Rgba32(80, 128, 172, 192)];
+        Color color = Color.FromPixel(source[0]);
+        Vector4 input = color.ToNormalizedVector4();
+        Rgb expectedRgb = converter.Convert<Rgb, Rgb>(Rgb.FromScaledVector4(input));
+        Vector4 expected = new(expectedRgb.ToScaledVector3(), input.W);
+        Rgba32 expectedPixel = PixelOperations<Rgba32>.Instance.FromVector4WithoutCompanding(Configuration.Default, expected, PixelVectorRepresentation.Native);
+
+        using Image<Rgba32> image = new(configuration, 1, 1, source[0]);
+        converter.Convert(image);
+        Assert.Equal(expectedPixel, image[0, 0]);
+
+        Vector4[] vectors = new Vector4[1];
+        converter.Convert(configuration, source, vectors);
+        Assert.Equal(expected, vectors[0]);
+
+        Rgb[] rgb = new Rgb[1];
+        converter.Convert(configuration, source, vectors, rgb);
+        Assert.Equal(expectedRgb, rgb[0]);
+        Assert.Equal(expected, vectors[0]);
+
+        // The reverse overload packs the profile result into the destination pixel.
+        vectors[0] = input;
+        Rgba32[] pixels = new Rgba32[1];
+        converter.Convert(configuration, vectors, pixels, PixelAlphaRepresentation.Unassociated);
+        Assert.Equal(expectedPixel, pixels[0]);
+
+        Color[] palette = [color];
+        converter.Convert<Rgba32>(configuration, palette);
+        Assert.Equal(Color.FromPixel(expectedPixel), palette[0]);
+        Assert.Equal(palette[0], converter.Convert<Rgba32>(configuration, color));
+        Assert.True(configuration.Compand);
+    }
+
+    /// <summary>
     /// Verifies that scalar and bulk Color conversion preserve source alpha and pack through the requested pixel format.
     /// </summary>
     /// <param name="associated">Whether the destination pixel format stores associated alpha.</param>
@@ -155,41 +202,50 @@ public partial class ColorProfileConverterTests(ITestOutputHelper testOutputHelp
 
         Color[] sources =
         [
-            Color.FromPixel(RgbaVectorP.FromUnassociatedScaledVector4(new Vector4(0.25F, 0.5F, 0.75F, 0.4F))),
-            Color.FromScaledVector(new Vector4(0.3F, 0.6F, 0.2F, 1.25F))
+            Color.FromPixel(PixelOperations<RgbaVectorP>.Instance.FromVector4(
+                Configuration.Default,
+                new Vector4(0.25F, 0.5F, 0.75F, 0.4F),
+                PixelVectorRepresentation.UnassociatedNormalized)),
+            Color.FromNormalizedVector(new Vector4(0.3F, 0.6F, 0.2F, 1.25F))
         ];
 
         Color[] bulk = [.. sources];
         if (associated)
         {
-            converter.Convert<RgbaVectorP>(bulk);
+            converter.Convert<RgbaVectorP>(Configuration.Default, bulk);
         }
         else
         {
-            converter.Convert<RgbaVector>(bulk);
+            converter.Convert<RgbaVector>(Configuration.Default, bulk);
         }
 
         for (int i = 0; i < sources.Length; i++)
         {
-            Vector4 source = sources[i].ToScaledVector4(PixelAlphaRepresentation.Unassociated);
+            Vector4 source = sources[i].ToNormalizedVector4(PixelAlphaRepresentation.Unassociated);
             Rgb expectedRgb = converter.Convert<Rgb, Rgb>(Rgb.FromScaledVector4(source));
             Vector4 expectedVector = new(expectedRgb.ToScaledVector3(), source.W);
 
             // The existing RGB converter independently establishes the ICC result before target alpha packing.
             Color expected = associated
-                ? Color.FromPixel(RgbaVectorP.FromUnassociatedScaledVector4(expectedVector))
-                : Color.FromPixel(RgbaVector.FromUnassociatedScaledVector4(expectedVector));
+                ? Color.FromPixel(PixelOperations<RgbaVectorP>.Instance.FromVector4(
+                    Configuration.Default,
+                    expectedVector,
+                    PixelVectorRepresentation.UnassociatedNormalized))
+                : Color.FromPixel(PixelOperations<RgbaVector>.Instance.FromVector4(
+                    Configuration.Default,
+                    expectedVector,
+                    PixelVectorRepresentation.UnassociatedNormalized));
 
             Color scalar = associated
-                ? converter.Convert<RgbaVectorP>(sources[i])
-                : converter.Convert<RgbaVector>(sources[i]);
+                ? converter.Convert<RgbaVectorP>(Configuration.Default, sources[i])
+                : converter.Convert<RgbaVector>(Configuration.Default, sources[i]);
 
             Assert.Equal(expected, scalar);
             Assert.Equal(scalar, bulk[i]);
             Assert.Equal(associated ? PixelAlphaRepresentation.Associated : PixelAlphaRepresentation.Unassociated, scalar.AlphaRepresentation);
 
             // Target pixel packing retains valid opacity and bounds the over-range input to one.
-            Assert.Equal(Math.Clamp(source.W, 0F, 1F), scalar.ToScaledVector4(PixelAlphaRepresentation.Unassociated).W);
+            Assert.Equal(Math.Clamp(source.W, 0F, 1F), scalar.ToNormalizedVector4(PixelAlphaRepresentation.Unassociated).W);
         }
     }
 
@@ -235,7 +291,7 @@ public partial class ColorProfileConverterTests(ITestOutputHelper testOutputHelp
         ];
 
         Rgb[] bulk = new Rgb[inputs.Length];
-        converter.Convert<Cmyk, Rgb>(inputs, bulk);
+        converter.Convert(inputs, bulk);
 
         for (int i = 0; i < inputs.Length; i++)
         {
@@ -296,7 +352,7 @@ public partial class ColorProfileConverterTests(ITestOutputHelper testOutputHelp
         // Include the dark background that exposed the intent mismatch, plus neutral and colored samples.
         Rgb[] inputs = [new(44F / 255F, 51F / 255F, 58F / 255F), new(0.5F, 0.5F, 0.5F), new(0.25F, 0.5F, 0.75F)];
         Cmyk[] bulk = new Cmyk[inputs.Length];
-        converter.Convert<Rgb, Cmyk>(inputs, bulk);
+        converter.Convert(inputs, bulk);
 
         for (int i = 0; i < inputs.Length; i++)
         {
@@ -448,14 +504,14 @@ public partial class ColorProfileConverterTests(ITestOutputHelper testOutputHelp
                     case IccColorSpaceType.Cmyk:
                     {
                         Span<Cmyk> outputSpan = stackalloc Cmyk[inputs.Count];
-                        converter.Convert<Cmyk, Cmyk>(inputSpan, outputSpan);
+                        converter.Convert(inputSpan, outputSpan);
                         return [.. outputSpan.ToArray().Select(x => x.ToScaledVector4())];
                     }
 
                     case IccColorSpaceType.Rgb:
                     {
                         Span<Rgb> outputSpan = stackalloc Rgb[inputs.Count];
-                        converter.Convert<Cmyk, Rgb>(inputSpan, outputSpan);
+                        converter.Convert(inputSpan, outputSpan);
                         return [.. outputSpan.ToArray().Select(x => x.ToScaledVector4())];
                     }
 
@@ -473,14 +529,14 @@ public partial class ColorProfileConverterTests(ITestOutputHelper testOutputHelp
                     case IccColorSpaceType.Cmyk:
                     {
                         Span<Cmyk> outputSpan = stackalloc Cmyk[inputs.Count];
-                        converter.Convert<Rgb, Cmyk>(inputSpan, outputSpan);
+                        converter.Convert(inputSpan, outputSpan);
                         return [.. outputSpan.ToArray().Select(x => x.ToScaledVector4())];
                     }
 
                     case IccColorSpaceType.Rgb:
                     {
                         Span<Rgb> outputSpan = stackalloc Rgb[inputs.Count];
-                        converter.Convert<Rgb, Rgb>(inputSpan, outputSpan);
+                        converter.Convert(inputSpan, outputSpan);
                         return [.. outputSpan.ToArray().Select(x => x.ToScaledVector4())];
                     }
 

@@ -4,11 +4,11 @@
 
 using System.Buffers;
 using System.Numerics;
-using System.Runtime.InteropServices;
 using SixLabors.ImageSharp.ColorProfiles;
 using SixLabors.ImageSharp.Memory;
 using SixLabors.ImageSharp.Metadata.Profiles.Icc;
 using SixLabors.ImageSharp.PixelFormats;
+using SixLabors.ImageSharp.PixelFormats.Operations;
 
 namespace SixLabors.ImageSharp.Formats.Jpeg.Components.Decoder;
 
@@ -44,11 +44,6 @@ internal class SpectralConverter<TPixel> : SpectralConverter, IDisposable
     /// Intermediate buffer of RGB components used in color conversion.
     /// </summary>
     private IMemoryOwner<byte> rgbBuffer;
-
-    /// <summary>
-    /// Proxy buffer used in packing from RGB to target TPixel pixels.
-    /// </summary>
-    private IMemoryOwner<TPixel> paddedProxyPixelRow;
 
     /// <summary>
     /// Resulting 2D pixel buffer.
@@ -196,9 +191,12 @@ internal class SpectralConverter<TPixel> : SpectralConverter, IDisposable
 
                 // ICC can produce fractional RGB and values outside [0,1], even from bounded JPEG components.
                 // Let TPixel apply its own range and precision instead of clipping every destination through bytes.
-                // The method packs the full row in one call, because bulk pixel operations use SIMD only above a minimum length.
-                // The row is not necessary after this call. Thus, the destructive packer can use it again.
-                PixelOperations<TPixel>.Instance.FromUnassociatedScaledVector4Destructive(this.Configuration, row, this.pixelBuffer.DangerousGetRowSpan(yy));
+                // The profile already encoded RGB. Keep that encoding when packing the row.
+                PixelOperations<TPixel>.Instance.FromVector4WithoutCompanding(
+                    this.Configuration,
+                    row,
+                    this.pixelBuffer.DangerousGetRowSpan(yy),
+                    PixelVectorRepresentation.UnassociatedNormalized);
 
                 continue;
             }
@@ -210,19 +208,7 @@ internal class SpectralConverter<TPixel> : SpectralConverter, IDisposable
             // One pass converts the visible samples to RGB bytes. In the SIMD steps, the normalized RGB values stay in registers.
             this.colorConverter.ConvertToRgb(in values, r, g, b);
 
-            // PackFromRgbPlanes expects the destination to be padded, so try to get padded span containing extra elements from the next row.
-            // If we can't get such a padded row because we are on a MemoryGroup boundary or at the last row,
-            // pack pixels to a temporary, padded proxy buffer, then copy the relevant values to the destination row.
-            if (this.pixelBuffer.DangerousTryGetPaddedRowSpan(yy, 3, out Span<TPixel> destRow))
-            {
-                PixelOperations<TPixel>.Instance.PackFromRgbPlanes(r, g, b, destRow);
-            }
-            else
-            {
-                Span<TPixel> proxyRow = this.paddedProxyPixelRow.GetSpan();
-                PixelOperations<TPixel>.Instance.PackFromRgbPlanes(r, g, b, proxyRow);
-                proxyRow[..width].CopyTo(this.pixelBuffer.DangerousGetRowSpan(yy));
-            }
+            PixelOperations.PackFromRgbPlanes(this.Configuration, r, g, b, this.pixelBuffer.DangerousGetRowSpan(yy));
         }
 
         this.pixelRowCounter += this.pixelRowsPerStep;
@@ -273,8 +259,6 @@ internal class SpectralConverter<TPixel> : SpectralConverter, IDisposable
             pixelSize.Height,
             this.Configuration.PreferContiguousImageBuffers);
 
-        this.paddedProxyPixelRow = allocator.Allocate<TPixel>(pixelSize.Width + 3);
-
         // Component processors from spectral to RGB
         int bufferWidth = majorBlockWidth * blockPixelSize;
 
@@ -292,13 +276,12 @@ internal class SpectralConverter<TPixel> : SpectralConverter, IDisposable
     }
 
     /// <inheritdoc/>
+    /// <remarks>
+    /// Clear each block after conversion. The decoder reuses the blocks for the next MCU row
+    /// and writes only the DC coefficient and the nonzero AC coefficients.
+    /// </remarks>
     public override void ConvertStrideBaseline(IccProfile iccProfile)
-    {
-        // This call converts the next pixel stride from the single spectral stride.
-        // The scan decoder writes the DC coefficient and only the non-zero AC coefficients, and it decodes the next MCU row into the same blocks.
-        // Thus, the transform clears each block after it reads it.
-        this.ConvertStride(0, iccProfile, true);
-    }
+        => this.ConvertStride(0, iccProfile, true);
 
     protected ComponentProcessor[] CreateComponentProcessors(JpegFrame frame, IRawJpegData jpegData, int blockPixelSize, Size processorBufferSize)
     {
@@ -331,7 +314,6 @@ internal class SpectralConverter<TPixel> : SpectralConverter, IDisposable
 
         this.iccRowBuffer?.Dispose();
         this.rgbBuffer?.Dispose();
-        this.paddedProxyPixelRow?.Dispose();
         this.pixelBuffer?.Dispose();
     }
 }

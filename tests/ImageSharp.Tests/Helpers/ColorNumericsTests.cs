@@ -24,6 +24,21 @@ public class ColorNumericsTests
         Assert.Equal(value, ColorNumerics.GetBT709Luminance(vector));
     }
 
+    /// <summary>
+    /// Checks that the RGB luminance is independent of nonfinite alpha.
+    /// </summary>
+    /// <param name="alpha">The unused alpha component.</param>
+    [Theory]
+    [InlineData(float.NaN)]
+    [InlineData(float.PositiveInfinity)]
+    [InlineData(float.NegativeInfinity)]
+    public void GetBT709Luminance_IgnoresAlpha(float alpha)
+    {
+        Vector4 vector = new(1F, 0F, 0F, alpha);
+
+        Assert.Equal(.2126F, ColorNumerics.GetBT709Luminance(vector));
+    }
+
     [Theory]
     [InlineData((ushort)0, (byte)0)]
     [InlineData((ushort)128, (byte)0)]
@@ -103,14 +118,12 @@ public class ColorNumericsTests
     [InlineData(567, 18, 142)]
     [InlineData(1024, 0, 255)]
     public void ClampToFiniteFloat(int length, float min, float max)
-    {
-        TestClampSpan(
+        => TestClampSpan(
             length,
             min,
             max,
             (s, m1, m2) => ColorNumerics.ClampToFinite(s, m1, m2),
             (v, m1, m2) => ColorNumerics.ClampToFinite(v, m1, m2));
-    }
 
     /// <summary>
     /// Checks that double-precision span clamping matches scalar clamping for complete registers and remainders.
@@ -124,14 +137,12 @@ public class ColorNumericsTests
     [InlineData(567, 18, 142)]
     [InlineData(1024, 0, 255)]
     public void ClampToFiniteDouble(int length, double min, double max)
-    {
-        TestClampSpan(
+        => TestClampSpan(
             length,
             min,
             max,
             (s, m1, m2) => ColorNumerics.ClampToFinite(s, m1, m2),
             (v, m1, m2) => ColorNumerics.ClampToFinite(v, m1, m2));
-    }
 
     /// <summary>
     /// Scalar, SIMD, and span clamps map nonfinite values to the requested bounds.

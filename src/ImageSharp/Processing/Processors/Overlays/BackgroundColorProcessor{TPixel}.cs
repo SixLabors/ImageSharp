@@ -17,6 +17,7 @@ internal class BackgroundColorProcessor<TPixel> : ImageProcessor<TPixel>
     where TPixel : unmanaged, IPixel<TPixel>
 {
     private readonly BackgroundColorProcessor definition;
+    private readonly TPixel color;
 
     /// <summary>
     /// Initializes a new instance of the <see cref="BackgroundColorProcessor{TPixel}"/> class.
@@ -27,12 +28,14 @@ internal class BackgroundColorProcessor<TPixel> : ImageProcessor<TPixel>
     /// <param name="sourceRectangle">The source area to process for the current processor instance.</param>
     public BackgroundColorProcessor(Configuration configuration, BackgroundColorProcessor definition, Image<TPixel> source, Rectangle sourceRectangle)
         : base(configuration, source, sourceRectangle)
-        => this.definition = definition;
+    {
+        this.definition = definition;
+        this.color = definition.Color.ToPixel<TPixel>(this.Configuration);
+    }
 
     /// <inheritdoc/>
     protected override void OnFrameApply(ImageFrame<TPixel> source)
     {
-        TPixel color = this.definition.Color.ToPixel<TPixel>();
         GraphicsOptions graphicsOptions = this.definition.GraphicsOptions;
 
         Rectangle interest = Rectangle.Intersect(this.SourceRectangle, source.Bounds);
@@ -41,14 +44,12 @@ internal class BackgroundColorProcessor<TPixel> : ImageProcessor<TPixel>
         MemoryAllocator memoryAllocator = configuration.MemoryAllocator;
 
         using IMemoryOwner<TPixel> colors = memoryAllocator.Allocate<TPixel>(interest.Width);
-        using IMemoryOwner<float> amount = memoryAllocator.Allocate<float>(interest.Width);
 
-        colors.GetSpan().Fill(color);
-        amount.GetSpan().Fill(graphicsOptions.BlendPercentage);
+        colors.GetSpan().Fill(this.color);
 
         PixelBlender<TPixel> blender = PixelBlenders<TPixel>.GetPixelBlender(graphicsOptions);
 
-        RowOperation operation = new(configuration, interest, blender, amount, colors, source.PixelBuffer);
+        RowOperation operation = new(configuration, interest, blender, graphicsOptions.BlendPercentage, colors, source.PixelBuffer);
         ParallelRowIterator.IterateRows(
             configuration,
             interest,
@@ -60,7 +61,7 @@ internal class BackgroundColorProcessor<TPixel> : ImageProcessor<TPixel>
         private readonly Configuration configuration;
         private readonly Rectangle bounds;
         private readonly PixelBlender<TPixel> blender;
-        private readonly IMemoryOwner<float> amount;
+        private readonly float amount;
         private readonly IMemoryOwner<TPixel> colors;
         private readonly Buffer2D<TPixel> source;
 
@@ -69,7 +70,7 @@ internal class BackgroundColorProcessor<TPixel> : ImageProcessor<TPixel>
             Configuration configuration,
             Rectangle bounds,
             PixelBlender<TPixel> blender,
-            IMemoryOwner<float> amount,
+            float amount,
             IMemoryOwner<TPixel> colors,
             Buffer2D<TPixel> source)
         {
@@ -95,7 +96,7 @@ internal class BackgroundColorProcessor<TPixel> : ImageProcessor<TPixel>
                 destination,
                 this.colors.GetSpan(),
                 destination,
-                this.amount.GetSpan());
+                this.amount);
         }
     }
 }

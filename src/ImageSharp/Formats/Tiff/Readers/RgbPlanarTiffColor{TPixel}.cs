@@ -83,7 +83,12 @@ internal class RgbPlanarTiffColor<TPixel> : TiffBasePlanarColorDecoder<TPixel>
                     Span<Vector4> vectors = this.GetColorBlock(vectorBlock, x, count);
 
                     // Opaque alpha makes scaling alone equivalent for straight and associated target pixels.
-                    PixelOperations<Rgba32>.Instance.ToScaledVector4(this.configuration, packedBlock[..count], vectors);
+                    PixelOperations<Rgba32>.Instance.ToVector4WithoutCompanding(
+                        this.configuration,
+                        packedBlock[..count],
+                        vectors,
+                        PixelVectorRepresentation.Normalized);
+
                     this.StoreColorVectors(this.configuration, vectors, pixelRow.Slice(x, count), PixelAlphaRepresentation.None);
                 }
 

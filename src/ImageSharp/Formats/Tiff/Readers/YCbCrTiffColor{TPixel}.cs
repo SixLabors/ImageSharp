@@ -5,7 +5,6 @@ using System.Buffers;
 using System.Numerics;
 using System.Runtime.InteropServices;
 using SixLabors.ImageSharp.ColorProfiles;
-using SixLabors.ImageSharp.ColorProfiles.Icc;
 using SixLabors.ImageSharp.Formats.Tiff.ColorConverters;
 using SixLabors.ImageSharp.Formats.Tiff.Utils;
 using SixLabors.ImageSharp.Memory;
@@ -161,17 +160,22 @@ internal class YCbCrTiffColor<TPixel> : TiffBaseColorDecoder<TPixel>
                     // The stored byte codes describe bounded RGB. Clip matrix overshoot before ICC, without rounding fractional samples.
                     YCbCr.ToProfileConnectionSpace(rgbSourceOptions, ycbcrRow, rgbRow);
                     ColorNumerics.ClampToFinite(MemoryMarshal.Cast<Rgb, float>(rgbRow), 0F, 1F);
-                    iccConverter.Convert<Rgb, Rgb>(rgbRow, rgbRow);
+                    iccConverter.Convert(rgbRow, rgbRow);
                 }
                 else
                 {
                     // A YCbCr source profile consumes the normalized stored channels directly.
-                    iccConverter.Convert<YCbCr, Rgb>(ycbcrRow, rgbRow);
+                    iccConverter.Convert(ycbcrRow, rgbRow);
                 }
 
                 // The ICC result is sRGB; PixelOperations applies the destination pixel's scaling and alpha contract.
                 Rgb.ToScaledVector4(rgbRow, vectorRow);
-                PixelOperations<TPixel>.Instance.FromUnassociatedScaledVector4Destructive(this.configuration, vectorRow, pixelRow);
+                PixelOperations<TPixel>.Instance.FromVector4WithoutCompanding(
+                    this.configuration,
+                    vectorRow,
+                    pixelRow,
+                    PixelVectorRepresentation.UnassociatedNormalized);
+
                 offset += (width + widthPadding) * 3;
             }
 
@@ -198,7 +202,7 @@ internal class YCbCrTiffColor<TPixel> : TiffBaseColorDecoder<TPixel>
                     new TiffYCbCr8Source(planar: false),
                     this.colorOperator);
 
-                PixelOperations<TPixel>.Instance.FromRgba32(this.configuration, rgba, pixelRow.Slice(x, count));
+                PixelOperations<TPixel>.Instance.From(this.configuration, rgba, pixelRow.Slice(x, count));
             }
 
             offset += (width + widthPadding) * 3;

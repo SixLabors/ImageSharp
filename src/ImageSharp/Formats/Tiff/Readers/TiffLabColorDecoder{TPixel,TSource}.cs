@@ -62,24 +62,31 @@ internal class TiffLabColorDecoder<TPixel, TSource> : TiffBaseColorDecoder<TPixe
             Span<TPixel> pixelRow = pixels.DangerousGetRowSpan(y).Slice(left, width);
             int rowByteCount = width * this.source.BytesPerPixel;
             TiffLabRowReader<TSource>.Read(data.Slice(offset, rowByteCount), [], [], labRow, this.source);
-            this.converter.Convert<CieLab, Rgb>(labRow, rgbRow);
+            this.converter.Convert(labRow, rgbRow);
 
             for (int x = 0; x < width; x += vectors.Length)
             {
                 int count = Math.Min(vectors.Length, width - x);
                 Span<Vector4> block = vectors[..count];
 
-                // Pixel packing destructively edits the scratch block, leaving the converted RGB row intact.
                 Rgb.ToScaledVector4(rgbRow.Slice(x, count), block);
 
                 // ICC output is straight RGB; without ICC, retain the existing native-alpha packing path.
                 if (this.hasProfile)
                 {
-                    PixelOperations<TPixel>.Instance.FromUnassociatedScaledVector4Destructive(this.configuration, block, pixelRow.Slice(x, count));
+                    PixelOperations<TPixel>.Instance.FromVector4WithoutCompanding(
+                        this.configuration,
+                        block,
+                        pixelRow.Slice(x, count),
+                        PixelVectorRepresentation.UnassociatedNormalized);
                 }
                 else
                 {
-                    PixelOperations<TPixel>.Instance.FromScaledVector4Destructive(this.configuration, block, pixelRow.Slice(x, count));
+                    PixelOperations<TPixel>.Instance.FromVector4WithoutCompanding(
+                        this.configuration,
+                        block,
+                        pixelRow.Slice(x, count),
+                        PixelVectorRepresentation.Normalized);
                 }
             }
 

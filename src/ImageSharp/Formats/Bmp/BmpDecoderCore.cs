@@ -10,6 +10,7 @@ using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using SixLabors.ImageSharp.ColorProfiles;
 using SixLabors.ImageSharp.Common.Helpers;
+using SixLabors.ImageSharp.Common.Helpers.Shuffle;
 using SixLabors.ImageSharp.Compression.Ccitt;
 using SixLabors.ImageSharp.IO;
 using SixLabors.ImageSharp.Memory;
@@ -118,7 +119,7 @@ internal sealed class BmpDecoderCore : ImageDecoderCore
         /// Makes a pixel transparent.
         /// </summary>
         /// <param name="x">The pixel index in the row.</param>
-        void SetTransparent(int x);
+        public void SetTransparent(int x);
     }
 
     /// <inheritdoc />
@@ -282,7 +283,7 @@ internal sealed class BmpDecoderCore : ImageDecoderCore
         }
 
         ColorProfileConverter? converter = ColorProfileConverter.CreateForDecoding(sourceProfile, this.memoryAllocator, false);
-        converter?.Convert<TPixel>(palette);
+        converter?.Convert<TPixel>(this.configuration, palette);
     }
 
     /// <summary>
@@ -314,8 +315,8 @@ internal sealed class BmpDecoderCore : ImageDecoderCore
 
         IMemoryOwner<TPixel> table = this.memoryAllocator.Allocate<TPixel>(entryCount);
         Span<TPixel> tableSpan = table.GetSpan();
-        Color.ToPixel(colors.AsSpan(0, colorCount), tableSpan);
-        tableSpan[colorCount..].Fill(TPixel.FromRgba32(new Rgba32(0, 0, 0, byte.MaxValue)));
+        Color.ToPixel(colors.AsSpan(0, colorCount), tableSpan, this.configuration);
+        tableSpan[colorCount..].Fill(PixelOperations<TPixel>.Instance.From(this.configuration, new Rgba32(0, 0, 0, byte.MaxValue)));
 
         return table;
     }
@@ -491,7 +492,7 @@ internal sealed class BmpDecoderCore : ImageDecoderCore
 
             fields.Unpack<TSample>(rowSpan, MemoryMarshal.Cast<Rgba32, uint>(rgbaSpan));
             Span<TPixel> pixelRow = pixels.DangerousGetRowSpan(Invert(y, height, inverted));
-            PixelOperations<TPixel>.Instance.FromRgba32(this.configuration, rgbaSpan, pixelRow);
+            PixelOperations<TPixel>.Instance.From(this.configuration, rgbaSpan, pixelRow);
         }
 
         return true;
@@ -537,7 +538,11 @@ internal sealed class BmpDecoderCore : ImageDecoderCore
 
             fields.UnpackScaled<TSample>(rowSpan, vectorSpan);
             Span<TPixel> pixelRow = pixels.DangerousGetRowSpan(Invert(y, height, inverted));
-            PixelOperations<TPixel>.Instance.FromUnassociatedScaledVector4Destructive(this.configuration, vectorSpan, pixelRow);
+            PixelOperations<TPixel>.Instance.FromVector4WithoutCompanding(
+                this.configuration,
+                vectorSpan,
+                pixelRow,
+                PixelVectorRepresentation.UnassociatedNormalized);
         }
     }
 
@@ -732,7 +737,7 @@ internal sealed class BmpDecoderCore : ImageDecoderCore
                 break;
             }
 
-            PaletteExpander.Expand<TPixel>(rowSpan, 1, paletteSpan, pixels.DangerousGetRowSpan(Invert(y, height, inverted)));
+            PaletteExpander.Expand(rowSpan, 1, paletteSpan, pixels.DangerousGetRowSpan(Invert(y, height, inverted)));
         }
     }
 
@@ -744,10 +749,13 @@ internal sealed class BmpDecoderCore : ImageDecoderCore
     private TPixel GetRleSkippedPixel<TPixel>()
         where TPixel : unmanaged, IPixel<TPixel>
         => this.rleSkippedPixelHandling is RleSkippedPixelHandling.Transparent
-            ? TPixel.FromUnassociatedScaledVector4(Vector4.Zero)
+            ? PixelOperations<TPixel>.Instance.FromVector4WithoutCompanding(this.configuration, Vector4.Zero, PixelVectorRepresentation.UnassociatedNormalized)
 
             // Default handling for skipped pixels is black (which is what System.Drawing is also doing).
-            : TPixel.FromUnassociatedScaledVector4(new Vector4(0.0f, 0.0f, 0.0f, 1.0f));
+            : PixelOperations<TPixel>.Instance.FromVector4WithoutCompanding(
+                this.configuration,
+                new Vector4(0.0f, 0.0f, 0.0f, 1.0f),
+                PixelVectorRepresentation.UnassociatedNormalized);
 
     /// <summary>
     /// Reads the color palette from the stream.
@@ -788,7 +796,7 @@ internal sealed class BmpDecoderCore : ImageDecoderCore
                 return;
             }
 
-            PaletteExpander.Expand<TPixel>(rowSpan, bitsPerPixel, paletteSpan, pixels.DangerousGetRowSpan(newY));
+            PaletteExpander.Expand(rowSpan, bitsPerPixel, paletteSpan, pixels.DangerousGetRowSpan(newY));
         }
     }
 
@@ -847,13 +855,14 @@ internal sealed class BmpDecoderCore : ImageDecoderCore
         using IMemoryOwner<TPixel> palettes = this.memoryAllocator.Allocate<TPixel>(entryCount * 2);
         Span<TPixel> opaque = palettes.GetSpan()[..entryCount];
         Span<TPixel> transparent = palettes.GetSpan()[entryCount..];
+        PixelOperations<TPixel> operations = PixelOperations<TPixel>.Instance;
         for (int i = 0; i < entryCount; i++)
         {
-            Vector4 color = i < colors.Length ? colors[i].ToScaledVector4(PixelAlphaRepresentation.Unassociated) : Vector4.Zero;
+            Vector4 color = i < colors.Length ? colors[i].ToNormalizedVector4(PixelAlphaRepresentation.Unassociated) : Vector4.Zero;
             color.W = 1F;
-            opaque[i] = TPixel.FromUnassociatedScaledVector4(color);
+            opaque[i] = operations.FromVector4WithoutCompanding(this.configuration, color, PixelVectorRepresentation.UnassociatedNormalized);
             color.W = 0F;
-            transparent[i] = TPixel.FromUnassociatedScaledVector4(color);
+            transparent[i] = operations.FromVector4WithoutCompanding(this.configuration, color, PixelVectorRepresentation.UnassociatedNormalized);
         }
 
         // The mask of the low bitsPerPixel bits, for example 0b1111 for 4 bits.
@@ -898,7 +907,7 @@ internal sealed class BmpDecoderCore : ImageDecoderCore
 
             // One pass writes each pixel with its opaque color. Most icon pixels are opaque.
             Span<TPixel> pixelRow = pixels.DangerousGetRowSpan(Invert(y, height, inverted));
-            PaletteExpander.Expand<TPixel>(indexSpan, bitsPerPixel, opaque, pixelRow);
+            PaletteExpander.Expand(indexSpan, bitsPerPixel, opaque, pixelRow);
 
             // Then only the transparent pixels change.
             ApplyMask(maskSpan, width, new PaletteMaskOperator<TPixel>(pixelRow, indexSpan, transparent, bitsPerPixel, indexMask));
@@ -953,7 +962,7 @@ internal sealed class BmpDecoderCore : ImageDecoderCore
         {
             int maskBytesRead = ReadMaskRow(stream, maskStart + ((long)y * maskStride), maskSpan);
             Span<TPixel> pixelRow = pixels.DangerousGetRowSpan(Invert(y, height, inverted));
-            ApplyMask(maskSpan[..maskBytesRead], width, new AlphaMaskOperator<TPixel>(pixelRow));
+            ApplyMask(maskSpan[..maskBytesRead], width, new AlphaMaskOperator<TPixel>(pixelRow, this.configuration));
 
             if (maskBytesRead < maskBytes)
             {
@@ -1046,11 +1055,10 @@ internal sealed class BmpDecoderCore : ImageDecoderCore
 
             int newY = Invert(y, height, inverted);
             Span<TPixel> pixelSpan = pixels.DangerousGetRowSpan(newY);
-            PixelOperations<TPixel>.Instance.FromBgr24Bytes(
+            PixelOperations<TPixel>.Instance.From(
                 this.configuration,
-                rowSpan,
-                pixelSpan,
-                width);
+                MemoryMarshal.Cast<byte, Bgr24>(rowSpan)[..width],
+                pixelSpan);
         }
     }
 
@@ -1097,11 +1105,10 @@ internal sealed class BmpDecoderCore : ImageDecoderCore
 
             int newY = Invert(y, height, inverted);
             Span<TPixel> pixelSpan = pixels.DangerousGetRowSpan(newY);
-            PixelOperations<TPixel>.Instance.FromBgra5551Bytes(
+            PixelOperations<TPixel>.Instance.From(
                 this.configuration,
-                rowSpan,
-                pixelSpan,
-                width);
+                MemoryMarshal.Cast<byte, Bgra5551>(rowSpan)[..width],
+                pixelSpan);
         }
     }
 
@@ -1137,11 +1144,10 @@ internal sealed class BmpDecoderCore : ImageDecoderCore
             }
 
             Span<TPixel> pixelSpan = pixels.DangerousGetRowSpan(Invert(y, height, inverted));
-            PixelOperations<TPixel>.Instance.FromBgr565Bytes(
+            PixelOperations<TPixel>.Instance.From(
                 this.configuration,
-                rowSpan,
-                pixelSpan,
-                width);
+                MemoryMarshal.Cast<byte, Bgr565>(rowSpan)[..width],
+                pixelSpan);
         }
     }
 
@@ -1169,11 +1175,10 @@ internal sealed class BmpDecoderCore : ImageDecoderCore
 
             int newY = Invert(y, height, inverted);
             Span<TPixel> pixelSpan = pixels.DangerousGetRowSpan(newY);
-            PixelOperations<TPixel>.Instance.FromBgra32Bytes(
+            PixelOperations<TPixel>.Instance.From(
                 this.configuration,
-                rowSpan,
-                pixelSpan,
-                width);
+                MemoryMarshal.Cast<byte, Bgra32>(rowSpan)[..width],
+                pixelSpan);
         }
     }
 
@@ -1704,10 +1709,10 @@ internal sealed class BmpDecoderCore : ImageDecoderCore
             if (bytesPerColorMapEntry == Unsafe.SizeOf<Bgra32>())
             {
                 // BMP palette entries contain B, G, R and a reserved byte; discard the fourth byte in place.
-                SimdUtils.Shuffle4Slice3<XYZWShuffle4Slice3>(paletteBytes[..(palette.Length * Unsafe.SizeOf<Bgra32>())], MemoryMarshal.AsBytes(source));
+                SimdUtils.Shuffle4Slice3<XYZWShuffle4>(paletteBytes[..(palette.Length * Unsafe.SizeOf<Bgra32>())], MemoryMarshal.AsBytes(source));
             }
 
-            Color.FromPixel((ReadOnlySpan<Bgr24>)source, palette);
+            Color.FromPixel(source, palette);
 
             this.bmpMetadata.ColorTable = palette;
         }
@@ -1794,10 +1799,20 @@ internal sealed class BmpDecoderCore : ImageDecoderCore
         private readonly Span<TPixel> row;
 
         /// <summary>
+        /// The decoder configuration.
+        /// </summary>
+        private readonly Configuration configuration;
+
+        /// <summary>
         /// Initializes a new instance of the <see cref="AlphaMaskOperator{TPixel}"/> struct.
         /// </summary>
         /// <param name="row">The image row.</param>
-        public AlphaMaskOperator(Span<TPixel> row) => this.row = row;
+        /// <param name="configuration">The decoder configuration.</param>
+        public AlphaMaskOperator(Span<TPixel> row, Configuration configuration)
+        {
+            this.row = row;
+            this.configuration = configuration;
+        }
 
         /// <inheritdoc/>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
@@ -1805,9 +1820,10 @@ internal sealed class BmpDecoderCore : ImageDecoderCore
         {
             // The alpha changes on unassociated color, before the pixel type applies its alpha association, as for the transparent palette entries of the
             // palette path.
-            Vector4 color = this.row[x].ToUnassociatedScaledVector4();
+            PixelOperations<TPixel> operations = PixelOperations<TPixel>.Instance;
+            Vector4 color = operations.ToVector4WithoutCompanding(this.configuration, this.row[x], PixelVectorRepresentation.UnassociatedNormalized);
             color.W = 0F;
-            this.row[x] = TPixel.FromUnassociatedScaledVector4(color);
+            this.row[x] = operations.FromVector4WithoutCompanding(this.configuration, color, PixelVectorRepresentation.UnassociatedNormalized);
         }
     }
 }

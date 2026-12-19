@@ -1,23 +1,20 @@
 // Copyright (c) Six Labors.
 // Licensed under the Six Labors Split License.
 
-using System.Numerics;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
-using System.Runtime.Intrinsics;
-using SixLabors.ImageSharp.Common.Helpers;
+using SixLabors.ImageSharp.PixelFormats.Operations.Unsigned;
 
 namespace SixLabors.ImageSharp.PixelFormats;
 
 /// <summary>
-/// Pixel type containing three 8-bit unsigned normalized values ranging from 0 to 255.
-/// The color components are stored in blue, green, red order (least significant to most significant byte).
-/// <para>
-/// Ranges from [0, 0, 0, 1] to [1, 1, 1, 1] in vector form.
-/// </para>
+/// Stores blue, green and red in consecutive bytes.
 /// </summary>
+/// <remarks>
+/// Vector conversions return red, green, blue and alpha in that order. Alpha is one.
+/// </remarks>
 [StructLayout(LayoutKind.Explicit)]
-public partial struct Bgr24 : IPixel<Bgr24>
+public struct Bgr24 : IPixel<Bgr24>
 {
     /// <summary>
     /// The blue component.
@@ -36,11 +33,6 @@ public partial struct Bgr24 : IPixel<Bgr24>
     /// </summary>
     [FieldOffset(2)]
     public byte R;
-
-    /// <summary>
-    /// The maximum byte value.
-    /// </summary>
-    private static readonly Vector4 MaxBytes = Vector128.Create(255f).AsVector4();
 
     /// <summary>
     /// Initializes a new instance of the <see cref="Bgr24"/> struct.
@@ -79,167 +71,16 @@ public partial struct Bgr24 : IPixel<Bgr24>
     public static bool operator !=(Bgr24 left, Bgr24 right) => !left.Equals(right);
 
     /// <inheritdoc />
-    public static Bgr24 FromAbgr32P(Abgr32P source) => FromUnassociatedScaledVector4(source.ToUnassociatedScaledVector4());
-
-    /// <inheritdoc />
-    public static Bgr24 FromArgb32P(Argb32P source) => FromUnassociatedScaledVector4(source.ToUnassociatedScaledVector4());
-
-    /// <inheritdoc />
-    public static Bgr24 FromBgra32P(Bgra32P source) => FromUnassociatedScaledVector4(source.ToUnassociatedScaledVector4());
-
-    /// <inheritdoc />
-    public static Bgr24 FromRgba32P(Rgba32P source) => FromUnassociatedScaledVector4(source.ToUnassociatedScaledVector4());
-
-    /// <inheritdoc />
-    public readonly Rgba32P ToRgba32P() => Rgba32P.FromUnassociatedScaledVector4(this.ToUnassociatedScaledVector4());
-
-    /// <inheritdoc />
-    [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    public readonly Rgba32 ToRgba32() => Rgba32.FromBgr24(this);
-
-    /// <inheritdoc/>
-    [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    public readonly Vector4 ToScaledVector4() => this.ToVector4();
-
-    /// <inheritdoc/>
-    [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    public readonly Vector4 ToVector4() => new Vector4(this.R, this.G, this.B, byte.MaxValue) / MaxBytes;
-
-    /// <inheritdoc />
     public static PixelTypeInfo GetPixelTypeInfo()
         => PixelTypeInfo.Create<Bgr24>(
-            PixelComponentInfo.Create<Bgr24>(3, 8, 8, 8),
+            PixelComponentInfo.Create<Bgr24>((PixelColorType.Blue, 8), (PixelColorType.Green, 8), (PixelColorType.Red, 8)),
             PixelColorType.BGR,
             PixelColorRange.Sdr,
             PixelAlphaRepresentation.None);
 
     /// <inheritdoc/>
-    public static PixelOperations<Bgr24> CreatePixelOperations() => new PixelOperations();
-
-    /// <inheritdoc />
-    [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    public readonly Vector4 ToUnassociatedScaledVector4() => this.ToScaledVector4();
-
-    /// <inheritdoc />
-    [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    public readonly Vector4 ToAssociatedScaledVector4() => this.ToScaledVector4();
-
-    /// <inheritdoc />
-    [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    public readonly Vector4 ToUnassociatedVector4() => this.ToVector4();
-
-    /// <inheritdoc />
-    [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    public readonly Vector4 ToAssociatedVector4() => this.ToVector4();
-
-    /// <inheritdoc />
-    [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    public static Bgr24 FromUnassociatedScaledVector4(Vector4 source) => FromScaledVector4(source);
-
-    /// <inheritdoc />
-    [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    public static Bgr24 FromAssociatedScaledVector4(Vector4 source)
-        => PixelOperations.FromAssociatedScaledVector4(source);
-
-    /// <inheritdoc />
-    [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    public static Bgr24 FromUnassociatedVector4(Vector4 source) => FromVector4(source);
-
-    /// <inheritdoc />
-    [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    public static Bgr24 FromAssociatedVector4(Vector4 source) => FromAssociatedScaledVector4(source);
-
-    /// <inheritdoc/>
-    [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    public static Bgr24 FromScaledVector4(Vector4 source) => FromVector4(source);
-
-    /// <inheritdoc/>
-    [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    public static Bgr24 FromVector4(Vector4 source)
-    {
-        source *= MaxBytes;
-        source = ColorNumerics.ClampToFinite(source, Vector4.Zero, MaxBytes);
-
-        // Round to the nearest integer, with ties to even, as the bulk byte packer does.
-        Vector128<byte> result = Vector128_.ConvertToInt32RoundToEven(source.AsVector128()).AsByte();
-        return new Bgr24(result.GetElement(0), result.GetElement(4), result.GetElement(8));
-    }
-
-    /// <inheritdoc/>
-    [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    public static Bgr24 FromAbgr32(Abgr32 source) => new(source.R, source.G, source.B);
-
-    /// <inheritdoc/>
-    [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    public static Bgr24 FromArgb32(Argb32 source) => new(source.R, source.G, source.B);
-
-    /// <inheritdoc />
-    [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    public static Bgr24 FromBgra5551(Bgra5551 source) => FromRgba32(source.ToRgba32());
-
-    /// <inheritdoc />
-    [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    public static Bgr24 FromBgr565(Bgr565 source) => FromRgba32(source.ToRgba32());
-
-    /// <inheritdoc/>
-    [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    public static Bgr24 FromBgr24(Bgr24 source) => new(source.R, source.G, source.B);
-
-    /// <inheritdoc/>
-    [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    public static Bgr24 FromBgra32(Bgra32 source) => new(source.R, source.G, source.B);
-
-    /// <inheritdoc/>
-    [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    public static Bgr24 FromL8(L8 source) => new(source.PackedValue, source.PackedValue, source.PackedValue);
-
-    /// <inheritdoc/>
-    [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    public static Bgr24 FromL16(L16 source)
-    {
-        byte rgb = ColorNumerics.From16BitTo8Bit(source.PackedValue);
-        return new Bgr24(rgb, rgb, rgb);
-    }
-
-    /// <inheritdoc/>
-    [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    public static Bgr24 FromLa16(La16 source) => new(source.L, source.L, source.L);
-
-    /// <inheritdoc/>
-    [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    public static Bgr24 FromLa32(La32 source)
-    {
-        byte rgb = ColorNumerics.From16BitTo8Bit(source.L);
-        return new Bgr24(rgb, rgb, rgb);
-    }
-
-    /// <inheritdoc/>
-    [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    public static Bgr24 FromRgb24(Rgb24 source) => new(source.R, source.G, source.B);
-
-    /// <inheritdoc/>
-    [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    public static Bgr24 FromRgba32(Rgba32 source) => new(source.R, source.G, source.B);
-
-    /// <inheritdoc/>
-    [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    public static Bgr24 FromRgb48(Rgb48 source)
-        => new()
-        {
-            R = ColorNumerics.From16BitTo8Bit(source.R),
-            G = ColorNumerics.From16BitTo8Bit(source.G),
-            B = ColorNumerics.From16BitTo8Bit(source.B)
-        };
-
-    /// <inheritdoc/>
-    [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    public static Bgr24 FromRgba64(Rgba64 source)
-        => new()
-        {
-            R = ColorNumerics.From16BitTo8Bit(source.R),
-            G = ColorNumerics.From16BitTo8Bit(source.G),
-            B = ColorNumerics.From16BitTo8Bit(source.B)
-        };
+    public static PixelOperations<Bgr24> CreatePixelOperations()
+        => new BytePixelOperations<Bgr24>();
 
     /// <inheritdoc/>
     public readonly bool Equals(Bgr24 other) => this.R.Equals(other.R) && this.G.Equals(other.G) && this.B.Equals(other.B);

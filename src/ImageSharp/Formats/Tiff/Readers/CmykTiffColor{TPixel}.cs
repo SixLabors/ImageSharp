@@ -95,7 +95,7 @@ internal class CmykTiffColor<TPixel> : TiffBaseColorDecoder<TPixel>
                 offset += width * 8;
             }
 
-            this.colorProfileConverter.Convert<Cmyk, Rgb>(cmykRow, rgbRow);
+            this.colorProfileConverter.Convert(cmykRow, rgbRow);
 
             for (int x = 0; x < width; x += vectors.Length)
             {
@@ -108,11 +108,19 @@ internal class CmykTiffColor<TPixel> : TiffBaseColorDecoder<TPixel>
                 // ICC output is straight RGB; without ICC, retain the existing native-alpha packing path.
                 if (this.hasProfile)
                 {
-                    PixelOperations<TPixel>.Instance.FromUnassociatedScaledVector4Destructive(this.configuration, block, pixelRow.Slice(x, count));
+                    PixelOperations<TPixel>.Instance.FromVector4WithoutCompanding(
+                        this.configuration,
+                        block,
+                        pixelRow.Slice(x, count),
+                        PixelVectorRepresentation.UnassociatedNormalized);
                 }
                 else
                 {
-                    PixelOperations<TPixel>.Instance.FromScaledVector4Destructive(this.configuration, block, pixelRow.Slice(x, count));
+                    PixelOperations<TPixel>.Instance.FromVector4WithoutCompanding(
+                        this.configuration,
+                        block,
+                        pixelRow.Slice(x, count),
+                        PixelVectorRepresentation.Normalized);
                 }
             }
         }

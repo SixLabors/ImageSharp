@@ -105,6 +105,7 @@ public class TgaMetadata : IFormatMetadata<TgaMetadata>
         return bpp switch
         {
             <= 8 => new TgaMetadata { BitsPerPixel = TgaBitsPerPixel.Bit8 },
+            15 when metadata.PixelTypeInfo.AlphaRepresentation == PixelAlphaRepresentation.None => new TgaMetadata { BitsPerPixel = TgaBitsPerPixel.Bit15 },
             <= 16 => new TgaMetadata { BitsPerPixel = TgaBitsPerPixel.Bit16 },
             <= 24 => new TgaMetadata { BitsPerPixel = TgaBitsPerPixel.Bit24 },
             _ => new TgaMetadata { BitsPerPixel = TgaBitsPerPixel.Bit32 }
@@ -126,8 +127,7 @@ public class TgaMetadata : IFormatMetadata<TgaMetadata>
             };
         }
 
-        // A true-color TGA image stores blue first: in the first byte, or in the least significant bits of a 16-bit pixel.
-        // So the color type is BGR, and the component precisions follow the same order.
+        // True-color TGA stores blue first. Report each component in storage order.
         PixelComponentInfo info;
         PixelColorType color;
         PixelAlphaRepresentation alpha;
@@ -136,6 +136,12 @@ public class TgaMetadata : IFormatMetadata<TgaMetadata>
             case TgaBitsPerPixel.Bit8:
                 info = PixelComponentInfo.Create(1, bpp, 8);
                 color = PixelColorType.Luminance;
+                alpha = PixelAlphaRepresentation.None;
+                break;
+            case TgaBitsPerPixel.Bit15:
+                // The header counts only the three color fields. The high bit of the word is unused.
+                info = PixelComponentInfo.Create(3, bpp, 5, 5, 5);
+                color = PixelColorType.BGR;
                 alpha = PixelAlphaRepresentation.None;
                 break;
             case TgaBitsPerPixel.Bit16:

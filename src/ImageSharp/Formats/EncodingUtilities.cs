@@ -6,7 +6,6 @@ using System.Numerics;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using System.Runtime.Intrinsics;
-using SixLabors.ImageSharp.Common.Helpers;
 using SixLabors.ImageSharp.Memory;
 using SixLabors.ImageSharp.PixelFormats;
 using SixLabors.ImageSharp.Processing.Processors.Quantization;
@@ -30,40 +29,40 @@ internal static class EncodingUtilities
         /// <summary>
         /// Gets the bit count of one index.
         /// </summary>
-        static abstract int BitsPerIndex { get; }
+        public static abstract int BitsPerIndex { get; }
 
         /// <summary>
         /// Gets the index count of one destination byte.
         /// </summary>
-        static abstract int IndicesPerByte { get; }
+        public static abstract int IndicesPerByte { get; }
 
         /// <summary>
         /// Packs the indices of one destination byte.
         /// </summary>
         /// <param name="source">The first index. <see cref="IndicesPerByte"/> indices are read.</param>
         /// <returns>The packed byte.</returns>
-        static abstract byte Pack(ref byte source);
+        public static abstract byte Pack(ref byte source);
 
         /// <summary>
         /// Packs the indices of 16 destination bytes.
         /// </summary>
         /// <param name="source">The first index. 16 * <see cref="IndicesPerByte"/> indices are read.</param>
         /// <returns>The packed bytes.</returns>
-        static abstract Vector128<byte> Pack128(ref byte source);
+        public static abstract Vector128<byte> Pack128(ref byte source);
 
         /// <summary>
         /// Packs the indices of 32 destination bytes.
         /// </summary>
         /// <param name="source">The first index. 32 * <see cref="IndicesPerByte"/> indices are read.</param>
         /// <returns>The packed bytes.</returns>
-        static abstract Vector256<byte> Pack256(ref byte source);
+        public static abstract Vector256<byte> Pack256(ref byte source);
 
         /// <summary>
         /// Packs the indices of 64 destination bytes.
         /// </summary>
         /// <param name="source">The first index. 64 * <see cref="IndicesPerByte"/> indices are read.</param>
         /// <returns>The packed bytes.</returns>
-        static abstract Vector512<byte> Pack512(ref byte source);
+        public static abstract Vector512<byte> Pack512(ref byte source);
     }
 
     /// <summary>
@@ -179,17 +178,22 @@ internal static class EncodingUtilities
         Color replacement = default)
         where TPixel : unmanaged, IPixel<TPixel>
     {
-        // The replacement converts through TPixel and then to the vector form of the rows, so it has the channels and the
-        // precision of each written pixel.
-        Vector4 replacementVector = replacement.ToPixel<TPixel>().ToUnassociatedScaledVector4();
+        // The replacement must have the same precision and channels as a frame pixel.
+        // Both conversions use straight RGB in the stored color space. The alpha comparison needs no transfer curve.
+        PixelOperations<TPixel> operations = PixelOperations<TPixel>.Instance;
+        Vector4 replacementVector = operations.ToVector4WithoutCompanding(
+            configuration,
+            replacement.ToPixel<TPixel>(configuration),
+            PixelVectorRepresentation.UnassociatedNormalized);
+
         using IMemoryOwner<Vector4> vectors = configuration.MemoryAllocator.Allocate<Vector4>(region.Width);
         Span<Vector4> vectorsSpan = vectors.GetSpan();
         for (int y = 0; y < region.Height; y++)
         {
             Span<TPixel> span = region.DangerousGetRowSpan(y);
-            PixelOperations<TPixel>.Instance.ToUnassociatedScaledVector4(configuration, span, vectorsSpan);
+            operations.ToVector4WithoutCompanding(configuration, span, vectorsSpan, PixelVectorRepresentation.UnassociatedNormalized);
             ReplaceTransparentPixels(vectorsSpan, replacementVector);
-            PixelOperations<TPixel>.Instance.FromUnassociatedScaledVector4Destructive(configuration, vectorsSpan, span);
+            operations.FromVector4WithoutCompanding(configuration, vectorsSpan, span, PixelVectorRepresentation.UnassociatedNormalized);
         }
     }
 

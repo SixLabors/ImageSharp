@@ -3,6 +3,7 @@
 
 using BenchmarkDotNet.Attributes;
 using SixLabors.ImageSharp.PixelFormats;
+using SixLabors.ImageSharp.PixelFormats.Operations;
 
 namespace SixLabors.ImageSharp.Benchmarks.General.PixelConversion;
 
@@ -42,7 +43,7 @@ public class PixelConversion_PackFromRgbPlanesExact
     }
 
     /// <summary>
-    /// Packs a row using the legacy decoder contract with three writable destination pixels beyond the row.
+    /// Packs a row with three writable destination pixels beyond the row.
     /// </summary>
     [Benchmark(Baseline = true)]
     public void PaddedDestination() => SimdUtils.PackFromRgbPlanes(this.red, this.green, this.blue, this.paddedDestination);
@@ -63,29 +64,43 @@ public class PixelConversion_PackFromRgbPlanesExact
     [Benchmark]
     public void ExactDestination() => SimdUtils.PackFromRgbPlanes(this.red, this.green, this.blue, this.exactDestination);
 
-    /* Results 08.12.2026
-BenchmarkDotNet v0.15.8, Windows 11 (10.0.26300.10075)
-AMD RYZEN AI MAX+ 395 w/ Radeon 8060S 3.00GHz, 1 CPU, 32 logical and 16 physical cores
-.NET SDK 11.0.100
-  [Host]     : .NET 10.0.15 (10.0.15, 10.0.1526.53008), X64 RyuJIT x86-64-v4
-  DefaultJob : .NET 10.0.15 (10.0.15, 10.0.1526.53008), X64 RyuJIT x86-64-v4
+    /// <summary>
+    /// Packs the same exact-length row through the pixel conversion used by decoders.
+    /// </summary>
+    [Benchmark]
+    public void PackFromRgbPlanes()
+        => PixelOperations.PackFromRgbPlanes(Configuration.Default, this.red, this.green, this.blue, this.exactDestination);
 
-| Method             | Count | Mean       | Error     | StdDev    | Ratio | RatioSD |
-|------------------- |------ |-----------:|----------:|----------:|------:|--------:|
-| PaddedDestination  | 23    |   9.957 ns | 0.0870 ns | 0.0814 ns |  1.00 |    0.01 |
-| PaddedProxyAndCopy | 23    |  11.539 ns | 0.0668 ns | 0.0625 ns |  1.16 |    0.01 |
-| ExactDestination   | 23    |   9.214 ns | 0.0578 ns | 0.0513 ns |  0.93 |    0.01 |
-|                    |       |            |           |           |       |         |
-| PaddedDestination  | 1920  |  83.592 ns | 0.6058 ns | 0.5370 ns |  1.00 |    0.01 |
-| PaddedProxyAndCopy | 1920  | 117.670 ns | 0.4576 ns | 0.3821 ns |  1.41 |    0.01 |
-| ExactDestination   | 1920  |  82.493 ns | 0.4639 ns | 0.3874 ns |  0.99 |    0.01 |
-|                    |       |            |           |           |       |         |
-| PaddedDestination  | 1927  |  85.762 ns | 1.0713 ns | 0.9497 ns |  1.00 |    0.02 |
-| PaddedProxyAndCopy | 1927  | 121.481 ns | 0.8369 ns | 0.7419 ns |  1.42 |    0.02 |
-| ExactDestination   | 1927  |  84.154 ns | 0.7777 ns | 0.7275 ns |  0.98 |    0.01 |
-|                    |       |            |           |           |       |         |
-| PaddedDestination  | 4242  | 182.512 ns | 1.2176 ns | 1.1389 ns |  1.00 |    0.01 |
-| PaddedProxyAndCopy | 4242  | 241.054 ns | 0.7428 ns | 0.5799 ns |  1.32 |    0.01 |
-| ExactDestination   | 4242  | 182.697 ns | 0.9349 ns | 0.8287 ns |  1.00 |    0.01 |
-*/
+    /* Results 17.12.2026
+    BenchmarkDotNet v0.15.8, Windows 11 (10.0.26300.10253)
+    AMD RYZEN AI MAX+ 395 w/ Radeon 8060S 3.00GHz, 1 CPU, 32 logical and 16 physical cores
+    .NET SDK 11.0.101
+      [Host]     : .NET 10.0.16 (10.0.16, 10.0.1626.57010), X64 RyuJIT x86-64-v4
+      Job-OSLCDH : .NET 10.0.16 (10.0.16, 10.0.1626.57010), X64 RyuJIT x86-64-v4
+
+    IterationCount=5  IterationTime=150ms  LaunchCount=1
+    WarmupCount=3
+
+    | Method             | Count | Mean       | Error      | StdDev     | Ratio | RatioSD | Allocated | Alloc Ratio |
+    |------------------- |------ |-----------:|-----------:|-----------:|------:|--------:|----------:|------------:|
+    | PaddedDestination  | 23    |   9.063 ns |   2.250 ns |  0.5843 ns |  1.00 |    0.08 |         - |          NA |
+    | PaddedProxyAndCopy | 23    |  11.190 ns |   1.253 ns |  0.3254 ns |  1.24 |    0.08 |         - |          NA |
+    | ExactDestination   | 23    |  11.093 ns |   8.360 ns |  2.1710 ns |  1.23 |    0.23 |         - |          NA |
+    | PackFromRgbPlanes  | 23    |  13.001 ns |   4.966 ns |  1.2895 ns |  1.44 |    0.15 |         - |          NA |
+    |                    |       |            |            |            |       |         |           |             |
+    | PaddedDestination  | 1920  |  88.955 ns |  14.674 ns |  3.8108 ns |  1.00 |    0.06 |         - |          NA |
+    | PaddedProxyAndCopy | 1920  | 126.378 ns |  35.702 ns |  9.2716 ns |  1.42 |    0.11 |         - |          NA |
+    | ExactDestination   | 1920  |  89.702 ns |  23.419 ns |  6.0819 ns |  1.01 |    0.07 |         - |          NA |
+    | PackFromRgbPlanes  | 1920  |  90.163 ns |   9.615 ns |  1.4879 ns |  1.02 |    0.04 |         - |          NA |
+    |                    |       |            |            |            |       |         |           |             |
+    | PaddedDestination  | 1927  |  86.544 ns |  10.801 ns |  2.8051 ns |  1.00 |    0.04 |         - |          NA |
+    | PaddedProxyAndCopy | 1927  | 119.396 ns |  16.394 ns |  4.2576 ns |  1.38 |    0.06 |         - |          NA |
+    | ExactDestination   | 1927  |  86.266 ns |   2.953 ns |  0.4570 ns |  1.00 |    0.03 |         - |          NA |
+    | PackFromRgbPlanes  | 1927  |  94.225 ns |  11.758 ns |  3.0535 ns |  1.09 |    0.05 |         - |          NA |
+    |                    |       |            |            |            |       |         |           |             |
+    | PaddedDestination  | 4242  | 185.836 ns |  12.046 ns |  3.1282 ns |  1.00 |    0.02 |         - |          NA |
+    | PaddedProxyAndCopy | 4242  | 288.584 ns | 106.925 ns | 27.7682 ns |  1.55 |    0.14 |         - |          NA |
+    | ExactDestination   | 4242  | 190.156 ns |  16.771 ns |  4.3554 ns |  1.02 |    0.03 |         - |          NA |
+    | PackFromRgbPlanes  | 4242  | 189.646 ns |  32.704 ns |  5.0609 ns |  1.02 |    0.03 |         - |          NA |
+    */
 }

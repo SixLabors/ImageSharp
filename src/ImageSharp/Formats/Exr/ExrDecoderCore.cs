@@ -222,6 +222,7 @@ internal sealed class ExrDecoderCore : ImageDecoderCore
         CancellationToken cancellationToken)
         where TPixel : unmanaged, IPixel<TPixel>
     {
+        // EXR stores linear color. The converter applies the transfer curve when it packs each block.
         int width = this.Width;
         int bytesPerRow = (int)this.BytesPerRow;
         uint rowsPerBlock = this.RowsPerBlock;
@@ -309,8 +310,8 @@ internal sealed class ExrDecoderCore : ImageDecoderCore
                             int count = Math.Min(colors.Length, rowWidth - x);
                             Span<Vector4> colorBlock = colors[..count];
 
-                            // Interleave the UINT component bits, but do not convert their values. The shared interleaver only shuffles and stores these
-                            // temporary float views.
+                            // Each plane still contains UINT samples. The float views let the interleaver move all 32 bits
+                            // of each sample into RGBA order before any numeric conversion.
                             SimdUtils.InterleaveFloatPlanes(
                                 redPixelData.Slice(x, count),
                                 greenPixelData.Slice(x, count),
@@ -318,10 +319,10 @@ internal sealed class ExrDecoderCore : ImageDecoderCore
                                 alphaPixelData.Slice(x, count),
                                 colorBlock);
 
-                            // Normalize the native UINT samples with the existing tensor conversions. Both spans start at the same address. Each vector load
-                            // comes before its store.
+                            // The UINT and float views share the block. Each conversion reads a group of 32-bit samples
+                            // before it writes the same number of floats. The scale maps the full UINT range to [0, 1].
                             Span<float> components = MemoryMarshal.Cast<Vector4, float>(colorBlock);
-                            TensorPrimitives.ConvertTruncating<uint, float>(MemoryMarshal.Cast<Vector4, uint>(colorBlock), components);
+                            TensorPrimitives.ConvertTruncating(MemoryMarshal.Cast<Vector4, uint>(colorBlock), components);
                             TensorPrimitives.Multiply(components, 1F / uint.MaxValue, components);
                             colorConverter.Convert(this.configuration, colorBlock, pixelRow.Slice(x, count), PixelAlphaRepresentation.Associated);
                         }
@@ -333,8 +334,8 @@ internal sealed class ExrDecoderCore : ImageDecoderCore
                             int count = Math.Min(colors.Length, rowWidth - x);
                             Span<Vector4> colorBlock = colors[..count];
 
-                            // Keep the native precision through the color conversion. The converter packs the typed destination only after it restores the
-                            // linear samples to the working transfer curve.
+                            // The converter reads associated linear RGB. It restores straight RGB before the color transform
+                            // and packs the result only after the transform.
                             SimdUtils.InterleaveFloatPlanes(
                                 redPixelData.Slice(x, count),
                                 greenPixelData.Slice(x, count),
@@ -383,7 +384,7 @@ internal sealed class ExrDecoderCore : ImageDecoderCore
         compressedBytes = this.ReadUnsignedInteger(stream);
 
         // The y coordinate of a chunk is the first row of the chunk at its index in the offset table.
-        if (y != this.HeaderAttributes.DataWindow.YMin + (long)rowStart)
+        if (y != this.HeaderAttributes.DataWindow.YMin + rowStart)
         {
             this.Options.SegmentIntegrityHandling.ThrowOrIgnoreImageDataError("EXR chunk y coordinate does not match its offset table entry.");
             return false;
@@ -598,7 +599,7 @@ internal sealed class ExrDecoderCore : ImageDecoderCore
         this.BytesPerRow = (uint)bytesPerRow;
         this.RowsPerBlock = rowsPerBlock;
         this.BytesPerBlock = (uint)bytesPerBlock;
-        this.ChunkCount = (uint)(((long)this.Height + rowsPerBlock - 1) / rowsPerBlock);
+        this.ChunkCount = (uint)((this.Height + rowsPerBlock - 1) / rowsPerBlock);
         long offsetTableByteCount = this.ChunkCount * sizeof(ulong);
 
         // The scanline offset table is between the header and the pixel chunks. If the table is in the stream, all later chunk offsets

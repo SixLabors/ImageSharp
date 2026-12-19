@@ -147,7 +147,6 @@ internal sealed class BmpEncoderCore
         // ICC offsets start at the DIB header, whether it follows a BMP file header or sits inside an ICO/CUR resource.
         long infoHeaderPosition = stream.Position + (this.encoder.SkipFileHeader ? 0 : BmpFileHeader.Size);
 
-        Configuration configuration = frame.Configuration;
         BmpMetadata bmpMetadata = metadata.GetBmpMetadata();
 
         // As in the PNG encoder, the encoder options take precedence over the metadata. A bit depth that does not fit the
@@ -261,7 +260,9 @@ internal sealed class BmpEncoderCore
         }
 
         this.WriteBitmapInfoHeader(stream, infoHeader, buffer, infoHeaderSize, bitFieldsSize);
-        this.WriteImage(configuration, stream, frame, converter, cancellationToken);
+
+        // Quantizers use the frame configuration. The rows and palette entries contain stored samples.
+        this.WriteImage(frame.Configuration, stream, frame, converter, cancellationToken);
 
         if (compressed)
         {
@@ -500,7 +501,7 @@ internal sealed class BmpEncoderCore
     /// Writes the pixel data to the binary stream.
     /// </summary>
     /// <typeparam name="TPixel">The pixel format.</typeparam>
-    /// <param name="configuration">The global configuration.</param>
+    /// <param name="configuration">The configuration for stored samples.</param>
     /// <param name="stream">The <see cref="Stream"/> to write to.</param>
     /// <param name="frame">
     /// The <see cref="ImageFrame{TPixel}"/> containing pixel data.
@@ -572,7 +573,7 @@ internal sealed class BmpEncoderCore
         // The mask stores alpha only. Replacement keeps alpha, so the source frame gives the same mask.
         if (this.encoder.ProcessedAlphaMask)
         {
-            this.ProcessedAlphaMask(stream, frame, cancellationToken);
+            this.ProcessedAlphaMask(configuration, stream, frame, cancellationToken);
         }
     }
 
@@ -581,19 +582,18 @@ internal sealed class BmpEncoderCore
     /// </summary>
     /// <param name="pixelBytes">The byte count of the pixels in the row. It includes a last byte that holds fewer pixels.</param>
     /// <returns>The owned row buffer.</returns>
-    private IMemoryOwner<byte> AllocateRow(int pixelBytes)
-    {
+    private IMemoryOwner<byte> AllocateRow(int pixelBytes) =>
+
         // Pooled memory can hold old data. The row writers write only the pixel bytes, so a clean buffer keeps each
         // padding byte zero for all rows.
-        return this.memoryAllocator.Allocate<byte>(pixelBytes + this.padding, AllocationOptions.Clean);
-    }
+        this.memoryAllocator.Allocate<byte>(pixelBytes + this.padding, AllocationOptions.Clean);
 
     /// <summary>
     /// Writes bottom-up direct-color rows in the requested BMP sample layout.
     /// </summary>
     /// <typeparam name="TPixelSource">The source pixel format.</typeparam>
     /// <typeparam name="TPixelTarget">The packed BMP sample format.</typeparam>
-    /// <param name="configuration">The pixel conversion configuration.</param>
+    /// <param name="configuration">The configuration for stored samples.</param>
     /// <param name="stream">The destination stream.</param>
     /// <param name="pixels">The source pixels, which remain unchanged.</param>
     /// <param name="converter">The converter from sRGB to the output profile, or null for unchanged samples.</param>
@@ -655,7 +655,11 @@ internal sealed class BmpEncoderCore
         {
             cancellationToken.ThrowIfCancellationRequested();
 
-            sourceOperations.ToUnassociatedScaledVector4(configuration, pixels.DangerousGetRowSpan(y), vectors);
+            sourceOperations.ToVector4WithoutCompanding(
+                configuration,
+                pixels.DangerousGetRowSpan(y),
+                vectors,
+                PixelVectorRepresentation.UnassociatedNormalized);
 
             if (replaceTransparent)
             {
@@ -664,7 +668,7 @@ internal sealed class BmpEncoderCore
 
             if (converter is null)
             {
-                pixelOperations.FromUnassociatedScaledVector4Destructive(configuration, vectors, packedRow);
+                pixelOperations.FromVector4WithoutCompanding(configuration, vectors, packedRow, PixelVectorRepresentation.UnassociatedNormalized);
             }
             else
             {
@@ -704,7 +708,7 @@ internal sealed class BmpEncoderCore
     /// Writes eight-bit palette indices, using a fixed gray palette for eight-bit luminance input or quantizing other input.
     /// </summary>
     /// <typeparam name="TPixel">The type of the pixel.</typeparam>
-    /// <param name="configuration">The global configuration.</param>
+    /// <param name="configuration">The configuration for stored samples.</param>
     /// <param name="stream">The <see cref="Stream"/> to write to.</param>
     /// <param name="encodingFrame"> The <see cref="ImageFrame{TPixel}"/> containing pixel data.</param>
     /// <param name="converter">The converter from sRGB to the output profile, or null for unchanged colors.</param>
@@ -717,18 +721,12 @@ internal sealed class BmpEncoderCore
         CancellationToken cancellationToken)
         where TPixel : unmanaged, IPixel<TPixel>
     {
-        // This checks the source pixel format. Eight-bit BMP output can contain either grayscale or color palettes.
-        PixelTypeInfo info = TPixel.GetPixelTypeInfo();
-        bool is8BitLuminance =
-            info.BitsPerPixel == 8
-            && info.ColorType == PixelColorType.Luminance
-            && info.AlphaRepresentation == PixelAlphaRepresentation.None
-            && info.ComponentInfo!.Value.ComponentCount == 1;
-
-        if (is8BitLuminance)
+        // The grayscale path writes the stored bytes as palette indices. Only a registered
+        // unsigned luminance layout guarantees that each byte is the index of one pixel.
+        if (PixelOperations<TPixel>.Instance.Unsigned?.IsLuminanceByte == true)
         {
             // The generated palette stores gray value i at entry i, so each source luminance byte is also its palette index.
-            this.Write8BitIndexedGrayscalePixels(stream, encodingFrame, converter, cancellationToken);
+            this.Write8BitIndexedGrayscalePixels(configuration, stream, encodingFrame, converter, cancellationToken);
         }
         else
         {
@@ -741,7 +739,7 @@ internal sealed class BmpEncoderCore
     /// Quantizes source colors and writes the resulting RGB palette and the packed palette indices.
     /// </summary>
     /// <typeparam name="TPixel">The type of the pixel.</typeparam>
-    /// <param name="configuration">The global configuration.</param>
+    /// <param name="configuration">The configuration for stored samples.</param>
     /// <param name="stream">The <see cref="Stream"/> to write to.</param>
     /// <param name="encodingFrame"> The <see cref="ImageFrame{TPixel}"/> containing pixel data.</param>
     /// <param name="bitsPerIndex">The bit count of one index: 1, 2, 4 or 8.</param>
@@ -769,7 +767,7 @@ internal sealed class BmpEncoderCore
             options.MaxColors = maxColors;
         }
 
-        using IQuantizer<TPixel> frameQuantizer = this.quantizer.CreatePixelSpecificQuantizer<TPixel>(configuration, options);
+        using IQuantizer<TPixel> frameQuantizer = this.quantizer.CreatePixelSpecificQuantizer<TPixel>(encodingFrame.Configuration, options);
 
         frameQuantizer.BuildPalette(this.encoder.PixelSamplingStrategy, encodingFrame);
         using IndexedImageFrame<TPixel> quantized = frameQuantizer.QuantizeFrame(encodingFrame, encodingFrame.Bounds);
@@ -864,19 +862,19 @@ internal sealed class BmpEncoderCore
     /// Writes an RGB grayscale palette and uses the source luminance bytes directly as eight-bit indices.
     /// </summary>
     /// <typeparam name="TPixel">The type of the pixel.</typeparam>
+    /// <param name="configuration">The configuration for stored samples.</param>
     /// <param name="stream">The <see cref="Stream"/> to write to.</param>
     /// <param name="encodingFrame"> The <see cref="ImageFrame{TPixel}"/> containing pixel data.</param>
     /// <param name="converter">The converter from sRGB to the output profile, or null for unchanged colors.</param>
     /// <param name="cancellationToken">The token to monitor for cancellation requests.</param>
     private void Write8BitIndexedGrayscalePixels<TPixel>(
+        Configuration configuration,
         Stream stream,
         ImageFrame<TPixel> encodingFrame,
         ColorProfileConverter? converter,
         CancellationToken cancellationToken)
         where TPixel : unmanaged, IPixel<TPixel>
     {
-        Configuration configuration = encodingFrame.Configuration;
-
         // The loop below writes all 1024 bytes of the color table.
         using IMemoryOwner<byte> colorPaletteBuffer = this.memoryAllocator.Allocate<byte>(ColorPaletteSize8Bit);
         Span<byte> colorPalette = colorPaletteBuffer.GetSpan();
@@ -933,7 +931,7 @@ internal sealed class BmpEncoderCore
     /// Writes the color palette to the stream. The color palette has 4 bytes for each entry.
     /// </summary>
     /// <typeparam name="TPixel">The type of the pixel.</typeparam>
-    /// <param name="configuration">The global configuration.</param>
+    /// <param name="configuration">The configuration for stored samples.</param>
     /// <param name="stream">The <see cref="Stream"/> to write to.</param>
     /// <param name="quantizedColorPalette">The color palette from the quantized image.</param>
     /// <param name="colorPalette">A temporary byte span to write the color palette to.</param>
@@ -952,7 +950,7 @@ internal sealed class BmpEncoderCore
         Span<Bgra32> packedPalette = MemoryMarshal.Cast<byte, Bgra32>(colorPalette[..quantizedColorBytes]);
         if (converter is null)
         {
-            PixelOperations<TPixel>.Instance.ToBgra32(configuration, quantizedColorPalette, packedPalette);
+            PixelOperations<TPixel>.Instance.To(configuration, quantizedColorPalette, packedPalette);
         }
         else
         {
@@ -960,7 +958,11 @@ internal sealed class BmpEncoderCore
             using IMemoryOwner<Vector4> vectors = this.memoryAllocator.Allocate<Vector4>(quantizedColorPalette.Length);
 
             converter.Convert(configuration, quantizedColorPalette, vectors.GetSpan());
-            PixelOperations<Bgra32>.Instance.FromUnassociatedScaledVector4Destructive(configuration, vectors.GetSpan(), packedPalette);
+            PixelOperations<Bgra32>.Instance.FromVector4WithoutCompanding(
+                configuration,
+                vectors.GetSpan(),
+                packedPalette,
+                PixelVectorRepresentation.UnassociatedNormalized);
         }
 
         // BMP palette entries have no alpha. Clear each reserved byte, including unused entries in the output table.
@@ -977,15 +979,19 @@ internal sealed class BmpEncoderCore
     /// Writes the bottom-up 1-bit transparency mask required by an ICO/CUR bitmap resource.
     /// </summary>
     /// <typeparam name="TPixel">The source pixel type.</typeparam>
+    /// <param name="configuration">The configuration for stored samples.</param>
     /// <param name="stream">The destination stream.</param>
     /// <param name="encodingFrame">The source frame.</param>
     /// <param name="cancellationToken">The token to monitor for cancellation requests.</param>
-    private void ProcessedAlphaMask<TPixel>(Stream stream, ImageFrame<TPixel> encodingFrame, CancellationToken cancellationToken)
+    private void ProcessedAlphaMask<TPixel>(
+        Configuration configuration,
+        Stream stream,
+        ImageFrame<TPixel> encodingFrame,
+        CancellationToken cancellationToken)
         where TPixel : unmanaged, IPixel<TPixel>
     {
         // The mask has one bit for each pixel, the first pixel in the most significant bit. A bit of 1 marks a pixel
         // with alpha 0. Each row is padded to a multiple of 4 bytes.
-        Configuration configuration = encodingFrame.Configuration;
         int width = encodingFrame.Width;
         int maskRowLength = BmpConstants.GetStride(width, 1);
 

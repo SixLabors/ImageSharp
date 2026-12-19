@@ -4,12 +4,12 @@
 using System.Buffers;
 using System.Numerics;
 using System.Runtime.InteropServices;
-using System.Runtime.Intrinsics;
 using SixLabors.ImageSharp.ColorProfiles;
 using SixLabors.ImageSharp.Formats.Heif.Components.Alpha;
 using SixLabors.ImageSharp.Memory;
 using SixLabors.ImageSharp.Metadata.Profiles.Icc;
 using SixLabors.ImageSharp.PixelFormats;
+using SixLabors.ImageSharp.PixelFormats.Operations;
 
 namespace SixLabors.ImageSharp.Formats.Heif.Components;
 
@@ -262,7 +262,7 @@ internal static class HeifPlanarColorConverter
 
         if (profileConverter is not null || converter.UsesByteInput)
         {
-            converter.Convert(Span<Rgb48>.Empty, components, vectors, rgb);
+            converter.Convert([], components, vectors, rgb);
             return;
         }
 
@@ -371,7 +371,7 @@ internal static class HeifPlanarColorConverter
     /// <typeparam name="TBuffer">The codec adapter exposing the native component planes.</typeparam>
     /// <typeparam name="TSample">The native unsigned sample storage type.</typeparam>
     /// <typeparam name="TLoader">The SIMD widening operations for the sample type.</typeparam>
-    private struct YuvToRgbRowConverter<TPixel, TBuffer, TSample, TLoader>
+    private readonly struct YuvToRgbRowConverter<TPixel, TBuffer, TSample, TLoader>
         where TPixel : unmanaged, IPixel<TPixel>
         where TBuffer : struct, IHeifPlanarSampleBuffer<TSample>
         where TSample : unmanaged
@@ -385,7 +385,7 @@ internal static class HeifPlanarColorConverter
         /// <summary>
         /// The codec adapter exposing the reconstructed component planes.
         /// </summary>
-        private TBuffer buffer;
+        private readonly TBuffer buffer;
 
         /// <summary>
         /// The exact destination pixel region.
@@ -674,17 +674,23 @@ internal static class HeifPlanarColorConverter
                 if (step.Width == 1)
                 {
                     // ICC returns straight RGB even when the stored source samples were associated.
-                    PixelOperations<TPixel>.Instance.FromUnassociatedScaledVector4Destructive(
+                    PixelOperations<TPixel>.Instance.FromVector4WithoutCompanding(
                         this.configuration,
                         vectors,
-                        destination.DangerousGetRowSpan(origin.Y).Slice(origin.X, width));
+                        destination.DangerousGetRowSpan(origin.Y).Slice(origin.X, width),
+                        PixelVectorRepresentation.UnassociatedNormalized);
                 }
                 else
                 {
                     // Reversed rows and rotated columns write directly into their final locations.
+                    PixelOperations<TPixel> operations = PixelOperations<TPixel>.Instance;
                     for (int x = 0; x < width; x++)
                     {
-                        destination.DangerousGetRowSpan(origin.Y)[origin.X] = TPixel.FromUnassociatedScaledVector4(vectors[x]);
+                        destination.DangerousGetRowSpan(origin.Y)[origin.X] = operations.FromVector4WithoutCompanding(
+                            this.configuration,
+                            vectors[x],
+                            PixelVectorRepresentation.UnassociatedNormalized);
+
                         origin += step;
                     }
                 }
@@ -707,16 +713,24 @@ internal static class HeifPlanarColorConverter
 
                 if (step.Width == 1)
                 {
-                    PixelOperations<TPixel>.Instance.PackFromRgbPlanes(
-                        redBytes, greenBytes, blueBytes, destination.DangerousGetRowSpan(origin.Y).Slice(origin.X, width));
+                    PixelOperations.PackFromRgbPlanes(
+                        this.configuration,
+                        redBytes,
+                        greenBytes,
+                        blueBytes,
+                        destination.DangerousGetRowSpan(origin.Y).Slice(origin.X, width));
                 }
                 else
                 {
                     // A reversed row or column is not a contiguous span. Construct the final pixel at its
                     // destination instead of packing a temporary TPixel row and reading it back to scatter.
+                    PixelOperations<TPixel> operations = PixelOperations<TPixel>.Instance;
                     for (int x = 0; x < width; x++)
                     {
-                        destination.DangerousGetRowSpan(origin.Y)[origin.X] = TPixel.FromRgb24(new Rgb24(redBytes[x], greenBytes[x], blueBytes[x]));
+                        destination.DangerousGetRowSpan(origin.Y)[origin.X] = operations.From(
+                            this.configuration,
+                            new Rgb24(redBytes[x], greenBytes[x], blueBytes[x]));
+
                         origin += step;
                     }
                 }
@@ -724,36 +738,30 @@ internal static class HeifPlanarColorConverter
                 return;
             }
 
-            // Other rows pack the float planes through the shared planar path. Floating-point pixel types keep the full
-            // (HDR) range. Premultiplied pixel types keep their association. Integer types saturate once in the pixel
-            // conversion.
+            // The float planes can contain colors outside [0, 1]. The destination format determines the color limits
+            // and alpha representation. A byte conversion here can discard both precision and range.
             if (step.Width == 1)
             {
                 // The HEIF premultiplication property describes the source planes. The pixel API handles the destination's alpha representation.
                 Span<TPixel> row = destination.DangerousGetRowSpan(origin.Y).Slice(origin.X, width);
-                if (this.premultiplied)
-                {
-                    PixelOperations<TPixel>.Instance.PackFromAssociatedScaledFloatPlanes(this.configuration, red, green, blue, alpha, row);
-                }
-                else
-                {
-                    PixelOperations<TPixel>.Instance.PackFromUnassociatedScaledFloatPlanes(this.configuration, red, green, blue, alpha, row);
-                }
+                PixelAlphaRepresentation representation = this.premultiplied
+                    ? PixelAlphaRepresentation.Associated
+                    : PixelAlphaRepresentation.Unassociated;
+
+                PixelOperations.PackFromNormalizedFloatPlanes(this.configuration, red, green, blue, alpha, row, representation);
             }
             else
             {
-                // A reversed row or column is not a contiguous span. Interleave once and construct each pixel at its
-                // final location.
-                Span<Vector4> vectors = MemoryMarshal.Cast<float, Vector4>(packedStorage)[..width];
-                SimdUtils.InterleaveFloatPlanes(red, green, blue, alpha, vectors);
-                if (this.premultiplied)
-                {
-                    Numerics.UnPremultiply(vectors);
-                }
-
+                // A reversed row or column cannot use a contiguous destination span.
+                // Keep the source alpha representation until the pixel conversion.
+                PixelOperations<TPixel> operations = PixelOperations<TPixel>.Instance;
                 for (int x = 0; x < width; x++)
                 {
-                    destination.DangerousGetRowSpan(origin.Y)[origin.X] = TPixel.FromUnassociatedScaledVector4(vectors[x]);
+                    Vector4 sample = new(red[x], green[x], blue[x], alpha.IsEmpty ? 1F : alpha[x]);
+                    destination.DangerousGetRowSpan(origin.Y)[origin.X] = this.premultiplied
+                        ? operations.FromVector4WithoutCompanding(this.configuration, sample, PixelVectorRepresentation.AssociatedNormalized)
+                        : operations.FromVector4WithoutCompanding(this.configuration, sample, PixelVectorRepresentation.UnassociatedNormalized);
+
                     origin += step;
                 }
             }
@@ -767,7 +775,7 @@ internal static class HeifPlanarColorConverter
     /// <typeparam name="TBuffer">The codec adapter exposing the native component planes.</typeparam>
     /// <typeparam name="TSample">The native unsigned sample storage type.</typeparam>
     /// <typeparam name="TStorer">The SIMD narrowing and storage operations for the sample type.</typeparam>
-    private struct RgbToYuvRowConverter<TPixel, TBuffer, TSample, TStorer>
+    private readonly struct RgbToYuvRowConverter<TPixel, TBuffer, TSample, TStorer>
         where TPixel : unmanaged, IPixel<TPixel>
         where TBuffer : struct, IHeifPlanarSampleBuffer<TSample>
         where TSample : unmanaged
@@ -781,7 +789,7 @@ internal static class HeifPlanarColorConverter
         /// <summary>
         /// The codec adapter exposing the destination component planes.
         /// </summary>
-        private TBuffer buffer;
+        private readonly TBuffer buffer;
 
         /// <summary>
         /// The source image frame.
@@ -931,7 +939,7 @@ internal static class HeifPlanarColorConverter
 
                     if (!this.isMonochrome)
                     {
-                        this.WriteChromaRows(y, blue0, red0, Span<float>.Empty, Span<float>.Empty, 0F);
+                        this.WriteChromaRows(y, blue0, red0, [], [], 0F);
                     }
                 }
 
@@ -990,7 +998,7 @@ internal static class HeifPlanarColorConverter
 
                 if (this.chromaPositionY == 0 || !hasSecondRow)
                 {
-                    this.WriteChromaRows(destinationY, blue0, red0, Span<float>.Empty, Span<float>.Empty, 0F);
+                    this.WriteChromaRows(destinationY, blue0, red0, [], [], 0F);
                 }
                 else if (this.chromaPositionY == 1)
                 {
@@ -998,7 +1006,7 @@ internal static class HeifPlanarColorConverter
                 }
                 else
                 {
-                    this.WriteChromaRows(destinationY, blue1, red1, Span<float>.Empty, Span<float>.Empty, 0F);
+                    this.WriteChromaRows(destinationY, blue1, red1, [], [], 0F);
                 }
             }
         }
@@ -1021,12 +1029,12 @@ internal static class HeifPlanarColorConverter
             {
                 // The shared planar unpack contract reaches the existing pixel-specific SIMD implementation before
                 // the closed H.273 operator transforms the component rows in place.
-                PixelOperations<TPixel>.Instance.UnpackIntoRgbPlanes(luma, chromaBlue, chromaRed, source);
+                PixelOperations.UnpackToRgb24FloatPlanes(this.configuration, source, luma, chromaBlue, chromaRed);
                 this.colorConverter.ConvertFromRgb(luma, chromaBlue, chromaRed, ByteMaximum);
                 return;
             }
 
-            PixelOperations<TPixel>.Instance.ToRgb48(this.configuration, source, packed);
+            PixelOperations<TPixel>.Instance.To(this.configuration, source, packed);
             HeifSampleConversion.DeinterleaveRgb48(packed, luma, chromaBlue, chromaRed);
             this.colorConverter.ConvertFromRgb(luma, chromaBlue, chromaRed, UShortMaximum);
         }

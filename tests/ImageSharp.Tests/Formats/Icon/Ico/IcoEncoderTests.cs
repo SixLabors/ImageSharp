@@ -82,10 +82,7 @@ public partial class IcoEncoderTests
                     rgba32.A = 0;
                 }
 
-                for (int x = 0; x < image.Width; x++)
-                {
-                    rowSpan[x] = Rgba32.FromRgba32(rgba32);
-                }
+                rowSpan.Fill(rgba32);
             }
         });
 
@@ -177,7 +174,7 @@ public partial class IcoEncoderTests
         Rgba32 red = new(255, 0, 0, 255);
         Rgba32 transparentBlue = new(0, 0, 255, 0);
         Rgba32[] pixels = [red, transparentBlue, transparentBlue, red];
-        using Image<Rgba32> image = Image.LoadPixelData<Rgba32>(pixels, 2, 2);
+        using Image<Rgba32> image = Image.LoadPixelData(pixels, 2, 2);
         IcoFrameMetadata metadata = image.Frames.RootFrame.Metadata.GetIcoMetadata();
         metadata.Compression = IconFrameCompression.Bmp;
         metadata.BmpBitsPerPixel = bitsPerPixel;

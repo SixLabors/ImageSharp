@@ -9,6 +9,18 @@ namespace SixLabors.ImageSharp.Tests.Processing.Effects;
 [Trait("Category", "Processors")]
 public class OilPaintTest : BaseImageOperationsExtensionTest
 {
+    /// <summary>
+    /// Checks the maximum brush size for oil painting.
+    /// </summary>
+    [Fact]
+    public void OilPaint_LimitsTheBrushSize()
+    {
+        this.operations.OilPaint(10, int.MaxValue);
+        OilPaintingProcessor processor = this.Verify<OilPaintingProcessor>();
+
+        Assert.Equal(127, processor.BrushSize);
+    }
+
     [Fact]
     public void OilPaint_OilPaintingProcessorDefaultsSet()
     {

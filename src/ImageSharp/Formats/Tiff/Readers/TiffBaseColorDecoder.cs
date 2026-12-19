@@ -3,11 +3,11 @@
 
 using System.Buffers;
 using System.Numerics;
-using System.Runtime.InteropServices;
 using SixLabors.ImageSharp.ColorProfiles;
 using SixLabors.ImageSharp.Memory;
 using SixLabors.ImageSharp.Metadata.Profiles.Icc;
 using SixLabors.ImageSharp.PixelFormats;
+using SixLabors.ImageSharp.PixelFormats.Operations;
 
 namespace SixLabors.ImageSharp.Formats.Tiff.Readers;
 
@@ -39,7 +39,7 @@ internal abstract class TiffBaseColorDecoder : IDisposable
     }
 
     /// <summary>
-    /// Gets a whole floating row for ICC, or the caller's bounded packing block when ICC is not required.
+    /// Gets a full row for ICC conversion or a block for direct pixel conversion.
     /// </summary>
     /// <param name="configuration">The image configuration.</param>
     /// <param name="width">The decoded row width.</param>
@@ -54,19 +54,19 @@ internal abstract class TiffBaseColorDecoder : IDisposable
     /// <param name="vectors">The row or bounded packing buffer.</param>
     /// <param name="offset">The horizontal position in the decoded row.</param>
     /// <param name="count">The number of pixels in this block.</param>
-    /// <returns>The initialized block's destination.</returns>
+    /// <returns>The span that receives the decoded block.</returns>
     protected Span<Vector4> GetColorBlock(Span<Vector4> vectors, int offset, int count)
         => vectors.Slice(this.HasColorConverter ? offset : 0, count);
 
     /// <summary>
-    /// Stages native pixel samples in the ICC row without reducing their precision to the requested destination.
+    /// Converts the source samples to straight RGBA for ICC conversion. The destination format can have less precision.
     /// </summary>
     /// <typeparam name="TPixel">The native storage pixel format.</typeparam>
     /// <param name="configuration">The image configuration.</param>
     /// <param name="source">The native pixel block.</param>
     /// <param name="vectors">The reusable ICC row.</param>
     /// <param name="offset">The horizontal position of this block.</param>
-    /// <returns>Whether ICC requires staging. Otherwise the caller uses its existing direct bulk conversion.</returns>
+    /// <returns>True for a block in the ICC row. Otherwise, the caller converts the source samples directly.</returns>
     protected bool TryStoreColorPixels<TPixel>(Configuration configuration, ReadOnlySpan<TPixel> source, Span<Vector4> vectors, int offset)
         where TPixel : unmanaged, IPixel<TPixel>
     {
@@ -75,13 +75,20 @@ internal abstract class TiffBaseColorDecoder : IDisposable
             return false;
         }
 
-        PixelOperations<TPixel>.Instance.ToUnassociatedScaledVector4(configuration, source, vectors.Slice(offset, source.Length));
+        // ICC needs the source colors at their original precision. Conversion to the destination
+        // format here can discard low bits or combine RGB into a single luminance value.
+        PixelOperations<TPixel>.Instance.ToVector4WithoutCompanding(
+            configuration,
+            source,
+            vectors.Slice(offset, source.Length),
+            PixelVectorRepresentation.UnassociatedNormalized);
 
         return true;
     }
 
     /// <summary>
-    /// Packs a normalized block directly when ICC is absent. Profiled blocks remain in the reusable row.
+    /// Without ICC conversion, this method packs a normalized block directly.
+    /// With ICC conversion, the block stays in the row until <see cref="CompleteColorRow{TPixel}"/> converts the full row.
     /// </summary>
     /// <typeparam name="TPixel">The destination pixel format.</typeparam>
     /// <param name="configuration">The image configuration.</param>
@@ -90,23 +97,33 @@ internal abstract class TiffBaseColorDecoder : IDisposable
     /// <param name="alphaRepresentation">The stored samples' alpha representation.</param>
     protected void StoreColorVectors<TPixel>(
         Configuration configuration,
-        Span<Vector4> vectors,
+        ReadOnlySpan<Vector4> vectors,
         Span<TPixel> destination,
         PixelAlphaRepresentation alphaRepresentation)
         where TPixel : unmanaged, IPixel<TPixel>
     {
         if (!this.HasColorConverter)
         {
+            // The TIFF samples determine whether RGB includes alpha. For an opaque block, both
+            // alpha representations give the same RGB values because every alpha value is one.
             switch (alphaRepresentation)
             {
                 case PixelAlphaRepresentation.Associated:
-                    PixelOperations<TPixel>.Instance.FromAssociatedScaledVector4Destructive(configuration, vectors, destination);
+                    PixelOperations<TPixel>.Instance.FromVector4WithoutCompanding(
+                        configuration,
+                        vectors,
+                        destination,
+                        PixelVectorRepresentation.AssociatedNormalized);
                     break;
                 case PixelAlphaRepresentation.Unassociated:
-                    PixelOperations<TPixel>.Instance.FromUnassociatedScaledVector4Destructive(configuration, vectors, destination);
+                    PixelOperations<TPixel>.Instance.FromVector4WithoutCompanding(
+                        configuration,
+                        vectors,
+                        destination,
+                        PixelVectorRepresentation.UnassociatedNormalized);
                     break;
                 default:
-                    PixelOperations<TPixel>.Instance.FromScaledVector4Destructive(configuration, vectors, destination);
+                    PixelOperations<TPixel>.Instance.FromVector4WithoutCompanding(configuration, vectors, destination, PixelVectorRepresentation.Normalized);
                     break;
             }
         }
@@ -129,22 +146,14 @@ internal abstract class TiffBaseColorDecoder : IDisposable
     {
         if (this.colorConverter is not null)
         {
-            // ICC consumes straight RGB. The floating color API applies finite working-color bounds and alpha [0,1].
-            // It also unassociates associated samples. TPixel has not discarded source precision or color components.
-            if (alphaRepresentation == PixelAlphaRepresentation.Associated)
+            // ICC requires straight RGB. For associated samples, the converter divides RGB by alpha
+            // before it limits the color values. Straight samples need only the limits here.
+            if (alphaRepresentation != PixelAlphaRepresentation.Associated)
             {
-                PixelOperations<RgbaVector>.Instance.FromAssociatedScaledVector4Destructive(
-                    configuration, vectors, MemoryMarshal.Cast<Vector4, RgbaVector>(vectors));
-            }
-            else
-            {
-                PixelOperations<RgbaVector>.Instance.FromUnassociatedScaledVector4Destructive(
-                    configuration, vectors, MemoryMarshal.Cast<Vector4, RgbaVector>(vectors));
+                PixelOperations.Apply<PixelOperations.ClampOperator>(vectors, vectors);
             }
 
-            // This reader owns the vector row and uses it again for later strips and tiles. Alpha stays in the vector row.
-            this.colorConverter.Convert(vectors);
-            PixelOperations<TPixel>.Instance.FromUnassociatedScaledVector4Destructive(configuration, vectors, destination);
+            this.colorConverter.Convert(configuration, vectors, destination, alphaRepresentation);
         }
     }
 

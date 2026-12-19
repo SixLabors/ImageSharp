@@ -47,6 +47,13 @@ public class GraphicsOptionsTests
     }
 
     [Fact]
+    public void DefaultGraphicsOptionsCompand()
+    {
+        Assert.False(this.newGraphicsOptions.Compand);
+        Assert.False(this.cloneGraphicsOptions.Compand);
+    }
+
+    [Fact]
     public void NonDefaultClone()
     {
         GraphicsOptions expected = new()
@@ -55,6 +62,7 @@ public class GraphicsOptionsTests
             Antialias = false,
             BlendPercentage = .25F,
             ColorBlendingMode = PixelColorBlendingMode.HardLight,
+            Compand = true,
         };
 
         GraphicsOptions actual = expected.DeepClone();
@@ -72,6 +80,7 @@ public class GraphicsOptionsTests
         actual.Antialias = false;
         actual.BlendPercentage = .25F;
         actual.ColorBlendingMode = PixelColorBlendingMode.HardLight;
+        actual.Compand = true;
 
         Assert.NotEqual(expected, actual, GraphicsOptionsComparer);
     }

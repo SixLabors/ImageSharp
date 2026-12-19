@@ -1,7 +1,6 @@
 // Copyright (c) Six Labors.
 // Licensed under the Six Labors Split License.
 
-using System.Numerics;
 using System.Runtime.CompilerServices;
 using System.Runtime.Intrinsics;
 using SixLabors.ImageSharp.PixelFormats;
@@ -82,7 +81,7 @@ internal readonly struct TiffGrayFloatOperator : ITiffColorOperator<float>
     }
 
     /// <summary>
-    /// Converts RGB to a stored grayscale value, repeated in the color components with opaque alpha.
+    /// Converts finite RGB components to grayscale. The input alpha does not affect luminance.
     /// </summary>
     /// <param name="c0">Red, replaced by stored grayscale.</param>
     /// <param name="c1">Green, replaced by stored grayscale.</param>
@@ -94,7 +93,7 @@ internal readonly struct TiffGrayFloatOperator : ITiffColorOperator<float>
         // Ordinary RGB instead uses the existing BT.709 luminance calculation before the TIFF intensity convention is applied.
         if (!this.useFirstComponent)
         {
-            c0 = ColorNumerics.GetBT709Luminance(new Vector4(c0, c1, c2, c3));
+            c0 = Bt709LuminanceOperator.Invoke(c0, c1, c2);
         }
 
         // WhiteIsZero uses the same subtraction in both directions. The grayscale store writes only c0.
@@ -108,11 +107,7 @@ internal readonly struct TiffGrayFloatOperator : ITiffColorOperator<float>
     {
         if (!this.useFirstComponent)
         {
-            // Each lane holds one pixel. Keep the scalar operation order, including alpha's zero-weight term:
-            // NaN or infinite alpha must affect the result in the same way as the scalar dot product.
-            Vector4 weights = ColorNumerics.Bt709;
-            c0 = (((c0 * Vector128.Create(weights.X)) + (c1 * Vector128.Create(weights.Y)))
-                + (c2 * Vector128.Create(weights.Z))) + (c3 * Vector128.Create(weights.W));
+            c0 = Bt709LuminanceOperator.Invoke(c0, c1, c2);
         }
 
         c0 = this.ApplyWhiteIsZero(c0);
@@ -125,10 +120,7 @@ internal readonly struct TiffGrayFloatOperator : ITiffColorOperator<float>
     {
         if (!this.useFirstComponent)
         {
-            // Eight lanes use the same weights and operation order as the four-lane and scalar paths.
-            Vector4 weights = ColorNumerics.Bt709;
-            c0 = (((c0 * Vector256.Create(weights.X)) + (c1 * Vector256.Create(weights.Y)))
-                + (c2 * Vector256.Create(weights.Z))) + (c3 * Vector256.Create(weights.W));
+            c0 = Bt709LuminanceOperator.Invoke(c0, c1, c2);
         }
 
         c0 = this.ApplyWhiteIsZero(c0);
@@ -141,10 +133,7 @@ internal readonly struct TiffGrayFloatOperator : ITiffColorOperator<float>
     {
         if (!this.useFirstComponent)
         {
-            // Sixteen lanes cover one full Vector512<float> group. The shared traversal handles narrower groups and the scalar tail.
-            Vector4 weights = ColorNumerics.Bt709;
-            c0 = (((c0 * Vector512.Create(weights.X)) + (c1 * Vector512.Create(weights.Y)))
-                + (c2 * Vector512.Create(weights.Z))) + (c3 * Vector512.Create(weights.W));
+            c0 = Bt709LuminanceOperator.Invoke(c0, c1, c2);
         }
 
         c0 = this.ApplyWhiteIsZero(c0);

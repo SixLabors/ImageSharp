@@ -2,6 +2,7 @@
 // Licensed under the Six Labors Split License.
 
 using System.Numerics.Tensors;
+using System.Runtime.InteropServices;
 using SixLabors.ImageSharp.ColorProfiles;
 using SixLabors.ImageSharp.Memory;
 using SixLabors.ImageSharp.PixelFormats;
@@ -46,7 +47,7 @@ internal sealed class TiffGrayL16Writer<TPixel> : TiffCompositeColorWriter<TPixe
     /// <inheritdoc />
     protected override void EncodePixels<TPixelSource>(ReadOnlySpan<TPixelSource> source, Span<byte> destination)
     {
-        PixelOperations<TPixelSource>.Instance.ToL16Bytes(this.Configuration, source, destination, source.Length);
+        PixelOperations<TPixelSource>.Instance.To(this.Configuration, source, MemoryMarshal.Cast<byte, L16>(destination));
 
         // WhiteIsZero stores 65535 minus the grayscale code. Complementing both bytes performs that subtraction in either byte order.
         if (this.whiteIsZero)

@@ -88,14 +88,12 @@ internal static class Vector256_
     /// <summary>
     /// Approximates natural exponentials without widening float SIMD lanes.
     /// </summary>
+    /// <remarks>Each lane uses the scalar multiplier because e^x = 2^(x / ln(2)).</remarks>
     /// <param name="value">The natural logarithms of the outputs.</param>
     /// <returns>The exponentials in the original lane order.</returns>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public static Vector256<float> Exp(Vector256<float> value)
-    {
-        // e^x = 2^(x / ln(2)). The multiplier is the same as in Numerics.Exp. Thus each lane is equal to the scalar result.
-        return Exp2(value * Vector256.Create(Numerics.InverseLogTwo));
-    }
+        => Exp2(value * Vector256.Create(Numerics.InverseLogTwo));
 
     /// <summary>
     /// Computes the normalized sine cardinal function <c>sin(pi * x) / (pi * x)</c> across eight single-precision lanes.
@@ -119,20 +117,20 @@ internal static class Vector256_
         // Evaluate the odd Taylor series of sin(u) on [-pi/2, pi/2] in Horner form:
         //   sin(u) = u - u^3/3! + u^5/5! - u^7/7! + u^9/9! - u^11/11!
         // The first omitted term |u^13 / 13!| is below 6e-8 at |u| = pi/2 (< 0.5 ULP of float).
-        const float InvFactorial3 = -1F / 6F;         // -1 / 3!
-        const float InvFactorial5 = 1F / 120F;        // +1 / 5!
-        const float InvFactorial7 = -1F / 5040F;      // -1 / 7!
-        const float InvFactorial9 = 1F / 362880F;     // +1 / 9!
-        const float InvFactorial11 = -1F / 39916800F; // -1 / 11!
+        const float invFactorial3 = -1F / 6F;         // -1 / 3!
+        const float invFactorial5 = 1F / 120F;        // +1 / 5!
+        const float invFactorial7 = -1F / 5040F;      // -1 / 7!
+        const float invFactorial9 = 1F / 362880F;     // +1 / 9!
+        const float invFactorial11 = -1F / 39916800F; // -1 / 11!
 
         Vector256<float> poly = Vector256.MultiplyAddEstimate(
-            Vector256.Create(InvFactorial11),
+            Vector256.Create(invFactorial11),
             u2,
-            Vector256.Create(InvFactorial9));
+            Vector256.Create(invFactorial9));
 
-        poly = Vector256.MultiplyAddEstimate(poly, u2, Vector256.Create(InvFactorial7));
-        poly = Vector256.MultiplyAddEstimate(poly, u2, Vector256.Create(InvFactorial5));
-        poly = Vector256.MultiplyAddEstimate(poly, u2, Vector256.Create(InvFactorial3));
+        poly = Vector256.MultiplyAddEstimate(poly, u2, Vector256.Create(invFactorial7));
+        poly = Vector256.MultiplyAddEstimate(poly, u2, Vector256.Create(invFactorial5));
+        poly = Vector256.MultiplyAddEstimate(poly, u2, Vector256.Create(invFactorial3));
 
         // Flip the sign bit when k is odd to apply (-1)^k without branching.
         Vector256<float> sinU = Vector256.MultiplyAddEstimate(poly * u2, u, u);
@@ -282,8 +280,8 @@ internal static class Vector256_
             return Exp2(Log2(value) * Vector256.Create(exponent));
         }
 
-        const uint SmallestNormalBits = 0x00800000;
-        const float SubnormalScale = 1 << 24;
+        const uint smallestNormalBits = 0x00800000;
+        const float subnormalScale = 1 << 24;
 
         // Exponent zero is handled before this helper. Other powers of zero give zero or positive infinity.
         float zeroResult = exponent < 0F ? float.PositiveInfinity : 0F;
@@ -317,8 +315,8 @@ internal static class Vector256_
         // The exponent bias of a subnormal lane also removes the scale exponent 24. Thus the logarithm adds the mantissa
         // logarithm and the exponent with one rounding, as the AVX-512 path does. For a normal lane, the logarithm is equal to Log2.
         Vector256<float> normalized = Vector256.ConditionalSelect(zero, Vector256<float>.One, value);
-        Vector256<uint> small = Vector256.LessThan(normalized.AsUInt32(), Vector256.Create(SmallestNormalBits));
-        normalized = Vector256.ConditionalSelect(small.AsSingle(), normalized * Vector256.Create(SubnormalScale), normalized);
+        Vector256<uint> small = Vector256.LessThan(normalized.AsUInt32(), Vector256.Create(smallestNormalBits));
+        normalized = Vector256.ConditionalSelect(small.AsSingle(), normalized * Vector256.Create(subnormalScale), normalized);
         Vector256<int> bits = normalized.AsInt32();
         Vector256<int> bias = Vector256.ConditionalSelect(small.AsInt32(), Vector256.Create(151), Vector256.Create(127));
         Vector256<float> mantissa = ((bits & Vector256.Create(0x007FFFFF)) | Vector256.Create(0x3F800000)).AsSingle();
@@ -520,14 +518,24 @@ internal static class Vector256_
     }
 
     /// <summary>
-    /// Creates a new vector by selecting values from an input vector using a set of indices.
+    /// Uses the same control byte to reorder the four values in each 128-bit lane.
     /// </summary>
     /// <param name="vector">The input vector from which values are selected.</param>
     /// <param name="control">The shuffle control byte.</param>
     /// <returns>The <see cref="Vector256{Single}"/>.</returns>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public static Vector256<float> ShuffleNative(Vector256<float> vector, [ConstantExpected] byte control)
-        => Avx.Shuffle(vector, vector, control);
+    {
+        if (Avx.IsSupported)
+        {
+            return Avx.Shuffle(vector, vector, control);
+        }
+
+        // Each group of four values has its own indices. No value crosses a lane boundary.
+        return Vector256.Create(
+            Vector128_.ShuffleNative(vector.GetLower(), control),
+            Vector128_.ShuffleNative(vector.GetUpper(), control));
+    }
 
     /// <summary>
     /// Creates a new vector by selecting values from each 128-bit input lane using the corresponding indices.
@@ -1096,7 +1104,7 @@ internal static class Vector256_
         // Each two-bit field selects one of four elements. Native indices are therefore always in range.
         return Vector256.ShuffleNative(
             value,
-            Vector256.Create((long)(control & 3), (control >> 2) & 3, (control >> 4) & 3, (control >> 6) & 3));
+            Vector256.Create(control & 3, (control >> 2) & 3, (control >> 4) & 3, (control >> 6) & 3));
     }
 
     /// <summary>
@@ -1251,6 +1259,25 @@ internal static class Vector256_
         Vector256<short> lefClamped = Vector256.Clamp(left, min, max);
         Vector256<short> rightClamped = Vector256.Clamp(right, min, max);
         return Vector256.Narrow(lefClamped, rightClamped);
+    }
+
+    /// <summary>
+    /// Narrows 8 32-bit lanes holding values in <c>[0, 255]</c> into the low 8 bytes of a 128-bit register.
+    /// </summary>
+    /// <param name="value">Eight 32-bit values in <c>[0, 255]</c>.</param>
+    /// <returns>Eight packed bytes in lanes 0..7 and zero in lanes 8..15.</returns>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public static Vector128<byte> NarrowUInt32ToByte(Vector256<uint> value)
+    {
+        // Each value fits in one byte. Both paths discard the high bits without saturation.
+        // The fallback joins the low and high halves as eight words. A second narrow operation fills the upper eight bytes with zeros.
+        if (Avx512F.VL.IsSupported)
+        {
+            return Avx512F.VL.ConvertToVector128Byte(value);
+        }
+
+        Vector128<ushort> words = Vector128.Narrow(value.GetLower(), value.GetUpper());
+        return Vector128.Narrow(words, Vector128<ushort>.Zero);
     }
 
     /// <summary>

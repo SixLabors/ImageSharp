@@ -51,8 +51,11 @@ public class RgbTests
         const byte g = 128;
         const byte b = 255;
 
-        Rgb24 rgb24 = Rgb24.FromScaledVector4(new Rgb(r / 255F, g / 255F, b / 255F).ToScaledVector4());
-        Rgb rgb2 = Rgb.FromScaledVector4(rgb24.ToScaledVector4());
+        Rgb source = new(r / 255F, g / 255F, b / 255F);
+        PixelOperations<Rgb24> operations = PixelOperations<Rgb24>.Instance;
+        const PixelVectorRepresentation mode = PixelVectorRepresentation.UnassociatedNormalized;
+        Rgb24 rgb24 = operations.FromVector4WithoutCompanding(Configuration.Default, source.ToScaledVector4(), mode);
+        Rgb rgb2 = Rgb.FromScaledVector4(operations.ToVector4WithoutCompanding(Configuration.Default, rgb24, mode));
 
         Assert.Equal(r, rgb24.R);
         Assert.Equal(g, rgb24.G);
@@ -70,12 +73,16 @@ public class RgbTests
         const byte g = 128;
         const byte b = 255;
 
-        Rgba32 rgba32 = Rgba32.FromScaledVector4(new Rgb(r / 255F, g / 255F, b / 255F).ToScaledVector4());
-        Rgb rgb2 = Rgb.FromScaledVector4(rgba32.ToScaledVector4());
+        Rgb source = new(r / 255F, g / 255F, b / 255F);
+        PixelOperations<Rgba32> operations = PixelOperations<Rgba32>.Instance;
+        const PixelVectorRepresentation mode = PixelVectorRepresentation.UnassociatedNormalized;
+        Rgba32 rgba32 = operations.FromVector4WithoutCompanding(Configuration.Default, source.ToScaledVector4(), mode);
+        Rgb rgb2 = Rgb.FromScaledVector4(operations.ToVector4WithoutCompanding(Configuration.Default, rgba32, mode));
 
         Assert.Equal(r, rgba32.R);
         Assert.Equal(g, rgba32.G);
         Assert.Equal(b, rgba32.B);
+        Assert.Equal(byte.MaxValue, rgba32.A);
 
         Assert.Equal(r / 255F, rgb2.R);
         Assert.Equal(g / 255F, rgb2.G);

@@ -19,14 +19,12 @@ public class RgbaVectorTests
     [Fact]
     public void AreEqual()
     {
-        RgbaVector color1 = new(0, 0, 0F);
-        RgbaVector color2 = new(0, 0, 0, 1F);
-        RgbaVector color3 = RgbaVector.FromHex("#000");
-        RgbaVector color4 = RgbaVector.FromHex("#000F");
-        RgbaVector color5 = RgbaVector.FromHex("#000000");
-        RgbaVector color6 = RgbaVector.FromHex("#000000FF");
+        RgbaVector color1 = new() { A = 1F };
+        RgbaVector color3 = Color.ParseHex("#000").ToPixel<RgbaVector>();
+        RgbaVector color4 = Color.ParseHex("#000F").ToPixel<RgbaVector>();
+        RgbaVector color5 = Color.ParseHex("#000000").ToPixel<RgbaVector>();
+        RgbaVector color6 = Color.ParseHex("#000000FF").ToPixel<RgbaVector>();
 
-        Assert.Equal(color1, color2);
         Assert.Equal(color1, color3);
         Assert.Equal(color1, color4);
         Assert.Equal(color1, color5);
@@ -39,11 +37,11 @@ public class RgbaVectorTests
     [Fact]
     public void AreNotEqual()
     {
-        RgbaVector color1 = new(1, 0, 0, 1);
-        RgbaVector color2 = new(0, 0, 0, 1);
-        RgbaVector color3 = RgbaVector.FromHex("#000");
-        RgbaVector color4 = RgbaVector.FromHex("#000000");
-        RgbaVector color5 = RgbaVector.FromHex("#FF000000");
+        RgbaVector color1 = new() { R = 1, G = 0, B = 0, A = 1 };
+        RgbaVector color2 = new() { R = 0, G = 0, B = 0, A = 1 };
+        RgbaVector color3 = Color.ParseHex("#000").ToPixel<RgbaVector>();
+        RgbaVector color4 = Color.ParseHex("#000000").ToPixel<RgbaVector>();
+        RgbaVector color5 = Color.ParseHex("#FF000000").ToPixel<RgbaVector>();
 
         Assert.NotEqual(color1, color2);
         Assert.NotEqual(color1, color3);
@@ -52,31 +50,32 @@ public class RgbaVectorTests
     }
 
     /// <summary>
-    /// Tests whether the color constructor correctly assign properties.
+    /// Checks the stored components for opaque and translucent input.
     /// </summary>
-    [Fact]
-    public void ConstructorAssignsProperties()
+    [Theory]
+    [InlineData(.864F)]
+    [InlineData(1F)]
+    public void FromVector4_PreservesComponents(float alpha)
     {
-        RgbaVector color1 = new(1, .1F, .133F, .864F);
-        Assert.Equal(1F, color1.R);
-        Assert.Equal(.1F, color1.G);
-        Assert.Equal(.133F, color1.B);
-        Assert.Equal(.864F, color1.A);
+        Vector4 source = new(1F, .1F, .133F, alpha);
+        RgbaVector pixel = PixelOperations<RgbaVector>.Instance.FromVector4WithoutCompanding(
+            Configuration.Default,
+            source,
+            PixelVectorRepresentation.Native);
 
-        RgbaVector color2 = new(1, .1f, .133f);
-        Assert.Equal(1F, color2.R);
-        Assert.Equal(.1F, color2.G);
-        Assert.Equal(.133F, color2.B);
-        Assert.Equal(1F, color2.A);
+        Assert.Equal(source.X, pixel.R);
+        Assert.Equal(source.Y, pixel.G);
+        Assert.Equal(source.Z, pixel.B);
+        Assert.Equal(source.W, pixel.A);
     }
 
     /// <summary>
-    /// Tests whether FromHex and ToHex work correctly.
+    /// Checks the channel order and the precision of hexadecimal color output.
     /// </summary>
     [Fact]
-    public void FromAndToHex()
+    public void ColorHexRoundTrip()
     {
-        RgbaVector color = RgbaVector.FromHex("#AABBCCDD");
+        RgbaVector color = Color.ParseHex("#AABBCCDD").ToPixel<RgbaVector>();
         Assert.Equal(170 / 255F, color.R);
         Assert.Equal(187 / 255F, color.G);
         Assert.Equal(204 / 255F, color.B);
@@ -87,15 +86,21 @@ public class RgbaVectorTests
         color.G = 204 / 255F;
         color.R = 221 / 255F;
 
-        Assert.Equal("DDCCBBAA", color.ToHex());
+        Assert.Equal("DDCCBBAA", Color.FromPixel(color).ToHex());
 
         color.R = 0;
 
-        Assert.Equal("00CCBBAA", color.ToHex());
+        Assert.Equal("00CCBBAA", Color.FromPixel(color).ToHex());
 
         color.A = 255 / 255F;
 
-        Assert.Equal("00CCBBFF", color.ToHex());
+        Assert.Equal("00CCBBFF", Color.FromPixel(color).ToHex());
+
+        // Hex stores one byte per channel. The original floating-point pixel stays unchanged.
+        color = new RgbaVector { R = 1.5F, G = 0.5F, B = -0.25F, A = 0.5F };
+        Color extended = Color.FromPixel(color);
+        Assert.Equal("FF800080", extended.ToHex());
+        Assert.Equal(color, extended.ToPixel<RgbaVector>());
     }
 
     /// <summary>
@@ -104,7 +109,7 @@ public class RgbaVectorTests
     [Fact]
     public void FloatLayout()
     {
-        RgbaVector color = new(1F, 2, 3, 4);
+        RgbaVector color = new() { R = 1F, G = 2, B = 3, A = 4 };
         Vector4 colorBase = Unsafe.As<RgbaVector, Vector4>(ref Unsafe.Add(ref color, 0));
         float[] ordered = new float[4];
         colorBase.CopyTo(ordered);
@@ -122,8 +127,14 @@ public class RgbaVectorTests
         Rgb48 expected = new(65535, 0, 65535);
 
         // act
-        RgbaVector input = RgbaVector.FromRgb48(expected);
-        Rgb48 actual = Rgb48.FromScaledVector4(input.ToScaledVector4());
+        RgbaVector input = PixelOperations<RgbaVector>.Instance.From(Configuration.Default, expected);
+        Rgb48 actual = PixelOperations<Rgb48>.Instance.FromVector4(
+            Configuration.Default,
+            PixelOperations<RgbaVector>.Instance.ToVector4(
+                Configuration.Default,
+                input,
+                PixelVectorRepresentation.Normalized),
+            PixelVectorRepresentation.Normalized);
 
         // assert
         Assert.Equal(expected, actual);
@@ -136,8 +147,14 @@ public class RgbaVectorTests
         Rgba64 expected = new(65535, 0, 65535, 0);
 
         // act
-        RgbaVector input = RgbaVector.FromRgba64(expected);
-        Rgba64 actual = Rgba64.FromScaledVector4(input.ToScaledVector4());
+        RgbaVector input = PixelOperations<RgbaVector>.Instance.From(Configuration.Default, expected);
+        Rgba64 actual = PixelOperations<Rgba64>.Instance.FromVector4(
+            Configuration.Default,
+            PixelOperations<RgbaVector>.Instance.ToVector4(
+                Configuration.Default,
+                input,
+                PixelVectorRepresentation.Normalized),
+            PixelVectorRepresentation.Normalized);
 
         // assert
         Assert.Equal(expected, actual);
@@ -150,10 +167,10 @@ public class RgbaVectorTests
         Vector4 expected = Vector4.One;
 
         // act
-        RgbaVector rgb = RgbaVector.FromBgra5551(new Bgra5551(1.0f, 1.0f, 1.0f, 1.0f));
+        RgbaVector rgb = PixelOperations<RgbaVector>.Instance.From(Configuration.Default, new Bgra5551(ushort.MaxValue));
 
         // assert
-        Assert.Equal(expected, rgb.ToScaledVector4());
+        Assert.Equal(expected, PixelOperations<RgbaVector>.Instance.ToVector4(Configuration.Default, rgb, PixelVectorRepresentation.Normalized));
     }
 
     [Fact]
@@ -163,10 +180,10 @@ public class RgbaVectorTests
         Vector4 expected = Vector4.One;
 
         // act
-        RgbaVector rgba = RgbaVector.FromL16(new L16(ushort.MaxValue));
+        RgbaVector rgba = PixelOperations<RgbaVector>.Instance.From(Configuration.Default, new L16(ushort.MaxValue));
 
         // assert
-        Assert.Equal(expected, rgba.ToScaledVector4());
+        Assert.Equal(expected, PixelOperations<RgbaVector>.Instance.ToVector4(Configuration.Default, rgba, PixelVectorRepresentation.Normalized));
     }
 
     [Fact]
@@ -176,10 +193,10 @@ public class RgbaVectorTests
         Vector4 expected = Vector4.One;
 
         // act
-        RgbaVector rgba = RgbaVector.FromL8(new L8(byte.MaxValue));
+        RgbaVector rgba = PixelOperations<RgbaVector>.Instance.From(Configuration.Default, new L8(byte.MaxValue));
 
         // assert
-        Assert.Equal(expected, rgba.ToScaledVector4());
+        Assert.Equal(expected, PixelOperations<RgbaVector>.Instance.ToVector4(Configuration.Default, rgba, PixelVectorRepresentation.Normalized));
     }
 
     [Fact]
@@ -190,8 +207,8 @@ public class RgbaVectorTests
         using Image<RgbaVector> source = new(Configuration.Default, 1, 1, green);
         using Image<HalfVector4> clone = source.CloneAs<HalfVector4>();
 
-        Rgba32 srcColor = source[0, 0].ToRgba32();
-        Rgba32 cloneColor = clone[0, 0].ToRgba32();
+        Rgba32 srcColor = PixelOperations<RgbaVector>.Instance.To<Rgba32>(Configuration.Default, source[0, 0]);
+        Rgba32 cloneColor = PixelOperations<HalfVector4>.Instance.To<Rgba32>(Configuration.Default, clone[0, 0]);
 
         Assert.Equal(srcColor, cloneColor);
     }

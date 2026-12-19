@@ -206,8 +206,11 @@ public sealed unsafe class LibJxlReferenceDecoder : ImageDecoder
                             PixelOperations<TPixel> pixelOperations = PixelOperations<TPixel>.Instance;
                             for (int y = 0; y < height; y++)
                             {
-                                pixelOperations.FromUnassociatedScaledVector4Destructive(
-                                    options.Configuration, colors.Slice(y * width, width), frame.PixelBuffer.DangerousGetRowSpan(y));
+                                pixelOperations.FromVector4WithoutCompanding(
+                                    options.Configuration,
+                                    colors.Slice(y * width, width),
+                                    frame.PixelBuffer.DangerousGetRowSpan(y),
+                                    PixelVectorRepresentation.UnassociatedNormalized);
                             }
 
                             if (image.Frames.Count >= options.MaxFrames)

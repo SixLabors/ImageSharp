@@ -4,8 +4,6 @@
 using System.Numerics;
 using System.Runtime.CompilerServices;
 using SixLabors.ImageSharp.Advanced;
-using SixLabors.ImageSharp.ColorProfiles.Companding;
-using SixLabors.ImageSharp.Common.Helpers;
 using SixLabors.ImageSharp.Memory;
 using SixLabors.ImageSharp.PixelFormats;
 
@@ -64,12 +62,8 @@ internal sealed class PixelRowDelegateProcessor<TPixel, TDelegate> : ImageProces
         private readonly int startX;
         private readonly Buffer2D<TPixel> source;
         private readonly Configuration configuration;
-        private readonly bool scaled;
-        private readonly bool premultiply;
-        private readonly bool unpremultiply;
-        private readonly bool associated;
+        private readonly PixelVectorRepresentation representation;
         private readonly bool compand;
-        private readonly PixelColorRange colorRange;
         private readonly TDelegate rowProcessor;
 
         /// <summary>
@@ -91,18 +85,9 @@ internal sealed class PixelRowDelegateProcessor<TPixel, TDelegate> : ImageProces
             this.startX = startX;
             this.source = source;
             this.configuration = configuration;
-            this.scaled = modifiers.IsDefined(PixelConversionModifiers.Scale);
-            this.premultiply = modifiers.IsDefined(PixelConversionModifiers.Premultiply);
-            this.unpremultiply = modifiers.IsDefined(PixelConversionModifiers.UnPremultiply);
 
-            PixelTypeInfo pixelInfo = TPixel.GetPixelTypeInfo();
-
-            // With no alpha flag, the pixel format keeps its native alpha representation.
-            this.associated = this.premultiply
-                || (!this.unpremultiply && pixelInfo.AlphaRepresentation == PixelAlphaRepresentation.Associated);
-            this.compand = modifiers.IsDefined(PixelConversionModifiers.SRgbCompand);
-
-            this.colorRange = pixelInfo.ColorRange;
+            // The delegate reads and writes the same vector representation. Resolve the alpha and color options once for both conversions.
+            this.representation = modifiers.Resolve(configuration, PixelOperations<TPixel>.PixelInfo.AlphaRepresentation, out this.compand);
             this.rowProcessor = rowProcessor;
         }
 
@@ -117,111 +102,10 @@ internal sealed class PixelRowDelegateProcessor<TPixel, TDelegate> : ImageProces
         {
             Span<TPixel> rowSpan = this.source.DangerousGetRowSpan(y).Slice(this.startX, span.Length);
 
-            if (this.compand)
-            {
-                if (this.scaled)
-                {
-                    PixelOperations<TPixel>.Instance.ToUnassociatedScaledVector4(this.configuration, rowSpan, span);
-                    SRgbCompanding.Expand(span, this.colorRange);
-                }
-                else
-                {
-                    PixelOperations<TPixel>.Instance.ToUnassociatedVector4(this.configuration, rowSpan, span);
-
-                    // Use analytic conversion for native vectors. The shared compander applies its extended RGB result bounds.
-                    SRgbCompanding.Expand(span);
-                }
-
-                if (this.associated)
-                {
-                    // Expand in straight form, then restore the requested or native alpha representation.
-                    Numerics.Premultiply(span);
-                }
-            }
-            else if (this.premultiply)
-            {
-                if (this.scaled)
-                {
-                    PixelOperations<TPixel>.Instance.ToAssociatedScaledVector4(this.configuration, rowSpan, span);
-                }
-                else
-                {
-                    PixelOperations<TPixel>.Instance.ToAssociatedVector4(this.configuration, rowSpan, span);
-                }
-            }
-            else if (this.unpremultiply)
-            {
-                if (this.scaled)
-                {
-                    PixelOperations<TPixel>.Instance.ToUnassociatedScaledVector4(this.configuration, rowSpan, span);
-                }
-                else
-                {
-                    PixelOperations<TPixel>.Instance.ToUnassociatedVector4(this.configuration, rowSpan, span);
-                }
-            }
-            else if (this.scaled)
-            {
-                PixelOperations<TPixel>.Instance.ToScaledVector4(this.configuration, rowSpan, span);
-            }
-            else
-            {
-                PixelOperations<TPixel>.Instance.ToVector4(this.configuration, rowSpan, span);
-            }
-
-            // Run the user defined pixel shader to the current row of pixels
+            PixelOperations<TPixel> operations = PixelOperations<TPixel>.Instance;
+            operations.ToVector4Core(this.configuration, rowSpan, span, this.representation, this.compand);
             Unsafe.AsRef(in this.rowProcessor).Invoke(span, new Point(this.startX, y));
-
-            if (this.compand)
-            {
-                if (this.associated)
-                {
-                    // Remove association before companding; the destination receives straight vectors.
-                    Numerics.UnPremultiply(span);
-                }
-
-                if (this.scaled)
-                {
-                    SRgbCompanding.Compress(span, this.colorRange);
-                    PixelOperations<TPixel>.Instance.FromUnassociatedScaledVector4Destructive(this.configuration, span, rowSpan);
-                }
-                else
-                {
-                    // Match native-vector expansion with analytic compression and the shared extended RGB result bounds.
-                    SRgbCompanding.Compress(span);
-                    PixelOperations<TPixel>.Instance.FromUnassociatedVector4Destructive(this.configuration, span, rowSpan);
-                }
-            }
-            else if (this.premultiply)
-            {
-                if (this.scaled)
-                {
-                    PixelOperations<TPixel>.Instance.FromAssociatedScaledVector4Destructive(this.configuration, span, rowSpan);
-                }
-                else
-                {
-                    PixelOperations<TPixel>.Instance.FromAssociatedVector4Destructive(this.configuration, span, rowSpan);
-                }
-            }
-            else if (this.unpremultiply)
-            {
-                if (this.scaled)
-                {
-                    PixelOperations<TPixel>.Instance.FromUnassociatedScaledVector4Destructive(this.configuration, span, rowSpan);
-                }
-                else
-                {
-                    PixelOperations<TPixel>.Instance.FromUnassociatedVector4Destructive(this.configuration, span, rowSpan);
-                }
-            }
-            else if (this.scaled)
-            {
-                PixelOperations<TPixel>.Instance.FromScaledVector4Destructive(this.configuration, span, rowSpan);
-            }
-            else
-            {
-                PixelOperations<TPixel>.Instance.FromVector4Destructive(this.configuration, span, rowSpan);
-            }
+            operations.FromVector4Core(this.configuration, span, rowSpan, this.representation, this.compand);
         }
     }
 }

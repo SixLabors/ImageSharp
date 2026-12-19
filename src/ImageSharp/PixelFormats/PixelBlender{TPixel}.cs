@@ -3,45 +3,74 @@
 
 using System.Buffers;
 using System.Numerics;
-using SixLabors.ImageSharp.PixelFormats.PixelBlenders;
+using static SixLabors.ImageSharp.PixelFormats.PixelBlenders.PixelBlenders;
 
 namespace SixLabors.ImageSharp.PixelFormats;
 
 /// <summary>
 /// Defines operations that blend pixels and pixel rows.
 /// </summary>
+/// <remarks>
+/// The blend mode and the alpha composition mode determine the result.
+/// The amount controls the source contribution to that calculation.
+/// Coverage controls how much of the result replaces the background.
+/// Zero coverage gives the background full weight. Full coverage gives the blend result full weight.
+/// At zero alpha, a conversion through associated RGB can discard the original RGB values.
+/// <para>
+/// The destination length sets the number of pixels to blend. Each input row must contain at least that many values.
+/// If you supply a working buffer, keep it separate from the input and output rows.
+/// </para>
+/// </remarks>
 /// <typeparam name="TPixel">The destination pixel format.</typeparam>
 public abstract class PixelBlender<TPixel>
     where TPixel : unmanaged, IPixel<TPixel>
 {
-    // PixelBlenders selects shared implementations of this type. This base class manages row buffers and composition calls.
-    // Shared implementations supply composition arithmetic and select the alpha representation required by each equation.
-    // PixelOperations owns pixel-buffer conversion, including format-specific overrides. Pixel formats own rounding and storage layout.
+    // The operator specifies straight or associated RGB for its inputs and result.
+    // Both inputs must use that representation even if they store alpha differently.
+    // PixelOperations converts each row and packs the result in the destination format.
 
     /// <summary>
-    /// Blend 2 pixels together.
+    /// Gets a value indicating whether the input and output vectors contain RGB multiplied by alpha.
+    /// The default is <see langword="false"/>.
+    /// </summary>
+    protected virtual bool IsAssociatedAlpha => false;
+
+    /// <summary>
+    /// Gets the normalized representation for both inputs and the result.
+    /// </summary>
+    private protected PixelVectorRepresentation BlendRepresentation => this.IsAssociatedAlpha
+        ? PixelVectorRepresentation.AssociatedNormalized
+        : PixelVectorRepresentation.UnassociatedNormalized;
+
+    /// <summary>
+    /// Blends two pixels using <see cref="Configuration.Default"/>.
     /// </summary>
     /// <param name="background">The background color.</param>
     /// <param name="source">The source color.</param>
-    /// <param name="amount">
-    /// A value between 0 and 1 indicating the weight of the second source vector.
-    /// At amount = 0, "background" is returned, at amount = 1, "source" is returned.
-    /// </param>
-    /// <returns>The final pixel value after composition.</returns>
-    public abstract TPixel Blend(TPixel background, TPixel source, float amount);
+    /// <param name="amount">The source weight from 0 to 1.</param>
+    /// <returns>The blended pixel.</returns>
+    public TPixel Blend(TPixel background, TPixel source, float amount)
+        => this.Blend(Configuration.Default, background, source, amount);
 
     /// <summary>
-    /// Blends 2 rows together
+    /// Blends two pixels using the same companding rules as a row of pixels.
     /// </summary>
-    /// <typeparam name="TPixelSource">the pixel format of the source span</typeparam>
-    /// <param name="configuration"><see cref="Configuration"/> to use internally</param>
-    /// <param name="destination">the destination span</param>
-    /// <param name="background">the background span</param>
-    /// <param name="source">the source span</param>
-    /// <param name="amount">
-    /// A value between 0 and 1 indicating the weight of the second source vector.
-    /// At amount = 0, "background" is returned, at amount = 1, "source" is returned.
-    /// </param>
+    /// <param name="configuration">The configuration that selects the working color space.</param>
+    /// <param name="background">The background color.</param>
+    /// <param name="source">The source color.</param>
+    /// <param name="amount">The source weight from 0 to 1.</param>
+    /// <returns>The blended pixel.</returns>
+    public abstract TPixel Blend(Configuration configuration, TPixel background, TPixel source, float amount);
+
+    /// <summary>
+    /// Blends two rows.
+    /// </summary>
+    /// <typeparam name="TPixelSource">The source pixel format.</typeparam>
+    /// <param name="configuration">The configuration that selects the working color space.</param>
+    /// <param name="destination">The output row.</param>
+    /// <param name="background">The background row.</param>
+    /// <param name="source">The source row.</param>
+    /// <param name="amount">The source weight from 0 to 1.</param>
     public void Blend<TPixelSource>(
         Configuration configuration,
         Span<TPixel> destination,
@@ -66,18 +95,15 @@ public abstract class PixelBlender<TPixel>
     }
 
     /// <summary>
-    /// Blends 2 rows together using caller-provided temporary vector scratch.
+    /// Blends two rows with a reusable buffer.
     /// </summary>
-    /// <typeparam name="TPixelSource">the pixel format of the source span</typeparam>
-    /// <param name="configuration"><see cref="Configuration"/> to use internally</param>
-    /// <param name="destination">the destination span</param>
-    /// <param name="background">the background span</param>
-    /// <param name="source">the source span</param>
-    /// <param name="amount">
-    /// A value between 0 and 1 indicating the weight of the second source vector.
-    /// At amount = 0, "background" is returned, at amount = 1, "source" is returned.
-    /// </param>
-    /// <param name="workingBuffer">Reusable temporary vector scratch with capacity for at least 3 rows.</param>
+    /// <typeparam name="TPixelSource">The source pixel format.</typeparam>
+    /// <param name="configuration">The configuration that selects the working color space.</param>
+    /// <param name="destination">The output row.</param>
+    /// <param name="background">The background row.</param>
+    /// <param name="source">The source row.</param>
+    /// <param name="amount">The source weight from 0 to 1.</param>
+    /// <param name="workingBuffer">Temporary storage for at least three vectors per destination pixel.</param>
     public void Blend<TPixelSource>(
         Configuration configuration,
         Span<TPixel> destination,
@@ -86,6 +112,28 @@ public abstract class PixelBlender<TPixel>
         float amount,
         Span<Vector4> workingBuffer)
         where TPixelSource : unmanaged, IPixel<TPixelSource>
+        => this.BlendCore(configuration, destination, background, source, amount, workingBuffer, configuration.Compand);
+
+    /// <summary>
+    /// Blends one row with the transfer curve selected for the whole operation.
+    /// </summary>
+    /// <typeparam name="TPixelSource">The foreground pixel format.</typeparam>
+    /// <param name="configuration">The processing configuration.</param>
+    /// <param name="destination">The output row.</param>
+    /// <param name="background">The background pixels.</param>
+    /// <param name="source">The foreground pixels.</param>
+    /// <param name="amount">The foreground opacity.</param>
+    /// <param name="workingBuffer">The three vector rows used for blending.</param>
+    /// <param name="compand">Whether to blend in linear RGB.</param>
+    internal void BlendCore<TPixelSource>(
+        Configuration configuration,
+        Span<TPixel> destination,
+        ReadOnlySpan<TPixel> background,
+        ReadOnlySpan<TPixelSource> source,
+        float amount,
+        Span<Vector4> workingBuffer,
+        bool compand)
+        where TPixelSource : unmanaged, IPixel<TPixelSource>
     {
         int maxLength = destination.Length;
         Guard.MustBeGreaterThanOrEqualTo(background.Length, maxLength, nameof(background.Length));
@@ -93,29 +141,30 @@ public abstract class PixelBlender<TPixel>
         Guard.MustBeBetweenOrEqualTo(amount, 0, 1, nameof(amount));
         Guard.MustBeGreaterThanOrEqualTo(workingBuffer.Length, maxLength * 3, nameof(workingBuffer.Length));
 
+        // Each row has the destination length. Read both inputs before writing the output.
+        // This also preserves the original background if the caller blends in place.
         Span<Vector4> destinationVectors = workingBuffer[..maxLength];
         Span<Vector4> backgroundVectors = workingBuffer.Slice(maxLength, maxLength);
         Span<Vector4> sourceVectors = workingBuffer.Slice(maxLength * 2, maxLength);
 
-        this.ToBlendVector4(configuration, background[..maxLength], backgroundVectors);
-        this.ToBlendVector4(configuration, source[..maxLength], sourceVectors);
+        PixelVectorRepresentation representation = this.BlendRepresentation;
+        PixelOperations<TPixel> operations = PixelOperations<TPixel>.Instance;
+        operations.ToVector4Core(configuration, background[..maxLength], backgroundVectors, representation, compand);
+        PixelOperations<TPixelSource>.Instance.ToVector4Core(configuration, source[..maxLength], sourceVectors, representation, compand);
 
         this.BlendFunction(destinationVectors, backgroundVectors, sourceVectors, amount);
 
-        this.FromBlendVector4(configuration, destinationVectors, destination);
+        operations.FromVector4Core(configuration, destinationVectors, destination, representation, compand);
     }
 
     /// <summary>
     /// Blends a row against a constant source color.
     /// </summary>
-    /// <param name="configuration"><see cref="Configuration"/> to use internally</param>
-    /// <param name="destination">the destination span</param>
-    /// <param name="background">the background span</param>
-    /// <param name="source">the source color</param>
-    /// <param name="amount">
-    /// A value between 0 and 1 indicating the weight of the second source vector.
-    /// At amount = 0, "background" is returned, at amount = 1, "source" is returned.
-    /// </param>
+    /// <param name="configuration">The configuration that selects the working color space.</param>
+    /// <param name="destination">The output row.</param>
+    /// <param name="background">The background row.</param>
+    /// <param name="source">The source color for all pixels.</param>
+    /// <param name="amount">The source weight from 0 to 1.</param>
     public void Blend(
         Configuration configuration,
         Span<TPixel> destination,
@@ -138,17 +187,14 @@ public abstract class PixelBlender<TPixel>
     }
 
     /// <summary>
-    /// Blends a row against a constant source color using caller-provided temporary vector scratch.
+    /// Blends a row against a constant source color with a reusable buffer.
     /// </summary>
-    /// <param name="configuration"><see cref="Configuration"/> to use internally</param>
-    /// <param name="destination">the destination span</param>
-    /// <param name="background">the background span</param>
-    /// <param name="source">the source color</param>
-    /// <param name="amount">
-    /// A value between 0 and 1 indicating the weight of the second source vector.
-    /// At amount = 0, "background" is returned, at amount = 1, "source" is returned.
-    /// </param>
-    /// <param name="workingBuffer">Reusable temporary vector scratch with capacity for at least 2 rows.</param>
+    /// <param name="configuration">The configuration that selects the working color space.</param>
+    /// <param name="destination">The output row.</param>
+    /// <param name="background">The background row.</param>
+    /// <param name="source">The source color for all pixels.</param>
+    /// <param name="amount">The source weight from 0 to 1.</param>
+    /// <param name="workingBuffer">Temporary storage for at least two vectors per destination pixel.</param>
     public void Blend(
         Configuration configuration,
         Span<TPixel> destination,
@@ -165,26 +211,29 @@ public abstract class PixelBlender<TPixel>
         Span<Vector4> destinationVectors = workingBuffer[..maxLength];
         Span<Vector4> backgroundVectors = workingBuffer.Slice(maxLength, maxLength);
 
-        this.ToBlendVector4(configuration, background[..maxLength], backgroundVectors);
+        bool compand = configuration.Compand;
+        PixelVectorRepresentation representation = this.BlendRepresentation;
+        PixelOperations<TPixel> operations = PixelOperations<TPixel>.Instance;
+        operations.ToVector4Core(configuration, background[..maxLength], backgroundVectors, representation, compand);
 
-        this.BlendFunction(destinationVectors, backgroundVectors, this.ToBlendVector4(source), amount);
+        // A constant color needs only one conversion. The equation reuses it for each pixel.
+        Vector4 sourceVector = operations.ToVector4Core(configuration, source, representation, compand);
 
-        this.FromBlendVector4(configuration, destinationVectors, destination);
+        this.BlendFunction(destinationVectors, backgroundVectors, sourceVector, amount);
+
+        operations.FromVector4Core(configuration, destinationVectors, destination, representation, compand);
     }
 
     /// <summary>
-    /// Blends 2 rows together with per-pixel coverage.
+    /// Blends two rows with per-pixel coverage.
     /// </summary>
-    /// <typeparam name="TPixelSource">the pixel format of the source span</typeparam>
-    /// <param name="configuration"><see cref="Configuration"/> to use internally</param>
-    /// <param name="destination">the destination span</param>
-    /// <param name="background">the background span</param>
-    /// <param name="source">the source span</param>
-    /// <param name="amount">
-    /// A value between 0 and 1 indicating the weight of the second source vector.
-    /// At amount = 0, "background" is returned, at amount = 1, "source" is returned.
-    /// </param>
-    /// <param name="coverage">A span with coverage values between 0 and 1.</param>
+    /// <typeparam name="TPixelSource">The source pixel format.</typeparam>
+    /// <param name="configuration">The configuration that selects the working color space.</param>
+    /// <param name="destination">The output row.</param>
+    /// <param name="background">The background row.</param>
+    /// <param name="source">The source row.</param>
+    /// <param name="amount">The source weight from 0 to 1.</param>
+    /// <param name="coverage">One coverage value from 0 to 1 per destination pixel.</param>
     public void BlendWithCoverage<TPixelSource>(
         Configuration configuration,
         Span<TPixel> destination,
@@ -212,19 +261,16 @@ public abstract class PixelBlender<TPixel>
     }
 
     /// <summary>
-    /// Blends 2 rows together with per-pixel coverage using caller-provided temporary vector scratch.
+    /// Blends two rows with per-pixel coverage and a reusable buffer.
     /// </summary>
-    /// <typeparam name="TPixelSource">the pixel format of the source span</typeparam>
-    /// <param name="configuration"><see cref="Configuration"/> to use internally</param>
-    /// <param name="destination">the destination span</param>
-    /// <param name="background">the background span</param>
-    /// <param name="source">the source span</param>
-    /// <param name="amount">
-    /// A value between 0 and 1 indicating the weight of the second source vector.
-    /// At amount = 0, "background" is returned, at amount = 1, "source" is returned.
-    /// </param>
-    /// <param name="coverage">A span with coverage values between 0 and 1.</param>
-    /// <param name="workingBuffer">Reusable temporary vector scratch with capacity for at least 3 rows.</param>
+    /// <typeparam name="TPixelSource">The source pixel format.</typeparam>
+    /// <param name="configuration">The configuration that selects the working color space.</param>
+    /// <param name="destination">The output row.</param>
+    /// <param name="background">The background row.</param>
+    /// <param name="source">The source row.</param>
+    /// <param name="amount">The source weight from 0 to 1.</param>
+    /// <param name="coverage">One coverage value from 0 to 1 per destination pixel.</param>
+    /// <param name="workingBuffer">Temporary storage for at least three vectors per destination pixel.</param>
     public void BlendWithCoverage<TPixelSource>(
         Configuration configuration,
         Span<TPixel> destination,
@@ -246,26 +292,26 @@ public abstract class PixelBlender<TPixel>
         Span<Vector4> backgroundVectors = workingBuffer.Slice(maxLength, maxLength);
         Span<Vector4> sourceVectors = workingBuffer.Slice(maxLength * 2, maxLength);
 
-        this.ToBlendVector4(configuration, background[..maxLength], backgroundVectors);
-        this.ToBlendVector4(configuration, source[..maxLength], sourceVectors);
+        bool compand = configuration.Compand;
+        PixelVectorRepresentation representation = this.BlendRepresentation;
+        PixelOperations<TPixel> operations = PixelOperations<TPixel>.Instance;
+        operations.ToVector4Core(configuration, background[..maxLength], backgroundVectors, representation, compand);
+        PixelOperations<TPixelSource>.Instance.ToVector4Core(configuration, source[..maxLength], sourceVectors, representation, compand);
 
-        this.BlendWithCoverageFunction(destinationVectors, backgroundVectors, sourceVectors, amount, coverage);
+        this.BlendWithCoverageFunction(destinationVectors, backgroundVectors, sourceVectors, amount, coverage[..maxLength]);
 
-        this.FromBlendVector4(configuration, destinationVectors, destination);
+        operations.FromVector4Core(configuration, destinationVectors, destination, representation, compand);
     }
 
     /// <summary>
     /// Blends a row against a constant source color with per-pixel coverage.
     /// </summary>
-    /// <param name="configuration"><see cref="Configuration"/> to use internally</param>
-    /// <param name="destination">the destination span</param>
-    /// <param name="background">the background span</param>
-    /// <param name="source">the source color</param>
-    /// <param name="amount">
-    /// A value between 0 and 1 indicating the weight of the second source vector.
-    /// At amount = 0, "background" is returned, at amount = 1, "source" is returned.
-    /// </param>
-    /// <param name="coverage">A span with coverage values between 0 and 1.</param>
+    /// <param name="configuration">The configuration that selects the working color space.</param>
+    /// <param name="destination">The output row.</param>
+    /// <param name="background">The background row.</param>
+    /// <param name="source">The source color for all pixels.</param>
+    /// <param name="amount">The source weight from 0 to 1.</param>
+    /// <param name="coverage">One coverage value from 0 to 1 per destination pixel.</param>
     public void BlendWithCoverage(
         Configuration configuration,
         Span<TPixel> destination,
@@ -291,18 +337,15 @@ public abstract class PixelBlender<TPixel>
     }
 
     /// <summary>
-    /// Blends a row against a constant source color with per-pixel coverage using caller-provided temporary vector scratch.
+    /// Blends a row against a constant source color with per-pixel coverage and a reusable buffer.
     /// </summary>
-    /// <param name="configuration"><see cref="Configuration"/> to use internally</param>
-    /// <param name="destination">the destination span</param>
-    /// <param name="background">the background span</param>
-    /// <param name="source">the source color</param>
-    /// <param name="amount">
-    /// A value between 0 and 1 indicating the weight of the second source vector.
-    /// At amount = 0, "background" is returned, at amount = 1, "source" is returned.
-    /// </param>
-    /// <param name="coverage">A span with coverage values between 0 and 1.</param>
-    /// <param name="workingBuffer">Reusable temporary vector scratch with capacity for at least 2 rows.</param>
+    /// <param name="configuration">The configuration that selects the working color space.</param>
+    /// <param name="destination">The output row.</param>
+    /// <param name="background">The background row.</param>
+    /// <param name="source">The source color for all pixels.</param>
+    /// <param name="amount">The source weight from 0 to 1.</param>
+    /// <param name="coverage">One coverage value from 0 to 1 per destination pixel.</param>
+    /// <param name="workingBuffer">Temporary storage for at least two vectors per destination pixel.</param>
     public void BlendWithCoverage(
         Configuration configuration,
         Span<TPixel> destination,
@@ -321,24 +364,25 @@ public abstract class PixelBlender<TPixel>
         Span<Vector4> destinationVectors = workingBuffer[..maxLength];
         Span<Vector4> backgroundVectors = workingBuffer.Slice(maxLength, maxLength);
 
-        this.ToBlendVector4(configuration, background[..maxLength], backgroundVectors);
+        bool compand = configuration.Compand;
+        PixelVectorRepresentation representation = this.BlendRepresentation;
+        PixelOperations<TPixel> operations = PixelOperations<TPixel>.Instance;
+        operations.ToVector4Core(configuration, background[..maxLength], backgroundVectors, representation, compand);
+        Vector4 sourceVector = operations.ToVector4Core(configuration, source, representation, compand);
 
-        this.BlendWithCoverageFunction(destinationVectors, backgroundVectors, this.ToBlendVector4(source), amount, coverage);
+        this.BlendWithCoverageFunction(destinationVectors, backgroundVectors, sourceVector, amount, coverage[..maxLength]);
 
-        this.FromBlendVector4(configuration, destinationVectors, destination);
+        operations.FromVector4Core(configuration, destinationVectors, destination, representation, compand);
     }
 
     /// <summary>
-    /// Blends 2 rows together
+    /// Blends two rows.
     /// </summary>
-    /// <param name="configuration"><see cref="Configuration"/> to use internally</param>
-    /// <param name="destination">the destination span</param>
-    /// <param name="background">the background span</param>
-    /// <param name="source">the source span</param>
-    /// <param name="amount">
-    /// A span with values between 0 and 1 indicating the weight of the second source vector.
-    /// At amount = 0, "background" is returned, at amount = 1, "source" is returned.
-    /// </param>
+    /// <param name="configuration">The configuration that selects the working color space.</param>
+    /// <param name="destination">The output row.</param>
+    /// <param name="background">The background row.</param>
+    /// <param name="source">The source row.</param>
+    /// <param name="amount">One source weight from 0 to 1 per destination pixel.</param>
     public void Blend(
         Configuration configuration,
         Span<TPixel> destination,
@@ -348,17 +392,14 @@ public abstract class PixelBlender<TPixel>
         => this.Blend<TPixel>(configuration, destination, background, source, amount);
 
     /// <summary>
-    /// Blends 2 rows together using caller-provided temporary vector scratch.
+    /// Blends two rows with a reusable buffer.
     /// </summary>
-    /// <param name="configuration"><see cref="Configuration"/> to use internally</param>
-    /// <param name="destination">the destination span</param>
-    /// <param name="background">the background span</param>
-    /// <param name="source">the source span</param>
-    /// <param name="amount">
-    /// A span with values between 0 and 1 indicating the weight of the second source vector.
-    /// At amount = 0, "background" is returned, at amount = 1, "source" is returned.
-    /// </param>
-    /// <param name="workingBuffer">Reusable temporary vector scratch with capacity for at least 3 rows.</param>
+    /// <param name="configuration">The configuration that selects the working color space.</param>
+    /// <param name="destination">The output row.</param>
+    /// <param name="background">The background row.</param>
+    /// <param name="source">The source row.</param>
+    /// <param name="amount">One source weight from 0 to 1 per destination pixel.</param>
+    /// <param name="workingBuffer">Temporary storage for at least three vectors per destination pixel.</param>
     public void Blend(
         Configuration configuration,
         Span<TPixel> destination,
@@ -369,17 +410,14 @@ public abstract class PixelBlender<TPixel>
         => this.Blend<TPixel>(configuration, destination, background, source, amount, workingBuffer);
 
     /// <summary>
-    /// Blends 2 rows together
+    /// Blends two rows.
     /// </summary>
-    /// <typeparam name="TPixelSource">the pixel format of the source span</typeparam>
-    /// <param name="configuration"><see cref="Configuration"/> to use internally</param>
-    /// <param name="destination">the destination span</param>
-    /// <param name="background">the background span</param>
-    /// <param name="source">the source span</param>
-    /// <param name="amount">
-    /// A span with values between 0 and 1 indicating the weight of the second source vector.
-    /// At amount = 0, "background" is returned, at amount = 1, "source" is returned.
-    /// </param>
+    /// <typeparam name="TPixelSource">The source pixel format.</typeparam>
+    /// <param name="configuration">The configuration that selects the working color space.</param>
+    /// <param name="destination">The output row.</param>
+    /// <param name="background">The background row.</param>
+    /// <param name="source">The source row.</param>
+    /// <param name="amount">One source weight from 0 to 1 per destination pixel.</param>
     public void Blend<TPixelSource>(
         Configuration configuration,
         Span<TPixel> destination,
@@ -406,14 +444,11 @@ public abstract class PixelBlender<TPixel>
     /// <summary>
     /// Blends a row against a constant source color.
     /// </summary>
-    /// <param name="configuration"><see cref="Configuration"/> to use internally</param>
-    /// <param name="destination">the destination span</param>
-    /// <param name="background">the background span</param>
-    /// <param name="source">the source color</param>
-    /// <param name="amount">
-    /// A span with values between 0 and 1 indicating the weight of the second source vector.
-    /// At amount = 0, "background" is returned, at amount = 1, "source" is returned.
-    /// </param>
+    /// <param name="configuration">The configuration that selects the working color space.</param>
+    /// <param name="destination">The output row.</param>
+    /// <param name="background">The background row.</param>
+    /// <param name="source">The source color for all pixels.</param>
+    /// <param name="amount">One source weight from 0 to 1 per destination pixel.</param>
     public void Blend(
         Configuration configuration,
         Span<TPixel> destination,
@@ -436,18 +471,15 @@ public abstract class PixelBlender<TPixel>
     }
 
     /// <summary>
-    /// Blends 2 rows together using caller-provided temporary vector scratch.
+    /// Blends two rows with a reusable buffer.
     /// </summary>
-    /// <typeparam name="TPixelSource">the pixel format of the source span</typeparam>
-    /// <param name="configuration"><see cref="Configuration"/> to use internally</param>
-    /// <param name="destination">the destination span</param>
-    /// <param name="background">the background span</param>
-    /// <param name="source">the source span</param>
-    /// <param name="amount">
-    /// A span with values between 0 and 1 indicating the weight of the second source vector.
-    /// At amount = 0, "background" is returned, at amount = 1, "source" is returned.
-    /// </param>
-    /// <param name="workingBuffer">Reusable temporary vector scratch with capacity for at least 3 rows.</param>
+    /// <typeparam name="TPixelSource">The source pixel format.</typeparam>
+    /// <param name="configuration">The configuration that selects the working color space.</param>
+    /// <param name="destination">The output row.</param>
+    /// <param name="background">The background row.</param>
+    /// <param name="source">The source row.</param>
+    /// <param name="amount">One source weight from 0 to 1 per destination pixel.</param>
+    /// <param name="workingBuffer">Temporary storage for at least three vectors per destination pixel.</param>
     public void Blend<TPixelSource>(
         Configuration configuration,
         Span<TPixel> destination,
@@ -467,26 +499,26 @@ public abstract class PixelBlender<TPixel>
         Span<Vector4> backgroundVectors = workingBuffer.Slice(maxLength, maxLength);
         Span<Vector4> sourceVectors = workingBuffer.Slice(maxLength * 2, maxLength);
 
-        this.ToBlendVector4(configuration, background[..maxLength], backgroundVectors);
-        this.ToBlendVector4(configuration, source[..maxLength], sourceVectors);
+        bool compand = configuration.Compand;
+        PixelVectorRepresentation representation = this.BlendRepresentation;
+        PixelOperations<TPixel> operations = PixelOperations<TPixel>.Instance;
+        operations.ToVector4Core(configuration, background[..maxLength], backgroundVectors, representation, compand);
+        PixelOperations<TPixelSource>.Instance.ToVector4Core(configuration, source[..maxLength], sourceVectors, representation, compand);
 
-        this.BlendFunction(destinationVectors, backgroundVectors, sourceVectors, amount);
+        this.BlendFunction(destinationVectors, backgroundVectors, sourceVectors, amount[..maxLength]);
 
-        this.FromBlendVector4(configuration, destinationVectors, destination);
+        operations.FromVector4Core(configuration, destinationVectors, destination, representation, compand);
     }
 
     /// <summary>
-    /// Blends a row against a constant source color using caller-provided temporary vector scratch.
+    /// Blends a row against a constant source color with a reusable buffer.
     /// </summary>
-    /// <param name="configuration"><see cref="Configuration"/> to use internally</param>
-    /// <param name="destination">the destination span</param>
-    /// <param name="background">the background span</param>
-    /// <param name="source">the source color</param>
-    /// <param name="amount">
-    /// A span with values between 0 and 1 indicating the weight of the second source vector.
-    /// At amount = 0, "background" is returned, at amount = 1, "source" is returned.
-    /// </param>
-    /// <param name="workingBuffer">Reusable temporary vector scratch with capacity for at least 2 rows.</param>
+    /// <param name="configuration">The configuration that selects the working color space.</param>
+    /// <param name="destination">The output row.</param>
+    /// <param name="background">The background row.</param>
+    /// <param name="source">The source color for all pixels.</param>
+    /// <param name="amount">One source weight from 0 to 1 per destination pixel.</param>
+    /// <param name="workingBuffer">Temporary storage for at least two vectors per destination pixel.</param>
     public void Blend(
         Configuration configuration,
         Span<TPixel> destination,
@@ -503,25 +535,26 @@ public abstract class PixelBlender<TPixel>
         Span<Vector4> destinationVectors = workingBuffer[..maxLength];
         Span<Vector4> backgroundVectors = workingBuffer.Slice(maxLength, maxLength);
 
-        this.ToBlendVector4(configuration, background[..maxLength], backgroundVectors);
+        bool compand = configuration.Compand;
+        PixelVectorRepresentation representation = this.BlendRepresentation;
+        PixelOperations<TPixel> operations = PixelOperations<TPixel>.Instance;
+        operations.ToVector4Core(configuration, background[..maxLength], backgroundVectors, representation, compand);
+        Vector4 sourceVector = operations.ToVector4Core(configuration, source, representation, compand);
 
-        this.BlendFunction(destinationVectors, backgroundVectors, this.ToBlendVector4(source), amount);
+        this.BlendFunction(destinationVectors, backgroundVectors, sourceVector, amount[..maxLength]);
 
-        this.FromBlendVector4(configuration, destinationVectors, destination);
+        operations.FromVector4Core(configuration, destinationVectors, destination, representation, compand);
     }
 
     /// <summary>
-    /// Blends 2 rows together with per-pixel coverage.
+    /// Blends two rows with per-pixel coverage.
     /// </summary>
-    /// <param name="configuration"><see cref="Configuration"/> to use internally</param>
-    /// <param name="destination">the destination span</param>
-    /// <param name="background">the background span</param>
-    /// <param name="source">the source span</param>
-    /// <param name="amount">
-    /// A span with values between 0 and 1 indicating the weight of the second source vector.
-    /// At amount = 0, "background" is returned, at amount = 1, "source" is returned.
-    /// </param>
-    /// <param name="coverage">A span with coverage values between 0 and 1.</param>
+    /// <param name="configuration">The configuration that selects the working color space.</param>
+    /// <param name="destination">The output row.</param>
+    /// <param name="background">The background row.</param>
+    /// <param name="source">The source row.</param>
+    /// <param name="amount">One source weight from 0 to 1 per destination pixel.</param>
+    /// <param name="coverage">One coverage value from 0 to 1 per destination pixel.</param>
     public void BlendWithCoverage(
         Configuration configuration,
         Span<TPixel> destination,
@@ -532,18 +565,15 @@ public abstract class PixelBlender<TPixel>
         => this.BlendWithCoverage<TPixel>(configuration, destination, background, source, amount, coverage);
 
     /// <summary>
-    /// Blends 2 rows together with per-pixel coverage using caller-provided temporary vector scratch.
+    /// Blends two rows with per-pixel coverage and a reusable buffer.
     /// </summary>
-    /// <param name="configuration"><see cref="Configuration"/> to use internally</param>
-    /// <param name="destination">the destination span</param>
-    /// <param name="background">the background span</param>
-    /// <param name="source">the source span</param>
-    /// <param name="amount">
-    /// A span with values between 0 and 1 indicating the weight of the second source vector.
-    /// At amount = 0, "background" is returned, at amount = 1, "source" is returned.
-    /// </param>
-    /// <param name="coverage">A span with coverage values between 0 and 1.</param>
-    /// <param name="workingBuffer">Reusable temporary vector scratch with capacity for at least 3 rows.</param>
+    /// <param name="configuration">The configuration that selects the working color space.</param>
+    /// <param name="destination">The output row.</param>
+    /// <param name="background">The background row.</param>
+    /// <param name="source">The source row.</param>
+    /// <param name="amount">One source weight from 0 to 1 per destination pixel.</param>
+    /// <param name="coverage">One coverage value from 0 to 1 per destination pixel.</param>
+    /// <param name="workingBuffer">Temporary storage for at least three vectors per destination pixel.</param>
     public void BlendWithCoverage(
         Configuration configuration,
         Span<TPixel> destination,
@@ -555,18 +585,15 @@ public abstract class PixelBlender<TPixel>
         => this.BlendWithCoverage<TPixel>(configuration, destination, background, source, amount, coverage, workingBuffer);
 
     /// <summary>
-    /// Blends 2 rows together with per-pixel coverage.
+    /// Blends two rows with per-pixel coverage.
     /// </summary>
-    /// <typeparam name="TPixelSource">the pixel format of the source span</typeparam>
-    /// <param name="configuration"><see cref="Configuration"/> to use internally</param>
-    /// <param name="destination">the destination span</param>
-    /// <param name="background">the background span</param>
-    /// <param name="source">the source span</param>
-    /// <param name="amount">
-    /// A span with values between 0 and 1 indicating the weight of the second source vector.
-    /// At amount = 0, "background" is returned, at amount = 1, "source" is returned.
-    /// </param>
-    /// <param name="coverage">A span with coverage values between 0 and 1.</param>
+    /// <typeparam name="TPixelSource">The source pixel format.</typeparam>
+    /// <param name="configuration">The configuration that selects the working color space.</param>
+    /// <param name="destination">The output row.</param>
+    /// <param name="background">The background row.</param>
+    /// <param name="source">The source row.</param>
+    /// <param name="amount">One source weight from 0 to 1 per destination pixel.</param>
+    /// <param name="coverage">One coverage value from 0 to 1 per destination pixel.</param>
     public void BlendWithCoverage<TPixelSource>(
         Configuration configuration,
         Span<TPixel> destination,
@@ -596,15 +623,12 @@ public abstract class PixelBlender<TPixel>
     /// <summary>
     /// Blends a row against a constant source color with per-pixel coverage.
     /// </summary>
-    /// <param name="configuration"><see cref="Configuration"/> to use internally</param>
-    /// <param name="destination">the destination span</param>
-    /// <param name="background">the background span</param>
-    /// <param name="source">the source color</param>
-    /// <param name="amount">
-    /// A span with values between 0 and 1 indicating the weight of the second source vector.
-    /// At amount = 0, "background" is returned, at amount = 1, "source" is returned.
-    /// </param>
-    /// <param name="coverage">A span with coverage values between 0 and 1.</param>
+    /// <param name="configuration">The configuration that selects the working color space.</param>
+    /// <param name="destination">The output row.</param>
+    /// <param name="background">The background row.</param>
+    /// <param name="source">The source color for all pixels.</param>
+    /// <param name="amount">One source weight from 0 to 1 per destination pixel.</param>
+    /// <param name="coverage">One coverage value from 0 to 1 per destination pixel.</param>
     public void BlendWithCoverage(
         Configuration configuration,
         Span<TPixel> destination,
@@ -630,19 +654,16 @@ public abstract class PixelBlender<TPixel>
     }
 
     /// <summary>
-    /// Blends 2 rows together with per-pixel coverage using caller-provided temporary vector scratch.
+    /// Blends two rows with per-pixel coverage and a reusable buffer.
     /// </summary>
-    /// <typeparam name="TPixelSource">the pixel format of the source span</typeparam>
-    /// <param name="configuration"><see cref="Configuration"/> to use internally</param>
-    /// <param name="destination">the destination span</param>
-    /// <param name="background">the background span</param>
-    /// <param name="source">the source span</param>
-    /// <param name="amount">
-    /// A span with values between 0 and 1 indicating the weight of the second source vector.
-    /// At amount = 0, "background" is returned, at amount = 1, "source" is returned.
-    /// </param>
-    /// <param name="coverage">A span with coverage values between 0 and 1.</param>
-    /// <param name="workingBuffer">Reusable temporary vector scratch with capacity for at least 3 rows.</param>
+    /// <typeparam name="TPixelSource">The source pixel format.</typeparam>
+    /// <param name="configuration">The configuration that selects the working color space.</param>
+    /// <param name="destination">The output row.</param>
+    /// <param name="background">The background row.</param>
+    /// <param name="source">The source row.</param>
+    /// <param name="amount">One source weight from 0 to 1 per destination pixel.</param>
+    /// <param name="coverage">One coverage value from 0 to 1 per destination pixel.</param>
+    /// <param name="workingBuffer">Temporary storage for at least three vectors per destination pixel.</param>
     public void BlendWithCoverage<TPixelSource>(
         Configuration configuration,
         Span<TPixel> destination,
@@ -664,27 +685,29 @@ public abstract class PixelBlender<TPixel>
         Span<Vector4> backgroundVectors = workingBuffer.Slice(maxLength, maxLength);
         Span<Vector4> sourceVectors = workingBuffer.Slice(maxLength * 2, maxLength);
 
-        this.ToBlendVector4(configuration, background[..maxLength], backgroundVectors);
-        this.ToBlendVector4(configuration, source[..maxLength], sourceVectors);
+        bool compand = configuration.Compand;
+        PixelVectorRepresentation representation = this.BlendRepresentation;
+        PixelOperations<TPixel> operations = PixelOperations<TPixel>.Instance;
+        operations.ToVector4Core(configuration, background[..maxLength], backgroundVectors, representation, compand);
+        PixelOperations<TPixelSource>.Instance.ToVector4Core(configuration, source[..maxLength], sourceVectors, representation, compand);
 
-        this.BlendWithCoverageFunction(destinationVectors, backgroundVectors, sourceVectors, amount, coverage);
+        // Both weights belong to the same pixel. Limit each span to the output row.
+        // The equation uses the amount first, then applies coverage to the result.
+        this.BlendWithCoverageFunction(destinationVectors, backgroundVectors, sourceVectors, amount[..maxLength], coverage[..maxLength]);
 
-        this.FromBlendVector4(configuration, destinationVectors, destination);
+        operations.FromVector4Core(configuration, destinationVectors, destination, representation, compand);
     }
 
     /// <summary>
-    /// Blends a row against a constant source color with per-pixel coverage using caller-provided temporary vector scratch.
+    /// Blends a row against a constant source color with per-pixel coverage and a reusable buffer.
     /// </summary>
-    /// <param name="configuration"><see cref="Configuration"/> to use internally</param>
-    /// <param name="destination">the destination span</param>
-    /// <param name="background">the background span</param>
-    /// <param name="source">the source color</param>
-    /// <param name="amount">
-    /// A span with values between 0 and 1 indicating the weight of the second source vector.
-    /// At amount = 0, "background" is returned, at amount = 1, "source" is returned.
-    /// </param>
-    /// <param name="coverage">A span with coverage values between 0 and 1.</param>
-    /// <param name="workingBuffer">Reusable temporary vector scratch with capacity for at least 2 rows.</param>
+    /// <param name="configuration">The configuration that selects the working color space.</param>
+    /// <param name="destination">The output row.</param>
+    /// <param name="background">The background row.</param>
+    /// <param name="source">The source color for all pixels.</param>
+    /// <param name="amount">One source weight from 0 to 1 per destination pixel.</param>
+    /// <param name="coverage">One coverage value from 0 to 1 per destination pixel.</param>
+    /// <param name="workingBuffer">Temporary storage for at least two vectors per destination pixel.</param>
     public void BlendWithCoverage(
         Configuration configuration,
         Span<TPixel> destination,
@@ -703,63 +726,24 @@ public abstract class PixelBlender<TPixel>
         Span<Vector4> destinationVectors = workingBuffer[..maxLength];
         Span<Vector4> backgroundVectors = workingBuffer.Slice(maxLength, maxLength);
 
-        this.ToBlendVector4(configuration, background[..maxLength], backgroundVectors);
+        bool compand = configuration.Compand;
+        PixelVectorRepresentation representation = this.BlendRepresentation;
+        PixelOperations<TPixel> operations = PixelOperations<TPixel>.Instance;
+        operations.ToVector4Core(configuration, background[..maxLength], backgroundVectors, representation, compand);
+        Vector4 sourceVector = operations.ToVector4Core(configuration, source, representation, compand);
 
-        this.BlendWithCoverageFunction(destinationVectors, backgroundVectors, this.ToBlendVector4(source), amount, coverage);
+        this.BlendWithCoverageFunction(destinationVectors, backgroundVectors, sourceVector, amount[..maxLength], coverage[..maxLength]);
 
-        this.FromBlendVector4(configuration, destinationVectors, destination);
+        operations.FromVector4Core(configuration, destinationVectors, destination, representation, compand);
     }
 
     /// <summary>
-    /// Converts source pixels to the scaled-vector representation consumed by this blender.
+    /// Blends two rows.
     /// </summary>
-    /// <typeparam name="TPixelSource">The source pixel format.</typeparam>
-    /// <param name="configuration">The configuration.</param>
-    /// <param name="source">The source pixels.</param>
-    /// <param name="destination">The destination vectors.</param>
-    protected virtual void ToBlendVector4<TPixelSource>(
-        Configuration configuration,
-        ReadOnlySpan<TPixelSource> source,
-        Span<Vector4> destination)
-        where TPixelSource : unmanaged, IPixel<TPixelSource>
-    {
-        // The input format's PixelOperations owns conversion rules and bulk optimizations, including format-specific overrides.
-        PixelOperations<TPixelSource>.Instance.ToUnassociatedScaledVector4(configuration, source, destination);
-    }
-
-    /// <summary>
-    /// Converts a source pixel to the vector representation consumed by the blend functions.
-    /// </summary>
-    /// <param name="source">The source pixel.</param>
-    /// <returns>The source vector.</returns>
-    protected virtual Vector4 ToBlendVector4(TPixel source)
-        => source.ToUnassociatedScaledVector4();
-
-    /// <summary>
-    /// Converts blend results from this blender's scaled-vector representation to destination pixels.
-    /// </summary>
-    /// <param name="configuration">The configuration.</param>
-    /// <param name="source">The source vectors.</param>
-    /// <param name="destination">The destination pixels.</param>
-    protected virtual void FromBlendVector4(
-        Configuration configuration,
-        Span<Vector4> source,
-        Span<TPixel> destination)
-    {
-        // Destination PixelOperations owns conversion and alpha handling. The pixel format owns rounding and storage layout.
-        PixelOperations<TPixel>.Instance.FromUnassociatedScaledVector4Destructive(configuration, source, destination);
-    }
-
-    /// <summary>
-    /// Blend 2 rows together.
-    /// </summary>
-    /// <param name="destination">destination span</param>
-    /// <param name="background">the background span</param>
-    /// <param name="source">the source span</param>
-    /// <param name="amount">
-    /// A value between 0 and 1 indicating the weight of the second source vector.
-    /// At amount = 0, "background" is returned, at amount = 1, "source" is returned.
-    /// </param>
+    /// <param name="destination">The output row.</param>
+    /// <param name="background">The background row.</param>
+    /// <param name="source">The source row.</param>
+    /// <param name="amount">The source weight from 0 to 1.</param>
     protected abstract void BlendFunction(
         Span<Vector4> destination,
         ReadOnlySpan<Vector4> background,
@@ -767,15 +751,12 @@ public abstract class PixelBlender<TPixel>
         float amount);
 
     /// <summary>
-    /// Blend a row against a constant source color.
+    /// Blends a row against a constant source color.
     /// </summary>
-    /// <param name="destination">destination span</param>
-    /// <param name="background">the background span</param>
-    /// <param name="source">the source color vector</param>
-    /// <param name="amount">
-    /// A value between 0 and 1 indicating the weight of the second source vector.
-    /// At amount = 0, "background" is returned, at amount = 1, "source" is returned.
-    /// </param>
+    /// <param name="destination">The output row.</param>
+    /// <param name="background">The background row.</param>
+    /// <param name="source">The source vector for all pixels.</param>
+    /// <param name="amount">The source weight from 0 to 1.</param>
     protected abstract void BlendFunction(
         Span<Vector4> destination,
         ReadOnlySpan<Vector4> background,
@@ -783,15 +764,12 @@ public abstract class PixelBlender<TPixel>
         float amount);
 
     /// <summary>
-    /// Blend 2 rows together.
+    /// Blends two rows.
     /// </summary>
-    /// <param name="destination">destination span</param>
-    /// <param name="background">the background span</param>
-    /// <param name="source">the source span</param>
-    /// <param name="amount">
-    /// A span with values between 0 and 1 indicating the weight of the second source vector.
-    /// At amount = 0, "background" is returned, at amount = 1, "source" is returned.
-    /// </param>
+    /// <param name="destination">The output row.</param>
+    /// <param name="background">The background row.</param>
+    /// <param name="source">The source row.</param>
+    /// <param name="amount">One source weight from 0 to 1 per destination pixel.</param>
     protected abstract void BlendFunction(
         Span<Vector4> destination,
         ReadOnlySpan<Vector4> background,
@@ -799,15 +777,12 @@ public abstract class PixelBlender<TPixel>
         ReadOnlySpan<float> amount);
 
     /// <summary>
-    /// Blend a row against a constant source color.
+    /// Blends a row against a constant source color.
     /// </summary>
-    /// <param name="destination">destination span</param>
-    /// <param name="background">the background span</param>
-    /// <param name="source">the source color vector</param>
-    /// <param name="amount">
-    /// A span with values between 0 and 1 indicating the weight of the second source vector.
-    /// At amount = 0, "background" is returned, at amount = 1, "source" is returned.
-    /// </param>
+    /// <param name="destination">The output row.</param>
+    /// <param name="background">The background row.</param>
+    /// <param name="source">The source vector for all pixels.</param>
+    /// <param name="amount">One source weight from 0 to 1 per destination pixel.</param>
     protected abstract void BlendFunction(
         Span<Vector4> destination,
         ReadOnlySpan<Vector4> background,
@@ -815,16 +790,13 @@ public abstract class PixelBlender<TPixel>
         ReadOnlySpan<float> amount);
 
     /// <summary>
-    /// Blend 2 rows together with per-pixel coverage.
+    /// Blends two rows with per-pixel coverage.
     /// </summary>
-    /// <param name="destination">destination span</param>
-    /// <param name="background">the background span</param>
-    /// <param name="source">the source span</param>
-    /// <param name="amount">
-    /// A value between 0 and 1 indicating the weight of the second source vector.
-    /// At amount = 0, "background" is returned, at amount = 1, "source" is returned.
-    /// </param>
-    /// <param name="coverage">A span with coverage values between 0 and 1.</param>
+    /// <param name="destination">The output row.</param>
+    /// <param name="background">The background row.</param>
+    /// <param name="source">The source row.</param>
+    /// <param name="amount">The source weight from 0 to 1.</param>
+    /// <param name="coverage">One coverage value from 0 to 1 per destination pixel.</param>
     protected virtual void BlendWithCoverageFunction(
         Span<Vector4> destination,
         ReadOnlySpan<Vector4> background,
@@ -834,23 +806,19 @@ public abstract class PixelBlender<TPixel>
     {
         this.BlendFunction(destination, background, source, amount);
 
-        for (int i = 0; i < destination.Length; i++)
-        {
-            destination[i] = PorterDuffFunctions.BlendWithCoverage(background[i], destination[i], ColorNumerics.ClampToFinite(coverage[i], 0, 1F));
-        }
+        // The destination now contains the complete result. Use the original background
+        // for the part of each pixel that the source does not cover.
+        ApplyCoverage(destination, background, coverage, this.IsAssociatedAlpha);
     }
 
     /// <summary>
-    /// Blend a row against a constant source color with per-pixel coverage.
+    /// Blends a row against a constant source color with per-pixel coverage.
     /// </summary>
-    /// <param name="destination">destination span</param>
-    /// <param name="background">the background span</param>
-    /// <param name="source">the source color vector</param>
-    /// <param name="amount">
-    /// A value between 0 and 1 indicating the weight of the second source vector.
-    /// At amount = 0, "background" is returned, at amount = 1, "source" is returned.
-    /// </param>
-    /// <param name="coverage">A span with coverage values between 0 and 1.</param>
+    /// <param name="destination">The output row.</param>
+    /// <param name="background">The background row.</param>
+    /// <param name="source">The source vector for all pixels.</param>
+    /// <param name="amount">The source weight from 0 to 1.</param>
+    /// <param name="coverage">One coverage value from 0 to 1 per destination pixel.</param>
     protected virtual void BlendWithCoverageFunction(
         Span<Vector4> destination,
         ReadOnlySpan<Vector4> background,
@@ -859,24 +827,17 @@ public abstract class PixelBlender<TPixel>
         ReadOnlySpan<float> coverage)
     {
         this.BlendFunction(destination, background, source, amount);
-
-        for (int i = 0; i < destination.Length; i++)
-        {
-            destination[i] = PorterDuffFunctions.BlendWithCoverage(background[i], destination[i], ColorNumerics.ClampToFinite(coverage[i], 0, 1F));
-        }
+        ApplyCoverage(destination, background, coverage, this.IsAssociatedAlpha);
     }
 
     /// <summary>
-    /// Blend 2 rows together with per-pixel coverage.
+    /// Blends two rows with per-pixel coverage.
     /// </summary>
-    /// <param name="destination">destination span</param>
-    /// <param name="background">the background span</param>
-    /// <param name="source">the source span</param>
-    /// <param name="amount">
-    /// A span with values between 0 and 1 indicating the weight of the second source vector.
-    /// At amount = 0, "background" is returned, at amount = 1, "source" is returned.
-    /// </param>
-    /// <param name="coverage">A span with coverage values between 0 and 1.</param>
+    /// <param name="destination">The output row.</param>
+    /// <param name="background">The background row.</param>
+    /// <param name="source">The source row.</param>
+    /// <param name="amount">One source weight from 0 to 1 per destination pixel.</param>
+    /// <param name="coverage">One coverage value from 0 to 1 per destination pixel.</param>
     protected virtual void BlendWithCoverageFunction(
         Span<Vector4> destination,
         ReadOnlySpan<Vector4> background,
@@ -885,24 +846,17 @@ public abstract class PixelBlender<TPixel>
         ReadOnlySpan<float> coverage)
     {
         this.BlendFunction(destination, background, source, amount);
-
-        for (int i = 0; i < destination.Length; i++)
-        {
-            destination[i] = PorterDuffFunctions.BlendWithCoverage(background[i], destination[i], ColorNumerics.ClampToFinite(coverage[i], 0, 1F));
-        }
+        ApplyCoverage(destination, background, coverage, this.IsAssociatedAlpha);
     }
 
     /// <summary>
-    /// Blend a row against a constant source color with per-pixel coverage.
+    /// Blends a row against a constant source color with per-pixel coverage.
     /// </summary>
-    /// <param name="destination">destination span</param>
-    /// <param name="background">the background span</param>
-    /// <param name="source">the source color vector</param>
-    /// <param name="amount">
-    /// A span with values between 0 and 1 indicating the weight of the second source vector.
-    /// At amount = 0, "background" is returned, at amount = 1, "source" is returned.
-    /// </param>
-    /// <param name="coverage">A span with coverage values between 0 and 1.</param>
+    /// <param name="destination">The output row.</param>
+    /// <param name="background">The background row.</param>
+    /// <param name="source">The source vector for all pixels.</param>
+    /// <param name="amount">One source weight from 0 to 1 per destination pixel.</param>
+    /// <param name="coverage">One coverage value from 0 to 1 per destination pixel.</param>
     protected virtual void BlendWithCoverageFunction(
         Span<Vector4> destination,
         ReadOnlySpan<Vector4> background,
@@ -911,10 +865,6 @@ public abstract class PixelBlender<TPixel>
         ReadOnlySpan<float> coverage)
     {
         this.BlendFunction(destination, background, source, amount);
-
-        for (int i = 0; i < destination.Length; i++)
-        {
-            destination[i] = PorterDuffFunctions.BlendWithCoverage(background[i], destination[i], ColorNumerics.ClampToFinite(coverage[i], 0, 1F));
-        }
+        ApplyCoverage(destination, background, coverage, this.IsAssociatedAlpha);
     }
 }

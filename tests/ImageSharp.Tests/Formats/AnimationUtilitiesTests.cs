@@ -2,6 +2,8 @@
 // Licensed under the Six Labors Split License.
 
 using SixLabors.ImageSharp.Formats;
+using SixLabors.ImageSharp.Formats.Png;
+using SixLabors.ImageSharp.Formats.Webp;
 using SixLabors.ImageSharp.PixelFormats;
 using SixLabors.ImageSharp.Tests.TestUtilities;
 using SixLabors.ImageSharp.Tests.TestUtilities.ImageComparison;
@@ -10,6 +12,41 @@ namespace SixLabors.ImageSharp.Tests.Formats;
 
 public class AnimationUtilitiesTests
 {
+    /// <summary>
+    /// Checks that APNG and lossless WebP restore the displayed frame after source-over blending.
+    /// </summary>
+    /// <param name="compand">Whether the decoder blends in linear light.</param>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void Encode_PartialAlphaOver_RestoresDisplayedFrame(bool compand)
+    {
+        Configuration configuration = Configuration.Default.GetCompandingConfiguration(compand);
+
+        // The displayed opacity rises from one third to two thirds. The encoder must store a half-opaque
+        // foreground. Its gray level depends on the working space. Both blends must restore the same gray.
+        using Image<Rgba32> source = new(configuration, 17, 1, new Rgba32(0, 0, 0, 85));
+        ImageFrame<Rgba32> second = source.Frames.CreateFrame(new Rgba32(153, 153, 153, 170));
+        second.Metadata.GetPngMetadata().BlendMode = FrameBlendMode.Over;
+        second.Metadata.GetWebpMetadata().BlendMode = FrameBlendMode.Over;
+
+        IImageEncoder[] encoders =
+        [
+            new PngEncoder { ColorType = PngColorType.RgbWithAlpha, BitDepth = PngBitDepth.Bit8 },
+            new WebpEncoder { FileFormat = WebpFileFormatType.Lossless }
+        ];
+
+        foreach (IImageEncoder encoder in encoders)
+        {
+            using MemoryStream stream = new();
+            source.Save(stream, encoder);
+            stream.Position = 0;
+
+            using Image<Rgba32> decoded = Image.Load<Rgba32>(new DecoderOptions(configuration), stream);
+            ImageComparer.Exact.VerifySimilarity(source, decoded);
+        }
+    }
+
     /// <summary>
     /// Checks that a missing reference frame compares against the canvas color stored in the frame's pixel format.
     /// </summary>
@@ -62,12 +99,10 @@ public class AnimationUtilitiesTests
     [WithFile(TestImages.Webp.Lossless.WithIccpAndAlpha, PixelTypes.Abgr32P | PixelTypes.RgbaVectorP)]
     public void DeDuplicatePixels_PreservesAssociatedSamples<TPixel>(TestImageProvider<TPixel> provider)
         where TPixel : unmanaged, IPixel<TPixel>
-    {
-        FeatureTestRunner.RunWithHwIntrinsicsFeature(
+        => FeatureTestRunner.RunWithHwIntrinsicsFeature(
             PixelTests<TPixel>.RunAssociatedSamples,
             HwIntrinsics.AllowAll | HwIntrinsics.DisableAVX512F | HwIntrinsics.DisableAVX | HwIntrinsics.DisableHWIntrinsic,
             provider);
-    }
 
     /// <summary>
     /// Checks native copying and duplicate replacement without unassociating the stored samples.

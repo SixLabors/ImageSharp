@@ -9,83 +9,71 @@ namespace SixLabors.ImageSharp.Tests.PixelFormats;
 [Trait("Category", "PixelFormats")]
 public class UnPackedPixelTests
 {
+    /// <summary>
+    /// Checks that byte components expand to normalized floats in RGBA order.
+    /// </summary>
     [Fact]
-    public void Color_Types_From_Bytes_Produce_Equal_Scaled_Component_OutPut()
+    public void FromBytes_PreservesChannelOrder()
     {
         Rgba32 color = new(24, 48, 96, 192);
-        RgbaVector colorVector = new(24 / 255F, 48 / 255F, 96 / 255F, 192 / 255F);
+        RgbaVector actual = PixelOperations<RgbaVector>.Instance.From(Configuration.Default, color);
 
-        Assert.Equal(color.R, (byte)(colorVector.R * 255));
-        Assert.Equal(color.G, (byte)(colorVector.G * 255));
-        Assert.Equal(color.B, (byte)(colorVector.B * 255));
-        Assert.Equal(color.A, (byte)(colorVector.A * 255));
+        Assert.Equal(24 / 255F, actual.R);
+        Assert.Equal(48 / 255F, actual.G);
+        Assert.Equal(96 / 255F, actual.B);
+        Assert.Equal(192 / 255F, actual.A);
     }
 
-    [Fact]
-    public void Color_Types_From_Floats_Produce_Equal_Scaled_Component_OutPut()
+    /// <summary>
+    /// Checks the byte values for translucent and opaque input in both vector ranges.
+    /// </summary>
+    [Theory]
+    [InlineData(PixelVectorRepresentation.Native, 192)]
+    [InlineData(PixelVectorRepresentation.Normalized, 192)]
+    [InlineData(PixelVectorRepresentation.Native, 255)]
+    public void FromVector4_PreservesChannelOrder(PixelVectorRepresentation representation, byte alpha)
     {
-        Rgba32 color = new(24 / 255F, 48 / 255F, 96 / 255F, 192 / 255F);
-        RgbaVector colorVector = new(24 / 255F, 48 / 255F, 96 / 255F, 192 / 255F);
+        Vector4 components = new(24 / 255F, 48 / 255F, 96 / 255F, alpha / 255F);
+        Rgba32 actual = PixelOperations<Rgba32>.Instance.FromVector4WithoutCompanding(Configuration.Default, components, representation);
 
-        Assert.Equal(color.R, (byte)(colorVector.R * 255));
-        Assert.Equal(color.G, (byte)(colorVector.G * 255));
-        Assert.Equal(color.B, (byte)(colorVector.B * 255));
-        Assert.Equal(color.A, (byte)(colorVector.A * 255));
+        Assert.Equal(new Rgba32(24, 48, 96, alpha), actual);
     }
 
+    /// <summary>
+    /// Checks both pixel types against the component values in the hex string.
+    /// </summary>
     [Fact]
-    public void Color_Types_From_Vector4_Produce_Equal_Scaled_Component_OutPut()
+    public void FromHex_PreservesChannelOrder()
     {
-        Rgba32 color = new(new Vector4(24 / 255F, 48 / 255F, 96 / 255F, 192 / 255F));
-        RgbaVector colorVector = new(24 / 255F, 48 / 255F, 96 / 255F, 192 / 255F);
+        Color color = Color.ParseHex("183060C0");
+        RgbaVector pixel = color.ToPixel<RgbaVector>();
 
-        Assert.Equal(color.R, (byte)(colorVector.R * 255));
-        Assert.Equal(color.G, (byte)(colorVector.G * 255));
-        Assert.Equal(color.B, (byte)(colorVector.B * 255));
-        Assert.Equal(color.A, (byte)(colorVector.A * 255));
-    }
-
-    [Fact]
-    public void Color_Types_From_Vector3_Produce_Equal_Scaled_Component_OutPut()
-    {
-        Rgba32 color = new(new Vector3(24 / 255F, 48 / 255F, 96 / 255F));
-        RgbaVector colorVector = new(24 / 255F, 48 / 255F, 96 / 255F);
-
-        Assert.Equal(color.R, (byte)(colorVector.R * 255));
-        Assert.Equal(color.G, (byte)(colorVector.G * 255));
-        Assert.Equal(color.B, (byte)(colorVector.B * 255));
-        Assert.Equal(color.A, (byte)(colorVector.A * 255));
-    }
-
-    [Fact]
-    public void Color_Types_From_Hex_Produce_Equal_Scaled_Component_OutPut()
-    {
-        Rgba32 color = Color.ParseHex("183060C0").ToPixel<Rgba32>();
-        RgbaVector colorVector = RgbaVector.FromHex("183060C0");
-
-        Assert.Equal(color.R, (byte)(colorVector.R * 255));
-        Assert.Equal(color.G, (byte)(colorVector.G * 255));
-        Assert.Equal(color.B, (byte)(colorVector.B * 255));
-        Assert.Equal(color.A, (byte)(colorVector.A * 255));
+        Assert.Equal(new Rgba32(24, 48, 96, 192), color.ToPixel<Rgba32>());
+        Assert.Equal(24 / 255F, pixel.R);
+        Assert.Equal(48 / 255F, pixel.G);
+        Assert.Equal(96 / 255F, pixel.B);
+        Assert.Equal(192 / 255F, pixel.A);
     }
 
     [Fact]
     public void Color_Types_To_Vector4_Produce_Equal_OutPut()
     {
         Rgba32 color = new(24, 48, 96, 192);
-        RgbaVector colorVector = new(24 / 255F, 48 / 255F, 96 / 255F, 192 / 255F);
+        RgbaVector colorVector = new() { R = 24 / 255F, G = 48 / 255F, B = 96 / 255F, A = 192 / 255F };
 
-        Assert.Equal(color.ToVector4(), colorVector.ToVector4());
+        Assert.Equal(
+            PixelOperations<Rgba32>.Instance.ToVector4(Configuration.Default, color, PixelVectorRepresentation.Native),
+            PixelOperations<RgbaVector>.Instance.ToVector4(Configuration.Default, colorVector, PixelVectorRepresentation.Native));
     }
 
     [Fact]
     public void Color_Types_To_RgbaBytes_Produce_Equal_OutPut()
     {
         Rgba32 color = new(24, 48, 96, 192);
-        RgbaVector colorVector = new(24 / 255F, 48 / 255F, 96 / 255F, 192 / 255F);
+        RgbaVector colorVector = new() { R = 24 / 255F, G = 48 / 255F, B = 96 / 255F, A = 192 / 255F };
 
-        Rgba32 rgba = color.ToRgba32();
-        Rgba32 rgbaVector = colorVector.ToRgba32();
+        Rgba32 rgba = PixelOperations<Rgba32>.Instance.To<Rgba32>(Configuration.Default, color);
+        Rgba32 rgbaVector = PixelOperations<RgbaVector>.Instance.To<Rgba32>(Configuration.Default, colorVector);
 
         Assert.Equal(rgba, rgbaVector);
     }
@@ -94,9 +82,9 @@ public class UnPackedPixelTests
     public void Color_Types_To_Hex_Produce_Equal_OutPut()
     {
         Rgba32 color = new(24, 48, 96, 192);
-        RgbaVector colorVector = new(24 / 255F, 48 / 255F, 96 / 255F, 192 / 255F);
+        RgbaVector colorVector = new() { R = 24 / 255F, G = 48 / 255F, B = 96 / 255F, A = 192 / 255F };
 
-        // 183060C0
-        Assert.Equal(color.ToHex(), colorVector.ToHex());
+        Assert.Equal("183060C0", Color.FromPixel(color).ToHex());
+        Assert.Equal("183060C0", Color.FromPixel(colorVector).ToHex());
     }
 }

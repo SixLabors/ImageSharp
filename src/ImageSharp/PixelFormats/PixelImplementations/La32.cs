@@ -1,23 +1,21 @@
 // Copyright (c) Six Labors.
 // Licensed under the Six Labors Split License.
 
-using System.Numerics;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
+using SixLabors.ImageSharp.PixelFormats.Operations.Luminance;
 
 namespace SixLabors.ImageSharp.PixelFormats;
 
 /// <summary>
-/// Packed pixel type containing two 16-bit normalized values representing luminance and alpha.
-/// <para>
-/// Ranges from [0, 0, 0, 0] to [1, 1, 1, 1] in vector form.
-/// </para>
+/// Stores luminance and alpha as unsigned 16-bit components.
 /// </summary>
+/// <remarks>
+/// Vector conversions copy luminance to red, green and blue. The fourth component contains alpha.
+/// </remarks>
 [StructLayout(LayoutKind.Explicit)]
-public partial struct La32 : IPixel<La32>, IPackedVector<uint>
+public struct La32 : IPixel<La32>, IPackedPixel<uint>
 {
-    private const float Max = ushort.MaxValue;
-
     /// <summary>
     /// Gets or sets the luminance component.
     /// </summary>
@@ -86,176 +84,16 @@ public partial struct La32 : IPixel<La32>, IPackedVector<uint>
     public static bool operator !=(La32 left, La32 right) => !left.Equals(right);
 
     /// <inheritdoc />
-    public static La32 FromAbgr32P(Abgr32P source) => FromUnassociatedScaledVector4(source.ToUnassociatedScaledVector4());
-
-    /// <inheritdoc />
-    public static La32 FromArgb32P(Argb32P source) => FromUnassociatedScaledVector4(source.ToUnassociatedScaledVector4());
-
-    /// <inheritdoc />
-    public static La32 FromBgra32P(Bgra32P source) => FromUnassociatedScaledVector4(source.ToUnassociatedScaledVector4());
-
-    /// <inheritdoc />
-    public static La32 FromRgba32P(Rgba32P source) => FromUnassociatedScaledVector4(source.ToUnassociatedScaledVector4());
-
-    /// <inheritdoc />
-    public readonly Rgba32P ToRgba32P() => Rgba32P.FromUnassociatedScaledVector4(this.ToUnassociatedScaledVector4());
-
-    /// <inheritdoc/>
-    [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    public readonly Rgba32 ToRgba32()
-    {
-        byte rgb = ColorNumerics.From16BitTo8Bit(this.L);
-        return new Rgba32(rgb, rgb, rgb, ColorNumerics.From16BitTo8Bit(this.A));
-    }
-
-    /// <inheritdoc/>
-    [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    public readonly Vector4 ToScaledVector4() => this.ToVector4();
-
-    /// <inheritdoc/>
-    [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    public readonly Vector4 ToVector4()
-    {
-        float rgb = this.L / Max;
-        return new Vector4(rgb, rgb, rgb, this.A / Max);
-    }
-
-    /// <inheritdoc />
     public static PixelTypeInfo GetPixelTypeInfo()
         => PixelTypeInfo.Create<La32>(
-            PixelComponentInfo.Create<La32>(2, 16, 16),
+            PixelComponentInfo.Create<La32>((PixelColorType.Luminance, 16), (PixelColorType.Alpha, 16)),
             PixelColorType.Luminance | PixelColorType.Alpha,
             PixelColorRange.Sdr,
             PixelAlphaRepresentation.Unassociated);
 
     /// <inheritdoc/>
-    public static PixelOperations<La32> CreatePixelOperations() => new PixelOperations();
-
-    /// <inheritdoc />
-    [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    public readonly Vector4 ToUnassociatedScaledVector4() => this.ToScaledVector4();
-
-    /// <inheritdoc />
-    [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    public readonly Vector4 ToAssociatedScaledVector4() => PixelOperations.ToAssociatedScaledVector4(this);
-
-    /// <inheritdoc />
-    [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    public readonly Vector4 ToUnassociatedVector4() => this.ToVector4();
-
-    /// <inheritdoc />
-    [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    public readonly Vector4 ToAssociatedVector4() => this.ToAssociatedScaledVector4();
-
-    /// <inheritdoc />
-    [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    public static La32 FromUnassociatedScaledVector4(Vector4 source) => FromScaledVector4(source);
-
-    /// <inheritdoc />
-    [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    public static La32 FromAssociatedScaledVector4(Vector4 source)
-        => PixelOperations.FromAssociatedScaledVector4(source);
-
-    /// <inheritdoc />
-    [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    public static La32 FromUnassociatedVector4(Vector4 source) => FromVector4(source);
-
-    /// <inheritdoc />
-    [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    public static La32 FromAssociatedVector4(Vector4 source) => FromAssociatedScaledVector4(source);
-
-    /// <inheritdoc/>
-    [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    public static La32 FromScaledVector4(Vector4 source) => Pack(source);
-
-    /// <inheritdoc/>
-    [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    public static La32 FromVector4(Vector4 source) => Pack(source);
-
-    /// <inheritdoc/>
-    [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    public static La32 FromAbgr32(Abgr32 source)
-    {
-        ushort l = ColorNumerics.Get16BitBT709Luminance(source.R, source.G, source.B);
-        ushort a = ColorNumerics.From8BitTo16Bit(source.A);
-        return new La32(l, a);
-    }
-
-    /// <inheritdoc/>
-    [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    public static La32 FromArgb32(Argb32 source)
-    {
-        ushort l = ColorNumerics.Get16BitBT709Luminance(source.R, source.G, source.B);
-        ushort a = ColorNumerics.From8BitTo16Bit(source.A);
-        return new La32(l, a);
-    }
-
-    /// <inheritdoc />
-    [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    public static La32 FromBgra5551(Bgra5551 source) => FromScaledVector4(source.ToScaledVector4());
-
-    /// <inheritdoc />
-    [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    public static La32 FromBgr565(Bgr565 source) => FromScaledVector4(source.ToScaledVector4());
-
-    /// <inheritdoc/>
-    [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    public static La32 FromBgr24(Bgr24 source) => new(ColorNumerics.Get16BitBT709Luminance(source.R, source.G, source.B), ushort.MaxValue);
-
-    /// <inheritdoc/>
-    [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    public static La32 FromBgra32(Bgra32 source)
-    {
-        ushort l = ColorNumerics.Get16BitBT709Luminance(source.R, source.G, source.B);
-        ushort a = ColorNumerics.From8BitTo16Bit(source.A);
-        return new La32(l, a);
-    }
-
-    /// <inheritdoc/>
-    [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    public static La32 FromL16(L16 source) => new(source.PackedValue, ushort.MaxValue);
-
-    /// <inheritdoc/>
-    [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    public static La32 FromL8(L8 source) => new(ColorNumerics.From8BitTo16Bit(source.PackedValue), ushort.MaxValue);
-
-    /// <inheritdoc/>
-    [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    public static La32 FromLa16(La16 source)
-    {
-        ushort l = ColorNumerics.From8BitTo16Bit(source.L);
-        ushort a = ColorNumerics.From8BitTo16Bit(source.A);
-        return new La32(l, a);
-    }
-
-    /// <inheritdoc/>
-    [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    public static La32 FromLa32(La32 source) => new(source.L, source.A);
-
-    /// <inheritdoc/>
-    [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    public static La32 FromRgb24(Rgb24 source) => new(ColorNumerics.Get16BitBT709Luminance(source.R, source.G, source.B), ushort.MaxValue);
-
-    /// <inheritdoc/>
-    [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    public static La32 FromRgb48(Rgb48 source)
-    {
-        ushort l = ColorNumerics.Get16BitBT709Luminance(source.R, source.G, source.B);
-        return new La32(l, ushort.MaxValue);
-    }
-
-    /// <inheritdoc/>
-    [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    public static La32 FromRgba32(Rgba32 source)
-    {
-        ushort l = ColorNumerics.Get16BitBT709Luminance(source.R, source.G, source.B);
-        ushort a = ColorNumerics.From8BitTo16Bit(source.A);
-        return new La32(l, a);
-    }
-
-    /// <inheritdoc/>
-    [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    public static La32 FromRgba64(Rgba64 source) => new(ColorNumerics.Get16BitBT709Luminance(source.R, source.G, source.B), source.A);
+    public static PixelOperations<La32> CreatePixelOperations()
+        => new LuminanceUInt16PixelOperations<La32>();
 
     /// <inheritdoc />
     public override readonly bool Equals(object? obj) => obj is La32 other && this.Equals(other);
@@ -268,13 +106,4 @@ public partial struct La32 : IPixel<La32>, IPackedVector<uint>
 
     /// <inheritdoc />
     public override readonly int GetHashCode() => this.PackedValue.GetHashCode();
-
-    [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    private static La32 Pack(Vector4 vector)
-    {
-        vector = ColorNumerics.ClampToFinite(vector, Vector4.Zero, Vector4.One) * Max;
-        ushort l = ColorNumerics.Get16BitBT709Luminance(vector.X, vector.Y, vector.Z);
-        ushort a = (ushort)MathF.Round(vector.W);
-        return new La32(l, a);
-    }
 }

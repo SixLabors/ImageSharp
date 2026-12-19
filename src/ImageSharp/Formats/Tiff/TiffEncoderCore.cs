@@ -191,7 +191,6 @@ internal sealed class TiffEncoderCore
     private void ResolveFrameOptions<TPixel>(TiffFrameMetadata frameMetadata)
         where TPixel : unmanaged, IPixel<TPixel>
     {
-        PixelTypeInfo pixelInfo = TPixel.GetPixelTypeInfo();
         TiffSampleFormat sampleFormat = this.encoder.SampleFormat ?? frameMetadata.SampleFormat;
 
         // Signed integer and undefined samples have no writer. Use the unsigned integer writer for those metadata values.
@@ -212,16 +211,17 @@ internal sealed class TiffEncoderCore
         // Resolve sample depth and color layout before applying the compression and predictor restrictions.
         if (sampleFormat == TiffSampleFormat.Float)
         {
-            // Integer metadata depths do not describe float samples. Without an explicit depth, use the source's color and alpha information.
-            // RGB uses 96 bits, RGBA uses 128 bits, and grayscale uses 32 bits.
+            PixelTypeInfo pixelInfo = PixelOperations<TPixel>.PixelInfo;
+
+            // Only RGBA preserves alpha. Single-channel luminance and red supply intensity directly.
+            // A pixel with only green or blue needs RGB output to preserve its color.
             if (this.encoder.BitsPerPixel is null && frameMetadata.SampleFormat != TiffSampleFormat.Float)
             {
-                bool hasColorComponents = (pixelInfo.ColorType & PixelColorType.RGB) == PixelColorType.RGB
-                    || (pixelInfo.ColorType & PixelColorType.BGR) == PixelColorType.BGR;
-
-                bitsPerPixel = hasColorComponents
-                    ? pixelInfo.AlphaRepresentation == PixelAlphaRepresentation.None ? TiffBitsPerPixel.Bit96 : TiffBitsPerPixel.Bit128
-                    : TiffBitsPerPixel.Bit32;
+                bitsPerPixel = pixelInfo.AlphaRepresentation != PixelAlphaRepresentation.None
+                    ? TiffBitsPerPixel.Bit128
+                    : pixelInfo.ColorType is PixelColorType.Luminance or PixelColorType.Red
+                        ? TiffBitsPerPixel.Bit32
+                        : TiffBitsPerPixel.Bit96;
             }
 
             if (this.encoder.PhotometricInterpretation is null && frameMetadata.SampleFormat != TiffSampleFormat.Float)

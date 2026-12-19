@@ -39,7 +39,9 @@ internal sealed class TiffNibbleColorDecoder<TPixel, TSource, TOperator> : TiffB
     /// <inheritdoc />
     public override void Decode(ReadOnlySpan<byte> data, Buffer2D<TPixel> pixels, int left, int top, int width, int height)
     {
-        InlineArray16<Vector4> vectorBuffer = default;
+        // Pack up to four groups of 16 pixels per call. Reuse the same block for all rows.
+        // ICC conversion uses its own full row to preserve the source precision.
+        InlineArray64<Vector4> vectorBuffer = default;
         Span<Vector4> vectors = this.GetColorBuffer(this.configuration, width, vectorBuffer);
         int rowByteCount = ((width * this.source.BitsPerPixel) + 7) / 8;
         int rowOffset = 0;
@@ -71,7 +73,7 @@ internal sealed class TiffNibbleColorDecoder<TPixel, TSource, TOperator> : TiffB
 
             this.CompleteColorRow(this.configuration, vectors, pixelRow, this.colorOperator.AlphaRepresentation);
 
-            // RGB444 rows with odd width end in a padding nibble; the next row starts at the next byte.
+            // RGB444 rows with odd width end in a padding nibble. The next row starts at the next byte.
             rowOffset += rowByteCount;
         }
     }

@@ -363,7 +363,8 @@ public class ImagingTestCaseUtility
     public static void ModifyPixel<TPixel>(ImageFrame<TPixel> img, int x, int y, byte perChannelChange)
         where TPixel : unmanaged, IPixel<TPixel>
     {
-        Rgba64 rgbaPixel = Rgba64.FromUnassociatedScaledVector4(img[x, y].ToUnassociatedScaledVector4());
+        PixelOperations<TPixel> operations = PixelOperations<TPixel>.Instance;
+        Rgba64 rgbaPixel = operations.To<Rgba64>(img.Configuration, img[x, y]);
 
         // The channels are 16-bit. One 8-bit unit is 257 sixteen-bit units, so the change is exact for each 8-bit format.
         ushort change = (ushort)(perChannelChange * 257);
@@ -372,7 +373,7 @@ public class ImagingTestCaseUtility
         rgbaPixel.B = Modify(rgbaPixel.B, change);
         rgbaPixel.A = Modify(rgbaPixel.A, change);
 
-        img[x, y] = TPixel.FromRgba64(rgbaPixel);
+        img[x, y] = operations.From(img.Configuration, rgbaPixel);
 
         static ushort Modify(ushort value, ushort change)
             => value + change <= ushort.MaxValue ? (ushort)(value + change) : (ushort)(value - change);

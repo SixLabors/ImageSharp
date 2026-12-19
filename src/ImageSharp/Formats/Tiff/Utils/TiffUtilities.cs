@@ -2,13 +2,11 @@
 // Licensed under the Six Labors Split License.
 
 using System.Buffers.Binary;
-using System.Numerics;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using System.Runtime.Intrinsics;
 using SixLabors.ImageSharp.ColorProfiles;
 using SixLabors.ImageSharp.Common.Helpers;
-using SixLabors.ImageSharp.Memory;
 using SixLabors.ImageSharp.Metadata.Profiles.Icc;
 using SixLabors.ImageSharp.PixelFormats;
 
@@ -19,16 +17,7 @@ namespace SixLabors.ImageSharp.Formats.Tiff.Utils;
 /// </summary>
 internal static class TiffUtilities
 {
-    private const float Scale24Bit = 1f / 0xFFFFFF;
-    private static readonly Vector4 Scale24BitVector = Vector128.Create(Scale24Bit, Scale24Bit, Scale24Bit, 1f).AsVector4();
-
-    private const float Scale32Bit = 1f / 0xFFFFFFFF;
-    private static readonly Vector4 Scale32BitVector = Vector128.Create(Scale32Bit, Scale32Bit, Scale32Bit, 1f).AsVector4();
     private static readonly Vector128<byte> Reverse16BitByteIndices = Vector128.Create((byte)1, 0, 3, 2, 5, 4, 7, 6, 9, 8, 11, 10, 13, 12, 15, 14);
-
-    public static Rgba64 Rgba64Default { get; } = new(0, 0, 0, 0);
-
-    public static L16 L16Default { get; } = new(0);
 
     /// <summary>
     /// Decodes the planar RGB ColorMap values for an indexed TIFF frame.
@@ -37,9 +26,9 @@ internal static class TiffUtilities
     /// <param name="colorMap">The encoded ColorMap tag values.</param>
     /// <param name="bitsPerSample">The frame's index sample layout.</param>
     /// <param name="profile">The source ICC profile, if present.</param>
-    /// <param name="memoryAllocator">The allocator used for color conversion.</param>
+    /// <param name="configuration">The caller's configuration for stored samples.</param>
     /// <returns>The decoded colors in index order, converted to sRGB when an applicable profile is present.</returns>
-    public static Color[] DecodeColorMap<TPixel>(ushort[] colorMap, TiffBitsPerSample bitsPerSample, IccProfile? profile, MemoryAllocator memoryAllocator)
+    public static Color[] DecodeColorMap<TPixel>(ushort[] colorMap, TiffBitsPerSample bitsPerSample, IccProfile? profile, Configuration configuration)
         where TPixel : unmanaged, IPixel<TPixel>
     {
         int indexBits = bitsPerSample.Channel0;
@@ -75,8 +64,8 @@ internal static class TiffUtilities
 
         if (IccProfile.TryGetIccProfileForColorConversion(profile, out IccProfile? convertibleProfile))
         {
-            ColorProfileConverter? converter = ColorProfileConverter.CreateForDecoding(convertibleProfile, memoryAllocator, false);
-            converter?.Convert<TPixel>(colors);
+            ColorProfileConverter? converter = ColorProfileConverter.CreateForDecoding(convertibleProfile, configuration.MemoryAllocator, false);
+            converter?.Convert<TPixel>(configuration, colors);
         }
 
         return colors;
@@ -95,19 +84,36 @@ internal static class TiffUtilities
     /// <param name="destination">The decoded sample values.</param>
     /// <param name="bigEndian">Whether the encoded samples use big-endian byte order.</param>
     /// <param name="invert">Whether to complement the decoded samples.</param>
+    // Callers with a fixed byte order and no inversion need only the row copy or swap.
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public static void CopyUShorts(ReadOnlySpan<byte> source, Span<ushort> destination, bool bigEndian, bool invert)
     {
+        bool reverse = bigEndian == BitConverter.IsLittleEndian;
+        ReadOnlySpan<ushort> samples = MemoryMarshal.Cast<byte, ushort>(source)[..destination.Length];
+        if (!invert)
+        {
+            // The runtime can copy or swap a complete row when no values need inversion.
+            if (reverse)
+            {
+                BinaryPrimitives.ReverseEndianness(samples, destination);
+            }
+            else
+            {
+                samples.CopyTo(destination);
+            }
+
+            return;
+        }
+
+        // WhiteIsZero requires 65535 minus each sample. The complement gives this value for a 16-bit word.
+        // The index counts samples. The source offset counts bytes, so each load starts at twice the index.
         ref byte sourceRef = ref MemoryMarshal.GetReference(source);
         ref ushort destinationRef = ref MemoryMarshal.GetReference(destination);
-        ReadOnlySpan<ushort> samples = destination;
-
-        // Reverse stored bytes only when TIFF byte order differs from the host's native ushort order.
-        bool reverse = bigEndian == BitConverter.IsLittleEndian;
         int i = 0;
 
         if (Vector512.IsHardwareAccelerated)
         {
-            nuint groups = samples.Vector512Count<ushort>();
+            nuint groups = samples.Vector512Count();
             for (nuint group = 0; group < groups; group++, i += Vector512<ushort>.Count)
             {
                 Vector512<byte> bytes = Vector512.LoadUnsafe(ref sourceRef, (nuint)(i * sizeof(ushort)));
@@ -118,19 +124,13 @@ internal static class TiffUtilities
                     bytes = Vector512_.ShufflePerLane(bytes, Reverse16BitByteIndices);
                 }
 
-                Vector512<ushort> values = bytes.AsUInt16();
-                if (invert)
-                {
-                    values = ~values;
-                }
-
-                values.StoreUnsafe(ref destinationRef, (nuint)i);
+                (~bytes.AsUInt16()).StoreUnsafe(ref destinationRef, (nuint)i);
             }
         }
 
         if (Vector256.IsHardwareAccelerated)
         {
-            nuint groups = samples[i..].Vector256Count<ushort>();
+            nuint groups = samples[i..].Vector256Count();
             for (nuint group = 0; group < groups; group++, i += Vector256<ushort>.Count)
             {
                 Vector256<byte> bytes = Vector256.LoadUnsafe(ref sourceRef, (nuint)(i * sizeof(ushort)));
@@ -141,45 +141,33 @@ internal static class TiffUtilities
                     bytes = Vector256_.ShufflePerLane(bytes, Reverse16BitByteIndices);
                 }
 
-                Vector256<ushort> values = bytes.AsUInt16();
-                if (invert)
-                {
-                    values = ~values;
-                }
-
-                values.StoreUnsafe(ref destinationRef, (nuint)i);
+                (~bytes.AsUInt16()).StoreUnsafe(ref destinationRef, (nuint)i);
             }
         }
 
         if (Vector128.IsHardwareAccelerated)
         {
-            // Each 128-bit byte load holds eight complete ushort samples. Count destination ushort groups,
-            // then use the same sample index for its 16 source bytes and eight native-endian outputs.
-            nuint groups = samples[i..].Vector128Count<ushort>();
+            // Each narrower loop starts at the first sample that the wider loops did not consume.
+            nuint groups = samples[i..].Vector128Count();
             for (nuint group = 0; group < groups; group++, i += Vector128<ushort>.Count)
             {
                 Vector128<byte> bytes = Vector128.LoadUnsafe(ref sourceRef, (nuint)(i * 2));
 
-                // Byte swapping and white-is-zero inversion share one read/write traversal.
+                // Each pair of bytes belongs to one 16-bit sample.
                 if (reverse)
                 {
                     bytes = Vector128.ShuffleNative(bytes, Reverse16BitByteIndices);
                 }
 
-                Vector128<ushort> values = bytes.AsUInt16();
-                if (invert)
-                {
-                    values = ~values;
-                }
-
-                values.StoreUnsafe(ref destinationRef, (nuint)i);
+                (~bytes.AsUInt16()).StoreUnsafe(ref destinationRef, (nuint)i);
             }
         }
 
+        // The scalar loop uses the same byte order and complement for the last samples or for the entire row without SIMD.
         for (; i < destination.Length; i++)
         {
-            ushort value = bigEndian ? BinaryPrimitives.ReadUInt16BigEndian(source.Slice(i * 2)) : BinaryPrimitives.ReadUInt16LittleEndian(source.Slice(i * 2));
-            destination[i] = invert ? (ushort)~value : value;
+            ushort value = samples[i];
+            destination[i] = (ushort)~(reverse ? BinaryPrimitives.ReverseEndianness(value) : value);
         }
     }
 
@@ -195,11 +183,10 @@ internal static class TiffUtilities
     /// <param name="buffer">The three encoded bytes.</param>
     /// <returns>The unsigned 24-bit sample.</returns>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    public static uint ConvertToUInt24BigEndian(ReadOnlySpan<byte> buffer)
-    {
+    public static uint ConvertToUInt24BigEndian(ReadOnlySpan<byte> buffer) =>
+
         // A strip can end after this sample; three byte reads avoid a fourth padding byte.
-        return ((uint)buffer[0] << 16) | ((uint)buffer[1] << 8) | buffer[2];
-    }
+        ((uint)buffer[0] << 16) | ((uint)buffer[1] << 8) | buffer[2];
 
     /// <summary>
     /// Reads one little-endian 24-bit sample using exactly its three encoded bytes.
@@ -207,77 +194,10 @@ internal static class TiffUtilities
     /// <param name="buffer">The three encoded bytes.</param>
     /// <returns>The unsigned 24-bit sample.</returns>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    public static uint ConvertToUInt24LittleEndian(ReadOnlySpan<byte> buffer)
-    {
+    public static uint ConvertToUInt24LittleEndian(ReadOnlySpan<byte> buffer) =>
+
         // Assemble the stored bytes directly so the last sample needs no padding byte.
-        return buffer[0] | ((uint)buffer[1] << 8) | ((uint)buffer[2] << 16);
-    }
-
-    [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    public static TPixel ColorFromRgba64Premultiplied<TPixel>(ushort r, ushort g, ushort b, ushort a)
-        where TPixel : unmanaged, IPixel<TPixel>
-    {
-        // TIFF associated RGB is already multiplied by alpha. At zero alpha, TIFF defines decoded RGB as zero.
-        // General pixel conversion may retain RGB hidden under zero alpha for other formats, such as EXR.
-        if (a == 0)
-        {
-            return TPixel.FromAssociatedScaledVector4(Vector4.Zero);
-        }
-
-        // Pass these already-premultiplied channels to the associated pixel API.
-        // Associated targets keep that representation; straight-alpha targets convert it to straight RGB.
-        return TPixel.FromAssociatedScaledVector4(new Vector4(r, g, b, a) / ushort.MaxValue);
-    }
-
-    [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    public static TPixel ColorScaleTo24Bit<TPixel>(uint r, uint g, uint b)
-        where TPixel : unmanaged, IPixel<TPixel>
-        => TPixel.FromUnassociatedScaledVector4(new Vector4(r, g, b, 1f) * Scale24BitVector);
-
-    [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    public static TPixel ColorScaleTo24Bit<TPixel>(uint r, uint g, uint b, uint a)
-        where TPixel : unmanaged, IPixel<TPixel>
-        => TPixel.FromUnassociatedScaledVector4(new Vector4(r, g, b, a) * Scale24Bit);
-
-    [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    public static TPixel ColorScaleTo24BitPremultiplied<TPixel>(uint r, uint g, uint b, uint a)
-        where TPixel : unmanaged, IPixel<TPixel>
-    {
-        // TIFF 6.0 assigns no color to a fully transparent associated sample, even when malformed input stores nonzero RGB.
-        return a == 0
-            ? TPixel.FromAssociatedScaledVector4(Vector4.Zero)
-            : TPixel.FromAssociatedScaledVector4(new Vector4(r, g, b, a) * Scale24Bit);
-    }
-
-    [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    public static TPixel ColorScaleTo32Bit<TPixel>(uint r, uint g, uint b)
-        where TPixel : unmanaged, IPixel<TPixel>
-        => TPixel.FromUnassociatedScaledVector4(new Vector4(r, g, b, 1f) * Scale32BitVector);
-
-    [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    public static TPixel ColorScaleTo32Bit<TPixel>(uint r, uint g, uint b, uint a)
-        where TPixel : unmanaged, IPixel<TPixel>
-        => TPixel.FromUnassociatedScaledVector4(new Vector4(r, g, b, a) * Scale32Bit);
-
-    [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    public static TPixel ColorScaleTo32BitPremultiplied<TPixel>(uint r, uint g, uint b, uint a)
-        where TPixel : unmanaged, IPixel<TPixel>
-    {
-        // TIFF 6.0 assigns no color to a fully transparent associated sample, even when malformed input stores nonzero RGB.
-        return a == 0
-            ? TPixel.FromAssociatedScaledVector4(Vector4.Zero)
-            : TPixel.FromAssociatedScaledVector4(new Vector4(r, g, b, a) * Scale32Bit);
-    }
-
-    [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    public static TPixel ColorScaleTo24Bit<TPixel>(uint intensity)
-        where TPixel : unmanaged, IPixel<TPixel>
-        => TPixel.FromUnassociatedScaledVector4(new Vector4(intensity, intensity, intensity, 1f) * Scale24BitVector);
-
-    [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    public static TPixel ColorScaleTo32Bit<TPixel>(uint intensity)
-        where TPixel : unmanaged, IPixel<TPixel>
-        => TPixel.FromUnassociatedScaledVector4(new Vector4(intensity, intensity, intensity, 1f) * Scale32BitVector);
+        buffer[0] | ((uint)buffer[1] << 8) | ((uint)buffer[2] << 16);
 
     /// <summary>
     /// Finds the padding needed to round 'valueToRoundUp' to the next integer multiple of subSampling value.

@@ -44,13 +44,10 @@ public class TurbulenceTest
     [Theory]
     [WithBlankImages(nameof(TurbulenceTypes), 128, 128, PixelTypes.Rgba32)]
     public void ApplyTurbulence<TPixel>(TestImageProvider<TPixel> provider, TurbulenceType type)
-        where TPixel : unmanaged, IPixel<TPixel>
-    {
-        provider.RunValidatingProcessorTest(
+        where TPixel : unmanaged, IPixel<TPixel> => provider.RunValidatingProcessorTest(
             x => x.Turbulence(type, 0.04F, 4, 2),
             testOutputDetails: type.ToString(),
             appendPixelTypeToFileName: false);
-    }
 
     /// <summary>
     /// Verifies anisotropic frequencies and tile stitching against reference outputs.
@@ -62,13 +59,10 @@ public class TurbulenceTest
     [WithBlankImages(128, 128, PixelTypes.Rgba32, false)]
     [WithBlankImages(128, 128, PixelTypes.Rgba32, true)]
     public void ApplyTurbulenceAnisotropic<TPixel>(TestImageProvider<TPixel> provider, bool stitchTiles)
-        where TPixel : unmanaged, IPixel<TPixel>
-    {
-        provider.RunValidatingProcessorTest(
+        where TPixel : unmanaged, IPixel<TPixel> => provider.RunValidatingProcessorTest(
             x => x.Turbulence(TurbulenceType.FractalNoise, 0.025F, 0.09F, 4, 5, stitchTiles),
             testOutputDetails: stitchTiles ? "Stitched" : "Unstitched",
             appendPixelTypeToFileName: false);
-    }
 
     /// <summary>
     /// Verifies that <see cref="TurbulenceExtensions.Turbulence(IImageProcessingContext, TurbulenceType, float, int, int, Rectangle)"/>
@@ -79,11 +73,8 @@ public class TurbulenceTest
     [Theory]
     [WithFile(TestImages.Png.CalliphoraPartial, PixelTypes.Rgba32)]
     public void TurbulenceInBox<TPixel>(TestImageProvider<TPixel> provider)
-        where TPixel : unmanaged, IPixel<TPixel>
-    {
-        provider.RunRectangleConstrainedValidatingProcessorTest(
+        where TPixel : unmanaged, IPixel<TPixel> => provider.RunRectangleConstrainedValidatingProcessorTest(
             (x, rect) => x.Turbulence(TurbulenceType.FractalNoise, 0.05F, 4, 1, rect));
-    }
 
     /// <summary>
     /// Verifies that <see cref="TurbulenceProcessor"/> produces consistent results across straight,
@@ -166,7 +157,7 @@ public class TurbulenceTest
     [InlineData(TurbulenceType.FractalNoise, 0.5F)]
     public void LatticePointsEvaluateToExactZeroNoise(TurbulenceType type, float expectedChannel)
     {
-        using Image<RgbaVector> image = new(16, 16, new RgbaVector(0.25F, 0.5F, 0.75F, 1F));
+        using Image<RgbaVector> image = new(16, 16, new RgbaVector { R = 0.25F, G = 0.5F, B = 0.75F, A = 1F });
         image.Mutate(x => x.Turbulence(type, 1F, 4, 3));
 
         Vector4 expected = new(expectedChannel);
@@ -174,7 +165,7 @@ public class TurbulenceTest
         {
             for (int x = 0; x < image.Width; x++)
             {
-                Assert.Equal(expected, image[x, y].ToVector4());
+                Assert.Equal(expected, PixelOperations<RgbaVector>.Instance.ToVector4(Configuration.Default, image[x, y], PixelVectorRepresentation.Native));
             }
         }
     }
@@ -329,7 +320,10 @@ public class TurbulenceTest
             for (int x = rectX; x < rectX + width; x++)
             {
                 Vector4 expected = oracle.EvaluateStitched(x, y, freqX, freqY, 4, fractalNoise, offsetX, offsetY, tileRect);
-                AssertVectorClose(expected, image[x, y].ToVector4(), 1e-5F);
+                AssertVectorClose(
+                    expected,
+                    PixelOperations<RgbaVector>.Instance.ToVector4(Configuration.Default, image[x, y], PixelVectorRepresentation.Native),
+                    1e-5F);
             }
         }
 
@@ -337,13 +331,19 @@ public class TurbulenceTest
         for (int y = rectY; y < rectY + height; y++)
         {
             Vector4 wrappedX = oracle.EvaluateStitched(rectX + width, y, freqX, freqY, 4, fractalNoise, offsetX, offsetY, tileRect);
-            AssertVectorClose(wrappedX, image[rectX, y].ToVector4(), 1e-5F);
+            AssertVectorClose(
+                wrappedX,
+                PixelOperations<RgbaVector>.Instance.ToVector4(Configuration.Default, image[rectX, y], PixelVectorRepresentation.Native),
+                1e-5F);
         }
 
         for (int x = rectX; x < rectX + width; x++)
         {
             Vector4 wrappedY = oracle.EvaluateStitched(x, rectY + height, freqX, freqY, 4, fractalNoise, offsetX, offsetY, tileRect);
-            AssertVectorClose(wrappedY, image[x, rectY].ToVector4(), 1e-5F);
+            AssertVectorClose(
+                wrappedY,
+                PixelOperations<RgbaVector>.Instance.ToVector4(Configuration.Default, image[x, rectY], PixelVectorRepresentation.Native),
+                1e-5F);
         }
     }
 
@@ -371,7 +371,10 @@ public class TurbulenceTest
             for (int x = 0; x < crossing.Width; x++)
             {
                 Vector4 expected = oracle.Evaluate(x - 8200D, y - 8200D, 0.5F, 0.5F, 3, fractalNoise: true);
-                AssertVectorClose(expected, crossing[x, y].ToVector4(), 1e-5F);
+                AssertVectorClose(
+                    expected,
+                    PixelOperations<RgbaVector>.Instance.ToVector4(Configuration.Default, crossing[x, y], PixelVectorRepresentation.Native),
+                    1e-5F);
             }
         }
 
@@ -390,7 +393,7 @@ public class TurbulenceTest
         {
             for (int x = 0; x < extreme.Width; x++)
             {
-                Vector4 v = extreme[x, y].ToVector4();
+                Vector4 v = PixelOperations<RgbaVector>.Instance.ToVector4(Configuration.Default, extreme[x, y], PixelVectorRepresentation.Native);
                 Assert.True(float.IsFinite(v.X) && v.X is >= 0F and <= 1F);
                 Assert.True(float.IsFinite(v.Y) && v.Y is >= 0F and <= 1F);
                 Assert.True(float.IsFinite(v.Z) && v.Z is >= 0F and <= 1F);
@@ -454,7 +457,7 @@ public class TurbulenceTest
 
         // Clipped target rectangle anchors stitched tiling to the full rectangle and leaves exterior pixels untouched.
         Rectangle clippedRect = new(-8, -8, 16, 16);
-        RgbaVector sentinelVec = new(0.1F, 0.2F, 0.3F, 0.4F);
+        RgbaVector sentinelVec = new() { R = 0.1F, G = 0.2F, B = 0.3F, A = 0.4F };
         using Image<RgbaVector> clipped = new(16, 16, sentinelVec);
         clipped.Mutate(x => x.Turbulence(TurbulenceType.Turbulence, 0.1F, 0.1F, 3, 2, true, clippedRect));
 
@@ -466,7 +469,10 @@ public class TurbulenceTest
                 if (x < 8 && y < 8)
                 {
                     Vector4 expected = clippedOracle.EvaluateStitched(x, y, 0.1F, 0.1F, 3, false, 0D, 0D, clippedRect);
-                    AssertVectorClose(expected, clipped[x, y].ToVector4(), 1e-5F);
+                    AssertVectorClose(
+                        expected,
+                        PixelOperations<RgbaVector>.Instance.ToVector4(Configuration.Default, clipped[x, y], PixelVectorRepresentation.Native),
+                        1e-5F);
                 }
                 else
                 {
@@ -505,7 +511,7 @@ public class TurbulenceTest
         {
             for (int x = 0; x < image.Width; x++)
             {
-                Vector4 v = image[x, y].ToVector4();
+                Vector4 v = PixelOperations<RgbaVector>.Instance.ToVector4(Configuration.Default, image[x, y], PixelVectorRepresentation.Native);
                 Assert.InRange(v.X, 0F, 1F);
                 Assert.InRange(v.Y, 0F, 1F);
                 Assert.InRange(v.Z, 0F, 1F);
@@ -656,8 +662,15 @@ public class TurbulenceTest
                     {
                         Vector4 expectedTurb = turbulenceOracle.Evaluate(x, y, 0.09F, 0.07F, octaves, fractalNoise: false);
                         Vector4 expectedFrac = fractalOracle.Evaluate(x, y, 0.08F, 0.11F, octaves, fractalNoise: true);
-                        AssertVectorClose(expectedTurb, turbulence[x, y].ToVector4(), 1e-5F);
-                        AssertVectorClose(expectedFrac, fractal[x, y].ToVector4(), 1e-5F);
+                        AssertVectorClose(
+                            expectedTurb,
+                            PixelOperations<RgbaVector>.Instance.ToVector4(Configuration.Default, turbulence[x, y], PixelVectorRepresentation.Native),
+                            1e-5F);
+
+                        AssertVectorClose(
+                            expectedFrac,
+                            PixelOperations<RgbaVector>.Instance.ToVector4(Configuration.Default, fractal[x, y], PixelVectorRepresentation.Native),
+                            1e-5F);
                     }
                 }
             }

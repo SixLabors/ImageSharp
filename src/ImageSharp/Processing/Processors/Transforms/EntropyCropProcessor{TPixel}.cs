@@ -33,20 +33,16 @@ internal class EntropyCropProcessor<TPixel> : ImageProcessor<TPixel>
     {
         Rectangle rectangle;
 
-        // TODO: This is clunky. We should add behavior enum to ExtractFrame.
-        // All frames have be the same size so we only need to calculate the correct dimensions for the first frame
-        using (Image<TPixel> temp = new(this.Configuration, this.Source.Metadata.DeepClone(), [this.Source.Frames.RootFrame.Clone()]))
+        // All frames have the same size. Filter a copy of the first frame with the processor's configuration.
+        using (Image<TPixel> temp = new(this.Configuration, this.Source.Metadata.DeepClone(), [this.Source.Frames.RootFrame.Clone(this.Configuration)]))
         {
-            Configuration configuration = this.Source.Configuration;
-
             // Detect the edges.
             new EdgeDetector2DProcessor(KnownEdgeDetectorKernels.Sobel, false).Execute(this.Configuration, temp, this.SourceRectangle);
 
             // Apply threshold binarization filter.
             new BinaryThresholdProcessor(this.definition.Threshold).Execute(this.Configuration, temp, this.SourceRectangle);
 
-            // Search for the first white pixels
-            rectangle = GetFilteredBoundingRectangle(temp.Frames.RootFrame, 0);
+            rectangle = GetFilteredBoundingRectangle(temp.Frames.RootFrame);
         }
 
         new CropProcessor(rectangle, this.Source.Size).Execute(this.Configuration, this.Source, this.SourceRectangle);
@@ -81,30 +77,26 @@ internal class EntropyCropProcessor<TPixel> : ImageProcessor<TPixel>
             bottomRight.Y - topLeft.Y);
 
     /// <summary>
-    /// Finds the bounding rectangle based on the first instance of any color component other
-    /// than the given one.
+    /// Finds the bounds of the white pixels after thresholding.
     /// </summary>
-    /// <param name="bitmap">The <see cref="Image{TPixel}"/> to search within.</param>
-    /// <param name="componentValue">The color component value to remove.</param>
-    /// <param name="channel">The <see cref="RgbaComponent"/> channel to test against.</param>
-    /// <returns>
-    /// The <see cref="Rectangle"/>.
-    /// </returns>
-    private static Rectangle GetFilteredBoundingRectangle(ImageFrame<TPixel> bitmap, float componentValue, RgbaComponent channel = RgbaComponent.B)
+    /// <param name="bitmap">The filtered frame.</param>
+    /// <returns>The crop rectangle, or the full frame if the search finds no white pixels.</returns>
+    private static Rectangle GetFilteredBoundingRectangle(ImageFrame<TPixel> bitmap)
     {
         int width = bitmap.Width;
         int height = bitmap.Height;
         Point topLeft = default;
         Point bottomRight = default;
 
-        // BinaryThresholdProcessor produces opaque black and white, so association no longer affects the components. Scaled vectors still normalize pixel formats whose native vectors use another range.
-        Func<ImageFrame<TPixel>, int, int, float, bool> delegateFunc = channel switch
-        {
-            RgbaComponent.R => (pixels, x, y, b) => MathF.Abs(pixels[x, y].ToUnassociatedScaledVector4().X - b) > Constants.Epsilon,
-            RgbaComponent.G => (pixels, x, y, b) => MathF.Abs(pixels[x, y].ToUnassociatedScaledVector4().Y - b) > Constants.Epsilon,
-            RgbaComponent.B => (pixels, x, y, b) => MathF.Abs(pixels[x, y].ToUnassociatedScaledVector4().Z - b) > Constants.Epsilon,
-            _ => (pixels, x, y, b) => MathF.Abs(pixels[x, y].ToUnassociatedScaledVector4().W - b) > Constants.Epsilon,
-        };
+        // The threshold maps each pixel to opaque black or white. Test the scaled blue channel so the
+        // same comparison works for pixel formats with different native ranges.
+        PixelOperations<TPixel> operations = PixelOperations<TPixel>.Instance;
+        Configuration configuration = bitmap.Configuration;
+
+        bool IsWhite(TPixel pixel) => MathF.Abs(operations.ToVector4(
+            configuration,
+            pixel,
+            PixelVectorRepresentation.UnassociatedNormalized).Z) > Constants.Epsilon;
 
         int GetMinY(ImageFrame<TPixel> pixels)
         {
@@ -112,7 +104,7 @@ internal class EntropyCropProcessor<TPixel> : ImageProcessor<TPixel>
             {
                 for (int x = 0; x < width; x++)
                 {
-                    if (delegateFunc(pixels, x, y, componentValue))
+                    if (IsWhite(pixels[x, y]))
                     {
                         return y;
                     }
@@ -128,7 +120,7 @@ internal class EntropyCropProcessor<TPixel> : ImageProcessor<TPixel>
             {
                 for (int x = 0; x < width; x++)
                 {
-                    if (delegateFunc(pixels, x, y, componentValue))
+                    if (IsWhite(pixels[x, y]))
                     {
                         return y;
                     }
@@ -144,7 +136,7 @@ internal class EntropyCropProcessor<TPixel> : ImageProcessor<TPixel>
             {
                 for (int y = 0; y < height; y++)
                 {
-                    if (delegateFunc(pixels, x, y, componentValue))
+                    if (IsWhite(pixels[x, y]))
                     {
                         return x;
                     }
@@ -160,7 +152,7 @@ internal class EntropyCropProcessor<TPixel> : ImageProcessor<TPixel>
             {
                 for (int y = 0; y < height; y++)
                 {
-                    if (delegateFunc(pixels, x, y, componentValue))
+                    if (IsWhite(pixels[x, y]))
                     {
                         return x;
                     }

@@ -9,6 +9,18 @@ namespace SixLabors.ImageSharp.Tests.Processing.Convolution;
 [Trait("Category", "Processors")]
 public class MedianBlurTest : BaseImageOperationsExtensionTest
 {
+    /// <summary>
+    /// Checks the maximum size of the median window.
+    /// </summary>
+    [Fact]
+    public void MedianBlur_LimitsTheRadius()
+    {
+        this.operations.MedianBlur(int.MaxValue, false);
+        MedianBlurProcessor processor = this.Verify<MedianBlurProcessor>();
+
+        Assert.Equal(31, processor.Radius);
+    }
+
     [Fact]
     public void Median_radius_MedianProcessorDefaultsSet()
     {

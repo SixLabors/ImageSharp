@@ -8,7 +8,7 @@ namespace SixLabors.ImageSharp.Processing.Processors.Overlays;
 /// <summary>
 /// Defines a processing operation to replace the background color of an <see cref="Image"/>.
 /// </summary>
-public sealed class BackgroundColorProcessor : IImageProcessor
+public sealed class BackgroundColorProcessor : IGraphicsOptionsProcessor
 {
     /// <summary>
     /// Initializes a new instance of the <see cref="BackgroundColorProcessor"/> class.
@@ -34,5 +34,5 @@ public sealed class BackgroundColorProcessor : IImageProcessor
     /// <inheritdoc />
     public IImageProcessor<TPixel> CreatePixelSpecificProcessor<TPixel>(Configuration configuration, Image<TPixel> source, Rectangle sourceRectangle)
         where TPixel : unmanaged, IPixel<TPixel>
-        => new BackgroundColorProcessor<TPixel>(configuration, this, source, sourceRectangle);
+        => new BackgroundColorProcessor<TPixel>(configuration.GetCompandingConfiguration(this.GraphicsOptions.Compand), this, source, sourceRectangle);
 }

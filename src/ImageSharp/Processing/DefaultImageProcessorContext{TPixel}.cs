@@ -48,9 +48,8 @@ internal class DefaultImageProcessorContext<TPixel> : IInternalImageProcessingCo
     {
         if (!this.mutate && this.destination is null)
         {
-            // Ensure we have cloned the source if we are not mutating as we might have failed
-            // to register any processors.
-            this.destination = this.source.Clone();
+            // With no processors, a clone operation still returns a separate image with the requested configuration.
+            this.destination = this.source.Clone(this.Configuration);
         }
 
         return this.destination!;
@@ -66,27 +65,37 @@ internal class DefaultImageProcessorContext<TPixel> : IInternalImageProcessingCo
     /// <inheritdoc/>
     public IImageProcessingContext ApplyProcessor(IImageProcessor processor, Rectangle rectangle)
     {
+        // A processor with its own graphics options selects the color space in its factory.
+        // A context override here can cause a second copy of the configuration in that factory.
+        Configuration effectiveConfiguration = this.Configuration;
+        if (processor is not IGraphicsOptionsProcessor &&
+            this.Properties.TryGetValue(typeof(GraphicsOptions), out object? value) &&
+            value is GraphicsOptions options)
+        {
+            effectiveConfiguration = this.Configuration.GetCompandingConfiguration(options.Compand);
+        }
+
         if (!this.mutate && this.destination is null)
         {
-            // When cloning an image we can optimize the processing pipeline by avoiding an unnecessary
-            // interim clone if the first processor in the pipeline is a cloning processor.
+            // The first cloning processor can create the result directly from the source.
             if (processor is ICloningImageProcessor cloningImageProcessor)
             {
                 using ICloningImageProcessor<TPixel> pixelProcessor = cloningImageProcessor.CreatePixelSpecificCloningProcessor(
-                    this.Configuration,
+                    effectiveConfiguration,
                     this.source,
                     rectangle);
 
-                this.destination = pixelProcessor.CloneAndExecute();
+                // The temporary override controls pixel calculations. The result and its frames keep the original configuration.
+                this.destination = pixelProcessor.CloneAndExecute(this.Configuration);
                 return this;
             }
 
-            // Not a cloning processor? We need to create a clone to operate on.
-            this.destination = this.source.Clone();
+            // An in-place processor needs a separate destination to protect the source.
+            this.destination = this.source.Clone(this.Configuration);
         }
 
         // Standard processing pipeline.
-        using (IImageProcessor<TPixel> specificProcessor = processor.CreatePixelSpecificProcessor(this.Configuration, this.destination!, rectangle))
+        using (IImageProcessor<TPixel> specificProcessor = processor.CreatePixelSpecificProcessor(effectiveConfiguration, this.destination!, rectangle))
         {
             specificProcessor.Execute();
         }

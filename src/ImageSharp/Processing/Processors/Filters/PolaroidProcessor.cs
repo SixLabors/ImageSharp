@@ -6,7 +6,7 @@ namespace SixLabors.ImageSharp.Processing.Processors.Filters;
 /// <summary>
 /// Converts the colors of the image recreating an old Polaroid effect.
 /// </summary>
-public sealed class PolaroidProcessor : FilterProcessor
+public sealed class PolaroidProcessor : FilterProcessor, IGraphicsOptionsProcessor
 {
     /// <summary>
     /// Initializes a new instance of the <see cref="PolaroidProcessor" /> class.
@@ -25,6 +25,5 @@ public sealed class PolaroidProcessor : FilterProcessor
 
     /// <inheritdoc />
     public override IImageProcessor<TPixel> CreatePixelSpecificProcessor<TPixel>(Configuration configuration, Image<TPixel> source, Rectangle sourceRectangle)
-        =>
-        new PolaroidProcessor<TPixel>(configuration, this, source, sourceRectangle);
+        => new PolaroidProcessor<TPixel>(configuration.GetCompandingConfiguration(this.GraphicsOptions.Compand), this, source, sourceRectangle);
 }

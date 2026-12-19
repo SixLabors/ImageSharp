@@ -214,18 +214,19 @@ public static class QuantizerUtilities
             interest.Height,
             quantizer.Palette);
 
-        if (quantizer.Options.Dither is null)
+        try
         {
-            SecondPass(ref quantizer, source, destination, interest);
+            // A dither can change neighboring pixels. The clone keeps frame coordinates so the same bounds
+            // apply to the original and the writable copy. Only the index buffer starts at the origin of the region.
+            using ImageFrame<TPixel>? clone = quantizer.Options.Dither is null ? null : source.Clone(quantizer.Configuration);
+            SecondPass(ref quantizer, clone ?? source, destination, interest);
+            return destination;
         }
-        else
+        catch
         {
-            // We clone the image as we don't want to alter the original via error diffusion based dithering.
-            using ImageFrame<TPixel> clone = source.Clone();
-            SecondPass(ref quantizer, clone, destination, interest);
+            destination.Dispose();
+            throw;
         }
-
-        return destination;
     }
 
     /// <summary>
@@ -266,68 +267,126 @@ public static class QuantizerUtilities
         }
     }
 
-    internal static void AddPaletteColors<TFrameQuantizer, TPixelSource, TPixelTarget, TDelegate>(
+    /// <summary>
+    /// Gets the color to add to a palette sum. The tree and the histogram both use byte units.
+    /// </summary>
+    /// <param name="color">The stored palette key.</param>
+    /// <param name="linear">The linear samples, or an empty span for encoded samples.</param>
+    /// <param name="index">The sample index in the current block.</param>
+    /// <returns>The selected RGB values and the alpha byte from the palette key.</returns>
+    [MethodImpl(InliningOptions.ShortMethod)]
+    internal static Vector4 GetPaletteSample(Rgba32 color, ReadOnlySpan<Vector4> linear, int index)
+    {
+        if (linear.IsEmpty)
+        {
+            return new Vector4(color.R, color.G, color.B, color.A);
+        }
+
+        // Linear RGB uses the same scale as the byte keys but keeps fractional values.
+        // The alpha byte stays the same in both color spaces.
+        Vector4 sample = linear[index] * byte.MaxValue;
+        sample.W = color.A;
+        return sample;
+    }
+
+    /// <summary>
+    /// Supplies encoded palette keys and the corresponding colors to the palette builder.
+    /// </summary>
+    /// <typeparam name="TFrameQuantizer">The frame quantizer.</typeparam>
+    /// <typeparam name="TPixelSource">The source format.</typeparam>
+    /// <typeparam name="TDelegate">The operation that adds the samples to the palette.</typeparam>
+    /// <param name="quantizer">The quantizer that owns the processing options.</param>
+    /// <param name="source">The source region.</param>
+    /// <param name="rowDelegate">The palette operation.</param>
+    internal static void AddPaletteColors<TFrameQuantizer, TPixelSource, TDelegate>(
         ref TFrameQuantizer quantizer,
         in Buffer2DRegion<TPixelSource> source,
         in TDelegate rowDelegate)
         where TFrameQuantizer : struct, IQuantizer<TPixelSource>
         where TPixelSource : unmanaged, IPixel<TPixelSource>
-        where TPixelTarget : unmanaged, IPixel<TPixelTarget>
-        where TDelegate : struct, IQuantizingPixelRowDelegate<TPixelTarget>
+        where TDelegate : struct, IQuantizingPixelRowDelegate<Rgba32>
     {
         Configuration configuration = quantizer.Configuration;
         float threshold = quantizer.Options.TransparencyThreshold;
         TransparentColorMode mode = quantizer.Options.TransparentColorMode;
 
-        using IMemoryOwner<TPixelTarget> delegateRowOwner = configuration.MemoryAllocator.Allocate<TPixelTarget>(source.Width);
-        Span<TPixelTarget> delegateRow = delegateRowOwner.Memory.Span;
-
         bool replaceByThreshold = ShouldReplacePixelsByAlphaThreshold<TPixelSource>(threshold);
         bool replaceTransparent = EncodingUtilities.ShouldReplaceTransparentPixels<TPixelSource>(mode);
+        bool replace = replaceByThreshold || replaceTransparent;
+        bool compand = configuration.Compand;
+        PixelOperations<TPixelSource> sourceOperations = PixelOperations<TPixelSource>.Instance;
 
-        if (replaceByThreshold || replaceTransparent)
+        // The sampling strategy can supply a single row per call. Reuse fixed blocks so a sampled
+        // row needs neither a buffer rental nor a copy of the configuration.
+        InlineArray64<Rgba32> keyBuffer = default;
+        InlineArray64<Vector4> vectorBuffer = default;
+        Span<Rgba32> keys = keyBuffer;
+        Span<Vector4> vectors = vectorBuffer;
+        for (int y = 0; y < source.Height; y++)
         {
-            using IMemoryOwner<Vector4> vectorRowOwner = configuration.MemoryAllocator.Allocate<Vector4>(source.Width);
-            Span<Vector4> vectorRow = vectorRowOwner.Memory.Span;
-
-            if (replaceByThreshold)
+            ReadOnlySpan<TPixelSource> row = source.DangerousGetRowSpan(y);
+            while (!row.IsEmpty)
             {
-                for (int y = 0; y < source.Height; y++)
+                int count = Math.Min(row.Length, keys.Length);
+                Span<Rgba32> colors = keys[..count];
+                Span<Vector4> samples = vectors[..count];
+
+                // The palette builder and the final lookup need identical keys. A conversion to float can
+                // discard low bits from a 32-bit channel and change the nearest byte.
+                sourceOperations.To(configuration, row[..count], colors);
+                if (compand || replace)
                 {
-                    Span<TPixelSource> sourceRow = source.DangerousGetRowSpan(y);
-                    PixelOperations<TPixelSource>.Instance.ToUnassociatedScaledVector4(configuration, sourceRow, vectorRow);
-
-                    ReplacePixelsByAlphaThreshold(vectorRow, threshold);
-
-                    PixelOperations<TPixelTarget>.Instance.FromUnassociatedScaledVector4Destructive(configuration, vectorRow, delegateRow);
-                    rowDelegate.Invoke(delegateRow, y);
+                    sourceOperations.ToVector4Core(configuration, row[..count], samples, PixelVectorRepresentation.UnassociatedNormalized, compand);
                 }
-            }
-            else
-            {
-                for (int y = 0; y < source.Height; y++)
+
+                if (replace)
                 {
-                    Span<TPixelSource> sourceRow = source.DangerousGetRowSpan(y);
-                    PixelOperations<TPixelSource>.Instance.ToUnassociatedScaledVector4(configuration, sourceRow, vectorRow);
+                    ClearTransparentSamples(samples, replaceByThreshold, threshold);
 
-                    EncodingUtilities.ReplaceTransparentPixels(vectorRow);
-
-                    PixelOperations<TPixelTarget>.Instance.FromUnassociatedScaledVector4Destructive(configuration, vectorRow, delegateRow);
-                    rowDelegate.Invoke(delegateRow, y);
+                    // The source alpha can have more precision than the key. Apply the threshold to that alpha
+                    // and change only the keys that the mask selects.
+                    for (int i = 0; i < count; i++)
+                    {
+                        if (samples[i].W == 0F)
+                        {
+                            colors[i] = default;
+                        }
+                    }
                 }
-            }
-        }
-        else
-        {
-            for (int y = 0; y < source.Height; y++)
-            {
-                Span<TPixelSource> sourceRow = source.DangerousGetRowSpan(y);
-                PixelOperations<TPixelSource>.Instance.To(configuration, sourceRow, delegateRow);
-                rowDelegate.Invoke(delegateRow, y);
+
+                rowDelegate.Invoke(colors, compand ? samples : []);
+                row = row[count..];
             }
         }
     }
 
+    /// <summary>
+    /// Clears transparent samples in both passes. A positive threshold takes precedence over exact zero.
+    /// </summary>
+    /// <param name="samples">The straight colors and their source alpha values.</param>
+    /// <param name="replaceByThreshold">Whether to compare alpha with the configured threshold.</param>
+    /// <param name="threshold">The minimum alpha to retain.</param>
+    private static void ClearTransparentSamples(Span<Vector4> samples, bool replaceByThreshold, float threshold)
+    {
+        if (replaceByThreshold)
+        {
+            ReplacePixelsByAlphaThreshold(samples, threshold);
+        }
+        else
+        {
+            EncodingUtilities.ReplaceTransparentPixels(samples);
+        }
+    }
+
+    /// <summary>
+    /// Maps each pixel to the palette, with optional alpha cleanup and dithering.
+    /// </summary>
+    /// <typeparam name="TFrameQuantizer">The quantizer for this frame.</typeparam>
+    /// <typeparam name="TPixel">The source pixel format.</typeparam>
+    /// <param name="quantizer">The quantizer with the resolved palette.</param>
+    /// <param name="source">The source frame, or its writable clone for dithering.</param>
+    /// <param name="destination">The output palette indices.</param>
+    /// <param name="bounds">The source region to quantize.</param>
     private static void SecondPass<TFrameQuantizer, TPixel>(
         ref TFrameQuantizer quantizer,
         ImageFrame<TPixel> source,
@@ -343,104 +402,55 @@ public static class QuantizerUtilities
         bool replaceTransparent = EncodingUtilities.ShouldReplaceTransparentPixels<TPixel>(mode);
 
         IDither? dither = quantizer.Options.Dither;
-        Buffer2D<TPixel> sourceBuffer = source.PixelBuffer;
-        Buffer2DRegion<TPixel> region = sourceBuffer.GetRegion(bounds);
+        Buffer2DRegion<TPixel> region = source.PixelBuffer.GetRegion(bounds);
+        bool replace = replaceByThreshold || replaceTransparent;
 
-        Configuration configuration = quantizer.Configuration;
-        using IMemoryOwner<Vector4> vectorOwner = configuration.MemoryAllocator.Allocate<Vector4>(region.Width);
-        Span<Vector4> vectorRow = vectorOwner.Memory.Span;
-
-        if (dither is null)
+        if (replace || dither is null)
         {
-            using IMemoryOwner<TPixel> quantizingRowOwner = configuration.MemoryAllocator.Allocate<TPixel>(region.Width);
-            Span<TPixel> quantizingRow = quantizingRowOwner.Memory.Span;
+            Configuration configuration = quantizer.Configuration;
+            PixelOperations<TPixel> operations = PixelOperations<TPixel>.Instance;
+            TPixel transparent = replace
+                ? operations.FromVector4WithoutCompanding(configuration, Vector4.Zero, PixelVectorRepresentation.UnassociatedNormalized)
+                : default;
 
-            // This is NOT a clone so we DO NOT write back to the source.
-            if (replaceByThreshold || replaceTransparent)
+            using IMemoryOwner<Vector4>? owner = replace ? configuration.MemoryAllocator.Allocate<Vector4>(region.Width) : null;
+            Span<Vector4> samples = owner is null ? [] : owner.GetSpan()[..region.Width];
+
+            for (int y = 0; y < region.Height; y++)
             {
-                if (replaceByThreshold)
+                Span<TPixel> row = region.DangerousGetRowSpan(y);
+                if (replace)
                 {
-                    for (int y = 0; y < region.Height; y++)
+                    // Only alpha selects the pixels to clear. Keep the stored RGB values.
+                    operations.ToVector4WithoutCompanding(configuration, row, samples, PixelVectorRepresentation.UnassociatedNormalized);
+                    ClearTransparentSamples(samples, replaceByThreshold, threshold);
+                }
+
+                if (dither is null)
+                {
+                    // The palette builder used the original integer codes. A conversion through float here
+                    // can change the lookup key for a 32-bit channel. Only selected pixels need a replacement.
+                    Span<byte> indices = destination.GetWritablePixelRowSpanUnsafe(y);
+                    for (int x = 0; x < indices.Length; x++)
                     {
-                        Span<TPixel> sourceRow = region.DangerousGetRowSpan(y);
-                        PixelOperations<TPixel>.Instance.ToUnassociatedScaledVector4(configuration, sourceRow, vectorRow);
-
-                        ReplacePixelsByAlphaThreshold(vectorRow, threshold);
-
-                        PixelOperations<TPixel>.Instance.FromUnassociatedScaledVector4Destructive(configuration, vectorRow, quantizingRow);
-
-                        Span<byte> destinationRow = destination.GetWritablePixelRowSpanUnsafe(y);
-                        for (int x = 0; x < destinationRow.Length; x++)
-                        {
-                            destinationRow[x] = quantizer.GetQuantizedColor(quantizingRow[x], out TPixel _);
-                        }
+                        TPixel pixel = replace && samples[x].W == 0F ? transparent : row[x];
+                        indices[x] = quantizer.GetQuantizedColor(pixel, out _);
                     }
                 }
                 else
                 {
-                    for (int y = 0; y < region.Height; y++)
+                    // Only the dither path owns a writable clone.
+                    for (int x = 0; x < row.Length; x++)
                     {
-                        Span<TPixel> sourceRow = region.DangerousGetRowSpan(y);
-                        PixelOperations<TPixel>.Instance.ToUnassociatedScaledVector4(configuration, sourceRow, vectorRow);
-
-                        EncodingUtilities.ReplaceTransparentPixels(vectorRow);
-
-                        PixelOperations<TPixel>.Instance.FromUnassociatedScaledVector4Destructive(configuration, vectorRow, quantizingRow);
-
-                        Span<byte> destinationRow = destination.GetWritablePixelRowSpanUnsafe(y);
-                        for (int x = 0; x < destinationRow.Length; x++)
+                        if (samples[x].W == 0F)
                         {
-                            destinationRow[x] = quantizer.GetQuantizedColor(quantizingRow[x], out TPixel _);
+                            row[x] = transparent;
                         }
                     }
                 }
-
-                return;
-            }
-
-            for (int y = 0; y < region.Height; y++)
-            {
-                ReadOnlySpan<TPixel> sourceRow = region.DangerousGetRowSpan(y);
-                Span<byte> destinationRow = destination.GetWritablePixelRowSpanUnsafe(y);
-
-                for (int x = 0; x < destinationRow.Length; x++)
-                {
-                    destinationRow[x] = quantizer.GetQuantizedColor(sourceRow[x], out TPixel _);
-                }
-            }
-
-            return;
-        }
-
-        // This is a clone so we write back to the source.
-        if (replaceByThreshold || replaceTransparent)
-        {
-            if (replaceByThreshold)
-            {
-                for (int y = 0; y < region.Height; y++)
-                {
-                    Span<TPixel> sourceRow = region.DangerousGetRowSpan(y);
-                    PixelOperations<TPixel>.Instance.ToUnassociatedScaledVector4(configuration, sourceRow, vectorRow);
-
-                    ReplacePixelsByAlphaThreshold(vectorRow, threshold);
-
-                    PixelOperations<TPixel>.Instance.FromUnassociatedScaledVector4Destructive(configuration, vectorRow, sourceRow);
-                }
-            }
-            else
-            {
-                for (int y = 0; y < region.Height; y++)
-                {
-                    Span<TPixel> sourceRow = region.DangerousGetRowSpan(y);
-                    PixelOperations<TPixel>.Instance.ToUnassociatedScaledVector4(configuration, sourceRow, vectorRow);
-
-                    EncodingUtilities.ReplaceTransparentPixels(vectorRow);
-
-                    PixelOperations<TPixel>.Instance.FromUnassociatedScaledVector4Destructive(configuration, vectorRow, sourceRow);
-                }
             }
         }
 
-        dither.ApplyQuantizationDither(ref quantizer, source, destination, bounds);
+        dither?.ApplyQuantizationDither(ref quantizer, source, destination, bounds);
     }
 }

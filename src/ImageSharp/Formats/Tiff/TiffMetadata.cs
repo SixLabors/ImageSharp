@@ -217,21 +217,39 @@ public class TiffMetadata : IFormatMetadata<TiffMetadata>
                 : TiffExtraSampleType.UnassociatedAlphaData
             : null;
 
-        // Missing component metadata uses the established 8-bit color convention;
-        // the binary layout alone uses a one-bit default.
-        ushort channel0 = (ushort)(components?.GetComponentPrecision(0) ?? (colorType == PixelColorType.Binary ? 1 : 8));
-        ushort channel1 = channelCount > 1 ? (ushort)(components?.GetComponentPrecision(1) ?? 8) : (ushort)0;
-        ushort channel2 = channelCount > 2 ? (ushort)(components?.GetComponentPrecision(2) ?? 8) : (ushort)0;
-        ushort channel3 = channelCount > 3 ? (ushort)(components?.GetComponentPrecision(3) ?? 8) : (ushort)0;
-
-        if (colorType == PixelColorType.BGR)
+        // TIFF stores the color samples first and alpha last. A pixel can store
+        // the same components in a different order, each with its own precision.
+        InlineArray4<ushort> channels = default;
+        int count = components?.ComponentCount ?? channelCount;
+        for (int i = 0; i < count; i++)
         {
-            // TIFF RGB sample order reverses the source BGR component order.
-            (channel0, channel2) = (channel2, channel0);
+            PixelColorType type = components?.GetComponentType(i) ?? PixelColorType.None;
+            if (type == PixelColorType.Alpha && !hasAlpha)
+            {
+                continue;
+            }
+
+            int index = type switch
+            {
+                PixelColorType.Red or PixelColorType.Cyan => 0,
+                PixelColorType.Green or PixelColorType.Magenta or PixelColorType.ChrominanceBlue => 1,
+                PixelColorType.Blue or PixelColorType.Yellow or PixelColorType.ChrominanceRed => 2,
+                PixelColorType.Key => 3,
+                PixelColorType.Alpha => channelCount - 1,
+                PixelColorType.Luminance => 0,
+
+                // Encoded metadata can specify BGR without naming each sample.
+                PixelColorType.None when colorType == PixelColorType.BGR && i < 3 => 2 - i,
+                _ => i
+            };
+
+            if (index < channelCount)
+            {
+                channels[index] = (ushort)(components?.GetComponentPrecision(i) ?? (colorType == PixelColorType.Binary ? 1 : 8));
+            }
         }
 
-        // The fourth CMYK sample is black ink; only grayscale and RGB layouts carry alpha here.
-        samples = new TiffBitsPerSample(channel0, channel1, channel2, channel3);
+        samples = new TiffBitsPerSample(channels[0], channels[1], channels[2], channels[3]);
         return true;
     }
 

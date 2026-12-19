@@ -7,6 +7,7 @@ using System.Runtime.InteropServices;
 using SixLabors.ImageSharp.ColorProfiles;
 using SixLabors.ImageSharp.Memory;
 using SixLabors.ImageSharp.PixelFormats;
+using SixLabors.ImageSharp.PixelFormats.Operations;
 
 namespace SixLabors.ImageSharp.Formats.Jpeg.Components.Encoder;
 
@@ -164,21 +165,31 @@ internal class SpectralConverter<TPixel> : SpectralConverter, IDisposable
                     // The RGB planes, straight pixel vectors and packed Rgb24 bytes occupy separate slices of that buffer.
                     Span<Vector4> vectors = MemoryMarshal.Cast<float, Vector4>(buffer.Slice(this.alignedPixelWidth * 3, this.alignedPixelWidth * 4));
                     Span<Rgb24> packed = MemoryMarshal.Cast<float, Rgb24>(buffer[(this.alignedPixelWidth * 7)..])[..sourceRow.Length];
-                    PixelOperations<TPixel>.Instance.ToUnassociatedScaledVector4(this.configuration, sourceRow, vectors);
+                    PixelOperations<TPixel>.Instance.ToVector4WithoutCompanding(
+                        this.configuration,
+                        sourceRow,
+                        vectors,
+                        PixelVectorRepresentation.UnassociatedNormalized);
+
                     EncodingUtilities.ReplaceTransparentPixels(vectors[..sourceRow.Length]);
-                    PixelOperations<Rgb24>.Instance.FromUnassociatedScaledVector4Destructive(this.configuration, vectors[..sourceRow.Length], packed);
-                    PixelOperations<Rgb24>.Instance.UnpackIntoRgbPlanes(rLane, gLane, bLane, packed);
+                    PixelOperations<Rgb24>.Instance.FromVector4WithoutCompanding(
+                        this.configuration,
+                        vectors[..sourceRow.Length],
+                        packed,
+                        PixelVectorRepresentation.UnassociatedNormalized);
+
+                    PixelOperations.UnpackToRgb24FloatPlanes(this.configuration, packed, rLane, gLane, bLane);
                 }
                 else
                 {
-                    PixelOperations<TPixel>.Instance.UnpackIntoRgbPlanes(rLane, gLane, bLane, sourceRow);
+                    PixelOperations.UnpackToRgb24FloatPlanes(this.configuration, sourceRow, rLane, gLane, bLane);
                 }
 
                 rLane.Slice(paddingStartIndex, paddedPixelsCount).Fill(rLane[paddingStartIndex - 1]);
                 gLane.Slice(paddingStartIndex, paddedPixelsCount).Fill(gLane[paddingStartIndex - 1]);
                 bLane.Slice(paddingStartIndex, paddedPixelsCount).Fill(bLane[paddingStartIndex - 1]);
 
-                // Convert from rgb24 to target pixel type
+                // The planes hold RGB sample values in byte units. The converter writes the JPEG components for this row.
                 JpegColorConverterBase.ComponentValues values = new(this.componentProcessors, y);
                 this.colorConverter.ConvertFromRgb(rLane, gLane, bLane, values);
             }
@@ -193,9 +204,14 @@ internal class SpectralConverter<TPixel> : SpectralConverter, IDisposable
                 int srcIndex = Math.Min(yy, pixelBufferLastVerticalIndex);
                 ReadOnlySpan<TPixel> sourceRow = this.pixelBuffer.DangerousGetRowSpan(srcIndex);
 
-                // Keep native floating-point precision until DCT/quantization. PixelOperations handles
-                // the source's alpha representation; JPEG receives straight RGB and stores no alpha.
-                PixelOperations<TPixel>.Instance.ToUnassociatedScaledVector4(this.configuration, sourceRow, vectors);
+                // The profile requires straight RGB in the source color space. JPEG stores no alpha.
+                // Keep the floating-point samples until the profile and JPEG color conversions finish.
+                PixelOperations<TPixel>.Instance.ToVector4WithoutCompanding(
+                    this.configuration,
+                    sourceRow,
+                    vectors,
+                    PixelVectorRepresentation.UnassociatedNormalized);
+
                 if (this.clearTransparentPixels)
                 {
                     // Clear fully transparent input pixels before ICC. Alpha is used only for this decision and is not encoded.

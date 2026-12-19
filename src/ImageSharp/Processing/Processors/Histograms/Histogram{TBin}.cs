@@ -316,7 +316,7 @@ internal sealed class Histogram<TBin> : IDisposable
             where TPixel : unmanaged, IPixel<TPixel>
         {
             Span<Vector4> colors = this.Vectors[..source.Length];
-            PixelOperations<TPixel>.Instance.ToUnassociatedScaledVector4(this.owner.configuration, source, colors);
+            PixelOperations<TPixel>.Instance.ToVector4(this.owner.configuration, source, colors, PixelVectorRepresentation.UnassociatedNormalized);
             return this.Map(colors, weights);
         }
 
@@ -711,14 +711,14 @@ internal sealed class Histogram<TBin> : IDisposable
         /// <summary>
         /// Gets the page-directory length required for a logical bin count.
         /// </summary>
+        /// <remarks>
+        /// Bin counts are nonnegative. Unsigned arithmetic leaves room for the rounding addition
+        /// even at <see cref="int.MaxValue"/>. The page count still fits in an int.
+        /// </remarks>
         /// <param name="length">The logical bin count.</param>
         /// <returns>The number of page entries.</returns>
         public static int GetPageCount(int length)
-        {
-            // Bin counts are nonnegative ints. Unsigned arithmetic leaves enough room for the
-            // rounding addition, even at int.MaxValue. The resulting page count still fits in an int.
-            return (int)Numerics.DivideCeil((uint)length, PageLength);
-        }
+            => (int)Numerics.DivideCeil((uint)length, PageLength);
 
         /// <summary>
         /// Gets or creates one writable bin.
@@ -727,9 +727,7 @@ internal sealed class Histogram<TBin> : IDisposable
         /// <returns>The caller's accumulator for that bin.</returns>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public ref TBin GetBin(int index)
-        {
-            return ref this.GetWritablePage(index >> PageShift)[index & PageMask];
-        }
+            => ref this.GetWritablePage(index >> PageShift)[index & PageMask];
 
         /// <summary>
         /// Gets a page slice and clears it on its first write after a reset.

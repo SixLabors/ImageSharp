@@ -668,9 +668,10 @@ internal static class HeifSampleConversion
     /// <summary>
     /// Packs normalized monochrome samples into 16-bit luminance pixels.
     /// </summary>
+    /// <param name="configuration">The configuration for stored alpha samples.</param>
     /// <param name="source">The normalized monochrome samples.</param>
     /// <param name="destination">The destination luminance pixels.</param>
-    public static void PackL16(ReadOnlySpan<float> source, Span<L16> destination)
+    public static void PackL16(Configuration configuration, ReadOnlySpan<float> source, Span<L16> destination)
     {
         ref float sourceBase = ref MemoryMarshal.GetReference(source);
         ref L16 destinationBase = ref MemoryMarshal.GetReference(destination);
@@ -680,9 +681,6 @@ internal static class HeifSampleConversion
         if (Vector512.IsHardwareAccelerated)
         {
             Vector512<float> maximum = Vector512.Create(UShortMaximum);
-            Vector512<float> redWeight = Vector512.Create(0.2126F);
-            Vector512<float> greenWeight = Vector512.Create(0.7152F);
-            Vector512<float> blueWeight = Vector512.Create(0.0722F);
             int oneVectorFromEnd = length - Vector512<float>.Count;
             for (; i <= oneVectorFromEnd; i += Vector512<float>.Count)
             {
@@ -691,10 +689,10 @@ internal static class HeifSampleConversion
                     Vector512<float>.Zero,
                     Vector512<float>.One) * maximum;
 
-                // L16 uses its BT.709 luminance expression even when all three source components are equal. Preserve
-                // that exact arithmetic order, and its rounding to nearest with ties to even, so the SIMD path remains
-                // byte-identical to L16.FromScaledVector4.
-                Vector512<float> luminance = ((value * redWeight) + (value * greenWeight)) + (value * blueWeight);
+                // Each lane holds one alpha sample. The scalar L16 conversion uses the same sample for R, G and B.
+                // The BT.709 sum can change the last bit before rounding. All SIMD widths use the same sum
+                // and round ties to even so that the final scalar samples match the vector results.
+                Vector512<float> luminance = Bt709LuminanceOperator.Invoke(value, value, value);
                 Vector512<int> samples = Vector512_.ConvertToInt32RoundToEven(luminance);
                 Vector256<ushort> packed = Vector256.Narrow(samples.GetLower().AsUInt32(), samples.GetUpper().AsUInt32());
                 packed.StoreUnsafe(ref Unsafe.As<L16, ushort>(ref Unsafe.Add(ref destinationBase, i)));
@@ -704,9 +702,6 @@ internal static class HeifSampleConversion
         if (Vector256.IsHardwareAccelerated)
         {
             Vector256<float> maximum = Vector256.Create(UShortMaximum);
-            Vector256<float> redWeight = Vector256.Create(0.2126F);
-            Vector256<float> greenWeight = Vector256.Create(0.7152F);
-            Vector256<float> blueWeight = Vector256.Create(0.0722F);
             int oneVectorFromEnd = length - Vector256<float>.Count;
             for (; i <= oneVectorFromEnd; i += Vector256<float>.Count)
             {
@@ -715,7 +710,7 @@ internal static class HeifSampleConversion
                     Vector256<float>.Zero,
                     Vector256<float>.One) * maximum;
 
-                Vector256<float> luminance = ((value * redWeight) + (value * greenWeight)) + (value * blueWeight);
+                Vector256<float> luminance = Bt709LuminanceOperator.Invoke(value, value, value);
                 Vector256<int> samples = Vector256_.ConvertToInt32RoundToEven(luminance);
                 Vector128<ushort> packed = Vector128.Narrow(samples.GetLower().AsUInt32(), samples.GetUpper().AsUInt32());
                 packed.StoreUnsafe(ref Unsafe.As<L16, ushort>(ref Unsafe.Add(ref destinationBase, i)));
@@ -725,9 +720,6 @@ internal static class HeifSampleConversion
         if (Vector128.IsHardwareAccelerated)
         {
             Vector128<float> maximum = Vector128.Create(UShortMaximum);
-            Vector128<float> redWeight = Vector128.Create(0.2126F);
-            Vector128<float> greenWeight = Vector128.Create(0.7152F);
-            Vector128<float> blueWeight = Vector128.Create(0.0722F);
             int oneVectorFromEnd = length - Vector128<float>.Count;
             for (; i <= oneVectorFromEnd; i += Vector128<float>.Count)
             {
@@ -736,16 +728,20 @@ internal static class HeifSampleConversion
                     Vector128<float>.Zero,
                     Vector128<float>.One) * maximum;
 
-                Vector128<float> luminance = ((value * redWeight) + (value * greenWeight)) + (value * blueWeight);
+                Vector128<float> luminance = Bt709LuminanceOperator.Invoke(value, value, value);
                 Vector128<int> samples = Vector128_.ConvertToInt32RoundToEven(luminance);
                 Vector64<ushort> packed = Vector128.Narrow(samples.AsUInt32(), Vector128<uint>.Zero).GetLower();
                 packed.StoreUnsafe(ref Unsafe.As<L16, ushort>(ref Unsafe.Add(ref destinationBase, i)));
             }
         }
 
+        PixelOperations<L16> l16Operations = PixelOperations<L16>.Instance;
         for (; i < length; i++)
         {
-            Unsafe.Add(ref destinationBase, i) = L16.FromScaledVector4(new Vector4(Unsafe.Add(ref sourceBase, i)));
+            Unsafe.Add(ref destinationBase, i) = l16Operations.FromVector4WithoutCompanding(
+                configuration,
+                new Vector4(Unsafe.Add(ref sourceBase, i)),
+                PixelVectorRepresentation.Normalized);
         }
     }
 

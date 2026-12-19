@@ -30,6 +30,54 @@ public class TgaEncoderTests
             { Bit32BottomLeft, TgaBitsPerPixel.Bit32 },
         };
 
+    /// <summary>
+    /// The encoder preserves the three five-bit color fields and the compression of the source file.
+    /// </summary>
+    /// <param name="imagePath">The 15-bit TGA file.</param>
+    /// <param name="compression">The compression in the source header.</param>
+    [Theory]
+    [InlineData(Bit15, TgaCompression.None)]
+    [InlineData(Bit15Rle, TgaCompression.RunLength)]
+    public void TgaEncoder_Preserves15BitTrueColor(string imagePath, TgaCompression compression)
+    {
+        using Image<Rgba32> input = TestFile.Create(imagePath).CreateRgba32Image();
+        using Image<Rgba32> output = input.RoundTripThroughEncoder<Rgba32>(new TgaEncoder());
+        TgaMetadata metadata = output.Metadata.GetTgaMetadata();
+
+        Assert.Equal(TgaBitsPerPixel.Bit15, metadata.BitsPerPixel);
+        Assert.Equal(0, metadata.AlphaChannelBits);
+        Assert.Equal(compression, metadata.Compression);
+        ImageComparer.Exact.VerifySimilarity(input, output);
+    }
+
+    /// <summary>
+    /// Checks that raw and compressed rows round directly from 16 bits per color to five.
+    /// </summary>
+    /// <param name="depth">The file pixel depth.</param>
+    /// <param name="compression">The packet encoding.</param>
+    [Theory]
+    [InlineData(TgaBitsPerPixel.Bit15, TgaCompression.None)]
+    [InlineData(TgaBitsPerPixel.Bit15, TgaCompression.RunLength)]
+    [InlineData(TgaBitsPerPixel.Bit16, TgaCompression.None)]
+    [InlineData(TgaBitsPerPixel.Bit16, TgaCompression.RunLength)]
+    public void TgaEncoder_RoundsFiveBitColorsOnce(TgaBitsPerPixel depth, TgaCompression compression)
+    {
+        // Red 1058 rounds to 1 at five bits. Rounding first to eight bits gives 4, then 0.
+        // The repeated red pixels form a run. The last two pixels form a raw packet.
+        using Image<Rgba64> input = new(4, 1, new Rgba64(1058, 0, 0, ushort.MaxValue));
+        input[2, 0] = new Rgba64(0, 1058, 0, ushort.MaxValue);
+        input[3, 0] = new Rgba64(0, 0, 1058, ushort.MaxValue);
+
+        // The high bit is opaque. Red starts at bit 10, green at bit 5 and blue at bit 0.
+        using Image<Bgra5551> expected = new(4, 1, new Bgra5551(0x8400));
+        expected[2, 0] = new Bgra5551(0x8020);
+        expected[3, 0] = new Bgra5551(0x8001);
+
+        TgaEncoder encoder = new() { BitsPerPixel = depth, Compression = compression };
+        using Image<Bgra5551> actual = input.RoundTripThroughEncoder<Bgra5551>(encoder);
+        ImageComparer.Exact.VerifySimilarity(expected, actual);
+    }
+
     [Theory]
     [MemberData(nameof(TgaBitsPerPixelFiles))]
     public void TgaEncoder_PreserveBitsPerPixel(string imagePath, TgaBitsPerPixel bmpBitsPerPixel)
@@ -188,10 +236,7 @@ public class TgaEncoderTests
                     rgba32.A = 0;
                 }
 
-                for (int x = 0; x < image.Width; x++)
-                {
-                    rowSpan[x] = Rgba32.FromRgba32(rgba32);
-                }
+                rowSpan.Fill(rgba32);
             }
         });
 

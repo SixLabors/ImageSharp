@@ -3,10 +3,10 @@
 
 using System.Buffers;
 using System.Numerics;
-using SixLabors.ImageSharp.Advanced;
 using SixLabors.ImageSharp.Memory;
 using SixLabors.ImageSharp.Metadata.Profiles.Cicp;
 using SixLabors.ImageSharp.PixelFormats;
+using SixLabors.ImageSharp.PixelFormats.Operations;
 
 namespace SixLabors.ImageSharp.Formats.Heif.Components;
 
@@ -116,7 +116,7 @@ internal static partial class HeifYuvToRgb8Converter
             if (transform.IsIdentity)
             {
                 Span<TPixel> output = destination.DangerousGetRowSpan(y);
-                PixelOperations<TPixel>.Instance.PackFromRgbPlanes(red, green, blue, output);
+                PixelOperations.PackFromRgbPlanes(configuration, red, green, blue, output);
             }
             else
             {
@@ -124,9 +124,13 @@ internal static partial class HeifYuvToRgb8Converter
                 // This loop writes each packed pixel once at its final transformed coordinate.
                 Point point = HeifPixelTransform.Transform(0, y, matrix);
 
+                PixelOperations<TPixel> operations = PixelOperations<TPixel>.Instance;
                 for (int x = 0; x < sourceSize.Width; x++)
                 {
-                    destination.DangerousGetRowSpan(point.Y)[point.X] = TPixel.FromRgb24(new Rgb24(red[x], green[x], blue[x]));
+                    destination.DangerousGetRowSpan(point.Y)[point.X] = operations.From(
+                        configuration,
+                        new Rgb24(red[x], green[x], blue[x]));
+
                     point += step;
                 }
             }

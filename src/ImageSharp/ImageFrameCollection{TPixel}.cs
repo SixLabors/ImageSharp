@@ -15,30 +15,55 @@ namespace SixLabors.ImageSharp;
 public sealed class ImageFrameCollection<TPixel> : ImageFrameCollection, IEnumerable<ImageFrame<TPixel>>
     where TPixel : unmanaged, IPixel<TPixel>
 {
-    private readonly IList<ImageFrame<TPixel>> frames = new List<ImageFrame<TPixel>>();
+    private readonly IList<ImageFrame<TPixel>> frames = [];
     private readonly Image<TPixel> parent;
 
+    /// <summary>
+    /// Initializes a new instance of the <see cref="ImageFrameCollection{TPixel}"/> class with a solid background.
+    /// </summary>
+    /// <param name="parent">The image that owns the collection.</param>
+    /// <param name="width">The number of pixels in each row.</param>
+    /// <param name="height">The number of rows.</param>
+    /// <param name="backgroundColor">The initial color of every pixel in the root frame.</param>
     internal ImageFrameCollection(Image<TPixel> parent, int width, int height, TPixel backgroundColor)
     {
         this.parent = parent ?? throw new ArgumentNullException(nameof(parent));
 
-        // Frames are already cloned within the caller
         this.frames.Add(new ImageFrame<TPixel>(parent.Configuration, width, height, backgroundColor));
     }
 
+    /// <summary>
+    /// Initializes a new instance of the <see cref="ImageFrameCollection{TPixel}"/> class with tightly packed rows.
+    /// </summary>
+    /// <param name="parent">The image that owns the collection.</param>
+    /// <param name="width">The number of pixels in each row.</param>
+    /// <param name="height">The number of rows.</param>
+    /// <param name="memorySource">The pixel memory for the root frame.</param>
     internal ImageFrameCollection(Image<TPixel> parent, int width, int height, MemoryGroup<TPixel> memorySource)
         : this(parent, width, height, width, memorySource)
     {
     }
 
+    /// <summary>
+    /// Initializes a new instance of the <see cref="ImageFrameCollection{TPixel}"/> class with a specified row stride.
+    /// </summary>
+    /// <param name="parent">The image that owns the collection.</param>
+    /// <param name="width">The number of pixels in each row.</param>
+    /// <param name="height">The number of rows.</param>
+    /// <param name="rowStride">The distance in pixels between the starts of consecutive rows.</param>
+    /// <param name="memorySource">The pixel memory for the root frame.</param>
     internal ImageFrameCollection(Image<TPixel> parent, int width, int height, int rowStride, MemoryGroup<TPixel> memorySource)
     {
         this.parent = parent ?? throw new ArgumentNullException(nameof(parent));
 
-        // Frames are already cloned within the caller
         this.frames.Add(new ImageFrame<TPixel>(parent.Configuration, width, height, rowStride, memorySource));
     }
 
+    /// <summary>
+    /// Initializes a new instance of the <see cref="ImageFrameCollection{TPixel}"/> class with the supplied frames.
+    /// </summary>
+    /// <param name="parent">The image that owns the collection.</param>
+    /// <param name="frames">The frames to add. The collection takes ownership of each frame.</param>
     internal ImageFrameCollection(Image<TPixel> parent, IEnumerable<ImageFrame<TPixel>> frames)
     {
         Guard.NotNull(parent, nameof(parent));
@@ -46,14 +71,14 @@ public sealed class ImageFrameCollection<TPixel> : ImageFrameCollection, IEnumer
 
         this.parent = parent;
 
-        // Frames are already cloned by the caller
+        // The first frame sets the dimensions. Each subsequent frame must match it.
         foreach (ImageFrame<TPixel> f in frames)
         {
             this.ValidateFrame(f);
             this.frames.Add(f);
         }
 
-        // Ensure at least 1 frame was added to the frames collection
+        // Every image needs a root frame, even if it has no animation.
         if (this.frames.Count == 0)
         {
             throw new ArgumentException("Must not be empty.", nameof(frames));
@@ -354,7 +379,7 @@ public sealed class ImageFrameCollection<TPixel> : ImageFrameCollection, IEnumer
 
     /// <inheritdoc />
     protected override ImageFrame NonGenericCreateFrame(Color backgroundColor) =>
-        this.CreateFrame(backgroundColor.ToPixel<TPixel>());
+        this.CreateFrame(backgroundColor.ToPixel<TPixel>(this.parent.Configuration));
 
     /// <inheritdoc />
     protected override ImageFrame NonGenericCreateFrame() => this.CreateFrame();
@@ -388,6 +413,10 @@ public sealed class ImageFrameCollection<TPixel> : ImageFrameCollection, IEnumer
     /// <inheritdoc/>
     IEnumerator IEnumerable.GetEnumerator() => this.GetEnumerator();
 
+    /// <summary>
+    /// Checks that the frame exists and matches the dimensions of the root frame, if present.
+    /// </summary>
+    /// <param name="frame">The frame to add.</param>
     private void ValidateFrame(ImageFrame<TPixel> frame)
     {
         Guard.NotNull(frame, nameof(frame));
@@ -415,6 +444,11 @@ public sealed class ImageFrameCollection<TPixel> : ImageFrameCollection, IEnumer
         }
     }
 
+    /// <summary>
+    /// Copies the frame and converts its pixels to the format of the parent image.
+    /// </summary>
+    /// <param name="source">The frame to copy.</param>
+    /// <returns>A frame with its own pixel buffer and metadata.</returns>
     private ImageFrame<TPixel> CopyNonCompatibleFrame(ImageFrame source)
     {
         ImageFrame<TPixel> result = new(

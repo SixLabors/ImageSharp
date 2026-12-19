@@ -36,10 +36,11 @@ public class ResizeOptions
     public IResampler Sampler { get; set; } = KnownResamplers.Bicubic;
 
     /// <summary>
-    /// Gets or sets a value indicating whether to compress
-    /// or expand individual pixel colors the value on processing.
+    /// Gets or sets a value indicating whether to interpolate colors in linear RGB.
+    /// A value of <see langword="true"/> expands sRGB before interpolation and converts the result back to sRGB.
+    /// The default is <see langword="null"/>, which uses <see cref="GraphicsOptions.Compand"/> from the processing context.
     /// </summary>
-    public bool Compand { get; set; }
+    public bool? Compand { get; set; }
 
     /// <summary>
     /// Gets or sets the target rectangle to resize into.
@@ -47,8 +48,8 @@ public class ResizeOptions
     public Rectangle? TargetRectangle { get; set; }
 
     /// <summary>
-    /// Gets or sets a value indicating whether to premultiply
-    /// the alpha (if it exists) during the resize operation.
+    /// Gets or sets a value indicating whether to multiply RGB by alpha before interpolation.
+    /// The default is <see langword="true"/>. Fully transparent pixels then contribute no color to the result.
     /// </summary>
     public bool PremultiplyAlpha { get; set; } = true;
 

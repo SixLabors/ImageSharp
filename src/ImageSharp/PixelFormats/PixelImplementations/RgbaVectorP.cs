@@ -1,36 +1,34 @@
 // Copyright (c) Six Labors.
 // Licensed under the Six Labors Split License.
 
-using System.Numerics;
-using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
-using System.Runtime.Intrinsics;
+using SixLabors.ImageSharp.PixelFormats.Operations.FloatingPoint;
 
 namespace SixLabors.ImageSharp.PixelFormats;
 
 /// <summary>
-/// Pixel type containing four associated IEEE 754 binary32 components.
-/// Native vector conversions preserve the stored IEEE floating-point values.
-/// Color-vector conversions bound color components to [-65504,65504] and alpha to [0,1].
+/// Stores red, green, blue and alpha as 32-bit floating-point values. The RGB values include the alpha factor.
+/// If companding is off and the alpha representation stays the same, native vector conversions preserve the stored IEEE values.
+/// Normalized vector conversions limit RGB to [-65504, 65504] and alpha to [0, 1].
 /// </summary>
 /// <remarks>
 /// The component layout is binary-compatible with <c>DXGI_FORMAT_R32G32B32A32_FLOAT</c>.
 /// </remarks>
 [StructLayout(LayoutKind.Sequential)]
-public partial struct RgbaVectorP : IPixel<RgbaVectorP>
+public struct RgbaVectorP : IPixel<RgbaVectorP>
 {
     /// <summary>
-    /// Gets or sets the first associated color component.
+    /// Gets or sets red multiplied by alpha.
     /// </summary>
     public float R;
 
     /// <summary>
-    /// Gets or sets the second associated color component.
+    /// Gets or sets green multiplied by alpha.
     /// </summary>
     public float G;
 
     /// <summary>
-    /// Gets or sets the third associated color component.
+    /// Gets or sets blue multiplied by alpha.
     /// </summary>
     public float B;
 
@@ -38,21 +36,6 @@ public partial struct RgbaVectorP : IPixel<RgbaVectorP>
     /// Gets or sets the alpha component.
     /// </summary>
     public float A;
-
-    /// <summary>
-    /// Initializes a new instance of the <see cref="RgbaVectorP"/> struct from associated components.
-    /// </summary>
-    /// <param name="r">The first associated color component.</param>
-    /// <param name="g">The second associated color component.</param>
-    /// <param name="b">The third associated color component.</param>
-    /// <param name="a">The alpha component.</param>
-    public RgbaVectorP(float r, float g, float b, float a)
-    {
-        this.R = r;
-        this.G = g;
-        this.B = b;
-        this.A = a;
-    }
 
     /// <summary>
     /// Compares two pixels for equality.
@@ -71,127 +54,20 @@ public partial struct RgbaVectorP : IPixel<RgbaVectorP>
     public static bool operator !=(RgbaVectorP left, RgbaVectorP right) => !left.Equals(right);
 
     /// <inheritdoc />
-    public static RgbaVectorP FromAbgr32P(Abgr32P source) => FromAssociatedScaledVector4(source.ToAssociatedScaledVector4());
-
-    /// <inheritdoc />
-    public static RgbaVectorP FromArgb32P(Argb32P source) => FromAssociatedScaledVector4(source.ToAssociatedScaledVector4());
-
-    /// <inheritdoc />
-    public static RgbaVectorP FromBgra32P(Bgra32P source) => FromAssociatedScaledVector4(source.ToAssociatedScaledVector4());
-
-    /// <inheritdoc />
-    public static RgbaVectorP FromRgba32P(Rgba32P source) => FromAssociatedScaledVector4(source.ToAssociatedScaledVector4());
-
-    /// <inheritdoc />
-    public readonly Rgba32P ToRgba32P() => Rgba32P.FromAssociatedScaledVector4(this.ToAssociatedScaledVector4());
-
-    /// <inheritdoc />
-    public readonly Rgba32 ToRgba32() => Rgba32.FromScaledVector4(this.ToUnassociatedScaledVector4());
-
-    /// <inheritdoc />
-    public readonly Vector4 ToScaledVector4() => this.ToAssociatedScaledVector4();
-
-    /// <inheritdoc />
-    public readonly Vector4 ToVector4() => new(this.R, this.G, this.B, this.A);
-
-    /// <inheritdoc />
-    public readonly Vector4 ToAssociatedScaledVector4()
-    {
-        // Storage already contains associated RGB. Color output only applies normalized component bounds.
-        return PixelFormats.PixelOperations.ClampToPixelRange(this.ToVector4().AsVector128()).AsVector4();
-    }
-
-    /// <inheritdoc />
-    public readonly Vector4 ToAssociatedVector4() => this.ToVector4();
-
-    /// <inheritdoc />
-    public readonly Vector4 ToUnassociatedScaledVector4() => PixelOperations.ToUnassociatedScaledVector4(this);
-
-    /// <inheritdoc />
-    public readonly Vector4 ToUnassociatedVector4() => PixelOperations.ToUnassociatedVector4(this);
-
-    /// <inheritdoc />
     public static PixelTypeInfo GetPixelTypeInfo()
         => PixelTypeInfo.Create<RgbaVectorP>(
-            PixelComponentInfo.Create<RgbaVectorP>(4, 32, 32, 32, 32),
+            PixelComponentInfo.Create<RgbaVectorP>(
+                (PixelColorType.Red, 32),
+                (PixelColorType.Green, 32),
+                (PixelColorType.Blue, 32),
+                (PixelColorType.Alpha, 32)),
             PixelColorType.RGB | PixelColorType.Alpha,
             PixelColorRange.Extended,
             PixelAlphaRepresentation.Associated);
 
     /// <inheritdoc />
-    public static PixelOperations<RgbaVectorP> CreatePixelOperations() => new PixelOperations();
-
-    /// <inheritdoc />
-    public static RgbaVectorP FromScaledVector4(Vector4 source) => FromAssociatedScaledVector4(source);
-
-    /// <inheritdoc />
-    public static RgbaVectorP FromVector4(Vector4 source) => FromAssociatedVector4(source);
-
-    /// <inheritdoc />
-    public static RgbaVectorP FromAssociatedScaledVector4(Vector4 source)
-    {
-        // RGB is already associated. Bound the supplied components; native packing rounds them independently.
-        source = PixelFormats.PixelOperations.ClampToPixelRange(source.AsVector128()).AsVector4();
-
-        return FromAssociatedVector4(source);
-    }
-
-    /// <inheritdoc />
-    public static RgbaVectorP FromAssociatedVector4(Vector4 source) => new(source.X, source.Y, source.Z, source.W);
-
-    /// <inheritdoc />
-    public static RgbaVectorP FromUnassociatedScaledVector4(Vector4 source)
-    {
-        // Bound the straight components one time. The associated result of bounded components is also bounded.
-        Vector128<float> associated = PixelFormats.PixelOperations.ClampToPixelRange<PixelFormats.PixelOperations.AssociateOperator>(source.AsVector128());
-
-        return FromAssociatedVector4(associated.AsVector4());
-    }
-
-    /// <inheritdoc />
-    public static RgbaVectorP FromUnassociatedVector4(Vector4 source) => PixelOperations.FromUnassociatedVector4(source);
-
-    /// <inheritdoc />
-    public static RgbaVectorP FromAbgr32(Abgr32 source) => FromUnassociatedScaledVector4(source.ToScaledVector4());
-
-    /// <inheritdoc />
-    public static RgbaVectorP FromArgb32(Argb32 source) => FromUnassociatedScaledVector4(source.ToScaledVector4());
-
-    /// <inheritdoc />
-    public static RgbaVectorP FromBgra5551(Bgra5551 source) => FromUnassociatedScaledVector4(source.ToScaledVector4());
-
-    /// <inheritdoc />
-    public static RgbaVectorP FromBgr565(Bgr565 source) => FromUnassociatedScaledVector4(source.ToScaledVector4());
-
-    /// <inheritdoc />
-    public static RgbaVectorP FromBgr24(Bgr24 source) => FromUnassociatedScaledVector4(source.ToScaledVector4());
-
-    /// <inheritdoc />
-    public static RgbaVectorP FromBgra32(Bgra32 source) => FromUnassociatedScaledVector4(source.ToScaledVector4());
-
-    /// <inheritdoc />
-    public static RgbaVectorP FromL8(L8 source) => FromUnassociatedScaledVector4(source.ToScaledVector4());
-
-    /// <inheritdoc />
-    public static RgbaVectorP FromL16(L16 source) => FromUnassociatedScaledVector4(source.ToScaledVector4());
-
-    /// <inheritdoc />
-    public static RgbaVectorP FromLa16(La16 source) => FromUnassociatedScaledVector4(source.ToScaledVector4());
-
-    /// <inheritdoc />
-    public static RgbaVectorP FromLa32(La32 source) => FromUnassociatedScaledVector4(source.ToScaledVector4());
-
-    /// <inheritdoc />
-    public static RgbaVectorP FromRgb24(Rgb24 source) => FromUnassociatedScaledVector4(source.ToScaledVector4());
-
-    /// <inheritdoc />
-    public static RgbaVectorP FromRgba32(Rgba32 source) => FromUnassociatedScaledVector4(source.ToScaledVector4());
-
-    /// <inheritdoc />
-    public static RgbaVectorP FromRgb48(Rgb48 source) => FromUnassociatedScaledVector4(source.ToScaledVector4());
-
-    /// <inheritdoc />
-    public static RgbaVectorP FromRgba64(Rgba64 source) => FromUnassociatedScaledVector4(source.ToScaledVector4());
+    public static PixelOperations<RgbaVectorP> CreatePixelOperations()
+        => new AssociatedFloatPixelOperations<RgbaVectorP>();
 
     /// <inheritdoc />
     public override readonly bool Equals(object? obj) => obj is RgbaVectorP other && this.Equals(other);

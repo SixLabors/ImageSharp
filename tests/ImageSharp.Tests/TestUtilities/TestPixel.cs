@@ -35,7 +35,26 @@ public class TestPixel<TPixel> : IXunitSerializable
 
     public float Alpha { get; set; }
 
-    public TPixel AsPixel() => TPixel.FromUnassociatedScaledVector4(new Vector4(this.Red, this.Green, this.Blue, this.Alpha));
+    /// <summary>
+    /// Creates a test pixel from components in the native range and alpha representation of the format.
+    /// </summary>
+    /// <param name="components">The stored component values in RGBA order.</param>
+    /// <returns>The pixel with the specified components.</returns>
+    public static TPixel FromNative(Vector4 components)
+        => PixelOperations<TPixel>.Instance.FromVector4WithoutCompanding(
+            Configuration.Default,
+            components,
+            PixelVectorRepresentation.Native);
+
+    /// <summary>
+    /// Converts the unassociated test components to a pixel without companding.
+    /// </summary>
+    /// <returns>The converted pixel.</returns>
+    public TPixel AsPixel()
+        => PixelOperations<TPixel>.Instance.FromVector4WithoutCompanding(
+            Configuration.Default,
+            new Vector4(this.Red, this.Green, this.Blue, this.Alpha),
+            PixelVectorRepresentation.UnassociatedNormalized);
 
     internal Span<TPixel> AsSpan() => new([this.AsPixel()]);
 

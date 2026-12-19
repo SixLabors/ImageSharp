@@ -48,6 +48,7 @@ public class AssociatedAlphaPixelBlenderBenchmark
         this.unassociatedBlender = PixelBlenders<Rgba32>.GetPixelBlender(this.ColorMode, this.AlphaMode);
         this.associatedBlender = PixelBlenders<Rgba32P>.GetPixelBlender(this.ColorMode, this.AlphaMode);
 
+        Configuration configuration = Configuration.Default;
         Random random = new(42);
 
         for (int i = 0; i < PixelCount; i++)
@@ -57,8 +58,8 @@ public class AssociatedAlphaPixelBlenderBenchmark
 
             this.unassociatedBackground[i] = background;
             this.unassociatedSource[i] = source;
-            this.associatedBackground[i] = Rgba32P.FromRgba32(background);
-            this.associatedSource[i] = Rgba32P.FromRgba32(source);
+            this.associatedBackground[i] = PixelOperations<Rgba32P>.Instance.From(configuration, background);
+            this.associatedSource[i] = PixelOperations<Rgba32P>.Instance.From(configuration, source);
             this.amounts[i] = random.NextSingle();
         }
     }
@@ -99,3 +100,19 @@ public class AssociatedAlphaPixelBlenderBenchmark
         return this.associatedDestination[^1];
     }
 }
+
+/* Results 17.12.2026
+BenchmarkDotNet v0.15.8, Windows 11 (10.0.26300.10253)
+AMD RYZEN AI MAX+ 395 w/ Radeon 8060S 3.00GHz, 1 CPU, 32 logical and 16 physical cores
+.NET SDK 11.0.101
+  [Host]     : .NET 10.0.16 (10.0.16, 10.0.1626.57010), X64 RyuJIT x86-64-v4
+  Job-QJIJER : .NET 10.0.16 (10.0.16, 10.0.1626.57010), X64 RyuJIT x86-64-v4
+
+Arguments=/p:DebugType=portable  IterationCount=5  IterationTime=150ms
+LaunchCount=1  WarmupCount=3
+
+| Method             | ColorMode | AlphaMode | Mean     | Error     | StdDev    | Ratio | RatioSD | Allocated | Alloc Ratio |
+|------------------- |---------- |---------- |---------:|----------:|----------:|------:|--------:|----------:|------------:|
+| 'Straight alpha'   | Normal    | SrcOver   | 1.676 μs | 0.2170 μs | 0.0336 μs |  1.00 |    0.03 |         - |          NA |
+| 'Associated alpha' | Normal    | SrcOver   | 2.055 μs | 0.7075 μs | 0.1837 μs |  1.23 |    0.10 |         - |          NA |
+*/

@@ -77,7 +77,12 @@ public class AlphaAssociationProcessorTests
     public void ScaledAssociatedPixelNativeBulkConversionsMatchScalarConversions()
     {
         const int length = 259;
-        ScaledRgbaVectorP pixel = ScaledRgbaVectorP.FromUnassociatedScaledVector4(new Vector4(.8F, .4F, .2F, .5F));
+        ScaledRgbaVectorP pixel
+            = PixelOperations<ScaledRgbaVectorP>.Instance.FromVector4(
+                Configuration.Default,
+                new Vector4(.8F, .4F, .2F, .5F),
+                PixelVectorRepresentation.UnassociatedNormalized);
+
         ScaledRgbaVectorP[] pixels = new ScaledRgbaVectorP[length];
         Vector4[] expectedVectors = new Vector4[length];
         Vector4[] actualVectors = new Vector4[length];
@@ -89,36 +94,49 @@ public class AlphaAssociationProcessorTests
 
         for (int i = 0; i < length; i++)
         {
-            expectedVectors[i] = pixels[i].ToUnassociatedVector4();
+            expectedVectors[i] = PixelOperations<ScaledRgbaVectorP>.Instance.ToVector4(
+                Configuration.Default,
+                pixels[i],
+                PixelVectorRepresentation.Unassociated);
         }
 
-        operations.ToUnassociatedVector4(Configuration.Default, pixels, actualVectors);
+        operations.ToVector4(Configuration.Default, pixels, actualVectors, PixelVectorRepresentation.Unassociated);
         Assert.Equal(expectedVectors, actualVectors);
 
         for (int i = 0; i < length; i++)
         {
-            expectedVectors[i] = pixels[i].ToAssociatedVector4();
+            expectedVectors[i] = PixelOperations<ScaledRgbaVectorP>.Instance.ToVector4(Configuration.Default, pixels[i], PixelVectorRepresentation.Associated);
         }
 
-        operations.ToAssociatedVector4(Configuration.Default, pixels, actualVectors);
+        operations.ToVector4(Configuration.Default, pixels, actualVectors, PixelVectorRepresentation.Associated);
         Assert.Equal(expectedVectors, actualVectors);
 
         for (int i = 0; i < length; i++)
         {
-            expectedVectors[i] = pixels[i].ToUnassociatedVector4();
-            expectedPixels[i] = ScaledRgbaVectorP.FromUnassociatedVector4(expectedVectors[i]);
+            expectedVectors[i] = PixelOperations<ScaledRgbaVectorP>.Instance.ToVector4(
+                Configuration.Default,
+                pixels[i],
+                PixelVectorRepresentation.Unassociated);
+
+            expectedPixels[i] = PixelOperations<ScaledRgbaVectorP>.Instance.FromVector4(
+                Configuration.Default,
+                expectedVectors[i],
+                PixelVectorRepresentation.Unassociated);
         }
 
-        operations.FromUnassociatedVector4Destructive(Configuration.Default, expectedVectors, actualPixels);
+        operations.FromVector4(Configuration.Default, expectedVectors, actualPixels, PixelVectorRepresentation.Unassociated);
         Assert.Equal(expectedPixels, actualPixels);
 
         for (int i = 0; i < length; i++)
         {
-            expectedVectors[i] = pixels[i].ToAssociatedVector4();
-            expectedPixels[i] = ScaledRgbaVectorP.FromAssociatedVector4(expectedVectors[i]);
+            expectedVectors[i] = PixelOperations<ScaledRgbaVectorP>.Instance.ToVector4(Configuration.Default, pixels[i], PixelVectorRepresentation.Associated);
+            expectedPixels[i] = PixelOperations<ScaledRgbaVectorP>.Instance.FromVector4(
+                Configuration.Default,
+                expectedVectors[i],
+                PixelVectorRepresentation.Associated);
         }
 
-        operations.FromAssociatedVector4Destructive(Configuration.Default, expectedVectors, actualPixels);
+        operations.FromVector4(Configuration.Default, expectedVectors, actualPixels, PixelVectorRepresentation.Associated);
         Assert.Equal(expectedPixels, actualPixels);
     }
 
@@ -126,18 +144,52 @@ public class AlphaAssociationProcessorTests
     public void ErrorDiffusionUsesLogicalUnassociatedError()
     {
         Vector4 background = new(.25F, .25F, .25F, .5F);
-        using Image<RgbaVector> unassociated = new(4, 4, RgbaVector.FromScaledVector4(background));
+        using Image<RgbaVector> unassociated = new(
+            4,
+            4,
+            PixelOperations<RgbaVector>.Instance.FromVector4(Configuration.Default, background, PixelVectorRepresentation.Normalized));
+
         using Image<ScaledRgbaVectorP> associated = CreateAssociatedImage(unassociated);
 
         Vector4 source = new(.5F, .5F, .5F, .5F);
         Vector4 transformed = new(.25F, .25F, .25F, .5F);
-        RgbaVector unassociatedSource = RgbaVector.FromScaledVector4(source);
-        RgbaVector unassociatedTransformed = RgbaVector.FromScaledVector4(transformed);
-        ScaledRgbaVectorP associatedSource = ScaledRgbaVectorP.FromUnassociatedScaledVector4(source);
-        ScaledRgbaVectorP associatedTransformed = ScaledRgbaVectorP.FromUnassociatedScaledVector4(transformed);
+        RgbaVector unassociatedSource = PixelOperations<RgbaVector>.Instance.FromVector4(Configuration.Default, source, PixelVectorRepresentation.Normalized);
+        RgbaVector unassociatedTransformed = PixelOperations<RgbaVector>.Instance.FromVector4(
+            Configuration.Default,
+            transformed,
+            PixelVectorRepresentation.Normalized);
 
-        ErrorDither.FloydSteinberg.Dither(unassociated.Frames.RootFrame, unassociated.Bounds, unassociatedSource, unassociatedTransformed, 1, 1, 1F);
-        ErrorDither.FloydSteinberg.Dither(associated.Frames.RootFrame, associated.Bounds, associatedSource, associatedTransformed, 1, 1, 1F);
+        ScaledRgbaVectorP associatedSource = PixelOperations<ScaledRgbaVectorP>.Instance.FromVector4(
+            Configuration.Default,
+            source,
+            PixelVectorRepresentation.UnassociatedNormalized);
+
+        ScaledRgbaVectorP associatedTransformed = PixelOperations<ScaledRgbaVectorP>.Instance.FromVector4(
+            Configuration.Default,
+            transformed,
+            PixelVectorRepresentation.UnassociatedNormalized);
+
+        ErrorDither.FloydSteinberg.Dither(
+            unassociated.Configuration,
+            unassociated.Configuration.Compand,
+            unassociated.Frames.RootFrame,
+            unassociated.Bounds,
+            unassociatedSource,
+            unassociatedTransformed,
+            1,
+            1,
+            1F);
+
+        ErrorDither.FloydSteinberg.Dither(
+            associated.Configuration,
+            associated.Configuration.Compand,
+            associated.Frames.RootFrame,
+            associated.Bounds,
+            associatedSource,
+            associatedTransformed,
+            1,
+            1,
+            1F);
 
         AssertEquivalent(unassociated, associated);
     }
@@ -187,9 +239,9 @@ public class AlphaAssociationProcessorTests
         using Image<RgbaVector> hiddenColor = new(3, 1);
         using Image<RgbaVector> transparentBlack = new(3, 1);
 
-        hiddenColor[0, 0] = new RgbaVector(1, 0, 0, 0);
-        hiddenColor[1, 0] = new RgbaVector(0, 0, 1, 1);
-        hiddenColor[2, 0] = new RgbaVector(1, 0, 0, 0);
+        hiddenColor[0, 0] = new RgbaVector { R = 1, G = 0, B = 0, A = 0 };
+        hiddenColor[1, 0] = new RgbaVector { R = 0, G = 0, B = 1, A = 1 };
+        hiddenColor[2, 0] = new RgbaVector { R = 1, G = 0, B = 0, A = 0 };
         transparentBlack[1, 0] = hiddenColor[1, 0];
 
         ApplyProcessor(hiddenColor, ProcessorCase.Convolution);
@@ -221,7 +273,7 @@ public class AlphaAssociationProcessorTests
                 float red = ((x + y) & 7) / 8F;
                 float green = (((3 * x) + y + 1) & 7) / 8F;
                 float blue = ((x + (5 * y) + 2) & 7) / 8F;
-                image[x, y] = new RgbaVector(red, green, blue, alpha);
+                image[x, y] = new RgbaVector { R = red, G = green, B = blue, A = alpha };
             }
         }
 
@@ -230,13 +282,13 @@ public class AlphaAssociationProcessorTests
 
     private static Image<RgbaVector> CreateEntropyCropImage()
     {
-        Image<RgbaVector> image = new(8, 8, new RgbaVector(0, 0, 0, 1));
+        Image<RgbaVector> image = new(8, 8, new RgbaVector { R = 0, G = 0, B = 0, A = 1 });
 
         for (int y = 2; y < 6; y++)
         {
             for (int x = 2; x < 6; x++)
             {
-                image[x, y] = new RgbaVector(1, 1, 1, 1);
+                image[x, y] = new RgbaVector { R = 1, G = 1, B = 1, A = 1 };
             }
         }
 
@@ -251,9 +303,9 @@ public class AlphaAssociationProcessorTests
         {
             for (int x = 0; x < source.Width; x++)
             {
-                Vector4 vector = source[x, y].ToScaledVector4();
+                Vector4 vector = PixelOperations<RgbaVector>.Instance.ToVector4(Configuration.Default, source[x, y], PixelVectorRepresentation.Normalized);
                 vector = Numerics.Premultiply(vector.AsVector128()).AsVector4();
-                image[x, y] = ScaledRgbaVectorP.FromScaledVector4(vector);
+                image[x, y] = PixelOperations<ScaledRgbaVectorP>.Instance.FromVector4(Configuration.Default, vector, PixelVectorRepresentation.Normalized);
             }
         }
 

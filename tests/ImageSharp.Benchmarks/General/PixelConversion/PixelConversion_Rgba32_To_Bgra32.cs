@@ -35,26 +35,30 @@ public class PixelConversion_Rgba32_To_Bgra32
         }
     }
 
-    [Params(64)]
-    public int Count { get; set; }
+    /// <summary>
+    /// Gets the row length. All groups contain complete pixels.
+    /// </summary>
+    public int Count { get; } = 64;
 
     [GlobalSetup]
     public void Setup()
     {
         this.source = new Rgba32[this.Count];
         this.dest = new Bgra32[this.Count];
+        new Random(42).NextBytes(MemoryMarshal.AsBytes(this.source.AsSpan()));
     }
 
     [Benchmark(Baseline = true)]
     public void Default()
     {
+        Configuration configuration = Configuration.Default;
         ref Rgba32 sBase = ref this.source[0];
         ref Bgra32 dBase = ref this.dest[0];
 
         for (nuint i = 0; i < (uint)this.Count; i++)
         {
             ref Rgba32 s = ref Unsafe.Add(ref sBase, i);
-            Unsafe.Add(ref dBase, i) = Bgra32.FromRgba32(s);
+            Unsafe.Add(ref dBase, i) = PixelOperations<Bgra32>.Instance.From(configuration, s);
         }
     }
 
@@ -62,13 +66,14 @@ public class PixelConversion_Rgba32_To_Bgra32
     private static void Default_GenericImpl<TPixel>(ReadOnlySpan<Rgba32> source, Span<TPixel> dest)
         where TPixel : unmanaged, IPixel<TPixel>
     {
+        Configuration configuration = Configuration.Default;
         ref Rgba32 sBase = ref MemoryMarshal.GetReference(source);
         ref TPixel dBase = ref MemoryMarshal.GetReference(dest);
 
         for (nuint i = 0; i < (uint)source.Length; i++)
         {
             ref Rgba32 s = ref Unsafe.Add(ref sBase, i);
-            Unsafe.Add(ref dBase, i) = TPixel.FromRgba32(s);
+            Unsafe.Add(ref dBase, i) = PixelOperations<TPixel>.Instance.From(configuration, s);
         }
     }
 
@@ -78,6 +83,7 @@ public class PixelConversion_Rgba32_To_Bgra32
     [Benchmark]
     public void Default_Group2()
     {
+        Configuration configuration = Configuration.Default;
         ref Rgba32 sBase = ref this.source[0];
         ref Bgra32 dBase = ref this.dest[0];
 
@@ -87,14 +93,15 @@ public class PixelConversion_Rgba32_To_Bgra32
             Rgba32 s1 = Unsafe.Add(ref s0, 1);
 
             ref Bgra32 d0 = ref Unsafe.Add(ref dBase, i);
-            d0 = Bgra32.FromRgba32(s0);
-            Unsafe.Add(ref d0, 1) = Bgra32.FromRgba32(s1);
+            d0 = PixelOperations<Bgra32>.Instance.From(configuration, s0);
+            Unsafe.Add(ref d0, 1) = PixelOperations<Bgra32>.Instance.From(configuration, s1);
         }
     }
 
     [Benchmark]
     public void Default_Group4()
     {
+        Configuration configuration = Configuration.Default;
         ref Rgba32 sBase = ref this.source[0];
         ref Bgra32 dBase = ref this.dest[0];
 
@@ -109,10 +116,10 @@ public class PixelConversion_Rgba32_To_Bgra32
             ref Bgra32 d1 = ref Unsafe.Add(ref d0, 1);
             ref Bgra32 d2 = ref Unsafe.Add(ref d1, 1);
 
-            d0 = Bgra32.FromRgba32(s0);
-            d1 = Bgra32.FromRgba32(s1);
-            d2 = Bgra32.FromRgba32(s2);
-            Unsafe.Add(ref d2, 1) = Bgra32.FromRgba32(s3);
+            d0 = PixelOperations<Bgra32>.Instance.From(configuration, s0);
+            d1 = PixelOperations<Bgra32>.Instance.From(configuration, s1);
+            d2 = PixelOperations<Bgra32>.Instance.From(configuration, s2);
+            Unsafe.Add(ref d2, 1) = PixelOperations<Bgra32>.Instance.From(configuration, s3);
         }
     }
 
@@ -120,6 +127,7 @@ public class PixelConversion_Rgba32_To_Bgra32
     private static void Group4GenericImpl<TPixel>(ReadOnlySpan<Rgba32> source, Span<TPixel> dest)
         where TPixel : unmanaged, IPixel<TPixel>
     {
+        Configuration configuration = Configuration.Default;
         ref Rgba32 sBase = ref MemoryMarshal.GetReference(source);
         ref TPixel dBase = ref MemoryMarshal.GetReference(dest);
 
@@ -134,10 +142,10 @@ public class PixelConversion_Rgba32_To_Bgra32
             ref TPixel d1 = ref Unsafe.Add(ref d0, 1);
             ref TPixel d2 = ref Unsafe.Add(ref d1, 1);
 
-            d0 = TPixel.FromRgba32(s0);
-            d1 = TPixel.FromRgba32(s1);
-            d2 = TPixel.FromRgba32(s2);
-            Unsafe.Add(ref d2, 1) = TPixel.FromRgba32(s3);
+            d0 = PixelOperations<TPixel>.Instance.From(configuration, s0);
+            d1 = PixelOperations<TPixel>.Instance.From(configuration, s1);
+            d2 = PixelOperations<TPixel>.Instance.From(configuration, s2);
+            Unsafe.Add(ref d2, 1) = PixelOperations<TPixel>.Instance.From(configuration, s3);
         }
     }
 
@@ -147,15 +155,16 @@ public class PixelConversion_Rgba32_To_Bgra32
     // [Benchmark]
     public void Default_Group8()
     {
+        Configuration configuration = Configuration.Default;
         ref Rgba32 sBase = ref this.source[0];
         ref Bgra32 dBase = ref this.dest[0];
 
-        for (nuint i = 0; i < (uint)this.Count / 4; i += 4)
+        for (nuint i = 0; i < (uint)this.Count; i += 8)
         {
             ref Rgba32 s0 = ref Unsafe.Add(ref sBase, i);
             ref Rgba32 s1 = ref Unsafe.Add(ref s0, 1);
             ref Rgba32 s2 = ref Unsafe.Add(ref s1, 1);
-            ref Rgba32 s3 = ref Unsafe.Add(ref s1, 1);
+            ref Rgba32 s3 = ref Unsafe.Add(ref s2, 1);
 
             ref Rgba32 s4 = ref Unsafe.Add(ref s3, 1);
             ref Rgba32 s5 = ref Unsafe.Add(ref s4, 1);
@@ -171,15 +180,15 @@ public class PixelConversion_Rgba32_To_Bgra32
             ref Bgra32 d5 = ref Unsafe.Add(ref d4, 1);
             ref Bgra32 d6 = ref Unsafe.Add(ref d5, 1);
 
-            d0 = Bgra32.FromRgba32(s0);
-            d1 = Bgra32.FromRgba32(s1);
-            d2 = Bgra32.FromRgba32(s2);
-            d3 = Bgra32.FromRgba32(s3);
+            d0 = PixelOperations<Bgra32>.Instance.From(configuration, s0);
+            d1 = PixelOperations<Bgra32>.Instance.From(configuration, s1);
+            d2 = PixelOperations<Bgra32>.Instance.From(configuration, s2);
+            d3 = PixelOperations<Bgra32>.Instance.From(configuration, s3);
 
-            d4 = Bgra32.FromRgba32(s4);
-            d5 = Bgra32.FromRgba32(s5);
-            d6 = Bgra32.FromRgba32(s6);
-            Unsafe.Add(ref d6, 1) = Bgra32.FromRgba32(s7);
+            d4 = PixelOperations<Bgra32>.Instance.From(configuration, s4);
+            d5 = PixelOperations<Bgra32>.Instance.From(configuration, s5);
+            d6 = PixelOperations<Bgra32>.Instance.From(configuration, s6);
+            Unsafe.Add(ref d6, 1) = PixelOperations<Bgra32>.Instance.From(configuration, s7);
         }
     }
 
@@ -282,7 +291,7 @@ public class PixelConversion_Rgba32_To_Bgra32
         ref uint sBase = ref Unsafe.As<Rgba32, uint>(ref this.source[0]);
         ref uint dBase = ref Unsafe.As<Bgra32, uint>(ref this.dest[0]);
 
-        for (nuint i = 0; i < (uint)this.Count; i++)
+        for (nuint i = 0; i < (uint)this.Count; i += 2)
         {
             ref uint s0 = ref Unsafe.Add(ref sBase, i);
             uint s1 = Unsafe.Add(ref s0, 1);
@@ -307,7 +316,8 @@ public class PixelConversion_Rgba32_To_Bgra32
             lo = FromRgba32.ToBgra32(lo);
             hi = FromRgba32.ToBgra32(hi);
 
-            s = (ulong)(hi << 32) | lo;
+            // Widen before the shift so the second pixel occupies the high 32 bits.
+            s = ((ulong)hi << 32) | lo;
 
             Unsafe.Add(ref dBase, i) = s;
         }
@@ -337,7 +347,7 @@ public class PixelConversion_Rgba32_To_Bgra32
             lo = tmp1 + tmp3;
             hi = tmp4 + tmp6;
 
-            s = (ulong)(hi << 32) | lo;
+            s = ((ulong)hi << 32) | lo;
 
             Unsafe.Add(ref dBase, i) = s;
         }
@@ -345,13 +355,9 @@ public class PixelConversion_Rgba32_To_Bgra32
 
     public static class FromRgba32
     {
+        // Rotate [aa bb gg rr] left by eight bits to get [bb gg rr aa].
         [MethodImpl(InliningOptions.ShortMethod)]
-        public static uint ToArgb32(uint packedRgba)
-        {
-            // packedRgba          = [aa bb gg rr]
-            // ROL(8, packedRgba)  = [bb gg rr aa]
-            return (packedRgba << 8) | (packedRgba >> 24);
-        }
+        public static uint ToArgb32(uint packedRgba) => (packedRgba << 8) | (packedRgba >> 24);
 
         [MethodImpl(InliningOptions.ShortMethod)]
         public static uint ToBgra32(uint packedRgba)
@@ -368,14 +374,24 @@ public class PixelConversion_Rgba32_To_Bgra32
         }
     }
 
-    // RESULTS:
-    //               Method | Count |     Mean |     Error |    StdDev | Scaled | ScaledSD |
-    // -------------------- |------ |---------:|----------:|----------:|-------:|---------:|
-    //              Default |    64 | 82.67 ns | 0.6737 ns | 0.5625 ns |   1.00 |     0.00 |
-    //      Default_Generic |    64 | 88.73 ns | 1.7959 ns | 1.7638 ns |   1.07 |     0.02 |
-    //       Default_Group2 |    64 | 91.03 ns | 1.5237 ns | 1.3508 ns |   1.10 |     0.02 |
-    //       Default_Group4 |    64 | 86.62 ns | 1.5737 ns | 1.4720 ns |   1.05 |     0.02 |
-    //               BitOps |    64 | 57.45 ns | 0.6067 ns | 0.5066 ns |   0.69 |     0.01 |
-    //         Bitops_Tuple |    64 | 75.47 ns | 1.1824 ns | 1.1060 ns |   0.91 |     0.01 |
-    //  BitOps_GroupAsULong |    64 | 65.42 ns | 0.7157 ns | 0.6695 ns |   0.79 |     0.01 |
+    // #### 2026-12-17 ####
+    //
+    // BenchmarkDotNet v0.15.8, Windows 11 (10.0.26300.10253)
+    // AMD RYZEN AI MAX+ 395 w/ Radeon 8060S 3.00GHz, 1 CPU, 32 logical and 16 physical cores
+    // .NET SDK 11.0.101
+    //   [Host]     : .NET 10.0.16 (10.0.16, 10.0.1626.57010), X64 RyuJIT x86-64-v4
+    //   Job-OSLCDH : .NET 10.0.16 (10.0.16, 10.0.1626.57010), X64 RyuJIT x86-64-v4
+    //
+    // IterationCount=5  IterationTime=150ms  LaunchCount=1
+    // WarmupCount=3
+    //
+    // | Method              | Mean     | Error     | StdDev   | Ratio | RatioSD | Allocated | Alloc Ratio |
+    // |-------------------- |---------:|----------:|---------:|------:|--------:|----------:|------------:|
+    // | Default             | 54.45 ns |  3.586 ns | 0.931 ns |  1.00 |    0.02 |         - |          NA |
+    // | Default_Generic     | 53.99 ns | 10.927 ns | 2.838 ns |  0.99 |    0.05 |         - |          NA |
+    // | Default_Group2      | 44.37 ns |  6.399 ns | 0.990 ns |  0.81 |    0.02 |         - |          NA |
+    // | Default_Group4      | 42.93 ns |  4.543 ns | 1.180 ns |  0.79 |    0.02 |         - |          NA |
+    // | BitOps              | 20.97 ns |  2.178 ns | 0.566 ns |  0.39 |    0.01 |         - |          NA |
+    // | Bitops_Tuple        | 32.08 ns | 17.289 ns | 4.490 ns |  0.59 |    0.08 |         - |          NA |
+    // | BitOps_GroupAsULong | 21.91 ns |  1.854 ns | 0.481 ns |  0.40 |    0.01 |         - |          NA |
 }

@@ -8,6 +8,7 @@ namespace SixLabors.ImageSharp.Processing.Processors.Convolution;
 /// <summary>
 /// Defines a box blur processor with horizontal and vertical radii.
 /// </summary>
+/// <remarks>The processor limits each radius to 1,596 pixels.</remarks>
 public sealed class BoxBlurProcessor : IImageProcessor
 {
     /// <summary>
@@ -62,12 +63,11 @@ public sealed class BoxBlurProcessor : IImageProcessor
     /// <param name="borderWrapModeY">The <see cref="BorderWrappingMode"/> to use when mapping pixels outside the border in the Y direction.</param>
     public BoxBlurProcessor(int radiusX, int radiusY, BorderWrappingMode borderWrapModeX, BorderWrappingMode borderWrapModeY)
     {
-        const int maxRadius = (int.MaxValue - 1) / 2;
-        Guard.MustBeBetweenOrEqualTo(radiusX, 0, maxRadius, nameof(radiusX));
-        Guard.MustBeBetweenOrEqualTo(radiusY, 0, maxRadius, nameof(radiusY));
+        Guard.MustBeGreaterThanOrEqualTo(radiusX, 0, nameof(radiusX));
+        Guard.MustBeGreaterThanOrEqualTo(radiusY, 0, nameof(radiusY));
 
-        this.RadiusX = radiusX;
-        this.RadiusY = radiusY;
+        this.RadiusX = Math.Min(radiusX, ConvolutionProcessorHelpers.MaximumRadius);
+        this.RadiusY = Math.Min(radiusY, ConvolutionProcessorHelpers.MaximumRadius);
         this.BorderWrapModeX = borderWrapModeX;
         this.BorderWrapModeY = borderWrapModeY;
     }

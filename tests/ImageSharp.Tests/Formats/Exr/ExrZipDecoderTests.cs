@@ -163,7 +163,7 @@ public class ExrZipDecoderTests
         using Image<RgbaVector> image = Image.Load<RgbaVector>(options, data);
         Assert.Equal(new Size(256, 1), image.Size);
 
-        using Image<RgbaVector> expected = new(image.Width, image.Height, new RgbaVector(0, 0, 0, 1));
+        using Image<RgbaVector> expected = new(image.Width, image.Height, new RgbaVector { R = 0, G = 0, B = 0, A = 1 });
         ImageComparer.Exact.VerifySimilarity(expected, image);
     }
 

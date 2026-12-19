@@ -2,7 +2,6 @@
 // Licensed under the Six Labors Split License.
 
 using System.Numerics;
-using System.Runtime.CompilerServices;
 using SixLabors.ImageSharp.Advanced;
 using SixLabors.ImageSharp.Memory;
 using SixLabors.ImageSharp.PixelFormats;
@@ -91,11 +90,10 @@ internal class ResizeProcessor<TPixel> : TransformProcessor<TPixel>, IResampling
         Image<TPixel> destination = this.destination!;
         Rectangle sourceRectangle = this.SourceRectangle;
         Rectangle destinationRectangle = this.destinationRectangle;
-        bool compand = this.options.Compand;
         bool premultiplyAlpha = this.options.PremultiplyAlpha;
-        TPixel fillColor = this.options.PadColor.ToPixel<TPixel>();
         bool shouldFill = (this.options.Mode == ResizeMode.BoxPad || this.options.Mode == ResizeMode.Pad)
                           && this.options.PadColor != default;
+        TPixel fillColor = shouldFill ? this.options.PadColor.ToPixel<TPixel>(configuration) : default;
 
         // Handle resize dimensions identical to the original
         if (source.Width == destination.Width
@@ -144,6 +142,9 @@ internal class ResizeProcessor<TPixel> : TransformProcessor<TPixel>, IResampling
             return;
         }
 
+        // Use the explicit resize option for every frame. Otherwise inherit the processing context.
+        bool compand = this.options.Compand ?? configuration.Compand;
+
         // Since all image frame dimensions have to be the same we can calculate
         // the kernel maps and reuse for all frames.
         // The horizontal kernels start at multiples of 4 pixels, so that the 4-pixel loads of the horizontal operators
@@ -182,8 +183,8 @@ internal class ResizeProcessor<TPixel> : TransformProcessor<TPixel>, IResampling
                 verticalKernelMap,
                 interest,
                 destinationRectangle.Location,
-                compand,
-                premultiplyAlpha);
+                premultiplyAlpha,
+                compand);
         }
     }
 }

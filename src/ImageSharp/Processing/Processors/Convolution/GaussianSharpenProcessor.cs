@@ -10,6 +10,7 @@ namespace SixLabors.ImageSharp.Processing.Processors.Convolution;
 /// <summary>
 /// Defines Gaussian sharpening (2D unsharp mask) by horizontal and vertical (Sigma, Radius) pairs and sharpening amount.
 /// </summary>
+/// <remarks>The processor limits each axis to a sigma of 532 pixels and a radius of 1,596 pixels.</remarks>
 public sealed class GaussianSharpenProcessor : IImageProcessor
 {
     /// <summary>
@@ -129,17 +130,16 @@ public sealed class GaussianSharpenProcessor : IImageProcessor
         BorderWrappingMode borderWrapModeX,
         BorderWrappingMode borderWrapModeY)
     {
-        const int maxRadius = (int.MaxValue - 1) / 2;
         Guard.IsTrue(float.IsFinite(sigmaX) && sigmaX >= 0F, nameof(sigmaX), "Sigma must be finite and non-negative.");
         Guard.IsTrue(float.IsFinite(sigmaY) && sigmaY >= 0F, nameof(sigmaY), "Sigma must be finite and non-negative.");
-        Guard.MustBeBetweenOrEqualTo(radiusX, 0, maxRadius, nameof(radiusX));
-        Guard.MustBeBetweenOrEqualTo(radiusY, 0, maxRadius, nameof(radiusY));
+        Guard.MustBeGreaterThanOrEqualTo(radiusX, 0, nameof(radiusX));
+        Guard.MustBeGreaterThanOrEqualTo(radiusY, 0, nameof(radiusY));
         Guard.IsTrue(float.IsFinite(amount) && amount >= 0F, nameof(amount), "Amount must be finite and non-negative.");
 
-        this.SigmaX = sigmaX;
-        this.SigmaY = sigmaY;
-        this.RadiusX = radiusX;
-        this.RadiusY = radiusY;
+        this.SigmaX = MathF.Min(sigmaX, ConvolutionProcessorHelpers.MaximumSigma);
+        this.SigmaY = MathF.Min(sigmaY, ConvolutionProcessorHelpers.MaximumSigma);
+        this.RadiusX = Math.Min(radiusX, ConvolutionProcessorHelpers.MaximumRadius);
+        this.RadiusY = Math.Min(radiusY, ConvolutionProcessorHelpers.MaximumRadius);
         this.Amount = amount;
         this.BorderWrapModeX = borderWrapModeX;
         this.BorderWrapModeY = borderWrapModeY;

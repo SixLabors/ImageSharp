@@ -9,8 +9,6 @@ using System.Runtime.InteropServices;
 using SixLabors.ImageSharp.ColorProfiles;
 using SixLabors.ImageSharp.Formats.Webp.BitWriter;
 using SixLabors.ImageSharp.Formats.Webp.Chunks;
-using SixLabors.ImageSharp.Formats.Webp.ColorConverters;
-using SixLabors.ImageSharp.Formats.Webp.Lossless;
 using SixLabors.ImageSharp.Memory;
 using SixLabors.ImageSharp.Metadata;
 using SixLabors.ImageSharp.Metadata.Profiles.Exif;
@@ -148,11 +146,6 @@ internal class Vp8Encoder : IDisposable
     /// A value indicating whether the per-frame state holds the results of an encoded frame.
     /// </summary>
     private bool frameEncoded;
-
-    /// <summary>
-    /// Global susceptibility.
-    /// </summary>
-    private int alpha;
 
     /// <summary>
     /// U/V quantization susceptibility.
@@ -540,7 +533,7 @@ internal class Vp8Encoder : IDisposable
 
         if (hasAnimation)
         {
-            BitWriterBase.WriteAnimationParameter(stream, background, repeatCount);
+            BitWriterBase.WriteAnimationParameter(stream, background.ToPixel<Bgra32>(this.configuration), repeatCount);
         }
 
         return vp8x;
@@ -678,10 +671,10 @@ internal class Vp8Encoder : IDisposable
         using IMemoryOwner<int> alphaBuffer = this.memoryAllocator.Allocate<int>(2 * alphaCount, AllocationOptions.Clean);
         Span<int> alphas = alphaBuffer.GetSpan()[..alphaCount];
         Span<int> map = alphaBuffer.GetSpan().Slice(alphaCount, alphaCount);
-        this.alpha = this.MacroBlockAnalysis(width, height, it, yStride, uvStride, alphas, out this.uvAlpha);
-        int totalMb = this.Mbw * this.Mbh;
-        this.alpha /= totalMb;
-        this.uvAlpha /= totalMb;
+
+        // The histogram records the combined susceptibility of each macroblock. Chroma quantization
+        // needs the mean of the U/V values alone. Neither measurement represents pixel opacity.
+        this.uvAlpha = this.MacroBlockAnalysis(width, height, it, yStride, uvStride, alphas) / (this.Mbw * this.Mbh);
 
         // Analysis is done, proceed to actual encoding. Each pass of the loops sets the segment parameters for its quality.
         this.SegmentHeader = new Vp8EncoderSegmentHeader(4);
@@ -1702,8 +1695,7 @@ internal class Vp8Encoder : IDisposable
     }
 
     /// <summary>
-    /// Analyzes each macroblock from the iterator position to the end. It records the susceptibility of each macroblock in its info
-    /// and in the histogram.
+    /// Records the combined susceptibility of each macroblock in the histogram and in the macroblock data.
     /// </summary>
     /// <param name="width">The image width.</param>
     /// <param name="height">The image height.</param>
@@ -1711,19 +1703,16 @@ internal class Vp8Encoder : IDisposable
     /// <param name="yStride">The y-luminance stride.</param>
     /// <param name="uvStride">The uv stride.</param>
     /// <param name="alphas">The susceptibility histogram to add to.</param>
-    /// <param name="uvAlpha">The sum of the chroma susceptibilities.</param>
-    /// <returns>The sum of the mixed susceptibilities.</returns>
+    /// <returns>The sum of the chroma susceptibilities.</returns>
     private int MacroBlockAnalysis(
         int width,
         int height,
         Vp8EncoderIterator it,
         int yStride,
         int uvStride,
-        Span<int> alphas,
-        out int uvAlpha)
+        Span<int> alphas)
     {
-        int alpha = 0;
-        uvAlpha = 0;
+        int uvAlpha = 0;
 
         // The rows of the current macroblock row and the row above it. The loop gets them at the start of each macroblock row.
         Span<byte> y = default;
@@ -1741,16 +1730,12 @@ internal class Vp8Encoder : IDisposable
                 }
 
                 it.Import(y, u, v, yRowsStart, uvRowsStart, yStride, uvStride, width, height, true);
-                int bestAlpha = this.MbAnalyze(it, alphas, out int bestUvAlpha);
-
-                // Accumulate for later complexity analysis.
-                alpha += bestAlpha;
-                uvAlpha += bestUvAlpha;
+                uvAlpha += this.MbAnalyze(it, alphas);
             }
             while (it.Next());
         }
 
-        return alpha;
+        return uvAlpha;
     }
 
     /// <summary>
@@ -1759,9 +1744,8 @@ internal class Vp8Encoder : IDisposable
     /// </summary>
     /// <param name="it">The macroblock iterator.</param>
     /// <param name="alphas">The susceptibility histogram to add to.</param>
-    /// <param name="bestUvAlpha">The chroma susceptibility.</param>
-    /// <returns>The mixed susceptibility, from 0 to <see cref="WebpConstants.MaxAlpha"/>.</returns>
-    private int MbAnalyze(Vp8EncoderIterator it, Span<int> alphas, out int bestUvAlpha)
+    /// <returns>The chroma susceptibility used to set the U/V quantization level.</returns>
+    private int MbAnalyze(Vp8EncoderIterator it, Span<int> alphas)
     {
         it.SetIntra16Mode(0);    // default: Intra16, DC_PRED
         it.SetSkip(false);       // not skipped.
@@ -1783,7 +1767,7 @@ internal class Vp8Encoder : IDisposable
             }
         }
 
-        bestUvAlpha = it.MbAnalyzeBestUvMode();
+        int bestUvAlpha = it.MbAnalyzeBestUvMode();
 
         // Final susceptibility mix.
         bestAlpha = ((3 * bestAlpha) + bestUvAlpha + 2) >> 2;
@@ -1791,7 +1775,7 @@ internal class Vp8Encoder : IDisposable
         alphas[bestAlpha]++;
         it.CurrentMacroBlockInfo.Alpha = bestAlpha;   // For later remapping.
 
-        return bestAlpha; // Mixed susceptibility (not just luma).
+        return bestUvAlpha;
     }
 
     /// <summary>

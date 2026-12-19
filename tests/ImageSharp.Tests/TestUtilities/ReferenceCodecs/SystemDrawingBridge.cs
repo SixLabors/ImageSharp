@@ -57,7 +57,7 @@ public static class SystemDrawingBridge
                         byte* sourcePtr = sourcePtrBase + (data.Stride * y);
 
                         Buffer.MemoryCopy(sourcePtr, destPtr, destRowByteCount, sourceRowByteCount);
-                        PixelOperations<TPixel>.Instance.FromBgra32(
+                        PixelOperations<TPixel>.Instance.From(
                             configuration,
                             workBuffer.GetSpan().Slice(0, w),
                             row);
@@ -116,7 +116,7 @@ public static class SystemDrawingBridge
                     byte* sourcePtr = sourcePtrBase + (data.Stride * y);
 
                     Buffer.MemoryCopy(sourcePtr, destPtr, destRowByteCount, sourceRowByteCount);
-                    PixelOperations<TPixel>.Instance.FromBgr24(configuration, workBuffer.GetSpan().Slice(0, w), row);
+                    PixelOperations<TPixel>.Instance.From(configuration, workBuffer.GetSpan()[..w], row);
                 }
             }
         }
@@ -151,7 +151,7 @@ public static class SystemDrawingBridge
                     for (int y = 0; y < h; y++)
                     {
                         Span<TPixel> row = accessor.GetRowSpan(y);
-                        PixelOperations<TPixel>.Instance.ToBgra32(configuration, row, workBuffer.GetSpan());
+                        PixelOperations<TPixel>.Instance.To(configuration, row, workBuffer.GetSpan());
                         byte* destPtr = destPtrBase + (data.Stride * y);
 
                         Buffer.MemoryCopy(sourcePtr, destPtr, destRowByteCount, sourceRowByteCount);

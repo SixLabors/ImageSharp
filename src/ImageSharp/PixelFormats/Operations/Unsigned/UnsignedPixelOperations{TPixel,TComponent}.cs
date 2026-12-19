@@ -97,11 +97,11 @@ public abstract class UnsignedPixelOperations<TPixel, TComponent> : UnsignedPixe
 
         if (compand && associate)
         {
-            this.Unpack<ReadOperator<TInput, SRgbCompanding.SdrCurve, AssociatedAlphaOperator>>(source, destination);
+            this.Unpack<ExpandUnormOperator<TInput, AssociatedAlphaOperator>>(source, destination);
         }
         else if (compand)
         {
-            this.Unpack<ReadOperator<TInput, SRgbCompanding.SdrCurve, IdentityOperator>>(source, destination);
+            this.Unpack<ExpandUnormOperator<TInput, IdentityOperator>>(source, destination);
         }
         else if (associate)
         {
@@ -127,11 +127,11 @@ public abstract class UnsignedPixelOperations<TPixel, TComponent> : UnsignedPixe
         bool associated = representation is PixelVectorRepresentation.Associated or PixelVectorRepresentation.AssociatedNormalized;
         if (associated && compand)
         {
-            this.Pack<WriteOperator<UnassociatedAlphaOperator, SRgbCompanding.SdrCurve, TOutput>>(source, destination);
+            this.Pack<WriteOperator<UnassociateUnormOperator, SRgbCompanding.SdrCurve, TOutput>>(source, destination);
         }
         else if (associated)
         {
-            this.Pack<WriteOperator<UnassociatedAlphaOperator, CompandingUtilities.IdentityCurve, TOutput>>(source, destination);
+            this.Pack<WriteOperator<UnassociateUnormOperator, CompandingUtilities.IdentityCurve, TOutput>>(source, destination);
         }
         else if (compand)
         {

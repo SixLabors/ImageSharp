@@ -156,6 +156,40 @@ internal static partial class PixelOperations
             : ColorNumerics.ClampToFinite(value, Vector512<float>.Zero, maximum);
 
     /// <summary>
+    /// Recovers straight RGB before writing unsigned components.
+    /// </summary>
+    /// <remarks>
+    /// A filter can produce negative components or alpha above one. Negative colors
+    /// cannot contribute to unsigned output. Replace them and NaN with zero.
+    /// Keep alpha above one until after division so the RGB values use the original scale.
+    /// At zero alpha the division leaves RGB unchanged. A small positive alpha can cause
+    /// overflow. The SDR curve and the unsigned writer each limit high inputs to one.
+    /// This works because each color is stored separately. A luminance sum needs all three colors.
+    /// </remarks>
+    public readonly struct UnassociateUnormOperator : IRgbaOperator
+    {
+        /// <inheritdoc/>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public static Vector4 Apply(Vector4 source)
+            => Numerics.UnPremultiply(ColorNumerics.ClampToFinite(source, Vector4.Zero, new Vector4(float.MaxValue)), 1F);
+
+        /// <inheritdoc/>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public static Vector128<float> Apply(Vector128<float> source)
+            => Numerics.UnPremultiply(ClampToUnsigned(source, Vector128.Create(float.MaxValue)));
+
+        /// <inheritdoc/>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public static Vector256<float> Apply(Vector256<float> source)
+            => Numerics.UnPremultiply(ClampToUnsigned(source, Vector256.Create(float.MaxValue)));
+
+        /// <inheritdoc/>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public static Vector512<float> Apply(Vector512<float> source)
+            => Numerics.UnPremultiply(ClampToUnsigned(source, Vector512.Create(float.MaxValue)));
+    }
+
+    /// <summary>
     /// Scales normalized components to unsigned codes. Keep fractional bits until the final store.
     /// Each lane is independent, so this operation also accepts a plane of luminance samples.
     /// </summary>
@@ -202,12 +236,20 @@ internal static partial class PixelOperations
         /// <summary>
         /// Gets the reciprocal rounded to float.
         /// </summary>
-        private static float High => Unsafe.SizeOf<TComponent>() == 1 ? Numerics.ByteReciprocalHigh : Numerics.UInt16ReciprocalHigh;
+        private static float High
+        {
+            [MethodImpl(MethodImplOptions.AggressiveInlining)]
+            get => Unsafe.SizeOf<TComponent>() == 1 ? Numerics.ByteReciprocalHigh : Numerics.UInt16ReciprocalHigh;
+        }
 
         /// <summary>
         /// Gets the low part of the reciprocal. Adding both products gives the same float as division by the maximum.
         /// </summary>
-        private static float Low => Unsafe.SizeOf<TComponent>() == 1 ? Numerics.ByteReciprocalLow : Numerics.UInt16ReciprocalLow;
+        private static float Low
+        {
+            [MethodImpl(MethodImplOptions.AggressiveInlining)]
+            get => Unsafe.SizeOf<TComponent>() == 1 ? Numerics.ByteReciprocalLow : Numerics.UInt16ReciprocalLow;
+        }
 
         /// <summary>
         /// Normalizes a single unsigned code. A component plane can end before a full RGBA group.

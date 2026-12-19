@@ -16,6 +16,7 @@ internal class DefaultImageProcessorContext<TPixel> : IInternalImageProcessingCo
 {
     private readonly bool mutate;
     private readonly Image<TPixel> source;
+    private ConcurrentDictionary<object, object>? properties;
     private Image<TPixel>? destination;
 
     /// <summary>
@@ -41,7 +42,7 @@ internal class DefaultImageProcessorContext<TPixel> : IInternalImageProcessingCo
     public Configuration Configuration { get; }
 
     /// <inheritdoc/>
-    public IDictionary<object, object> Properties { get; } = new ConcurrentDictionary<object, object>();
+    public IDictionary<object, object> Properties => LazyInitializer.EnsureInitialized(ref this.properties);
 
     /// <inheritdoc/>
     public Image<TPixel> GetResultImage()
@@ -68,8 +69,11 @@ internal class DefaultImageProcessorContext<TPixel> : IInternalImageProcessingCo
         // A processor with its own graphics options selects the color space in its factory.
         // A context override here can cause a second copy of the configuration in that factory.
         Configuration effectiveConfiguration = this.Configuration;
+
+        // Only a caller that accessed Properties could have set a context override.
+        // Read the existing dictionary so a lookup never creates one.
         if (processor is not IGraphicsOptionsProcessor &&
-            this.Properties.TryGetValue(typeof(GraphicsOptions), out object? value) &&
+            Volatile.Read(ref this.properties)?.TryGetValue(typeof(GraphicsOptions), out object? value) == true &&
             value is GraphicsOptions options)
         {
             effectiveConfiguration = this.Configuration.GetCompandingConfiguration(options.Compand);

@@ -91,7 +91,7 @@ internal static partial class SimdUtils
         /// The operator receives the original codes as exact floats. It can use the original alpha before normalization.
         /// </para>
         /// <para>
-        /// The 512-bit loop widens 16 bytes per step. The 256-bit loop uses groups of 32 bytes.
+        /// The 512-bit loop consumes 64 bytes per step. The 256-bit loop consumes 32 bytes.
         /// The 128-bit loop handles groups of 16 bytes and then one pixel at a time.
         /// Each load starts at a pixel boundary. The row needs no extra alignment or padding.
         /// </para>
@@ -118,38 +118,50 @@ internal static partial class SimdUtils
         {
             DebugVerifySpanInput(source, destination, 4);
 
+            // Each input byte produces one float. Use the same component index for both
+            // buffers so the smaller vectors can continue where the wider ones stop.
+            ref byte input = ref MemoryMarshal.GetReference(source);
+            ref float output = ref MemoryMarshal.GetReference(destination);
+            nuint length = (uint)destination.Length;
+            nuint i = 0;
+
             if (Vector512.IsHardwareAccelerated)
             {
-                // Sixteen consecutive bytes widen to one register of four RGBA pixels.
-                // Use the same component offset for the byte load and the float store.
-                int converted = destination.Length & -Vector512<float>.Count;
-                ref byte input = ref MemoryMarshal.GetReference(source);
-                ref float output = ref MemoryMarshal.GetReference(destination);
-                for (nuint i = 0; i < (uint)converted; i += (uint)Vector512<float>.Count)
+                // One group of 16 pixels fills four registers after widening.
+                // Load the whole group before writing because the input can overlap the output.
+                nuint end = (uint)(destination.Length & -Vector512<byte>.Count);
+
+                // Test the first group here. With a large inlined operator, this loop shape
+                // lets the JIT load the scale and curve constants once for the whole row.
+                if (end > 0)
                 {
-                    Vector128<byte> bytes = TShuffle.Invoke(Vector128.LoadUnsafe(ref input, i));
-                    Vector512<int> codes = Vector512_.Widen(bytes);
-                    TOperator.Apply(Vector512.ConvertToSingle(codes)).StoreUnsafe(ref output, i);
+                    do
+                    {
+                        Vector512<int> i0 = Vector512_.Widen(TShuffle.Invoke(Vector128.LoadUnsafe(ref input, i)));
+                        Vector512<int> i1 = Vector512_.Widen(TShuffle.Invoke(Vector128.LoadUnsafe(ref input, i + 16)));
+                        Vector512<int> i2 = Vector512_.Widen(TShuffle.Invoke(Vector128.LoadUnsafe(ref input, i + 32)));
+                        Vector512<int> i3 = Vector512_.Widen(TShuffle.Invoke(Vector128.LoadUnsafe(ref input, i + 48)));
+
+                        // Each register holds four complete pixels in RGBA order.
+                        // Compute the start of the group once. Offsets count floats.
+                        ref float group = ref Unsafe.Add(ref output, i);
+                        TOperator.Apply(Vector512.ConvertToSingle(i0)).StoreUnsafe(ref group);
+                        TOperator.Apply(Vector512.ConvertToSingle(i1)).StoreUnsafe(ref group, 16);
+                        TOperator.Apply(Vector512.ConvertToSingle(i2)).StoreUnsafe(ref group, 32);
+                        TOperator.Apply(Vector512.ConvertToSingle(i3)).StoreUnsafe(ref group, 48);
+                        i += (uint)Vector512<byte>.Count;
+                    }
+                    while (i < end);
                 }
-
-                source = source[converted..];
-                destination = destination[converted..];
             }
-            else if (Vector256.IsHardwareAccelerated)
+
+            if (Vector256.IsHardwareAccelerated)
             {
-                // The 512-bit loop leaves fewer than 16 bytes. Only the 256-bit path needs these 32-byte groups.
-                nuint n = destination.Vector256Count<byte>();
-
-                ref byte sourceBase = ref MemoryMarshal.GetReference(source);
-                ref Vector256<float> destinationBase = ref Unsafe.As<float, Vector256<float>>(ref MemoryMarshal.GetReference(destination));
-
-                for (nuint i = 0; i < n; i++)
+                for (; i + 32 <= length; i += 32)
                 {
-                    nuint si = (uint)Vector256<byte>.Count * i;
-
                     // Shuffle four packed pixels at a time. Each half widens to two RGBA pixels.
-                    Vector128<byte> first = TShuffle.Invoke(Vector128.LoadUnsafe(ref sourceBase, si));
-                    Vector128<byte> second = TShuffle.Invoke(Vector128.LoadUnsafe(ref sourceBase, si + (nuint)Vector128<byte>.Count));
+                    Vector128<byte> first = TShuffle.Invoke(Vector128.LoadUnsafe(ref input, i));
+                    Vector128<byte> second = TShuffle.Invoke(Vector128.LoadUnsafe(ref input, i + 16));
                     Vector256<int> i0 = Vector256_.Widen(first.GetLower());
                     Vector256<int> i1 = Vector256_.Widen(first.GetUpper());
                     Vector256<int> i2 = Vector256_.Widen(second.GetLower());
@@ -160,36 +172,23 @@ internal static partial class SimdUtils
                     Vector256<float> f2 = Vector256.ConvertToSingle(i2);
                     Vector256<float> f3 = Vector256.ConvertToSingle(i3);
 
-                    ref Vector256<float> d = ref Unsafe.Add(ref destinationBase, i * 4);
-
                     // The alpha step runs in registers, so an associated conversion needs no second pass.
-                    d = TOperator.Apply(f0);
-                    Unsafe.Add(ref d, 1U) = TOperator.Apply(f1);
-                    Unsafe.Add(ref d, 2U) = TOperator.Apply(f2);
-                    Unsafe.Add(ref d, 3U) = TOperator.Apply(f3);
+                    TOperator.Apply(f0).StoreUnsafe(ref output, i);
+                    TOperator.Apply(f1).StoreUnsafe(ref output, i + 8);
+                    TOperator.Apply(f2).StoreUnsafe(ref output, i + 16);
+                    TOperator.Apply(f3).StoreUnsafe(ref output, i + 24);
                 }
-
-                // The narrower widths convert the rest.
-                int converted = (int)(n * (uint)Vector256<byte>.Count);
-                source = source[converted..];
-                destination = destination[converted..];
             }
 
             if (Vector128.IsHardwareAccelerated)
             {
-                // After the 256-bit loop, at most one group of 16 bytes remains. Without wider SIMD, this loop handles all full groups.
-                nuint n = destination.Vector128Count<byte>();
-
-                ref byte sourceBase = ref MemoryMarshal.GetReference(source);
-                ref Vector128<float> destinationBase = ref Unsafe.As<float, Vector128<float>>(ref MemoryMarshal.GetReference(destination));
-
-                for (nuint i = 0; i < n; i++)
+                // After the 256-bit loop, at most one group of 16 bytes remains.
+                // Without wider SIMD, this loop handles all full groups.
+                for (; i + 16 <= length; i += 16)
                 {
-                    nuint si = (uint)Vector128<byte>.Count * i;
-
                     // The 16 bytes widen to four vectors of four 32-bit lanes.
                     Vector128_.Widen(
-                        TShuffle.Invoke(Vector128.LoadUnsafe(ref sourceBase, si)),
+                        TShuffle.Invoke(Vector128.LoadUnsafe(ref input, i)),
                         out Vector128<int> i0,
                         out Vector128<int> i1,
                         out Vector128<int> i2,
@@ -200,24 +199,18 @@ internal static partial class SimdUtils
                     Vector128<float> f2 = Vector128.ConvertToSingle(i2);
                     Vector128<float> f3 = Vector128.ConvertToSingle(i3);
 
-                    ref Vector128<float> d = ref Unsafe.Add(ref destinationBase, i * 4);
-
                     // The alpha step runs in registers, so an associated conversion needs no second pass.
-                    d = TOperator.Apply(f0);
-                    Unsafe.Add(ref d, 1U) = TOperator.Apply(f1);
-                    Unsafe.Add(ref d, 2U) = TOperator.Apply(f2);
-                    Unsafe.Add(ref d, 3U) = TOperator.Apply(f3);
+                    TOperator.Apply(f0).StoreUnsafe(ref output, i);
+                    TOperator.Apply(f1).StoreUnsafe(ref output, i + 4);
+                    TOperator.Apply(f2).StoreUnsafe(ref output, i + 8);
+                    TOperator.Apply(f3).StoreUnsafe(ref output, i + 12);
                 }
 
-                // Each group consumes four pixels. The first remaining pixel has index 4 * n.
-                // Each step reads exactly four bytes, even at the end of the row.
-                nuint end = destination.Length.Vector128Count<float>();
-
-                for (nuint i = n * 4; i < end; i++)
+                // Each remaining pixel has exactly four components. Read only those bytes.
+                for (; i < length; i += 4)
                 {
-                    // The last one to three pixels use the same widening step as a single pixel.
-                    uint pixel = Unsafe.ReadUnaligned<uint>(ref Unsafe.Add(ref sourceBase, i * 4));
-                    Unsafe.Add(ref destinationBase, i) = UnpackUnsigned<byte, TOperator>(TShuffle.Invoke(pixel)).AsVector128();
+                    uint pixel = Unsafe.ReadUnaligned<uint>(ref Unsafe.Add(ref input, i));
+                    UnpackUnsigned<byte, TOperator>(TShuffle.Invoke(pixel)).AsVector128().StoreUnsafe(ref output, i);
                 }
             }
         }
@@ -240,30 +233,36 @@ internal static partial class SimdUtils
         {
             DebugVerifySpanInput(source, destination, 4);
 
-            // Every four float registers fill one byte register. A group starts at a pixel boundary.
             // The operator bounds each magnitude before conversion. All widths round midpoints to even.
             if (Vector512.IsHardwareAccelerated)
             {
-                nuint n = destination.Vector512Count();
+                // One register holds four RGBA pixels. The rounded codes fit in bytes, so we can
+                // narrow them in order without packing four registers and rearranging their lanes.
+                int converted = destination.Length & -Vector512<float>.Count;
+                ref float input = ref MemoryMarshal.GetReference(source);
+                ref byte output = ref MemoryMarshal.GetReference(destination);
 
-                ref Vector512<float> sourceBase = ref Unsafe.As<float, Vector512<float>>(ref MemoryMarshal.GetReference(source));
-                ref Vector512<byte> destinationBase = ref Unsafe.As<byte, Vector512<byte>>(ref MemoryMarshal.GetReference(destination));
-
-                for (nuint i = 0; i < n; i++)
+                // Keep the first test outside the loop so the JIT can load the operator
+                // constants once, even when the operator also compresses linear RGB.
+                if (converted > 0)
                 {
-                    // Four float vectors give the 64 bytes of one destination vector.
-                    Unsafe.Add(ref destinationBase, i) = TShuffle.Invoke(PackByteMagnitudes<TOperator>(ref Unsafe.Add(ref sourceBase, i * 4)));
+                    nuint i = 0;
+                    do
+                    {
+                        Vector512<float> values = TOperator.Apply(Vector512.LoadUnsafe(ref input, i));
+                        Vector512<int> codes = Vector512_.ConvertToInt32RoundToEven(values);
+                        TShuffle.Invoke(Vector512_.NarrowUInt32ToByte(codes.AsUInt32())).StoreUnsafe(ref output, i);
+                        i += (uint)Vector512<float>.Count;
+                    }
+                    while (i < (uint)converted);
                 }
 
-                // The narrower widths convert the rest.
-                int converted = (int)(n * (uint)Vector512<byte>.Count);
+                // Only the last one to three pixels can remain.
                 source = source[converted..];
                 destination = destination[converted..];
             }
-
-            if (Vector256.IsHardwareAccelerated)
+            else if (Vector256.IsHardwareAccelerated)
             {
-                // After the 512-bit loop, fewer than 64 components remain. At most one group of 32 fits.
                 nuint n = destination.Vector256Count();
 
                 ref Vector256<float> sourceBase = ref Unsafe.As<float, Vector256<float>>(ref MemoryMarshal.GetReference(source));

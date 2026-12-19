@@ -343,13 +343,13 @@ internal static partial class PixelConverter
         // Each group reads its input before the wider store can replace it.
         if (Vector512.IsHardwareAccelerated)
         {
-            // A half register supplies 16 words. Each word fills the low half of a 32-bit lane.
-            // The shift copies that word into the high half, which multiplies the original code by 65537.
+            // The indices 0, 0, 1, 1, ... 15, 15 select only the 16 words we load.
+            // Repeating each word in both halves of a lane scales it by 65537 in one shuffle.
+            Vector512<ushort> indices = Vector512<ushort>.Indices >> 1;
             for (; i <= source.Length - Vector512<uint>.Count; i += Vector512<uint>.Count)
             {
                 Vector256<ushort> words = Vector256.LoadUnsafe(ref input, (nuint)i);
-                Vector512<uint> widened = Vector512.WidenLower(words.ToVector512());
-                (widened | (widened << 16)).StoreUnsafe(ref output, (nuint)i);
+                Vector512.ShuffleNative(words.ToVector512Unsafe(), indices).AsUInt32().StoreUnsafe(ref output, (nuint)i);
             }
         }
 

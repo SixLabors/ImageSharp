@@ -165,6 +165,54 @@ internal static partial class PixelOperations
     }
 
     /// <summary>
+    /// Expands unsigned RGB to linear light. The input supplies straight, nonnegative components.
+    /// </summary>
+    /// <remarks>
+    /// Unsigned codes cannot produce negative colors, even after division by alpha.
+    /// The SDR curve maps these values to nonnegative RGB. Only the upper limit is needed
+    /// because the curve can round up at one.
+    /// Keep the original alpha in every fourth lane before the output operation runs.
+    /// </remarks>
+    /// <typeparam name="TInput">The conversion from unsigned codes to straight RGB.</typeparam>
+    /// <typeparam name="TOutput">The operation on linear RGBA.</typeparam>
+    public readonly struct ExpandUnormOperator<TInput, TOutput> : IRgbaOperator
+        where TInput : struct, IRgbaOperator
+        where TOutput : struct, IRgbaOperator
+    {
+        /// <inheritdoc/>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public static Vector4 Apply(Vector4 source)
+            => TOutput.Apply(CompandingUtilities.Expand<SRgbCompanding.SdrCurve>(TInput.Apply(source), PixelColorRange.Sdr));
+
+        /// <inheritdoc/>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public static Vector128<float> Apply(Vector128<float> source)
+        {
+            Vector128<float> value = TInput.Apply(source);
+            Vector128<float> linear = Vector128.MinNative(SRgbCompanding.SdrCurve.Expand(value), Vector128<float>.One);
+            return TOutput.Apply(Numerics.WithW(linear, value));
+        }
+
+        /// <inheritdoc/>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public static Vector256<float> Apply(Vector256<float> source)
+        {
+            Vector256<float> value = TInput.Apply(source);
+            Vector256<float> linear = Vector256.MinNative(SRgbCompanding.SdrCurve.Expand(value), Vector256<float>.One);
+            return TOutput.Apply(Numerics.WithW(linear, value));
+        }
+
+        /// <inheritdoc/>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public static Vector512<float> Apply(Vector512<float> source)
+        {
+            Vector512<float> value = TInput.Apply(source);
+            Vector512<float> linear = Vector512.MinNative(SRgbCompanding.SdrCurve.Expand(value), Vector512<float>.One);
+            return TOutput.Apply(Numerics.WithW(linear, value));
+        }
+    }
+
+    /// <summary>
     /// Reads a pixel in one pass. Expand straight RGB before applying the requested association.
     /// </summary>
     /// <typeparam name="TInput">The operation that supplies straight RGB.</typeparam>

@@ -75,11 +75,11 @@ public class NativeBytePixelOperations<TPixel> : BytePixelOperations<TPixel>
         }
         else if (representation == PixelVectorRepresentation.Associated)
         {
-            this.Unpack<ReadOperator<NormalizeOperator<byte>, SRgbCompanding.SdrCurve, ToNativeOperator<AssociatedAlphaOperator>>>(source, destination);
+            this.Unpack<ExpandUnormOperator<NormalizeOperator<byte>, ToNativeOperator<AssociatedAlphaOperator>>>(source, destination);
         }
         else
         {
-            this.Unpack<ReadOperator<NormalizeOperator<byte>, SRgbCompanding.SdrCurve, ToNativeOperator<IdentityOperator>>>(source, destination);
+            this.Unpack<ExpandUnormOperator<NormalizeOperator<byte>, ToNativeOperator<IdentityOperator>>>(source, destination);
         }
     }
 
@@ -103,13 +103,13 @@ public class NativeBytePixelOperations<TPixel> : BytePixelOperations<TPixel>
         }
         else if (!compand)
         {
-            this.Pack<WriteOperator<ToNormalizedOperator<UnassociatedAlphaOperator>, CompandingUtilities.IdentityCurve, WriteUnassociatedUnormOperator<byte>>>(
+            this.Pack<WriteOperator<ToNormalizedOperator<UnassociateUnormOperator>, CompandingUtilities.IdentityCurve, WriteUnassociatedUnormOperator<byte>>>(
                 source,
                 destination);
         }
         else if (representation == PixelVectorRepresentation.Associated)
         {
-            this.Pack<WriteOperator<ToNormalizedOperator<UnassociatedAlphaOperator>, SRgbCompanding.SdrCurve, WriteUnassociatedUnormOperator<byte>>>(
+            this.Pack<WriteOperator<ToNormalizedOperator<UnassociateUnormOperator>, SRgbCompanding.SdrCurve, WriteUnassociatedUnormOperator<byte>>>(
                 source,
                 destination);
         }

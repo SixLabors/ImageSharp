@@ -5,6 +5,7 @@ using System.Numerics;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using System.Runtime.Intrinsics;
+using SixLabors.ImageSharp.Common.Helpers;
 using SixLabors.ImageSharp.Common.Helpers.Shuffle;
 using SixLabors.ImageSharp.PixelFormats.Operations.Shuffle;
 
@@ -256,10 +257,13 @@ internal static partial class PixelOperations
 
         if (componentCount == 3)
         {
-            // Each half contains two complete triplets.
-            Load16BitComponents(ref source, offset, 3, out Vector128<ushort> lower);
-            Load16BitComponents(ref source, offset + 6, 3, out Vector128<ushort> upper);
-            value = Vector256.Create(lower, upper);
+            // Four pixels occupy twelve words. Load words 0 to 7 and 4 to 11 so both reads stay in the row.
+            // The second pair starts four bytes into the upper lane. The high bit still clears each padding byte.
+            Vector128<ushort> lower = Vector128.LoadUnsafe(ref source, offset);
+            Vector128<ushort> upper = Vector128.LoadUnsafe(ref source, offset + 4);
+            Vector128<byte> mask = SimdUtils.GetPad3Mask<ushort>();
+            Vector256<byte> indices = Vector256.Create(mask, mask + Vector128.Create((byte)4));
+            value = Vector256_.ShufflePerLane(Vector256.Create(lower, upper).AsByte(), indices).AsUInt16();
             return;
         }
 
@@ -290,10 +294,15 @@ internal static partial class PixelOperations
 
         if (componentCount == 3)
         {
-            // Each half contains four complete triplets.
-            Load16BitComponents(ref source, offset, 3, out Vector256<ushort> lower);
-            Load16BitComponents(ref source, offset + 12, 3, out Vector256<ushort> upper);
-            value = Vector512.Create(lower, upper);
+            // Eight pixels occupy 24 words. Each half supplies twelve words from two overlapping loads.
+            // The upper half starts at word 8, so skip its first four words. Index 32 inserts zero.
+            Vector256<ushort> lower = Vector256.LoadUnsafe(ref source, offset);
+            Vector256<ushort> upper = Vector256.LoadUnsafe(ref source, offset + 8);
+            Vector512<ushort> indices = Vector512.Create(
+                Vector256.Create((ushort)0, 1, 2, 32, 3, 4, 5, 32, 6, 7, 8, 32, 9, 10, 11, 32),
+                Vector256.Create((ushort)20, 21, 22, 32, 23, 24, 25, 32, 26, 27, 28, 32, 29, 30, 31, 32));
+
+            value = Vector512.Shuffle(Vector512.Create(lower, upper), indices);
             return;
         }
 

@@ -608,7 +608,7 @@ internal static class ConvolutionOperators
         // Each 128-bit group holds RGBA. The shuffle copies the bounded alpha to all
         // four lanes. The minimum then limits RGB to alpha and keeps alpha unchanged.
         // General convolution with a bias limits only alpha to retain extended RGB.
-        const byte Alpha = 0b_11_11_11_11;
+        const byte alphaControl = 0b_11_11_11_11;
         Span<float> values = MemoryMarshal.Cast<Vector4, float>(row);
         ref float start = ref MemoryMarshal.GetReference(values);
         int i = 0;
@@ -621,7 +621,7 @@ internal static class ConvolutionOperators
                 Vector512<float> result = Vector512.LoadUnsafe(ref start, (uint)i) + offset;
                 Vector512<float> bounded = ColorNumerics.ClampToFinite(result, Vector512<float>.Zero, Vector512<float>.One);
                 Vector512<float> output = clampOutput
-                    ? Vector512.MinNative(bounded, Vector512_.ShuffleNative(bounded, Alpha))
+                    ? Vector512.MinNative(bounded, Vector512_.ShuffleNative(bounded, alphaControl))
                     : Numerics.WithW(result, bounded);
 
                 output.StoreUnsafe(ref start, (uint)i);
@@ -636,7 +636,7 @@ internal static class ConvolutionOperators
                 Vector256<float> result = Vector256.LoadUnsafe(ref start, (uint)i) + offset;
                 Vector256<float> bounded = ColorNumerics.ClampToFinite(result, Vector256<float>.Zero, Vector256<float>.One);
                 Vector256<float> output = clampOutput
-                    ? Vector256.MinNative(bounded, Vector256_.ShuffleNative(bounded, Alpha))
+                    ? Vector256.MinNative(bounded, Vector256_.ShuffleNative(bounded, alphaControl))
                     : Numerics.WithW(result, bounded);
 
                 output.StoreUnsafe(ref start, (uint)i);
@@ -651,7 +651,7 @@ internal static class ConvolutionOperators
                 Vector128<float> result = Vector128.LoadUnsafe(ref start, (uint)i) + offset;
                 Vector128<float> bounded = ColorNumerics.ClampToFinite(result, Vector128<float>.Zero, Vector128<float>.One);
                 Vector128<float> output = clampOutput
-                    ? Vector128.MinNative(bounded, Vector128_.ShuffleNative(bounded, Alpha))
+                    ? Vector128.MinNative(bounded, Vector128_.ShuffleNative(bounded, alphaControl))
                     : Numerics.WithW(result, bounded);
 
                 output.StoreUnsafe(ref start, (uint)i);

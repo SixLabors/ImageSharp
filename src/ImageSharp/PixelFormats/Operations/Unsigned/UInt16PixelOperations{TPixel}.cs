@@ -155,15 +155,15 @@ public class UInt16PixelOperations<TPixel>
         PixelVectorRepresentation representation,
         bool compand)
     {
-        if (Channels is 2 or 3 && PixelInfo.AlphaRepresentation == PixelAlphaRepresentation.None)
+        if (Channels == 2 && PixelInfo.AlphaRepresentation == PixelAlphaRepresentation.None)
         {
             if (compand)
             {
-                UnpackOpaque<SRgbCompanding.SdrCurve>(source, destination);
+                UnpackOpaquePairs<SRgbCompanding.SdrCurve>(source, destination);
             }
             else
             {
-                UnpackOpaque<CompandingUtilities.IdentityCurve>(source, destination);
+                UnpackOpaquePairs<CompandingUtilities.IdentityCurve>(source, destination);
             }
 
             return;
@@ -192,7 +192,7 @@ public class UInt16PixelOperations<TPixel>
     [MethodImpl(MethodImplOptions.NoInlining)]
     private protected sealed override void Unpack<TOperator>(ReadOnlySpan<TPixel> source, Span<Vector4> destination)
     {
-        // The opaque pair and triplet kernels handle their own padding. A single color still needs full alpha.
+        // Insert opaque alpha before the read shuffle places the stored colors in RGBA order.
         ulong padding = PixelInfo.AlphaRepresentation == PixelAlphaRepresentation.None ? (ulong)ushort.MaxValue << 48 : 0;
         ref ushort input = ref Unsafe.As<TPixel, ushort>(ref MemoryMarshal.GetReference(source));
         ref float output = ref Unsafe.As<Vector4, float>(ref MemoryMarshal.GetReference(destination));
@@ -266,20 +266,19 @@ public class UInt16PixelOperations<TPixel>
     }
 
     /// <summary>
-    /// Applies <typeparamref name="TCurve"/> to each stored color plane before adding missing colors and opaque alpha.
+    /// Applies <typeparamref name="TCurve"/> to two stored colors before adding the missing color and opaque alpha.
     /// </summary>
     /// <typeparam name="TCurve">
     /// The SDR transfer curve applied to normalized RGB channels, or <see cref="CompandingUtilities.IdentityCurve"/> for no companding.
     /// </typeparam>
-    /// <param name="source">The pixels with two or three color components.</param>
+    /// <param name="source">The pixels with two color components.</param>
     /// <param name="destination">The output vectors.</param>
     // NoInlining preserves JIT inline budgets for wide companding curves. Normalized ushort samples are always in [0, 1].
     [MethodImpl(MethodImplOptions.NoInlining)]
-    private static void UnpackOpaque<TCurve>(ReadOnlySpan<TPixel> source, Span<Vector4> destination)
+    private static void UnpackOpaquePairs<TCurve>(ReadOnlySpan<TPixel> source, Span<Vector4> destination)
         where TCurve : CompandingUtilities.ICompandingCurve
     {
-        // Select whole planes in the same order as the scalar read. The last plane supplies opaque alpha.
-        ReadOnlySpan<ushort> triplets = Unsafe.SizeOf<TPixel>() == 3 * sizeof(ushort) ? MemoryMarshal.Cast<TPixel, ushort>(source) : default;
+        // One 32-bit load reads both components of a pixel.
         ref uint pairs = ref Unsafe.As<TPixel, uint>(ref MemoryMarshal.GetReference(source));
         ref float output = ref Unsafe.As<Vector4, float>(ref MemoryMarshal.GetReference(destination));
         int i = 0;
@@ -289,79 +288,45 @@ public class UInt16PixelOperations<TPixel>
         // zero and one values from the second. The read shuffle places each component.
         if (Vector512.IsHardwareAccelerated)
         {
-            if (Unsafe.SizeOf<TPixel>() == sizeof(uint))
+            // The first register holds 8 pairs. Indices 16 and 17 select zero and
+            // one from the padding register. Adding 8 selects the next 4 pairs
+            // and the same padding values in the upper half.
+            Vector256<ushort> indices = Vector256.Create((ushort)0, 1, 16, 17, 2, 3, 16, 17, 4, 5, 16, 17, 6, 7, 16, 17);
+            Vector512<int> lower = Vector512.WidenLower(ComponentShuffle<ReadOrder<TPixel>>.Invoke(indices).ToVector512Unsafe()).AsInt32();
+            Vector512<int> upper = lower + Vector512.Create(8);
+            Vector512<int> padding = Vector512.Create(0F, 1F, 0F, 1F, 0F, 1F, 0F, 1F, 0F, 1F, 0F, 1F, 0F, 1F, 0F, 1F).AsInt32();
+
+            for (; i <= source.Length - 8; i += 8)
             {
-                // The first register holds 8 pairs. Indices 16 and 17 select zero and
-                // one from the padding register. Adding 8 selects the next 4 pairs
-                // and the same padding values in the upper half.
-                Vector256<ushort> indices = Vector256.Create((ushort)0, 1, 16, 17, 2, 3, 16, 17, 4, 5, 16, 17, 6, 7, 16, 17);
-                Vector512<int> lower = Vector512.WidenLower(ComponentShuffle<ReadOrder<TPixel>>.Invoke(indices).ToVector512Unsafe()).AsInt32();
-                Vector512<int> upper = lower + Vector512.Create(8);
-                Vector512<int> padding = Vector512.Create(0F, 1F, 0F, 1F, 0F, 1F, 0F, 1F, 0F, 1F, 0F, 1F, 0F, 1F, 0F, 1F).AsInt32();
+                Vector256<ushort> stored = Vector256.LoadUnsafe(ref pairs, (uint)i).AsUInt16();
+                Vector512<uint> words = Vector512.WidenLower(stored.ToVector512Unsafe());
+                Vector512<int> colors = TCurve.Expand(SimdUtils.UInt16ToNormalizedFloat(words)).AsInt32();
 
-                for (; i <= source.Length - 8; i += 8)
-                {
-                    Vector256<ushort> stored = Vector256.LoadUnsafe(ref pairs, (uint)i).AsUInt16();
-                    Vector512<uint> words = Vector512.WidenLower(stored.ToVector512Unsafe());
-                    Vector512<int> colors = TCurve.Expand(SimdUtils.UInt16ToNormalizedFloat(words)).AsInt32();
-
-                    ref float target = ref Unsafe.Add(ref output, (nuint)i * 4);
-                    Vector512_.PermuteVar16x32x2(colors, lower, padding).AsSingle().StoreUnsafe(ref target);
-                    Vector512_.PermuteVar16x32x2(colors, upper, padding).AsSingle().StoreUnsafe(ref target, 16);
-                }
-            }
-            else
-            {
-                for (; i <= source.Length - 16; i += 16)
-                {
-                    SimdUtils.Deinterleave3(triplets, i, out Vector256<ushort> x, out Vector256<ushort> y, out Vector256<ushort> z);
-                    Vector512<float> plane0 = TCurve.Expand(SimdUtils.UInt16ToNormalizedFloat(Vector512.WidenLower(x.ToVector512Unsafe())));
-                    Vector512<float> plane1 = TCurve.Expand(SimdUtils.UInt16ToNormalizedFloat(Vector512.WidenLower(y.ToVector512Unsafe())));
-                    Vector512<float> plane2 = TCurve.Expand(SimdUtils.UInt16ToNormalizedFloat(Vector512.WidenLower(z.ToVector512Unsafe())));
-
-                    Vector512<float> opaque = Vector512<float>.One;
-                    ComponentShuffle<ReadOrder<TPixel>>.Invoke(ref plane0, ref plane1, ref plane2, ref opaque);
-                    SimdUtils.Interleave4(plane0, plane1, plane2, opaque, ref Unsafe.Add(ref output, (nuint)i * 4));
-                }
+                ref float target = ref Unsafe.Add(ref output, (nuint)i * 4);
+                Vector512_.PermuteVar16x32x2(colors, lower, padding).AsSingle().StoreUnsafe(ref target);
+                Vector512_.PermuteVar16x32x2(colors, upper, padding).AsSingle().StoreUnsafe(ref target, 16);
             }
         }
 
         if (Vector256.IsHardwareAccelerated)
         {
-            if (Unsafe.SizeOf<TPixel>() == sizeof(uint))
+            // The first register holds 4 pairs. Indices 8 and 9 select zero and
+            // one from the padding register. Adding 4 selects the next 2 pairs
+            // and the same padding values in the upper half.
+            Vector128<ushort> indices = Vector128.Create((ushort)0, 1, 8, 9, 2, 3, 8, 9);
+            Vector256<int> lower = Vector256.WidenLower(ComponentShuffle<ReadOrder<TPixel>>.Invoke(indices).ToVector256Unsafe()).AsInt32();
+            Vector256<int> upper = lower + Vector256.Create(4);
+            Vector256<int> padding = Vector256.Create(0F, 1F, 0F, 1F, 0F, 1F, 0F, 1F).AsInt32();
+
+            for (; i <= source.Length - 4; i += 4)
             {
-                // The first register holds 4 pairs. Indices 8 and 9 select zero and
-                // one from the padding register. Adding 4 selects the next 2 pairs
-                // and the same padding values in the upper half.
-                Vector128<ushort> indices = Vector128.Create((ushort)0, 1, 8, 9, 2, 3, 8, 9);
-                Vector256<int> lower = Vector256.WidenLower(ComponentShuffle<ReadOrder<TPixel>>.Invoke(indices).ToVector256Unsafe()).AsInt32();
-                Vector256<int> upper = lower + Vector256.Create(4);
-                Vector256<int> padding = Vector256.Create(0F, 1F, 0F, 1F, 0F, 1F, 0F, 1F).AsInt32();
+                Vector128<ushort> stored = Vector128.LoadUnsafe(ref pairs, (uint)i).AsUInt16();
+                Vector256<uint> words = Vector256.WidenLower(stored.ToVector256Unsafe());
+                Vector256<int> colors = TCurve.Expand(SimdUtils.UInt16ToNormalizedFloat(words)).AsInt32();
 
-                for (; i <= source.Length - 4; i += 4)
-                {
-                    Vector128<ushort> stored = Vector128.LoadUnsafe(ref pairs, (uint)i).AsUInt16();
-                    Vector256<uint> words = Vector256.WidenLower(stored.ToVector256Unsafe());
-                    Vector256<int> colors = TCurve.Expand(SimdUtils.UInt16ToNormalizedFloat(words)).AsInt32();
-
-                    ref float target = ref Unsafe.Add(ref output, (nuint)i * 4);
-                    Vector256_.PermuteVar8x32x2(colors, lower, padding).AsSingle().StoreUnsafe(ref target);
-                    Vector256_.PermuteVar8x32x2(colors, upper, padding).AsSingle().StoreUnsafe(ref target, 8);
-                }
-            }
-            else
-            {
-                for (; i <= source.Length - 8; i += 8)
-                {
-                    SimdUtils.Deinterleave3(triplets, i, out Vector128<ushort> x, out Vector128<ushort> y, out Vector128<ushort> z);
-                    Vector256<float> plane0 = TCurve.Expand(SimdUtils.UInt16ToNormalizedFloat(Vector256.WidenLower(x.ToVector256Unsafe())));
-                    Vector256<float> plane1 = TCurve.Expand(SimdUtils.UInt16ToNormalizedFloat(Vector256.WidenLower(y.ToVector256Unsafe())));
-                    Vector256<float> plane2 = TCurve.Expand(SimdUtils.UInt16ToNormalizedFloat(Vector256.WidenLower(z.ToVector256Unsafe())));
-
-                    Vector256<float> opaque = Vector256<float>.One;
-                    ComponentShuffle<ReadOrder<TPixel>>.Invoke(ref plane0, ref plane1, ref plane2, ref opaque);
-                    SimdUtils.Interleave4(plane0, plane1, plane2, opaque, ref Unsafe.Add(ref output, (nuint)i * 4));
-                }
+                ref float target = ref Unsafe.Add(ref output, (nuint)i * 4);
+                Vector256_.PermuteVar8x32x2(colors, lower, padding).AsSingle().StoreUnsafe(ref target);
+                Vector256_.PermuteVar8x32x2(colors, upper, padding).AsSingle().StoreUnsafe(ref target, 8);
             }
         }
 
@@ -371,28 +336,16 @@ public class UInt16PixelOperations<TPixel>
 
             for (nuint group = 0; group < groups; group++, i += Vector128<float>.Count)
             {
-                Vector128<uint> first;
-                Vector128<uint> second;
-                Vector128<float> plane2;
-                if (Unsafe.SizeOf<TPixel>() == sizeof(uint))
-                {
-                    Vector128<uint> pair = Vector128.LoadUnsafe(ref pairs, (uint)i);
-                    first = pair & Vector128.Create((uint)ushort.MaxValue);
-                    second = pair >> 16;
-                    plane2 = Vector128<float>.Zero;
-                }
-                else
-                {
-                    SimdUtils.Deinterleave3(triplets, i, out Vector64<ushort> x, out Vector64<ushort> y, out Vector64<ushort> z);
-                    first = Vector128.WidenLower(x.ToVector128Unsafe());
-                    second = Vector128.WidenLower(y.ToVector128Unsafe());
-                    plane2 = TCurve.Expand(SimdUtils.UInt16ToNormalizedFloat(Vector128.WidenLower(z.ToVector128Unsafe())));
-                }
+                // Each 32-bit lane contains one pair. Split it into the low and high words.
+                Vector128<uint> pair = Vector128.LoadUnsafe(ref pairs, (uint)i);
+                Vector128<uint> first = pair & Vector128.Create((uint)ushort.MaxValue);
+                Vector128<uint> second = pair >> 16;
 
                 Vector128<float> plane0 = TCurve.Expand(SimdUtils.UInt16ToNormalizedFloat(first));
                 Vector128<float> plane1 = TCurve.Expand(SimdUtils.UInt16ToNormalizedFloat(second));
-
+                Vector128<float> plane2 = Vector128<float>.Zero;
                 Vector128<float> opaque = Vector128<float>.One;
+
                 ComponentShuffle<ReadOrder<TPixel>>.Invoke(ref plane0, ref plane1, ref plane2, ref opaque);
                 SimdUtils.Interleave4(plane0, plane1, plane2, opaque, ref Unsafe.Add(ref output, (nuint)i * 4));
             }

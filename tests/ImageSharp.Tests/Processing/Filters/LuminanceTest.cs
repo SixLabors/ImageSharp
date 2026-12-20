@@ -9,6 +9,26 @@ namespace SixLabors.ImageSharp.Tests.Processing.Filters;
 [Trait("Category", "Processors")]
 public class LuminanceTest : BaseImageOperationsExtensionTest
 {
+    /// <summary>
+    /// Checks that the mask reads RGB multiplied by alpha.
+    /// </summary>
+    [Fact]
+    public void LuminanceMask_CorrectProcessor()
+    {
+        this.operations.LuminanceMask();
+        Assert.True(this.Verify<FilterProcessor>().PremultiplyAlpha);
+    }
+
+    /// <summary>
+    /// Checks that the mask uses the selected area and the same alpha representation.
+    /// </summary>
+    [Fact]
+    public void LuminanceMask_rect_CorrectProcessor()
+    {
+        this.operations.LuminanceMask(this.rect);
+        Assert.True(this.Verify<FilterProcessor>(this.rect).PremultiplyAlpha);
+    }
+
     [Fact]
     public void Luminance_mode_CorrectProcessor()
     {

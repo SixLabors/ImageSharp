@@ -465,11 +465,11 @@ internal sealed class JxlPixelConverter<TPixel> : IDisposable
         Span<TPixel> pixels = this.destination.PixelBuffer.DangerousGetRowSpan(row);
         if (this.associated)
         {
-            this.pixelOperations.FromAssociatedScaledVector4Destructive(this.configuration, vectors, pixels);
+            this.pixelOperations.FromVector4WithoutCompanding(this.configuration, vectors, pixels, PixelVectorRepresentation.AssociatedNormalized);
         }
         else
         {
-            this.pixelOperations.FromUnassociatedScaledVector4Destructive(this.configuration, vectors, pixels);
+            this.pixelOperations.FromVector4WithoutCompanding(this.configuration, vectors, pixels, PixelVectorRepresentation.UnassociatedNormalized);
         }
     }
 

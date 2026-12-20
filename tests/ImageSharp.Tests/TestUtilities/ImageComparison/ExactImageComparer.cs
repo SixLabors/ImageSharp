@@ -32,7 +32,6 @@ public class ExactImageComparer : ImageComparer
         Span<Vector4> bVectors = MemoryMarshal.Cast<RgbaVector, Vector4>(bBuffer.AsSpan());
 
         List<PixelDifference> differences = [];
-        Configuration configuration = expected.Configuration;
         Buffer2D<TPixelA> expectedBuffer = expected.PixelBuffer;
         Buffer2D<TPixelB> actualBuffer = actual.PixelBuffer;
         bool associated = TPixelA.GetPixelTypeInfo().AlphaRepresentation == PixelAlphaRepresentation.Associated
@@ -46,14 +45,32 @@ public class ExactImageComparer : ImageComparer
             if (associated)
             {
                 // Compare stored RGB when both formats are associated. Unassociation would amplify differences at low alpha.
-                PixelOperations<TPixelA>.Instance.ToAssociatedScaledVector4(configuration, aSpan, aVectors);
-                PixelOperations<TPixelB>.Instance.ToAssociatedScaledVector4(configuration, bSpan, bVectors);
+                PixelOperations<TPixelA>.Instance.ToVector4WithoutCompanding(
+                    expected.Configuration,
+                    aSpan,
+                    aVectors,
+                    PixelVectorRepresentation.AssociatedNormalized);
+
+                PixelOperations<TPixelB>.Instance.ToVector4WithoutCompanding(
+                    actual.Configuration,
+                    bSpan,
+                    bVectors,
+                    PixelVectorRepresentation.AssociatedNormalized);
             }
             else
             {
                 // Mixed alpha representations need straight RGB on both sides before their components can be compared.
-                PixelOperations<TPixelA>.Instance.ToUnassociatedScaledVector4(configuration, aSpan, aVectors);
-                PixelOperations<TPixelB>.Instance.ToUnassociatedScaledVector4(configuration, bSpan, bVectors);
+                PixelOperations<TPixelA>.Instance.ToVector4WithoutCompanding(
+                    expected.Configuration,
+                    aSpan,
+                    aVectors,
+                    PixelVectorRepresentation.UnassociatedNormalized);
+
+                PixelOperations<TPixelB>.Instance.ToVector4WithoutCompanding(
+                    actual.Configuration,
+                    bSpan,
+                    bVectors,
+                    PixelVectorRepresentation.UnassociatedNormalized);
             }
 
             for (int x = 0; x < width; x++)

@@ -26,7 +26,8 @@ public partial class PixelOperationsTests
                 () => PixelOperations<Rgba32>.Instance.ToVector4(
                     this.Configuration,
                     source.GetSpan(),
-                    dest.GetSpan()));
+                    dest.GetSpan(),
+                    PixelVectorRepresentation.Native));
         }
     }
 }

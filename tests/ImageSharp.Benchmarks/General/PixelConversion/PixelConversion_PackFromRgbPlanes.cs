@@ -2,7 +2,6 @@
 // Licensed under the Six Labors Split License.
 
 using System.Runtime.CompilerServices;
-using System.Runtime.InteropServices;
 using System.Runtime.Intrinsics;
 using System.Runtime.Intrinsics.X86;
 using BenchmarkDotNet.Attributes;
@@ -24,8 +23,10 @@ public unsafe class PixelConversion_PackFromRgbPlanes
 
     private float[] rgbaFloat;
 
-    [Params(1024)]
-    public int Count { get; set; }
+    /// <summary>
+    /// Gets the number of samples in each plane. The byte reducers need complete groups of 32.
+    /// </summary>
+    public int Count { get; } = 1024;
 
     [GlobalSetup]
     public void Setup()
@@ -41,6 +42,15 @@ public unsafe class PixelConversion_PackFromRgbPlanes
         this.bFloat = new float[this.Count];
 
         this.rgbaFloat = new float[this.Count * 4];
+
+        // Each method reads the same colors from three distinct planes.
+        Random random = new(42);
+        random.NextBytes(this.rBuf);
+        random.NextBytes(this.gBuf);
+        random.NextBytes(this.bBuf);
+        SimdUtils.ByteToNormalizedFloat(this.rBuf, this.rFloat);
+        SimdUtils.ByteToNormalizedFloat(this.gBuf, this.gFloat);
+        SimdUtils.ByteToNormalizedFloat(this.bBuf, this.bFloat);
     }
 
     // [Benchmark]
@@ -71,8 +81,8 @@ public unsafe class PixelConversion_PackFromRgbPlanes
     public void Rgb24_Scalar_PerElement_Span()
     {
         Span<byte> r = this.rBuf;
-        Span<byte> g = this.rBuf;
-        Span<byte> b = this.rBuf;
+        Span<byte> g = this.gBuf;
+        Span<byte> b = this.bBuf;
         Span<Rgb24> rgb = this.rgbBuf;
 
         for (int i = 0; i < r.Length; i++)
@@ -88,8 +98,8 @@ public unsafe class PixelConversion_PackFromRgbPlanes
     public void Rgb24_Scalar_PerElement_Unsafe()
     {
         ref byte r = ref this.rBuf[0];
-        ref byte g = ref this.rBuf[0];
-        ref byte b = ref this.rBuf[0];
+        ref byte g = ref this.gBuf[0];
+        ref byte b = ref this.bBuf[0];
         ref Rgb24 rgb = ref this.rgbBuf[0];
 
         for (nuint i = 0; i < (uint)this.Count; i++)
@@ -105,8 +115,8 @@ public unsafe class PixelConversion_PackFromRgbPlanes
     public void Rgb24_Scalar_PerElement_Batched8()
     {
         ref Byte8 r = ref Unsafe.As<byte, Byte8>(ref this.rBuf[0]);
-        ref Byte8 g = ref Unsafe.As<byte, Byte8>(ref this.rBuf[0]);
-        ref Byte8 b = ref Unsafe.As<byte, Byte8>(ref this.rBuf[0]);
+        ref Byte8 g = ref Unsafe.As<byte, Byte8>(ref this.gBuf[0]);
+        ref Byte8 b = ref Unsafe.As<byte, Byte8>(ref this.bBuf[0]);
         ref Rgb24 rgb = ref this.rgbBuf[0];
 
         int count = this.Count / 8;
@@ -163,8 +173,8 @@ public unsafe class PixelConversion_PackFromRgbPlanes
     public void Rgb24_Scalar_PerElement_Batched4()
     {
         ref Byte4 r = ref Unsafe.As<byte, Byte4>(ref this.rBuf[0]);
-        ref Byte4 g = ref Unsafe.As<byte, Byte4>(ref this.rBuf[0]);
-        ref Byte4 b = ref Unsafe.As<byte, Byte4>(ref this.rBuf[0]);
+        ref Byte4 g = ref Unsafe.As<byte, Byte4>(ref this.gBuf[0]);
+        ref Byte4 b = ref Unsafe.As<byte, Byte4>(ref this.bBuf[0]);
         ref Rgb24 rgb = ref this.rgbBuf[0];
 
         int count = this.Count / 4;
@@ -197,7 +207,7 @@ public unsafe class PixelConversion_PackFromRgbPlanes
         }
     }
 
-    [Benchmark(Baseline = true)]
+    [Benchmark]
     public void Rgba32_Avx2_Float()
     {
         ref Vector256<float> rBase = ref Unsafe.As<float, Vector256<float>>(ref this.rFloat[0]);
@@ -241,8 +251,8 @@ public unsafe class PixelConversion_PackFromRgbPlanes
     public void Rgb24_Avx2_Bytes()
     {
         ReadOnlySpan<byte> r = this.rBuf;
-        ReadOnlySpan<byte> g = this.rBuf;
-        ReadOnlySpan<byte> b = this.rBuf;
+        ReadOnlySpan<byte> g = this.gBuf;
+        ReadOnlySpan<byte> b = this.bBuf;
         Span<Rgb24> rgb = this.rgbBuf;
         SimdUtils.HwIntrinsics.PackFromRgbPlanesReduce(ref r, ref g, ref b, ref rgb);
     }
@@ -251,8 +261,8 @@ public unsafe class PixelConversion_PackFromRgbPlanes
     public void Rgba32_Avx2_Bytes()
     {
         ReadOnlySpan<byte> r = this.rBuf;
-        ReadOnlySpan<byte> g = this.rBuf;
-        ReadOnlySpan<byte> b = this.rBuf;
+        ReadOnlySpan<byte> g = this.gBuf;
+        ReadOnlySpan<byte> b = this.bBuf;
         Span<Rgba32> rgb = this.rgbaBuf;
         SimdUtils.HwIntrinsics.PackFromRgbPlanesReduce(ref r, ref g, ref b, ref rgb);
     }
@@ -269,21 +279,24 @@ public unsafe class PixelConversion_PackFromRgbPlanes
     }
 #pragma warning restore
 
-    /* Results 08.12.2026
-BenchmarkDotNet v0.15.8, Windows 11 (10.0.26300.10075)
-AMD RYZEN AI MAX+ 395 w/ Radeon 8060S 3.00GHz, 1 CPU, 32 logical and 16 physical cores
-.NET SDK 11.0.100
-  [Host]     : .NET 10.0.15 (10.0.15, 10.0.1526.53008), X64 RyuJIT x86-64-v4
-  DefaultJob : .NET 10.0.15 (10.0.15, 10.0.1526.53008), X64 RyuJIT x86-64-v4
+    /* Results 17.12.2026
+    BenchmarkDotNet v0.15.8, Windows 11 (10.0.26300.10253)
+    AMD RYZEN AI MAX+ 395 w/ Radeon 8060S 3.00GHz, 1 CPU, 32 logical and 16 physical cores
+    .NET SDK 11.0.101
+      [Host]     : .NET 10.0.16 (10.0.16, 10.0.1626.57010), X64 RyuJIT x86-64-v4
+      Job-OSLCDH : .NET 10.0.16 (10.0.16, 10.0.1626.57010), X64 RyuJIT x86-64-v4
 
-| Method                           | Count | Mean      | Error    | StdDev   | Ratio | RatioSD |
-|--------------------------------- |------ |----------:|---------:|---------:|------:|--------:|
-| Rgb24_Scalar_PerElement_Span     | 1024  | 358.73 ns | 3.734 ns | 3.493 ns |  3.40 |    0.04 |
-| Rgb24_Scalar_PerElement_Unsafe   | 1024  | 390.81 ns | 2.642 ns | 2.206 ns |  3.71 |    0.03 |
-| Rgb24_Scalar_PerElement_Batched8 | 1024  | 343.60 ns | 2.530 ns | 2.243 ns |  3.26 |    0.03 |
-| Rgb24_Scalar_PerElement_Batched4 | 1024  | 325.56 ns | 0.709 ns | 0.554 ns |  3.09 |    0.02 |
-| Rgba32_Avx2_Float                | 1024  | 105.47 ns | 0.682 ns | 0.570 ns |  1.00 |    0.01 |
-| Rgb24_Avx2_Bytes                 | 1024  |  42.92 ns | 0.351 ns | 0.311 ns |  0.41 |    0.00 |
-| Rgba32_Avx2_Bytes                | 1024  |  26.62 ns | 0.138 ns | 0.129 ns |  0.25 |    0.00 |
-*/
+    IterationCount=5  IterationTime=150ms  LaunchCount=1
+    WarmupCount=3
+
+    | Method                           | Mean      | Error      | StdDev    | Allocated |
+    |--------------------------------- |----------:|-----------:|----------:|----------:|
+    | Rgb24_Scalar_PerElement_Span     | 374.59 ns |  56.161 ns | 14.585 ns |         - |
+    | Rgb24_Scalar_PerElement_Unsafe   | 400.85 ns |  33.807 ns |  5.232 ns |         - |
+    | Rgb24_Scalar_PerElement_Batched8 | 340.54 ns |  10.590 ns |  1.639 ns |         - |
+    | Rgb24_Scalar_PerElement_Batched4 | 444.52 ns | 338.057 ns | 87.792 ns |         - |
+    | Rgba32_Avx2_Float                | 113.45 ns |  32.567 ns |  8.457 ns |         - |
+    | Rgb24_Avx2_Bytes                 |  45.22 ns |  11.359 ns |  1.758 ns |         - |
+    | Rgba32_Avx2_Bytes                |  27.83 ns |   5.290 ns |  1.374 ns |         - |
+    */
 }

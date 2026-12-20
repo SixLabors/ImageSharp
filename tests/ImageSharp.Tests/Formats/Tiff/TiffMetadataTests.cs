@@ -80,6 +80,28 @@ public class TiffMetadataTests
     }
 
     [Fact]
+    public void IncomingAlphaFirstLayoutStoresAlphaPrecisionLast()
+    {
+        // Use four bytes of storage for a packed A2R10G10B10 layout.
+        // Equal component widths would hide an incorrect sample order.
+        PixelTypeInfo pixelType = new(32)
+        {
+            ColorType = PixelColorType.RGB | PixelColorType.Alpha,
+            AlphaRepresentation = PixelAlphaRepresentation.Unassociated,
+            ComponentInfo = PixelComponentInfo.Create<Byte4>(
+                (PixelColorType.Alpha, 2),
+                (PixelColorType.Red, 10),
+                (PixelColorType.Green, 10),
+                (PixelColorType.Blue, 10))
+        };
+
+        TiffFrameMetadata frame = TiffFrameMetadata.FromFormatConnectingFrameMetadata(new FormatConnectingFrameMetadata { PixelTypeInfo = pixelType });
+
+        Assert.Equal(new TiffBitsPerSample(10, 10, 10, 2), frame.BitsPerSample);
+        Assert.Equal(TiffExtraSampleType.UnassociatedAlphaData, frame.ExtraSampleType);
+    }
+
+    [Fact]
     public void IncomingSingleChannelGrayscaleRetainsPrecision()
     {
         PixelTypeInfo pixelType = new(16)
@@ -163,7 +185,7 @@ public class TiffMetadataTests
             SampleFormat = TiffSampleFormat.Float
         };
 
-        TiffMetadata clone = (TiffMetadata)meta.DeepClone();
+        TiffMetadata clone = meta.DeepClone();
 
         clone.ByteOrder = ByteOrder.LittleEndian;
         clone.FormatType = TiffFormatType.Default;
@@ -250,10 +272,10 @@ public class TiffMetadataTests
     {
         using Image<TPixel> image = provider.GetImage(TiffDecoder.Instance);
         TiffFrameMetadata meta = image.Frames.RootFrame.Metadata.GetTiffMetadata();
-        TiffFrameMetadata cloneSameAsSampleMetaData = (TiffFrameMetadata)meta.DeepClone();
+        TiffFrameMetadata cloneSameAsSampleMetaData = meta.DeepClone();
         VerifyExpectedTiffFrameMetaDataIsPresent(cloneSameAsSampleMetaData);
 
-        TiffFrameMetadata clone = (TiffFrameMetadata)meta.DeepClone();
+        TiffFrameMetadata clone = meta.DeepClone();
 
         clone.BitsPerPixel = TiffBitsPerPixel.Bit8;
         clone.Compression = TiffCompression.None;

@@ -63,8 +63,10 @@ internal sealed class TiffPaletteWriter<TPixel> : TiffBaseColorWriter<TPixel>
         this.maxColors = this.BitsPerPixel == 4 ? 16 : 256;
         this.colorPaletteSize = this.maxColors * 3;
         this.colorPaletteBytes = this.colorPaletteSize * 2;
+
+        // The quantizer uses the caller's processing options. Only the final palette contains encoded samples.
         using IQuantizer<TPixel> frameQuantizer = quantizer.CreatePixelSpecificQuantizer<TPixel>(
-            this.Configuration,
+            configuration,
             new QuantizerOptions
             {
                 MaxColors = this.maxColors,
@@ -124,7 +126,7 @@ internal sealed class TiffPaletteWriter<TPixel> : TiffBaseColorWriter<TPixel>
         Span<Rgb48> quantizedColorRgb48 = MemoryMarshal.Cast<byte, Rgb48>(colorPalette[..quantizedColorBytes]);
         if (converter is null)
         {
-            PixelOperations<TPixel>.Instance.ToRgb48(this.Configuration, quantizedColors, quantizedColorRgb48);
+            PixelOperations<TPixel>.Instance.To(this.Configuration, quantizedColors, quantizedColorRgb48);
         }
         else
         {
@@ -133,7 +135,11 @@ internal sealed class TiffPaletteWriter<TPixel> : TiffBaseColorWriter<TPixel>
             using IMemoryOwner<Vector4> owner = this.MemoryAllocator.Allocate<Vector4>(quantizedColors.Length);
             Span<Vector4> vectors = owner.GetSpan();
             converter.Convert(this.Configuration, quantizedColors, vectors);
-            PixelOperations<Rgb48>.Instance.FromUnassociatedScaledVector4Destructive(this.Configuration, vectors, quantizedColorRgb48);
+            PixelOperations<Rgb48>.Instance.FromVector4WithoutCompanding(
+                this.Configuration,
+                vectors,
+                quantizedColorRgb48,
+                PixelVectorRepresentation.UnassociatedNormalized);
         }
 
         // ColorMap reserves the full 16 or 256 entries per channel. Leave unused entries zero in the new array.

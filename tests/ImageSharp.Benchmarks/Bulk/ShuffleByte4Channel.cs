@@ -2,6 +2,7 @@
 // Licensed under the Six Labors Split License.
 
 using BenchmarkDotNet.Attributes;
+using SixLabors.ImageSharp.Common.Helpers.Shuffle;
 
 namespace SixLabors.ImageSharp.Benchmarks.Bulk;
 

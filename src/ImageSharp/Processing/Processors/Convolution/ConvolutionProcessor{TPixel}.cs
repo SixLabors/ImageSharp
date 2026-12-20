@@ -3,9 +3,7 @@
 
 using System.Buffers;
 using System.Numerics;
-using System.Numerics.Tensors;
 using System.Runtime.CompilerServices;
-using System.Runtime.InteropServices;
 using SixLabors.ImageSharp.Advanced;
 using SixLabors.ImageSharp.Memory;
 using SixLabors.ImageSharp.PixelFormats;
@@ -74,6 +72,9 @@ internal class ConvolutionProcessor<TPixel> : ImageProcessor<TPixel>
     /// </summary>
     public bool PreserveAlpha { get; }
 
+    /// <inheritdoc cref="ConvolutionProcessor.ClampOutput"/>
+    public bool ClampOutput { get; init; }
+
     /// <summary>
     /// Gets the <see cref="BorderWrappingMode"/> to use when mapping pixels outside the border in the X direction.
     /// </summary>
@@ -108,6 +109,7 @@ internal class ConvolutionProcessor<TPixel> : ImageProcessor<TPixel>
             this.Anchor.Y,
             this.Bias,
             this.PreserveAlpha,
+            this.ClampOutput,
             this.BorderWrapModeX,
             this.BorderWrapModeY);
 
@@ -135,6 +137,7 @@ internal class ConvolutionProcessor<TPixel> : ImageProcessor<TPixel>
         private readonly int anchorY;
         private readonly float bias;
         private readonly bool preserveAlpha;
+        private readonly bool clampOutput;
         private readonly BorderWrappingMode borderWrapModeX;
         private readonly BorderWrappingMode borderWrapModeY;
 
@@ -152,6 +155,7 @@ internal class ConvolutionProcessor<TPixel> : ImageProcessor<TPixel>
         /// <param name="anchorY">The zero-based vertical kernel anchor.</param>
         /// <param name="bias">The scalar bias added before packing.</param>
         /// <param name="preserveAlpha">Whether to preserve the original alpha channel.</param>
+        /// <param name="clampOutput">Whether to limit the output to the standard color range.</param>
         /// <param name="borderWrapModeX">The horizontal border wrapping mode.</param>
         /// <param name="borderWrapModeY">The vertical border wrapping mode.</param>
         [MethodImpl(InliningOptions.ShortMethod)]
@@ -167,6 +171,7 @@ internal class ConvolutionProcessor<TPixel> : ImageProcessor<TPixel>
             int anchorY,
             float bias,
             bool preserveAlpha,
+            bool clampOutput,
             BorderWrappingMode borderWrapModeX,
             BorderWrappingMode borderWrapModeY)
         {
@@ -181,6 +186,7 @@ internal class ConvolutionProcessor<TPixel> : ImageProcessor<TPixel>
             this.anchorY = anchorY;
             this.bias = bias;
             this.preserveAlpha = preserveAlpha;
+            this.clampOutput = clampOutput;
             this.borderWrapModeX = borderWrapModeX;
             this.borderWrapModeY = borderWrapModeY;
         }
@@ -240,31 +246,16 @@ internal class ConvolutionProcessor<TPixel> : ImageProcessor<TPixel>
                     tapWeights,
                     targetRow);
 
-                if (this.bias != 0F)
-                {
-                    if (this.preserveAlpha)
-                    {
-                        Span<float> targetFloats = MemoryMarshal.Cast<Vector4, float>(targetRow);
-                        TensorPrimitives.Add(targetFloats, this.bias, targetFloats);
-                    }
-                    else
-                    {
-                        ConvolutionOperators.AddBiasAndClampAlpha(targetRow, this.bias);
-                    }
-                }
-
                 Span<TPixel> pixelRow = this.targetPixels.DangerousGetRowSpan(localY);
-
-                if (this.preserveAlpha)
-                {
-                    // Ring slot anchorY already holds the converted unassociated source row for localY.
-                    ConvolutionOperators.RestoreAlpha(targetRow, ring.GetAnchorRow(this.anchorY));
-                    PixelOperations<TPixel>.Instance.FromUnassociatedScaledVector4Destructive(this.configuration, targetRow, pixelRow);
-                }
-                else
-                {
-                    PixelOperations<TPixel>.Instance.FromAssociatedScaledVector4Destructive(this.configuration, targetRow, pixelRow);
-                }
+                ReadOnlySpan<Vector4> original = this.preserveAlpha ? ring.GetAnchorRow(this.anchorY) : default;
+                ConvolutionOperators.StoreRow(
+                    this.configuration,
+                    targetRow,
+                    original,
+                    pixelRow,
+                    this.bias,
+                    this.preserveAlpha,
+                    this.clampOutput);
             }
         }
     }

@@ -105,7 +105,7 @@ internal readonly ref struct ConvolutionRowRingBuffer
     /// <param name="bounds">The processing rectangle in frame coordinates.</param>
     /// <param name="localY">The zero-based output row index within <paramref name="bounds"/>.</param>
     /// <param name="anchorY">The vertical kernel anchor index.</param>
-    /// <param name="preserveAlpha">Whether to convert to unassociated (<see langword="true"/>) or associated (<see langword="false"/>) scaled vectors.</param>
+    /// <param name="preserveAlpha">Whether the filter keeps the original alpha and uses straight RGB. Otherwise, it uses associated RGB.</param>
     /// <param name="borderWrapModeX">The horizontal border wrapping mode.</param>
     /// <param name="borderWrapModeY">The vertical border wrapping mode.</param>
     public void PopulateRow<TPixel>(
@@ -144,11 +144,11 @@ internal readonly ref struct ConvolutionRowRingBuffer
 
                     if (preserveAlpha)
                     {
-                        PixelOperations<TPixel>.Instance.ToUnassociatedScaledVector4(configuration, sourceRow, interior);
+                        PixelOperations<TPixel>.Instance.ToVector4(configuration, sourceRow, interior, PixelVectorRepresentation.UnassociatedNormalized);
                     }
                     else
                     {
-                        PixelOperations<TPixel>.Instance.ToAssociatedScaledVector4(configuration, sourceRow, interior);
+                        PixelOperations<TPixel>.Instance.ToVector4(configuration, sourceRow, interior, PixelVectorRepresentation.AssociatedNormalized);
                     }
 
                     ConvolutionBorder.FillHorizontalPadding(paddedRow, this.width, this.leftPad, this.rightPad, borderWrapModeX);

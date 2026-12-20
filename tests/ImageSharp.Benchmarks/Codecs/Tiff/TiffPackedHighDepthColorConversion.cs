@@ -101,6 +101,7 @@ public class TiffPackedHighDepthColorConversion
     [BenchmarkCategory("RGB24")]
     public RgbaVector ScalarRgb24()
     {
+        Configuration configuration = this.destination.Configuration;
         Span<RgbaVector> row = this.destination.Frames.RootFrame.PixelBuffer.DangerousGetRowSpan(0);
 
         for (int i = 0; i < Length; i++)
@@ -109,7 +110,8 @@ public class TiffPackedHighDepthColorConversion
             uint red = TiffUtilities.ConvertToUInt24BigEndian(this.rgb24.AsSpan(offset));
             uint green = TiffUtilities.ConvertToUInt24BigEndian(this.rgb24.AsSpan(offset + 3));
             uint blue = TiffUtilities.ConvertToUInt24BigEndian(this.rgb24.AsSpan(offset + 6));
-            row[i] = RgbaVector.FromUnassociatedScaledVector4(new Vector4(red * Scale24, green * Scale24, blue * Scale24, 1F));
+            row[i] = PixelOperations<RgbaVector>.Instance.FromVector4WithoutCompanding(
+                configuration, new Vector4(red * Scale24, green * Scale24, blue * Scale24, 1F), PixelVectorRepresentation.UnassociatedNormalized);
         }
 
         return row[^1];
@@ -135,6 +137,7 @@ public class TiffPackedHighDepthColorConversion
     [BenchmarkCategory("RGBA24")]
     public RgbaVector ScalarRgba24()
     {
+        Configuration configuration = this.destination.Configuration;
         Span<RgbaVector> row = this.destination.Frames.RootFrame.PixelBuffer.DangerousGetRowSpan(0);
 
         for (int i = 0; i < Length; i++)
@@ -144,7 +147,8 @@ public class TiffPackedHighDepthColorConversion
             uint green = TiffUtilities.ConvertToUInt24BigEndian(this.rgba24.AsSpan(offset + 3));
             uint blue = TiffUtilities.ConvertToUInt24BigEndian(this.rgba24.AsSpan(offset + 6));
             uint alpha = TiffUtilities.ConvertToUInt24BigEndian(this.rgba24.AsSpan(offset + 9));
-            row[i] = RgbaVector.FromUnassociatedScaledVector4(new Vector4(red * Scale24, green * Scale24, blue * Scale24, alpha * Scale24));
+            row[i] = PixelOperations<RgbaVector>.Instance.FromVector4WithoutCompanding(
+                configuration, new Vector4(red * Scale24, green * Scale24, blue * Scale24, alpha * Scale24), PixelVectorRepresentation.UnassociatedNormalized);
         }
 
         return row[^1];
@@ -170,6 +174,7 @@ public class TiffPackedHighDepthColorConversion
     [BenchmarkCategory("RGB32")]
     public RgbaVector ScalarRgb32()
     {
+        Configuration configuration = this.destination.Configuration;
         Span<RgbaVector> row = this.destination.Frames.RootFrame.PixelBuffer.DangerousGetRowSpan(0);
 
         for (int i = 0; i < Length; i++)
@@ -178,7 +183,8 @@ public class TiffPackedHighDepthColorConversion
             uint red = BinaryPrimitives.ReadUInt32BigEndian(this.rgb32.AsSpan(offset));
             uint green = BinaryPrimitives.ReadUInt32BigEndian(this.rgb32.AsSpan(offset + 4));
             uint blue = BinaryPrimitives.ReadUInt32BigEndian(this.rgb32.AsSpan(offset + 8));
-            row[i] = RgbaVector.FromUnassociatedScaledVector4(new Vector4(red * Scale32, green * Scale32, blue * Scale32, 1F));
+            row[i] = PixelOperations<RgbaVector>.Instance.FromVector4WithoutCompanding(
+                configuration, new Vector4(red * Scale32, green * Scale32, blue * Scale32, 1F), PixelVectorRepresentation.UnassociatedNormalized);
         }
 
         return row[^1];
@@ -204,6 +210,7 @@ public class TiffPackedHighDepthColorConversion
     [BenchmarkCategory("RGBA32")]
     public RgbaVector ScalarRgba32()
     {
+        Configuration configuration = this.destination.Configuration;
         Span<RgbaVector> row = this.destination.Frames.RootFrame.PixelBuffer.DangerousGetRowSpan(0);
 
         for (int i = 0; i < Length; i++)
@@ -213,7 +220,8 @@ public class TiffPackedHighDepthColorConversion
             uint green = BinaryPrimitives.ReadUInt32BigEndian(this.rgba32.AsSpan(offset + 4));
             uint blue = BinaryPrimitives.ReadUInt32BigEndian(this.rgba32.AsSpan(offset + 8));
             uint alpha = BinaryPrimitives.ReadUInt32BigEndian(this.rgba32.AsSpan(offset + 12));
-            row[i] = RgbaVector.FromUnassociatedScaledVector4(new Vector4(red * Scale32, green * Scale32, blue * Scale32, alpha * Scale32));
+            row[i] = PixelOperations<RgbaVector>.Instance.FromVector4WithoutCompanding(
+                configuration, new Vector4(red * Scale32, green * Scale32, blue * Scale32, alpha * Scale32), PixelVectorRepresentation.UnassociatedNormalized);
         }
 
         return row[^1];

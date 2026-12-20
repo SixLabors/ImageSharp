@@ -389,14 +389,14 @@ internal sealed class WebpLosslessDecoder
                 Span<TPixel> pixelRow = pixels.DangerousGetRowSpan(firstRow + y)[..width];
                 if (colorProfileConverter is null)
                 {
-                    pixelOperations.FromBgra32(this.configuration, source, pixelRow);
+                    pixelOperations.From(this.configuration, source, pixelRow);
                 }
                 else
                 {
                     // ICC transforms straight vectors. The vectors are straight RGBA, so TPixel applies its own alpha representation.
                     Span<Vector4> row = vectors[..width];
                     colorConverter.ConvertToRgb(source, colorProfileConverter, row);
-                    pixelOperations.FromUnassociatedScaledVector4Destructive(this.configuration, row, pixelRow);
+                    pixelOperations.FromVector4WithoutCompanding(this.configuration, row, pixelRow, PixelVectorRepresentation.UnassociatedNormalized);
                 }
             }
         }
@@ -692,7 +692,7 @@ internal sealed class WebpLosslessDecoder
             // The group index of a tile is in the red and green bytes of its value. The group count is the largest index plus one.
             TensorPrimitives.ShiftRightLogical(huffmanImageSpan, 8, huffmanImageSpan);
             TensorPrimitives.BitwiseAnd(huffmanImageSpan, 0xffffu, huffmanImageSpan);
-            int numHTreeGroupsMax = (int)TensorPrimitives.Max<uint>(huffmanImageSpan) + 1;
+            int numHTreeGroupsMax = (int)TensorPrimitives.Max(huffmanImageSpan) + 1;
             decoder.Metadata.HuffmanImage = huffmanImage;
 
             // A stream can name up to 65536 groups with one tile. Thus, when the largest index is large, or larger than the tile count, the
@@ -848,7 +848,7 @@ internal sealed class WebpLosslessDecoder
 
                 if (j <= HuffmanIndex.Alpha)
                 {
-                    maxBits += TensorPrimitives.Max<int>(codeLengths[..alphabetSize]);
+                    maxBits += TensorPrimitives.Max(codeLengths[..alphabetSize]);
                 }
             }
 

@@ -63,7 +63,7 @@ public sealed class OrenNayarLightingModel : LightingModel, IEquatable<OrenNayar
         this.scaledA = (float)(this.DiffuseConstant * (1D - (0.5D * sigma2 / (sigma2 + 0.33D))));
         this.scaledB = (float)(this.DiffuseConstant * (0.45D * sigma2 / (sigma2 + 0.09D)));
 
-        Vector4 rgb = lightColor.ToScaledVector4(PixelAlphaRepresentation.Unassociated);
+        Vector4 rgb = lightColor.ToNormalizedVector4(PixelAlphaRepresentation.Unassociated);
         this.colorR = rgb.X;
         this.colorG = rgb.Y;
         this.colorB = rgb.Z;
@@ -147,6 +147,10 @@ public sealed class OrenNayarLightingModel : LightingModel, IEquatable<OrenNayar
 
         this.ShadeRough(normals, lights, destination);
     }
+
+    /// <inheritdoc />
+    protected internal override LightingModel ToLinearRgb()
+        => new OrenNayarLightingModel(ExpandLightColor(this.LightColor), this.DiffuseConstant, this.Roughness);
 
     /// <inheritdoc />
     public bool Equals(OrenNayarLightingModel? other)

@@ -70,7 +70,7 @@ public static partial class ProcessingExtensions
             Span<TPixel> sourceRow = sourceBuffer.DangerousGetRowSpan(startY).Slice(startX, tempSpan.Length);
             Span<ulong> destRow = intImage.DangerousGetRowSpan(0);
 
-            PixelOperations<TPixel>.Instance.ToL8(configuration, sourceRow, tempSpan);
+            PixelOperations<TPixel>.Instance.To(configuration, sourceRow, tempSpan);
 
             // First row
             for (int x = 0; x < tempSpan.Length; x++)
@@ -87,7 +87,7 @@ public static partial class ProcessingExtensions
                 sourceRow = sourceBuffer.DangerousGetRowSpan(y + startY).Slice(startX, tempSpan.Length);
                 destRow = intImage.DangerousGetRowSpan(y);
 
-                PixelOperations<TPixel>.Instance.ToL8(configuration, sourceRow, tempSpan);
+                PixelOperations<TPixel>.Instance.To(configuration, sourceRow, tempSpan);
 
                 // Process first column
                 sumX0 = tempSpan[0].PackedValue;

@@ -23,7 +23,7 @@ public class TestFormat : IImageFormatConfigurationModule, IImageFormat
 
     public TestFormat()
     {
-        this.Encoder = new TestEncoder(this);
+        this.Encoder = new TestEncoder();
         this.Decoder = new TestDecoder(this);
     }
 
@@ -128,7 +128,7 @@ public class TestFormat : IImageFormatConfigurationModule, IImageFormat
     public void Configure(Configuration configuration)
     {
         configuration.ImageFormatsManager.AddImageFormatDetector(new TestHeader(this));
-        configuration.ImageFormatsManager.SetEncoder(this, new TestEncoder(this));
+        configuration.ImageFormatsManager.SetEncoder(this, new TestEncoder());
         configuration.ImageFormatsManager.SetDecoder(this, new TestDecoder(this));
     }
 
@@ -244,10 +244,6 @@ public class TestFormat : IImageFormatConfigurationModule, IImageFormat
 
     public class TestEncoder : IImageEncoder
     {
-        private readonly TestFormat testFormat;
-
-        public TestEncoder(TestFormat testFormat) => this.testFormat = testFormat;
-
         public bool SkipMetadata { get; init; }
 
         public void Encode<TPixel>(Image<TPixel> image, Stream stream)
@@ -263,92 +259,14 @@ public class TestFormat : IImageFormatConfigurationModule, IImageFormat
 
     public struct TestPixelForAgnosticDecode : IPixel<TestPixelForAgnosticDecode>
     {
-        /// <inheritdoc />
-        public static TestPixelForAgnosticDecode FromAbgr32P(Abgr32P source) => default;
-
-        /// <inheritdoc />
-        public static TestPixelForAgnosticDecode FromArgb32P(Argb32P source) => default;
-
-        /// <inheritdoc />
-        public static TestPixelForAgnosticDecode FromBgra32P(Bgra32P source) => default;
-
-        /// <inheritdoc />
-        public static TestPixelForAgnosticDecode FromRgba32P(Rgba32P source) => default;
-
-        /// <inheritdoc />
-        public readonly Rgba32P ToRgba32P() => default;
-
-        public readonly Rgba32 ToRgba32() => default;
-
-        public readonly Vector4 ToScaledVector4() => default;
-
-        public readonly Vector4 ToVector4() => default;
-
-        /// <inheritdoc />
-        public readonly Vector4 ToUnassociatedScaledVector4() => default;
-
-        /// <inheritdoc />
-        public readonly Vector4 ToAssociatedScaledVector4() => default;
-
-        /// <inheritdoc />
-        public readonly Vector4 ToUnassociatedVector4() => default;
-
-        /// <inheritdoc />
-        public readonly Vector4 ToAssociatedVector4() => default;
-
         public static PixelTypeInfo GetPixelTypeInfo()
             => PixelTypeInfo.Create<TestPixelForAgnosticDecode>(
-                PixelComponentInfo.Create<TestPixelForAgnosticDecode>(2, 8, 8),
-                PixelColorType.Red | PixelColorType.Green,
+                PixelComponentInfo.Create<TestPixelForAgnosticDecode>((PixelColorType.Red, 8)),
+                PixelColorType.Red,
                 PixelColorRange.Sdr,
                 PixelAlphaRepresentation.None);
 
-        public static PixelOperations<TestPixelForAgnosticDecode> CreatePixelOperations() => new();
-
-        public static TestPixelForAgnosticDecode FromScaledVector4(Vector4 source) => default;
-
-        public static TestPixelForAgnosticDecode FromVector4(Vector4 source) => default;
-
-        /// <inheritdoc />
-        public static TestPixelForAgnosticDecode FromUnassociatedScaledVector4(Vector4 source) => default;
-
-        /// <inheritdoc />
-        public static TestPixelForAgnosticDecode FromAssociatedScaledVector4(Vector4 source) => default;
-
-        /// <inheritdoc />
-        public static TestPixelForAgnosticDecode FromUnassociatedVector4(Vector4 source) => default;
-
-        /// <inheritdoc />
-        public static TestPixelForAgnosticDecode FromAssociatedVector4(Vector4 source) => default;
-
-        public static TestPixelForAgnosticDecode FromAbgr32(Abgr32 source) => default;
-
-        public static TestPixelForAgnosticDecode FromArgb32(Argb32 source) => default;
-
-        public static TestPixelForAgnosticDecode FromBgra5551(Bgra5551 source) => default;
-
-        /// <inheritdoc />
-        public static TestPixelForAgnosticDecode FromBgr565(Bgr565 source) => default;
-
-        public static TestPixelForAgnosticDecode FromBgr24(Bgr24 source) => default;
-
-        public static TestPixelForAgnosticDecode FromBgra32(Bgra32 source) => default;
-
-        public static TestPixelForAgnosticDecode FromL8(L8 source) => default;
-
-        public static TestPixelForAgnosticDecode FromL16(L16 source) => default;
-
-        public static TestPixelForAgnosticDecode FromLa16(La16 source) => default;
-
-        public static TestPixelForAgnosticDecode FromLa32(La32 source) => default;
-
-        public static TestPixelForAgnosticDecode FromRgb24(Rgb24 source) => default;
-
-        public static TestPixelForAgnosticDecode FromRgba32(Rgba32 source) => default;
-
-        public static TestPixelForAgnosticDecode FromRgb48(Rgb48 source) => default;
-
-        public static TestPixelForAgnosticDecode FromRgba64(Rgba64 source) => default;
+        public static PixelOperations<TestPixelForAgnosticDecode> CreatePixelOperations() => new Operations();
 
         public bool Equals(TestPixelForAgnosticDecode other) => false;
 
@@ -380,5 +298,19 @@ public class TestFormat : IImageFormatConfigurationModule, IImageFormat
         /// <param name="right">The second value.</param>
         /// <returns>Always <see langword="true"/>.</returns>
         public static bool operator !=(TestPixelForAgnosticDecode left, TestPixelForAgnosticDecode right) => !left.Equals(right);
+
+        /// <summary>
+        /// Minimal pixel operations for <see cref="TestPixelForAgnosticDecode"/>.
+        /// </summary>
+        private sealed class Operations : PixelOperations<TestPixelForAgnosticDecode>
+        {
+            /// <inheritdoc />
+            protected override Vector4 Unpack(TestPixelForAgnosticDecode source)
+                => default;
+
+            /// <inheritdoc />
+            protected override TestPixelForAgnosticDecode Pack(Vector4 source)
+                => default;
+        }
     }
 }

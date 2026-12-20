@@ -4,6 +4,8 @@
 using System.Numerics;
 using System.Runtime.CompilerServices;
 using System.Runtime.Intrinsics;
+using SixLabors.ImageSharp.ColorProfiles.Companding;
+using SixLabors.ImageSharp.PixelFormats;
 
 namespace SixLabors.ImageSharp.Processing.Processors.Effects;
 
@@ -20,7 +22,8 @@ namespace SixLabors.ImageSharp.Processing.Processors.Effects;
 /// <see cref="SpecularLightingModel"/> creates transparent glossy highlights to layer over an image (and matches SVG <c>feSpecularLighting</c>).
 /// <see cref="BlinnPhongLightingModel"/> combines ambient fill, matte diffuse shading, and glossy highlights in one opaque pass.
 /// <see cref="OrenNayarLightingModel"/> models rough matte materials such as clay, plaster, stone, and cloth.
-/// Subclass this type to implement custom shading rules.
+/// A custom model can supply its own shading rules. With companding enabled, the processor calls
+/// <see cref="ToLinearRgb"/> and interprets the RGB output of that model as linear RGB.
 /// </para>
 /// </remarks>
 public abstract class LightingModel
@@ -56,6 +59,17 @@ public abstract class LightingModel
     }
 
     /// <summary>
+    /// Gets the model for shading in linear RGB.
+    /// </summary>
+    /// <remarks>
+    /// The processor calls this method once before it shades the image.
+    /// If the model uses encoded light colors, override this method to return a model with linear light colors.
+    /// Other processors can share the original model. Keep it unchanged.
+    /// </remarks>
+    /// <returns>A model that shades in linear RGB. The default returns this instance.</returns>
+    protected internal virtual LightingModel ToLinearRgb() => this;
+
+    /// <summary>
     /// Validates that <paramref name="lights"/> and <paramref name="destination"/> cover <paramref name="normals"/>.
     /// </summary>
     /// <param name="normals">The unit surface normal vectors.</param>
@@ -68,6 +82,17 @@ public abstract class LightingModel
     {
         Guard.IsTrue(lights.Length == normals.Length, nameof(lights), "Span lengths must match.");
         Guard.DestinationShouldNotBeTooShort(normals, destination, nameof(destination));
+    }
+
+    /// <summary>
+    /// Expands the light color once before the processor starts shading rows.
+    /// </summary>
+    /// <param name="color">The encoded light color.</param>
+    /// <returns>The light color with linear RGB and unchanged alpha.</returns>
+    private protected static Color ExpandLightColor(Color color)
+    {
+        Vector4 rgb = color.ToNormalizedVector4(PixelAlphaRepresentation.Unassociated);
+        return Color.FromNormalizedVector(SRgbCompanding.Expand(rgb));
     }
 
     /// <summary>

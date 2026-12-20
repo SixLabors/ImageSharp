@@ -114,8 +114,8 @@ public sealed unsafe class LibJxlReferenceEncoder : ImageEncoder
             info.num_extra_channels = 1;
             JxlExtraChannelMetadata extra = this.ExtraChannel?.Metadata;
             bool hasAlpha = extra is null || extra.Type == ExtraChannelType.Alpha;
-            info.alpha_bits = hasAlpha ? (uint)(extra?.BitDepth.BitsPerSample ?? this.BitDepth.BitsPerSample) : 0U;
-            info.alpha_exponent_bits = hasAlpha ? (uint)(extra?.BitDepth.ExponentBits ?? this.BitDepth.ExponentBits) : 0U;
+            info.alpha_bits = hasAlpha ? extra?.BitDepth.BitsPerSample ?? this.BitDepth.BitsPerSample : 0U;
+            info.alpha_exponent_bits = hasAlpha ? extra?.BitDepth.ExponentBits ?? this.BitDepth.ExponentBits : 0U;
             info.alpha_premultiplied = extra?.AlphaRepresentation == PixelAlphaRepresentation.Associated ? 1 : 0;
             info.have_animation = image.Frames.Count > 1 ? 1 : 0;
             info.uses_original_profile = this.Distance == 0 ? 1 : 0;
@@ -345,7 +345,12 @@ public sealed unsafe class LibJxlReferenceEncoder : ImageEncoder
 
             // Convert each source row once. RGB and alpha use separate native buffers with unchanged sample values.
             // Binary16 packing uses the same conversion as RgbaHalf; float32 packing copies the vector components.
-            PixelOperations<TPixel>.Instance.ToUnassociatedScaledVector4(frame.Configuration, source, row);
+            PixelOperations<TPixel>.Instance.ToVector4WithoutCompanding(
+                frame.Configuration,
+                source,
+                row,
+                PixelVectorRepresentation.UnassociatedNormalized);
+
             int start = y * frame.Width * 3;
             int alphaStart = y * frame.Width;
 

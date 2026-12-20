@@ -92,8 +92,8 @@ internal class RgbaPlanarTiffColor<TPixel> : TiffBasePlanarColorDecoder<TPixel>
                     // Slice every plane and the output to the final group's actual pixel count.
                     int count = Math.Min(width - x, packedBlock.Length);
 
-                    // SIMD interleaves R, G, B, and A into native RGBA bytes. PixelOperations then interprets
-                    // the stored alpha association and packs the requested destination pixel type in bulk.
+                    // The interleaver copies the four planes into RGBA order. The bytes retain the alpha
+                    // representation from the TIFF tag.
                     TiffNativeColorConverter<TiffPlanar8NativeSource, TiffRgba32Store, byte>.Convert(
                         red.Slice(offset + x, count),
                         green.Slice(offset + x, count),
@@ -103,8 +103,15 @@ internal class RgbaPlanarTiffColor<TPixel> : TiffBasePlanarColorDecoder<TPixel>
                         source,
                         store);
 
+                    // The Rgba32 view and the unassociated option scale the bytes without a second multiplication
+                    // by alpha. The TIFF tag selects the interpretation for the destination or the ICC converter.
                     Span<Vector4> vectors = this.GetColorBlock(vectorBlock, x, count);
-                    PixelOperations<Rgba32>.Instance.ToUnassociatedScaledVector4(this.configuration, packedBlock[..count], vectors);
+                    PixelOperations<Rgba32>.Instance.ToVector4WithoutCompanding(
+                        this.configuration,
+                        packedBlock[..count],
+                        vectors,
+                        PixelVectorRepresentation.UnassociatedNormalized);
+
                     this.StoreColorVectors(this.configuration, vectors, pixelRow.Slice(x, count), alphaRepresentation);
                 }
 

@@ -9,6 +9,7 @@ namespace SixLabors.ImageSharp.Processing;
 /// Defines Gaussian blurring extensions to apply on an <see cref="Image"/>
 /// using Mutate/Clone.
 /// </summary>
+/// <remarks>Gaussian blur limits each axis to a sigma of 532 pixels and a radius of 1,596 pixels.</remarks>
 public static class GaussianBlurExtensions
 {
     /// <summary>

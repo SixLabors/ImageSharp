@@ -1,8 +1,8 @@
 // Copyright (c) Six Labors.
 // Licensed under the Six Labors Split License.
 
-using System;
 using System.Numerics;
+using System.Runtime.InteropServices;
 using SixLabors.ImageSharp.Formats.Heif;
 using SixLabors.ImageSharp.Formats.Heif.Av1;
 using SixLabors.ImageSharp.Formats.Heif.Av1.Color;
@@ -269,7 +269,7 @@ public class Av1YuvConverterTests
         Random rnd = new(42);
         Span<byte> input = new byte[sampleCount * 3];
         CreateTestData(rnd, input);
-        PixelOperations<Rgb24>.Instance.FromBgr24Bytes(Configuration.Default, input, memory.Span, image.Width);
+        PixelOperations<Rgb24>.Instance.From(Configuration.Default, MemoryMarshal.Cast<byte, Bgr24>(input)[..image.Width], memory.Span);
         ObuSequenceHeader sequenceHeader = CreateSequenceHeader(image.Width, image.Height);
         using Av1FrameBuffer<byte> frameBuffer = new(Configuration.Default, sequenceHeader, Av1ColorFormat.Yuv444, false);
 
@@ -601,7 +601,10 @@ public class Av1YuvConverterTests
                 for (int x = 0; x < sourceWidth; x++)
                 {
                     sourceRow[x] = (ushort)(((x * 223) + (y * 151)) & maximum);
-                    expectedRow[x] = L16.FromScaledVector4(new Vector4((float)sourceRow[x] / maximum));
+                    expectedRow[x] = PixelOperations<L16>.Instance.FromVector4(
+                        Configuration.Default,
+                        new Vector4((float)sourceRow[x] / maximum),
+                        PixelVectorRepresentation.Normalized);
                 }
             }
 
@@ -658,7 +661,10 @@ public class Av1YuvConverterTests
             for (int x = 0; x < sourceWidth; x++)
             {
                 sourceRow[x] = (ushort)(((x * 277) + (y * 193)) & 4095);
-                expectedRow[x] = L16.FromScaledVector4(new Vector4(sourceRow[x] / 4095F));
+                expectedRow[x] = PixelOperations<L16>.Instance.FromVector4(
+                    Configuration.Default,
+                    new Vector4(sourceRow[x] / 4095F),
+                    PixelVectorRepresentation.Normalized);
             }
         }
 

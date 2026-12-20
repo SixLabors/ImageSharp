@@ -11,8 +11,14 @@ namespace SixLabors.ImageSharp.Processing.Processors.Convolution;
 /// <summary>
 /// Applies a median filter.
 /// </summary>
+/// <remarks>The processor limits the radius to 31 pixels.</remarks>
 public sealed class MedianBlurProcessor : IImageProcessor
 {
+    /// <summary>
+    /// The largest window is 63 by 63 pixels. Four channels of float samples fit in 64 KiB per worker.
+    /// </summary>
+    private const int MaximumRadius = 31;
+
     /// <summary>
     /// Initializes a new instance of the <see cref="MedianBlurProcessor"/> class.
     /// </summary>
@@ -36,11 +42,9 @@ public sealed class MedianBlurProcessor : IImageProcessor
         BorderWrappingMode borderWrapModeX,
         BorderWrappingMode borderWrapModeY)
     {
-        // (2 * 11584 + 1)^2 * 4 = 2,147,210,244 <= int.MaxValue so window sample and channel counts stay in int range.
-        const int maxRadius = 11584;
-        Guard.MustBeBetweenOrEqualTo(radius, 0, maxRadius, nameof(radius));
+        Guard.MustBeGreaterThanOrEqualTo(radius, 0, nameof(radius));
 
-        this.Radius = radius;
+        this.Radius = Math.Min(radius, MaximumRadius);
         this.PreserveAlpha = preserveAlpha;
         this.BorderWrapModeX = borderWrapModeX;
         this.BorderWrapModeY = borderWrapModeY;

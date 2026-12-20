@@ -8,6 +8,7 @@ namespace SixLabors.ImageSharp.Processing;
 /// <summary>
 /// Adds bokeh blurring extensions to the <see cref="Image{TPixel}"/> type.
 /// </summary>
+/// <remarks>Bokeh blur limits the radius to 1,596 pixels.</remarks>
 public static class BokehBlurExtensions
 {
     /// <summary>

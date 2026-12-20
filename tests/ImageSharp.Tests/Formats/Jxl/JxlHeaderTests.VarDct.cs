@@ -66,7 +66,7 @@ public partial class JxlHeaderTests
         Assert.Single(image.Frames);
         foreach ((int x, int y, uint r, uint g, uint b, uint a) in NativeVarDctGroupPoints(file))
         {
-            Vector4 actual = image[x, y].ToVector4();
+            Vector4 actual = PixelOperations<RgbaVector>.Instance.ToVector4(Configuration.Default, image[x, y], PixelVectorRepresentation.Native);
             Vector4 expected = new(
                 BitConverter.UInt32BitsToSingle(r),
                 BitConverter.UInt32BitsToSingle(g),
@@ -327,7 +327,7 @@ public partial class JxlHeaderTests
                 ReadOnlySpan<RgbaVector> row = image.Frames.RootFrame.PixelBuffer.DangerousGetRowSpan(y);
                 foreach (RgbaVector pixel in row)
                 {
-                    Vector4 actual = pixel.ToVector4();
+                    Vector4 actual = PixelOperations<RgbaVector>.Instance.ToVector4(Configuration.Default, pixel, PixelVectorRepresentation.Native);
                     for (int component = 0; component < 3; component++, sample++)
                     {
                         float reference = BitConverter.UInt32BitsToSingle(expected[isSquare ? component : sample]);

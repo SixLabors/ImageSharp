@@ -13,7 +13,7 @@ public class OilPaint
     [Benchmark]
     public void DoOilPaint()
     {
-        using Image<RgbaVector> image = new(1920, 1200, new RgbaVector(127, 191, 255));
+        using Image<RgbaVector> image = new(1920, 1200, new RgbaVector { R = 127, G = 191, B = 255, A = 1F });
         image.Mutate(ctx => ctx.OilPaint());
     }
 }

@@ -11,12 +11,6 @@ public class PorterDuffFunctionsTestsTPixel
 {
     private const int BulkBlendCount = 4;
 
-    private static Span<T> AsSpan<T>(T value)
-        where T : struct
-    {
-        return new Span<T>([value]);
-    }
-
     private static T[] CreateFilledArray<T>(T value)
     {
         T[] values = new T[BulkBlendCount];
@@ -37,8 +31,11 @@ public class PorterDuffFunctionsTestsTPixel
     public void NormalBlendFunction<TPixel>(TestPixel<TPixel> back, TestPixel<TPixel> source, float amount, TestPixel<TPixel> expected)
         where TPixel : unmanaged, IPixel<TPixel>
     {
-        TPixel actual = PorterDuffFunctions.NormalSrcOver(back.AsPixel(), source.AsPixel(), amount);
-        Assert.Equal(expected.AsPixel().ToVector4(), actual.ToVector4(), ApproximateFloatComparer.FromPrecision(2));
+        TPixel actual = DefaultPixelBlenders<TPixel>.NormalSrcOver.Blend(Configuration, back.AsPixel(), source.AsPixel(), amount);
+        Assert.Equal(
+            PixelOperations<TPixel>.Instance.ToVector4(Configuration.Default, expected.AsPixel(), PixelVectorRepresentation.Native),
+            PixelOperations<TPixel>.Instance.ToVector4(Configuration.Default, actual, PixelVectorRepresentation.Native),
+            ApproximateFloatComparer.FromPrecision(2));
     }
 
     [Theory]
@@ -47,7 +44,10 @@ public class PorterDuffFunctionsTestsTPixel
         where TPixel : unmanaged, IPixel<TPixel>
     {
         TPixel actual = DefaultPixelBlenders<TPixel>.NormalSrcOver.Blend(back.AsPixel(), source.AsPixel(), amount);
-        Assert.Equal(expected.AsPixel().ToVector4(), actual.ToVector4(), ApproximateFloatComparer.FromPrecision(2));
+        Assert.Equal(
+            PixelOperations<TPixel>.Instance.ToVector4(Configuration.Default, expected.AsPixel(), PixelVectorRepresentation.Native),
+            PixelOperations<TPixel>.Instance.ToVector4(Configuration.Default, actual, PixelVectorRepresentation.Native),
+            ApproximateFloatComparer.FromPrecision(2));
     }
 
     [Theory]
@@ -62,7 +62,10 @@ public class PorterDuffFunctionsTestsTPixel
         TPixel expectedPixel = expected.AsPixel();
         foreach (TPixel pixel in dest)
         {
-            Assert.Equal(expectedPixel.ToVector4(), pixel.ToVector4(), ApproximateFloatComparer.FromPrecision(2));
+            Assert.Equal(
+                PixelOperations<TPixel>.Instance.ToVector4(Configuration.Default, expectedPixel, PixelVectorRepresentation.Native),
+                PixelOperations<TPixel>.Instance.ToVector4(Configuration.Default, pixel, PixelVectorRepresentation.Native),
+                ApproximateFloatComparer.FromPrecision(2));
         }
     }
 
@@ -83,8 +86,11 @@ public class PorterDuffFunctionsTestsTPixel
     public void MultiplyFunction<TPixel>(TestPixel<TPixel> back, TestPixel<TPixel> source, float amount, TestPixel<TPixel> expected)
         where TPixel : unmanaged, IPixel<TPixel>
     {
-        TPixel actual = PorterDuffFunctions.MultiplySrcOver(back.AsPixel(), source.AsPixel(), amount);
-        Assert.Equal(expected.AsPixel().ToVector4(), actual.ToVector4(), ApproximateFloatComparer.FromPrecision(2));
+        TPixel actual = DefaultPixelBlenders<TPixel>.MultiplySrcOver.Blend(Configuration, back.AsPixel(), source.AsPixel(), amount);
+        Assert.Equal(
+            PixelOperations<TPixel>.Instance.ToVector4(Configuration.Default, expected.AsPixel(), PixelVectorRepresentation.Native),
+            PixelOperations<TPixel>.Instance.ToVector4(Configuration.Default, actual, PixelVectorRepresentation.Native),
+            ApproximateFloatComparer.FromPrecision(2));
     }
 
     [Theory]
@@ -93,7 +99,10 @@ public class PorterDuffFunctionsTestsTPixel
         where TPixel : unmanaged, IPixel<TPixel>
     {
         TPixel actual = DefaultPixelBlenders<TPixel>.MultiplySrcOver.Blend(back.AsPixel(), source.AsPixel(), amount);
-        Assert.Equal(expected.AsPixel().ToVector4(), actual.ToVector4(), ApproximateFloatComparer.FromPrecision(2));
+        Assert.Equal(
+            PixelOperations<TPixel>.Instance.ToVector4(Configuration.Default, expected.AsPixel(), PixelVectorRepresentation.Native),
+            PixelOperations<TPixel>.Instance.ToVector4(Configuration.Default, actual, PixelVectorRepresentation.Native),
+            ApproximateFloatComparer.FromPrecision(2));
     }
 
     [Theory]
@@ -108,7 +117,10 @@ public class PorterDuffFunctionsTestsTPixel
         TPixel expectedPixel = expected.AsPixel();
         foreach (TPixel pixel in dest)
         {
-            Assert.Equal(expectedPixel.ToVector4(), pixel.ToVector4(), ApproximateFloatComparer.FromPrecision(2));
+            Assert.Equal(
+                PixelOperations<TPixel>.Instance.ToVector4(Configuration.Default, expectedPixel, PixelVectorRepresentation.Native),
+                PixelOperations<TPixel>.Instance.ToVector4(Configuration.Default, pixel, PixelVectorRepresentation.Native),
+                ApproximateFloatComparer.FromPrecision(2));
         }
     }
 
@@ -139,8 +151,11 @@ public class PorterDuffFunctionsTestsTPixel
     public void AddFunction<TPixel>(TestPixel<TPixel> back, TestPixel<TPixel> source, float amount, TestPixel<TPixel> expected)
         where TPixel : unmanaged, IPixel<TPixel>
     {
-        TPixel actual = PorterDuffFunctions.AddSrcOver(back.AsPixel(), source.AsPixel(), amount);
-        Assert.Equal(expected.AsPixel().ToVector4(), actual.ToVector4(), ApproximateFloatComparer.FromPrecision(2));
+        TPixel actual = DefaultPixelBlenders<TPixel>.AddSrcOver.Blend(Configuration, back.AsPixel(), source.AsPixel(), amount);
+        Assert.Equal(
+            PixelOperations<TPixel>.Instance.ToVector4(Configuration.Default, expected.AsPixel(), PixelVectorRepresentation.Native),
+            PixelOperations<TPixel>.Instance.ToVector4(Configuration.Default, actual, PixelVectorRepresentation.Native),
+            ApproximateFloatComparer.FromPrecision(2));
     }
 
     [Theory]
@@ -149,7 +164,10 @@ public class PorterDuffFunctionsTestsTPixel
         where TPixel : unmanaged, IPixel<TPixel>
     {
         TPixel actual = DefaultPixelBlenders<TPixel>.AddSrcOver.Blend(back.AsPixel(), source.AsPixel(), amount);
-        Assert.Equal(expected.AsPixel().ToVector4(), actual.ToVector4(), ApproximateFloatComparer.FromPrecision(2));
+        Assert.Equal(
+            PixelOperations<TPixel>.Instance.ToVector4(Configuration.Default, expected.AsPixel(), PixelVectorRepresentation.Native),
+            PixelOperations<TPixel>.Instance.ToVector4(Configuration.Default, actual, PixelVectorRepresentation.Native),
+            ApproximateFloatComparer.FromPrecision(2));
     }
 
     [Theory]
@@ -164,7 +182,10 @@ public class PorterDuffFunctionsTestsTPixel
         TPixel expectedPixel = expected.AsPixel();
         foreach (TPixel pixel in dest)
         {
-            Assert.Equal(expectedPixel.ToVector4(), pixel.ToVector4(), ApproximateFloatComparer.FromPrecision(2));
+            Assert.Equal(
+                PixelOperations<TPixel>.Instance.ToVector4(Configuration.Default, expectedPixel, PixelVectorRepresentation.Native),
+                PixelOperations<TPixel>.Instance.ToVector4(Configuration.Default, pixel, PixelVectorRepresentation.Native),
+                ApproximateFloatComparer.FromPrecision(2));
         }
     }
 
@@ -185,8 +206,11 @@ public class PorterDuffFunctionsTestsTPixel
     public void SubtractFunction<TPixel>(TestPixel<TPixel> back, TestPixel<TPixel> source, float amount, TestPixel<TPixel> expected)
         where TPixel : unmanaged, IPixel<TPixel>
     {
-        TPixel actual = PorterDuffFunctions.SubtractSrcOver(back.AsPixel(), source.AsPixel(), amount);
-        Assert.Equal(expected.AsPixel().ToVector4(), actual.ToVector4(), ApproximateFloatComparer.FromPrecision(2));
+        TPixel actual = DefaultPixelBlenders<TPixel>.SubtractSrcOver.Blend(Configuration, back.AsPixel(), source.AsPixel(), amount);
+        Assert.Equal(
+            PixelOperations<TPixel>.Instance.ToVector4(Configuration.Default, expected.AsPixel(), PixelVectorRepresentation.Native),
+            PixelOperations<TPixel>.Instance.ToVector4(Configuration.Default, actual, PixelVectorRepresentation.Native),
+            ApproximateFloatComparer.FromPrecision(2));
     }
 
     [Theory]
@@ -195,7 +219,10 @@ public class PorterDuffFunctionsTestsTPixel
         where TPixel : unmanaged, IPixel<TPixel>
     {
         TPixel actual = DefaultPixelBlenders<TPixel>.SubtractSrcOver.Blend(back.AsPixel(), source.AsPixel(), amount);
-        Assert.Equal(expected.AsPixel().ToVector4(), actual.ToVector4(), ApproximateFloatComparer.FromPrecision(2));
+        Assert.Equal(
+            PixelOperations<TPixel>.Instance.ToVector4(Configuration.Default, expected.AsPixel(), PixelVectorRepresentation.Native),
+            PixelOperations<TPixel>.Instance.ToVector4(Configuration.Default, actual, PixelVectorRepresentation.Native),
+            ApproximateFloatComparer.FromPrecision(2));
     }
 
     [Theory]
@@ -210,7 +237,10 @@ public class PorterDuffFunctionsTestsTPixel
         TPixel expectedPixel = expected.AsPixel();
         foreach (TPixel pixel in dest)
         {
-            Assert.Equal(expectedPixel.ToVector4(), pixel.ToVector4(), ApproximateFloatComparer.FromPrecision(2));
+            Assert.Equal(
+                PixelOperations<TPixel>.Instance.ToVector4(Configuration.Default, expectedPixel, PixelVectorRepresentation.Native),
+                PixelOperations<TPixel>.Instance.ToVector4(Configuration.Default, pixel, PixelVectorRepresentation.Native),
+                ApproximateFloatComparer.FromPrecision(2));
         }
     }
 
@@ -231,8 +261,11 @@ public class PorterDuffFunctionsTestsTPixel
     public void ScreenFunction<TPixel>(TestPixel<TPixel> back, TestPixel<TPixel> source, float amount, TestPixel<TPixel> expected)
         where TPixel : unmanaged, IPixel<TPixel>
     {
-        TPixel actual = PorterDuffFunctions.ScreenSrcOver(back.AsPixel(), source.AsPixel(), amount);
-        Assert.Equal(expected.AsPixel().ToVector4(), actual.ToVector4(), ApproximateFloatComparer.FromPrecision(2));
+        TPixel actual = DefaultPixelBlenders<TPixel>.ScreenSrcOver.Blend(Configuration, back.AsPixel(), source.AsPixel(), amount);
+        Assert.Equal(
+            PixelOperations<TPixel>.Instance.ToVector4(Configuration.Default, expected.AsPixel(), PixelVectorRepresentation.Native),
+            PixelOperations<TPixel>.Instance.ToVector4(Configuration.Default, actual, PixelVectorRepresentation.Native),
+            ApproximateFloatComparer.FromPrecision(2));
     }
 
     [Theory]
@@ -241,7 +274,10 @@ public class PorterDuffFunctionsTestsTPixel
         where TPixel : unmanaged, IPixel<TPixel>
     {
         TPixel actual = DefaultPixelBlenders<TPixel>.ScreenSrcOver.Blend(back.AsPixel(), source.AsPixel(), amount);
-        Assert.Equal(expected.AsPixel().ToVector4(), actual.ToVector4(), ApproximateFloatComparer.FromPrecision(2));
+        Assert.Equal(
+            PixelOperations<TPixel>.Instance.ToVector4(Configuration.Default, expected.AsPixel(), PixelVectorRepresentation.Native),
+            PixelOperations<TPixel>.Instance.ToVector4(Configuration.Default, actual, PixelVectorRepresentation.Native),
+            ApproximateFloatComparer.FromPrecision(2));
     }
 
     [Theory]
@@ -256,7 +292,10 @@ public class PorterDuffFunctionsTestsTPixel
         TPixel expectedPixel = expected.AsPixel();
         foreach (TPixel pixel in dest)
         {
-            Assert.Equal(expectedPixel.ToVector4(), pixel.ToVector4(), ApproximateFloatComparer.FromPrecision(2));
+            Assert.Equal(
+                PixelOperations<TPixel>.Instance.ToVector4(Configuration.Default, expectedPixel, PixelVectorRepresentation.Native),
+                PixelOperations<TPixel>.Instance.ToVector4(Configuration.Default, pixel, PixelVectorRepresentation.Native),
+                ApproximateFloatComparer.FromPrecision(2));
         }
     }
 
@@ -277,8 +316,11 @@ public class PorterDuffFunctionsTestsTPixel
     public void DarkenFunction<TPixel>(TestPixel<TPixel> back, TestPixel<TPixel> source, float amount, TestPixel<TPixel> expected)
         where TPixel : unmanaged, IPixel<TPixel>
     {
-        TPixel actual = PorterDuffFunctions.DarkenSrcOver(back.AsPixel(), source.AsPixel(), amount);
-        Assert.Equal(expected.AsPixel().ToVector4(), actual.ToVector4(), ApproximateFloatComparer.FromPrecision(2));
+        TPixel actual = DefaultPixelBlenders<TPixel>.DarkenSrcOver.Blend(Configuration, back.AsPixel(), source.AsPixel(), amount);
+        Assert.Equal(
+            PixelOperations<TPixel>.Instance.ToVector4(Configuration.Default, expected.AsPixel(), PixelVectorRepresentation.Native),
+            PixelOperations<TPixel>.Instance.ToVector4(Configuration.Default, actual, PixelVectorRepresentation.Native),
+            ApproximateFloatComparer.FromPrecision(2));
     }
 
     [Theory]
@@ -287,7 +329,10 @@ public class PorterDuffFunctionsTestsTPixel
         where TPixel : unmanaged, IPixel<TPixel>
     {
         TPixel actual = DefaultPixelBlenders<TPixel>.DarkenSrcOver.Blend(back.AsPixel(), source.AsPixel(), amount);
-        Assert.Equal(expected.AsPixel().ToVector4(), actual.ToVector4(), ApproximateFloatComparer.FromPrecision(2));
+        Assert.Equal(
+            PixelOperations<TPixel>.Instance.ToVector4(Configuration.Default, expected.AsPixel(), PixelVectorRepresentation.Native),
+            PixelOperations<TPixel>.Instance.ToVector4(Configuration.Default, actual, PixelVectorRepresentation.Native),
+            ApproximateFloatComparer.FromPrecision(2));
     }
 
     [Theory]
@@ -302,7 +347,10 @@ public class PorterDuffFunctionsTestsTPixel
         TPixel expectedPixel = expected.AsPixel();
         foreach (TPixel pixel in dest)
         {
-            Assert.Equal(expectedPixel.ToVector4(), pixel.ToVector4(), ApproximateFloatComparer.FromPrecision(2));
+            Assert.Equal(
+                PixelOperations<TPixel>.Instance.ToVector4(Configuration.Default, expectedPixel, PixelVectorRepresentation.Native),
+                PixelOperations<TPixel>.Instance.ToVector4(Configuration.Default, pixel, PixelVectorRepresentation.Native),
+                ApproximateFloatComparer.FromPrecision(2));
         }
     }
 
@@ -323,8 +371,11 @@ public class PorterDuffFunctionsTestsTPixel
     public void LightenFunction<TPixel>(TestPixel<TPixel> back, TestPixel<TPixel> source, float amount, TestPixel<TPixel> expected)
         where TPixel : unmanaged, IPixel<TPixel>
     {
-        TPixel actual = PorterDuffFunctions.LightenSrcOver(back.AsPixel(), source.AsPixel(), amount);
-        Assert.Equal(expected.AsPixel().ToVector4(), actual.ToVector4(), ApproximateFloatComparer.FromPrecision(2));
+        TPixel actual = DefaultPixelBlenders<TPixel>.LightenSrcOver.Blend(Configuration, back.AsPixel(), source.AsPixel(), amount);
+        Assert.Equal(
+            PixelOperations<TPixel>.Instance.ToVector4(Configuration.Default, expected.AsPixel(), PixelVectorRepresentation.Native),
+            PixelOperations<TPixel>.Instance.ToVector4(Configuration.Default, actual, PixelVectorRepresentation.Native),
+            ApproximateFloatComparer.FromPrecision(2));
     }
 
     [Theory]
@@ -333,7 +384,10 @@ public class PorterDuffFunctionsTestsTPixel
         where TPixel : unmanaged, IPixel<TPixel>
     {
         TPixel actual = DefaultPixelBlenders<TPixel>.LightenSrcOver.Blend(back.AsPixel(), source.AsPixel(), amount);
-        Assert.Equal(expected.AsPixel().ToVector4(), actual.ToVector4(), ApproximateFloatComparer.FromPrecision(2));
+        Assert.Equal(
+            PixelOperations<TPixel>.Instance.ToVector4(Configuration.Default, expected.AsPixel(), PixelVectorRepresentation.Native),
+            PixelOperations<TPixel>.Instance.ToVector4(Configuration.Default, actual, PixelVectorRepresentation.Native),
+            ApproximateFloatComparer.FromPrecision(2));
     }
 
     [Theory]
@@ -348,7 +402,10 @@ public class PorterDuffFunctionsTestsTPixel
         TPixel expectedPixel = expected.AsPixel();
         foreach (TPixel pixel in dest)
         {
-            Assert.Equal(expectedPixel.ToVector4(), pixel.ToVector4(), ApproximateFloatComparer.FromPrecision(2));
+            Assert.Equal(
+                PixelOperations<TPixel>.Instance.ToVector4(Configuration.Default, expectedPixel, PixelVectorRepresentation.Native),
+                PixelOperations<TPixel>.Instance.ToVector4(Configuration.Default, pixel, PixelVectorRepresentation.Native),
+                ApproximateFloatComparer.FromPrecision(2));
         }
     }
 
@@ -369,8 +426,11 @@ public class PorterDuffFunctionsTestsTPixel
     public void OverlayFunction<TPixel>(TestPixel<TPixel> back, TestPixel<TPixel> source, float amount, TestPixel<TPixel> expected)
         where TPixel : unmanaged, IPixel<TPixel>
     {
-        TPixel actual = PorterDuffFunctions.OverlaySrcOver(back.AsPixel(), source.AsPixel(), amount);
-        Assert.Equal(expected.AsPixel().ToVector4(), actual.ToVector4(), ApproximateFloatComparer.FromPrecision(2));
+        TPixel actual = DefaultPixelBlenders<TPixel>.OverlaySrcOver.Blend(Configuration, back.AsPixel(), source.AsPixel(), amount);
+        Assert.Equal(
+            PixelOperations<TPixel>.Instance.ToVector4(Configuration.Default, expected.AsPixel(), PixelVectorRepresentation.Native),
+            PixelOperations<TPixel>.Instance.ToVector4(Configuration.Default, actual, PixelVectorRepresentation.Native),
+            ApproximateFloatComparer.FromPrecision(2));
     }
 
     [Theory]
@@ -379,7 +439,10 @@ public class PorterDuffFunctionsTestsTPixel
         where TPixel : unmanaged, IPixel<TPixel>
     {
         TPixel actual = DefaultPixelBlenders<TPixel>.OverlaySrcOver.Blend(back.AsPixel(), source.AsPixel(), amount);
-        Assert.Equal(expected.AsPixel().ToVector4(), actual.ToVector4(), ApproximateFloatComparer.FromPrecision(2));
+        Assert.Equal(
+            PixelOperations<TPixel>.Instance.ToVector4(Configuration.Default, expected.AsPixel(), PixelVectorRepresentation.Native),
+            PixelOperations<TPixel>.Instance.ToVector4(Configuration.Default, actual, PixelVectorRepresentation.Native),
+            ApproximateFloatComparer.FromPrecision(2));
     }
 
     [Theory]
@@ -394,7 +457,10 @@ public class PorterDuffFunctionsTestsTPixel
         TPixel expectedPixel = expected.AsPixel();
         foreach (TPixel pixel in dest)
         {
-            Assert.Equal(expectedPixel.ToVector4(), pixel.ToVector4(), ApproximateFloatComparer.FromPrecision(2));
+            Assert.Equal(
+                PixelOperations<TPixel>.Instance.ToVector4(Configuration.Default, expectedPixel, PixelVectorRepresentation.Native),
+                PixelOperations<TPixel>.Instance.ToVector4(Configuration.Default, pixel, PixelVectorRepresentation.Native),
+                ApproximateFloatComparer.FromPrecision(2));
         }
     }
 
@@ -415,8 +481,11 @@ public class PorterDuffFunctionsTestsTPixel
     public void HardLightFunction<TPixel>(TestPixel<TPixel> back, TestPixel<TPixel> source, float amount, TestPixel<TPixel> expected)
         where TPixel : unmanaged, IPixel<TPixel>
     {
-        TPixel actual = PorterDuffFunctions.HardLightSrcOver(back.AsPixel(), source.AsPixel(), amount);
-        Assert.Equal(expected.AsPixel().ToVector4(), actual.ToVector4(), ApproximateFloatComparer.FromPrecision(2));
+        TPixel actual = DefaultPixelBlenders<TPixel>.HardLightSrcOver.Blend(Configuration, back.AsPixel(), source.AsPixel(), amount);
+        Assert.Equal(
+            PixelOperations<TPixel>.Instance.ToVector4(Configuration.Default, expected.AsPixel(), PixelVectorRepresentation.Native),
+            PixelOperations<TPixel>.Instance.ToVector4(Configuration.Default, actual, PixelVectorRepresentation.Native),
+            ApproximateFloatComparer.FromPrecision(2));
     }
 
     [Theory]
@@ -425,7 +494,10 @@ public class PorterDuffFunctionsTestsTPixel
         where TPixel : unmanaged, IPixel<TPixel>
     {
         TPixel actual = DefaultPixelBlenders<TPixel>.HardLightSrcOver.Blend(back.AsPixel(), source.AsPixel(), amount);
-        Assert.Equal(expected.AsPixel().ToVector4(), actual.ToVector4(), ApproximateFloatComparer.FromPrecision(2));
+        Assert.Equal(
+            PixelOperations<TPixel>.Instance.ToVector4(Configuration.Default, expected.AsPixel(), PixelVectorRepresentation.Native),
+            PixelOperations<TPixel>.Instance.ToVector4(Configuration.Default, actual, PixelVectorRepresentation.Native),
+            ApproximateFloatComparer.FromPrecision(2));
     }
 
     [Theory]
@@ -440,7 +512,10 @@ public class PorterDuffFunctionsTestsTPixel
         TPixel expectedPixel = expected.AsPixel();
         foreach (TPixel pixel in dest)
         {
-            Assert.Equal(expectedPixel.ToVector4(), pixel.ToVector4(), ApproximateFloatComparer.FromPrecision(2));
+            Assert.Equal(
+                PixelOperations<TPixel>.Instance.ToVector4(Configuration.Default, expectedPixel, PixelVectorRepresentation.Native),
+                PixelOperations<TPixel>.Instance.ToVector4(Configuration.Default, pixel, PixelVectorRepresentation.Native),
+                ApproximateFloatComparer.FromPrecision(2));
         }
     }
 }

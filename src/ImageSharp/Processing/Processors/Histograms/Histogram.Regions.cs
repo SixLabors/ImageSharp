@@ -3,10 +3,7 @@
 
 using System.Numerics;
 using System.Runtime.CompilerServices;
-using System.Runtime.InteropServices;
-using System.Runtime.Intrinsics;
 using SixLabors.ImageSharp.Advanced;
-using SixLabors.ImageSharp.Common.Helpers;
 using SixLabors.ImageSharp.Memory;
 using SixLabors.ImageSharp.PixelFormats;
 
@@ -138,7 +135,6 @@ internal static partial class Histogram
             }
 
             PrepareTileRow(
-                configuration,
                 source,
                 tiles,
                 0,
@@ -161,7 +157,6 @@ internal static partial class Histogram
                     // final output band is complete, then read the next tile row before writing into it.
                     bottomBank = topBank ^ 1;
                     PrepareTileRow(
-                        configuration,
                         source,
                         tiles,
                         bottomBank,
@@ -206,7 +201,6 @@ internal static partial class Histogram
     /// </summary>
     /// <typeparam name="TPixel">The source pixel format.</typeparam>
     /// <typeparam name="TBin">The consumer's bin arithmetic.</typeparam>
-    /// <param name="configuration">The pixel conversion configuration.</param>
     /// <param name="source">The unchanged rows to measure.</param>
     /// <param name="tiles">The two owned tile rows.</param>
     /// <param name="bank">The tile row to reuse.</param>
@@ -219,7 +213,6 @@ internal static partial class Histogram
     /// <param name="clipLimit">The configured count limit.</param>
     /// <param name="prepareCdf">Whether the consumer uses cumulative counts.</param>
     private static void PrepareTileRow<TPixel, TBin>(
-        Configuration configuration,
         Buffer2D<TPixel> source,
         Histogram<TBin>[] tiles,
         int bank,
@@ -302,6 +295,9 @@ internal static partial class Histogram
         where TData : unmanaged
         where TOperation : struct, IHistogramOperation<TBin, TData>
     {
+        // Resolve the working space once for this operation. All intervals use the same setting.
+        private readonly bool compand = configuration.Compand;
+
         /// <inheritdoc />
         public void Invoke(in RowInterval columns)
         {
@@ -373,7 +369,7 @@ internal static partial class Histogram
                 Span<TPixel> sourceRow = source.DangerousGetRowSpan(y).Slice(columns.Min, columnCount);
                 Span<TPixel> destinationRow = targetPixels.DangerousGetRowSpan(y).Slice(columns.Min, columnCount);
                 Span<Vector4> colors = samples.Vectors[..columnCount];
-                pixels.ToUnassociatedScaledVector4(configuration, sourceRow, colors);
+                pixels.ToVector4Core(configuration, sourceRow, colors, PixelVectorRepresentation.UnassociatedNormalized, this.compand);
                 samples.Map(colors, weights);
                 int buffered = 0;
 
@@ -413,14 +409,14 @@ internal static partial class Histogram
                         // can use their cached spans directly, regardless of the current firstSlot.
                         ReadOnlySpan<int> departing = mappedColumns.DangerousGetRowSpan(x + departingOffset + radius);
                         ReadOnlySpan<int> entering = mappedColumns.DangerousGetRowSpan(x + enteringOffset + radius);
-                        histogram.Add(departing[..windowHeight], ReadOnlySpan<Vector4>.Empty, -1);
-                        histogram.Add(entering[..windowHeight], ReadOnlySpan<Vector4>.Empty, 1);
+                        histogram.Add(departing[..windowHeight], [], -1);
+                        histogram.Add(entering[..windowHeight], [], 1);
                     }
                 }
 
                 // Each result block now occupies its original columns. Pack the complete row once,
                 // before edge mapping reuses the vector buffer for the next source row.
-                pixels.FromUnassociatedScaledVector4Destructive(configuration, colors, destinationRow);
+                pixels.FromVector4Core(configuration, colors, destinationRow, PixelVectorRepresentation.UnassociatedNormalized, this.compand);
 
                 // The oldest cached row occupies firstSlot. Remove its samples before replacing it,
                 // then add the incoming row at the same horizontal position and advance the ring.
@@ -467,11 +463,14 @@ internal static partial class Histogram
                 this.UpdateSourceRow(source, y, columns.Min - radius, ref histogram, in samples, 1);
             }
 
-            // Streaming columns need only a small color/result block; the edge-mapping buffer remains separate and reusable.
+            // Reuse the same conversion buffers across all columns of the interval.
+            PixelOperations<TPixel> pixels = PixelOperations<TPixel>.Instance;
+            InlineArray16<TPixel> packedBuffer = default;
             InlineArray16<TData> resultStorage = default;
             InlineArray16<Vector4> colorStorage = default;
             Span<TData> results = resultStorage;
             Span<Vector4> colors = colorStorage;
+
             for (int x = columns.Min; x < columns.Max; x++)
             {
                 int buffered = 0;
@@ -485,9 +484,9 @@ internal static partial class Histogram
                 for (int y = firstY; y != endY; y += step)
                 {
                     TPixel pixel = source.DangerousGetRowSpan(y)[x];
-                    Vector4 vector = pixel.ToUnassociatedScaledVector4();
-                    ReadOnlySpan<Vector4> sample = MemoryMarshal.CreateReadOnlySpan(ref vector, 1);
-                    int index = samples.Map(sample, weights)[0];
+                    Vector4 vector = pixels.ToVector4Core(configuration, pixel, PixelVectorRepresentation.UnassociatedNormalized, this.compand);
+
+                    int index = mapping.Invoke(vector, weights);
                     query.PrepareClippedQuery(clipLimit);
                     results[buffered] = operation.GetResult(ref query, vector, index);
                     colors[buffered++] = vector;
@@ -496,11 +495,15 @@ internal static partial class Histogram
                         Span<Vector4> block = colors[..buffered];
                         ApplyConsumerPixels<TBin, TData, TOperation>(block, results[..buffered], block, in operation);
 
-                        // A column is not contiguous pixel storage. Scatter only the final packed pixels, in traversal order.
+                        // Columns alternate direction. The last row of this block is y in either direction.
+                        // The signed step maps the first packed pixel back to its row, even for a partial block.
+                        Span<TPixel> packed = ((Span<TPixel>)packedBuffer)[..buffered];
+                        pixels.FromVector4Core(configuration, block, packed, PixelVectorRepresentation.UnassociatedNormalized, this.compand);
+
                         int firstOutputRow = y - ((buffered - 1) * step);
                         for (int i = 0; i < buffered; i++)
                         {
-                            targetPixels.DangerousGetRowSpan(firstOutputRow + (i * step))[x] = TPixel.FromUnassociatedScaledVector4(block[i]);
+                            targetPixels.DangerousGetRowSpan(firstOutputRow + (i * step))[x] = packed[i];
                         }
 
                         buffered = 0;
@@ -553,10 +556,7 @@ internal static partial class Histogram
             }
             else
             {
-                for (int i = 0; i < vectors.Length; i++)
-                {
-                    vectors[i] = row[GetSourceColumn(left + i, source.Width)].ToUnassociatedScaledVector4();
-                }
+                this.ConvertReflectedRow(row, left, vectors);
             }
 
             Span<int> indices = samples.Map(vectors, weights);
@@ -584,9 +584,23 @@ internal static partial class Histogram
         {
             Span<Vector4> vectors = samples.Vectors[..length];
             int column = GetSourceColumn(x, source.Width);
-            for (int i = 0; i < vectors.Length; i++)
+            PixelOperations<TPixel> pixels = PixelOperations<TPixel>.Instance;
+
+            // A column can span separate memory segments. A contiguous block lets the pixel converter
+            // apply the same color and alpha rules to a vertical edge as to a horizontal edge.
+            InlineArray64<TPixel> gatherBuffer = default;
+            Span<TPixel> gathered = gatherBuffer;
+
+            for (int offset = 0; offset < vectors.Length; offset += gathered.Length)
             {
-                vectors[i] = source.DangerousGetRowSpan(GetSourceRow(top + i, source.Height))[column].ToUnassociatedScaledVector4();
+                int count = Math.Min(gathered.Length, vectors.Length - offset);
+                Span<TPixel> chunk = gathered[..count];
+                for (int i = 0; i < count; i++)
+                {
+                    chunk[i] = source.DangerousGetRowSpan(GetSourceRow(top + offset + i, source.Height))[column];
+                }
+
+                pixels.ToVector4Core(configuration, chunk, vectors.Slice(offset, count), PixelVectorRepresentation.UnassociatedNormalized, this.compand);
             }
 
             Span<int> indices = samples.Map(vectors, weights);
@@ -627,23 +641,55 @@ internal static partial class Histogram
         {
             ReadOnlySpan<TPixel> row = source.DangerousGetRowSpan(GetSourceRow(y, source.Height));
             Span<Vector4> vectors = samples.Vectors;
-            int start = Math.Max(0, -left);
-            int end = Math.Min(vectors.Length, source.Width - left);
+            this.ConvertReflectedRow(row, left, vectors);
+            samples.Map(vectors, weights);
+        }
 
-            // Convert the contiguous source span in bulk. Only edge samples need individual reflection
-            // or clamping; storing them in the cache makes every later window edge contiguous.
-            PixelOperations<TPixel>.Instance.ToUnassociatedScaledVector4(configuration, row.Slice(left + start, end - start), vectors[start..end]);
+        /// <summary>
+        /// Converts a horizontal slice to straight RGB and fills both edges from the corresponding source pixels.
+        /// </summary>
+        /// <param name="row">The source row.</param>
+        /// <param name="left">The first logical source column.</param>
+        /// <param name="vectors">The destination vectors.</param>
+        private void ConvertReflectedRow(ReadOnlySpan<TPixel> row, int left, Span<Vector4> vectors)
+        {
+            PixelOperations<TPixel> pixels = PixelOperations<TPixel>.Instance;
+            int width = row.Length;
+
+            // Output index i corresponds to source column left + i. The interval [start, end) contains
+            // the columns inside the image. An empty interval means that every column needs an edge rule.
+            int start = Math.Clamp(-left, 0, vectors.Length);
+            int end = Math.Clamp(width - left, 0, vectors.Length);
+
+            if (start < end)
+            {
+                pixels.ToVector4Core(
+                    configuration,
+                    row.Slice(left + start, end - start),
+                    vectors[start..end],
+                    PixelVectorRepresentation.UnassociatedNormalized,
+                    this.compand);
+            }
+
+            // A reflected column can lie outside the original slice. Only the interior interval contains
+            // valid vectors at this point. Other columns need a separate conversion from the source row.
             for (int i = 0; i < start; i++)
             {
-                vectors[i] = row[GetSourceColumn(left + i, source.Width)].ToUnassociatedScaledVector4();
+                int sx = GetSourceColumn(left + i, width);
+                int cachedIndex = sx - left;
+                vectors[i] = cachedIndex >= start && cachedIndex < end
+                    ? vectors[cachedIndex]
+                    : pixels.ToVector4Core(configuration, row[sx], PixelVectorRepresentation.UnassociatedNormalized, this.compand);
             }
 
             for (int i = end; i < vectors.Length; i++)
             {
-                vectors[i] = row[GetSourceColumn(left + i, source.Width)].ToUnassociatedScaledVector4();
+                int sx = GetSourceColumn(left + i, width);
+                int cachedIndex = sx - left;
+                vectors[i] = cachedIndex >= start && cachedIndex < end
+                    ? vectors[cachedIndex]
+                    : pixels.ToVector4Core(configuration, row[sx], PixelVectorRepresentation.UnassociatedNormalized, this.compand);
             }
-
-            samples.Map(vectors, weights);
         }
 
         /// <summary>
@@ -655,7 +701,7 @@ internal static partial class Histogram
         /// <param name="histogram">The moving window counts.</param>
         /// <param name="delta">One to add samples, or minus one to remove them.</param>
         private static void UpdateRow(ReadOnlySpan<int> row, int left, int width, ref Histogram<TBin>.Data histogram, int delta)
-            => histogram.Add(row.Slice(left, width), ReadOnlySpan<Vector4>.Empty, delta);
+            => histogram.Add(row.Slice(left, width), [], delta);
 
         /// <summary>
         /// Stores a newly mapped source row in the transposed ring cache.
@@ -741,14 +787,15 @@ internal static partial class Histogram
         where TOperation : struct, IHistogramOperation<TBin, TData>
     {
         /// <inheritdoc />
-        public int GetRequiredBufferLength(Rectangle rectangle) => Histogram.GetSampleBufferLength(rectangle.Width);
+        public int GetRequiredBufferLength(Rectangle rectangle) => GetSampleBufferLength(rectangle.Width);
 
         /// <inheritdoc />
         public void Invoke(in RowInterval rows, Span<Vector4> buffer)
         {
             Span<Vector4> colors = buffer[..bounds.Width];
-            Span<int> indices = Histogram.GetIndices(buffer, bounds.Width);
+            Span<int> indices = GetIndices(buffer, bounds.Width);
             PixelOperations<TPixel> pixels = PixelOperations<TPixel>.Instance;
+            bool compand = configuration.Compand;
             InlineArray16<TData> resultStorage = default;
             Span<TData> results = resultStorage;
             int halfWidth = tileWidth / 2;
@@ -762,7 +809,7 @@ internal static partial class Histogram
             for (int y = rows.Min; y < rows.Max; y++)
             {
                 Span<TPixel> row = source.DangerousGetRowSpan(y).Slice(bounds.X, bounds.Width);
-                pixels.ToUnassociatedScaledVector4(configuration, row, colors);
+                pixels.ToVector4Core(configuration, row, colors, PixelVectorRepresentation.UnassociatedNormalized, compand);
                 mapping.Invoke(colors, weights, indices);
 
                 // Before the first tile center, repeat the first histogram. At the bottom edge both
@@ -781,9 +828,11 @@ internal static partial class Histogram
                         tiles[(topBank * tileCount) + left].GetData(),
                         tiles[(topBank * tileCount) + right].GetData(),
                         tiles[(bottomBank * tileCount) + left].GetData(),
-                        tiles[(bottomBank * tileCount) + right].GetData());
+                        tiles[(bottomBank * tileCount) + right].GetData())
+                    {
+                        VerticalWeight = ty
+                    };
 
-                    query.VerticalWeight = ty;
                     int buffered = 0;
                     for (; x < end; x++)
                     {
@@ -800,7 +849,7 @@ internal static partial class Histogram
                     }
                 }
 
-                pixels.FromUnassociatedScaledVector4Destructive(configuration, colors, row);
+                pixels.FromVector4Core(configuration, colors, row, PixelVectorRepresentation.UnassociatedNormalized, compand);
             }
         }
     }

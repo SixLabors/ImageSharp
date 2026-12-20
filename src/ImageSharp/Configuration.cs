@@ -2,6 +2,7 @@
 // Licensed under the Six Labors Split License.
 
 using System.Collections.Concurrent;
+using System.Runtime.CompilerServices;
 using SixLabors.ImageSharp.Formats;
 using SixLabors.ImageSharp.Formats.Ani;
 using SixLabors.ImageSharp.Formats.Bmp;
@@ -34,15 +35,16 @@ public sealed class Configuration
     /// </summary>
     private static readonly Lazy<Configuration> Lazy = new(CreateDefaultInstance);
     private const int DefaultStreamProcessingBufferSize = 8096;
-    private int streamProcessingBufferSize = DefaultStreamProcessingBufferSize;
-    private int maxDegreeOfParallelism = Environment.ProcessorCount;
-    private MemoryAllocator memoryAllocator = MemoryAllocator.Default;
+    private ConcurrentDictionary<object, object>? properties;
 
     /// <summary>
     /// Initializes a new instance of the <see cref="Configuration" /> class.
     /// </summary>
     public Configuration()
     {
+        this.MaxDegreeOfParallelism = Environment.ProcessorCount;
+        this.StreamProcessingBufferSize = DefaultStreamProcessingBufferSize;
+        this.MemoryAllocator = MemoryAllocator.Default;
     }
 
     /// <summary>
@@ -50,6 +52,7 @@ public sealed class Configuration
     /// </summary>
     /// <param name="configurationModules">A collection of configuration modules to register.</param>
     public Configuration(params IImageFormatConfigurationModule[] configurationModules)
+        : this()
     {
         if (configurationModules != null)
         {
@@ -74,7 +77,7 @@ public sealed class Configuration
     /// </summary>
     public int MaxDegreeOfParallelism
     {
-        get => this.maxDegreeOfParallelism;
+        get;
         set
         {
             if (value is 0 or < -1)
@@ -82,7 +85,7 @@ public sealed class Configuration
                 throw new ArgumentOutOfRangeException(nameof(this.MaxDegreeOfParallelism));
             }
 
-            this.maxDegreeOfParallelism = value;
+            field = value;
         }
     }
 
@@ -92,12 +95,12 @@ public sealed class Configuration
     /// </summary>
     public int StreamProcessingBufferSize
     {
-        get => this.streamProcessingBufferSize;
+        get;
         set
         {
             ArgumentOutOfRangeException.ThrowIfNegativeOrZero(value);
 
-            this.streamProcessingBufferSize = value;
+            field = value;
         }
     }
 
@@ -113,7 +116,7 @@ public sealed class Configuration
     /// Gets a set of properties for the Configuration.
     /// </summary>
     /// <remarks>This can be used for storing global settings and defaults to be accessible to processors.</remarks>
-    public IDictionary<object, object> Properties { get; } = new ConcurrentDictionary<object, object>();
+    public IDictionary<object, object> Properties => this.PropertyStore;
 
     /// <summary>
     /// Gets the currently registered <see cref="IImageFormat"/>s.
@@ -149,13 +152,19 @@ public sealed class Configuration
     /// </remarks>
     public MemoryAllocator MemoryAllocator
     {
-        get => this.memoryAllocator;
+        get;
         set
         {
             Guard.NotNull(value, nameof(this.MemoryAllocator));
-            this.memoryAllocator = value;
+            field = value;
         }
     }
+
+    /// <summary>
+    /// Gets a value indicating whether <see cref="PixelFormats.PixelOperations{TPixel}"/> vector conversions
+    /// expand sRGB to linear light on read and compress linear light to sRGB on write.
+    /// </summary>
+    public bool Compand => Volatile.Read(ref this.properties) is { } values && FindGraphicsOptions(values)?.Compand == true;
 
     /// <summary>
     /// Gets the maximum header size of all the formats.
@@ -183,6 +192,11 @@ public sealed class Configuration
     internal IImageProcessingContextFactory ImageOperationsProvider { get; set; } = new DefaultImageOperationsProviderFactory();
 
     /// <summary>
+    /// Gets the shared property store. Pixel conversions can read the default companding mode without allocating it.
+    /// </summary>
+    private ConcurrentDictionary<object, object> PropertyStore => LazyInitializer.EnsureInitialized(ref this.properties);
+
+    /// <summary>
     /// Registers a new format provider.
     /// </summary>
     /// <param name="configuration">The configuration provider to call configure on.</param>
@@ -193,20 +207,71 @@ public sealed class Configuration
     }
 
     /// <summary>
-    /// Creates a shallow copy of the <see cref="Configuration"/>.
+    /// Copies this configuration and its property dictionary.
     /// </summary>
+    /// <remarks>
+    /// The copy has independent graphics options. It shares the allocator, format registrations and
+    /// custom property values with the original. Replacing a property only affects its own dictionary.
+    /// </remarks>
     /// <returns>A new configuration instance.</returns>
-    public Configuration Clone() => new()
+    public Configuration Clone()
     {
-        MaxDegreeOfParallelism = this.MaxDegreeOfParallelism,
-        StreamProcessingBufferSize = this.StreamProcessingBufferSize,
-        ImageFormatsManager = this.ImageFormatsManager,
-        memoryAllocator = this.memoryAllocator,
-        ImageOperationsProvider = this.ImageOperationsProvider,
-        ReadOrigin = this.ReadOrigin,
-        FileSystem = this.FileSystem,
-        WorkingBufferSizeHintInBytes = this.WorkingBufferSizeHintInBytes,
-    };
+        Configuration clone = (Configuration)this.MemberwiseClone();
+
+        // MemberwiseClone copies the dictionary reference. Detach it before adding
+        // entries so a change to the copy cannot replace a property on the original.
+        clone.properties = null;
+        if (Volatile.Read(ref this.properties) is { } values)
+        {
+            foreach (KeyValuePair<object, object> property in values)
+            {
+                // A processor can override graphics options without changing the caller's defaults.
+                clone.Properties[property.Key] = ReferenceEquals(property.Key, typeof(GraphicsOptions)) && property.Value is GraphicsOptions options
+                    ? options.DeepClone()
+                    : property.Value;
+            }
+        }
+
+        return clone;
+    }
+
+    /// <summary>
+    /// Gets the current graphics options or installs defaults if the property is missing or has the wrong type.
+    /// </summary>
+    /// <remarks>
+    /// If another caller installs options after the first read, the update keeps that instance.
+    /// </remarks>
+    /// <returns>The graphics options stored in this configuration.</returns>
+    internal GraphicsOptions GetOrCreateGraphicsOptions()
+    {
+        ConcurrentDictionary<object, object> values = this.PropertyStore;
+
+        // Another caller can install valid options after the first lookup. Keep that
+        // instance in the update callback so both callers use the same options.
+        return FindGraphicsOptions(values) ?? (GraphicsOptions)values.AddOrUpdate(
+            typeof(GraphicsOptions),
+            static _ => new GraphicsOptions(),
+            static (_, value) => value as GraphicsOptions ?? new GraphicsOptions());
+    }
+
+    /// <summary>
+    /// Applies an explicit processing option. A null option inherits the current setting.
+    /// </summary>
+    /// <param name="compand">The requested sRGB companding mode.</param>
+    /// <returns>The current configuration if the mode is unchanged. Otherwise, a copy with the requested mode.</returns>
+    internal Configuration GetCompandingConfiguration(bool? compand)
+    {
+        // A missing override inherits the current value. Only a change needs a private
+        // copy of the graphics options for this operation.
+        if (compand is not bool enabled || this.Compand == enabled)
+        {
+            return this;
+        }
+
+        Configuration clone = this.Clone();
+        clone.GetGraphicsOptions().Compand = enabled;
+        return clone;
+    }
 
     /// <summary>
     /// Creates the default instance with the following <see cref="IImageFormatConfigurationModule"/>s preregistered:
@@ -241,4 +306,14 @@ public sealed class Configuration
             new IcoConfigurationModule(),
             new CurConfigurationModule(),
             new AniConfigurationModule());
+
+    /// <summary>
+    /// Reads the current entry because callers can replace or remove it through Properties.
+    /// </summary>
+    /// <param name="values">The property store for this configuration.</param>
+    /// <returns>The stored graphics options, or null if the entry is missing or has another type.</returns>
+    // Keep the dictionary lookup and its output variable out of the pixel loop when no store exists.
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private static GraphicsOptions? FindGraphicsOptions(ConcurrentDictionary<object, object> values)
+        => values.TryGetValue(typeof(GraphicsOptions), out object? value) ? value as GraphicsOptions : null;
 }

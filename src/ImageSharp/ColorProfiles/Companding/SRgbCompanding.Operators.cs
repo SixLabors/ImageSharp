@@ -4,6 +4,7 @@
 using System.Runtime.CompilerServices;
 using System.Runtime.Intrinsics;
 using SixLabors.ImageSharp.Common.Helpers;
+using SixLabors.ImageSharp.PixelFormats;
 
 namespace SixLabors.ImageSharp.ColorProfiles.Companding;
 
@@ -86,6 +87,9 @@ public static partial class SRgbCompanding
         private const float CompressDenominator2 = 1.340816930e+00F;
         private const float CompressDenominator3 = 9.258482155e-01F;
         private const float CompressDenominator4 = 2.424867759e-02F;
+
+        /// <inheritdoc/>
+        public static PixelColorRange ColorRange => PixelColorRange.Sdr;
 
         /// <inheritdoc/>
         public static float Expand(float value)

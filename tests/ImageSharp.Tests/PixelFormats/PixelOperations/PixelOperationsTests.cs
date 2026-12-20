@@ -31,6 +31,9 @@ public partial class PixelOperationsTests
     /// </summary>
     private static void AssertUnsigned16VectorConversions()
     {
+        AssertUnsigned16PixelConversions<Bgr48>();
+        AssertUnsigned16PixelConversions<Bgra64>();
+        AssertUnsigned16PixelConversions<Bgra64P>();
         AssertUnsigned16PixelConversions<Rgba64>();
         AssertUnsigned16PixelConversions<Rgba64P>();
         AssertUnsigned16PixelConversions<Rgb48>();
@@ -73,23 +76,30 @@ public partial class PixelOperationsTests
             // The native and scaled vectors keep the stored alpha representation. Unsigned normalized storage has equal ranges.
             for (int i = 0; i < count; i++)
             {
-                stored[i] = source[i].ToScaledVector4();
-                straight[i] = source[i].ToUnassociatedVector4();
-                associated[i] = source[i].ToAssociatedVector4();
-                floating[i] = RgbaVector.FromUnassociatedScaledVector4(straight[i]);
+                stored[i] = PixelOperations<TPixel>.Instance.ToVector4(Configuration.Default, source[i], PixelVectorRepresentation.Normalized);
+                straight[i] = PixelOperations<TPixel>.Instance.ToVector4(Configuration.Default, source[i], PixelVectorRepresentation.Unassociated);
+                associated[i] = PixelOperations<TPixel>.Instance.ToVector4(Configuration.Default, source[i], PixelVectorRepresentation.Associated);
+                floating[i] = PixelOperations<RgbaVector>.Instance.FromVector4(
+                    Configuration.Default,
+                    straight[i],
+                    PixelVectorRepresentation.UnassociatedNormalized);
             }
 
             PixelOperations<TPixel> operations = PixelOperations<TPixel>.Instance;
 
             // TestOperation uses a tolerance for Vector4. These conversions must match the single-pixel arithmetic exactly.
             // Check the source and final destination element too, since neither may change.
-            AssertUnsigned16Extraction(source, stored, (s, d) => operations.ToVector4(Configuration.Default, s, d));
-            AssertUnsigned16Extraction(source, stored, (s, d) => operations.ToScaledVector4(Configuration.Default, s, d));
-            AssertUnsigned16Extraction(source, straight, (s, d) => operations.ToUnassociatedVector4(Configuration.Default, s, d));
-            AssertUnsigned16Extraction(source, straight, (s, d) => operations.ToUnassociatedScaledVector4(Configuration.Default, s, d));
+            AssertUnsigned16Extraction(source, stored, (s, d) => operations.ToVector4(Configuration.Default, s, d, PixelVectorRepresentation.Native));
+            AssertUnsigned16Extraction(source, stored, (s, d) => operations.ToVector4(Configuration.Default, s, d, PixelVectorRepresentation.Normalized));
+            AssertUnsigned16Extraction(source, straight, (s, d) => operations.ToVector4(Configuration.Default, s, d, PixelVectorRepresentation.Unassociated));
+            AssertUnsigned16Extraction(source, straight, (
+                s,
+                d) => operations.ToVector4(Configuration.Default, s, d, PixelVectorRepresentation.UnassociatedNormalized));
 
-            AssertUnsigned16Extraction(source, associated, (s, d) => operations.ToAssociatedVector4(Configuration.Default, s, d));
-            AssertUnsigned16Extraction(source, associated, (s, d) => operations.ToAssociatedScaledVector4(Configuration.Default, s, d));
+            AssertUnsigned16Extraction(source, associated, (s, d) => operations.ToVector4(Configuration.Default, s, d, PixelVectorRepresentation.Associated));
+            AssertUnsigned16Extraction(source, associated, (
+                s,
+                d) => operations.ToVector4(Configuration.Default, s, d, PixelVectorRepresentation.AssociatedNormalized));
 
             // The generic floating-pixel path must use the same extraction without quantizing through an eight-bit pixel.
             PixelOperationsTests<RgbaVector>.TestOperation(
@@ -116,6 +126,68 @@ public partial class PixelOperationsTests
 
         Assert.Equal(expected, actual);
         Assert.Equal(original, source);
+    }
+
+    /// <summary>
+    /// Checks the order of component and luminance rounding for byte and word pixels.
+    /// </summary>
+    [Fact]
+    public void LuminancePackingRoundsAtDestinationPrecision() => FeatureTestRunner.RunWithHwIntrinsicsFeature(
+        AssertLuminancePacking,
+        HwIntrinsics.AllowAll | HwIntrinsics.DisableAVX512F | HwIntrinsics.DisableAVX | HwIntrinsics.DisableHWIntrinsic);
+
+    /// <summary>
+    /// Checks clamping and midpoint rounding in SIMD groups and the scalar remainder.
+    /// </summary>
+    private static void AssertLuminancePacking()
+    {
+        // The first sample clamps to opaque red. Its luminance is 0.2126 of the maximum.
+        // Red 2.5 rounds to 2 before the byte calculation. The word calculation retains 2.5.
+        // The other two colors give BT.709 luminance values of 55.5 and 186.5. Both round to even.
+        AssertLuminancePixelPacking<L8>(byte.MaxValue, [new(54), new(0), new(56), new(186)]);
+        AssertLuminancePixelPacking<La16>(byte.MaxValue, [new(54, 255), new(0, 4), new(56, 2), new(186, 4)]);
+        AssertLuminancePixelPacking<L16>(ushort.MaxValue, [new(13933), new(1), new(56), new(186)]);
+        AssertLuminancePixelPacking<La32>(ushort.MaxValue, [new(13933, 65535), new(1, 4), new(56, 2), new(186, 4)]);
+    }
+
+    /// <summary>
+    /// Checks single pixels and a row with groups of 16, 8 and 4 pixels and three final pixels.
+    /// </summary>
+    /// <typeparam name="TPixel">The luminance format.</typeparam>
+    /// <param name="maximum">The largest stored component value.</param>
+    /// <param name="expected">The expected pixels in sample order.</param>
+    private static void AssertLuminancePixelPacking<TPixel>(float maximum, ReadOnlySpan<TPixel> expected)
+        where TPixel : unmanaged, IPixel<TPixel>
+    {
+        Configuration configuration = new();
+        PixelOperations<TPixel> operations = PixelOperations<TPixel>.Instance;
+        ReadOnlySpan<Vector4> samples =
+        [
+            new(float.MaxValue, float.NegativeInfinity, float.NaN, float.PositiveInfinity),
+            new Vector4(2.5F, 0F, 0F, 3.5F) / maximum,
+            new Vector4(57F, 44F, 165F, 2.5F) / maximum,
+            new Vector4(89F, 212F, 221F, 3.5F) / maximum
+        ];
+
+        Vector4[] source = new Vector4[31];
+        TPixel[] destination = new TPixel[source.Length];
+
+        for (int i = 0; i < source.Length; i++)
+        {
+            source[i] = samples[i % samples.Length];
+        }
+
+        for (int i = 0; i < samples.Length; i++)
+        {
+            Assert.Equal(expected[i], operations.FromVector4(configuration, source[i], PixelVectorRepresentation.UnassociatedNormalized));
+        }
+
+        operations.FromVector4(configuration, source, destination, PixelVectorRepresentation.UnassociatedNormalized);
+
+        for (int i = 0; i < destination.Length; i++)
+        {
+            Assert.Equal(expected[i % expected.Length], destination[i]);
+        }
     }
 
     /// <summary>
@@ -161,7 +233,7 @@ public partial class PixelOperationsTests
         foreach (int count in new[] { 0, 1, 2, 3, 4, 7, 8, 9, 15, 16, 17, 33, 257, fullRangeCount })
         {
             Vector4[] source = new Vector4[count];
-            TPixel sentinel = TPixel.FromRgba32(new Rgba32(13, 27, 39, 51));
+            TPixel sentinel = PixelOperations<TPixel>.Instance.From(Configuration.Default, new Rgba32(13, 27, 39, 51));
             TPixel[] straight = Enumerable.Repeat(sentinel, count + 1).ToArray();
             TPixel[] associated = straight.ToArray();
 
@@ -177,15 +249,20 @@ public partial class PixelOperationsTests
                     source[i] = boundaries[i % boundaries.Length];
                 }
 
-                straight[i] = TPixel.FromUnassociatedScaledVector4(source[i]);
-                associated[i] = TPixel.FromAssociatedScaledVector4(source[i]);
+                straight[i] = PixelOperations<TPixel>.Instance.FromVector4(Configuration.Default, source[i], PixelVectorRepresentation.UnassociatedNormalized);
+                associated[i] = PixelOperations<TPixel>.Instance.FromVector4(Configuration.Default, source[i], PixelVectorRepresentation.AssociatedNormalized);
             }
 
             PixelOperations<TPixel> operations = PixelOperations<TPixel>.Instance;
-            AssertUnsigned16Packing(source, straight, (s, d) => operations.FromUnassociatedVector4Destructive(Configuration.Default, s, d));
-            AssertUnsigned16Packing(source, straight, (s, d) => operations.FromUnassociatedScaledVector4Destructive(Configuration.Default, s, d));
-            AssertUnsigned16Packing(source, associated, (s, d) => operations.FromAssociatedVector4Destructive(Configuration.Default, s, d));
-            AssertUnsigned16Packing(source, associated, (s, d) => operations.FromAssociatedScaledVector4Destructive(Configuration.Default, s, d));
+            AssertUnsigned16Packing(source, straight, (s, d) => operations.FromVector4(Configuration.Default, s, d, PixelVectorRepresentation.Unassociated));
+            AssertUnsigned16Packing(source, straight, (
+                s,
+                d) => operations.FromVector4(Configuration.Default, s, d, PixelVectorRepresentation.UnassociatedNormalized));
+
+            AssertUnsigned16Packing(source, associated, (s, d) => operations.FromVector4(Configuration.Default, s, d, PixelVectorRepresentation.Associated));
+            AssertUnsigned16Packing(source, associated, (
+                s,
+                d) => operations.FromVector4(Configuration.Default, s, d, PixelVectorRepresentation.AssociatedNormalized));
         }
     }
 
@@ -212,48 +289,293 @@ public partial class PixelOperationsTests
     public void GetGlobalInstance<T>(TestImageProvider<T> _)
         where T : unmanaged, IPixel<T> => Assert.NotNull(PixelOperations<T>.Instance);
 
-    /// <summary>
-    /// Exercises the shared pixel operations for 32-bit unsigned three-component storage.
-    /// </summary>
-    public sealed class Rgb96_OperationsTests : PixelOperationsTests<Rgb96>
+    // Use the public channels of each tested format. A float cannot distinguish all stored
+    // codes or keep every RGB to alpha ratio on the correct side of a rounding boundary.
+    public partial class Rgba32_OperationsTests
     {
-        /// <summary>
-        /// Initializes a new instance of the <see cref="Rgb96_OperationsTests"/> class.
-        /// </summary>
-        /// <param name="output">The test output.</param>
-        public Rgb96_OperationsTests(ITestOutputHelper output)
-            : base(output)
+        /// <inheritdoc/>
+        protected override (uint R, uint G, uint B, uint A, uint Max)? ReadCodes(Rgba32 source)
+            => (source.R, source.G, source.B, source.A, byte.MaxValue);
+
+        /// <inheritdoc/>
+        protected override Rgba32 FromAssociatedWords(Rgba64P source) => this.FromAssociatedBytes(source);
+    }
+
+    public partial class Argb32_OperationsTests
+    {
+        /// <inheritdoc/>
+        protected override (uint R, uint G, uint B, uint A, uint Max)? ReadCodes(Argb32 source)
+            => (source.R, source.G, source.B, source.A, byte.MaxValue);
+
+        /// <inheritdoc/>
+        protected override Argb32 FromAssociatedWords(Rgba64P source) => this.FromAssociatedBytes(source);
+    }
+
+    public partial class Abgr32_OperationsTests
+    {
+        /// <inheritdoc/>
+        protected override (uint R, uint G, uint B, uint A, uint Max)? ReadCodes(Abgr32 source)
+            => (source.R, source.G, source.B, source.A, byte.MaxValue);
+
+        /// <inheritdoc/>
+        protected override Abgr32 FromAssociatedWords(Rgba64P source) => this.FromAssociatedBytes(source);
+    }
+
+    public partial class Bgra32_OperationsTests
+    {
+        /// <inheritdoc/>
+        protected override (uint R, uint G, uint B, uint A, uint Max)? ReadCodes(Bgra32 source)
+            => (source.R, source.G, source.B, source.A, byte.MaxValue);
+
+        /// <inheritdoc/>
+        protected override Bgra32 FromAssociatedWords(Rgba64P source) => this.FromAssociatedBytes(source);
+    }
+
+    public partial class Rgb24_OperationsTests
+    {
+        /// <inheritdoc/>
+        protected override (uint R, uint G, uint B, uint A, uint Max)? ReadCodes(Rgb24 source)
+            => (source.R, source.G, source.B, byte.MaxValue, byte.MaxValue);
+
+        /// <inheritdoc/>
+        protected override Rgb24 FromAssociatedWords(Rgba64P source) => this.FromAssociatedBytes(source);
+    }
+
+    public partial class Bgr24_OperationsTests
+    {
+        /// <inheritdoc/>
+        protected override (uint R, uint G, uint B, uint A, uint Max)? ReadCodes(Bgr24 source)
+            => (source.R, source.G, source.B, byte.MaxValue, byte.MaxValue);
+
+        /// <inheritdoc/>
+        protected override Bgr24 FromAssociatedWords(Rgba64P source) => this.FromAssociatedBytes(source);
+    }
+
+    public partial class Byte4_OperationsTests
+    {
+        /// <inheritdoc/>
+        protected override Byte4 FromAssociatedWords(Rgba64P source) => this.FromAssociatedBytes(source);
+    }
+
+    public partial class Abgr32P_OperationsTests
+    {
+        /// <inheritdoc/>
+        protected override Abgr32P FromAssociatedWords(Rgba64P source) => this.FromAssociatedBytes(source);
+
+        /// <inheritdoc/>
+        protected override (uint R, uint G, uint B, uint A, uint Max)? ReadCodes(Abgr32P source)
+            => (source.R, source.G, source.B, source.A, byte.MaxValue);
+    }
+
+    public partial class Argb32P_OperationsTests
+    {
+        /// <inheritdoc/>
+        protected override Argb32P FromAssociatedWords(Rgba64P source) => this.FromAssociatedBytes(source);
+
+        /// <inheritdoc/>
+        protected override (uint R, uint G, uint B, uint A, uint Max)? ReadCodes(Argb32P source)
+            => (source.R, source.G, source.B, source.A, byte.MaxValue);
+    }
+
+    public partial class Bgra32P_OperationsTests
+    {
+        /// <inheritdoc/>
+        protected override Bgra32P FromAssociatedWords(Rgba64P source) => this.FromAssociatedBytes(source);
+
+        /// <inheritdoc/>
+        protected override (uint R, uint G, uint B, uint A, uint Max)? ReadCodes(Bgra32P source)
+            => (source.R, source.G, source.B, source.A, byte.MaxValue);
+    }
+
+    public partial class Rgba32P_OperationsTests
+    {
+        /// <inheritdoc/>
+        protected override Rgba32P FromAssociatedWords(Rgba64P source) => this.FromAssociatedBytes(source);
+
+        /// <inheritdoc/>
+        protected override (uint R, uint G, uint B, uint A, uint Max)? ReadCodes(Rgba32P source)
+            => (source.R, source.G, source.B, source.A, byte.MaxValue);
+    }
+
+    public partial class Bgra64P_OperationsTests
+    {
+        /// <inheritdoc/>
+        protected override (uint R, uint G, uint B, uint A, uint Max)? ReadCodes(Bgra64P source)
+            => (source.R, source.G, source.B, source.A, ushort.MaxValue);
+
+        /// <inheritdoc/>
+        protected override Bgra64P FromAssociatedWords(Rgba64P source) => new(source.R, source.G, source.B, source.A);
+    }
+
+    public partial class Rgba64P_OperationsTests
+    {
+        /// <inheritdoc/>
+        protected override (uint R, uint G, uint B, uint A, uint Max)? ReadCodes(Rgba64P source)
+            => (source.R, source.G, source.B, source.A, ushort.MaxValue);
+
+        /// <inheritdoc/>
+        protected override Rgba64P FromAssociatedWords(Rgba64P source) => source;
+    }
+
+    public partial class Rgba64_OperationsTests
+    {
+        /// <inheritdoc/>
+        protected override (uint R, uint G, uint B, uint A, uint Max)? ReadCodes(Rgba64 source)
+            => (source.R, source.G, source.B, source.A, ushort.MaxValue);
+
+        /// <inheritdoc/>
+        protected override Rgba64 FromAssociatedWords(Rgba64P source) => StraightWords(source);
+    }
+
+    public partial class Bgra64_OperationsTests
+    {
+        /// <inheritdoc/>
+        protected override (uint R, uint G, uint B, uint A, uint Max)? ReadCodes(Bgra64 source)
+            => (source.R, source.G, source.B, source.A, ushort.MaxValue);
+
+        /// <inheritdoc/>
+        protected override Bgra64 FromAssociatedWords(Rgba64P source)
         {
+            Rgba64 value = StraightWords(source);
+            return new Bgra64(value.R, value.G, value.B, value.A);
         }
     }
 
-    /// <summary>
-    /// Exercises the shared pixel operations for 32-bit unsigned four-component storage.
-    /// </summary>
-    public sealed class Rgba128_OperationsTests : PixelOperationsTests<Rgba128>
+    public partial class Rgb48_OperationsTests
     {
-        /// <summary>
-        /// Initializes a new instance of the <see cref="Rgba128_OperationsTests"/> class.
-        /// </summary>
-        /// <param name="output">The test output.</param>
-        public Rgba128_OperationsTests(ITestOutputHelper output)
-            : base(output)
+        /// <inheritdoc/>
+        protected override (uint R, uint G, uint B, uint A, uint Max)? ReadCodes(Rgb48 source)
+            => (source.R, source.G, source.B, ushort.MaxValue, ushort.MaxValue);
+
+        /// <inheritdoc/>
+        protected override Rgb48 FromAssociatedWords(Rgba64P source)
         {
+            Rgba64 value = StraightWords(source);
+            return new Rgb48(value.R, value.G, value.B);
         }
     }
 
-    /// <summary>
-    /// Exercises the shared pixel operations for associated floating-point storage.
-    /// </summary>
-    public sealed class RgbaVectorP_OperationsTests : PixelOperationsTests<RgbaVectorP>
+    public partial class Bgr48_OperationsTests
     {
-        /// <summary>
-        /// Initializes a new instance of the <see cref="RgbaVectorP_OperationsTests"/> class.
-        /// </summary>
-        /// <param name="output">The test output.</param>
-        public RgbaVectorP_OperationsTests(ITestOutputHelper output)
-            : base(output)
+        /// <inheritdoc/>
+        protected override (uint R, uint G, uint B, uint A, uint Max)? ReadCodes(Bgr48 source)
+            => (source.R, source.G, source.B, ushort.MaxValue, ushort.MaxValue);
+
+        /// <inheritdoc/>
+        protected override Bgr48 FromAssociatedWords(Rgba64P source)
         {
+            Rgba64 value = StraightWords(source);
+            return new Bgr48(value.R, value.G, value.B);
+        }
+    }
+
+    public partial class Rg32_OperationsTests
+    {
+        /// <inheritdoc/>
+        protected override (uint R, uint G, uint B, uint A, uint Max)? ReadCodes(Rg32 source)
+            => (source.PackedValue & ushort.MaxValue, source.PackedValue >> 16, 0, ushort.MaxValue, ushort.MaxValue);
+
+        /// <inheritdoc/>
+        protected override Rg32 FromAssociatedWords(Rgba64P source)
+        {
+            Rgba64 value = StraightWords(source);
+            return new Rg32(value.R | ((uint)value.G << 16));
+        }
+    }
+
+    public partial class L16_OperationsTests
+    {
+        /// <inheritdoc/>
+        protected override L16 FromAssociatedWords(Rgba64P source) => new(Luminance(source.R, source.G, source.B, source.A));
+    }
+
+    public partial class La16_OperationsTests
+    {
+        /// <inheritdoc/>
+        protected override (uint R, uint G, uint B, uint A, uint Max)? ReadCodes(La16 source)
+            => (source.L, source.L, source.L, source.A, byte.MaxValue);
+    }
+
+    public partial class La32_OperationsTests
+    {
+        /// <inheritdoc/>
+        protected override (uint R, uint G, uint B, uint A, uint Max)? ReadCodes(La32 source)
+            => (source.L, source.L, source.L, source.A, ushort.MaxValue);
+
+        /// <inheritdoc/>
+        protected override La32 FromAssociatedWords(Rgba64P source) => new(Luminance(source.R, source.G, source.B, source.A), source.A);
+    }
+
+    public partial class Rgb96_OperationsTests
+    {
+        /// <inheritdoc/>
+        protected override (uint R, uint G, uint B, uint A, uint Max)? ReadCodes(Rgb96 source)
+            => (source.R, source.G, source.B, uint.MaxValue, uint.MaxValue);
+
+        /// <inheritdoc/>
+        protected override Rgb96 FromAssociatedWords(Rgba64P source)
+            => new(
+                Straight(source.R, source.A, ushort.MaxValue, uint.MaxValue),
+                Straight(source.G, source.A, ushort.MaxValue, uint.MaxValue),
+                Straight(source.B, source.A, ushort.MaxValue, uint.MaxValue));
+    }
+
+    public partial class Rgba128_OperationsTests
+    {
+        /// <inheritdoc/>
+        protected override (uint R, uint G, uint B, uint A, uint Max)? ReadCodes(Rgba128 source)
+            => (source.R, source.G, source.B, source.A, uint.MaxValue);
+
+        /// <inheritdoc/>
+        protected override Rgba128 FromAssociatedWords(Rgba64P source)
+            => new(
+                Straight(source.R, source.A, ushort.MaxValue, uint.MaxValue),
+                Straight(source.G, source.A, ushort.MaxValue, uint.MaxValue),
+                Straight(source.B, source.A, ushort.MaxValue, uint.MaxValue),
+                source.A * 65537U);
+    }
+
+    public partial class Bgr565_OperationsTests
+    {
+        /// <inheritdoc/>
+        protected override (uint R, uint G, uint B, uint A, uint Max)? ReadCodes(Bgr565 source)
+        {
+            // The LCM of 31 and 63 is 1953. Each numerator keeps its original fraction.
+            uint bits = source.PackedValue;
+            return ((bits >> 11) * 63, ((bits >> 5) & 63) * 31, (bits & 31) * 63, 1953, 1953);
+        }
+    }
+
+    public partial class Bgra5551_OperationsTests
+    {
+        /// <inheritdoc/>
+        protected override (uint R, uint G, uint B, uint A, uint Max)? ReadCodes(Bgra5551 source)
+        {
+            // The high bit selects transparent or opaque alpha.
+            uint bits = source.PackedValue;
+            return ((bits >> 10) & 31, (bits >> 5) & 31, bits & 31, (bits >> 15) * 31, 31);
+        }
+    }
+
+    public partial class Bgra4444_OperationsTests
+    {
+        /// <inheritdoc/>
+        protected override (uint R, uint G, uint B, uint A, uint Max)? ReadCodes(Bgra4444 source)
+        {
+            // Each nibble stores one component, starting with blue in the low bits.
+            uint bits = source.PackedValue;
+            return ((bits >> 8) & 15, (bits >> 4) & 15, bits & 15, bits >> 12, 15);
+        }
+    }
+
+    public partial class Rgba1010102_OperationsTests
+    {
+        /// <inheritdoc/>
+        protected override (uint R, uint G, uint B, uint A, uint Max)? ReadCodes(Rgba1010102 source)
+        {
+            // The four alpha levels have exact ten-bit equivalents because 1023 is divisible by three.
+            uint bits = source.PackedValue;
+            return (bits & 1023U, (bits >> 10) & 1023U, (bits >> 20) & 1023U, (bits >> 30) * 341U, 1023U);
         }
     }
 }
@@ -302,30 +624,37 @@ public abstract class PixelOperationsTests<TPixel> : MeasureFixture
         };
 
     /// <summary>
-    /// Checks that the associated packed conversions follow the alpha representation of the destination.
-    /// A straight destination receives the straight vector of the source. The source divides its stored byte magnitudes
-    /// by its alpha byte one time, so each component rounds one time.
-    /// An associated destination receives the associated vector of the source.
+    /// Checks that all four byte orders preserve the same channel values and alpha.
     /// </summary>
     [Fact]
-    public void AssociatedPackedSingleConversionsMatchVectorContract()
+    public void AssociatedPackedSingleConversionsPreserveChannels()
     {
         // Include zero, partial and opaque alpha. Distinct RGB values expose an incorrect channel order.
         ReadOnlySpan<Rgba32P> samples = [new(0, 0, 0, 0), new(1, 2, 3, 4), new(37, 73, 109, 151), new(211, 89, 173, 255)];
-        bool associatedDestination = TPixel.GetPixelTypeInfo().AlphaRepresentation == PixelAlphaRepresentation.Associated;
 
         foreach (Rgba32P sample in samples)
         {
-            TPixel expected = associatedDestination
-                ? TPixel.FromAssociatedScaledVector4(sample.ToAssociatedScaledVector4())
-                : TPixel.FromUnassociatedScaledVector4(sample.ToUnassociatedScaledVector4());
-            Assert.Equal(expected, TPixel.FromAbgr32P(new Abgr32P(sample.R, sample.G, sample.B, sample.A)));
-            Assert.Equal(expected, TPixel.FromArgb32P(new Argb32P(sample.R, sample.G, sample.B, sample.A)));
-            Assert.Equal(expected, TPixel.FromBgra32P(new Bgra32P(sample.R, sample.G, sample.B, sample.A)));
-            Assert.Equal(expected, TPixel.FromRgba32P(sample));
+            // Widen each byte to an exact word. This keeps the ratio of each channel to alpha.
+            TPixel expected = this.FromAssociatedWords(new Rgba64P(
+                (ushort)(sample.R * 257),
+                (ushort)(sample.G * 257),
+                (ushort)(sample.B * 257),
+                (ushort)(sample.A * 257)));
 
-            Rgba32P expectedPacked = Rgba32P.FromAssociatedScaledVector4(expected.ToAssociatedScaledVector4());
-            Assert.Equal(expectedPacked, expected.ToRgba32P());
+            Assert.Equal(expected, PixelOperations<TPixel>.Instance.From(Configuration.Default, new Abgr32P(sample.R, sample.G, sample.B, sample.A)));
+            Assert.Equal(expected, PixelOperations<TPixel>.Instance.From(Configuration.Default, new Argb32P(sample.R, sample.G, sample.B, sample.A)));
+            Assert.Equal(expected, PixelOperations<TPixel>.Instance.From(Configuration.Default, new Bgra32P(sample.R, sample.G, sample.B, sample.A)));
+            Assert.Equal(expected, PixelOperations<TPixel>.Instance.From(Configuration.Default, sample));
+
+            Rgba32P expectedPacked = PixelOperations<Rgba32P>.Instance.FromVector4(
+                Configuration.Default,
+                PixelOperations<TPixel>.Instance.ToVector4(
+                    Configuration.Default,
+                    expected,
+                    PixelVectorRepresentation.AssociatedNormalized),
+                PixelVectorRepresentation.AssociatedNormalized);
+
+            Assert.Equal(expectedPacked, PixelOperations<TPixel>.Instance.To<Rgba32P>(Configuration.Default, expected));
         }
     }
 
@@ -344,10 +673,14 @@ public abstract class PixelOperationsTests<TPixel> : MeasureFixture
         for (int i = 0; i < count; i++)
         {
             int offset = i * 4;
-            expected[i] = TPixel.FromAbgr32P(new Abgr32P(source[offset + 3], source[offset + 2], source[offset + 1], source[offset]));
+            expected[i] = PixelOperations<TPixel>.Instance.From(
+                Configuration.Default, new Abgr32P(source[offset + 3], source[offset + 2], source[offset + 1], source[offset]));
         }
 
-        TestOperation(source, expected, (s, d) => this.Operations.FromAbgr32PBytes(this.Configuration, s, d.GetSpan(), count));
+        TestOperation(source, expected, (s, d) => this.Operations.From(
+            this.Configuration,
+            MemoryMarshal.Cast<byte, Abgr32P>(s)[..count],
+            d.GetSpan()));
     }
 
     /// <summary>
@@ -365,14 +698,17 @@ public abstract class PixelOperationsTests<TPixel> : MeasureFixture
         for (int i = 0; i < count; i++)
         {
             int offset = i * 4;
-            Rgba32P pixel = source[i].ToRgba32P();
+            Rgba32P pixel = PixelOperations<TPixel>.Instance.To<Rgba32P>(Configuration.Default, source[i]);
             expected[offset] = pixel.A;
             expected[offset + 1] = pixel.B;
             expected[offset + 2] = pixel.G;
             expected[offset + 3] = pixel.R;
         }
 
-        TestOperation(source, expected, (s, d) => this.Operations.ToAbgr32PBytes(this.Configuration, s, d.GetSpan(), count));
+        TestOperation(source, expected, (s, d) => this.Operations.To(
+            this.Configuration,
+            s.AsSpan(0, count),
+            MemoryMarshal.Cast<byte, Abgr32P>(d.GetSpan())));
     }
 
     /// <summary>
@@ -390,10 +726,14 @@ public abstract class PixelOperationsTests<TPixel> : MeasureFixture
         for (int i = 0; i < count; i++)
         {
             int offset = i * 4;
-            expected[i] = TPixel.FromArgb32P(new Argb32P(source[offset + 1], source[offset + 2], source[offset + 3], source[offset]));
+            expected[i] = PixelOperations<TPixel>.Instance.From(
+                Configuration.Default, new Argb32P(source[offset + 1], source[offset + 2], source[offset + 3], source[offset]));
         }
 
-        TestOperation(source, expected, (s, d) => this.Operations.FromArgb32PBytes(this.Configuration, s, d.GetSpan(), count));
+        TestOperation(source, expected, (s, d) => this.Operations.From(
+            this.Configuration,
+            MemoryMarshal.Cast<byte, Argb32P>(s)[..count],
+            d.GetSpan()));
     }
 
     /// <summary>
@@ -411,14 +751,17 @@ public abstract class PixelOperationsTests<TPixel> : MeasureFixture
         for (int i = 0; i < count; i++)
         {
             int offset = i * 4;
-            Rgba32P pixel = source[i].ToRgba32P();
+            Rgba32P pixel = PixelOperations<TPixel>.Instance.To<Rgba32P>(Configuration.Default, source[i]);
             expected[offset] = pixel.A;
             expected[offset + 1] = pixel.R;
             expected[offset + 2] = pixel.G;
             expected[offset + 3] = pixel.B;
         }
 
-        TestOperation(source, expected, (s, d) => this.Operations.ToArgb32PBytes(this.Configuration, s, d.GetSpan(), count));
+        TestOperation(source, expected, (s, d) => this.Operations.To(
+            this.Configuration,
+            s.AsSpan(0, count),
+            MemoryMarshal.Cast<byte, Argb32P>(d.GetSpan())));
     }
 
     /// <summary>
@@ -436,10 +779,14 @@ public abstract class PixelOperationsTests<TPixel> : MeasureFixture
         for (int i = 0; i < count; i++)
         {
             int offset = i * 4;
-            expected[i] = TPixel.FromBgra32P(new Bgra32P(source[offset + 2], source[offset + 1], source[offset], source[offset + 3]));
+            expected[i] = PixelOperations<TPixel>.Instance.From(
+                Configuration.Default, new Bgra32P(source[offset + 2], source[offset + 1], source[offset], source[offset + 3]));
         }
 
-        TestOperation(source, expected, (s, d) => this.Operations.FromBgra32PBytes(this.Configuration, s, d.GetSpan(), count));
+        TestOperation(source, expected, (s, d) => this.Operations.From(
+            this.Configuration,
+            MemoryMarshal.Cast<byte, Bgra32P>(s)[..count],
+            d.GetSpan()));
     }
 
     /// <summary>
@@ -457,14 +804,17 @@ public abstract class PixelOperationsTests<TPixel> : MeasureFixture
         for (int i = 0; i < count; i++)
         {
             int offset = i * 4;
-            Rgba32P pixel = source[i].ToRgba32P();
+            Rgba32P pixel = PixelOperations<TPixel>.Instance.To<Rgba32P>(Configuration.Default, source[i]);
             expected[offset] = pixel.B;
             expected[offset + 1] = pixel.G;
             expected[offset + 2] = pixel.R;
             expected[offset + 3] = pixel.A;
         }
 
-        TestOperation(source, expected, (s, d) => this.Operations.ToBgra32PBytes(this.Configuration, s, d.GetSpan(), count));
+        TestOperation(source, expected, (s, d) => this.Operations.To(
+            this.Configuration,
+            s.AsSpan(0, count),
+            MemoryMarshal.Cast<byte, Bgra32P>(d.GetSpan())));
     }
 
     /// <summary>
@@ -482,10 +832,14 @@ public abstract class PixelOperationsTests<TPixel> : MeasureFixture
         for (int i = 0; i < count; i++)
         {
             int offset = i * 4;
-            expected[i] = TPixel.FromRgba32P(new Rgba32P(source[offset], source[offset + 1], source[offset + 2], source[offset + 3]));
+            expected[i] = PixelOperations<TPixel>.Instance.From(
+                Configuration.Default, new Rgba32P(source[offset], source[offset + 1], source[offset + 2], source[offset + 3]));
         }
 
-        TestOperation(source, expected, (s, d) => this.Operations.FromRgba32PBytes(this.Configuration, s, d.GetSpan(), count));
+        TestOperation(source, expected, (s, d) => this.Operations.From(
+            this.Configuration,
+            MemoryMarshal.Cast<byte, Rgba32P>(s)[..count],
+            d.GetSpan()));
     }
 
     /// <summary>
@@ -503,18 +857,21 @@ public abstract class PixelOperationsTests<TPixel> : MeasureFixture
         for (int i = 0; i < count; i++)
         {
             int offset = i * 4;
-            Rgba32P pixel = source[i].ToRgba32P();
+            Rgba32P pixel = PixelOperations<TPixel>.Instance.To<Rgba32P>(Configuration.Default, source[i]);
             expected[offset] = pixel.R;
             expected[offset + 1] = pixel.G;
             expected[offset + 2] = pixel.B;
             expected[offset + 3] = pixel.A;
         }
 
-        TestOperation(source, expected, (s, d) => this.Operations.ToRgba32PBytes(this.Configuration, s, d.GetSpan(), count));
+        TestOperation(source, expected, (s, d) => this.Operations.To(
+            this.Configuration,
+            s.AsSpan(0, count),
+            MemoryMarshal.Cast<byte, Rgba32P>(d.GetSpan())));
     }
 
     /// <summary>
-    /// Checks packed Rgba64P input against the vector form that matches the alpha representation of the destination.
+    /// Checks the destination codes for associated words, including stored values above alpha.
     /// </summary>
     /// <param name="count">The number of pixels.</param>
     [Theory]
@@ -524,29 +881,20 @@ public abstract class PixelOperationsTests<TPixel> : MeasureFixture
         byte[] source = CreateByteTestData(count * 8);
         ReadOnlySpan<Rgba64P> pixels = MemoryMarshal.Cast<byte, Rgba64P>(source);
         TPixel[] expected = new TPixel[count];
-        bool associatedDestination = TPixel.GetPixelTypeInfo().AlphaRepresentation == PixelAlphaRepresentation.Associated;
 
-        // An associated destination receives the stored associated vector. A straight destination receives the straight vector.
-        // Random bytes include color above alpha, so the test also covers inputs that are not valid associated colors.
-        // A conversion to the same pixel format is a copy, so an Rgba64P destination keeps every stored word.
         for (int i = 0; i < count; i++)
         {
-            if (typeof(TPixel) == typeof(Rgba64P))
-            {
-                expected[i] = Unsafe.As<Rgba64P, TPixel>(ref Unsafe.AsRef(in pixels[i]));
-                continue;
-            }
-
-            expected[i] = associatedDestination
-                ? TPixel.FromAssociatedScaledVector4(pixels[i].ToAssociatedScaledVector4())
-                : TPixel.FromUnassociatedScaledVector4(pixels[i].ToUnassociatedScaledVector4());
+            expected[i] = this.FromAssociatedWords(pixels[i]);
         }
 
-        TestOperation(source, expected, (s, d) => this.Operations.FromRgba64PBytes(this.Configuration, s, d.GetSpan(), count));
+        TestOperation(source, expected, (s, d) => this.Operations.From(
+            this.Configuration,
+            MemoryMarshal.Cast<byte, Rgba64P>(s)[..count],
+            d.GetSpan()));
     }
 
     /// <summary>
-    /// Checks packed Rgba64P output against the vector form that matches the alpha representation of the source.
+    /// Checks that RGB is associated with the alpha stored in the output words.
     /// </summary>
     /// <param name="count">The number of pixels.</param>
     [Theory]
@@ -555,20 +903,17 @@ public abstract class PixelOperationsTests<TPixel> : MeasureFixture
     {
         TPixel[] source = CreatePixelTestData(count);
         byte[] expected = new byte[count * 8];
-        bool associatedSource = TPixel.GetPixelTypeInfo().AlphaRepresentation == PixelAlphaRepresentation.Associated;
 
-        // A conversion to the same pixel format is a copy, so an Rgba64P source keeps every stored word.
         for (int i = 0; i < count; i++)
         {
-            Rgba64P pixel = typeof(TPixel) == typeof(Rgba64P)
-                ? Unsafe.As<TPixel, Rgba64P>(ref source[i])
-                : associatedSource
-                    ? Rgba64P.FromAssociatedScaledVector4(source[i].ToAssociatedScaledVector4())
-                    : Rgba64P.FromUnassociatedScaledVector4(source[i].ToUnassociatedScaledVector4());
+            Rgba64P pixel = this.GetExpectedAssociatedWords(source[i]);
             MemoryMarshal.Write(expected.AsSpan(i * 8), in pixel);
         }
 
-        TestOperation(source, expected, (s, d) => this.Operations.ToRgba64PBytes(this.Configuration, s, d.GetSpan(), count));
+        TestOperation(source, expected, (s, d) => this.Operations.To(
+            this.Configuration,
+            s.AsSpan(0, count),
+            MemoryMarshal.Cast<byte, Rgba64P>(d.GetSpan())));
     }
 
     protected Configuration Configuration => Configuration.Default;
@@ -586,7 +931,7 @@ public abstract class PixelOperationsTests<TPixel> : MeasureFixture
             Vector4 v = source[i];
             vectorModifier?.Invoke(ref v);
 
-            expected[i] = TPixel.FromVector4(v);
+            expected[i] = PixelOperations<TPixel>.Instance.FromVector4(Configuration.Default, v, PixelVectorRepresentation.Native);
         }
 
         return expected;
@@ -601,7 +946,7 @@ public abstract class PixelOperationsTests<TPixel> : MeasureFixture
             Vector4 v = source[i];
             vectorModifier?.Invoke(ref v);
 
-            expected[i] = TPixel.FromScaledVector4(v);
+            expected[i] = PixelOperations<TPixel>.Instance.FromVector4(Configuration.Default, v, PixelVectorRepresentation.Normalized);
         }
 
         return expected;
@@ -622,9 +967,9 @@ public abstract class PixelOperationsTests<TPixel> : MeasureFixture
         const byte alpha = byte.MinValue;
         const byte noAlpha = byte.MaxValue;
 
-        TPixel pixel = TPixel.FromRgba32(new Rgba32(0, 0, 0, alpha));
+        TPixel pixel = PixelOperations<TPixel>.Instance.From(Configuration.Default, new Rgba32(0, 0, 0, alpha));
 
-        Rgba32 dest = pixel.ToRgba32();
+        Rgba32 dest = PixelOperations<TPixel>.Instance.To<Rgba32>(Configuration.Default, pixel);
 
         bool hasAlpha = TPixel.GetPixelTypeInfo().AlphaRepresentation != PixelAlphaRepresentation.None;
 
@@ -642,12 +987,12 @@ public abstract class PixelOperationsTests<TPixel> : MeasureFixture
         TestOperation(
             source,
             expected,
-            (s, d) => this.Operations.FromVector4Destructive(this.Configuration, s, d.GetSpan()));
+            (s, d) => this.Operations.FromVector4(this.Configuration, s, d.GetSpan(), PixelVectorRepresentation.Native));
     }
 
     [Theory]
     [MemberData(nameof(ArraySizesData))]
-    public void FromScaledVector4(int count)
+    public void FromNormalizedVector4(int count)
     {
         Vector4[] source = CreateVector4TestData(count);
         TPixel[] expected = CreateScaledExpectedPixelData(source);
@@ -655,7 +1000,7 @@ public abstract class PixelOperationsTests<TPixel> : MeasureFixture
         TestOperation(
             source,
             expected,
-            (s, d) => this.Operations.FromScaledVector4Destructive(this.Configuration, s, d.GetSpan()));
+            (s, d) => this.Operations.FromVector4(this.Configuration, s, d.GetSpan(), PixelVectorRepresentation.Normalized));
     }
 
     [Theory]
@@ -668,20 +1013,20 @@ public abstract class PixelOperationsTests<TPixel> : MeasureFixture
         for (int i = 0; i < source.Length; i++)
         {
             // Native W is not necessarily opacity. Use the per-pixel representation contract to create and consume associated-native vectors.
-            TPixel pixel = TPixel.FromUnassociatedVector4(source[i]);
-            source[i] = pixel.ToAssociatedVector4();
-            expected[i] = TPixel.FromAssociatedVector4(source[i]);
+            TPixel pixel = PixelOperations<TPixel>.Instance.FromVector4(Configuration.Default, source[i], PixelVectorRepresentation.Unassociated);
+            source[i] = PixelOperations<TPixel>.Instance.ToVector4(Configuration.Default, pixel, PixelVectorRepresentation.Associated);
+            expected[i] = PixelOperations<TPixel>.Instance.FromVector4(Configuration.Default, source[i], PixelVectorRepresentation.Associated);
         }
 
         TestOperation(
             source,
             expected,
-            (s, d) => this.Operations.FromAssociatedVector4Destructive(this.Configuration, s, d.GetSpan()));
+            (s, d) => this.Operations.FromVector4(this.Configuration, s, d.GetSpan(), PixelVectorRepresentation.Associated));
     }
 
     [Theory]
     [MemberData(nameof(ArraySizesData))]
-    public void FromPremultipliedScaledVector4(int count)
+    public void FromPremultipliedNormalizedVector4(int count)
     {
         // The named API always receives associated vectors; straight destination formats unassociate them while packing.
         void SourceAction(ref Vector4 v) => v = Numerics.Premultiply(v.AsVector128()).AsVector4();
@@ -700,7 +1045,7 @@ public abstract class PixelOperationsTests<TPixel> : MeasureFixture
         TestOperation(
             source,
             expected,
-            (s, d) => this.Operations.FromAssociatedScaledVector4Destructive(this.Configuration, s, d.GetSpan()));
+            (s, d) => this.Operations.FromVector4(this.Configuration, s, d.GetSpan(), PixelVectorRepresentation.AssociatedNormalized));
     }
 
     [Theory]
@@ -713,7 +1058,7 @@ public abstract class PixelOperationsTests<TPixel> : MeasureFixture
         TestOperation(
             source,
             expected,
-            (s, d) => this.Operations.ToVector4(this.Configuration, s, d.GetSpan()));
+            (s, d) => this.Operations.ToVector4(this.Configuration, s, d.GetSpan(), PixelVectorRepresentation.Native));
     }
 
     public static readonly TheoryData<IXunitSerializable> Generic_To_Data = new(
@@ -787,31 +1132,37 @@ public abstract class PixelOperationsTests<TPixel> : MeasureFixture
 
         for (int i = 0; i < boundaryValues.Length; i++)
         {
-            source[i] = TPixel.FromUnassociatedScaledVector4(boundaryValues[i]);
+            source[i] = PixelOperations<TPixel>.Instance.FromVector4(
+                Configuration.Default,
+                boundaryValues[i],
+                PixelVectorRepresentation.UnassociatedNormalized);
         }
 
         if (this.HasAssociatedAlpha)
         {
             // Associated floating-point formats can store color with zero alpha; matching destinations must retain it.
-            source[boundaryValues.Length] = TPixel.FromAssociatedScaledVector4(new Vector4(2F, -1F, .5F, 0F));
+            source[boundaryValues.Length] = PixelOperations<TPixel>.Instance.FromVector4(
+                Configuration.Default,
+                new Vector4(2F, -1F, .5F, 0F),
+                PixelVectorRepresentation.AssociatedNormalized);
         }
 
-        PixelConverterTests.ReferenceImplementations.To<TPixel, TDestPixel>(source, expected);
+        PixelConverterTests.ReferenceImplementations.To(source, expected);
 
-        TestOperation(source, expected, (s, d) => this.Operations.To(this.Configuration, s, d.GetSpan()), false);
+        TestApproximatePixelOperation(source, expected, (s, d) => this.Operations.To(this.Configuration, s, d.GetSpan()));
     }
 
     [Theory]
     [MemberData(nameof(ArraySizesData))]
-    public void ToScaledVector4(int count)
+    public void ToNormalizedVector4(int count)
     {
         TPixel[] source = CreateScaledPixelTestData(count);
-        Vector4[] expected = CreateExpectedScaledVector4Data(source);
+        Vector4[] expected = CreateExpectedNormalizedVector4Data(source);
 
         TestOperation(
             source,
             expected,
-            (s, d) => this.Operations.ToScaledVector4(this.Configuration, s, d.GetSpan()));
+            (s, d) => this.Operations.ToVector4(this.Configuration, s, d.GetSpan(), PixelVectorRepresentation.Normalized));
     }
 
     [Theory]
@@ -824,18 +1175,18 @@ public abstract class PixelOperationsTests<TPixel> : MeasureFixture
         for (int i = 0; i < source.Length; i++)
         {
             // Association is defined by the pixel format because native W can be affine or integer-valued rather than normalized opacity.
-            expected[i] = source[i].ToAssociatedVector4();
+            expected[i] = PixelOperations<TPixel>.Instance.ToVector4(Configuration.Default, source[i], PixelVectorRepresentation.Associated);
         }
 
         TestOperation(
             source,
             expected,
-            (s, d) => this.Operations.ToAssociatedVector4(this.Configuration, s, d.GetSpan()));
+            (s, d) => this.Operations.ToVector4(this.Configuration, s, d.GetSpan(), PixelVectorRepresentation.Associated));
     }
 
     [Theory]
     [MemberData(nameof(ArraySizesData))]
-    public void ToPremultipliedScaledVector4(int count)
+    public void ToPremultipliedNormalizedVector4(int count)
     {
         void SourceAction(ref Vector4 v)
         {
@@ -850,12 +1201,12 @@ public abstract class PixelOperationsTests<TPixel> : MeasureFixture
         }
 
         TPixel[] source = CreateScaledPixelTestData(count, SourceAction);
-        Vector4[] expected = CreateExpectedScaledVector4Data(source, (ref Vector4 v) => ExpectedAction(ref v));
+        Vector4[] expected = CreateExpectedNormalizedVector4Data(source, ExpectedAction);
 
         TestOperation(
             source,
             expected,
-            (s, d) => this.Operations.ToAssociatedScaledVector4(this.Configuration, s, d.GetSpan()));
+            (s, d) => this.Operations.ToVector4(this.Configuration, s, d.GetSpan(), PixelVectorRepresentation.AssociatedNormalized));
     }
 
     [Theory]
@@ -869,13 +1220,14 @@ public abstract class PixelOperationsTests<TPixel> : MeasureFixture
         {
             int i4 = i * 4;
 
-            expected[i] = TPixel.FromArgb32(new Argb32(source[i4 + 1], source[i4 + 2], source[i4 + 3], source[i4 + 0]));
+            expected[i] = PixelOperations<TPixel>.Instance.From(
+                Configuration.Default, new Argb32(source[i4 + 1], source[i4 + 2], source[i4 + 3], source[i4 + 0]));
         }
 
         TestOperation(
             source,
             expected,
-            (s, d) => this.Operations.FromArgb32Bytes(this.Configuration, s, d.GetSpan(), count));
+            (s, d) => this.Operations.From(this.Configuration, MemoryMarshal.Cast<byte, Argb32>(s)[..count], d.GetSpan()));
     }
 
     [Theory]
@@ -888,7 +1240,10 @@ public abstract class PixelOperationsTests<TPixel> : MeasureFixture
         for (int i = 0; i < count; i++)
         {
             int i4 = i * 4;
-            Argb32 argb = Argb32.FromScaledVector4(ToUnassociatedScaledVector4(source[i]));
+            Argb32 argb = PixelOperations<Argb32>.Instance.FromVector4(
+                Configuration.Default,
+                ToUnassociatedNormalizedVector4(source[i]),
+                PixelVectorRepresentation.Normalized);
 
             expected[i4] = argb.A;
             expected[i4 + 1] = argb.R;
@@ -899,7 +1254,7 @@ public abstract class PixelOperationsTests<TPixel> : MeasureFixture
         TestOperation(
             source,
             expected,
-            (s, d) => this.Operations.ToArgb32Bytes(this.Configuration, s, d.GetSpan(), count));
+            (s, d) => this.Operations.To(this.Configuration, s.AsSpan(0, count), MemoryMarshal.Cast<byte, Argb32>(d.GetSpan())));
     }
 
     [Theory]
@@ -913,13 +1268,13 @@ public abstract class PixelOperationsTests<TPixel> : MeasureFixture
         {
             int i3 = i * 3;
 
-            expected[i] = TPixel.FromBgr24(new Bgr24(source[i3 + 2], source[i3 + 1], source[i3]));
+            expected[i] = PixelOperations<TPixel>.Instance.From(Configuration.Default, new Bgr24(source[i3 + 2], source[i3 + 1], source[i3]));
         }
 
         TestOperation(
             source,
             expected,
-            (s, d) => this.Operations.FromBgr24Bytes(this.Configuration, s, d.GetSpan(), count));
+            (s, d) => this.Operations.From(this.Configuration, MemoryMarshal.Cast<byte, Bgr24>(s)[..count], d.GetSpan()));
     }
 
     [Theory]
@@ -932,7 +1287,11 @@ public abstract class PixelOperationsTests<TPixel> : MeasureFixture
         for (int i = 0; i < count; i++)
         {
             int i3 = i * 3;
-            Bgr24 bgr = Bgr24.FromScaledVector4(ToUnassociatedScaledVector4(source[i]));
+            Bgr24 bgr = PixelOperations<Bgr24>.Instance.FromVector4(
+                Configuration.Default,
+                ToUnassociatedNormalizedVector4(source[i]),
+                PixelVectorRepresentation.Normalized);
+
             expected[i3] = bgr.B;
             expected[i3 + 1] = bgr.G;
             expected[i3 + 2] = bgr.R;
@@ -941,7 +1300,7 @@ public abstract class PixelOperationsTests<TPixel> : MeasureFixture
         TestOperation(
             source,
             expected,
-            (s, d) => this.Operations.ToBgr24Bytes(this.Configuration, s, d.GetSpan(), count));
+            (s, d) => this.Operations.To(this.Configuration, s.AsSpan(0, count), MemoryMarshal.Cast<byte, Bgr24>(d.GetSpan())));
     }
 
     [Theory]
@@ -955,13 +1314,14 @@ public abstract class PixelOperationsTests<TPixel> : MeasureFixture
         {
             int i4 = i * 4;
 
-            expected[i] = TPixel.FromBgra32(new Bgra32(source[i4 + 2], source[i4 + 1], source[i4 + 0], source[i4 + 3]));
+            expected[i] = PixelOperations<TPixel>.Instance.From(
+                Configuration.Default, new Bgra32(source[i4 + 2], source[i4 + 1], source[i4 + 0], source[i4 + 3]));
         }
 
         TestOperation(
             source,
             expected,
-            (s, d) => this.Operations.FromBgra32Bytes(this.Configuration, s, d.GetSpan(), count));
+            (s, d) => this.Operations.From(this.Configuration, MemoryMarshal.Cast<byte, Bgra32>(s)[..count], d.GetSpan()));
     }
 
     [Theory]
@@ -974,7 +1334,11 @@ public abstract class PixelOperationsTests<TPixel> : MeasureFixture
         for (int i = 0; i < count; i++)
         {
             int i4 = i * 4;
-            Bgra32 bgra = Bgra32.FromScaledVector4(ToUnassociatedScaledVector4(source[i]));
+            Bgra32 bgra = PixelOperations<Bgra32>.Instance.FromVector4(
+                Configuration.Default,
+                ToUnassociatedNormalizedVector4(source[i]),
+                PixelVectorRepresentation.Normalized);
+
             expected[i4] = bgra.B;
             expected[i4 + 1] = bgra.G;
             expected[i4 + 2] = bgra.R;
@@ -984,7 +1348,7 @@ public abstract class PixelOperationsTests<TPixel> : MeasureFixture
         TestOperation(
             source,
             expected,
-            (s, d) => this.Operations.ToBgra32Bytes(this.Configuration, s, d.GetSpan(), count));
+            (s, d) => this.Operations.To(this.Configuration, s.AsSpan(0, count), MemoryMarshal.Cast<byte, Bgra32>(d.GetSpan())));
     }
 
     [Theory]
@@ -998,13 +1362,14 @@ public abstract class PixelOperationsTests<TPixel> : MeasureFixture
         {
             int i4 = i * 4;
 
-            expected[i] = TPixel.FromAbgr32(new Abgr32(source[i4 + 3], source[i4 + 2], source[i4 + 1], source[i4 + 0]));
+            expected[i] = PixelOperations<TPixel>.Instance.From(
+                Configuration.Default, new Abgr32(source[i4 + 3], source[i4 + 2], source[i4 + 1], source[i4 + 0]));
         }
 
         TestOperation(
             source,
             expected,
-            (s, d) => this.Operations.FromAbgr32Bytes(this.Configuration, s, d.GetSpan(), count));
+            (s, d) => this.Operations.From(this.Configuration, MemoryMarshal.Cast<byte, Abgr32>(s)[..count], d.GetSpan()));
     }
 
     [Theory]
@@ -1017,7 +1382,11 @@ public abstract class PixelOperationsTests<TPixel> : MeasureFixture
         for (int i = 0; i < count; i++)
         {
             int i4 = i * 4;
-            Abgr32 abgr = Abgr32.FromScaledVector4(ToUnassociatedScaledVector4(source[i]));
+            Abgr32 abgr = PixelOperations<Abgr32>.Instance.FromVector4(
+                Configuration.Default,
+                ToUnassociatedNormalizedVector4(source[i]),
+                PixelVectorRepresentation.Normalized);
+
             expected[i4] = abgr.A;
             expected[i4 + 1] = abgr.B;
             expected[i4 + 2] = abgr.G;
@@ -1027,7 +1396,7 @@ public abstract class PixelOperationsTests<TPixel> : MeasureFixture
         TestOperation(
             source,
             expected,
-            (s, d) => this.Operations.ToAbgr32Bytes(this.Configuration, s, d.GetSpan(), count));
+            (s, d) => this.Operations.To(this.Configuration, s.AsSpan(0, count), MemoryMarshal.Cast<byte, Abgr32>(d.GetSpan())));
     }
 
     [Theory]
@@ -1043,13 +1412,13 @@ public abstract class PixelOperationsTests<TPixel> : MeasureFixture
             int offset = i * size;
 
             Bgra5551 bgra = MemoryMarshal.Cast<byte, Bgra5551>(source.AsSpan().Slice(offset, size))[0];
-            expected[i] = TPixel.FromBgra5551(bgra);
+            expected[i] = PixelOperations<TPixel>.Instance.From(Configuration.Default, bgra);
         }
 
         TestOperation(
             source,
             expected,
-            (s, d) => this.Operations.FromBgra5551Bytes(this.Configuration, s, d.GetSpan(), count));
+            (s, d) => this.Operations.From(this.Configuration, MemoryMarshal.Cast<byte, Bgra5551>(s)[..count], d.GetSpan()));
     }
 
     [Theory]
@@ -1063,14 +1432,18 @@ public abstract class PixelOperationsTests<TPixel> : MeasureFixture
         for (int i = 0; i < count; i++)
         {
             int offset = i * size;
-            Bgra5551 bgra = Bgra5551.FromScaledVector4(ToUnassociatedScaledVector4(source[i]));
+            Bgra5551 bgra = PixelOperations<Bgra5551>.Instance.FromVector4(
+                Configuration.Default,
+                ToUnassociatedNormalizedVector4(source[i]),
+                PixelVectorRepresentation.Normalized);
+
             BinaryPrimitives.WriteUInt16LittleEndian(expected.AsSpan(offset), bgra.PackedValue);
         }
 
         TestOperation(
             source,
             expected,
-            (s, d) => this.Operations.ToBgra5551Bytes(this.Configuration, s, d.GetSpan(), count));
+            (s, d) => this.Operations.To(this.Configuration, s.AsSpan(0, count), MemoryMarshal.Cast<byte, Bgra5551>(d.GetSpan())));
     }
 
     /// <summary>
@@ -1090,13 +1463,13 @@ public abstract class PixelOperationsTests<TPixel> : MeasureFixture
             int offset = i * size;
 
             Bgr565 bgr = MemoryMarshal.Cast<byte, Bgr565>(source.AsSpan().Slice(offset, size))[0];
-            expected[i] = TPixel.FromBgr565(bgr);
+            expected[i] = PixelOperations<TPixel>.Instance.From(Configuration.Default, bgr);
         }
 
         TestOperation(
             source,
             expected,
-            (s, d) => this.Operations.FromBgr565Bytes(this.Configuration, s, d.GetSpan(), count));
+            (s, d) => this.Operations.From(this.Configuration, MemoryMarshal.Cast<byte, Bgr565>(s)[..count], d.GetSpan()));
     }
 
     /// <summary>
@@ -1114,14 +1487,18 @@ public abstract class PixelOperationsTests<TPixel> : MeasureFixture
         for (int i = 0; i < count; i++)
         {
             int offset = i * size;
-            Bgr565 bgr = Bgr565.FromScaledVector4(ToUnassociatedScaledVector4(source[i]));
+            Bgr565 bgr = PixelOperations<Bgr565>.Instance.FromVector4(
+                Configuration.Default,
+                ToUnassociatedNormalizedVector4(source[i]),
+                PixelVectorRepresentation.Normalized);
+
             BinaryPrimitives.WriteUInt16LittleEndian(expected.AsSpan(offset), bgr.PackedValue);
         }
 
         TestOperation(
             source,
             expected,
-            (s, d) => this.Operations.ToBgr565Bytes(this.Configuration, s, d.GetSpan(), count));
+            (s, d) => this.Operations.To(this.Configuration, s.AsSpan(0, count), MemoryMarshal.Cast<byte, Bgr565>(d.GetSpan())));
     }
 
     [Theory]
@@ -1134,13 +1511,13 @@ public abstract class PixelOperationsTests<TPixel> : MeasureFixture
 
         for (int i = 0; i < count; i++)
         {
-            expected[i] = TPixel.FromL8(source[i]);
+            expected[i] = PixelOperations<TPixel>.Instance.From(Configuration.Default, source[i]);
         }
 
         TestOperation(
             source,
             expected,
-            (s, d) => this.Operations.FromL8(this.Configuration, s, d.GetSpan()));
+            (s, d) => this.Operations.From(this.Configuration, s, d.GetSpan()));
     }
 
     [Theory]
@@ -1152,32 +1529,36 @@ public abstract class PixelOperationsTests<TPixel> : MeasureFixture
 
         for (int i = 0; i < count; i++)
         {
-            expected[i] = L8.FromScaledVector4(ToUnassociatedScaledVector4(source[i]));
+            expected[i] = PixelOperations<L8>.Instance.FromVector4(
+                Configuration.Default,
+                ToUnassociatedNormalizedVector4(source[i]),
+                PixelVectorRepresentation.Normalized);
         }
 
         TestOperation(
             source,
             expected,
-            (s, d) => this.Operations.ToL8(this.Configuration, s, d.GetSpan()));
+            (s, d) => this.Operations.To(this.Configuration, s, d.GetSpan()));
     }
 
     [Theory]
     [MemberData(nameof(ArraySizesData))]
     public void FromL16(int count)
     {
-        L16[] source = [.. CreateVector4TestData(count).Select(L16.FromVector4)];
+        L16[] source = [.. CreateVector4TestData(count).Select(
+            v => PixelOperations<L16>.Instance.FromVector4(Configuration.Default, v, PixelVectorRepresentation.Native))];
 
         TPixel[] expected = new TPixel[count];
 
         for (int i = 0; i < count; i++)
         {
-            expected[i] = TPixel.FromL16(source[i]);
+            expected[i] = PixelOperations<TPixel>.Instance.From(Configuration.Default, source[i]);
         }
 
         TestOperation(
             source,
             expected,
-            (s, d) => this.Operations.FromL16(this.Configuration, s, d.GetSpan()));
+            (s, d) => this.Operations.From(this.Configuration, s, d.GetSpan()));
     }
 
     [Theory]
@@ -1189,13 +1570,13 @@ public abstract class PixelOperationsTests<TPixel> : MeasureFixture
 
         for (int i = 0; i < count; i++)
         {
-            expected[i] = L16.FromScaledVector4(ToUnassociatedScaledVector4(source[i]));
+            expected[i] = new L16(this.GetExpectedLa32(source[i]).L);
         }
 
         TestOperation(
             source,
             expected,
-            (s, d) => this.Operations.ToL16(this.Configuration, s, d.GetSpan()));
+            (s, d) => this.Operations.To(this.Configuration, s, d.GetSpan()));
     }
 
     [Theory]
@@ -1211,13 +1592,13 @@ public abstract class PixelOperationsTests<TPixel> : MeasureFixture
             int offset = i * size;
 
             La16 la = MemoryMarshal.Cast<byte, La16>(source.AsSpan().Slice(offset, size))[0];
-            expected[i] = TPixel.FromLa16(la);
+            expected[i] = PixelOperations<TPixel>.Instance.From(Configuration.Default, la);
         }
 
         TestOperation(
             source,
             expected,
-            (s, d) => this.Operations.FromLa16Bytes(this.Configuration, s, d.GetSpan(), count));
+            (s, d) => this.Operations.From(this.Configuration, MemoryMarshal.Cast<byte, La16>(s)[..count], d.GetSpan()));
     }
 
     [Theory]
@@ -1231,14 +1612,18 @@ public abstract class PixelOperationsTests<TPixel> : MeasureFixture
         for (int i = 0; i < count; i++)
         {
             int offset = i * size;
-            La16 la = La16.FromScaledVector4(ToUnassociatedScaledVector4(source[i]));
+            La16 la = PixelOperations<La16>.Instance.FromVector4(
+                Configuration.Default,
+                ToUnassociatedNormalizedVector4(source[i]),
+                PixelVectorRepresentation.Normalized);
+
             MemoryMarshal.Write(expected.AsSpan(offset), in la);
         }
 
         TestOperation(
             source,
             expected,
-            (s, d) => this.Operations.ToLa16Bytes(this.Configuration, s, d.GetSpan(), count));
+            (s, d) => this.Operations.To(this.Configuration, s.AsSpan(0, count), MemoryMarshal.Cast<byte, La16>(d.GetSpan())));
     }
 
     [Theory]
@@ -1254,13 +1639,13 @@ public abstract class PixelOperationsTests<TPixel> : MeasureFixture
             int offset = i * size;
 
             La32 la = MemoryMarshal.Cast<byte, La32>(source.AsSpan().Slice(offset, size))[0];
-            expected[i] = TPixel.FromLa32(la);
+            expected[i] = PixelOperations<TPixel>.Instance.From(Configuration.Default, la);
         }
 
         TestOperation(
             source,
             expected,
-            (s, d) => this.Operations.FromLa32Bytes(this.Configuration, s, d.GetSpan(), count));
+            (s, d) => this.Operations.From(this.Configuration, MemoryMarshal.Cast<byte, La32>(s)[..count], d.GetSpan()));
     }
 
     [Theory]
@@ -1274,14 +1659,14 @@ public abstract class PixelOperationsTests<TPixel> : MeasureFixture
         for (int i = 0; i < count; i++)
         {
             int offset = i * size;
-            La32 la = La32.FromScaledVector4(ToUnassociatedScaledVector4(source[i]));
+            La32 la = this.GetExpectedLa32(source[i]);
             MemoryMarshal.Write(expected.AsSpan(offset), in la);
         }
 
         TestOperation(
             source,
             expected,
-            (s, d) => this.Operations.ToLa32Bytes(this.Configuration, s, d.GetSpan(), count));
+            (s, d) => this.Operations.To(this.Configuration, s.AsSpan(0, count), MemoryMarshal.Cast<byte, La32>(d.GetSpan())));
     }
 
     [Theory]
@@ -1295,13 +1680,13 @@ public abstract class PixelOperationsTests<TPixel> : MeasureFixture
         {
             int i3 = i * 3;
 
-            expected[i] = TPixel.FromRgb24(new Rgb24(source[i3 + 0], source[i3 + 1], source[i3 + 2]));
+            expected[i] = PixelOperations<TPixel>.Instance.From(Configuration.Default, new Rgb24(source[i3 + 0], source[i3 + 1], source[i3 + 2]));
         }
 
         TestOperation(
             source,
             expected,
-            (s, d) => this.Operations.FromRgb24Bytes(this.Configuration, s, d.GetSpan(), count));
+            (s, d) => this.Operations.From(this.Configuration, MemoryMarshal.Cast<byte, Rgb24>(s)[..count], d.GetSpan()));
     }
 
     [Theory]
@@ -1314,7 +1699,11 @@ public abstract class PixelOperationsTests<TPixel> : MeasureFixture
         for (int i = 0; i < count; i++)
         {
             int i3 = i * 3;
-            Rgb24 rgb = Rgb24.FromScaledVector4(ToUnassociatedScaledVector4(source[i]));
+            Rgb24 rgb = PixelOperations<Rgb24>.Instance.FromVector4(
+                Configuration.Default,
+                ToUnassociatedNormalizedVector4(source[i]),
+                PixelVectorRepresentation.Normalized);
+
             expected[i3] = rgb.R;
             expected[i3 + 1] = rgb.G;
             expected[i3 + 2] = rgb.B;
@@ -1323,7 +1712,7 @@ public abstract class PixelOperationsTests<TPixel> : MeasureFixture
         TestOperation(
             source,
             expected,
-            (s, d) => this.Operations.ToRgb24Bytes(this.Configuration, s, d.GetSpan(), count));
+            (s, d) => this.Operations.To(this.Configuration, s.AsSpan(0, count), MemoryMarshal.Cast<byte, Rgb24>(d.GetSpan())));
     }
 
     [Theory]
@@ -1337,13 +1726,14 @@ public abstract class PixelOperationsTests<TPixel> : MeasureFixture
         {
             int i4 = i * 4;
 
-            expected[i] = TPixel.FromRgba32(new Rgba32(source[i4 + 0], source[i4 + 1], source[i4 + 2], source[i4 + 3]));
+            expected[i] = PixelOperations<TPixel>.Instance.From(
+                Configuration.Default, new Rgba32(source[i4 + 0], source[i4 + 1], source[i4 + 2], source[i4 + 3]));
         }
 
         TestOperation(
             source,
             expected,
-            (s, d) => this.Operations.FromRgba32Bytes(this.Configuration, s, d.GetSpan(), count));
+            (s, d) => this.Operations.From(this.Configuration, MemoryMarshal.Cast<byte, Rgba32>(s)[..count], d.GetSpan()));
     }
 
     [Theory]
@@ -1356,7 +1746,11 @@ public abstract class PixelOperationsTests<TPixel> : MeasureFixture
         for (int i = 0; i < count; i++)
         {
             int i4 = i * 4;
-            Rgba32 rgba = Rgba32.FromScaledVector4(ToUnassociatedScaledVector4(source[i]));
+            Rgba32 rgba = PixelOperations<Rgba32>.Instance.FromVector4(
+                Configuration.Default,
+                ToUnassociatedNormalizedVector4(source[i]),
+                PixelVectorRepresentation.Normalized);
+
             expected[i4] = rgba.R;
             expected[i4 + 1] = rgba.G;
             expected[i4 + 2] = rgba.B;
@@ -1366,7 +1760,7 @@ public abstract class PixelOperationsTests<TPixel> : MeasureFixture
         TestOperation(
             source,
             expected,
-            (s, d) => this.Operations.ToRgba32Bytes(this.Configuration, s, d.GetSpan(), count));
+            (s, d) => this.Operations.To(this.Configuration, s.AsSpan(0, count), MemoryMarshal.Cast<byte, Rgba32>(d.GetSpan())));
     }
 
     [Theory]
@@ -1380,13 +1774,13 @@ public abstract class PixelOperationsTests<TPixel> : MeasureFixture
         for (int i = 0; i < count; i++)
         {
             int i6 = i * 6;
-            expected[i] = TPixel.FromRgb48(MemoryMarshal.Cast<byte, Rgb48>(sourceSpan.Slice(i6, 6))[0]);
+            expected[i] = PixelOperations<TPixel>.Instance.From(Configuration.Default, MemoryMarshal.Cast<byte, Rgb48>(sourceSpan.Slice(i6, 6))[0]);
         }
 
         TestOperation(
             source,
             expected,
-            (s, d) => this.Operations.FromRgb48Bytes(this.Configuration, s, d.GetSpan(), count));
+            (s, d) => this.Operations.From(this.Configuration, MemoryMarshal.Cast<byte, Rgb48>(s)[..count], d.GetSpan()));
     }
 
     [Theory]
@@ -1399,14 +1793,15 @@ public abstract class PixelOperationsTests<TPixel> : MeasureFixture
         for (int i = 0; i < count; i++)
         {
             int i6 = i * 6;
-            Rgb48 rgb = Rgb48.FromScaledVector4(ToUnassociatedScaledVector4(source[i]));
+            Rgba64 rgba = this.GetExpectedRgba64(source[i]);
+            Rgb48 rgb = new(rgba.R, rgba.G, rgba.B);
             MemoryMarshal.Write(expected.AsSpan(i6), in rgb);
         }
 
         TestOperation(
             source,
             expected,
-            (s, d) => this.Operations.ToRgb48Bytes(this.Configuration, s, d.GetSpan(), count));
+            (s, d) => this.Operations.To(this.Configuration, s.AsSpan(0, count), MemoryMarshal.Cast<byte, Rgb48>(d.GetSpan())));
     }
 
     [Theory]
@@ -1420,13 +1815,13 @@ public abstract class PixelOperationsTests<TPixel> : MeasureFixture
         for (int i = 0; i < count; i++)
         {
             int i8 = i * 8;
-            expected[i] = TPixel.FromRgba64(MemoryMarshal.Cast<byte, Rgba64>(sourceSpan.Slice(i8, 8))[0]);
+            expected[i] = PixelOperations<TPixel>.Instance.From(Configuration.Default, MemoryMarshal.Cast<byte, Rgba64>(sourceSpan.Slice(i8, 8))[0]);
         }
 
         TestOperation(
             source,
             expected,
-            (s, d) => this.Operations.FromRgba64Bytes(this.Configuration, s, d.GetSpan(), count));
+            (s, d) => this.Operations.From(this.Configuration, MemoryMarshal.Cast<byte, Rgba64>(s)[..count], d.GetSpan()));
     }
 
     [Theory]
@@ -1439,22 +1834,30 @@ public abstract class PixelOperationsTests<TPixel> : MeasureFixture
         for (int i = 0; i < count; i++)
         {
             int i8 = i * 8;
-            Rgba64 rgba = Rgba64.FromScaledVector4(ToUnassociatedScaledVector4(source[i]));
+            Rgba64 rgba = this.GetExpectedRgba64(source[i]);
             MemoryMarshal.Write(expected.AsSpan(i8), in rgba);
         }
 
         TestOperation(
             source,
             expected,
-            (s, d) => this.Operations.ToRgba64Bytes(this.Configuration, s, d.GetSpan(), count));
+            (s, d) => this.Operations.To(this.Configuration, s.AsSpan(0, count), MemoryMarshal.Cast<byte, Rgba64>(d.GetSpan())));
     }
 
     [Theory]
     [MemberData(nameof(ArraySizesData))]
     public void PackFromRgbPlanes(int count)
-        => SimdUtilsTests.TestPackFromRgbPlanes<TPixel>(
+    {
+        // JPEG supplies encoded RGB bytes. The processing mode must not change the stored values.
+        Configuration companded = this.Configuration.GetCompandingConfiguration(true);
+        SimdUtilsTests.TestPackFromRgbPlanes<TPixel>(
             count,
-            (r, g, b, actual) => PixelOperations<TPixel>.Instance.PackFromRgbPlanes(r, g, b, actual));
+            (r, g, b, actual) => ImageSharp.PixelFormats.Operations.PixelOperations.PackFromRgbPlanes(this.Configuration, r, g, b, actual));
+
+        SimdUtilsTests.TestPackFromRgbPlanes<TPixel>(
+            count,
+            (r, g, b, actual) => ImageSharp.PixelFormats.Operations.PixelOperations.PackFromRgbPlanes(companded, r, g, b, actual));
+    }
 
     public delegate void RefAction<T1>(ref T1 arg1);
 
@@ -1464,7 +1867,7 @@ public abstract class PixelOperationsTests<TPixel> : MeasureFixture
 
         for (int i = 0; i < expected.Length; i++)
         {
-            Vector4 v = source[i].ToVector4();
+            Vector4 v = PixelOperations<TPixel>.Instance.ToVector4(Configuration.Default, source[i], PixelVectorRepresentation.Native);
 
             vectorModifier?.Invoke(ref v);
 
@@ -1474,13 +1877,13 @@ public abstract class PixelOperationsTests<TPixel> : MeasureFixture
         return expected;
     }
 
-    internal static Vector4[] CreateExpectedScaledVector4Data(TPixel[] source, RefAction<Vector4> vectorModifier = null)
+    internal static Vector4[] CreateExpectedNormalizedVector4Data(TPixel[] source, RefAction<Vector4> vectorModifier = null)
     {
         Vector4[] expected = new Vector4[source.Length];
 
         for (int i = 0; i < expected.Length; i++)
         {
-            Vector4 v = source[i].ToScaledVector4();
+            Vector4 v = PixelOperations<TPixel>.Instance.ToVector4(Configuration.Default, source[i], PixelVectorRepresentation.Normalized);
 
             vectorModifier?.Invoke(ref v);
 
@@ -1490,20 +1893,183 @@ public abstract class PixelOperationsTests<TPixel> : MeasureFixture
         return expected;
     }
 
+    /// <summary>
+    /// Gets the stored unsigned components and their maximum when a float can change the rounded result.
+    /// </summary>
+    /// <param name="source">The stored pixel.</param>
+    /// <returns>The component codes and maximum, or null when the vector conversion is sufficient.</returns>
+    protected virtual (uint R, uint G, uint B, uint A, uint Max)? ReadCodes(TPixel source) => null;
+
+    /// <summary>
+    /// Converts associated words for the reference result. Integer destinations that need more
+    /// precision or keep the original words supply their own expectation.
+    /// </summary>
+    /// <param name="source">The associated source words.</param>
+    /// <returns>The expected destination pixel.</returns>
+    protected virtual TPixel FromAssociatedWords(Rgba64P source)
+    {
+        PixelVectorRepresentation representation = this.HasAssociatedAlpha
+            ? PixelVectorRepresentation.AssociatedNormalized
+            : PixelVectorRepresentation.UnassociatedNormalized;
+
+        Vector4 vector = PixelOperations<Rgba64P>.Instance.ToVector4(this.Configuration, source, representation);
+        return this.Operations.FromVector4(this.Configuration, vector, representation);
+    }
+
+    /// <summary>
+    /// Rounds the original word ratio to the final byte before building a vector.
+    /// This keeps the expected byte on the correct side of a rounding boundary.
+    /// </summary>
+    /// <param name="source">The associated source words.</param>
+    /// <returns>The expected pixel after rounding to byte precision.</returns>
+    protected TPixel FromAssociatedBytes(Rgba64P source)
+    {
+        uint alpha = Straight(source.A, ushort.MaxValue, ushort.MaxValue, byte.MaxValue);
+        uint maximum = this.HasAssociatedAlpha ? alpha : byte.MaxValue;
+        Vector4 expected = new(
+            Straight(source.R, source.A, ushort.MaxValue, maximum),
+            Straight(source.G, source.A, ushort.MaxValue, maximum),
+            Straight(source.B, source.A, ushort.MaxValue, maximum),
+            alpha);
+
+        return this.Operations.FromVector4WithoutCompanding(this.Configuration, expected / byte.MaxValue, PixelVectorRepresentation.Normalized);
+    }
+
+    /// <summary>
+    /// Scales the exact ratio of two stored codes. At zero alpha the stored RGB is straight.
+    /// </summary>
+    /// <param name="code">The stored component.</param>
+    /// <param name="alpha">The stored alpha.</param>
+    /// <param name="maximum">The full source range.</param>
+    /// <param name="destination">The largest destination code.</param>
+    /// <returns>The rounded component in the destination range.</returns>
+    protected static uint Straight(uint code, uint alpha, uint maximum, uint destination)
+    {
+        uint range = alpha == 0 ? maximum : alpha;
+        return (uint)decimal.Round((decimal)Math.Min(code, range) * destination / range);
+    }
+
+    /// <summary>
+    /// Calculates straight words directly from the original associated words.
+    /// </summary>
+    /// <param name="source">The associated source words.</param>
+    /// <returns>The straight colors and original alpha.</returns>
+    protected static Rgba64 StraightWords(Rgba64P source)
+        => new(
+            (ushort)Straight(source.R, source.A, ushort.MaxValue, ushort.MaxValue),
+            (ushort)Straight(source.G, source.A, ushort.MaxValue, ushort.MaxValue),
+            (ushort)Straight(source.B, source.A, ushort.MaxValue, ushort.MaxValue),
+            source.A);
+
+    /// <summary>
+    /// Applies BT.709 weights to the original components. Round only the final luminance.
+    /// </summary>
+    /// <param name="r">The red code.</param>
+    /// <param name="g">The green code.</param>
+    /// <param name="b">The blue code.</param>
+    /// <param name="range">The color range, or zero for straight words at zero alpha.</param>
+    /// <returns>The expected 16-bit luminance.</returns>
+    protected static ushort Luminance(uint r, uint g, uint b, uint range)
+    {
+        range = range == 0 ? ushort.MaxValue : range;
+        decimal sum = (0.2126M * Math.Min(r, range)) + (0.7152M * Math.Min(g, range)) + (0.0722M * Math.Min(b, range));
+        return (ushort)decimal.Round(sum * ushort.MaxValue / range);
+    }
+
+    /// <summary>
+    /// Gets the expected luminance and alpha without rounding the straight RGB first.
+    /// </summary>
+    private La32 GetExpectedLa32(TPixel source)
+    {
+        if (this.ReadCodes(source) is { } c)
+        {
+            uint range = this.HasAssociatedAlpha && c.A != 0 ? c.A : c.Max;
+            return new La32(Luminance(c.R, c.G, c.B, range), (ushort)Straight(c.A, c.Max, c.Max, ushort.MaxValue));
+        }
+
+        return PixelOperations<La32>.Instance.FromVector4(this.Configuration, ToUnassociatedNormalizedVector4(source), PixelVectorRepresentation.Normalized);
+    }
+
+    /// <summary>
+    /// Gets the expected associated words. Straight RGB uses the rounded destination alpha.
+    /// A change in precision bounds associated RGB to alpha. A word copy keeps all stored bits.
+    /// </summary>
+    private Rgba64P GetExpectedAssociatedWords(TPixel source)
+    {
+        if (this.ReadCodes(source) is { } c)
+        {
+            ushort alpha = (ushort)decimal.Round((decimal)c.A * ushort.MaxValue / c.Max);
+            uint scale = this.HasAssociatedAlpha ? ushort.MaxValue : alpha;
+            uint limit = this.HasAssociatedAlpha && c.Max != ushort.MaxValue ? c.A : c.Max;
+            return new Rgba64P(
+                (ushort)decimal.Round((decimal)Math.Min(c.R, limit) * scale / c.Max),
+                (ushort)decimal.Round((decimal)Math.Min(c.G, limit) * scale / c.Max),
+                (ushort)decimal.Round((decimal)Math.Min(c.B, limit) * scale / c.Max),
+                alpha);
+        }
+
+        PixelVectorRepresentation representation = this.HasAssociatedAlpha
+            ? PixelVectorRepresentation.AssociatedNormalized
+            : PixelVectorRepresentation.UnassociatedNormalized;
+
+        Vector4 vector = this.Operations.ToVector4(this.Configuration, source, representation);
+        return PixelOperations<Rgba64P>.Instance.FromVector4(this.Configuration, vector, representation);
+    }
+
+    /// <summary>
+    /// Gets the expected 16-bit components for RGB and RGBA byte exports.
+    /// </summary>
+    /// <param name="source">The source pixel.</param>
+    /// <returns>The expected straight color with opaque alpha for RGB pixels.</returns>
+    private Rgba64 GetExpectedRgba64(TPixel source)
+    {
+        if (this.ReadCodes(source) is { } c)
+        {
+            uint range = this.HasAssociatedAlpha ? c.A : c.Max;
+            return new Rgba64(
+                (ushort)Straight(c.R, range, c.Max, ushort.MaxValue),
+                (ushort)Straight(c.G, range, c.Max, ushort.MaxValue),
+                (ushort)Straight(c.B, range, c.Max, ushort.MaxValue),
+                (ushort)Straight(c.A, c.Max, c.Max, ushort.MaxValue));
+        }
+
+        return PixelOperations<Rgba64>.Instance.FromVector4(this.Configuration, ToUnassociatedNormalizedVector4(source), PixelVectorRepresentation.Normalized);
+    }
+
     // The scalar conversion boundary owns representation-specific rounding. Byte-export tests compare each bulk operation with that scalar result.
-    private static Vector4 ToUnassociatedScaledVector4(TPixel source) => source.ToUnassociatedScaledVector4();
+    private static Vector4 ToUnassociatedNormalizedVector4(TPixel source)
+        => PixelOperations<TPixel>.Instance.ToVector4(Configuration.Default, source, PixelVectorRepresentation.UnassociatedNormalized);
 
     internal static void TestOperation<TSource, TDest>(
         TSource[] source,
         TDest[] expected,
-        Action<TSource[], IMemoryOwner<TDest>> action,
-        bool preferExactComparison = true)
+        Action<TSource[], IMemoryOwner<TDest>> action)
         where TSource : struct
         where TDest : struct
     {
-        using TestBuffers<TSource, TDest> buffers = new(source, expected, preferExactComparison);
+        using TestBuffers<TSource, TDest> buffers = new(source, expected);
         action(buffers.SourceBuffer, buffers.ActualDestBuffer);
         buffers.Verify();
+    }
+
+    /// <summary>
+    /// Runs a pixel-to-pixel conversion and compares results within pixel quantization tolerance.
+    /// </summary>
+    /// <typeparam name="TSource">The source pixel type.</typeparam>
+    /// <typeparam name="TDest">The destination pixel type.</typeparam>
+    /// <param name="source">The source pixel buffer.</param>
+    /// <param name="expected">The expected destination pixel buffer.</param>
+    /// <param name="action">The bulk conversion delegate under test.</param>
+    private static void TestApproximatePixelOperation<TSource, TDest>(
+        TSource[] source,
+        TDest[] expected,
+        Action<TSource[], IMemoryOwner<TDest>> action)
+        where TSource : struct
+        where TDest : unmanaged, IPixel<TDest>
+    {
+        using TestBuffers<TSource, TDest> buffers = new(source, expected);
+        action(buffers.SourceBuffer, buffers.ActualDestBuffer);
+        buffers.VerifyApproximatePixel<TDest>();
     }
 
     internal static Vector4[] CreateVector4TestData(int length, RefAction<Vector4> vectorModifier = null)
@@ -1534,7 +2100,7 @@ public abstract class PixelOperationsTests<TPixel> : MeasureFixture
 
             vectorModifier?.Invoke(ref v);
 
-            result[i] = TPixel.FromVector4(v);
+            result[i] = PixelOperations<TPixel>.Instance.FromVector4(Configuration.Default, v, PixelVectorRepresentation.Native);
         }
 
         return result;
@@ -1552,7 +2118,7 @@ public abstract class PixelOperationsTests<TPixel> : MeasureFixture
 
             vectorModifier?.Invoke(ref v);
 
-            result[i] = TPixel.FromScaledVector4(v);
+            result[i] = PixelOperations<TPixel>.Instance.FromVector4(Configuration.Default, v, PixelVectorRepresentation.Normalized);
         }
 
         return result;
@@ -1584,14 +2150,16 @@ public abstract class PixelOperationsTests<TPixel> : MeasureFixture
 
         public TDest[] ExpectedDestBuffer { get; }
 
-        public bool PreferExactComparison { get; }
-
-        public TestBuffers(TSource[] source, TDest[] expectedDest, bool preferExactComparison = true)
+        /// <summary>
+        /// Initializes a new instance of the <see cref="TestBuffers{TSource, TDest}"/> class.
+        /// </summary>
+        /// <param name="source">The pixels to convert.</param>
+        /// <param name="expectedDest">The expected destination pixels.</param>
+        public TestBuffers(TSource[] source, TDest[] expectedDest)
         {
             this.SourceBuffer = source;
             this.ExpectedDestBuffer = expectedDest;
             this.ActualDestBuffer = Configuration.Default.MemoryAllocator.Allocate<TDest>(expectedDest.Length);
-            this.PreferExactComparison = preferExactComparison;
         }
 
         public void Dispose() => this.ActualDestBuffer.Dispose();
@@ -1611,36 +2179,6 @@ public abstract class PixelOperationsTests<TPixel> : MeasureFixture
                     Assert.Equal(expected[i], actual[i], comparer);
                 }
             }
-            else if (!this.PreferExactComparison && typeof(IPixel).IsAssignableFrom(typeof(TDest)))
-            {
-                Span<TDest> expected = this.ExpectedDestBuffer.AsSpan();
-                Span<TDest> actual = this.ActualDestBuffer.GetSpan();
-
-                if (IsComplexPixel())
-                {
-                    ApproximateFloatComparer comparer = new(0.0001F);
-
-                    for (int i = 0; i < count; i++)
-                    {
-                        Assert.Equal(((IPixel)expected[i]).ToScaledVector4(), ((IPixel)actual[i]).ToScaledVector4(), comparer);
-                    }
-                }
-                else
-                {
-                    // SIMD and scalar conversion can select adjacent packed values at a quantization boundary.
-                    int tolerance = Unsafe.SizeOf<TDest>() <= sizeof(ushort) ? 17 : 1;
-
-                    for (int i = 0; i < count; i++)
-                    {
-                        Rgba32 expectedPixel = ((IPixel)expected[i]).ToRgba32();
-                        Rgba32 actualPixel = ((IPixel)actual[i]).ToRgba32();
-                        Assert.InRange(Math.Abs(expectedPixel.R - actualPixel.R), 0, tolerance);
-                        Assert.InRange(Math.Abs(expectedPixel.G - actualPixel.G), 0, tolerance);
-                        Assert.InRange(Math.Abs(expectedPixel.B - actualPixel.B), 0, tolerance);
-                        Assert.InRange(Math.Abs(expectedPixel.A - actualPixel.A), 0, tolerance);
-                    }
-                }
-            }
             else
             {
                 Span<TDest> expected = this.ExpectedDestBuffer.AsSpan();
@@ -1649,6 +2187,46 @@ public abstract class PixelOperationsTests<TPixel> : MeasureFixture
                 for (int i = 0; i < count; i++)
                 {
                     Assert.Equal(expected[i], actual[i]);
+                }
+            }
+        }
+
+        /// <summary>
+        /// Compares expected and actual pixel buffers within pixel quantization tolerance.
+        /// </summary>
+        /// <typeparam name="TDestPixel">The destination pixel type matching <typeparamref name="TDest"/>.</typeparam>
+        public void VerifyApproximatePixel<TDestPixel>()
+            where TDestPixel : unmanaged, IPixel<TDestPixel>
+        {
+            int count = this.ExpectedDestBuffer.Length;
+            Span<TDestPixel> expected = MemoryMarshal.Cast<TDest, TDestPixel>(this.ExpectedDestBuffer.AsSpan());
+            Span<TDestPixel> actual = MemoryMarshal.Cast<TDest, TDestPixel>(this.ActualDestBuffer.GetSpan());
+
+            if (IsComplexPixel())
+            {
+                ApproximateFloatComparer comparer = new(0.0001F);
+
+                for (int i = 0; i < count; i++)
+                {
+                    Assert.Equal(
+                        PixelOperations<TDestPixel>.Instance.ToVector4(Configuration.Default, expected[i], PixelVectorRepresentation.Normalized),
+                        PixelOperations<TDestPixel>.Instance.ToVector4(Configuration.Default, actual[i], PixelVectorRepresentation.Normalized),
+                        comparer);
+                }
+            }
+            else
+            {
+                // SIMD and scalar conversion can select adjacent packed values at a quantization boundary.
+                int tolerance = Unsafe.SizeOf<TDestPixel>() <= sizeof(ushort) ? 17 : 1;
+
+                for (int i = 0; i < count; i++)
+                {
+                    Rgba32 expectedPixel = PixelOperations<TDestPixel>.Instance.To<Rgba32>(Configuration.Default, expected[i]);
+                    Rgba32 actualPixel = PixelOperations<TDestPixel>.Instance.To<Rgba32>(Configuration.Default, actual[i]);
+                    Assert.InRange(Math.Abs(expectedPixel.R - actualPixel.R), 0, tolerance);
+                    Assert.InRange(Math.Abs(expectedPixel.G - actualPixel.G), 0, tolerance);
+                    Assert.InRange(Math.Abs(expectedPixel.B - actualPixel.B), 0, tolerance);
+                    Assert.InRange(Math.Abs(expectedPixel.A - actualPixel.A), 0, tolerance);
                 }
             }
         }

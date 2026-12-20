@@ -155,6 +155,7 @@ internal sealed class PngEncoderCore : IDisposable
     /// <param name="encoder">The encoder with options.</param>
     public PngEncoderCore(Configuration configuration, PngEncoder encoder)
     {
+        // The encoder works with stored colors. Keep the caller's settings and skip the processing transfer curve.
         this.configuration = configuration;
         this.memoryAllocator = configuration.MemoryAllocator;
         this.encoder = encoder;
@@ -298,7 +299,7 @@ internal sealed class PngEncoderCore : IDisposable
                     // Use the previously derived global palette and a shared quantizer to
                     // quantize the subsequent frames. This allows us to cache the color matching resolution.
                     PaletteQuantizer<TPixel> framePaletteQuantizer = paletteQuantizer ?? new PaletteQuantizer<TPixel>(
-                        this.configuration,
+                        currentFrame.Configuration,
                         this.quantizer!.Options,
                         previousPalette);
 
@@ -352,7 +353,7 @@ internal sealed class PngEncoderCore : IDisposable
 
                     (_, Rectangle bounds) =
                         AnimationUtilities.DeDuplicatePixels(
-                            image.Configuration,
+                            this.configuration,
                             referenceFrame,
                             currentFrame,
                             nextFrame,
@@ -370,7 +371,7 @@ internal sealed class PngEncoderCore : IDisposable
 
                     if (clearTransparency && this.colorType is not PngColorType.Palette)
                     {
-                        EncodingUtilities.ReplaceTransparentPixels(encodingFrame, replacement);
+                        EncodingUtilities.ReplaceTransparentPixels(this.configuration, encodingFrame.PixelBuffer, replacement);
                     }
 
                     // Each frame control sequence number must be incremented by the number of frame data chunks that follow.
@@ -469,17 +470,16 @@ internal sealed class PngEncoderCore : IDisposable
             {
                 // 16 bit grayscale
                 Span<L16> luminanceSpan = MemoryMarshal.Cast<byte, L16>(rawScanlineSpan)[..rowSpan.Length];
-                PixelOperations<TPixel>.Instance.ToL16(this.configuration, rowSpan, luminanceSpan);
+                PixelOperations<TPixel>.Instance.To(this.configuration, rowSpan, luminanceSpan);
                 ToBigEndian(MemoryMarshal.Cast<L16, ushort>(luminanceSpan));
             }
             else if (this.bitDepth == 8)
             {
                 // 8 bit grayscale
-                PixelOperations<TPixel>.Instance.ToL8Bytes(
+                PixelOperations<TPixel>.Instance.To(
                     this.configuration,
                     rowSpan,
-                    rawScanlineSpan,
-                    rowSpan.Length);
+                    MemoryMarshal.Cast<byte, L8>(rawScanlineSpan));
             }
             else
             {
@@ -489,11 +489,11 @@ internal sealed class PngEncoderCore : IDisposable
                 Span<byte> tempSpan = temp.GetSpan();
 
                 // We need to first create an array of luminance bytes then scale them down to the correct bit depth.
-                PixelOperations<TPixel>.Instance.ToL8Bytes(
+                PixelOperations<TPixel>.Instance.To(
                     this.configuration,
                     rowSpan,
-                    tempSpan,
-                    rowSpan.Length);
+                    MemoryMarshal.Cast<byte, L8>(tempSpan));
+
                 PngEncoderHelpers.ScaleDownFrom8BitArray(tempSpan, rawScanlineSpan, this.bitDepth, scaleFactor);
             }
         }
@@ -501,17 +501,16 @@ internal sealed class PngEncoderCore : IDisposable
         {
             // 16 bit grayscale + alpha
             Span<La32> laSpan = MemoryMarshal.Cast<byte, La32>(rawScanlineSpan)[..rowSpan.Length];
-            PixelOperations<TPixel>.Instance.ToLa32(this.configuration, rowSpan, laSpan);
+            PixelOperations<TPixel>.Instance.To(this.configuration, rowSpan, laSpan);
             ToBigEndian(MemoryMarshal.Cast<La32, ushort>(laSpan));
         }
         else
         {
             // 8 bit grayscale + alpha
-            PixelOperations<TPixel>.Instance.ToLa16Bytes(
+            PixelOperations<TPixel>.Instance.To(
                 this.configuration,
                 rowSpan,
-                rawScanlineSpan,
-                rowSpan.Length);
+                MemoryMarshal.Cast<byte, La16>(rawScanlineSpan));
         }
     }
 
@@ -530,28 +529,26 @@ internal sealed class PngEncoderCore : IDisposable
             case 4:
 
                 // 8 bit Rgba
-                PixelOperations<TPixel>.Instance.ToRgba32Bytes(
+                PixelOperations<TPixel>.Instance.To(
                     this.configuration,
                     rowSpan,
-                    rawScanlineSpan,
-                    rowSpan.Length);
+                    MemoryMarshal.Cast<byte, Rgba32>(rawScanlineSpan));
                 break;
 
             case 3:
 
                 // 8 bit Rgb
-                PixelOperations<TPixel>.Instance.ToRgb24Bytes(
+                PixelOperations<TPixel>.Instance.To(
                     this.configuration,
                     rowSpan,
-                    rawScanlineSpan,
-                    rowSpan.Length);
+                    MemoryMarshal.Cast<byte, Rgb24>(rawScanlineSpan));
                 break;
 
             case 8:
 
                 // 16 bit Rgba
                 Span<Rgba64> rgbaSpan = MemoryMarshal.Cast<byte, Rgba64>(rawScanlineSpan)[..rowSpan.Length];
-                PixelOperations<TPixel>.Instance.ToRgba64(this.configuration, rowSpan, rgbaSpan);
+                PixelOperations<TPixel>.Instance.To(this.configuration, rowSpan, rgbaSpan);
                 ToBigEndian(MemoryMarshal.Cast<Rgba64, ushort>(rgbaSpan));
                 break;
 
@@ -559,7 +556,7 @@ internal sealed class PngEncoderCore : IDisposable
 
                 // 16 bit Rgb
                 Span<Rgb48> rgbSpan = MemoryMarshal.Cast<byte, Rgb48>(rawScanlineSpan)[..rowSpan.Length];
-                PixelOperations<TPixel>.Instance.ToRgb48(this.configuration, rowSpan, rgbSpan);
+                PixelOperations<TPixel>.Instance.To(this.configuration, rowSpan, rgbSpan);
                 ToBigEndian(MemoryMarshal.Cast<Rgb48, ushort>(rgbSpan));
                 break;
         }
@@ -784,7 +781,7 @@ internal sealed class PngEncoderCore : IDisposable
         Span<Rgba32> rgbaPaletteSpan = rgbaOwner.GetSpan();
         if (colorProfileConverter is null)
         {
-            PixelOperations<TPixel>.Instance.ToRgba32(quantized.Configuration, palette, rgbaPaletteSpan);
+            PixelOperations<TPixel>.Instance.To(this.configuration, palette, rgbaPaletteSpan);
         }
         else
         {
@@ -793,10 +790,14 @@ internal sealed class PngEncoderCore : IDisposable
             using IMemoryOwner<Vector4> vectors = this.memoryAllocator.Allocate<Vector4>(paletteLength);
 
             // The converter removes premultiplication when required by TPixel and leaves alpha unchanged.
-            colorProfileConverter.Convert(quantized.Configuration, palette, vectors.GetSpan());
+            colorProfileConverter.Convert(this.configuration, palette, vectors.GetSpan());
 
             // Pack the converted colors as straight RGBA bytes. Below, RGB goes into PLTE and alpha goes into tRNS.
-            PixelOperations<Rgba32>.Instance.FromUnassociatedScaledVector4Destructive(quantized.Configuration, vectors.GetSpan(), rgbaPaletteSpan);
+            PixelOperations<Rgba32>.Instance.FromVector4WithoutCompanding(
+                this.configuration,
+                vectors.GetSpan(),
+                rgbaPaletteSpan,
+                PixelVectorRepresentation.UnassociatedNormalized);
         }
 
         ref Rgba32 rgbaPaletteRef = ref MemoryMarshal.GetReference(rgbaPaletteSpan);
@@ -807,7 +808,7 @@ internal sealed class PngEncoderCore : IDisposable
             Rgba32 rgba = Unsafe.Add(ref rgbaPaletteRef, (uint)i);
             byte alpha = rgba.A;
 
-            Unsafe.Add(ref colorTableRef, (uint)i) = rgba.Rgb;
+            Unsafe.Add(ref colorTableRef, (uint)i) = new Rgb24(rgba.R, rgba.G, rgba.B);
             hasAlpha = hasAlpha || alpha < byte.MaxValue;
             Unsafe.Add(ref alphaTableRef, (uint)i) = alpha;
         }
@@ -1227,7 +1228,7 @@ internal sealed class PngEncoderCore : IDisposable
             if (this.use16Bit)
             {
                 // tRNS samples are stored big-endian like all other PNG multi-byte values.
-                Rgb48 rgb = pngMetadata.TransparentColor.Value.ToPixel<Rgb48>();
+                Rgb48 rgb = pngMetadata.TransparentColor.Value.ToPixel<Rgb48>(this.configuration);
                 BinaryPrimitives.WriteUInt16BigEndian(alpha, rgb.R);
                 BinaryPrimitives.WriteUInt16BigEndian(alpha.Slice(2, 2), rgb.G);
                 BinaryPrimitives.WriteUInt16BigEndian(alpha.Slice(4, 2), rgb.B);
@@ -1237,7 +1238,7 @@ internal sealed class PngEncoderCore : IDisposable
             else
             {
                 alpha.Clear();
-                Rgb24 rgb = pngMetadata.TransparentColor.Value.ToPixel<Rgb24>();
+                Rgb24 rgb = pngMetadata.TransparentColor.Value.ToPixel<Rgb24>(this.configuration);
                 alpha[1] = rgb.R;
                 alpha[3] = rgb.G;
                 alpha[5] = rgb.B;
@@ -1248,7 +1249,7 @@ internal sealed class PngEncoderCore : IDisposable
         {
             if (this.use16Bit)
             {
-                L16 l16 = pngMetadata.TransparentColor.Value.ToPixel<L16>();
+                L16 l16 = pngMetadata.TransparentColor.Value.ToPixel<L16>(this.configuration);
                 BinaryPrimitives.WriteUInt16BigEndian(alpha, l16.PackedValue);
                 this.WriteChunk(stream, PngChunkType.Transparency, this.chunkDataBuffer, 0, 2);
             }
@@ -1257,7 +1258,7 @@ internal sealed class PngEncoderCore : IDisposable
                 // The key is a color. Its sample uses the scale and the rounding of the pixel samples in CollectGrayscaleBytes, so
                 // a transparent pixel and the key give the same sample. PNG Third Edition section 11.3.1.1 stores the sample in
                 // the low bits.
-                L8 l8 = pngMetadata.TransparentColor.Value.ToPixel<L8>();
+                L8 l8 = pngMetadata.TransparentColor.Value.ToPixel<L8>(this.configuration);
                 int scale = 255 / (ColorNumerics.GetColorCountForBitDepth(this.bitDepth) - 1);
                 alpha.Clear();
                 alpha[1] = (byte)MathF.Round(l8.PackedValue / (float)scale);
@@ -1818,7 +1819,7 @@ internal sealed class PngEncoderCore : IDisposable
             // since we only encode the delta between frames. To ensure that we have a transparent pixel
             // we create a fake frame with a containing only transparent pixels and add it to the palette.
             using Buffer2D<TPixel> fake = image.Configuration.MemoryAllocator.Allocate2D<TPixel>(Math.Min(256, image.Width), Math.Min(256, image.Height));
-            TPixel backGroundPixel = backgroundColor.ToPixel<TPixel>();
+            TPixel backGroundPixel = backgroundColor.ToPixel<TPixel>(this.configuration);
             for (int i = 0; i < fake.Height; i++)
             {
                 fake.DangerousGetRowSpan(i).Fill(backGroundPixel);

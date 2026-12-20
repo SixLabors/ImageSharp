@@ -2,6 +2,7 @@
 // Licensed under the Six Labors Split License.
 
 using System.Numerics;
+using SixLabors.ImageSharp.ColorProfiles.Companding;
 using SixLabors.ImageSharp.PixelFormats;
 using SixLabors.ImageSharp.Processing;
 using SixLabors.ImageSharp.Processing.Processors.Effects;
@@ -82,6 +83,11 @@ public class LightingExtensibilityTests
         Assert.True(model.SpanOverrideInvoked);
         Assert.Equal(new Rgba32(204, 102, 51, 255), image[0, 0]);
         Assert.Equal(new Rgba32(204, 102, 51, 255), image[1, 0]);
+
+        // A model with encoded constants can prepare a different instance for linear RGB.
+        image[0, 0] = new Rgba32(0, 0, 0, 255);
+        image.Mutate(x => x.SetGraphicsOptions(options => options.Compand = true).Light(light, model));
+        Assert.Equal(new Rgba32(204, 102, 51, 255), image[0, 0]);
     }
 
     /// <summary>
@@ -90,7 +96,7 @@ public class LightingExtensibilityTests
     private sealed class ExternalScalarLightSource : LightSource
     {
         /// <summary>
-        /// Gets a value that indicates whether <see cref="GetLight(Vector3)"/> ran.
+        /// Gets a value indicating whether <see cref="GetLight(Vector3)"/> ran.
         /// </summary>
         public bool WasInvoked { get; private set; }
 
@@ -108,7 +114,7 @@ public class LightingExtensibilityTests
     private sealed class ExternalSpanLightSource : LightSource
     {
         /// <summary>
-        /// Gets a value that indicates whether <see cref="GetLight(ReadOnlySpan{Vector3}, Span{Vector4})"/> ran.
+        /// Gets a value indicating whether <see cref="GetLight(ReadOnlySpan{Vector3}, Span{Vector4})"/> ran.
         /// </summary>
         public bool SpanOverrideInvoked { get; private set; }
 
@@ -130,7 +136,7 @@ public class LightingExtensibilityTests
     private sealed class ExternalScalarLightingModel : LightingModel
     {
         /// <summary>
-        /// Gets a value that indicates whether <see cref="Shade(Vector3, Vector4)"/> ran.
+        /// Gets a value indicating whether <see cref="Shade(Vector3, Vector4)"/> ran.
         /// </summary>
         public bool WasInvoked { get; private set; }
 
@@ -149,19 +155,27 @@ public class LightingExtensibilityTests
     private sealed class ExternalSpanLightingModel : LightingModel
     {
         /// <summary>
-        /// Gets a value that indicates whether <see cref="Shade(ReadOnlySpan{Vector3}, ReadOnlySpan{Vector4}, Span{Vector4})"/> ran.
+        /// Gets a value indicating whether <see cref="Shade(ReadOnlySpan{Vector3}, ReadOnlySpan{Vector4}, Span{Vector4})"/> ran.
         /// </summary>
         public bool SpanOverrideInvoked { get; private set; }
 
+        /// <summary>
+        /// Gets the light color in the space used by this instance.
+        /// </summary>
+        private Vector4 Color { get; init; } = new(0.8F, 0.4F, 0.2F, 1F);
+
         /// <inheritdoc />
-        public override Vector4 Shade(Vector3 normal, Vector4 light)
-            => new(0.8F, 0.4F, 0.2F, 1F);
+        protected override LightingModel ToLinearRgb()
+            => new ExternalSpanLightingModel { Color = SRgbCompanding.Expand(this.Color) };
+
+        /// <inheritdoc />
+        public override Vector4 Shade(Vector3 normal, Vector4 light) => this.Color;
 
         /// <inheritdoc />
         public override void Shade(ReadOnlySpan<Vector3> normals, ReadOnlySpan<Vector4> lights, Span<Vector4> destination)
         {
             this.SpanOverrideInvoked = true;
-            destination[..normals.Length].Fill(new Vector4(0.8F, 0.4F, 0.2F, 1F));
+            destination[..normals.Length].Fill(this.Color);
         }
     }
 }

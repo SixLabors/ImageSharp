@@ -67,6 +67,20 @@ public partial class BokehBlurTest
         HwIntrinsics.AllowAll | HwIntrinsics.DisableAVX512F | HwIntrinsics.DisableAVX | HwIntrinsics.DisableHWIntrinsic);
 
     /// <summary>
+    /// Checks that the largest bokeh kernel preserves a constant color across both passes.
+    /// </summary>
+    [Fact]
+    public void BokehBlur_LimitsTheRadiusAndPreservesUniformColor()
+    {
+        BokehBlurProcessor processor = new(int.MaxValue, 6, 1F);
+        Assert.Equal(1596, processor.Radius);
+
+        using Image<Rgba32> expected = new(7, 5, new Rgba32(128, 64, 32, 255));
+        using Image<Rgba32> actual = expected.Clone(x => x.ApplyProcessor(processor));
+        ImageComparer.Exact.VerifySimilarity(expected, actual);
+    }
+
+    /// <summary>
     /// Exercises the default and larger gamma values with every kernel component count.
     /// </summary>
     private static void CheckUniformHdr()
@@ -91,13 +105,19 @@ public partial class BokehBlurTest
     private static void CheckUniformHdrPixels<TPixel>(float gamma, int components)
         where TPixel : unmanaged, IPixel<TPixel>
     {
-        const float Magnitude = 65504F;
-        TPixel color = TPixel.FromUnassociatedScaledVector4(new Vector4(Magnitude, -Magnitude, Magnitude / 2F, 1F));
+        const float magnitude = 65504F;
+        TPixel color
+            = PixelOperations<TPixel>.Instance.FromVector4(
+                Configuration.Default,
+                new Vector4(magnitude, -magnitude, magnitude / 2F, 1F),
+                PixelVectorRepresentation.UnassociatedNormalized);
 
         // A uniform region remains uniform under convolution. Gamma expansion saturates at the shared RGB bound,
         // so its inverse starts from 65504 rather than the unbounded power. Use MathF.Pow as the independent reference.
-        float expectedMagnitude = MathF.Pow(Magnitude, 1F / gamma);
-        TPixel expectedColor = TPixel.FromUnassociatedScaledVector4(new Vector4(expectedMagnitude, -expectedMagnitude, expectedMagnitude, 1F));
+        float expectedMagnitude = MathF.Pow(magnitude, 1F / gamma);
+        TPixel expectedColor = PixelOperations<TPixel>.Instance.FromVector4(
+            Configuration.Default, new Vector4(expectedMagnitude, -expectedMagnitude, expectedMagnitude, 1F), PixelVectorRepresentation.UnassociatedNormalized);
+
         using Image<TPixel> expected = new(17, 3, expectedColor);
         using Image<TPixel> actual = new(17, 3, color);
 
@@ -113,7 +133,7 @@ public partial class BokehBlurTest
             foreach (TPixel pixel in actual.Frames.RootFrame.PixelBuffer.DangerousGetRowSpan(y))
             {
                 // Native vectors expose stored IEEE values, so this also detects nonfinite values hidden by color conversion.
-                Vector4 value = pixel.ToVector4();
+                Vector4 value = PixelOperations<TPixel>.Instance.ToVector4(Configuration.Default, pixel, PixelVectorRepresentation.Native);
                 Assert.True(float.IsFinite(value.X) && float.IsFinite(value.Y) && float.IsFinite(value.Z) && float.IsFinite(value.W));
             }
         }

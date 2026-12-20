@@ -45,6 +45,37 @@ public class LightingTest
     private static readonly ApproximateFloatComparer FloatComparer = new(1e-4F);
 
     /// <summary>
+    /// Checks half intensity in linear RGB for a light perpendicular to a flat surface.
+    /// </summary>
+    [Fact]
+    public void CompandedLightingScalesLinearIntensity()
+    {
+        Color color = Color.FromPixel(new Rgba32(255, 128, 0, 255));
+
+        // Half of linear white encodes as 188. Halving the linear intensity of sRGB 128 gives 92.
+        Rgba32 expected = new(188, 92, 0, 255);
+        Verify(new DiffuseLightingModel(color, 0.5F), expected);
+        Verify(new OrenNayarLightingModel(color, 0.5F, 0F), expected);
+        Verify(new BlinnPhongLightingModel(color, 0F, 0.25F, 0.25F, 1F), expected);
+
+        // Specular light uses its brightest linear component as alpha.
+        // At half opacity the straight RGB values match the original light.
+        Verify(new SpecularLightingModel(color, 0.5F, 1F), new Rgba32(255, 128, 0, 128));
+
+        static void Verify(LightingModel model, Rgba32 expected)
+        {
+            DistantLightSource light = new(Vector3.UnitZ);
+            using Image<Rgba32> image = new(17, 3, new Rgba32(255, 255, 255, 255));
+            image.Mutate(context => context
+                .SetGraphicsOptions(options => options.Compand = true)
+                .Light(light, model));
+
+            Assert.Equal(expected, image[8, 1]);
+            Assert.Equal(expected, image[16, 1]);
+        }
+    }
+
+    /// <summary>
     /// Verifies diffuse lighting with distant, point, and spot lights against reference outputs.
     /// </summary>
     /// <typeparam name="TPixel">The target pixel format.</typeparam>
@@ -460,20 +491,22 @@ public class LightingTest
 
         // Light directly behind surface at (0, 0, -1): L + E = (0, 0, 0) produces zero output.
         DistantLightSource behind = new(new Vector3(0F, 0F, -1F));
-        using Image<RgbaVector> behindImage = new(3, 3, new RgbaVector(0F, 0F, 0F, 1F));
+        using Image<RgbaVector> behindImage = new(3, 3, new RgbaVector { R = 0F, G = 0F, B = 0F, A = 1F });
         behindImage.Mutate(x => x.Light(behind, model));
-        Assert.Equal(Vector4.Zero, behindImage[1, 1].ToVector4());
+        Assert.Equal(Vector4.Zero, PixelOperations<RgbaVector>.Instance.ToVector4(Configuration.Default, behindImage[1, 1], PixelVectorRepresentation.Native));
 
         // Zero distant light and coincident point light must produce zero specular glare, even with forced intensity 1.
         DistantLightSource zeroDistant = new(Vector3.Zero);
-        using Image<RgbaVector> zeroImage = new(19, 3, new RgbaVector(0F, 0F, 0F, 1F));
+        using Image<RgbaVector> zeroImage = new(19, 3, new RgbaVector { R = 0F, G = 0F, B = 0F, A = 1F });
         zeroImage.Mutate(x => x.Light(zeroDistant, model));
-        Assert.Equal(Vector4.Zero, zeroImage[9, 1].ToVector4());
+        Assert.Equal(Vector4.Zero, PixelOperations<RgbaVector>.Instance.ToVector4(Configuration.Default, zeroImage[9, 1], PixelVectorRepresentation.Native));
 
         PointLightSource coincidentPoint = new(new Vector3(1.5F, 1.5F, 1F));
-        using Image<RgbaVector> coincidentImage = new(3, 3, new RgbaVector(0F, 0F, 0F, 1F));
+        using Image<RgbaVector> coincidentImage = new(3, 3, new RgbaVector { R = 0F, G = 0F, B = 0F, A = 1F });
         coincidentImage.Mutate(x => x.Light(coincidentPoint, model));
-        Assert.Equal(Vector4.Zero, coincidentImage[1, 1].ToVector4());
+        Assert.Equal(
+            Vector4.Zero,
+            PixelOperations<RgbaVector>.Instance.ToVector4(Configuration.Default, coincidentImage[1, 1], PixelVectorRepresentation.Native));
 
         // Direct model call with Vector3.Zero direction and intensity 1 must also return Vector4.Zero.
         Assert.Equal(Vector4.Zero, model.Shade(Vector3.UnitZ, new Vector4(0F, 0F, 0F, 1F)));
@@ -511,11 +544,13 @@ public class LightingTest
             {
                 float nx = x / (float)(width - 1);
                 float ny = y / (float)(height - 1);
-                image[x, y] = new RgbaVector(
-                    nx,
-                    ny,
-                    (nx + ny) * 0.5F,
-                    1F - nx);
+                image[x, y] = new RgbaVector
+                {
+                    R = nx,
+                    G = ny,
+                    B = (nx + ny) * 0.5F,
+                    A = 1F - nx
+                };
             }
         }
 
@@ -566,14 +601,14 @@ public class LightingTest
         {
             for (int x = 0; x < orenSource.Width; x++)
             {
-                Vector4 l = lambertActual[x, y].ToVector4();
-                Vector4 o0 = orenZeroActual[x, y].ToVector4();
+                Vector4 l = PixelOperations<RgbaVector>.Instance.ToVector4(Configuration.Default, lambertActual[x, y], PixelVectorRepresentation.Native);
+                Vector4 o0 = PixelOperations<RgbaVector>.Instance.ToVector4(Configuration.Default, orenZeroActual[x, y], PixelVectorRepresentation.Native);
                 Assert.Equal(l.X, o0.X, FloatComparer);
                 Assert.Equal(l.Y, o0.Y, FloatComparer);
                 Assert.Equal(l.Z, o0.Z, FloatComparer);
                 Assert.Equal(l.W, o0.W, FloatComparer);
 
-                Vector4 oe = orenExtremeActual[x, y].ToVector4();
+                Vector4 oe = PixelOperations<RgbaVector>.Instance.ToVector4(Configuration.Default, orenExtremeActual[x, y], PixelVectorRepresentation.Native);
                 Assert.True(float.IsFinite(oe.X) && float.IsFinite(oe.Y) && float.IsFinite(oe.Z) && float.IsFinite(oe.W));
             }
         }
@@ -586,7 +621,7 @@ public class LightingTest
         {
             for (int x = 0; x < extreme.Width; x++)
             {
-                Vector4 v = extreme[x, y].ToVector4();
+                Vector4 v = PixelOperations<RgbaVector>.Instance.ToVector4(Configuration.Default, extreme[x, y], PixelVectorRepresentation.Native);
                 Assert.True(float.IsFinite(v.X) && float.IsFinite(v.Y) && float.IsFinite(v.Z) && float.IsFinite(v.W));
             }
         }
@@ -1012,7 +1047,7 @@ public class LightingTest
                 float r = (x + 1F) / (width + 1F);
                 float g = (y + 1F) / (height + 1F);
                 float b = ((x + y) % 7) / 6F;
-                image[x, y] = new RgbaVector(r, g, b, h);
+                image[x, y] = new RgbaVector { R = r, G = g, B = b, A = h };
             }
         }
 
@@ -1042,7 +1077,7 @@ public class LightingTest
         {
             for (int x = 0; x < source.Width; x++)
             {
-                Vector4 v = source[x, y].ToVector4();
+                Vector4 v = PixelOperations<RgbaVector>.Instance.ToVector4(Configuration.Default, source[x, y], PixelVectorRepresentation.Native);
                 heights[y, x] = component switch
                 {
                     PixelComponent.Red => v.X,
@@ -1061,7 +1096,10 @@ public class LightingTest
                 Vector3 position = new(x + 0.5F, y + 0.5F, heights[y, x] * surfaceScale);
                 Vector3 lightDir = EvaluateReferenceLight(light, position, out float intensity);
                 Vector4 expected = EvaluateReferenceShade(model, normal, lightDir, intensity);
-                Vector4 actualPixel = actual[x, y].ToAssociatedScaledVector4();
+                Vector4 actualPixel = PixelOperations<RgbaVector>.Instance.ToVector4(
+                    Configuration.Default,
+                    actual[x, y],
+                    PixelVectorRepresentation.AssociatedNormalized);
 
                 Assert.Equal(expected.X, actualPixel.X, FloatComparer);
                 Assert.Equal(expected.Y, actualPixel.Y, FloatComparer);
@@ -1178,7 +1216,7 @@ public class LightingTest
         {
             case DiffuseLightingModel diffuse:
             {
-                Vector4 rgb = diffuse.LightColor.ToScaledVector4(PixelAlphaRepresentation.Unassociated);
+                Vector4 rgb = diffuse.LightColor.ToNormalizedVector4(PixelAlphaRepresentation.Unassociated);
                 float dot = MathF.Max(0F, Vector3.Dot(normal, lightDir));
                 float factor = diffuse.DiffuseConstant * dot * intensity;
                 return new Vector4(
@@ -1208,7 +1246,7 @@ public class LightingTest
                     return Vector4.Zero;
                 }
 
-                Vector4 rgb = specular.LightColor.ToScaledVector4(PixelAlphaRepresentation.Unassociated);
+                Vector4 rgb = specular.LightColor.ToNormalizedVector4(PixelAlphaRepresentation.Unassociated);
                 float factor = specular.SpecularConstant * MathF.Pow(MathF.Min(cos, 1F), specular.SpecularExponent) * intensity;
                 float r = Math.Clamp(factor * rgb.X, 0F, 1F);
                 float g = Math.Clamp(factor * rgb.Y, 0F, 1F);
@@ -1218,7 +1256,7 @@ public class LightingTest
 
             case BlinnPhongLightingModel blinn:
             {
-                Vector4 rgb = blinn.LightColor.ToScaledVector4(PixelAlphaRepresentation.Unassociated);
+                Vector4 rgb = blinn.LightColor.ToNormalizedVector4(PixelAlphaRepresentation.Unassociated);
                 float factor = blinn.AmbientConstant;
                 float nl = Vector3.Dot(normal, lightDir);
                 if (nl > 0F && intensity > 0F)
@@ -1248,7 +1286,7 @@ public class LightingTest
             case OrenNayarLightingModel oren:
             {
                 // This reference evaluates Equation 30 of the Oren-Nayar paper with explicit polar and azimuthal angles.
-                Vector4 rgb = oren.LightColor.ToScaledVector4(PixelAlphaRepresentation.Unassociated);
+                Vector4 rgb = oren.LightColor.ToNormalizedVector4(PixelAlphaRepresentation.Unassociated);
                 float nl = Vector3.Dot(normal, lightDir);
                 if (!(nl > 0F) || !(intensity > 0F))
                 {

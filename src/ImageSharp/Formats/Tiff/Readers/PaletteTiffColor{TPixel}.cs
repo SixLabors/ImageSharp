@@ -25,6 +25,7 @@ internal class PaletteTiffColor<TPixel> : TiffBaseColorDecoder<TPixel>
 
     private readonly float alphaScale;
     private readonly bool hasAlpha;
+    private readonly Configuration configuration;
 
     /// <summary>
     /// Initializes a new instance of the <see cref="PaletteTiffColor{TPixel}"/> class.
@@ -44,6 +45,7 @@ internal class PaletteTiffColor<TPixel> : TiffBaseColorDecoder<TPixel>
         this.bitsPerSample0 = bitsPerSample.Channel0;
         this.bitsPerSample1 = bitsPerSample.Channel1;
         this.extraSamplesType = extraSamplesType;
+        this.configuration = configuration;
 
         // ExtraSamples (tag 338 / 0x0152) describes extra per-pixel samples stored in the image data stream.
         // For PaletteColor, any alpha is per pixel (stored alongside the index), not per palette entry.
@@ -52,7 +54,7 @@ internal class PaletteTiffColor<TPixel> : TiffBaseColorDecoder<TPixel>
             && this.extraSamplesType.HasValue
             && this.extraSamplesType != TiffExtraSampleType.UnspecifiedData;
 
-        this.paletteColors = TiffUtilities.DecodeColorMap<TPixel>(colorMap, bitsPerSample, metadata.IccProfile, configuration.MemoryAllocator);
+        this.paletteColors = TiffUtilities.DecodeColorMap<TPixel>(colorMap, bitsPerSample, metadata.IccProfile, configuration);
 
         if (this.hasAlpha)
         {
@@ -63,7 +65,7 @@ internal class PaletteTiffColor<TPixel> : TiffBaseColorDecoder<TPixel>
         else
         {
             // Pre-generate pixel palette for non-alpha case for performance.
-            this.pixelPalette = GeneratePixelPalette(this.paletteColors);
+            this.pixelPalette = GeneratePixelPalette(configuration, this.paletteColors);
         }
     }
 
@@ -98,10 +100,13 @@ internal class PaletteTiffColor<TPixel> : TiffBaseColorDecoder<TPixel>
                     }
 
                     // Different pixels may share an index but carry different alpha, so the palette entry stays unchanged.
-                    Vector4 color = this.paletteColors[index].ToScaledVector4(PixelAlphaRepresentation.Unassociated);
+                    Vector4 color = this.paletteColors[index].ToNormalizedVector4(PixelAlphaRepresentation.Unassociated);
                     color.W = alpha;
 
-                    pixelRow[x] = TPixel.FromUnassociatedScaledVector4(color);
+                    pixelRow[x] = PixelOperations<TPixel>.Instance.FromVector4WithoutCompanding(
+                        this.configuration,
+                        color,
+                        PixelVectorRepresentation.UnassociatedNormalized);
                 }
 
                 bitReader.NextRow();
@@ -133,12 +138,13 @@ internal class PaletteTiffColor<TPixel> : TiffBaseColorDecoder<TPixel>
     /// <summary>
     /// Converts the normalized color palette to pixels with opaque alpha.
     /// </summary>
+    /// <param name="configuration">The configuration for the stored palette.</param>
     /// <param name="colorPalette">The normalized palette, already converted to sRGB when profiled.</param>
     /// <returns>The pixel palette.</returns>
-    private static TPixel[] GeneratePixelPalette(Color[] colorPalette)
+    private static TPixel[] GeneratePixelPalette(Configuration configuration, Color[] colorPalette)
     {
         TPixel[] palette = new TPixel[colorPalette.Length];
-        Color.ToPixel(colorPalette, palette);
+        Color.ToPixel(colorPalette, palette, configuration);
 
         return palette;
     }

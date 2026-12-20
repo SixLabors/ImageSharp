@@ -9,8 +9,14 @@ namespace SixLabors.ImageSharp.Processing.Processors.Effects;
 /// <summary>
 /// Defines a morphological erosion or dilation processor over a rectangular neighborhood.
 /// </summary>
+/// <remarks>The processor limits each radius to 256 pixels.</remarks>
 public sealed class MorphologyProcessor : IImageProcessor
 {
+    /// <summary>
+    /// The largest distance in pixels that erosion or dilation can sample on each axis.
+    /// </summary>
+    private const int MaximumRadius = 256;
+
     /// <summary>
     /// Initializes a new instance of the <see cref="MorphologyProcessor"/> class.
     /// </summary>
@@ -33,8 +39,8 @@ public sealed class MorphologyProcessor : IImageProcessor
         Guard.MustBeGreaterThanOrEqualTo(radiusY, 0, nameof(radiusY));
 
         this.Mode = mode;
-        this.RadiusX = radiusX;
-        this.RadiusY = radiusY;
+        this.RadiusX = Math.Min(radiusX, MaximumRadius);
+        this.RadiusY = Math.Min(radiusY, MaximumRadius);
         this.BorderWrapModeX = borderWrapModeX;
         this.BorderWrapModeY = borderWrapModeY;
     }

@@ -812,7 +812,7 @@ public partial class TiffEncoderTests
         PixelDifference worst = report.Differences.MaxBy(difference => MathF.Abs(difference.RedDifference));
         foreach (Point point in new[] { Point.Empty, worst.Position })
         {
-            Vector4 vector = source[point.X, point.Y].ToScaledVector4();
+            Vector4 vector = PixelOperations<Rgba32>.Instance.ToVector4(Configuration.Default, source[point.X, point.Y], PixelVectorRepresentation.Normalized);
             Rgb working = new(vector.X, vector.Y, vector.Z);
             Cmyk inks = toDevice.Convert<Rgb, Cmyk>(working);
             Rgb returned = toWorking.Convert<Cmyk, Rgb>(inks);

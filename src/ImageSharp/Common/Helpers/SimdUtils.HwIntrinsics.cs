@@ -6,6 +6,8 @@ using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using System.Runtime.Intrinsics;
 using SixLabors.ImageSharp.Common.Helpers;
+using SixLabors.ImageSharp.Common.Helpers.Shuffle;
+using static SixLabors.ImageSharp.PixelFormats.Operations.PixelOperations;
 
 namespace SixLabors.ImageSharp;
 
@@ -38,26 +40,15 @@ internal static partial class SimdUtils
             => (ushort)(BitOperations.TrailingZeroCount(value << 16) - 16);
 
         /// <summary>
-        /// <see cref="ByteToNormalizedFloat"/> as many elements as possible, slicing them down (keeping the remainder).
+        /// Converts complete groups of four bytes to normalized floats and advances both spans.
+        /// Without SIMD, both spans retain their full length.
         /// </summary>
-        /// <param name="source">The source buffer.</param>
-        /// <param name="destination">The destination buffer.</param>
+        /// <param name="source">The input bytes. On return, the span contains the remaining bytes.</param>
+        /// <param name="destination">One float per byte. On return, the span contains the remaining storage.</param>
         [MethodImpl(InliningOptions.ShortMethod)]
         public static void ByteToNormalizedFloatReduce(
             ref ReadOnlySpan<byte> source,
             ref Span<float> destination)
-            => ByteToNormalizedFloatReduce<PixelFormats.PixelOperations.NoAlphaOperator>(ref source, ref destination);
-
-        /// <summary>
-        /// <see cref="ByteToNormalizedFloat{TAlpha}"/> as many elements as possible, slicing them down (keeping the remainder).
-        /// </summary>
-        /// <typeparam name="TAlpha">The alpha step that the conversion applies before each store.</typeparam>
-        /// <param name="source">The source buffer.</param>
-        /// <param name="destination">The destination buffer.</param>
-        public static void ByteToNormalizedFloatReduce<TAlpha>(
-            ref ReadOnlySpan<byte> source,
-            ref Span<float> destination)
-            where TAlpha : struct, PixelFormats.PixelOperations.IAlphaOperator
         {
             DebugGuard.IsTrue(source.Length == destination.Length, nameof(source), "Input spans must be of same length!");
 
@@ -68,7 +59,7 @@ internal static partial class SimdUtils
 
                 if (adjustedCount > 0)
                 {
-                    ByteToNormalizedFloat<TAlpha>(source[..adjustedCount], destination[..adjustedCount]);
+                    ByteToNormalizedFloat(source[..adjustedCount], destination[..adjustedCount]);
 
                     source = source[adjustedCount..];
                     destination = destination[adjustedCount..];
@@ -77,364 +68,210 @@ internal static partial class SimdUtils
         }
 
         /// <summary>
-        /// Implementation <see cref="SimdUtils.ByteToNormalizedFloat"/>, which is faster on new RyuJIT runtime.
+        /// Converts the complete SIMD groups in a span of bytes to normalized floats.
         /// </summary>
-        /// <param name="source">The source buffer.</param>
-        /// <param name="destination">The destination buffer.</param>
+        /// <param name="source">The input bytes. The length must be a multiple of four.</param>
+        /// <param name="destination">One float per input byte.</param>
         /// <remarks>
-        /// Implementation is based on MagicScaler code:
+        /// This implementation uses code from MagicScaler.
         /// https://github.com/saucecontrol/PhotoSauce/blob/b5811908041200488aa18fdfd17df5fc457415dc/src/MagicScaler/Magic/Processors/ConvertersFloat.cs#L80-L182
         /// </remarks>
         public static void ByteToNormalizedFloat(
             ReadOnlySpan<byte> source,
             Span<float> destination)
-            => ByteToNormalizedFloat<PixelFormats.PixelOperations.NoAlphaOperator>(source, destination);
+            => ByteToFloat<NormalizeOperator<byte>, XYZWShuffle4>(source, destination);
 
         /// <summary>
-        /// Converts bytes to floats in [0, 1], and applies <typeparamref name="TAlpha"/> to the floats before each store.
+        /// Widens bytes to float codes and applies <typeparamref name="TOperator"/> before each store.
         /// </summary>
         /// <remarks>
         /// <para>
-        /// The widest accelerated width converts first. Each narrower width then converts the bytes that remain, and a last step
-        /// converts the last 1 to 3 pixels with 4 bytes each. Thus, a short row or the end of a row does not use scalar code.
-        /// Each step uses <c>DivideByReciprocalParts</c>, which gives the scalar <c>byte / 255F</c>, so a byte gives the same float
-        /// at each width.
+        /// The caller selects this method on hardware with 128-bit SIMD support.
+        /// Each step reads a whole number of pixels. The shuffle puts each group of four bytes in RGBA order.
+        /// The operator receives the original codes as exact floats. It can use the original alpha before normalization.
         /// </para>
         /// <para>
-        /// Each step converts a multiple of 4 bytes and starts at a multiple of 4, so each float vector holds whole RGBA groups.
-        /// Thus, an alpha step that reads RGBA groups is valid for RGBA pixel data.
+        /// The 512-bit loop consumes 64 bytes per step. The 256-bit loop consumes 32 bytes.
+        /// The 128-bit loop handles groups of 16 bytes and then one pixel at a time.
+        /// Each load starts at a pixel boundary. The row needs no extra alignment or padding.
         /// </para>
         /// <para>
-        /// The destination can overlap the end of the source: <c>Rgba32CompatiblePixelOperations{TPixel}.Unpack</c> puts the bytes
-        /// in the last part of the destination. This overlap is safe because each step loads its bytes before it stores its floats, and
-        /// the steps move forward. Thus, a step does not overwrite bytes that a later step must read.
+        /// The source bytes can occupy the last quarter of the destination storage.
+        /// Each step reads all its bytes before the wider store. Both spans end at the same address.
+        /// Thus each store ends at or before the first unread byte.
         /// </para>
         /// <para>
-        /// Marked <see cref="MethodImplOptions.NoInlining"/> so Dynamic PGO compiles this SIMD dispatcher with its own
-        /// inline budget instead of inlining it into thin wrappers and starving inner AVX-512/AVX2 calls.
+        /// <see cref="MethodImplOptions.NoInlining"/> gives the JIT a separate inlining budget for this loop.
+        /// The JIT can then inline the shuffle and the operator inside each step.
         /// </para>
         /// </remarks>
-        /// <typeparam name="TAlpha">The alpha step that the conversion applies before each store.</typeparam>
+        /// <typeparam name="TOperator">The operation on widened byte codes.</typeparam>
+        /// <typeparam name="TShuffle">The shuffle from storage order to RGBA before widening.</typeparam>
         /// <param name="source">The source buffer. Its length is a multiple of 4.</param>
         /// <param name="destination">The destination buffer.</param>
         [MethodImpl(MethodImplOptions.NoInlining)]
-        public static void ByteToNormalizedFloat<TAlpha>(
+        public static void ByteToFloat<TOperator, TShuffle>(
             ReadOnlySpan<byte> source,
             Span<float> destination)
-            where TAlpha : struct, PixelFormats.PixelOperations.IAlphaOperator
+            where TOperator : struct, IRgbaOperator
+            where TShuffle : struct, IComponentShuffle<byte, uint>
         {
             DebugVerifySpanInput(source, destination, 4);
 
+            // Each input byte produces one float. Use the same component index for both
+            // buffers so the smaller vectors can continue where the wider ones stop.
+            ref byte input = ref MemoryMarshal.GetReference(source);
+            ref float output = ref MemoryMarshal.GetReference(destination);
+            nuint length = (uint)destination.Length;
+            nuint i = 0;
+
             if (Vector512.IsHardwareAccelerated)
             {
-                nuint n = destination.Vector512Count<byte>();
+                // One group of 16 pixels fills four registers after widening.
+                // Load the whole group before writing because the input can overlap the output.
+                nuint end = (uint)(destination.Length & -Vector512<byte>.Count);
 
-                ref byte sourceBase = ref MemoryMarshal.GetReference(source);
-                ref Vector512<float> destinationBase = ref Unsafe.As<float, Vector512<float>>(ref MemoryMarshal.GetReference(destination));
-                Vector512<float> high = Vector512.Create(Numerics.ByteReciprocalHigh);
-                Vector512<float> low = Vector512.Create(Numerics.ByteReciprocalLow);
-
-                for (nuint i = 0; i < n; i++)
+                // Test the first group here. With a large inlined operator, this loop shape
+                // lets the JIT load the scale and curve constants once for the whole row.
+                if (end > 0)
                 {
-                    nuint si = (uint)Vector512<byte>.Count * i;
+                    do
+                    {
+                        Vector512<int> i0 = Vector512_.Widen(TShuffle.Invoke(Vector128.LoadUnsafe(ref input, i)));
+                        Vector512<int> i1 = Vector512_.Widen(TShuffle.Invoke(Vector128.LoadUnsafe(ref input, i + 16)));
+                        Vector512<int> i2 = Vector512_.Widen(TShuffle.Invoke(Vector128.LoadUnsafe(ref input, i + 32)));
+                        Vector512<int> i3 = Vector512_.Widen(TShuffle.Invoke(Vector128.LoadUnsafe(ref input, i + 48)));
 
-                    // Each 16-byte group widens to sixteen 32-bit lanes.
-                    Vector512<int> i0 = Vector512_.Widen(Vector128.LoadUnsafe(ref sourceBase, si));
-                    Vector512<int> i1 = Vector512_.Widen(Vector128.LoadUnsafe(ref sourceBase, si + (nuint)Vector512<int>.Count));
-                    Vector512<int> i2 = Vector512_.Widen(Vector128.LoadUnsafe(ref sourceBase, si + (nuint)(Vector512<int>.Count * 2)));
-                    Vector512<int> i3 = Vector512_.Widen(Vector128.LoadUnsafe(ref sourceBase, si + (nuint)(Vector512<int>.Count * 3)));
-
-                    // The two-part reciprocal gives the same float as the scalar byte / 255F, without a vector division.
-                    Vector512<float> f0 = Vector512_.DivideByReciprocalParts(Vector512.ConvertToSingle(i0), high, low);
-                    Vector512<float> f1 = Vector512_.DivideByReciprocalParts(Vector512.ConvertToSingle(i1), high, low);
-                    Vector512<float> f2 = Vector512_.DivideByReciprocalParts(Vector512.ConvertToSingle(i2), high, low);
-                    Vector512<float> f3 = Vector512_.DivideByReciprocalParts(Vector512.ConvertToSingle(i3), high, low);
-
-                    ref Vector512<float> d = ref Unsafe.Add(ref destinationBase, i * 4);
-
-                    // The alpha step runs in registers, so an associated conversion needs no second pass.
-                    d = TAlpha.Apply(f0);
-                    Unsafe.Add(ref d, 1U) = TAlpha.Apply(f1);
-                    Unsafe.Add(ref d, 2U) = TAlpha.Apply(f2);
-                    Unsafe.Add(ref d, 3U) = TAlpha.Apply(f3);
+                        // Each register holds four complete pixels in RGBA order.
+                        // Compute the start of the group once. Offsets count floats.
+                        ref float group = ref Unsafe.Add(ref output, i);
+                        TOperator.Apply(Vector512.ConvertToSingle(i0)).StoreUnsafe(ref group);
+                        TOperator.Apply(Vector512.ConvertToSingle(i1)).StoreUnsafe(ref group, 16);
+                        TOperator.Apply(Vector512.ConvertToSingle(i2)).StoreUnsafe(ref group, 32);
+                        TOperator.Apply(Vector512.ConvertToSingle(i3)).StoreUnsafe(ref group, 48);
+                        i += (uint)Vector512<byte>.Count;
+                    }
+                    while (i < end);
                 }
-
-                // The narrower widths convert the rest.
-                int converted = (int)(n * (uint)Vector512<byte>.Count);
-                source = source[converted..];
-                destination = destination[converted..];
             }
 
             if (Vector256.IsHardwareAccelerated)
             {
-                // This loop is the main loop when 512-bit vectors are not accelerated. After the 512-bit loop, it runs at most once.
-                nuint n = destination.Vector256Count<byte>();
-
-                ref byte sourceBase = ref MemoryMarshal.GetReference(source);
-                ref Vector256<float> destinationBase = ref Unsafe.As<float, Vector256<float>>(ref MemoryMarshal.GetReference(destination));
-                Vector256<float> high = Vector256.Create(Numerics.ByteReciprocalHigh);
-                Vector256<float> low = Vector256.Create(Numerics.ByteReciprocalLow);
-                Vector256<float> divisor = Vector256.Create(Numerics.ByteMaximum);
-
-                for (nuint i = 0; i < n; i++)
+                for (; i + 32 <= length; i += 32)
                 {
-                    nuint si = (uint)Vector256<byte>.Count * i;
+                    // Shuffle four packed pixels at a time. Each half widens to two RGBA pixels.
+                    Vector128<byte> first = TShuffle.Invoke(Vector128.LoadUnsafe(ref input, i));
+                    Vector128<byte> second = TShuffle.Invoke(Vector128.LoadUnsafe(ref input, i + 16));
+                    Vector256<int> i0 = Vector256_.Widen(first.GetLower());
+                    Vector256<int> i1 = Vector256_.Widen(first.GetUpper());
+                    Vector256<int> i2 = Vector256_.Widen(second.GetLower());
+                    Vector256<int> i3 = Vector256_.Widen(second.GetUpper());
 
-                    // Each 8-byte group widens to eight 32-bit lanes. The 8-byte loads do not read past the source.
-                    Vector256<int> i0 = Vector256_.Widen(Vector64.LoadUnsafe(ref sourceBase, si));
-                    Vector256<int> i1 = Vector256_.Widen(Vector64.LoadUnsafe(ref sourceBase, si + (nuint)Vector256<int>.Count));
-                    Vector256<int> i2 = Vector256_.Widen(Vector64.LoadUnsafe(ref sourceBase, si + (nuint)(Vector256<int>.Count * 2)));
-                    Vector256<int> i3 = Vector256_.Widen(Vector64.LoadUnsafe(ref sourceBase, si + (nuint)(Vector256<int>.Count * 3)));
-
-                    Vector256<float> f0 = Vector256_.DivideByReciprocalParts(Vector256.ConvertToSingle(i0), divisor, high, low);
-                    Vector256<float> f1 = Vector256_.DivideByReciprocalParts(Vector256.ConvertToSingle(i1), divisor, high, low);
-                    Vector256<float> f2 = Vector256_.DivideByReciprocalParts(Vector256.ConvertToSingle(i2), divisor, high, low);
-                    Vector256<float> f3 = Vector256_.DivideByReciprocalParts(Vector256.ConvertToSingle(i3), divisor, high, low);
-
-                    ref Vector256<float> d = ref Unsafe.Add(ref destinationBase, i * 4);
+                    Vector256<float> f0 = Vector256.ConvertToSingle(i0);
+                    Vector256<float> f1 = Vector256.ConvertToSingle(i1);
+                    Vector256<float> f2 = Vector256.ConvertToSingle(i2);
+                    Vector256<float> f3 = Vector256.ConvertToSingle(i3);
 
                     // The alpha step runs in registers, so an associated conversion needs no second pass.
-                    d = TAlpha.Apply(f0);
-                    Unsafe.Add(ref d, 1U) = TAlpha.Apply(f1);
-                    Unsafe.Add(ref d, 2U) = TAlpha.Apply(f2);
-                    Unsafe.Add(ref d, 3U) = TAlpha.Apply(f3);
+                    TOperator.Apply(f0).StoreUnsafe(ref output, i);
+                    TOperator.Apply(f1).StoreUnsafe(ref output, i + 8);
+                    TOperator.Apply(f2).StoreUnsafe(ref output, i + 16);
+                    TOperator.Apply(f3).StoreUnsafe(ref output, i + 24);
                 }
-
-                // The narrower widths convert the rest.
-                int converted = (int)(n * (uint)Vector256<byte>.Count);
-                source = source[converted..];
-                destination = destination[converted..];
             }
 
             if (Vector128.IsHardwareAccelerated)
             {
-                // This loop is the main loop when wider vectors are not accelerated. After a wider loop, it runs at most once.
-                nuint n = destination.Vector128Count<byte>();
-
-                ref byte sourceBase = ref MemoryMarshal.GetReference(source);
-                ref Vector128<float> destinationBase = ref Unsafe.As<float, Vector128<float>>(ref MemoryMarshal.GetReference(destination));
-
-                Vector128<float> high = Vector128.Create(Numerics.ByteReciprocalHigh);
-                Vector128<float> low = Vector128.Create(Numerics.ByteReciprocalLow);
-                Vector128<float> divisor = Vector128.Create(Numerics.ByteMaximum);
-
-                for (nuint i = 0; i < n; i++)
+                // After the 256-bit loop, at most one group of 16 bytes remains.
+                // Without wider SIMD, this loop handles all full groups.
+                for (; i + 16 <= length; i += 16)
                 {
-                    nuint si = (uint)Vector128<byte>.Count * i;
-
                     // The 16 bytes widen to four vectors of four 32-bit lanes.
                     Vector128_.Widen(
-                        Vector128.LoadUnsafe(ref sourceBase, si),
+                        TShuffle.Invoke(Vector128.LoadUnsafe(ref input, i)),
                         out Vector128<int> i0,
                         out Vector128<int> i1,
                         out Vector128<int> i2,
                         out Vector128<int> i3);
 
-                    Vector128<float> f0 = Vector128_.DivideByReciprocalParts(Vector128.ConvertToSingle(i0), divisor, high, low);
-                    Vector128<float> f1 = Vector128_.DivideByReciprocalParts(Vector128.ConvertToSingle(i1), divisor, high, low);
-                    Vector128<float> f2 = Vector128_.DivideByReciprocalParts(Vector128.ConvertToSingle(i2), divisor, high, low);
-                    Vector128<float> f3 = Vector128_.DivideByReciprocalParts(Vector128.ConvertToSingle(i3), divisor, high, low);
-
-                    ref Vector128<float> d = ref Unsafe.Add(ref destinationBase, i * 4);
+                    Vector128<float> f0 = Vector128.ConvertToSingle(i0);
+                    Vector128<float> f1 = Vector128.ConvertToSingle(i1);
+                    Vector128<float> f2 = Vector128.ConvertToSingle(i2);
+                    Vector128<float> f3 = Vector128.ConvertToSingle(i3);
 
                     // The alpha step runs in registers, so an associated conversion needs no second pass.
-                    d = TAlpha.Apply(f0);
-                    Unsafe.Add(ref d, 1U) = TAlpha.Apply(f1);
-                    Unsafe.Add(ref d, 2U) = TAlpha.Apply(f2);
-                    Unsafe.Add(ref d, 3U) = TAlpha.Apply(f3);
+                    TOperator.Apply(f0).StoreUnsafe(ref output, i);
+                    TOperator.Apply(f1).StoreUnsafe(ref output, i + 4);
+                    TOperator.Apply(f2).StoreUnsafe(ref output, i + 8);
+                    TOperator.Apply(f3).StoreUnsafe(ref output, i + 12);
                 }
 
-                // These steps convert the last 1 to 3 pixels. Each step converts the 4 bytes of one pixel to one float vector.
-                // The steps start after the 4 * n float vectors of the loop above.
-                nuint end = destination.Length.Vector128Count<float>();
-
-                for (nuint i = n * 4; i < end; i++)
+                // Each remaining pixel has exactly four components. Read only those bytes.
+                for (; i < length; i += 4)
                 {
-                    // The 4 bytes go into the low lane. Two widen operations give four 32-bit lanes. The values are less than 256,
-                    // so the signed conversion is exact.
-                    Vector128<byte> bytes = Vector128.CreateScalarUnsafe(Unsafe.ReadUnaligned<uint>(ref Unsafe.Add(ref sourceBase, i * 4))).AsByte();
-                    Vector128<int> codes = Vector128.WidenLower(Vector128.WidenLower(bytes)).AsInt32();
-                    Vector128<float> f = Vector128_.DivideByReciprocalParts(Vector128.ConvertToSingle(codes), divisor, high, low);
-
-                    Unsafe.Add(ref destinationBase, i) = TAlpha.Apply(f);
+                    uint pixel = Unsafe.ReadUnaligned<uint>(ref Unsafe.Add(ref input, i));
+                    UnpackUnsigned<byte, TOperator>(TShuffle.Invoke(pixel)).AsVector128().StoreUnsafe(ref output, i);
                 }
             }
         }
 
         /// <summary>
-        /// <see cref="NormalizedFloatToByteSaturate"/> as many elements as possible, slicing them down (keeping the remainder).
+        /// Converts complete RGBA groups to byte magnitudes, then rounds each component to the nearest byte with ties to even.
         /// </summary>
-        /// <param name="source">The source buffer.</param>
-        /// <param name="destination">The destination buffer.</param>
-        [MethodImpl(InliningOptions.ShortMethod)]
-        public static void NormalizedFloatToByteSaturateReduce(
-            ref ReadOnlySpan<float> source,
-            ref Span<byte> destination)
-            => FloatToByteSaturateReduce(ref source, ref destination, byte.MaxValue);
-
-        /// <summary>
-        /// Converts as many scaled floating-point values as possible to bytes and retains the unconverted remainder.
-        /// </summary>
-        /// <param name="source">The source buffer.</param>
-        /// <param name="destination">The destination buffer.</param>
-        /// <param name="scaleFactor">The factor applied before conversion.</param>
-        [MethodImpl(InliningOptions.ShortMethod)]
-        public static void FloatToByteSaturateReduce(
-            ref ReadOnlySpan<float> source,
-            ref Span<byte> destination,
-            float scaleFactor)
-            => FloatToByteSaturateReduce<PixelFormats.PixelOperations.NoAlphaOperator>(ref source, ref destination, scaleFactor);
-
-        /// <summary>
-        /// Converts as many scaled floating-point values as possible to bytes with <see cref="FloatToByteSaturate{TAlpha}"/>,
-        /// and retains the unconverted remainder.
-        /// </summary>
-        /// <typeparam name="TAlpha">The alpha step that the conversion applies before the scale.</typeparam>
-        /// <param name="source">The source buffer.</param>
-        /// <param name="destination">The destination buffer.</param>
-        /// <param name="scaleFactor">The factor applied before conversion.</param>
-        public static void FloatToByteSaturateReduce<TAlpha>(
-            ref ReadOnlySpan<float> source,
-            ref Span<byte> destination,
-            float scaleFactor)
-            where TAlpha : struct, PixelFormats.PixelOperations.IAlphaOperator
-        {
-            DebugGuard.IsTrue(source.Length == destination.Length, nameof(source), "Input spans must be of same length!");
-
-            if (Vector128.IsHardwareAccelerated)
-            {
-                // The vector code converts whole RGBA pixels, so only the last 0 to 3 floats stay for the scalar remainder.
-                int adjustedCount = source.Length - Numerics.ModuloP2(source.Length, 4);
-
-                if (adjustedCount > 0)
-                {
-                    FloatToByteSaturate<TAlpha>(
-                        source[..adjustedCount],
-                        destination[..adjustedCount],
-                        scaleFactor);
-
-                    source = source[adjustedCount..];
-                    destination = destination[adjustedCount..];
-                }
-            }
-        }
-
-        /// <summary>
-        /// Implementation of <see cref="SimdUtils.NormalizedFloatToByteSaturate"/>, which is faster on new .NET runtime.
-        /// </summary>
-        /// <param name="source">The source buffer.</param>
-        /// <param name="destination">The destination buffer.</param>
         /// <remarks>
-        /// Implementation is based on MagicScaler code:
+        /// This implementation uses code from MagicScaler.
         /// https://github.com/saucecontrol/PhotoSauce/blob/b5811908041200488aa18fdfd17df5fc457415dc/src/MagicScaler/Magic/Processors/ConvertersFloat.cs#L541-L622
         /// </remarks>
-        public static void NormalizedFloatToByteSaturate(
-            ReadOnlySpan<float> source,
-            Span<byte> destination)
-            => FloatToByteSaturate(source, destination, byte.MaxValue);
-
-        /// <summary>
-        /// Converts scaled floating-point values to bytes.
-        /// Each byte is the scaled value rounded to the nearest integer, with ties to even, and saturated to [0, 255].
-        /// </summary>
-        /// <param name="source">The source buffer. Its length is a multiple of 4.</param>
-        /// <param name="destination">The destination buffer.</param>
-        /// <param name="scaleFactor">The factor applied before conversion.</param>
-        public static void FloatToByteSaturate(
-            ReadOnlySpan<float> source,
-            Span<byte> destination,
-            float scaleFactor)
-            => FloatToByteSaturate<PixelFormats.PixelOperations.NoAlphaOperator>(source, destination, scaleFactor);
-
-        /// <summary>
-        /// Converts scaled floating-point values to bytes, and applies <typeparamref name="TAlpha"/> to the floats before the
-        /// scale. Each byte is the scaled value rounded to the nearest integer, with ties to even, and saturated to [0, 255].
-        /// </summary>
-        /// <remarks>
-        /// <para>
-        /// The widest accelerated width converts first. Each narrower width then converts the floats that remain, and a last step
-        /// converts the last 1 to 3 pixels with 4 floats each. Thus, a short row or the end of a row does not use scalar code.
-        /// All steps use the vector overloads of <c>FloatToByteSaturate</c>, so a float gives the same byte at each width.
-        /// </para>
-        /// <para>
-        /// Each step converts a multiple of 4 floats and starts at a multiple of 4, so each float vector holds whole RGBA groups.
-        /// Thus, an alpha step that reads RGBA groups is valid for RGBA pixel data.
-        /// </para>
-        /// <para>
-        /// The destination can overlap the start of the source: for three-byte formats,
-        /// <c>Rgba32CompatiblePixelOperations{TPixel}.Pack</c> writes the bytes at the start of the source buffer. This overlap is safe
-        /// because each step loads its floats before it stores its bytes, and the steps move forward. Thus, a step does not
-        /// overwrite floats that a later step must read.
-        /// </para>
-        /// <para>
-        /// Marked <see cref="MethodImplOptions.NoInlining"/> so Dynamic PGO compiles this SIMD dispatcher with its own
-        /// inline budget instead of inlining it into thin wrappers and starving inner AVX-512/AVX2 calls.
-        /// </para>
-        /// </remarks>
-        /// <typeparam name="TAlpha">The alpha step that the conversion applies before the scale.</typeparam>
-        /// <param name="source">The source buffer. Its length is a multiple of 4.</param>
-        /// <param name="destination">The destination buffer.</param>
-        /// <param name="scaleFactor">The factor applied before conversion.</param>
+        /// <typeparam name="TOperator">The operation that returns finite values in [0, 255].</typeparam>
+        /// <typeparam name="TShuffle">The shuffle from RGBA to storage order after packing.</typeparam>
+        /// <param name="source">The components in groups of four.</param>
+        /// <param name="destination">One byte for each component.</param>
         [MethodImpl(MethodImplOptions.NoInlining)]
-        public static void FloatToByteSaturate<TAlpha>(
-            ReadOnlySpan<float> source,
-            Span<byte> destination,
-            float scaleFactor)
-            where TAlpha : struct, PixelFormats.PixelOperations.IAlphaOperator
+        public static void PackByteMagnitudes<TOperator, TShuffle>(ReadOnlySpan<float> source, Span<byte> destination)
+            where TOperator : struct, IRgbaOperator
+            where TShuffle : struct, IComponentShuffle<byte, uint>
         {
             DebugVerifySpanInput(source, destination, 4);
 
-            // The source can hold infinity, NaN, or values outside the int range. The clamp maps NaN to 0 and the
-            // other values into [0, 255 / scaleFactor]. Then all values are finite. The vector conversion requires finite values.
+            // The operator bounds each magnitude before conversion. All widths round midpoints to even.
             if (Vector512.IsHardwareAccelerated)
             {
-                nuint n = destination.Vector512Count<byte>();
+                // One register holds four RGBA pixels. The rounded codes fit in bytes, so we can
+                // narrow them in order without packing four registers and rearranging their lanes.
+                int converted = destination.Length & -Vector512<float>.Count;
+                ref float input = ref MemoryMarshal.GetReference(source);
+                ref byte output = ref MemoryMarshal.GetReference(destination);
 
-                ref Vector512<float> sourceBase = ref Unsafe.As<float, Vector512<float>>(ref MemoryMarshal.GetReference(source));
-                ref Vector512<byte> destinationBase = ref Unsafe.As<byte, Vector512<byte>>(ref MemoryMarshal.GetReference(destination));
-
-                Vector512<float> scale = Vector512.Create(scaleFactor);
-                Vector512<float> upperBound = Vector512.Create(byte.MaxValue / scaleFactor);
-
-                for (nuint i = 0; i < n; i++)
+                // Keep the first test outside the loop so the JIT can load the operator
+                // constants once, even when the operator also compresses linear RGB.
+                if (converted > 0)
                 {
-                    // Four float vectors give the 64 bytes of one destination vector.
-                    ref Vector512<float> s = ref Unsafe.Add(ref sourceBase, i * 4);
-                    Unsafe.Add(ref destinationBase, i) = FloatToByteSaturate(
-                        ColorNumerics.ClampToFinite(TAlpha.Apply(s), Vector512<float>.Zero, upperBound),
-                        ColorNumerics.ClampToFinite(TAlpha.Apply(Unsafe.Add(ref s, 1U)), Vector512<float>.Zero, upperBound),
-                        ColorNumerics.ClampToFinite(TAlpha.Apply(Unsafe.Add(ref s, 2U)), Vector512<float>.Zero, upperBound),
-                        ColorNumerics.ClampToFinite(TAlpha.Apply(Unsafe.Add(ref s, 3U)), Vector512<float>.Zero, upperBound),
-                        scale);
+                    nuint i = 0;
+                    do
+                    {
+                        Vector512<float> values = TOperator.Apply(Vector512.LoadUnsafe(ref input, i));
+                        Vector512<int> codes = Vector512_.ConvertToInt32RoundToEven(values);
+                        TShuffle.Invoke(Vector512_.NarrowUInt32ToByte(codes.AsUInt32())).StoreUnsafe(ref output, i);
+                        i += (uint)Vector512<float>.Count;
+                    }
+                    while (i < (uint)converted);
                 }
 
-                // The narrower widths convert the rest.
-                int converted = (int)(n * (uint)Vector512<byte>.Count);
+                // Only the last one to three pixels can remain.
                 source = source[converted..];
                 destination = destination[converted..];
             }
-
-            if (Vector256.IsHardwareAccelerated)
+            else if (Vector256.IsHardwareAccelerated)
             {
-                // This loop is the main loop when 512-bit vectors are not accelerated. After the 512-bit loop, it runs at most once.
-                nuint n = destination.Vector256Count<byte>();
+                nuint n = destination.Vector256Count();
 
                 ref Vector256<float> sourceBase = ref Unsafe.As<float, Vector256<float>>(ref MemoryMarshal.GetReference(source));
                 ref Vector256<byte> destinationBase = ref Unsafe.As<byte, Vector256<byte>>(ref MemoryMarshal.GetReference(destination));
 
-                Vector256<float> scale = Vector256.Create(scaleFactor);
-                Vector256<float> upperBound = Vector256.Create(byte.MaxValue / scaleFactor);
-
                 for (nuint i = 0; i < n; i++)
                 {
                     // Four float vectors give the 32 bytes of one destination vector.
-                    ref Vector256<float> s = ref Unsafe.Add(ref sourceBase, i * 4);
-                    Unsafe.Add(ref destinationBase, i) = FloatToByteSaturate(
-                        ColorNumerics.ClampToFinite(TAlpha.Apply(s), Vector256<float>.Zero, upperBound),
-                        ColorNumerics.ClampToFinite(TAlpha.Apply(Unsafe.Add(ref s, 1U)), Vector256<float>.Zero, upperBound),
-                        ColorNumerics.ClampToFinite(TAlpha.Apply(Unsafe.Add(ref s, 2U)), Vector256<float>.Zero, upperBound),
-                        ColorNumerics.ClampToFinite(TAlpha.Apply(Unsafe.Add(ref s, 3U)), Vector256<float>.Zero, upperBound),
-                        scale);
+                    Unsafe.Add(ref destinationBase, i) = TShuffle.Invoke(PackByteMagnitudes<TOperator>(ref Unsafe.Add(ref sourceBase, i * 4)));
                 }
 
                 // The narrower widths convert the rest.
@@ -445,37 +282,27 @@ internal static partial class SimdUtils
 
             if (Vector128.IsHardwareAccelerated)
             {
-                // This loop is the main loop when wider vectors are not accelerated. After a wider loop, it runs at most once.
-                nuint n = destination.Vector128Count<byte>();
+                // After a wider loop, fewer than 32 components remain. At most one group of 16 fits.
+                nuint n = destination.Vector128Count();
 
                 ref Vector128<float> sourceBase = ref Unsafe.As<float, Vector128<float>>(ref MemoryMarshal.GetReference(source));
                 ref Vector128<byte> destinationBase = ref Unsafe.As<byte, Vector128<byte>>(ref MemoryMarshal.GetReference(destination));
 
-                Vector128<float> scale = Vector128.Create(scaleFactor);
-                Vector128<float> upperBound = Vector128.Create(byte.MaxValue / scaleFactor);
-
                 for (nuint i = 0; i < n; i++)
                 {
                     // Four float vectors give the 16 bytes of one destination vector.
-                    ref Vector128<float> s = ref Unsafe.Add(ref sourceBase, i * 4);
-                    Unsafe.Add(ref destinationBase, i) = FloatToByteSaturate(
-                        ColorNumerics.ClampToFinite(TAlpha.Apply(s), Vector128<float>.Zero, upperBound),
-                        ColorNumerics.ClampToFinite(TAlpha.Apply(Unsafe.Add(ref s, 1U)), Vector128<float>.Zero, upperBound),
-                        ColorNumerics.ClampToFinite(TAlpha.Apply(Unsafe.Add(ref s, 2U)), Vector128<float>.Zero, upperBound),
-                        ColorNumerics.ClampToFinite(TAlpha.Apply(Unsafe.Add(ref s, 3U)), Vector128<float>.Zero, upperBound),
-                        scale);
+                    Unsafe.Add(ref destinationBase, i) = TShuffle.Invoke(PackByteMagnitudes<TOperator>(ref Unsafe.Add(ref sourceBase, i * 4)));
                 }
 
-                // These steps convert the last 1 to 3 pixels. Each step converts the 4 floats of one pixel to its 4 bytes.
-                // The steps start after the 4 * n float vectors of the loop above.
+                // Each group above contains four pixels. The first remaining pixel has index 4 * n.
+                // Each unaligned store writes exactly four bytes for one pixel.
                 nuint end = source.Length.Vector128Count<float>();
                 ref byte destinationBytes = ref MemoryMarshal.GetReference(destination);
 
                 for (nuint i = n * 4; i < end; i++)
                 {
-                    // The 16-byte overload narrows the same vector four times, so the low 4 bytes are the bytes of the pixel.
-                    Vector128<float> f = ColorNumerics.ClampToFinite(TAlpha.Apply(Unsafe.Add(ref sourceBase, i)), Vector128<float>.Zero, upperBound);
-                    uint pixel = FloatToByteSaturate(f, f, f, f, scale).AsUInt32().ToScalar();
+                    Vector128<float> f = TOperator.Apply(Unsafe.Add(ref sourceBase, i));
+                    uint pixel = TShuffle.Invoke(PackByteMagnitudes(f));
 
                     Unsafe.WriteUnaligned(ref Unsafe.Add(ref destinationBytes, i * 4), pixel);
                 }
@@ -483,95 +310,131 @@ internal static partial class SimdUtils
         }
 
         /// <summary>
-        /// Converts four vectors of finite scaled floating-point values to one vector of bytes.
-        /// Each byte is the scaled value rounded to the nearest integer, with ties to even, and saturated to [0, 255].
+        /// Rounds one RGBA pixel to byte codes. Midpoints round to even.
         /// </summary>
-        /// <remarks>
-        /// Each value must be finite, and each scaled value must be in the <see cref="int"/> range.
-        /// The span overload and the JPEG color converters meet this condition. A scaled value outside [0, 255] saturates to 0 or 255.
-        /// </remarks>
+        /// <param name="value">Four finite components in [0, 255].</param>
+        /// <returns>The packed RGBA bytes. Red occupies the low byte.</returns>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public static uint PackByteMagnitudes(Vector128<float> value)
+        {
+            // Each code fits in a byte. Narrow the four channels together and keep the low four bytes.
+            Vector128<uint> codes = Vector128_.ConvertToInt32RoundToEven(value).AsUInt32();
+            return Vector128_.NarrowUInt32ToByte(codes).AsUInt32().ToScalar();
+        }
+
+        /// <summary>
+        /// Converts four consecutive float registers to a single register of 64 bytes.
+        /// </summary>
+        /// <typeparam name="TOperator">The operation that converts each RGBA group to byte magnitudes.</typeparam>
+        /// <param name="s">The first of four readable registers. Each register holds 4 pixels.</param>
+        /// <returns>The rounded bytes in pixel order. Midpoints round to even.</returns>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public static Vector512<byte> PackByteMagnitudes<TOperator>(ref Vector512<float> s)
+            where TOperator : struct, IRgbaOperator
+            => PackByteMagnitudes(
+                TOperator.Apply(s),
+                TOperator.Apply(Unsafe.Add(ref s, 1U)),
+                TOperator.Apply(Unsafe.Add(ref s, 2U)),
+                TOperator.Apply(Unsafe.Add(ref s, 3U)));
+
+        /// <summary>
+        /// Converts four consecutive float registers to a single register of 32 bytes.
+        /// </summary>
+        /// <typeparam name="TOperator">The operation that converts each RGBA group to byte magnitudes.</typeparam>
+        /// <param name="s">The first of four readable registers. Each register holds 2 pixels.</param>
+        /// <returns>The rounded bytes in pixel order. Midpoints round to even.</returns>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public static Vector256<byte> PackByteMagnitudes<TOperator>(ref Vector256<float> s)
+            where TOperator : struct, IRgbaOperator
+            => PackByteMagnitudes(
+                TOperator.Apply(s),
+                TOperator.Apply(Unsafe.Add(ref s, 1U)),
+                TOperator.Apply(Unsafe.Add(ref s, 2U)),
+                TOperator.Apply(Unsafe.Add(ref s, 3U)));
+
+        /// <summary>
+        /// Converts four consecutive float registers to a single register of 16 bytes.
+        /// </summary>
+        /// <typeparam name="TOperator">The operation that converts each RGBA group to byte magnitudes.</typeparam>
+        /// <param name="s">The first of four readable registers. Each register holds 1 pixel.</param>
+        /// <returns>The rounded bytes in pixel order. Midpoints round to even.</returns>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public static Vector128<byte> PackByteMagnitudes<TOperator>(ref Vector128<float> s)
+            where TOperator : struct, IRgbaOperator
+            => PackByteMagnitudes(
+                TOperator.Apply(s),
+                TOperator.Apply(Unsafe.Add(ref s, 1U)),
+                TOperator.Apply(Unsafe.Add(ref s, 2U)),
+                TOperator.Apply(Unsafe.Add(ref s, 3U)));
+
+        /// <summary>
+        /// Rounds four registers of byte magnitudes and saturates the results to [0, 255].
+        /// The input values must be finite and fit in an <see cref="int"/>.
+        /// </summary>
         /// <param name="f0">The values for bytes 0 to 15.</param>
         /// <param name="f1">The values for bytes 16 to 31.</param>
         /// <param name="f2">The values for bytes 32 to 47.</param>
         /// <param name="f3">The values for bytes 48 to 63.</param>
-        /// <param name="scale">The factor applied before conversion.</param>
         /// <returns>The 64 bytes in source order.</returns>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        public static Vector512<byte> FloatToByteSaturate(
+        public static Vector512<byte> PackByteMagnitudes(
             Vector512<float> f0,
             Vector512<float> f1,
             Vector512<float> f2,
-            Vector512<float> f3,
-            Vector512<float> scale)
-        {
-            // Each lane is x * scale rounded to the nearest integer, with ties to even. This is the rule of the scalar
-            // remainder in SimdUtils and of the scalar pixel packers, so all widths and platforms give the same bytes.
+            Vector512<float> f3) =>
+
+            // Round each channel to the nearest integer with ties to even.
             // The narrowing saturates negative results to 0 and results above 255 to 255.
-            return Vector512_.NarrowToByteWithSaturation(
-                Vector512_.ConvertToInt32RoundToEven(f0 * scale),
-                Vector512_.ConvertToInt32RoundToEven(f1 * scale),
-                Vector512_.ConvertToInt32RoundToEven(f2 * scale),
-                Vector512_.ConvertToInt32RoundToEven(f3 * scale));
-        }
+            Vector512_.NarrowToByteWithSaturation(
+                Vector512_.ConvertToInt32RoundToEven(f0),
+                Vector512_.ConvertToInt32RoundToEven(f1),
+                Vector512_.ConvertToInt32RoundToEven(f2),
+                Vector512_.ConvertToInt32RoundToEven(f3));
 
         /// <summary>
-        /// Converts four vectors of finite scaled floating-point values to one vector of bytes.
-        /// Each byte is the scaled value rounded to the nearest integer, with ties to even, and saturated to [0, 255].
+        /// Rounds four registers of byte magnitudes and saturates the results to [0, 255].
+        /// The input values must be finite and fit in an <see cref="int"/>.
         /// </summary>
-        /// <remarks>
-        /// Each value must be finite, and each scaled value must be in the <see cref="int"/> range.
-        /// The span overload and the JPEG color converters meet this condition. A scaled value outside [0, 255] saturates to 0 or 255.
-        /// </remarks>
         /// <param name="f0">The values for bytes 0 to 7.</param>
         /// <param name="f1">The values for bytes 8 to 15.</param>
         /// <param name="f2">The values for bytes 16 to 23.</param>
         /// <param name="f3">The values for bytes 24 to 31.</param>
-        /// <param name="scale">The factor applied before conversion.</param>
         /// <returns>The 32 bytes in source order.</returns>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        public static Vector256<byte> FloatToByteSaturate(
+        public static Vector256<byte> PackByteMagnitudes(
             Vector256<float> f0,
             Vector256<float> f1,
             Vector256<float> f2,
-            Vector256<float> f3,
-            Vector256<float> scale)
-        {
+            Vector256<float> f3) =>
+
             // See the Vector512 overload.
-            return Vector256_.NarrowToByteWithSaturation(
-                Vector256_.ConvertToInt32RoundToEven(f0 * scale),
-                Vector256_.ConvertToInt32RoundToEven(f1 * scale),
-                Vector256_.ConvertToInt32RoundToEven(f2 * scale),
-                Vector256_.ConvertToInt32RoundToEven(f3 * scale));
-        }
+            Vector256_.NarrowToByteWithSaturation(
+                Vector256_.ConvertToInt32RoundToEven(f0),
+                Vector256_.ConvertToInt32RoundToEven(f1),
+                Vector256_.ConvertToInt32RoundToEven(f2),
+                Vector256_.ConvertToInt32RoundToEven(f3));
 
         /// <summary>
-        /// Converts four vectors of finite scaled floating-point values to one vector of bytes.
-        /// Each byte is the scaled value rounded to the nearest integer, with ties to even, and saturated to [0, 255].
+        /// Rounds four registers of byte magnitudes and saturates the results to [0, 255].
+        /// The input values must be finite and fit in an <see cref="int"/>.
         /// </summary>
-        /// <remarks>
-        /// Each value must be finite, and each scaled value must be in the <see cref="int"/> range.
-        /// The span overload and the JPEG color converters meet this condition. A scaled value outside [0, 255] saturates to 0 or 255.
-        /// </remarks>
         /// <param name="f0">The values for bytes 0 to 3.</param>
         /// <param name="f1">The values for bytes 4 to 7.</param>
         /// <param name="f2">The values for bytes 8 to 11.</param>
         /// <param name="f3">The values for bytes 12 to 15.</param>
-        /// <param name="scale">The factor applied before conversion.</param>
         /// <returns>The 16 bytes in source order.</returns>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        public static Vector128<byte> FloatToByteSaturate(
+        public static Vector128<byte> PackByteMagnitudes(
             Vector128<float> f0,
             Vector128<float> f1,
             Vector128<float> f2,
-            Vector128<float> f3,
-            Vector128<float> scale)
-        {
+            Vector128<float> f3) =>
+
             // See the Vector512 overload.
-            return Vector128_.NarrowToByteWithSaturation(
-                Vector128_.ConvertToInt32RoundToEven(f0 * scale),
-                Vector128_.ConvertToInt32RoundToEven(f1 * scale),
-                Vector128_.ConvertToInt32RoundToEven(f2 * scale),
-                Vector128_.ConvertToInt32RoundToEven(f3 * scale));
-        }
+            Vector128_.NarrowToByteWithSaturation(
+                Vector128_.ConvertToInt32RoundToEven(f0),
+                Vector128_.ConvertToInt32RoundToEven(f1),
+                Vector128_.ConvertToInt32RoundToEven(f2),
+                Vector128_.ConvertToInt32RoundToEven(f3));
     }
 }

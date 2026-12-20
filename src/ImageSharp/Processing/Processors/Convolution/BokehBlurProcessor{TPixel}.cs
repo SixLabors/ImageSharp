@@ -233,7 +233,7 @@ internal class BokehBlurProcessor<TPixel> : ImageProcessor<TPixel>
             ReadOnlySpan<TPixel> sourceRow = this.sourcePixels.DangerousGetRowSpan(y).Slice(this.bounds.X, this.bounds.Width);
             Span<Vector4> targetRow = this.exposedValues.DangerousGetRowSpan(localY);
 
-            PixelOperations<TPixel>.Instance.ToAssociatedScaledVector4(this.configuration, sourceRow, targetRow);
+            PixelOperations<TPixel>.Instance.ToVector4(this.configuration, sourceRow, targetRow, PixelVectorRepresentation.AssociatedNormalized);
             GammaCompanding.Expand(targetRow, this.gamma, this.colorRange);
             this.outputValues.DangerousGetRowSpan(localY).Clear();
         }
@@ -285,7 +285,7 @@ internal class BokehBlurProcessor<TPixel> : ImageProcessor<TPixel>
             Span<Vector4> sourceRow = this.sourceValues.DangerousGetRowSpan(y - this.bounds.Y);
 
             GammaCompanding.Compress(sourceRow, this.gamma, this.colorRange);
-            PixelOperations<TPixel>.Instance.FromAssociatedScaledVector4Destructive(this.configuration, sourceRow, targetRow);
+            PixelOperations<TPixel>.Instance.FromVector4(this.configuration, sourceRow, targetRow, PixelVectorRepresentation.AssociatedNormalized);
         }
     }
 }

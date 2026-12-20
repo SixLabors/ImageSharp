@@ -56,22 +56,16 @@ public class DitherTests
     [Theory]
     [WithFile(TestImages.Png.CalliphoraPartial, PixelTypes.Rgba32)]
     public void ApplyDiffusionFilterInBox<TPixel>(TestImageProvider<TPixel> provider)
-        where TPixel : unmanaged, IPixel<TPixel>
-    {
-        provider.RunRectangleConstrainedValidatingProcessorTest(
+        where TPixel : unmanaged, IPixel<TPixel> => provider.RunRectangleConstrainedValidatingProcessorTest(
             (x, rect) => x.Dither(DefaultErrorDiffuser, rect),
             comparer: ValidatorComparer);
-    }
 
     [Theory]
     [WithFile(TestImages.Png.CalliphoraPartial, PixelTypes.Rgba32)]
     public void ApplyDitherFilterInBox<TPixel>(TestImageProvider<TPixel> provider)
-        where TPixel : unmanaged, IPixel<TPixel>
-    {
-        provider.RunRectangleConstrainedValidatingProcessorTest(
+        where TPixel : unmanaged, IPixel<TPixel> => provider.RunRectangleConstrainedValidatingProcessorTest(
             (x, rect) => x.Dither(DefaultDitherer, rect),
             comparer: ValidatorComparer);
-    }
 
     [Theory]
     [WithFile(TestImages.Png.Filter0, CommonNonDefaultPixelTypes)]
@@ -85,11 +79,20 @@ public class DitherTests
     [Fact]
     public void DiffusionFilter_PreservesFloatingResidualBeyondOne()
     {
-        using Image<RgbaVector> image = new(4, 4, new RgbaVector(.5F, 0F, 0F));
-        RgbaVector source = new(4F, 0F, 0F);
+        using Image<RgbaVector> image = new(4, 4, new RgbaVector { R = .5F, G = 0F, B = 0F, A = 1F });
+        RgbaVector source = new() { R = 4F, G = 0F, B = 0F, A = 1F };
         image[1, 1] = source;
 
-        ErrorDither.FloydSteinberg.Dither(image.Frames.RootFrame, image.Bounds, source, new RgbaVector(0F, 0F, 0F), 1, 1, 1F);
+        ErrorDither.FloydSteinberg.Dither(
+            image.Configuration,
+            image.Configuration.Compand,
+            image.Frames.RootFrame,
+            image.Bounds,
+            source,
+            new RgbaVector { R = 0F, G = 0F, B = 0F, A = 1F },
+            1,
+            1,
+            1F);
 
         // The right neighbor receives 7/16 of the error: 0.5 + (4 * 7/16) = 2.25.
         Assert.Equal(2.25F, image[2, 1].R);
@@ -101,24 +104,18 @@ public class DitherTests
         TestImageProvider<TPixel> provider,
         IDither diffuser,
         string name)
-        where TPixel : unmanaged, IPixel<TPixel>
-    {
-        provider.RunValidatingProcessorTest(
+        where TPixel : unmanaged, IPixel<TPixel> => provider.RunValidatingProcessorTest(
             x => x.Dither(diffuser),
             testOutputDetails: name,
             comparer: ValidatorComparer,
             appendPixelTypeToFileName: false);
-    }
 
     [Theory]
     [WithFile(TestImages.Png.Filter0, CommonNonDefaultPixelTypes)]
     public void DitherFilter_ShouldNotDependOnSinglePixelType<TPixel>(TestImageProvider<TPixel> provider)
-        where TPixel : unmanaged, IPixel<TPixel>
-    {
-        provider.RunValidatingProcessorTest(
+        where TPixel : unmanaged, IPixel<TPixel> => provider.RunValidatingProcessorTest(
             x => x.Dither(DefaultDitherer),
             comparer: ValidatorComparer);
-    }
 
     [Theory]
     [WithFileCollection(nameof(CommonTestImages), nameof(OrderedDitherers), PixelTypes.Rgba32)]
@@ -126,14 +123,11 @@ public class DitherTests
         TestImageProvider<TPixel> provider,
         IDither ditherer,
         string name)
-        where TPixel : unmanaged, IPixel<TPixel>
-    {
-        provider.RunValidatingProcessorTest(
+        where TPixel : unmanaged, IPixel<TPixel> => provider.RunValidatingProcessorTest(
             x => x.Dither(ditherer),
             testOutputDetails: name,
             comparer: ValidatorComparer,
             appendPixelTypeToFileName: false);
-    }
 
     [Theory]
     [WithFile(TestImages.Png.Bike, PixelTypes.Rgba32, nameof(OrderedDither.Ordered3x3))]

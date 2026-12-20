@@ -42,8 +42,17 @@ public sealed class IndexedImageFrame<TPixel> : IPixelSource, IDisposable
         this.Height = height;
         this.pixelBuffer = configuration.MemoryAllocator.Allocate2D<byte>(width, height);
 
-        // Copy the palette over. We want the lifetime of this frame to be independent of any palette source.
-        this.paletteOwner = configuration.MemoryAllocator.Allocate<TPixel>(palette.Length);
+        // The frame owns both allocations. Release the indices if the palette allocation fails.
+        try
+        {
+            this.paletteOwner = configuration.MemoryAllocator.Allocate<TPixel>(palette.Length);
+        }
+        catch
+        {
+            this.pixelBuffer.Dispose();
+            throw;
+        }
+
         palette.Span.CopyTo(this.paletteOwner.GetSpan());
         this.Palette = this.paletteOwner.Memory[..palette.Length];
     }

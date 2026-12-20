@@ -372,7 +372,7 @@ public class DisplacementMapTest
         using Image<Rgba32> source = provider.GetImage();
 
         // Exact 0.5F in every component produces zero displacement at any finite scale for nearest-neighbor and bicubic.
-        using (Image<RgbaVector> neutralMap = new(source.Width, source.Height, new RgbaVector(0.5F, 0.5F, 0.5F, 0.5F)))
+        using (Image<RgbaVector> neutralMap = new(source.Width, source.Height, new RgbaVector { R = 0.5F, G = 0.5F, B = 0.5F, A = 0.5F }))
         {
             using Image<Rgba32> nearest = source.Clone(
                 x => x.DisplacementMap(neutralMap, 100F, -75F, PixelComponent.Red, PixelComponent.Alpha, KnownResamplers.NearestNeighbor));
@@ -437,7 +437,10 @@ public class DisplacementMapTest
         using (Image<Rgba32P> premultipliedMap = new(
             source.Width,
             source.Height,
-            Rgba32P.FromUnassociatedScaledVector4(new Vector4(0.6F, 128F / 255F, 0F, 128F / 255F))))
+            PixelOperations<Rgba32P>.Instance.FromVector4(
+                Configuration.Default,
+                new Vector4(0.6F, 128F / 255F, 0F, 128F / 255F),
+                PixelVectorRepresentation.UnassociatedNormalized)))
         using (Image<Rgb24> actual = source.Clone())
         using (Image<Rgb24> expected = ComputeNearestReference(
             source,
@@ -513,7 +516,7 @@ public class DisplacementMapTest
         using Image<Rgb24> multiFrame = source.Clone();
         multiFrame.Frames.AddFrame(frame1.Frames.RootFrame);
 
-        using Image<RgbaVector> hdrMap = new(source.Width, source.Height, new RgbaVector(1.5F, -0.5F, float.NaN, float.PositiveInfinity));
+        using Image<RgbaVector> hdrMap = new(source.Width, source.Height, new RgbaVector { R = 1.5F, G = -0.5F, B = float.NaN, A = float.PositiveInfinity });
 
         using Image<Rgb24> expected0 = ComputeNearestReference(
             source,
@@ -552,8 +555,8 @@ public class DisplacementMapTest
         ImageComparer.Exact.VerifySimilarity(expected0, actual0);
         ImageComparer.Exact.VerifySimilarity(expected1, actual1);
 
-        // Selecting NaN (Blue -> -65504 via ClampToPixelRange) and +Infinity (Alpha -> 1) sanitizes deterministically
-        // without throwing: Repeat matches the clamped reference and None maps out-of-bounds pixels to default.
+        // The conversion maps NaN in blue to -65504 and positive infinity in alpha to 1.
+        // Repeat matches the clamped reference. None maps out-of-bounds pixels to default.
         using Image<Rgb24> expectedNonFiniteRepeat = ComputeNearestReference(
             source,
             hdrMap,
@@ -924,7 +927,7 @@ public class DisplacementMapTest
                 float nx = x * invW;
                 float g = 0.5F + (0.5F * MathF.Sin(nx * MathF.PI * 10F));
                 float b = 0.5F + (0.5F * MathF.Cos((nx + ny) * MathF.PI * 8F));
-                map[x, y] = Rgba32.FromScaledVector4(new Vector4(r, g, b, a));
+                map[x, y] = PixelOperations<Rgba32>.Instance.FromVector4(Configuration.Default, new Vector4(r, g, b, a), PixelVectorRepresentation.Normalized);
             }
         }
 
@@ -973,7 +976,10 @@ public class DisplacementMapTest
                     g = 0.5F - (dy * strength);
                 }
 
-                map[x, y] = Rgba32.FromScaledVector4(new Vector4(r, g, 0.5F, 1F));
+                map[x, y] = PixelOperations<Rgba32>.Instance.FromVector4(
+                    Configuration.Default,
+                    new Vector4(r, g, 0.5F, 1F),
+                    PixelVectorRepresentation.Normalized);
             }
         }
 
@@ -1018,7 +1024,7 @@ public class DisplacementMapTest
             {
                 int mx = x - mapLocation.X;
                 Vector4 m = (uint)mx < (uint)map.Width && (uint)my < (uint)map.Height
-                    ? map[mx, my].ToUnassociatedScaledVector4()
+                    ? PixelOperations<TPixelMap>.Instance.ToVector4(Configuration.Default, map[mx, my], PixelVectorRepresentation.UnassociatedNormalized)
                     : Vector4.Zero;
 
                 float cx = SelectComponent(m, xComponent);

@@ -249,12 +249,23 @@ public class ResizeTests
         where TPixel : unmanaged, IPixel<TPixel>
     {
         using Image<TPixel> image = new(2, 1);
-        image[0, 0] = TPixel.FromUnassociatedScaledVector4(new Vector4(0.9F, 0.2F, 0.1F, 0.8F));
-        image[1, 0] = TPixel.FromUnassociatedScaledVector4(new Vector4(0.1F, 0.8F, 0.6F, 0.2F));
+        image[0, 0] = PixelOperations<TPixel>.Instance.FromVector4(
+            Configuration.Default,
+            new Vector4(0.9F, 0.2F, 0.1F, 0.8F),
+            PixelVectorRepresentation.UnassociatedNormalized);
+
+        image[1, 0] = PixelOperations<TPixel>.Instance.FromVector4(
+            Configuration.Default,
+            new Vector4(0.1F, 0.8F, 0.6F, 0.2F),
+            PixelVectorRepresentation.UnassociatedNormalized);
 
         // Read the stored pixels back through the scalar contract so the oracle includes the source format's actual quantization.
-        Vector4 expectedVector = image[0, 0].ToUnassociatedScaledVector4();
-        Vector4 second = image[1, 0].ToUnassociatedScaledVector4();
+        Vector4 expectedVector = PixelOperations<TPixel>.Instance.ToVector4(
+            Configuration.Default,
+            image[0, 0],
+            PixelVectorRepresentation.UnassociatedNormalized);
+
+        Vector4 second = PixelOperations<TPixel>.Instance.ToVector4(Configuration.Default, image[1, 0], PixelVectorRepresentation.UnassociatedNormalized);
 
         if (compand)
         {
@@ -280,7 +291,7 @@ public class ResizeTests
             expectedVector = SRgbCompanding.Compress(expectedVector);
         }
 
-        TPixel expected = TPixel.FromUnassociatedScaledVector4(expectedVector);
+        TPixel expected = PixelOperations<TPixel>.Instance.FromVector4(Configuration.Default, expectedVector, PixelVectorRepresentation.UnassociatedNormalized);
         ResizeOptions options = new()
         {
             Size = new Size(1, 1),

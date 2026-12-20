@@ -24,6 +24,7 @@ using SixLabors.ImageSharp.Formats.Tiff.Compression.Decompressors;
 using SixLabors.ImageSharp.Formats.Webp;
 using SixLabors.ImageSharp.Memory;
 using SixLabors.ImageSharp.PixelFormats;
+using SixLabors.ImageSharp.PixelFormats.Operations;
 using SixLabors.ImageSharp.Processing;
 using SixLabors.ImageSharp.Processing.Processors;
 using SixLabors.ImageSharp.Processing.Processors.Binarization;
@@ -51,24 +52,16 @@ namespace SixLabors.ImageSharp.Advanced;
 internal static class AotCompilerTools
 {
     /// <summary>
-    /// This is the method that seeds the AoT compiler.
-    /// None of these seed methods needs to actually be called to seed the compiler.
-    /// The calls just need to be present when the code is compiled, and each implementation will be built.
+    /// Lists the closed generic methods that the ahead-of-time compiler needs for each pixel format.
     /// </summary>
     /// <remarks>
-    /// This method doesn't actually do anything but serves an important purpose...
-    /// If you are running ImageSharp on iOS and try to call SaveAsGif, it will throw an exception:
-    /// "Attempting to JIT compile method... HexadecatreeQuantizer.ConstructPalette... while running in aot-only mode."
-    /// The reason this happens is the SaveAsGif method makes heavy use of generics, which are too confusing for the AoT
-    /// compiler used on Xamarin.iOS. It spins up the JIT compiler to try and figure it out, but that is an illegal op on
-    /// iOS so it bombs out.
-    /// If you are getting the above error, you need to call this method, which will pre-seed the AoT compiler with the
-    /// necessary methods to complete the SaveAsGif call. That's it, otherwise you should NEVER need this method!!!
+    /// The linker uses <see cref="PreserveAttribute"/> to retain this method without a caller.
+    /// The calls supply concrete type arguments for operations such as GIF palette quantization.
+    /// Do not run this method. Its arguments are placeholders for compilation.
     /// </remarks>
-    /// <exception cref="InvalidOperationException">
-    /// This method is used for AOT code generation only. Do not call it at runtime.
-    /// </exception>
+    /// <exception cref="InvalidOperationException">The method was called at run time.</exception>
     [Preserve]
+    [SuppressMessage("CodeQuality", "IDE0051:Remove unused private members", Justification = "The AOT linker uses this method through PreserveAttribute.")]
     private static void SeedPixelFormats()
     {
         try
@@ -110,13 +103,16 @@ internal static class AotCompilerTools
             Seed<NormalizedShort4>();
             Seed<Rg32>();
             Seed<Rgb24>();
+            Seed<Bgr48>();
             Seed<Rgb48>();
             Seed<Rgb96>();
             Seed<Rgba1010102>();
             Seed<Rgba128>();
             Seed<Rgba32>();
             Seed<Rgba32P>();
+            Seed<Bgra64>();
             Seed<Rgba64>();
+            Seed<Bgra64P>();
             Seed<Rgba64P>();
             Seed<RgbaHalf>();
             Seed<RgbaHalfP>();
@@ -166,91 +162,79 @@ internal static class AotCompilerTools
     }
 
     /// <summary>
-    /// Seeds bulk pixel operations for the legacy whole-library AOT preservation path.
+    /// Preserves the pixel operations used by ahead-of-time compilation.
     /// </summary>
     /// <typeparam name="TPixel">The pixel format.</typeparam>
     [Preserve]
     private static void AotCompilePixelOperations<TPixel>()
         where TPixel : unmanaged, IPixel<TPixel>
     {
-        // The legacy seed is compile-only. These calls preserve its conversions and blenders without executing them.
+        // The compiler uses these calls to retain conversions and blenders. The method does not run.
         PixelOperations<TPixel> operations = PixelOperations<TPixel>.Instance;
 
-        _ = operations.GetPixelTypeInfo();
+        _ = TPixel.GetPixelTypeInfo();
         _ = PixelBlenders<TPixel>.GetPixelBlender(default(GraphicsOptions));
         _ = PixelBlenders<TPixel>.GetPixelBlender(default(ArithmeticBlend));
         _ = PixelBlenders<TPixel>.GetPixelBlender(default, default);
-        operations.FromVector4Destructive(default, default, default);
-        operations.ToVector4(default, default, default);
-        operations.FromScaledVector4Destructive(default, default, default);
-        operations.ToScaledVector4(default, default, default);
-        operations.FromUnassociatedVector4Destructive(default, default, default);
-        operations.ToUnassociatedVector4(default, default, default);
-        operations.FromAssociatedVector4Destructive(default, default, default);
-        operations.ToAssociatedVector4(default, default, default);
-        operations.FromUnassociatedScaledVector4Destructive(default, default, default);
-        operations.ToUnassociatedScaledVector4(default, default, default);
-        operations.FromAssociatedScaledVector4Destructive(default, default, default);
-        operations.ToAssociatedScaledVector4(default, default, default);
-        operations.PackFromRgbPlanes(default, default, default, default);
-        operations.UnpackIntoRgbPlanes(default, default, default, default);
 
-        operations.FromArgb32Bytes(default, default, default, default);
-        operations.ToArgb32Bytes(default, default, default, default);
+        // The methods that use the configured transfer curve and the methods that
+        // preserve the encoding have separate entry points. Retain both directions.
+        operations.FromVector4(default, default, default, default);
+        operations.ToVector4(default, default, default, default);
+        operations.FromVector4WithoutCompanding(default, default, default, default);
+        operations.ToVector4WithoutCompanding(default, default, default, default);
+        PixelOperations.PackFromRgbPlanes<TPixel>(default, default, default, default, default, default);
+        PixelOperations.PackFromNormalizedFloatPlanes<TPixel>(default, default, default, default, default, default, default);
+        PixelOperations.UnpackToRgb24FloatPlanes<TPixel>(default, default, default, default, default);
 
-        operations.FromAbgr32Bytes(default, default, default, default);
-        operations.ToAbgr32Bytes(default, default, default, default);
-
-        operations.FromArgb32PBytes(default, default, default, default);
-        operations.ToArgb32PBytes(default, default, default, default);
-
-        operations.FromAbgr32PBytes(default, default, default, default);
-        operations.ToAbgr32PBytes(default, default, default, default);
-
-        operations.FromBgra32PBytes(default, default, default, default);
-        operations.ToBgra32PBytes(default, default, default, default);
-
-        operations.FromRgba32PBytes(default, default, default, default);
-        operations.ToRgba32PBytes(default, default, default, default);
-
-        operations.FromRgba64PBytes(default, default, default, default);
-        operations.ToRgba64PBytes(default, default, default, default);
-
-        operations.FromBgr24Bytes(default, default, default, default);
-        operations.ToBgr24Bytes(default, default, default, default);
-
-        operations.FromBgra32Bytes(default, default, default, default);
-        operations.ToBgra32Bytes(default, default, default, default);
-
-        operations.FromL8Bytes(default, default, default, default);
-        operations.ToL8Bytes(default, default, default, default);
-
-        operations.FromL16Bytes(default, default, default, default);
-        operations.ToL16Bytes(default, default, default, default);
-
-        operations.FromLa16Bytes(default, default, default, default);
-        operations.ToLa16Bytes(default, default, default, default);
-
-        operations.FromLa32Bytes(default, default, default, default);
-        operations.ToLa32Bytes(default, default, default, default);
-
-        operations.FromRgb24Bytes(default, default, default, default);
-        operations.ToRgb24Bytes(default, default, default, default);
-
-        operations.FromRgba32Bytes(default, default, default, default);
-        operations.ToRgba32Bytes(default, default, default, default);
-
-        operations.FromRgb48Bytes(default, default, default, default);
-        operations.ToRgb48Bytes(default, default, default, default);
-
-        operations.FromRgba64Bytes(default, default, default, default);
-        operations.ToRgba64Bytes(default, default, default, default);
-
-        operations.FromBgra5551Bytes(default, default, default, default);
-        operations.ToBgra5551Bytes(default, default, default, default);
-
-        operations.FromBgr565Bytes(default, default, default, default);
-        operations.ToBgr565Bytes(default, default, default, default);
+        operations.From<Argb32>(default, default, default);
+        operations.To<Argb32>(default, default, default);
+        operations.From<Abgr32>(default, default, default);
+        operations.To<Abgr32>(default, default, default);
+        operations.From<Argb32P>(default, default, default);
+        operations.To<Argb32P>(default, default, default);
+        operations.From<Abgr32P>(default, default, default);
+        operations.To<Abgr32P>(default, default, default);
+        operations.From<Bgra32P>(default, default, default);
+        operations.To<Bgra32P>(default, default, default);
+        operations.From<Rgba32P>(default, default, default);
+        operations.To<Rgba32P>(default, default, default);
+        operations.From<Bgra64P>(default, default, default);
+        operations.To<Bgra64P>(default, default, default);
+        operations.From<Rgba64P>(default, default, default);
+        operations.To<Rgba64P>(default, default, default);
+        operations.From<Bgr24>(default, default, default);
+        operations.To<Bgr24>(default, default, default);
+        operations.From<Bgra32>(default, default, default);
+        operations.To<Bgra32>(default, default, default);
+        operations.From<L8>(default, default, default);
+        operations.To<L8>(default, default, default);
+        operations.From<L16>(default, default, default);
+        operations.To<L16>(default, default, default);
+        operations.From<La16>(default, default, default);
+        operations.To<La16>(default, default, default);
+        operations.From<La32>(default, default, default);
+        operations.To<La32>(default, default, default);
+        operations.From<Rgb24>(default, default, default);
+        operations.To<Rgb24>(default, default, default);
+        operations.From<Rgba32>(default, default, default);
+        operations.To<Rgba32>(default, default, default);
+        operations.From<Bgr48>(default, default, default);
+        operations.To<Bgr48>(default, default, default);
+        operations.From<Rgb48>(default, default, default);
+        operations.To<Rgb48>(default, default, default);
+        operations.From<Bgra64>(default, default, default);
+        operations.To<Bgra64>(default, default, default);
+        operations.From<Rgba64>(default, default, default);
+        operations.To<Rgba64>(default, default, default);
+        operations.From<Rgb96>(default, default, default);
+        operations.To<Rgb96>(default, default, default);
+        operations.From<Rgba128>(default, default, default);
+        operations.To<Rgba128>(default, default, default);
+        operations.From<Bgra5551>(default, default, default);
+        operations.To<Bgra5551>(default, default, default);
+        operations.From<Bgr565>(default, default, default);
+        operations.To<Bgr565>(default, default, default);
     }
 
     /// <summary>
@@ -289,13 +273,16 @@ internal static class AotCompilerTools
         img.CloneAs<NormalizedShort4>(default);
         img.CloneAs<Rg32>(default);
         img.CloneAs<Rgb24>(default);
+        img.CloneAs<Bgr48>(default);
         img.CloneAs<Rgb48>(default);
         img.CloneAs<Rgb96>(default);
         img.CloneAs<Rgba1010102>(default);
         img.CloneAs<Rgba128>(default);
         img.CloneAs<Rgba32>(default);
         img.CloneAs<Rgba32P>(default);
+        img.CloneAs<Bgra64>(default);
         img.CloneAs<Rgba64>(default);
+        img.CloneAs<Bgra64P>(default);
         img.CloneAs<Rgba64P>(default);
         img.CloneAs<RgbaHalf>(default);
         img.CloneAs<RgbaHalfP>(default);
@@ -407,6 +394,10 @@ internal static class AotCompilerTools
         AotCompileImageDecoder<TPixel, TiffDecoder>();
     }
 
+    /// <summary>
+    /// Retains the JPEG spectral converters for the specified pixel format during ahead-of-time compilation.
+    /// </summary>
+    /// <typeparam name="TPixel">The decoded pixel format.</typeparam>
     [Preserve]
     private static void AotCompileSpectralConverter<TPixel>()
         where TPixel : unmanaged, IPixel<TPixel>
@@ -575,7 +566,7 @@ internal static class AotCompilerTools
     private static void AotCompileGenericCloningImageProcessor<TPixel, TProc>()
         where TPixel : unmanaged, IPixel<TPixel>
         where TProc : class, ICloningImageProcessor<TPixel>
-            => default(TProc).CloneAndExecute();
+            => default(TProc).CloneAndExecute(default);
 
     /// <summary>
     /// This method pre-seeds the all<see cref="IResampler" /> in the AoT compiler.

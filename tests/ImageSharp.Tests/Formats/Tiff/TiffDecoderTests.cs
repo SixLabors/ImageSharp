@@ -77,8 +77,8 @@ public class TiffDecoderTests : TiffDecoderBaseTester
         for (int x = 0; x < image.Width; x++)
         {
             // Check stored components too: output conversion must not conceal a nonfinite value left by the decoder.
-            Assert.Equal(expected, image[x, 0].ToVector4());
-            Assert.Equal(expected, image[x, 0].ToScaledVector4());
+            Assert.Equal(expected, PixelOperations<HalfVector4>.Instance.ToVector4(Configuration.Default, image[x, 0], PixelVectorRepresentation.Native));
+            Assert.Equal(expected, PixelOperations<HalfVector4>.Instance.ToVector4(Configuration.Default, image[x, 0], PixelVectorRepresentation.Normalized));
         }
     }
 
@@ -705,7 +705,10 @@ public class TiffDecoderTests : TiffDecoderBaseTester
         // This bound covers the established analytic-curve error. Rounding RGB to bytes would lose the green fraction;
         // clipping intermediate XYZ would also change this pixel. Neither operation is required by float storage.
         Vector4 expected = new(-15.415898F / 255F, 5.247180F / 255F, -3.835872F / 255F, 1F);
-        Assert.Equal(expected, image[1767, 1161].ToScaledVector4(), new ApproximateFloatComparer(5E-4F));
+        Assert.Equal(
+            expected,
+            PixelOperations<RgbaVector>.Instance.ToVector4(Configuration.Default, image[1767, 1161], PixelVectorRepresentation.Normalized),
+            new ApproximateFloatComparer(5E-4F));
     }
 
     [Theory]
@@ -1294,7 +1297,7 @@ public class TiffDecoderTests : TiffDecoderBaseTester
     [Fact]
     public void Identify_MalformedIccProfile_IgnoresNonCriticalErrorsByDefault()
     {
-        ImageInfo info = Image.Identify(TestFile.Create(TestImages.Tiff.Icc.InvalidProfileSize).Bytes);
+        ImageInfo info = Image.Identify(TestFile.Create(Icc.InvalidProfileSize).Bytes);
 
         Assert.Equal(new Size(100, 100), info.Size);
         Assert.Null(info.Metadata.IccProfile);
@@ -1307,7 +1310,7 @@ public class TiffDecoderTests : TiffDecoderBaseTester
     [Fact]
     public void Decode_MalformedIccProfile_IgnoresNonCriticalErrorsByDefault()
     {
-        using Image<Rgba32> image = Image.Load<Rgba32>(TestFile.Create(TestImages.Tiff.Icc.InvalidProfileSize).Bytes);
+        using Image<Rgba32> image = Image.Load<Rgba32>(TestFile.Create(Icc.InvalidProfileSize).Bytes);
 
         Assert.Equal(new Size(100, 100), image.Size);
         Assert.Null(image.Metadata.IccProfile);
@@ -1321,7 +1324,7 @@ public class TiffDecoderTests : TiffDecoderBaseTester
     public void Identify_MalformedIccProfile_ThrowsWithStrict()
     {
         DecoderOptions options = new(Configuration.Default) { SegmentIntegrityHandling = SegmentIntegrityHandling.Strict };
-        byte[] data = TestFile.Create(TestImages.Tiff.Icc.InvalidProfileSize).Bytes;
+        byte[] data = TestFile.Create(Icc.InvalidProfileSize).Bytes;
 
         InvalidImageContentException exception = Assert.Throws<InvalidImageContentException>(() => Image.Identify(options, data));
         Assert.IsType<InvalidIccProfileException>(exception.InnerException);
@@ -1334,7 +1337,7 @@ public class TiffDecoderTests : TiffDecoderBaseTester
     public void Decode_MalformedIccProfile_ThrowsWithStrict()
     {
         DecoderOptions options = new(Configuration.Default) { SegmentIntegrityHandling = SegmentIntegrityHandling.Strict };
-        byte[] data = TestFile.Create(TestImages.Tiff.Icc.InvalidProfileSize).Bytes;
+        byte[] data = TestFile.Create(Icc.InvalidProfileSize).Bytes;
 
         InvalidImageContentException exception = Assert.Throws<InvalidImageContentException>(() =>
         {

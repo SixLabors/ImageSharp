@@ -118,14 +118,12 @@ internal static class Vector512_
     /// <summary>
     /// Approximates natural exponentials without widening float SIMD lanes.
     /// </summary>
+    /// <remarks>Each lane uses the scalar multiplier because e^x = 2^(x / ln(2)).</remarks>
     /// <param name="value">The natural logarithms of the outputs.</param>
     /// <returns>The exponentials in the original lane order.</returns>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public static Vector512<float> Exp(Vector512<float> value)
-    {
-        // e^x = 2^(x / ln(2)). The multiplier is the same as in Numerics.Exp. Thus each lane is equal to the scalar result.
-        return Exp2(value * Vector512.Create(Numerics.InverseLogTwo));
-    }
+        => Exp2(value * Vector512.Create(Numerics.InverseLogTwo));
 
     /// <summary>
     /// Computes the normalized sine cardinal function <c>sin(pi * x) / (pi * x)</c> across sixteen single-precision lanes.
@@ -149,20 +147,20 @@ internal static class Vector512_
         // Evaluate the odd Taylor series of sin(u) on [-pi/2, pi/2] in Horner form:
         //   sin(u) = u - u^3/3! + u^5/5! - u^7/7! + u^9/9! - u^11/11!
         // The first omitted term |u^13 / 13!| is below 6e-8 at |u| = pi/2 (< 0.5 ULP of float).
-        const float InvFactorial3 = -1F / 6F;         // -1 / 3!
-        const float InvFactorial5 = 1F / 120F;        // +1 / 5!
-        const float InvFactorial7 = -1F / 5040F;      // -1 / 7!
-        const float InvFactorial9 = 1F / 362880F;     // +1 / 9!
-        const float InvFactorial11 = -1F / 39916800F; // -1 / 11!
+        const float invFactorial3 = -1F / 6F;         // -1 / 3!
+        const float invFactorial5 = 1F / 120F;        // +1 / 5!
+        const float invFactorial7 = -1F / 5040F;      // -1 / 7!
+        const float invFactorial9 = 1F / 362880F;     // +1 / 9!
+        const float invFactorial11 = -1F / 39916800F; // -1 / 11!
 
         Vector512<float> poly = Vector512.MultiplyAddEstimate(
-            Vector512.Create(InvFactorial11),
+            Vector512.Create(invFactorial11),
             u2,
-            Vector512.Create(InvFactorial9));
+            Vector512.Create(invFactorial9));
 
-        poly = Vector512.MultiplyAddEstimate(poly, u2, Vector512.Create(InvFactorial7));
-        poly = Vector512.MultiplyAddEstimate(poly, u2, Vector512.Create(InvFactorial5));
-        poly = Vector512.MultiplyAddEstimate(poly, u2, Vector512.Create(InvFactorial3));
+        poly = Vector512.MultiplyAddEstimate(poly, u2, Vector512.Create(invFactorial7));
+        poly = Vector512.MultiplyAddEstimate(poly, u2, Vector512.Create(invFactorial5));
+        poly = Vector512.MultiplyAddEstimate(poly, u2, Vector512.Create(invFactorial3));
 
         // Flip the sign bit when k is odd to apply (-1)^k without branching.
         Vector512<float> sinU = Vector512.MultiplyAddEstimate(poly * u2, u, u);
@@ -312,8 +310,8 @@ internal static class Vector512_
             return Exp2(Log2(value) * Vector512.Create(exponent));
         }
 
-        const uint SmallestNormalBits = 0x00800000;
-        const float SubnormalScale = 1 << 24;
+        const uint smallestNormalBits = 0x00800000;
+        const float subnormalScale = 1 << 24;
 
         // Exponent zero is handled before this helper. Other powers of zero give zero or positive infinity.
         float zeroResult = exponent < 0F ? float.PositiveInfinity : 0F;
@@ -347,8 +345,8 @@ internal static class Vector512_
         // The exponent bias of a subnormal lane also removes the scale exponent 24. Thus the logarithm adds the mantissa
         // logarithm and the exponent with one rounding, as the AVX-512 path does. For a normal lane, the logarithm is equal to Log2.
         Vector512<float> normalized = Vector512.ConditionalSelect(zero, Vector512<float>.One, value);
-        Vector512<uint> small = Vector512.LessThan(normalized.AsUInt32(), Vector512.Create(SmallestNormalBits));
-        normalized = Vector512.ConditionalSelect(small.AsSingle(), normalized * Vector512.Create(SubnormalScale), normalized);
+        Vector512<uint> small = Vector512.LessThan(normalized.AsUInt32(), Vector512.Create(smallestNormalBits));
+        normalized = Vector512.ConditionalSelect(small.AsSingle(), normalized * Vector512.Create(subnormalScale), normalized);
         Vector512<int> bits = normalized.AsInt32();
         Vector512<int> bias = Vector512.ConditionalSelect(small.AsInt32(), Vector512.Create(151), Vector512.Create(127));
         Vector512<float> mantissa = ((bits & Vector512.Create(0x007FFFFF)) | Vector512.Create(0x3F800000)).AsSingle();
@@ -595,6 +593,25 @@ internal static class Vector512_
         return Vector512.Create(
             Vector256_.PackSignedSaturate(left.GetLower(), right.GetLower()),
             Vector256_.PackSignedSaturate(left.GetUpper(), right.GetUpper()));
+    }
+
+    /// <summary>
+    /// Narrows 16 32-bit lanes holding values in <c>[0, 255]</c> into 16 contiguous bytes in lane order.
+    /// </summary>
+    /// <param name="value">Sixteen 32-bit values in <c>[0, 255]</c>.</param>
+    /// <returns>Sixteen packed bytes.</returns>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public static Vector128<byte> NarrowUInt32ToByte(Vector512<uint> value)
+    {
+        // Each value fits in one byte. Both paths discard the high bits without saturation.
+        // The fallback joins the low and high halves as sixteen words, then packs the words into bytes in the same order.
+        if (Avx512F.IsSupported)
+        {
+            return Avx512F.ConvertToVector128Byte(value);
+        }
+
+        Vector256<ushort> words = Vector256.Narrow(value.GetLower(), value.GetUpper());
+        return Vector128.Narrow(words.GetLower(), words.GetUpper());
     }
 
     /// <summary>
@@ -962,7 +979,15 @@ internal static class Vector512_
     /// <remarks>The caller must select the hardware-accelerated 512-bit path before calling this method.</remarks>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public static Vector512<int> Widen(Vector128<byte> value)
-        => Avx512F.ConvertToVector512Int32(value);
+    {
+        if (Avx512F.IsSupported)
+        {
+            return Avx512F.ConvertToVector512Int32(value);
+        }
+
+        // Each half supplies eight unsigned bytes. Keep the lower eight values first.
+        return Vector512.Create(Vector256_.Widen(value.GetLower()), Vector256_.Widen(value.GetUpper()));
+    }
 
     /// <summary>
     /// Widens sixteen signed bytes to signed 32-bit integers.
@@ -972,7 +997,15 @@ internal static class Vector512_
     /// <remarks>The caller must select the hardware-accelerated 512-bit path before calling this method.</remarks>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public static Vector512<int> Widen(Vector128<sbyte> value)
-        => Avx512F.ConvertToVector512Int32(value);
+    {
+        if (Avx512F.IsSupported)
+        {
+            return Avx512F.ConvertToVector512Int32(value);
+        }
+
+        // The signed overload extends the sign of each byte in both halves.
+        return Vector512.Create(Vector256_.Widen(value.GetLower()), Vector256_.Widen(value.GetUpper()));
+    }
 
     /// <summary>
     /// Widens thirty-two unsigned 8-bit integers to signed 16-bit integers.
@@ -1134,14 +1167,24 @@ internal static class Vector512_
     }
 
     /// <summary>
-    /// Creates a new vector by selecting values from an input vector using the control.
+    /// Uses the same control byte to reorder the four values in each 128-bit lane.
     /// </summary>
     /// <param name="vector">The input vector from which values are selected.</param>
     /// <param name="control">The shuffle control byte.</param>
     /// <returns>The <see cref="Vector512{Single}"/>.</returns>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public static Vector512<float> ShuffleNative(Vector512<float> vector, [ConstantExpected] byte control)
-        => Avx512F.Shuffle(vector, vector, control);
+    {
+        if (Avx512F.IsSupported)
+        {
+            return Avx512F.Shuffle(vector, vector, control);
+        }
+
+        // Both halves use the same control byte for each of their two 128-bit lanes.
+        return Vector512.Create(
+            Vector256_.ShuffleNative(vector.GetLower(), control),
+            Vector256_.ShuffleNative(vector.GetUpper(), control));
+    }
 
     /// <summary>
     /// Divides each lane by a divisor with the reciprocal in two parts: <c>FusedMultiplyAdd(value, high, value * low)</c>.
@@ -1198,10 +1241,12 @@ internal static class Vector512_
     /// Rounding is equivalent to <see cref="MidpointRounding.ToEven"/>.
     /// </summary>
     /// <param name="vector">The value to convert.</param>
-    /// <returns>The <see cref="Vector128{Int32}"/>.</returns>
+    /// <returns>The 16 rounded integers in their original lane order.</returns>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public static Vector512<int> ConvertToInt32RoundToEven(Vector512<float> vector)
-        => Avx512F.ConvertToVector512Int32(vector);
+        => Avx512F.IsSupported
+            ? Avx512F.ConvertToVector512Int32(vector)
+            : Vector512.ConvertToInt32(Vector512.Round(vector));
 
     /// <summary>
     /// Converts all values in <paramref name="vector"/> to signed 32-bit integers, rounding midpoint values away from zero.

@@ -51,14 +51,14 @@ public class La32Tests
         => Assert.Equal(packed, new La32(input, input).PackedValue);
 
     [Fact]
-    public void La32_FromScaledVector4()
+    public void La32_FromNormalizedVector4()
     {
         // Arrange
         const ushort expected = 32767;
-        Vector4 scaled = new La32(expected, expected).ToScaledVector4();
+        Vector4 scaled = PixelOperations<La32>.Instance.ToVector4(Configuration.Default, new La32(expected, expected), PixelVectorRepresentation.Normalized);
 
         // Act
-        La32 pixel = La32.FromScaledVector4(scaled);
+        La32 pixel = PixelOperations<La32>.Instance.FromVector4(Configuration.Default, scaled, PixelVectorRepresentation.Normalized);
         ushort actual = pixel.L;
         ushort actualA = pixel.A;
 
@@ -71,13 +71,13 @@ public class La32Tests
     [InlineData(0)]
     [InlineData(65535)]
     [InlineData(32767)]
-    public void La32_ToScaledVector4(ushort input)
+    public void La32_ToNormalizedVector4(ushort input)
     {
         // Arrange
         La32 pixel = new(input, input);
 
         // Act
-        Vector4 actual = pixel.ToScaledVector4();
+        Vector4 actual = PixelOperations<La32>.Instance.ToVector4(Configuration.Default, pixel, PixelVectorRepresentation.Normalized);
 
         // Assert
         float vectorInput = input / 65535F;
@@ -92,10 +92,10 @@ public class La32Tests
     {
         // Arrange
         const ushort expected = 32767;
-        Vector4 vector = new La32(expected, expected).ToVector4();
+        Vector4 vector = PixelOperations<La32>.Instance.ToVector4(Configuration.Default, new La32(expected, expected), PixelVectorRepresentation.Native);
 
         // Act
-        La32 pixel = La32.FromVector4(vector);
+        La32 pixel = PixelOperations<La32>.Instance.FromVector4(Configuration.Default, vector, PixelVectorRepresentation.Native);
         ushort actual = pixel.L;
         ushort actualA = pixel.A;
 
@@ -114,7 +114,7 @@ public class La32Tests
         La32 pixel = new(input, input);
 
         // Act
-        Vector4 actual = pixel.ToVector4();
+        Vector4 actual = PixelOperations<La32>.Instance.ToVector4(Configuration.Default, pixel, PixelVectorRepresentation.Native);
 
         // Assert
         float vectorInput = input / 65535F;
@@ -133,7 +133,7 @@ public class La32Tests
         ushort expected = ColorNumerics.Get16BitBT709Luminance(scaledRgb, scaledRgb, scaledRgb);
 
         // Act
-        La32 pixel = La32.FromRgba32(new Rgba32(rgb, rgb, rgb));
+        La32 pixel = PixelOperations<La32>.Instance.From(Configuration.Default, new Rgba32(rgb, rgb, rgb));
         ushort actual = pixel.L;
 
         // Assert
@@ -152,7 +152,7 @@ public class La32Tests
         La32 pixel = new(input, ushort.MaxValue);
 
         // Act
-        Rgba32 actual = pixel.ToRgba32();
+        Rgba32 actual = PixelOperations<La32>.Instance.To<Rgba32>(Configuration.Default, pixel);
 
         // Assert
         Assert.Equal(expected, actual.R);
@@ -168,7 +168,7 @@ public class La32Tests
         const ushort expected = ushort.MaxValue;
 
         // act
-        La32 pixel = La32.FromBgra5551(new Bgra5551(1f, 1f, 1f, 1f));
+        La32 pixel = PixelOperations<La32>.Instance.From(Configuration.Default, new Bgra5551(ushort.MaxValue));
 
         // assert
         Assert.Equal(expected, pixel.L);

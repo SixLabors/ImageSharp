@@ -80,13 +80,14 @@ public class DecodeJxl
 
         // The shared analytic power's existing bound is 5e-4 in normalized RGB units, scaled for extended samples.
         // Alpha bypasses that power. Its 5e-7 bound covers the independently measured reference upsampling differences.
+        Configuration configuration = image.Configuration;
         ReadOnlySpan<Vector4> expected = reference.Pixels;
         for (int y = 0; y < image.Height; y++)
         {
             ReadOnlySpan<RgbaVector> actual = image.DangerousGetPixelRowMemory(y).Span;
             for (int x = 0; x < image.Width; x++)
             {
-                Vector4 value = actual[x].ToVector4();
+                Vector4 value = PixelOperations<RgbaVector>.Instance.ToVector4WithoutCompanding(configuration, actual[x], PixelVectorRepresentation.Native);
                 Vector4 native = expected[(y * image.Width) + x];
                 for (int component = 0; component < 4; component++)
                 {

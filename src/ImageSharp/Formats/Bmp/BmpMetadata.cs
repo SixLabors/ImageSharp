@@ -70,7 +70,20 @@ public class BmpMetadata : IFormatMetadata<BmpMetadata>
         // A green channel of 6 bits gives the 5-6-5 color type. Other 16-bit sources use 5-5-5, with 1 bit of alpha
         // when the source has alpha.
         PixelComponentInfo? components = metadata.PixelTypeInfo.ComponentInfo;
-        bool green6 = components.HasValue && components.Value.ComponentCount >= 3 && components.Value.GetComponentPrecision(1) == 6;
+        bool green6 = false;
+        if (bpp == 16 && components is { ComponentCount: >= 3 } info)
+        {
+            // Encoded RGB and BGR both put green second. Named components can be in any order.
+            for (int i = 0; i < info.ComponentCount; i++)
+            {
+                PixelColorType type = info.GetComponentType(i);
+                if (type == PixelColorType.Green || (type == PixelColorType.None && i == 1))
+                {
+                    green6 = info.GetComponentPrecision(i) == 6;
+                    break;
+                }
+            }
+        }
 
         return bpp switch
         {

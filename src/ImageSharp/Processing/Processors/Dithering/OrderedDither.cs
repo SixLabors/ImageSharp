@@ -20,11 +20,13 @@ public readonly partial struct OrderedDither : IDither, IEquatable<OrderedDither
     /// <summary>
     /// Initializes a new instance of the <see cref="OrderedDither"/> struct.
     /// </summary>
-    /// <param name="length">The length of the matrix sides</param>
+    /// <param name="length">The side length of the matrix, from 1 to 4,096.</param>
+    /// <exception cref="ArgumentOutOfRangeException">The side length is outside the supported range.</exception>
     [MethodImpl(InliningOptions.ShortMethod)]
     public OrderedDither(uint length)
     {
-        Guard.MustBeGreaterThan(length, 0, nameof(length));
+        // A float represents every integer rank through 2^24. Larger matrices lose distinct thresholds.
+        Guard.MustBeBetweenOrEqualTo(length, 1U, 4096U, nameof(length));
 
         DenseMatrix<uint> ditherMatrix = OrderedDitherFactory.CreateDitherMatrix(length);
 
@@ -118,6 +120,7 @@ public readonly partial struct OrderedDither : IDither, IEquatable<OrderedDither
 
         int spread = CalculatePaletteSpread(destination.Palette.Length);
         float scale = quantizer.Options.DitherScale;
+        Configuration configuration = quantizer.Configuration;
         Buffer2D<TPixel> sourceBuffer = source.PixelBuffer;
 
         for (int y = bounds.Top; y < bounds.Bottom; y++)
@@ -127,7 +130,7 @@ public readonly partial struct OrderedDither : IDither, IEquatable<OrderedDither
 
             for (int x = 0; x < sourceRow.Length; x++)
             {
-                TPixel dithered = this.Dither(sourceRow[x], x, y, spread, scale);
+                TPixel dithered = this.Dither(configuration, sourceRow[x], x, y, spread, scale);
                 destRow[x] = quantizer.GetQuantizedColor(dithered, out TPixel _);
             }
         }
@@ -149,6 +152,7 @@ public readonly partial struct OrderedDither : IDither, IEquatable<OrderedDither
 
         int spread = CalculatePaletteSpread(processor.Palette.Length);
         float scale = processor.DitherScale;
+        Configuration configuration = processor.Configuration;
         Buffer2D<TPixel> sourceBuffer = source.PixelBuffer;
 
         for (int y = bounds.Top; y < bounds.Bottom; y++)
@@ -158,7 +162,7 @@ public readonly partial struct OrderedDither : IDither, IEquatable<OrderedDither
             for (int x = 0; x < row.Length; x++)
             {
                 ref TPixel sourcePixel = ref row[x];
-                TPixel dithered = this.Dither(sourcePixel, x, y, spread, scale);
+                TPixel dithered = this.Dither(configuration, sourcePixel, x, y, spread, scale);
                 sourcePixel = processor.GetPaletteColor(dithered);
             }
         }
@@ -172,8 +176,20 @@ public readonly partial struct OrderedDither : IDither, IEquatable<OrderedDither
     internal static int CalculatePaletteSpread(int colors)
         => (int)(255 / MathF.Max(1F, Numerics.Cbrt(colors) - 1F));
 
+    /// <summary>
+    /// Applies the threshold matrix to a pixel before palette selection.
+    /// </summary>
+    /// <typeparam name="TPixel">The pixel format.</typeparam>
+    /// <param name="configuration">The configuration of the quantizer or palette processor.</param>
+    /// <param name="source">The source color.</param>
+    /// <param name="x">The horizontal position.</param>
+    /// <param name="y">The vertical position.</param>
+    /// <param name="spread">The estimated distance between palette colors in byte values.</param>
+    /// <param name="scale">The strength of the dither.</param>
+    /// <returns>The color to match against the palette.</returns>
     [MethodImpl(InliningOptions.ShortMethod)]
     internal TPixel Dither<TPixel>(
+        Configuration configuration,
         TPixel source,
         int x,
         int y,
@@ -181,12 +197,12 @@ public readonly partial struct OrderedDither : IDither, IEquatable<OrderedDither
         float scale)
         where TPixel : unmanaged, IPixel<TPixel>
     {
-        Rgba32 rgba = source.ToRgba32();
+        // The threshold and palette spread use byte units. The adjustment applies to all four stored channels.
+        PixelOperations<TPixel> operations = PixelOperations<TPixel>.Instance;
+        Rgba32 rgba = operations.To<Rgba32>(configuration, source);
 
-        // Leave fully transparent pixels untouched. They carry no visible color (a decoder shows
-        // whatever is behind them), so perturbing them is meaningless and, for indexed transparency,
-        // nudges them off the exact transparent color so they are matched to the nearest opaque
-        // palette entry instead of being kept transparent.
+        // If the byte alpha is zero, pass the original pixel to the palette lookup.
+        // This prevents the threshold from increasing its opacity.
         if (rgba.A == 0)
         {
             return source;
@@ -201,7 +217,7 @@ public readonly partial struct OrderedDither : IDither, IEquatable<OrderedDither
         attempt.B = (byte)ColorNumerics.ClampToFinite(rgba.B + factor, byte.MinValue, byte.MaxValue);
         attempt.A = (byte)ColorNumerics.ClampToFinite(rgba.A + factor, byte.MinValue, byte.MaxValue);
 
-        return TPixel.FromRgba32(attempt);
+        return operations.From(configuration, attempt);
     }
 
     /// <inheritdoc/>

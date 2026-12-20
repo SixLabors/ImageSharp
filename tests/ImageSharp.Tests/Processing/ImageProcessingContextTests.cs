@@ -114,8 +114,34 @@ public class ImageProcessingContextTests : IDisposable
             this.CloneCloneApply(useBounds);
         }
 
-        this.cloningProcessorImpl.Verify(p => p.CloneAndExecute(), Times.Once());
+        this.cloningProcessorImpl.Verify(p => p.CloneAndExecute(Configuration.Default), Times.Once());
         this.cloningProcessorImpl.Verify(p => p.Dispose(), Times.Once());
+    }
+
+    /// <summary>
+    /// Checks that a custom processor receives the temporary settings for processing and the caller's settings for the result.
+    /// </summary>
+    [Fact]
+    public void Clone_CloningProcessorSeparatesProcessingAndResultConfigurations()
+    {
+        Configuration target = new();
+        this.cloningProcessorDefinition
+            .Setup(p => p.CreatePixelSpecificCloningProcessor(
+                It.Is<Configuration>(c => c.Compand),
+                It.IsAny<Image<Rgba32>>(),
+                It.IsAny<Rectangle>()))
+            .Returns(this.cloningProcessorImpl.Object);
+
+        this.cloningProcessorImpl
+            .Setup(p => p.CloneAndExecute(target))
+            .Returns((Configuration configuration) => new Image<Rgba32>(configuration, 10, 10));
+
+        using Image result = this.image.Clone(target, ctx => ctx
+            .SetGraphicsOptions(options => options.Compand = true)
+            .ApplyProcessor(this.cloningProcessorDefinition.Object));
+
+        Assert.Same(target, result.Configuration);
+        Assert.False(target.Compand);
     }
 
     private void MutateRegularApply(bool useBounds)
@@ -183,7 +209,7 @@ public class ImageProcessingContextTests : IDisposable
         if (throwsException)
         {
             this.cloningProcessorImpl.Setup(p => p.Execute()).Throws(new ImageProcessingException("Test"));
-            this.cloningProcessorImpl.Setup(p => p.CloneAndExecute()).Throws(new ImageProcessingException("Test"));
+            this.cloningProcessorImpl.Setup(p => p.CloneAndExecute(Configuration.Default)).Throws(new ImageProcessingException("Test"));
         }
 
         this.cloningProcessorDefinition

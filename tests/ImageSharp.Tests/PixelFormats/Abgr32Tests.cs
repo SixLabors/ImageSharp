@@ -96,7 +96,7 @@ public class Abgr32Tests
     [Fact]
     public void FromRgba32()
     {
-        Abgr32 abgr = Abgr32.FromRgba32(new Rgba32(1, 2, 3, 4));
+        Abgr32 abgr = PixelOperations<Abgr32>.Instance.From(Configuration.Default, new Rgba32(1, 2, 3, 4));
 
         Assert.Equal(1, abgr.R);
         Assert.Equal(2, abgr.G);
@@ -113,7 +113,7 @@ public class Abgr32Tests
     [Fact]
     public void FromVector4()
     {
-        Abgr32 c = Abgr32.FromVector4(Vec(1, 2, 3, 4));
+        Abgr32 c = PixelOperations<Abgr32>.Instance.FromVector4(Configuration.Default, Vec(1, 2, 3, 4), PixelVectorRepresentation.Native);
 
         Assert.Equal(1, c.R);
         Assert.Equal(2, c.G);
@@ -126,7 +126,7 @@ public class Abgr32Tests
     {
         Abgr32 abgr = new(1, 2, 3, 4);
 
-        Assert.Equal(Vec(1, 2, 3, 4), abgr.ToVector4());
+        Assert.Equal(Vec(1, 2, 3, 4), PixelOperations<Abgr32>.Instance.ToVector4(Configuration.Default, abgr, PixelVectorRepresentation.Native));
     }
 
     [Fact]
@@ -136,7 +136,7 @@ public class Abgr32Tests
         const uint expected = uint.MaxValue;
 
         // act
-        Abgr32 abgr = Abgr32.FromBgra5551(new Bgra5551(1f, 1f, 1f, 1f));
+        Abgr32 abgr = PixelOperations<Abgr32>.Instance.From(Configuration.Default, new Bgra5551(ushort.MaxValue));
 
         // assert
         Assert.Equal(expected, abgr.PackedValue);
@@ -154,6 +154,10 @@ public class Abgr32Tests
         PixelComponentInfo componentInfo = info.ComponentInfo.Value;
         Assert.Equal(4, componentInfo.ComponentCount);
         Assert.Equal(0, componentInfo.Padding);
+        Assert.Equal(PixelColorType.Alpha, componentInfo.GetComponentType(0));
+        Assert.Equal(PixelColorType.Blue, componentInfo.GetComponentType(1));
+        Assert.Equal(PixelColorType.Green, componentInfo.GetComponentType(2));
+        Assert.Equal(PixelColorType.Red, componentInfo.GetComponentType(3));
         Assert.Equal(8, componentInfo.GetComponentPrecision(0));
         Assert.Equal(8, componentInfo.GetComponentPrecision(1));
         Assert.Equal(8, componentInfo.GetComponentPrecision(2));

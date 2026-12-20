@@ -1,10 +1,13 @@
 // Copyright (c) Six Labors.
 // Licensed under the Six Labors Split License.
 
+using System.Numerics;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using System.Runtime.Intrinsics;
 using SixLabors.ImageSharp.Common.Helpers;
+using SixLabors.ImageSharp.Common.Helpers.Shuffle;
+using static SixLabors.ImageSharp.PixelFormats.Operations.PixelOperations;
 
 namespace SixLabors.ImageSharp;
 
@@ -14,154 +17,149 @@ namespace SixLabors.ImageSharp;
 internal static partial class SimdUtils
 {
     /// <summary>
+    /// Reads a pixel after the format has put the components in RGBA order.
+    /// </summary>
+    /// <typeparam name="TComponent">The unsigned byte or word in each component.</typeparam>
+    /// <typeparam name="TOperator">The operation on the four unsigned codes in float lanes.</typeparam>
+    /// <param name="packed">Four packed components. Red occupies the low bits.</param>
+    /// <returns>The converted pixel.</returns>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public static Vector4 UnpackUnsigned<TComponent, TOperator>(ulong packed)
+        where TComponent : unmanaged, IUnsignedNumber<TComponent>, IMinMaxValue<TComponent>
+        where TOperator : struct, IRgbaOperator
+    {
+        // The low four bytes or words hold R, G, B and A in that order.
+        // Zero extension keeps unsigned codes positive. Each code fits exactly in a float.
+        if (Vector128.IsHardwareAccelerated)
+        {
+            Vector128<int> codes;
+            if (Unsafe.SizeOf<TComponent>() == sizeof(byte))
+            {
+                // Only the first four bytes hold a pixel. The other groups are unused.
+                Vector128_.Widen(Vector128.CreateScalar((uint)packed).AsByte(), out codes, out _, out _, out _);
+            }
+            else
+            {
+                codes = Vector128.WidenLower(Vector128.CreateScalar(packed).AsUInt16()).AsInt32();
+            }
+
+            return TOperator.Apply(Vector128.ConvertToSingle(codes)).AsVector4();
+        }
+
+        // Each shift moves the next code into the low bits. The mask removes the other components.
+        // This gives the operator the same four values as the SIMD path.
+        int bits = Unsafe.SizeOf<TComponent>() * 8;
+        uint mask = uint.CreateTruncating(TComponent.MaxValue);
+        Vector4 value = new(
+            (uint)packed & mask,
+            (uint)(packed >> bits) & mask,
+            (uint)(packed >> (2 * bits)) & mask,
+            (uint)(packed >> (3 * bits)) & mask);
+
+        return TOperator.Apply(value);
+    }
+
+    /// <summary>
+    /// Clamps one normalized pixel to [0, 1] and scales each component to a byte. Midpoints round to even.
+    /// </summary>
+    /// <param name="source">The normalized components.</param>
+    /// <returns>The four bytes in RGBA order.</returns>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public static uint NormalizedFloatToByteSaturate(Vector4 source)
+        => PackByteMagnitudes(Apply<WriteUnassociatedUnormOperator<byte>>(source));
+
+    /// <summary>
+    /// Rounds four byte magnitudes to the nearest integers. Midpoints round to even.
+    /// </summary>
+    /// <param name="value">Four finite components in [0, 255].</param>
+    /// <returns>The packed RGBA bytes. Red occupies the low byte.</returns>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public static uint PackByteMagnitudes(Vector4 value)
+        => Vector128.IsHardwareAccelerated
+            ? HwIntrinsics.PackByteMagnitudes(value.AsVector128())
+            : (uint)MathF.Round(value.X) |
+                ((uint)MathF.Round(value.Y) << 8) |
+                ((uint)MathF.Round(value.Z) << 16) |
+                ((uint)MathF.Round(value.W) << 24);
+
+    /// <summary>
     /// Packs normalized components as unsigned sixteen-bit words, with saturation and midpoint-to-even rounding.
     /// </summary>
-    /// <param name="source">The normalized components. All components use the same conversion, including a fourth ink channel.</param>
+    /// <param name="source">Independent normalized components. The fourth component can also represent ink.</param>
     /// <param name="destination">Storage for one word per source component.</param>
     [MethodImpl(InliningOptions.ShortMethod)]
     public static void NormalizedFloatToUInt16Saturate(ReadOnlySpan<float> source, Span<ushort> destination)
-        => FloatToUInt16Saturate<PixelFormats.PixelOperations.NoAlphaOperator>(source, destination, ushort.MaxValue);
-
-    /// <summary>
-    /// Applies <typeparamref name="TAlpha"/> to each RGBA pixel, and converts the resulting word magnitudes to unsigned
-    /// sixteen-bit words in the same pass, with saturation and midpoint-to-even rounding. The spans hold whole RGBA pixels,
-    /// unless <typeparamref name="TAlpha"/> is <see cref="PixelFormats.PixelOperations.NoAlphaOperator"/>.
-    /// </summary>
-    /// <typeparam name="TAlpha">The alpha step for each pixel. Its result is in word magnitudes, from 0 to 65535.</typeparam>
-    /// <param name="source">The source components.</param>
-    /// <param name="destination">Storage for one word per source component.</param>
-    [MethodImpl(InliningOptions.ShortMethod)]
-    public static void FloatToUInt16Saturate<TAlpha>(ReadOnlySpan<float> source, Span<ushort> destination)
-        where TAlpha : struct, PixelFormats.PixelOperations.IAlphaOperator
-        => FloatToUInt16Saturate<TAlpha>(source, destination, 1F);
-
-    /// <summary>
-    /// Applies <typeparamref name="TAlpha"/> to each RGBA pixel, multiplies the result by <paramref name="scale"/>, and
-    /// converts it to unsigned sixteen-bit words with saturation and midpoint-to-even rounding.
-    /// </summary>
-    /// <typeparam name="TAlpha">The alpha step for each pixel.</typeparam>
-    /// <param name="source">The source components.</param>
-    /// <param name="destination">Storage for one word per source component.</param>
-    /// <param name="scale">The factor that converts the alpha step result to word magnitudes.</param>
-    private static void FloatToUInt16Saturate<TAlpha>(ReadOnlySpan<float> source, Span<ushort> destination, float scale)
-        where TAlpha : struct, PixelFormats.PixelOperations.IAlphaOperator
     {
         ref float input = ref MemoryMarshal.GetReference(source);
         ref ushort output = ref MemoryMarshal.GetReference(destination);
         int i = 0;
 
-        // Each step starts at a multiple of the vector width, and each width is a multiple of 4 floats.
-        // Thus each register holds whole RGBA groups for the alpha step.
+        // Each input lane produces one code. Each smaller width consumes the previous width's remainder.
         if (Vector512.IsHardwareAccelerated)
         {
-            nuint groups = (source.Length - i).Vector512Count<float>();
-            Vector512<float> factor = Vector512.Create(scale);
-
-            // Each float lane becomes one word. Only the lower half of the narrowed register contains converted samples.
-            for (nuint group = 0; group < groups; group++, i += Vector512<float>.Count)
+            for (; i <= source.Length - Vector512<float>.Count; i += Vector512<float>.Count)
             {
-                Vector512<float> magnitudes = TAlpha.Apply(Vector512.LoadUnsafe(ref input, (uint)i)) * factor;
-                FloatToUInt16Saturate(magnitudes).StoreUnsafe(ref output, (uint)i);
+                NormalizedFloatToUInt16Saturate(Vector512.LoadUnsafe(ref input, (uint)i)).StoreUnsafe(ref output, (uint)i);
             }
         }
 
         if (Vector256.IsHardwareAccelerated)
         {
-            nuint groups = (source.Length - i).Vector256Count<float>();
-            Vector256<float> factor = Vector256.Create(scale);
-
-            // Each float lane becomes one word. Only the lower half of the narrowed register contains converted samples.
-            for (nuint group = 0; group < groups; group++, i += Vector256<float>.Count)
+            for (; i <= source.Length - Vector256<float>.Count; i += Vector256<float>.Count)
             {
-                Vector256<float> magnitudes = TAlpha.Apply(Vector256.LoadUnsafe(ref input, (uint)i)) * factor;
-                FloatToUInt16Saturate(magnitudes).StoreUnsafe(ref output, (uint)i);
+                NormalizedFloatToUInt16Saturate(Vector256.LoadUnsafe(ref input, (uint)i)).StoreUnsafe(ref output, (uint)i);
             }
         }
 
         if (Vector128.IsHardwareAccelerated)
         {
-            nuint groups = (source.Length - i).Vector128Count<float>();
-            Vector128<float> factor = Vector128.Create(scale);
-
-            // Each float lane becomes one word. Only the lower half of the narrowed register contains converted samples.
-            for (nuint group = 0; group < groups; group++, i += Vector128<float>.Count)
+            for (; i <= source.Length - Vector128<float>.Count; i += Vector128<float>.Count)
             {
-                Vector128<float> magnitudes = TAlpha.Apply(Vector128.LoadUnsafe(ref input, (uint)i)) * factor;
-                FloatToUInt16Saturate(magnitudes).StoreUnsafe(ref output, (uint)i);
+                NormalizedFloatToUInt16Saturate(Vector128.LoadUnsafe(ref input, (uint)i)).StoreUnsafe(ref output, (uint)i);
             }
         }
 
-        // The remainder is whole RGBA pixels for an alpha step other than straight. Each pixel uses the 128-bit operator.
-        if (typeof(TAlpha) == typeof(PixelFormats.PixelOperations.NoAlphaOperator))
+        for (; i < source.Length; i++)
         {
-            for (; i < source.Length; i++)
-            {
-                Unsafe.Add(ref output, (uint)i) = ConvertToUInt16(Unsafe.Add(ref input, (uint)i) * scale);
-            }
-        }
-        else
-        {
-            for (; i < source.Length; i += 4)
-            {
-                Vector128<float> pixel = TAlpha.Apply(Vector128.LoadUnsafe(ref input, (uint)i)) * scale;
-                Unsafe.Add(ref output, (uint)i) = ConvertToUInt16(pixel.GetElement(0));
-                Unsafe.Add(ref output, (uint)i + 1) = ConvertToUInt16(pixel.GetElement(1));
-                Unsafe.Add(ref output, (uint)i + 2) = ConvertToUInt16(pixel.GetElement(2));
-                Unsafe.Add(ref output, (uint)i + 3) = ConvertToUInt16(pixel.GetElement(3));
-            }
+            destination[i] = (ushort)MathF.Round(WriteUnassociatedUnormOperator<ushort>.Apply(source[i]));
         }
     }
 
     /// <summary>
-    /// Packs 4 word magnitudes into unsigned 16-bit codes with saturation and midpoint-to-even rounding.
+    /// Rounds each component to the nearest 16-bit code. Midpoints round to even.
     /// </summary>
-    /// <param name="source">The independent word magnitudes.</param>
-    /// <returns>The packed codes in source order, with one word per input lane.</returns>
+    /// <param name="source">The 4 finite component values in [0, 65535].</param>
+    /// <returns>The 4 codes in input order. The lower half of the narrow result contains all the codes.</returns>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    private static Vector64<ushort> FloatToUInt16Saturate(Vector128<float> source)
+    public static Vector64<ushort> RoundToUInt16(Vector128<float> source)
     {
-        // NaN becomes zero and infinities select their bounds. All rounded codes fit in ushort, so narrowing keeps their bits.
-        Vector128<float> bounded = ColorNumerics.ClampToFinite(source, Vector128<float>.Zero, Vector128.Create((float)ushort.MaxValue));
-        Vector128<uint> codes = Vector128_.ConvertToInt32RoundToEven(bounded).AsUInt32();
+        Vector128<uint> codes = Vector128_.ConvertToInt32RoundToEven(source).AsUInt32();
         return Vector128.Narrow(codes, Vector128<uint>.Zero).GetLower();
     }
 
     /// <summary>
-    /// Packs 8 word magnitudes into unsigned 16-bit codes with saturation and midpoint-to-even rounding.
+    /// Rounds each component to the nearest 16-bit code. Midpoints round to even.
     /// </summary>
-    /// <param name="source">The independent word magnitudes.</param>
-    /// <returns>The packed codes in source order, with one word per input lane.</returns>
+    /// <param name="source">The 8 finite component values in [0, 65535].</param>
+    /// <returns>The 8 codes in input order. The lower half of the narrow result contains all the codes.</returns>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    private static Vector128<ushort> FloatToUInt16Saturate(Vector256<float> source)
+    public static Vector128<ushort> RoundToUInt16(Vector256<float> source)
     {
-        // NaN becomes zero and infinities select their bounds. All rounded codes fit in ushort, so narrowing keeps their bits.
-        Vector256<float> bounded = ColorNumerics.ClampToFinite(source, Vector256<float>.Zero, Vector256.Create((float)ushort.MaxValue));
-        Vector256<uint> codes = Vector256_.ConvertToInt32RoundToEven(bounded).AsUInt32();
+        Vector256<uint> codes = Vector256_.ConvertToInt32RoundToEven(source).AsUInt32();
         return Vector256.Narrow(codes, Vector256<uint>.Zero).GetLower();
     }
 
     /// <summary>
-    /// Packs 16 word magnitudes into unsigned 16-bit codes with saturation and midpoint-to-even rounding.
+    /// Rounds each component to the nearest 16-bit code. Midpoints round to even.
     /// </summary>
-    /// <param name="source">The independent word magnitudes.</param>
-    /// <returns>The packed codes in source order, with one word per input lane.</returns>
+    /// <param name="source">The 16 finite component values in [0, 65535].</param>
+    /// <returns>The 16 codes in input order. The lower half of the narrow result contains all the codes.</returns>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    private static Vector256<ushort> FloatToUInt16Saturate(Vector512<float> source)
+    public static Vector256<ushort> RoundToUInt16(Vector512<float> source)
     {
-        // NaN becomes zero and infinities select their bounds. All rounded codes fit in ushort, so narrowing keeps their bits.
-        Vector512<float> bounded = ColorNumerics.ClampToFinite(source, Vector512<float>.Zero, Vector512.Create((float)ushort.MaxValue));
-        Vector512<uint> codes = Vector512_.ConvertToInt32RoundToEven(bounded).AsUInt32();
+        Vector512<uint> codes = Vector512_.ConvertToInt32RoundToEven(source).AsUInt32();
         return Vector512.Narrow(codes, Vector512<uint>.Zero).GetLower();
     }
-
-    /// <summary>
-    /// Rounds a word magnitude to the nearest unsigned 16-bit code. A value halfway between two codes rounds to the even
-    /// code. A value outside the code range clamps to 0 or 65535.
-    /// </summary>
-    /// <param name="value">The word magnitude.</param>
-    /// <returns>The code.</returns>
-    [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    private static ushort ConvertToUInt16(float value) => (ushort)MathF.Round(ColorNumerics.ClampToFinite(value, 0, ushort.MaxValue));
 
     /// <summary>
     /// Packs 4 normalized components into unsigned 16-bit codes with saturation and midpoint-to-even rounding.
@@ -170,15 +168,7 @@ internal static partial class SimdUtils
     /// <returns>The packed codes in source order, with one word per input lane.</returns>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public static Vector64<ushort> NormalizedFloatToUInt16Saturate(Vector128<float> source)
-    {
-        // Bound before multiplication, matching the scalar pixel API. NaN becomes zero and infinities select their bounds.
-        Vector128<float> scaled = ColorNumerics.ClampToFinite(source, Vector128<float>.Zero, Vector128<float>.One)
-            * Vector128.Create((float)ushort.MaxValue);
-
-        // All rounded codes fit in ushort. Narrowing preserves their bits and order; only the lower half is output.
-        Vector128<uint> codes = Vector128_.ConvertToInt32RoundToEven(scaled).AsUInt32();
-        return Vector128.Narrow(codes, Vector128<uint>.Zero).GetLower();
-    }
+        => RoundToUInt16(WriteUnassociatedUnormOperator<ushort>.Apply(source));
 
     /// <summary>
     /// Packs 8 normalized components into unsigned 16-bit codes with saturation and midpoint-to-even rounding.
@@ -187,15 +177,7 @@ internal static partial class SimdUtils
     /// <returns>The packed codes in source order, with one word per input lane.</returns>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public static Vector128<ushort> NormalizedFloatToUInt16Saturate(Vector256<float> source)
-    {
-        // Bound before multiplication, matching the scalar pixel API. NaN becomes zero and infinities select their bounds.
-        Vector256<float> scaled = ColorNumerics.ClampToFinite(source, Vector256<float>.Zero, Vector256<float>.One)
-            * Vector256.Create((float)ushort.MaxValue);
-
-        // All rounded codes fit in ushort. Narrowing preserves their bits and order; only the lower half is output.
-        Vector256<uint> codes = Vector256_.ConvertToInt32RoundToEven(scaled).AsUInt32();
-        return Vector256.Narrow(codes, Vector256<uint>.Zero).GetLower();
-    }
+        => RoundToUInt16(WriteUnassociatedUnormOperator<ushort>.Apply(source));
 
     /// <summary>
     /// Packs 16 normalized components into unsigned 16-bit codes with saturation and midpoint-to-even rounding.
@@ -204,15 +186,34 @@ internal static partial class SimdUtils
     /// <returns>The packed codes in source order, with one word per input lane.</returns>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public static Vector256<ushort> NormalizedFloatToUInt16Saturate(Vector512<float> source)
-    {
-        // Bound before multiplication, matching the scalar pixel API. NaN becomes zero and infinities select their bounds.
-        Vector512<float> scaled = ColorNumerics.ClampToFinite(source, Vector512<float>.Zero, Vector512<float>.One)
-            * Vector512.Create((float)ushort.MaxValue);
+        => RoundToUInt16(WriteUnassociatedUnormOperator<ushort>.Apply(source));
 
-        // All rounded codes fit in ushort. Narrowing preserves their bits and order; only the lower half is output.
-        Vector512<uint> codes = Vector512_.ConvertToInt32RoundToEven(scaled).AsUInt32();
-        return Vector512.Narrow(codes, Vector512<uint>.Zero).GetLower();
-    }
+    /// <summary>
+    /// Normalizes 4 unsigned 16-bit codes after widening.
+    /// </summary>
+    /// <param name="codes">One value from 0 to 65535 in each lane.</param>
+    /// <returns>The same floats as division by 65535.</returns>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public static Vector128<float> UInt16ToNormalizedFloat(Vector128<uint> codes)
+        => NormalizeOperator<ushort>.Apply(Vector128.ConvertToSingle(codes.AsInt32()));
+
+    /// <summary>
+    /// Normalizes 8 unsigned 16-bit codes after widening.
+    /// </summary>
+    /// <param name="codes">One value from 0 to 65535 in each lane.</param>
+    /// <returns>The same floats as division by 65535.</returns>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public static Vector256<float> UInt16ToNormalizedFloat(Vector256<uint> codes)
+        => NormalizeOperator<ushort>.Apply(Vector256.ConvertToSingle(codes.AsInt32()));
+
+    /// <summary>
+    /// Normalizes 16 unsigned 16-bit codes after widening.
+    /// </summary>
+    /// <param name="codes">One value from 0 to 65535 in each lane.</param>
+    /// <returns>The same floats as division by 65535.</returns>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public static Vector512<float> UInt16ToNormalizedFloat(Vector512<uint> codes)
+        => NormalizeOperator<ushort>.Apply(Vector512.ConvertToSingle(codes.AsInt32()));
 
     /// <summary>
     /// Converts unsigned sixteen-bit samples to floats in [0, 1] with scalar-equivalent division.
@@ -220,282 +221,196 @@ internal static partial class SimdUtils
     /// <param name="source">The source component codes.</param>
     /// <param name="destination">The equally sized destination components.</param>
     public static void UInt16ToNormalizedFloat(ReadOnlySpan<ushort> source, Span<float> destination)
-        => UInt16ToNormalizedFloat<PixelFormats.PixelOperations.NoAlphaOperator>(source, destination);
-
-    /// <summary>
-    /// Converts unsigned sixteen-bit RGBA samples to floats in [0, 1] with scalar-equivalent division, and applies
-    /// <typeparamref name="TAlpha"/> to each pixel in the same pass. The spans hold whole RGBA pixels, unless
-    /// <typeparamref name="TAlpha"/> is <see cref="PixelFormats.PixelOperations.NoAlphaOperator"/>.
-    /// </summary>
-    /// <remarks>
-    /// Each float vector holds whole RGBA groups, because the vector widths are multiples of 4 floats and each step starts at
-    /// a multiple of the vector width.
-    /// </remarks>
-    /// <typeparam name="TAlpha">The alpha step for each pixel.</typeparam>
-    /// <param name="source">The source component codes.</param>
-    /// <param name="destination">The equally sized destination components.</param>
-    public static void UInt16ToNormalizedFloat<TAlpha>(ReadOnlySpan<ushort> source, Span<float> destination)
-        where TAlpha : struct, PixelFormats.PixelOperations.IAlphaOperator
     {
         ref ushort input = ref MemoryMarshal.GetReference(source);
         ref float output = ref MemoryMarshal.GetReference(destination);
-        int i = 0;
+        int i = (int)UInt16ToFloatReduce<NormalizeOperator<ushort>>(ref input, ref output, (uint)source.Length);
 
-        // Ushort codes fit in signed int lanes. Signed conversion avoids full-range uint emulation on older SIMD targets.
+        // The scalar operator handles the remaining samples or the full span without SIMD.
+        for (; i < source.Length; i++)
+        {
+            Unsafe.Add(ref output, (uint)i) = NormalizeOperator<ushort>.Apply(Unsafe.Add(ref input, (uint)i));
+        }
+    }
+
+    /// <summary>
+    /// Widens consecutive unsigned words and applies the selected operation to complete vectors.
+    /// </summary>
+    /// <typeparam name="TOperator">The operation on component codes in float lanes.</typeparam>
+    /// <param name="input">The first source word.</param>
+    /// <param name="output">The first output component.</param>
+    /// <param name="count">The number of components in each buffer.</param>
+    /// <returns>The number of components written. The caller handles the remaining samples.</returns>
+    public static nuint UInt16ToFloatReduce<TOperator>(ref ushort input, ref float output, nuint count)
+        where TOperator : struct, IRgbaOperator
+    {
+        // A half-width load supplies exactly one word per output float. WidenLower ignores the unused upper half.
+        // Each smaller width starts at the first unconverted word. No load needs an aligned address.
+        // For RGBA input, each group contains whole pixels. The operator can use the original alpha in each group.
+        nuint i = 0;
         if (Vector512.IsHardwareAccelerated)
         {
-            nuint groups = (source.Length - i).Vector512Count<float>();
-            Vector512<float> high = Vector512.Create(Numerics.UInt16ReciprocalHigh);
-            Vector512<float> low = Vector512.Create(Numerics.UInt16ReciprocalLow);
-
-            // One 256-bit load supplies 16 ushort codes. The code widens them once and then scales them in 512-bit float lanes.
-            for (nuint group = 0; group < groups; group++, i += Vector512<float>.Count)
+            nuint end = count & ~(nuint)(Vector512<float>.Count - 1);
+            for (; i < end; i += (uint)Vector512<float>.Count)
             {
-                Vector256<ushort> codes = Vector256.LoadUnsafe(ref input, (uint)i);
-                Vector512<uint> widened = Vector512.WidenLower(codes.ToVector512());
-                Vector512<float> scaled = Vector512_.DivideByReciprocalParts(Vector512.ConvertToSingle(widened.AsInt32()), high, low);
-                TAlpha.Apply(scaled).StoreUnsafe(ref output, (uint)i);
+                Vector256<ushort> codes = Vector256.LoadUnsafe(ref input, i);
+                Vector512<uint> widened = Vector512.WidenLower(codes.ToVector512Unsafe());
+                TOperator.Apply(Vector512.ConvertToSingle(widened.AsInt32())).StoreUnsafe(ref output, i);
             }
         }
 
         if (Vector256.IsHardwareAccelerated)
         {
-            nuint groups = (source.Length - i).Vector256Count<float>();
-            Vector256<float> high = Vector256.Create(Numerics.UInt16ReciprocalHigh);
-            Vector256<float> low = Vector256.Create(Numerics.UInt16ReciprocalLow);
-            Vector256<float> divisor = Vector256.Create(Numerics.UInt16Maximum);
-
-            // One 128-bit load supplies 8 ushort codes. The code widens them once and then scales them in 256-bit float lanes.
-            for (nuint group = 0; group < groups; group++, i += Vector256<float>.Count)
+            nuint end = count & ~(nuint)(Vector256<float>.Count - 1);
+            for (; i < end; i += (uint)Vector256<float>.Count)
             {
-                Vector128<ushort> codes = Vector128.LoadUnsafe(ref input, (uint)i);
-                Vector256<uint> widened = Vector256.WidenLower(codes.ToVector256());
-                Vector256<float> scaled = Vector256_.DivideByReciprocalParts(Vector256.ConvertToSingle(widened.AsInt32()), divisor, high, low);
-                TAlpha.Apply(scaled).StoreUnsafe(ref output, (uint)i);
+                Vector128<ushort> codes = Vector128.LoadUnsafe(ref input, i);
+                Vector256<uint> widened = Vector256.WidenLower(codes.ToVector256Unsafe());
+                TOperator.Apply(Vector256.ConvertToSingle(widened.AsInt32())).StoreUnsafe(ref output, i);
             }
         }
 
         if (Vector128.IsHardwareAccelerated)
         {
-            nuint groups = (source.Length - i).Vector128Count<float>();
-            Vector128<float> high = Vector128.Create(Numerics.UInt16ReciprocalHigh);
-            Vector128<float> low = Vector128.Create(Numerics.UInt16ReciprocalLow);
-            Vector128<float> divisor = Vector128.Create(Numerics.UInt16Maximum);
-
-            // One 64-bit load supplies 4 ushort codes. The code widens them once and then scales them in 128-bit float lanes.
-            for (nuint group = 0; group < groups; group++, i += Vector128<float>.Count)
+            nuint end = count & ~(nuint)(Vector128<float>.Count - 1);
+            for (; i < end; i += (uint)Vector128<float>.Count)
             {
-                Vector64<ushort> codes = Vector64.LoadUnsafe(ref input, (uint)i);
-                Vector128<uint> widened = Vector128.WidenLower(codes.ToVector128());
-                Vector128<float> scaled = Vector128_.DivideByReciprocalParts(Vector128.ConvertToSingle(widened.AsInt32()), divisor, high, low);
-                TAlpha.Apply(scaled).StoreUnsafe(ref output, (uint)i);
+                Vector64<ushort> codes = Vector64.LoadUnsafe(ref input, i);
+                Vector128<uint> widened = Vector128.WidenLower(codes.ToVector128Unsafe());
+                TOperator.Apply(Vector128.ConvertToSingle(widened.AsInt32())).StoreUnsafe(ref output, i);
             }
         }
 
-        // The vector steps use the two-part reciprocal, which gives the same float as this division for each ushort code.
-        // A single rounded reciprocal can change the last bit.
-        int remainder = i;
-        for (; i < source.Length; i++)
-        {
-            Unsafe.Add(ref output, (uint)i) = Unsafe.Add(ref input, (uint)i) / (float)ushort.MaxValue;
-        }
-
-        ApplyAlphaToRemainder<TAlpha>(destination[remainder..source.Length]);
+        return i;
     }
 
     /// <summary>
-    /// Converts all input <see cref="byte"/>-s to <see cref="float"/>-s normalized into [0..1].
-    /// <paramref name="source"/> should be the of the same size as <paramref name="destination"/>,
-    /// but there are no restrictions on the span's length.
+    /// Converts each byte to a float in [0, 1]. Both spans must have the same length.
     /// </summary>
-    /// <param name="source">The source span of bytes</param>
-    /// <param name="destination">The destination span of floats</param>
+    /// <param name="source">The byte components.</param>
+    /// <param name="destination">One float per input byte.</param>
     [MethodImpl(InliningOptions.ShortMethod)]
     public static void ByteToNormalizedFloat(ReadOnlySpan<byte> source, Span<float> destination)
-        => ByteToNormalizedFloat<PixelFormats.PixelOperations.NoAlphaOperator>(source, destination);
-
-    /// <summary>
-    /// Converts RGBA bytes to floats normalized into [0..1], and applies <typeparamref name="TAlpha"/> to each pixel in the
-    /// same pass. The spans hold whole RGBA pixels, unless <typeparamref name="TAlpha"/> is <see cref="PixelFormats.PixelOperations.NoAlphaOperator"/>.
-    /// </summary>
-    /// <typeparam name="TAlpha">The alpha step for each pixel.</typeparam>
-    /// <param name="source">The source span of bytes.</param>
-    /// <param name="destination">The destination span of floats.</param>
-    [MethodImpl(InliningOptions.ShortMethod)]
-    public static void ByteToNormalizedFloat<TAlpha>(ReadOnlySpan<byte> source, Span<float> destination)
-        where TAlpha : struct, PixelFormats.PixelOperations.IAlphaOperator
     {
-        DebugGuard.IsTrue(source.Length == destination.Length, nameof(source), "Input spans must be of same length!");
-
-        HwIntrinsics.ByteToNormalizedFloatReduce<TAlpha>(ref source, ref destination);
-
-        if (source.Length > 0)
+        // SIMD consumes groups of four components. The same division applies to the last one to three bytes.
+        // Without SIMD, this loop converts the full span.
+        HwIntrinsics.ByteToNormalizedFloatReduce(ref source, ref destination);
+        for (int i = 0; i < source.Length; i++)
         {
-            ConvertByteToNormalizedFloatRemainder(source, destination);
-            ApplyAlphaToRemainder<TAlpha>(destination);
+            destination[i] = NormalizeOperator<byte>.Apply(source[i]);
         }
     }
 
     /// <summary>
-    /// Convert all <see cref="float"/> values normalized into [0..1] from 'source' into 'destination' buffer of <see cref="byte"/>.
-    /// The values are scaled up into [0-255] and rounded, overflows are clamped.
-    /// <paramref name="source"/> should be the of the same size as <paramref name="destination"/>,
-    /// but there are no restrictions on the span's length.
+    /// Widens complete RGBA pixels and applies the selected operation to the original codes.
     /// </summary>
-    /// <param name="source">The source span of floats</param>
-    /// <param name="destination">The destination span of bytes</param>
+    /// <typeparam name="TOperator">The conversion from byte magnitudes to the requested vector.</typeparam>
+    /// <typeparam name="TShuffle">The shuffle from storage order to RGBA before widening.</typeparam>
+    /// <param name="source">Four bytes per pixel in storage order.</param>
+    /// <param name="destination">One vector per pixel.</param>
+    public static void ByteToFloat<TOperator, TShuffle>(ReadOnlySpan<byte> source, Span<Vector4> destination)
+        where TOperator : struct, IRgbaOperator
+        where TShuffle : struct, IComponentShuffle<byte, uint>
+    {
+        if (Vector128.IsHardwareAccelerated)
+        {
+            HwIntrinsics.ByteToFloat<TOperator, TShuffle>(source, MemoryMarshal.Cast<Vector4, float>(destination));
+            return;
+        }
+
+        // The input can occupy the end of the output. Load all four bytes before the store.
+        ReadOnlySpan<uint> packed = MemoryMarshal.Cast<byte, uint>(source);
+        for (int i = 0; i < packed.Length; i++)
+        {
+            destination[i] = UnpackUnsigned<byte, TOperator>(TShuffle.Invoke(packed[i]));
+        }
+    }
+
+    /// <summary>
+    /// Clamps each normalized component to [0, 1], scales by 255 and rounds to the nearest byte with ties to even.
+    /// Both spans must have the same length. The last group can contain fewer than four components.
+    /// </summary>
+    /// <param name="source">The normalized components.</param>
+    /// <param name="destination">One byte per input component.</param>
     [MethodImpl(InliningOptions.ShortMethod)]
     public static void NormalizedFloatToByteSaturate(ReadOnlySpan<float> source, Span<byte> destination)
-        => NormalizedFloatToByteSaturate<PixelFormats.PixelOperations.NoAlphaOperator>(source, destination);
+        => PackByteMagnitudes<WriteUnassociatedUnormOperator<byte>, XYZWShuffle4>(source, destination);
 
     /// <summary>
-    /// Applies <typeparamref name="TAlpha"/> to each RGBA pixel of normalized floats, and converts the floats to bytes in the
-    /// same pass. The values are scaled up into [0-255] and rounded, overflows are clamped. The spans hold whole RGBA pixels,
-    /// unless <typeparamref name="TAlpha"/> is <see cref="PixelFormats.PixelOperations.NoAlphaOperator"/>.
+    /// Clamps byte magnitudes to [0, 255] and rounds to the nearest byte with ties to even.
     /// </summary>
-    /// <typeparam name="TAlpha">The alpha step for each pixel.</typeparam>
-    /// <param name="source">The source span of floats.</param>
-    /// <param name="destination">The destination span of bytes.</param>
-    [MethodImpl(InliningOptions.ShortMethod)]
-    public static void NormalizedFloatToByteSaturate<TAlpha>(ReadOnlySpan<float> source, Span<byte> destination)
-        where TAlpha : struct, PixelFormats.PixelOperations.IAlphaOperator
-    {
-        DebugGuard.IsTrue(source.Length == destination.Length, nameof(source), "Input spans must be of same length!");
-
-        HwIntrinsics.FloatToByteSaturateReduce<TAlpha>(ref source, ref destination, byte.MaxValue);
-
-        if (source.Length > 0)
-        {
-            ConvertFloatToByteRemainder<TAlpha>(source, destination, byte.MaxValue);
-        }
-    }
-
-    /// <summary>
-    /// Converts byte-magnitude floating-point values to bytes using saturating round-to-nearest with midpoint values to even.
-    /// </summary>
-    /// <param name="source">The source byte magnitudes.</param>
-    /// <param name="destination">The destination bytes.</param>
-    [MethodImpl(InliningOptions.ShortMethod)]
+    /// <param name="source">The byte magnitudes.</param>
+    /// <param name="destination">One byte per input component.</param>
     public static void FloatToByteSaturate(ReadOnlySpan<float> source, Span<byte> destination)
-        => FloatToByteSaturate<PixelFormats.PixelOperations.NoAlphaOperator>(source, destination);
+        => PackByteMagnitudes<ClampByteOperator, XYZWShuffle4>(source, destination);
 
     /// <summary>
-    /// Applies <typeparamref name="TAlpha"/> to each RGBA pixel, and converts the resulting byte magnitudes to bytes in the same
-    /// pass, with saturating round-to-nearest and midpoint values to even. The spans hold whole RGBA pixels, unless
-    /// <typeparamref name="TAlpha"/> is <see cref="PixelFormats.PixelOperations.NoAlphaOperator"/>.
+    /// Applies the operation to complete groups of four and rounds the resulting byte magnitudes.
+    /// Only independent components with an identity shuffle can end in a partial group.
     /// </summary>
-    /// <typeparam name="TAlpha">The alpha step for each pixel. Its result is in byte magnitudes.</typeparam>
+    /// <typeparam name="TOperator">The operation that produces finite values in [0, 255].</typeparam>
+    /// <typeparam name="TShuffle">The shuffle from RGBA to storage order after packing.</typeparam>
     /// <param name="source">The source components.</param>
-    /// <param name="destination">The destination bytes.</param>
-    [MethodImpl(InliningOptions.ShortMethod)]
-    public static void FloatToByteSaturate<TAlpha>(ReadOnlySpan<float> source, Span<byte> destination)
-        where TAlpha : struct, PixelFormats.PixelOperations.IAlphaOperator
+    /// <param name="destination">One byte per input component.</param>
+    public static void PackByteMagnitudes<TOperator, TShuffle>(ReadOnlySpan<float> source, Span<byte> destination)
+        where TOperator : struct, IRgbaOperator
+        where TShuffle : struct, IComponentShuffle<byte, uint>
     {
         DebugGuard.IsTrue(source.Length == destination.Length, nameof(source), "Input spans must be of same length!");
 
-        HwIntrinsics.FloatToByteSaturateReduce<TAlpha>(ref source, ref destination, 1F);
-
-        if (source.Length > 0)
+        int count = source.Length - Numerics.ModuloP2(source.Length, 4);
+        if (Vector128.IsHardwareAccelerated)
         {
-            ConvertFloatToByteRemainder<TAlpha>(source, destination, 1F);
+            HwIntrinsics.PackByteMagnitudes<TOperator, TShuffle>(source[..count], destination[..count]);
+        }
+        else
+        {
+            ReadOnlySpan<Vector4> pixels = MemoryMarshal.Cast<float, Vector4>(source);
+            Span<uint> packed = MemoryMarshal.Cast<byte, uint>(destination);
+            for (int i = 0; i < pixels.Length; i++)
+            {
+                packed[i] = TShuffle.Invoke(PackByteMagnitudes(TOperator.Apply(pixels[i])));
+            }
+        }
+
+        // The final one to three values share no alpha or channel order. Zero fills the unused lanes.
+        // Each shift exposes the next result byte. The loop stops before the padding.
+        if (count < source.Length)
+        {
+            Vector4 tail = default;
+            source[count..].CopyTo(MemoryMarshal.CreateSpan(ref tail.X, 4));
+            uint bytes = PackByteMagnitudes(Apply<TOperator>(tail));
+            for (int i = count; i < source.Length; i++)
+            {
+                destination[i] = (byte)bytes;
+                bytes >>= 8;
+            }
         }
     }
 
     /// <summary>
-    /// Converts the bytes that the vector paths leave to floats from 0 to 1, one byte at a time.
+    /// Bounds components that are already in byte units. This conversion needs no scale.
     /// </summary>
-    /// <param name="source">The bytes.</param>
-    /// <param name="destination">The floats. The length is the length of <paramref name="source"/>.</param>
-    [MethodImpl(MethodImplOptions.NoInlining)]
-    private static void ConvertByteToNormalizedFloatRemainder(ReadOnlySpan<byte> source, Span<float> destination)
+    public readonly struct ClampByteOperator : IRgbaOperator
     {
-        ref byte sBase = ref MemoryMarshal.GetReference(source);
-        ref float dBase = ref MemoryMarshal.GetReference(destination);
+        /// <inheritdoc/>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public static Vector4 Apply(Vector4 source)
+            => ColorNumerics.ClampToFinite(source, Vector4.Zero, new Vector4(byte.MaxValue));
 
-        for (int i = 0; i < source.Length; i++)
-        {
-            // Match the SIMD conversion so one span cannot contain different float representations of the same byte value.
-            Unsafe.Add(ref dBase, (uint)i) = Unsafe.Add(ref sBase, (uint)i) / (float)byte.MaxValue;
-        }
+        /// <inheritdoc/>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public static Vector128<float> Apply(Vector128<float> source)
+            => ColorNumerics.ClampToFinite(source, Vector128<float>.Zero, Vector128.Create((float)byte.MaxValue));
+
+        /// <inheritdoc/>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public static Vector256<float> Apply(Vector256<float> source)
+            => ColorNumerics.ClampToFinite(source, Vector256<float>.Zero, Vector256.Create((float)byte.MaxValue));
+
+        /// <inheritdoc/>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public static Vector512<float> Apply(Vector512<float> source)
+            => ColorNumerics.ClampToFinite(source, Vector512<float>.Zero, Vector512.Create((float)byte.MaxValue));
     }
-
-    /// <summary>
-    /// Applies <typeparamref name="TAlpha"/> to each RGBA pixel of the remainder of a conversion to floats.
-    /// </summary>
-    /// <typeparam name="TAlpha">The alpha step for each pixel.</typeparam>
-    /// <param name="destination">The converted floats. The length is a multiple of 4 for an alpha step other than straight.</param>
-    [MethodImpl(MethodImplOptions.NoInlining)]
-    private static void ApplyAlphaToRemainder<TAlpha>(Span<float> destination)
-        where TAlpha : struct, PixelFormats.PixelOperations.IAlphaOperator
-    {
-        // NoAlphaOperator leaves the values unchanged, so the JIT removes this method body for it.
-        if (typeof(TAlpha) == typeof(PixelFormats.PixelOperations.NoAlphaOperator))
-        {
-            return;
-        }
-
-        ref float dBase = ref MemoryMarshal.GetReference(destination);
-        for (nuint i = 0; i < (uint)destination.Length; i += 4)
-        {
-            TAlpha.Apply(Vector128.LoadUnsafe(ref dBase, i)).StoreUnsafe(ref dBase, i);
-        }
-    }
-
-    /// <summary>
-    /// Applies <typeparamref name="TAlpha"/> to each RGBA pixel of the remainder of a conversion to bytes, and converts it.
-    /// </summary>
-    /// <typeparam name="TAlpha">The alpha step for each pixel.</typeparam>
-    /// <param name="source">The floats. The length is a multiple of 4 for an alpha step other than straight.</param>
-    /// <param name="destination">The bytes.</param>
-    /// <param name="scale">The factor applied before conversion.</param>
-    [MethodImpl(MethodImplOptions.NoInlining)]
-    private static void ConvertFloatToByteRemainder<TAlpha>(ReadOnlySpan<float> source, Span<byte> destination, float scale)
-        where TAlpha : struct, PixelFormats.PixelOperations.IAlphaOperator
-    {
-        if (typeof(TAlpha) == typeof(PixelFormats.PixelOperations.NoAlphaOperator))
-        {
-            ConvertFloatToByteRemainder(source, destination, scale);
-            return;
-        }
-
-        ref float sBase = ref MemoryMarshal.GetReference(source);
-        ref byte dBase = ref MemoryMarshal.GetReference(destination);
-        for (nuint i = 0; i < (uint)source.Length; i += 4)
-        {
-            // The alpha step runs on one pixel in a register. The source span stays unchanged.
-            Vector128<float> pixel = TAlpha.Apply(Vector128.LoadUnsafe(ref sBase, i));
-            Unsafe.Add(ref dBase, i) = ConvertToByte(pixel.GetElement(0), scale);
-            Unsafe.Add(ref dBase, i + 1) = ConvertToByte(pixel.GetElement(1), scale);
-            Unsafe.Add(ref dBase, i + 2) = ConvertToByte(pixel.GetElement(2), scale);
-            Unsafe.Add(ref dBase, i + 3) = ConvertToByte(pixel.GetElement(3), scale);
-        }
-    }
-
-    /// <summary>
-    /// Converts the floats that the vector paths leave to bytes, one float at a time.
-    /// </summary>
-    /// <param name="source">The floats.</param>
-    /// <param name="destination">The bytes. The length is the length of <paramref name="source"/>.</param>
-    /// <param name="scale">The factor that multiplies each float before the conversion.</param>
-    [MethodImpl(MethodImplOptions.NoInlining)]
-    private static void ConvertFloatToByteRemainder(ReadOnlySpan<float> source, Span<byte> destination, float scale)
-    {
-        ref float sBase = ref MemoryMarshal.GetReference(source);
-        ref byte dBase = ref MemoryMarshal.GetReference(destination);
-
-        for (int i = 0; i < source.Length; i++)
-        {
-            Unsafe.Add(ref dBase, (uint)i) = ConvertToByte(Unsafe.Add(ref sBase, (uint)i), scale);
-        }
-    }
-
-    /// <summary>
-    /// Scales a float, then rounds it to the nearest byte value. A value halfway between two bytes rounds to the even byte.
-    /// A value outside the byte range clamps to 0 or 255.
-    /// </summary>
-    /// <param name="value">The float.</param>
-    /// <param name="scale">The factor that multiplies the float.</param>
-    /// <returns>The byte.</returns>
-    [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    private static byte ConvertToByte(float value, float scale) => (byte)MathF.Round(ColorNumerics.ClampToFinite(value * scale, 0, byte.MaxValue));
 }

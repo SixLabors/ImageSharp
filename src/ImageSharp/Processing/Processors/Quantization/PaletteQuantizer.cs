@@ -72,7 +72,10 @@ public class PaletteQuantizer : IQuantizer
         // If the palette is larger than the max colors then we need to trim it down.
         // treat the buffer as FILO.
         TPixel[] palette = new TPixel[Math.Min(options.MaxColors, this.colorPalette.Length)];
-        Color.ToPixel(this.colorPalette.Span[..palette.Length], palette.AsSpan());
-        return new PaletteQuantizer<TPixel>(configuration, options, palette, this.transparencyIndex, this.transparentColor.ToPixel<TPixel>());
+
+        // Keep the palette in the pixel format's encoding. The pixel map compares encoded colors.
+        Color.ToPixel(this.colorPalette.Span[..palette.Length], palette.AsSpan(), configuration);
+        TPixel transparent = this.transparentColor.ToPixel<TPixel>(configuration);
+        return new PaletteQuantizer<TPixel>(configuration, options, palette, this.transparencyIndex, transparent);
     }
 }

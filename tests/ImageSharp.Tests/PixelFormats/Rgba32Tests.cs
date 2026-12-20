@@ -20,7 +20,7 @@ public class Rgba32Tests
     public void AreEqual()
     {
         Rgba32 color1 = new(0, 0, 0);
-        Rgba32 color2 = new(0, 0, 0, 1F);
+        Rgba32 color2 = new(0, 0, 0, 255);
         Rgba32 color3 = Color.ParseHex("#000").ToPixel<Rgba32>();
         Rgba32 color4 = Color.ParseHex("#000F").ToPixel<Rgba32>();
         Rgba32 color5 = Color.ParseHex("#000000").ToPixel<Rgba32>();
@@ -52,34 +52,21 @@ public class Rgba32Tests
     }
 
     /// <summary>
-    /// Tests whether the color constructor correctly assign properties.
+    /// Checks the stored components for opaque and translucent input.
     /// </summary>
-    [Fact]
-    public void ConstructorAssignsProperties()
+    [Theory]
+    [InlineData(.864F, 220)]
+    [InlineData(1F, 255)]
+    [InlineData(.5F, 128)]
+    public void FromVector4_RoundsComponents(float alpha, byte expectedAlpha)
     {
-        Rgba32 color1 = new(1, .1f, .133f, .864f);
-        Assert.Equal(255, color1.R);
-        Assert.Equal((byte)Math.Round(.1f * 255), color1.G);
-        Assert.Equal((byte)Math.Round(.133f * 255), color1.B);
-        Assert.Equal((byte)Math.Round(.864f * 255), color1.A);
+        Vector4 source = new(1F, .1F, .133F, alpha);
+        Rgba32 pixel = PixelOperations<Rgba32>.Instance.FromVector4WithoutCompanding(
+            Configuration.Default,
+            source,
+            PixelVectorRepresentation.Normalized);
 
-        Rgba32 color2 = new(1, .1f, .133f);
-        Assert.Equal(255, color2.R);
-        Assert.Equal(Math.Round(.1f * 255), color2.G);
-        Assert.Equal(Math.Round(.133f * 255), color2.B);
-        Assert.Equal(255, color2.A);
-
-        Rgba32 color4 = new(new Vector3(1, .1f, .133f));
-        Assert.Equal(255, color4.R);
-        Assert.Equal(Math.Round(.1f * 255), color4.G);
-        Assert.Equal(Math.Round(.133f * 255), color4.B);
-        Assert.Equal(255, color4.A);
-
-        Rgba32 color5 = new(new Vector4(1, .1f, .133f, .5f));
-        Assert.Equal(255, color5.R);
-        Assert.Equal(Math.Round(.1f * 255), color5.G);
-        Assert.Equal(Math.Round(.133f * 255), color5.B);
-        Assert.Equal(Math.Round(.5f * 255), color5.A);
+        Assert.Equal(new Rgba32(255, 26, 34, expectedAlpha), pixel);
     }
 
     /// <summary>
@@ -101,32 +88,42 @@ public class Rgba32Tests
     [Fact]
     public void Rgba32_PackedValues()
     {
-        Assert.Equal(0x80001Au, new Rgba32(+0.1f, -0.3f, +0.5f, -0.7f).PackedValue);
+        Rgba32 pixel = PixelOperations<Rgba32>.Instance.FromVector4WithoutCompanding(
+            Configuration.Default,
+            new Vector4(+0.1f, -0.3f, +0.5f, -0.7f),
+            PixelVectorRepresentation.Native);
+
+        Assert.Equal(0x80001Au, pixel.PackedValue);
 
         // Test the limits.
-        Assert.Equal(0x0U, new Rgba32(Vector4.Zero).PackedValue);
-        Assert.Equal(0xFFFFFFFF, new Rgba32(Vector4.One).PackedValue);
+        PixelOperations<Rgba32> operations = PixelOperations<Rgba32>.Instance;
+        Assert.Equal(0x0U, operations.FromVector4WithoutCompanding(Configuration.Default, Vector4.Zero, PixelVectorRepresentation.Normalized).PackedValue);
+        Assert.Equal(0xFFFFFFFF, operations.FromVector4WithoutCompanding(Configuration.Default, Vector4.One, PixelVectorRepresentation.Normalized).PackedValue);
     }
 
     [Fact]
     public void Rgba32_ToVector4()
     {
-        Assert.Equal(Vector4.One, new Rgba32(Vector4.One).ToVector4());
-        Assert.Equal(Vector4.Zero, new Rgba32(Vector4.Zero).ToVector4());
-        Assert.Equal(Vector4.UnitX, new Rgba32(Vector4.UnitX).ToVector4());
-        Assert.Equal(Vector4.UnitY, new Rgba32(Vector4.UnitY).ToVector4());
-        Assert.Equal(Vector4.UnitZ, new Rgba32(Vector4.UnitZ).ToVector4());
-        Assert.Equal(Vector4.UnitW, new Rgba32(Vector4.UnitW).ToVector4());
+        PixelOperations<Rgba32> operations = PixelOperations<Rgba32>.Instance;
+        Configuration configuration = Configuration.Default;
+        const PixelVectorRepresentation representation = PixelVectorRepresentation.Native;
+
+        Assert.Equal(Vector4.One, operations.ToVector4(configuration, new Rgba32(255, 255, 255, 255), representation));
+        Assert.Equal(Vector4.Zero, operations.ToVector4(configuration, new Rgba32(0, 0, 0, 0), representation));
+        Assert.Equal(Vector4.UnitX, operations.ToVector4(configuration, new Rgba32(255, 0, 0, 0), representation));
+        Assert.Equal(Vector4.UnitY, operations.ToVector4(configuration, new Rgba32(0, 255, 0, 0), representation));
+        Assert.Equal(Vector4.UnitZ, operations.ToVector4(configuration, new Rgba32(0, 0, 255, 0), representation));
+        Assert.Equal(Vector4.UnitW, operations.ToVector4(configuration, new Rgba32(0, 0, 0, 255), representation));
     }
 
     [Fact]
-    public void Rgba32_ToScaledVector4()
+    public void Rgba32_ToNormalizedVector4()
     {
         // arrange
-        Rgba32 rgba = new(Vector4.One);
+        Rgba32 rgba = new(255, 255, 255, 255);
 
         // act
-        Vector4 actual = rgba.ToScaledVector4();
+        Vector4 actual = PixelOperations<Rgba32>.Instance.ToVector4(Configuration.Default, rgba, PixelVectorRepresentation.Normalized);
 
         // assert
         Assert.Equal(1, actual.X);
@@ -136,15 +133,15 @@ public class Rgba32Tests
     }
 
     [Fact]
-    public void Rgba32_FromScaledVector4()
+    public void Rgba32_FromNormalizedVector4()
     {
         // arrange
-        Rgba32 rgba = new(Vector4.One);
+        Rgba32 rgba = new(255, 255, 255, 255);
         const uint expected = 0xFFFFFFFF;
 
         // act
-        Vector4 scaled = rgba.ToScaledVector4();
-        Rgba32 actual = Rgba32.FromScaledVector4(scaled);
+        Vector4 scaled = PixelOperations<Rgba32>.Instance.ToVector4(Configuration.Default, rgba, PixelVectorRepresentation.Normalized);
+        Rgba32 actual = PixelOperations<Rgba32>.Instance.FromVector4(Configuration.Default, scaled, PixelVectorRepresentation.Normalized);
 
         // assert
         Assert.Equal(expected, actual.PackedValue);
@@ -153,19 +150,27 @@ public class Rgba32Tests
     [Fact]
     public void Rgba32_Clamping()
     {
-        Assert.Equal(Vector4.Zero, new Rgba32(Vector4.One * -1234.0f).ToVector4());
-        Assert.Equal(Vector4.One, new Rgba32(Vector4.One * +1234.0f).ToVector4());
+        PixelOperations<Rgba32> operations = PixelOperations<Rgba32>.Instance;
+        Configuration configuration = Configuration.Default;
+        const PixelVectorRepresentation representation = PixelVectorRepresentation.Normalized;
+
+        Assert.Equal(default, operations.FromVector4WithoutCompanding(configuration, Vector4.One * -1234F, representation));
+        Assert.Equal(new Rgba32(255, 255, 255, 255), operations.FromVector4WithoutCompanding(configuration, Vector4.One * 1234F, representation));
     }
 
     [Fact]
     public void Rgba32_ToRgba32()
     {
         // arrange
-        Rgba32 rgba = new(+0.1f, -0.3f, +0.5f, -0.7f);
+        Rgba32 rgba = PixelOperations<Rgba32>.Instance.FromVector4WithoutCompanding(
+            Configuration.Default,
+            new Vector4(+0.1f, -0.3f, +0.5f, -0.7f),
+            PixelVectorRepresentation.Native);
+
         Rgba32 expected = new(0x1a, 0, 0x80, 0);
 
         // act
-        Rgba32 actual = Rgba32.FromRgba32(rgba);
+        Rgba32 actual = PixelOperations<Rgba32>.Instance.From(Configuration.Default, rgba);
 
         // assert
         Assert.Equal(expected, actual);
@@ -178,8 +183,8 @@ public class Rgba32Tests
         Rgba32 expected = new(0x1a, 0, 0x80, 0);
 
         // act
-        Rgba32 rgba = Rgba32.FromRgba32(expected);
-        Rgba32 actual = Rgba32.FromRgba32(rgba);
+        Rgba32 rgba = PixelOperations<Rgba32>.Instance.From(Configuration.Default, expected);
+        Rgba32 actual = PixelOperations<Rgba32>.Instance.From(Configuration.Default, rgba);
 
         // assert
         Assert.Equal(expected, actual);
@@ -192,8 +197,8 @@ public class Rgba32Tests
         Bgra32 expected = new(0x1a, 0, 0x80, 0);
 
         // act
-        Rgba32 rgba = Rgba32.FromBgra32(expected);
-        Bgra32 actual = Bgra32.FromRgba32(rgba);
+        Rgba32 rgba = PixelOperations<Rgba32>.Instance.From(Configuration.Default, expected);
+        Bgra32 actual = PixelOperations<Bgra32>.Instance.From(Configuration.Default, rgba);
 
         // assert
         Assert.Equal(expected, actual);
@@ -206,8 +211,8 @@ public class Rgba32Tests
         Abgr32 expected = new(0x1a, 0, 0x80, 0);
 
         // act
-        Rgba32 rgba = Rgba32.FromAbgr32(expected);
-        Abgr32 actual = Abgr32.FromRgba32(rgba);
+        Rgba32 rgba = PixelOperations<Rgba32>.Instance.From(Configuration.Default, expected);
+        Abgr32 actual = PixelOperations<Abgr32>.Instance.From(Configuration.Default, rgba);
 
         // assert
         Assert.Equal(expected, actual);
@@ -220,8 +225,8 @@ public class Rgba32Tests
         Argb32 expected = new(0x1a, 0, 0x80, 0);
 
         // act
-        Rgba32 rgba = Rgba32.FromArgb32(expected);
-        Argb32 actual = Argb32.FromRgba32(rgba);
+        Rgba32 rgba = PixelOperations<Rgba32>.Instance.From(Configuration.Default, expected);
+        Argb32 actual = PixelOperations<Argb32>.Instance.From(Configuration.Default, rgba);
 
         // assert
         Assert.Equal(expected, actual);
@@ -234,8 +239,14 @@ public class Rgba32Tests
         Rgb48 expected = new(65535, 0, 65535);
 
         // act
-        Rgba32 input = Rgba32.FromRgb48(expected);
-        Rgb48 actual = Rgb48.FromScaledVector4(input.ToScaledVector4());
+        Rgba32 input = PixelOperations<Rgba32>.Instance.From(Configuration.Default, expected);
+        Rgb48 actual = PixelOperations<Rgb48>.Instance.FromVector4(
+            Configuration.Default,
+            PixelOperations<Rgba32>.Instance.ToVector4(
+                Configuration.Default,
+                input,
+                PixelVectorRepresentation.Normalized),
+            PixelVectorRepresentation.Normalized);
 
         // assert
         Assert.Equal(expected, actual);
@@ -248,8 +259,14 @@ public class Rgba32Tests
         Rgba64 expected = new(65535, 0, 65535, 0);
 
         // act
-        Rgba32 input = Rgba32.FromRgba64(expected);
-        Rgba64 actual = Rgba64.FromScaledVector4(input.ToScaledVector4());
+        Rgba32 input = PixelOperations<Rgba32>.Instance.From(Configuration.Default, expected);
+        Rgba64 actual = PixelOperations<Rgba64>.Instance.FromVector4(
+            Configuration.Default,
+            PixelOperations<Rgba32>.Instance.ToVector4(
+                Configuration.Default,
+                input,
+                PixelVectorRepresentation.Normalized),
+            PixelVectorRepresentation.Normalized);
 
         // assert
         Assert.Equal(expected, actual);
@@ -262,7 +279,7 @@ public class Rgba32Tests
         const uint expected = 0xFFFFFFFF;
 
         // act
-        Rgba32 rgb = Rgba32.FromBgra5551(new Bgra5551(1f, 1f, 1f, 1f));
+        Rgba32 rgb = PixelOperations<Rgba32>.Instance.From(Configuration.Default, new Bgra5551(ushort.MaxValue));
 
         // assert
         Assert.Equal(expected, rgb.PackedValue);
@@ -280,6 +297,10 @@ public class Rgba32Tests
         PixelComponentInfo componentInfo = info.ComponentInfo.Value;
         Assert.Equal(4, componentInfo.ComponentCount);
         Assert.Equal(0, componentInfo.Padding);
+        Assert.Equal(PixelColorType.Red, componentInfo.GetComponentType(0));
+        Assert.Equal(PixelColorType.Green, componentInfo.GetComponentType(1));
+        Assert.Equal(PixelColorType.Blue, componentInfo.GetComponentType(2));
+        Assert.Equal(PixelColorType.Alpha, componentInfo.GetComponentType(3));
         Assert.Equal(8, componentInfo.GetComponentPrecision(0));
         Assert.Equal(8, componentInfo.GetComponentPrecision(1));
         Assert.Equal(8, componentInfo.GetComponentPrecision(2));

@@ -1,9 +1,9 @@
 // Copyright (c) Six Labors.
 // Licensed under the Six Labors Split License.
 
-using System.Numerics;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
+using SixLabors.ImageSharp.PixelFormats.Operations.Unsigned;
 
 namespace SixLabors.ImageSharp.PixelFormats;
 
@@ -15,7 +15,7 @@ namespace SixLabors.ImageSharp.PixelFormats;
 /// The native component, packed, and vector representations use associated alpha.
 /// </remarks>
 [StructLayout(LayoutKind.Sequential)]
-public partial struct Bgra32P : IPixel<Bgra32P>, IPackedVector<uint>
+public struct Bgra32P : IPixel<Bgra32P>, IPackedPixel<uint>
 {
     /// <summary>
     /// Gets or sets the associated blue component.
@@ -64,45 +64,6 @@ public partial struct Bgra32P : IPixel<Bgra32P>, IPackedVector<uint>
     }
 
     /// <summary>
-    /// Initializes a new instance of the <see cref="Bgra32P"/> struct from associated components.
-    /// </summary>
-    /// <param name="r">The associated red component.</param>
-    /// <param name="g">The associated green component.</param>
-    /// <param name="b">The associated blue component.</param>
-    public Bgra32P(float r, float g, float b)
-        : this(new Vector4(r, g, b, 1F))
-    {
-    }
-
-    /// <summary>
-    /// Initializes a new instance of the <see cref="Bgra32P"/> struct from associated components.
-    /// </summary>
-    /// <param name="r">The associated red component.</param>
-    /// <param name="g">The associated green component.</param>
-    /// <param name="b">The associated blue component.</param>
-    /// <param name="a">The alpha component.</param>
-    public Bgra32P(float r, float g, float b, float a)
-        : this(new Vector4(r, g, b, a))
-    {
-    }
-
-    /// <summary>
-    /// Initializes a new instance of the <see cref="Bgra32P"/> struct from an associated vector.
-    /// </summary>
-    /// <param name="vector">The associated vector.</param>
-    public Bgra32P(Vector3 vector)
-        : this(new Vector4(vector, 1F))
-    {
-    }
-
-    /// <summary>
-    /// Initializes a new instance of the <see cref="Bgra32P"/> struct from an associated vector.
-    /// </summary>
-    /// <param name="vector">The associated vector.</param>
-    public Bgra32P(Vector4 vector)
-        : this() => this = FromScaledVector4(vector);
-
-    /// <summary>
     /// Initializes a new instance of the <see cref="Bgra32P"/> struct from a packed associated value.
     /// </summary>
     /// <param name="packed">The packed associated value.</param>
@@ -136,144 +97,20 @@ public partial struct Bgra32P : IPixel<Bgra32P>, IPackedVector<uint>
     public static bool operator !=(Bgra32P left, Bgra32P right) => !left.Equals(right);
 
     /// <inheritdoc />
-    public static Bgra32P FromAbgr32P(Abgr32P source) => new(source.R, source.G, source.B, source.A);
-
-    /// <inheritdoc />
-    public static Bgra32P FromArgb32P(Argb32P source) => new(source.R, source.G, source.B, source.A);
-
-    /// <inheritdoc />
-    public static Bgra32P FromBgra32P(Bgra32P source) => source;
-
-    /// <inheritdoc />
-    public static Bgra32P FromRgba32P(Rgba32P source) => new(source.R, source.G, source.B, source.A);
-
-    /// <inheritdoc />
-    public readonly Rgba32P ToRgba32P() => new(this.R, this.G, this.B, this.A);
-
-    /// <inheritdoc />
-    public readonly Rgba32 ToRgba32()
-        => Rgba32.FromScaledVector4(PixelOperations.UnassociateBytes(this.R, this.G, this.B, this.A));
-
-    /// <inheritdoc />
-    public readonly Vector4 ToScaledVector4() => new Vector4(this.R, this.G, this.B, this.A) / byte.MaxValue;
-
-    /// <inheritdoc />
-    [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    public readonly Vector4 ToUnassociatedScaledVector4()
-    {
-        // Divide the stored byte magnitudes before normalization so unassociation cannot move an exact byte conversion across its rounding midpoint.
-        return PixelOperations.UnassociateBytes(this.R, this.G, this.B, this.A);
-    }
-
-    /// <inheritdoc />
-    [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    public readonly Vector4 ToAssociatedScaledVector4() => this.ToScaledVector4();
-
-    /// <inheritdoc />
-    public readonly Vector4 ToVector4() => this.ToScaledVector4();
-
-    /// <inheritdoc />
-    [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    public readonly Vector4 ToUnassociatedVector4() => this.ToUnassociatedScaledVector4();
-
-    /// <inheritdoc />
-    [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    public readonly Vector4 ToAssociatedVector4() => this.ToVector4();
-
-    /// <inheritdoc />
     public static PixelTypeInfo GetPixelTypeInfo()
         => PixelTypeInfo.Create<Bgra32P>(
-            PixelComponentInfo.Create<Bgra32P>(4, 8, 8, 8, 8),
+            PixelComponentInfo.Create<Bgra32P>(
+                (PixelColorType.Blue, 8),
+                (PixelColorType.Green, 8),
+                (PixelColorType.Red, 8),
+                (PixelColorType.Alpha, 8)),
             PixelColorType.BGR | PixelColorType.Alpha,
             PixelColorRange.Sdr,
             PixelAlphaRepresentation.Associated);
 
     /// <inheritdoc />
-    public static PixelOperations<Bgra32P> CreatePixelOperations() => new PixelOperations();
-
-    /// <inheritdoc />
-    [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    public static Bgra32P FromScaledVector4(Vector4 source) => FromAssociatedScaledVector4(source);
-
-    /// <inheritdoc />
-    public static Bgra32P FromVector4(Vector4 source) => FromAssociatedVector4(source);
-
-    /// <inheritdoc />
-    [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    public static Bgra32P FromUnassociatedVector4(Vector4 source) => FromUnassociatedScaledVector4(source);
-
-    /// <inheritdoc />
-    [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    public static Bgra32P FromAssociatedVector4(Vector4 source) => FromAssociatedScaledVector4(source);
-
-    /// <inheritdoc />
-    [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    public static Bgra32P FromUnassociatedScaledVector4(Vector4 source)
-    {
-        source = PixelOperations.AssociateToByte(source);
-
-        return new Bgra32P(
-            PixelOperations.ConvertToByte(source.X),
-            PixelOperations.ConvertToByte(source.Y),
-            PixelOperations.ConvertToByte(source.Z),
-            PixelOperations.ConvertToByte(source.W));
-    }
-
-    /// <inheritdoc />
-    [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    public static Bgra32P FromAssociatedScaledVector4(Vector4 source)
-    {
-        // Rescale associated RGB when alpha rounds to a different byte so the stored channels remain associated with the alpha actually written.
-        source = PixelOperations.ReassociateToByte(source);
-
-        return new Bgra32P(
-            PixelOperations.ConvertToByte(source.X),
-            PixelOperations.ConvertToByte(source.Y),
-            PixelOperations.ConvertToByte(source.Z),
-            PixelOperations.ConvertToByte(source.W));
-    }
-
-    /// <inheritdoc />
-    public static Bgra32P FromAbgr32(Abgr32 source) => FromUnassociatedScaledVector4(source.ToScaledVector4());
-
-    /// <inheritdoc />
-    public static Bgra32P FromArgb32(Argb32 source) => FromUnassociatedScaledVector4(source.ToScaledVector4());
-
-    /// <inheritdoc />
-    public static Bgra32P FromBgra5551(Bgra5551 source) => FromUnassociatedScaledVector4(source.ToScaledVector4());
-
-    /// <inheritdoc />
-    public static Bgra32P FromBgr565(Bgr565 source) => FromUnassociatedScaledVector4(source.ToScaledVector4());
-
-    /// <inheritdoc />
-    public static Bgra32P FromBgr24(Bgr24 source) => FromUnassociatedScaledVector4(source.ToScaledVector4());
-
-    /// <inheritdoc />
-    public static Bgra32P FromBgra32(Bgra32 source) => FromUnassociatedScaledVector4(source.ToScaledVector4());
-
-    /// <inheritdoc />
-    public static Bgra32P FromL8(L8 source) => FromUnassociatedScaledVector4(source.ToScaledVector4());
-
-    /// <inheritdoc />
-    public static Bgra32P FromL16(L16 source) => FromUnassociatedScaledVector4(source.ToScaledVector4());
-
-    /// <inheritdoc />
-    public static Bgra32P FromLa16(La16 source) => FromUnassociatedScaledVector4(source.ToScaledVector4());
-
-    /// <inheritdoc />
-    public static Bgra32P FromLa32(La32 source) => FromUnassociatedScaledVector4(source.ToScaledVector4());
-
-    /// <inheritdoc />
-    public static Bgra32P FromRgb24(Rgb24 source) => FromUnassociatedScaledVector4(source.ToScaledVector4());
-
-    /// <inheritdoc />
-    public static Bgra32P FromRgba32(Rgba32 source) => FromUnassociatedScaledVector4(source.ToScaledVector4());
-
-    /// <inheritdoc />
-    public static Bgra32P FromRgb48(Rgb48 source) => FromUnassociatedScaledVector4(source.ToScaledVector4());
-
-    /// <inheritdoc />
-    public static Bgra32P FromRgba64(Rgba64 source) => FromUnassociatedScaledVector4(source.ToScaledVector4());
+    public static PixelOperations<Bgra32P> CreatePixelOperations()
+        => new AssociatedBytePixelOperations<Bgra32P>();
 
     /// <inheritdoc />
     public override readonly bool Equals(object? obj) => obj is Bgra32P other && this.Equals(other);

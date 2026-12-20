@@ -21,6 +21,7 @@ internal sealed class LightingProcessor<TPixel> : ImageProcessor<TPixel>
     private const int BlockSize = 128;
 
     private readonly LightingProcessor definition;
+    private readonly LightingModel model;
 
     /// <summary>
     /// Initializes a new instance of the <see cref="LightingProcessor{TPixel}"/> class.
@@ -31,7 +32,13 @@ internal sealed class LightingProcessor<TPixel> : ImageProcessor<TPixel>
     /// <param name="sourceRectangle">The target rectangle to light.</param>
     public LightingProcessor(Configuration configuration, LightingProcessor definition, Image<TPixel> source, Rectangle sourceRectangle)
         : base(configuration, source, sourceRectangle)
-        => this.definition = definition;
+    {
+        this.definition = definition;
+
+        // The model and the output conversion must use the same RGB space.
+        // Resolve the light color once. All frames and row workers share the model.
+        this.model = configuration.Compand ? definition.Model.ToLinearRgb() : definition.Model;
+    }
 
     /// <inheritdoc />
     protected override void OnFrameApply(ImageFrame<TPixel> source)
@@ -60,14 +67,14 @@ internal sealed class LightingProcessor<TPixel> : ImageProcessor<TPixel>
             source.PixelBuffer,
             interest,
             this.definition.Light,
-            this.definition.Model,
+            this.model,
             this.definition.SurfaceScale);
 
         ParallelRowIterator.IterateRows<ShadeRowOperation, float>(this.Configuration, interest, in shadeOp);
     }
 
     /// <summary>
-    /// Extracts one normalized pixel component per row into the height-map buffer.
+    /// Extracts one normalized component from each source pixel into the height map.
     /// </summary>
     private readonly struct ExtractHeightRowOperation : IRowOperation<Vector4>
     {
@@ -112,10 +119,13 @@ internal sealed class LightingProcessor<TPixel> : ImageProcessor<TPixel>
             {
                 int chunkLength = Math.Min(span.Length, sourceRow.Length - offset);
                 Span<Vector4> chunkVectors = span[..chunkLength];
-                PixelOperations<TPixel>.Instance.ToUnassociatedScaledVector4(
+
+                // A color component supplies height independently of opacity. The alpha component can also supply height.
+                PixelOperations<TPixel>.Instance.ToVector4(
                     this.configuration,
                     sourceRow.Slice(offset, chunkLength),
-                    chunkVectors);
+                    chunkVectors,
+                    PixelVectorRepresentation.UnassociatedNormalized);
 
                 LightingOperators.ExtractHeightComponent(chunkVectors, this.component, heightRow.Slice(offset, chunkLength));
             }
@@ -216,10 +226,12 @@ internal sealed class LightingProcessor<TPixel> : ImageProcessor<TPixel>
                 this.light.GetLight(surfacePositions, lights);
                 this.model.Shade(normals, lights, shaded);
 
-                PixelOperations<TPixel>.Instance.FromAssociatedScaledVector4Destructive(
+                // The lighting model supplies associated RGB. The destination conversion accounts for the stored alpha representation.
+                PixelOperations<TPixel>.Instance.FromVector4(
                     this.configuration,
                     shaded,
-                    destinationRow.Slice(offset, chunkLength));
+                    destinationRow.Slice(offset, chunkLength),
+                    PixelVectorRepresentation.AssociatedNormalized);
             }
         }
     }

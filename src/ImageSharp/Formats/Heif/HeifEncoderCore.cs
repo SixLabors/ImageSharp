@@ -78,7 +78,7 @@ internal sealed partial class HeifEncoderCore
     private const byte LargeGridDimensionsFlag = 1;
 
     /// <summary>
-    /// The global configuration.
+    /// The configuration for stored samples.
     /// </summary>
     private readonly Configuration configuration;
 

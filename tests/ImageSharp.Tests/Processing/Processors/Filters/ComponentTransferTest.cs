@@ -282,8 +282,8 @@ public class ComponentTransferTest
 
         ImageComparer.Exact.VerifySimilarity(expected, actual);
 
-        using Image<RgbaVector> constantActual = new(19, 1, new RgbaVector(0F, 0.5F, 0.25F, 1F));
-        using Image<RgbaVector> constantExpected = new(19, 1, new RgbaVector(0.3F, 0.75F, 0.2F, 0.6F));
+        using Image<RgbaVector> constantActual = new(19, 1, new RgbaVector { R = 0F, G = 0.5F, B = 0.25F, A = 1F });
+        using Image<RgbaVector> constantExpected = new(19, 1, new RgbaVector { R = 0.3F, G = 0.75F, B = 0.2F, A = 0.6F });
 
         constantActual.Mutate(x => x.ComponentTransfer(
             new GammaComponentTransferFunction(0F, -2F, 0.3F),
@@ -325,7 +325,11 @@ public class ComponentTransferTest
         // Straight (170, 0, 0, 128) packs to premultiplied (85, 0, 0, 128).
         // Unassociated R = 85 / 128 < 2/3 selects 0.5 from discrete(0, 0.5, 1). Inverted alpha is 127/255.
         using Image<Rgba32P> actual = provider.GetImage();
-        Rgba32P expectedPixel = Rgba32P.FromUnassociatedScaledVector4(new Vector4(0.5F, 0F, 0F, 127F / 255F));
+        Rgba32P expectedPixel = PixelOperations<Rgba32P>.Instance.FromVector4(
+            Configuration.Default,
+            new Vector4(0.5F, 0F, 0F, 127F / 255F),
+            PixelVectorRepresentation.UnassociatedNormalized);
+
         using Image<Rgba32P> expected = new(actual.Width, actual.Height, expectedPixel);
 
         actual.Mutate(x => x.ComponentTransfer(
@@ -415,7 +419,10 @@ public class ComponentTransferTest
                 float eb = (0.5F * b) + 0.2F;
                 float ea = a < (1F / 3F) ? 0.2F : a < (2F / 3F) ? 0.5F : 0.8F;
 
-                expected[x, y] = Rgba32.FromScaledVector4(new Vector4(er, eg, eb, ea));
+                expected[x, y] = PixelOperations<Rgba32>.Instance.FromVector4(
+                    Configuration.Default,
+                    new Vector4(er, eg, eb, ea),
+                    PixelVectorRepresentation.Normalized);
             }
         }
 
@@ -452,7 +459,7 @@ public class ComponentTransferTest
                 for (int x = 0; x < expectedMixed.Width; x++)
                 {
                     RgbaVector p = expectedMixed[x, y];
-                    expectedMixed[x, y] = new RgbaVector(p.R * 2F, p.G, p.B, p.A);
+                    expectedMixed[x, y] = new RgbaVector { R = p.R * 2F, G = p.G, B = p.B, A = p.A };
                 }
             }
 
@@ -478,7 +485,10 @@ public class ComponentTransferTest
                 float eb = ((1F - clampedB) * -5F) + (clampedB * 5F);
                 float ea = Math.Clamp(s.A, 0F, 1F) < 0.5F ? 0.25F : 0.75F;
 
-                Assert.Equal(new Vector4(er, eg, eb, ea), hdr[x, y].ToVector4(), FloatComparer);
+                Assert.Equal(
+                    new Vector4(er, eg, eb, ea),
+                    PixelOperations<RgbaVector>.Instance.ToVector4(Configuration.Default, hdr[x, y], PixelVectorRepresentation.Native),
+                    FloatComparer);
             }
         }
     }

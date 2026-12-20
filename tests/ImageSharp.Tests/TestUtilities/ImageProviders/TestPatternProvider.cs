@@ -160,15 +160,26 @@ public abstract partial class TestImageProvider<TPixel> : IXunitSerializable
 
             // Round-trip the primaries through TPixel so this fixture still demonstrates the format's color quantization, while
             // keeping the working vectors unassociated because the loop replaces alpha independently of RGB.
-            Vector4 red = Color.Red.ToPixel<TPixel>().ToUnassociatedScaledVector4();
-            Vector4 green = Color.Green.ToPixel<TPixel>().ToUnassociatedScaledVector4();
-            Vector4 blue = Color.Blue.ToPixel<TPixel>().ToUnassociatedScaledVector4();
+            Vector4 red = PixelOperations<TPixel>.Instance.ToVector4(
+                Configuration.Default,
+                Color.Red.ToPixel<TPixel>(),
+                PixelVectorRepresentation.UnassociatedNormalized);
+
+            Vector4 green = PixelOperations<TPixel>.Instance.ToVector4(
+                Configuration.Default,
+                Color.Green.ToPixel<TPixel>(),
+                PixelVectorRepresentation.UnassociatedNormalized);
+
+            Vector4 blue = PixelOperations<TPixel>.Instance.ToVector4(
+                Configuration.Default,
+                Color.Blue.ToPixel<TPixel>(),
+                PixelVectorRepresentation.UnassociatedNormalized);
 
             for (int x = left; x < right; x++)
             {
                 blue.W = red.W = green.W = x / (float)right;
 
-                TPixel c = TPixel.FromUnassociatedScaledVector4(red);
+                TPixel c = PixelOperations<TPixel>.Instance.FromVector4(Configuration.Default, red, PixelVectorRepresentation.UnassociatedNormalized);
                 int topBand = top;
                 for (int y = topBand; y < top + height; y++)
                 {
@@ -176,14 +187,14 @@ public abstract partial class TestImageProvider<TPixel> : IXunitSerializable
                 }
 
                 topBand += height;
-                c = TPixel.FromUnassociatedScaledVector4(green);
+                c = PixelOperations<TPixel>.Instance.FromVector4(Configuration.Default, green, PixelVectorRepresentation.UnassociatedNormalized);
                 for (int y = topBand; y < topBand + height; y++)
                 {
                     pixels[x, y] = c;
                 }
 
                 topBand += height;
-                c = TPixel.FromUnassociatedScaledVector4(blue);
+                c = PixelOperations<TPixel>.Instance.FromVector4(Configuration.Default, blue, PixelVectorRepresentation.UnassociatedNormalized);
                 for (int y = topBand; y < bottom; y++)
                 {
                     pixels[x, y] = c;
@@ -212,7 +223,7 @@ public abstract partial class TestImageProvider<TPixel> : IXunitSerializable
                 for (int y = top; y < bottom; y++)
                 {
                     t.PackedValue += stepsPerPixel;
-                    pixels[x, y] = TPixel.FromRgba32(t);
+                    pixels[x, y] = PixelOperations<TPixel>.Instance.From(Configuration.Default, t);
                 }
             }
         }

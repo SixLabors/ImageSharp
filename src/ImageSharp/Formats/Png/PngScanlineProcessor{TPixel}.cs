@@ -16,14 +16,13 @@ namespace SixLabors.ImageSharp.Formats.Png;
 /// </summary>
 /// <remarks>
 /// <para>
-/// The processor holds the state that each row of a frame shares. This state is the sample layout, the transparent
-/// color, a pixel table for palette and low bit depth samples, and the 16-bit sample buffer. Thus each row is one bulk
-/// conversion with no per-row setup and no per-pixel color conversion.
+/// Each row uses the same sample layout, transparent color and conversion buffers.
+/// The processor compares a tRNS color with the original samples before it converts the pixels.
+/// A conversion to a lower precision can make two distinct colors equal.
 /// </para>
 /// <para>
-/// Palette samples, gray samples of 1, 2 and 4 bits, and 8-bit gray samples with a tRNS color are table loads. The
-/// table has one entry for each value that a sample can have, so <see cref="PaletteExpander"/> needs no bounds check.
-/// The other layouts convert through <see cref="PixelOperations{TPixel}"/>.
+/// Palette images and 1-, 2- and 4-bit grayscale images use a table. An 8-bit grayscale image with a tRNS color also uses this table.
+/// Each possible sample value has an entry. Other layouts use <see cref="PixelOperations{TPixel}"/>.
 /// </para>
 /// <para>
 /// 16-bit samples are big-endian. See PNG Third Edition, section 7.1 "Integers and byte order":
@@ -56,7 +55,7 @@ internal readonly struct PngScanlineProcessor<TPixel> : IDisposable
     /// <summary>
     /// Initializes a new instance of the <see cref="PngScanlineProcessor{TPixel}"/> struct.
     /// </summary>
-    /// <param name="configuration">The configuration of the decode.</param>
+    /// <param name="configuration">The configuration for stored PNG samples.</param>
     /// <param name="colorType">The color type of the image.</param>
     /// <param name="bitDepth">The bit depth of one sample: 1, 2, 4, 8 or 16.</param>
     /// <param name="width">The pixel count of the widest row of the frame.</param>
@@ -80,16 +79,16 @@ internal readonly struct PngScanlineProcessor<TPixel> : IDisposable
         {
             Color color = transparentColor.Value;
             this.hasTransparentColor = true;
-            this.transparentRgb24 = color.ToPixel<Rgb24>();
-            this.transparentRgb48 = color.ToPixel<Rgb48>();
-            this.transparentL16 = color.ToPixel<L16>().PackedValue;
+            this.transparentRgb24 = color.ToPixel<Rgb24>(this.configuration);
+            this.transparentRgb48 = color.ToPixel<Rgb48>(this.configuration);
+            this.transparentL16 = color.ToPixel<L16>(this.configuration).PackedValue;
         }
 
         if (colorType is PngColorType.Palette)
         {
             // The decoder rejects a palette image without a palette before it creates the processor.
             Debug.Assert(palette.HasValue, "A palette image has a palette.");
-            this.table = CreatePaletteTable(allocator, palette.Value.Span, bitDepth);
+            this.table = CreatePaletteTable(this.configuration, palette.Value.Span, bitDepth);
         }
         else if (colorType is PngColorType.Grayscale && (bitDepth < 8 || (bitDepth == 8 && this.hasTransparentColor)))
         {
@@ -120,8 +119,7 @@ internal readonly struct PngScanlineProcessor<TPixel> : IDisposable
         int count = destination.Length;
         PixelOperations<TPixel> operations = PixelOperations<TPixel>.Instance;
 
-        // The constructor creates the table for palette rows, gray rows of fewer than 8 bits, and 8-bit gray rows
-        // with a tRNS color. Thus a table selects the table load.
+        // Each table entry already contains the destination pixel and its alpha.
         if (this.table is not null)
         {
             PaletteExpander.Expand(scanline, this.bitDepth, this.table.GetSpan(), destination);
@@ -139,7 +137,7 @@ internal readonly struct PngScanlineProcessor<TPixel> : IDisposable
                     break;
 
                 case PngColorType.GrayscaleWithAlpha:
-                    operations.FromLa32(this.configuration, MemoryMarshal.Cast<ushort, La32>(ReadSamples(scanline, buffer[..(count * 2)])), destination);
+                    operations.From(this.configuration, MemoryMarshal.Cast<ushort, La32>(ReadSamples(scanline, buffer[..(count * 2)])), destination);
                     break;
 
                 case PngColorType.Rgb:
@@ -147,7 +145,7 @@ internal readonly struct PngScanlineProcessor<TPixel> : IDisposable
                     break;
 
                 default:
-                    operations.FromRgba64(this.configuration, MemoryMarshal.Cast<ushort, Rgba64>(ReadSamples(scanline, buffer[..(count * 4)])), destination);
+                    operations.From(this.configuration, MemoryMarshal.Cast<ushort, Rgba64>(ReadSamples(scanline, buffer[..(count * 4)])), destination);
                     break;
             }
 
@@ -159,11 +157,11 @@ internal readonly struct PngScanlineProcessor<TPixel> : IDisposable
         switch (this.colorType)
         {
             case PngColorType.Grayscale:
-                operations.FromL8(this.configuration, MemoryMarshal.Cast<byte, L8>(scanline[..count]), destination);
+                operations.From(this.configuration, MemoryMarshal.Cast<byte, L8>(scanline[..count]), destination);
                 break;
 
             case PngColorType.GrayscaleWithAlpha:
-                operations.FromLa16(this.configuration, MemoryMarshal.Cast<byte, La16>(scanline[..(count * 2)]), destination);
+                operations.From(this.configuration, MemoryMarshal.Cast<byte, La16>(scanline[..(count * 2)]), destination);
                 break;
 
             case PngColorType.Rgb:
@@ -171,7 +169,7 @@ internal readonly struct PngScanlineProcessor<TPixel> : IDisposable
                 break;
 
             default:
-                operations.FromRgba32Bytes(this.configuration, scanline[..(count * 4)], destination, count);
+                operations.From(this.configuration, MemoryMarshal.Cast<byte, Rgba32>(scanline[..(count * 4)]), destination);
                 break;
         }
     }
@@ -227,19 +225,19 @@ internal readonly struct PngScanlineProcessor<TPixel> : IDisposable
     /// <summary>
     /// Creates the palette table. It has one entry for each index that <paramref name="bitDepth"/> bits can hold.
     /// </summary>
-    /// <param name="allocator">The memory allocator.</param>
+    /// <param name="configuration">The configuration for the stored palette.</param>
     /// <param name="palette">The palette of the image. It has at least one entry.</param>
     /// <param name="bitDepth">The bit depth of one index: 1, 2, 4 or 8.</param>
     /// <returns>The table.</returns>
-    private static IMemoryOwner<TPixel> CreatePaletteTable(MemoryAllocator allocator, ReadOnlySpan<Color> palette, int bitDepth)
+    private static IMemoryOwner<TPixel> CreatePaletteTable(Configuration configuration, ReadOnlySpan<Color> palette, int bitDepth)
     {
-        IMemoryOwner<TPixel> owner = allocator.Allocate<TPixel>(1 << bitDepth);
+        IMemoryOwner<TPixel> owner = configuration.MemoryAllocator.Allocate<TPixel>(1 << bitDepth);
         Span<TPixel> table = owner.GetSpan();
 
         // ICC-converted palette colors can exceed 8-bit precision. Each entry converts only to the destination
         // pixel format, so each pixel gets the same value as a conversion of its own palette color.
         int count = Math.Min(palette.Length, table.Length);
-        Color.ToPixel(palette[..count], table);
+        Color.ToPixel(palette[..count], table, configuration);
 
         // An index past the palette selects the last palette color, as the decode did before it used a table.
         table[count..].Fill(table[count - 1]);
@@ -261,20 +259,21 @@ internal readonly struct PngScanlineProcessor<TPixel> : IDisposable
         // The factor is 255, 85, 17 or 1 for 1, 2, 4 or 8 bits. The decoder gives the tRNS key the same factor, so the key
         // is already the color of its sample.
         int scale = 255 / (table.Length - 1);
+        PixelOperations<TPixel> operations = PixelOperations<TPixel>.Instance;
         if (transparentColor is null)
         {
             for (int i = 0; i < table.Length; i++)
             {
-                table[i] = TPixel.FromL8(new L8((byte)(i * scale)));
+                table[i] = operations.From(this.configuration, new L8((byte)(i * scale)));
             }
         }
         else
         {
-            byte transparent = transparentColor.Value.ToPixel<L8>().PackedValue;
+            byte transparent = transparentColor.Value.ToPixel<L8>(this.configuration).PackedValue;
             for (int i = 0; i < table.Length; i++)
             {
                 byte luminance = (byte)(i * scale);
-                table[i] = TPixel.FromLa16(new La16(luminance, luminance == transparent ? byte.MinValue : byte.MaxValue));
+                table[i] = operations.From(this.configuration, new La16(luminance, luminance == transparent ? byte.MinValue : byte.MaxValue));
             }
         }
 
@@ -315,16 +314,17 @@ internal readonly struct PngScanlineProcessor<TPixel> : IDisposable
     {
         if (!this.hasTransparentColor)
         {
-            PixelOperations<TPixel>.Instance.FromL16(this.configuration, MemoryMarshal.Cast<ushort, L16>(samples), destination);
+            PixelOperations<TPixel>.Instance.From(this.configuration, MemoryMarshal.Cast<ushort, L16>(samples), destination);
             return;
         }
 
         // A pixel with the tRNS value is transparent. Each other pixel is opaque.
         ushort transparent = this.transparentL16;
+        PixelOperations<TPixel> operations = PixelOperations<TPixel>.Instance;
         for (int x = 0; x < destination.Length; x++)
         {
             ushort luminance = samples[x];
-            destination[x] = TPixel.FromLa32(new La32(luminance, luminance == transparent ? ushort.MinValue : ushort.MaxValue));
+            destination[x] = operations.From(this.configuration, new La32(luminance, luminance == transparent ? ushort.MinValue : ushort.MaxValue));
         }
     }
 
@@ -337,17 +337,23 @@ internal readonly struct PngScanlineProcessor<TPixel> : IDisposable
     {
         if (!this.hasTransparentColor)
         {
-            PixelOperations<TPixel>.Instance.FromRgb24Bytes(this.configuration, scanline, destination, destination.Length);
+            PixelOperations<TPixel>.Instance.From(
+                this.configuration,
+                MemoryMarshal.Cast<byte, Rgb24>(scanline)[..destination.Length],
+                destination);
+
             return;
         }
 
         // A pixel with the tRNS color is transparent. Each other pixel is opaque.
         ReadOnlySpan<Rgb24> pixels = MemoryMarshal.Cast<byte, Rgb24>(scanline);
         Rgb24 transparent = this.transparentRgb24;
+        PixelOperations<TPixel> operations = PixelOperations<TPixel>.Instance;
         for (int x = 0; x < destination.Length; x++)
         {
             Rgb24 rgb = pixels[x];
-            destination[x] = TPixel.FromRgba32(new Rgba32(rgb.R, rgb.G, rgb.B, rgb.Equals(transparent) ? byte.MinValue : byte.MaxValue));
+            byte alpha = rgb.Equals(transparent) ? byte.MinValue : byte.MaxValue;
+            destination[x] = operations.From(this.configuration, new Rgba32(rgb.R, rgb.G, rgb.B, alpha));
         }
     }
 
@@ -361,16 +367,19 @@ internal readonly struct PngScanlineProcessor<TPixel> : IDisposable
         ReadOnlySpan<Rgb48> pixels = MemoryMarshal.Cast<ushort, Rgb48>(samples);
         if (!this.hasTransparentColor)
         {
-            PixelOperations<TPixel>.Instance.FromRgb48(this.configuration, pixels, destination);
+            PixelOperations<TPixel>.Instance.From(this.configuration, pixels, destination);
             return;
         }
 
         // A pixel with the tRNS color is transparent. Each other pixel is opaque.
         Rgb48 transparent = this.transparentRgb48;
+        PixelOperations<TPixel> operations = PixelOperations<TPixel>.Instance;
         for (int x = 0; x < destination.Length; x++)
         {
             Rgb48 rgb = pixels[x];
-            destination[x] = TPixel.FromRgba64(new Rgba64(rgb.R, rgb.G, rgb.B, rgb.Equals(transparent) ? ushort.MinValue : ushort.MaxValue));
+            destination[x] = operations.From(
+                this.configuration,
+                new Rgba64(rgb.R, rgb.G, rgb.B, rgb.Equals(transparent) ? ushort.MinValue : ushort.MaxValue));
         }
     }
 }

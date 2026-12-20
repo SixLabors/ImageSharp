@@ -27,10 +27,9 @@ internal class WhiteIsZero8TiffColor<TPixel> : TiffBaseColorDecoder<TPixel>
     /// <inheritdoc/>
     public override void Decode(ReadOnlySpan<byte> data, Buffer2D<TPixel> pixels, int left, int top, int width, int height)
     {
-        // WhiteIsZero stores white as 0 and black as 255; complementing each byte produces ordinary L8 samples.
-        // Sixty-four bytes allow a full Vector512 operation, two Vector256 operations, or four Vector128 operations.
-        // Reuse this block across rows without changing the source or renting a temporary row.
-        InlineArray64<byte> byteBuffer = default;
+        // WhiteIsZero stores white as 0 and black as 255. Invert the bytes to get L8 samples.
+        // Group several SIMD loads in each call to the pixel converter. Reuse the block across rows.
+        InlineArray256<byte> byteBuffer = default;
         Span<byte> inverted = byteBuffer;
         int offset = 0;
         Span<Vector4> vectors = this.GetColorBuffer(this.configuration, width, []);
@@ -45,14 +44,14 @@ internal class WhiteIsZero8TiffColor<TPixel> : TiffBaseColorDecoder<TPixel>
                 int count = Math.Min(inverted.Length, width - x);
 
                 // The shared operation selects the supported SIMD width and handles short tails and scalar hardware.
-                TensorPrimitives.OnesComplement<byte>(data.Slice(offset, count), inverted[..count]);
+                TensorPrimitives.OnesComplement(data.Slice(offset, count), inverted[..count]);
 
                 // The bulk pixel API owns destination packing and alpha. Only the initialized prefix reaches that API.
                 ReadOnlySpan<L8> samples = MemoryMarshal.Cast<byte, L8>(inverted[..count]);
 
                 if (!this.TryStoreColorPixels(this.configuration, samples, vectors, x))
                 {
-                    PixelOperations<TPixel>.Instance.FromL8Bytes(this.configuration, inverted[..count], pixelRow.Slice(x, count), count);
+                    PixelOperations<TPixel>.Instance.From(this.configuration, samples, pixelRow.Slice(x, count));
                 }
 
                 offset += count;

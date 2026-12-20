@@ -3,39 +3,21 @@
 
 using System.Numerics;
 using System.Runtime.CompilerServices;
+using SixLabors.ImageSharp.PixelFormats.Operations.BitPacked;
 
 namespace SixLabors.ImageSharp.PixelFormats;
 
 /// <summary>
 /// Packed pixel type containing four unsigned normalized values.
-/// The x, y, and z components use 5 bits, and the w component uses 1 bit.
+/// Blue, green and red each use 5 bits. Alpha uses 1 bit.
 /// </summary>
 /// <remarks>
-/// <see cref="ToVector4"/> and scaled vector conversions return all components in <c>[0, 1]</c>. The storage layout matches
+/// Native and normalized vector conversions return all components in
+/// <c>[0, 1]</c>. The storage layout matches
 /// <c>DXGI_FORMAT_B5G5R5A1_UNORM</c>.
 /// </remarks>
-public partial struct Bgra5551 : IPixel<Bgra5551>, IPackedVector<ushort>
+public partial struct Bgra5551 : IPixel<Bgra5551>, IPackedPixel<ushort>
 {
-    /// <summary>
-    /// Initializes a new instance of the <see cref="Bgra5551"/> struct.
-    /// </summary>
-    /// <param name="x">The x-component</param>
-    /// <param name="y">The y-component</param>
-    /// <param name="z">The z-component</param>
-    /// <param name="w">The w-component</param>
-    public Bgra5551(float x, float y, float z, float w)
-        : this(new Vector4(x, y, z, w))
-    {
-    }
-
-    /// <summary>
-    /// Initializes a new instance of the <see cref="Bgra5551"/> struct.
-    /// </summary>
-    /// <param name="vector">
-    /// The vector containing the components for the packed vector.
-    /// </param>
-    public Bgra5551(Vector4 vector) => this.PackedValue = Pack(vector);
-
     /// <summary>
     /// Initializes a new instance of the <see cref="Bgra5551"/> struct from its packed representation.
     /// </summary>
@@ -74,147 +56,20 @@ public partial struct Bgra5551 : IPixel<Bgra5551>, IPackedVector<ushort>
     public static bool operator !=(Bgra5551 left, Bgra5551 right) => !left.Equals(right);
 
     /// <inheritdoc />
-    public static Bgra5551 FromAbgr32P(Abgr32P source) => FromUnassociatedScaledVector4(source.ToUnassociatedScaledVector4());
-
-    /// <inheritdoc />
-    public static Bgra5551 FromArgb32P(Argb32P source) => FromUnassociatedScaledVector4(source.ToUnassociatedScaledVector4());
-
-    /// <inheritdoc />
-    public static Bgra5551 FromBgra32P(Bgra32P source) => FromUnassociatedScaledVector4(source.ToUnassociatedScaledVector4());
-
-    /// <inheritdoc />
-    public static Bgra5551 FromRgba32P(Rgba32P source) => FromUnassociatedScaledVector4(source.ToUnassociatedScaledVector4());
-
-    /// <inheritdoc />
-    public readonly Rgba32P ToRgba32P() => Rgba32P.FromUnassociatedScaledVector4(this.ToUnassociatedScaledVector4());
-
-    /// <inheritdoc />
-    [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    public readonly Rgba32 ToRgba32()
-    {
-        Unpack8(this.PackedValue, out uint r, out uint g, out uint b, out uint a);
-        return new Rgba32((byte)r, (byte)g, (byte)b, (byte)a);
-    }
-
-    /// <inheritdoc/>
-    [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    public readonly Vector4 ToScaledVector4() => this.ToVector4();
-
-    /// <inheritdoc />
-    [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    public readonly Vector4 ToVector4() => new(
-                    ((this.PackedValue >> 10) & 0x1F) / 31F,
-                    ((this.PackedValue >> 5) & 0x1F) / 31F,
-                    ((this.PackedValue >> 0) & 0x1F) / 31F,
-                    (this.PackedValue >> 15) & 0x01);
-
-    /// <inheritdoc />
     public static PixelTypeInfo GetPixelTypeInfo()
         => PixelTypeInfo.Create<Bgra5551>(
-            PixelComponentInfo.Create<Bgra5551>(4, 5, 5, 5, 1),
+            PixelComponentInfo.Create<Bgra5551>(
+                (PixelColorType.Blue, 5),
+                (PixelColorType.Green, 5),
+                (PixelColorType.Red, 5),
+                (PixelColorType.Alpha, 1)),
             PixelColorType.BGR | PixelColorType.Alpha,
             PixelColorRange.Sdr,
             PixelAlphaRepresentation.Unassociated);
 
     /// <inheritdoc />
-    public static PixelOperations<Bgra5551> CreatePixelOperations() => new PixelOperations();
-
-    /// <inheritdoc />
-    [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    public readonly Vector4 ToUnassociatedScaledVector4() => this.ToScaledVector4();
-
-    /// <inheritdoc />
-    [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    public readonly Vector4 ToAssociatedScaledVector4() => PixelOperations.ToAssociatedScaledVector4(this);
-
-    /// <inheritdoc />
-    [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    public readonly Vector4 ToUnassociatedVector4() => this.ToVector4();
-
-    /// <inheritdoc />
-    [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    public readonly Vector4 ToAssociatedVector4() => this.ToAssociatedScaledVector4();
-
-    /// <inheritdoc />
-    [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    public static Bgra5551 FromUnassociatedScaledVector4(Vector4 source) => FromScaledVector4(source);
-
-    /// <inheritdoc />
-    [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    public static Bgra5551 FromAssociatedScaledVector4(Vector4 source)
-        => PixelOperations.FromAssociatedScaledVector4(source);
-
-    /// <inheritdoc />
-    [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    public static Bgra5551 FromUnassociatedVector4(Vector4 source) => FromVector4(source);
-
-    /// <inheritdoc />
-    [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    public static Bgra5551 FromAssociatedVector4(Vector4 source) => FromAssociatedScaledVector4(source);
-
-    /// <inheritdoc/>
-    [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    public static Bgra5551 FromScaledVector4(Vector4 source) => FromVector4(source);
-
-    /// <inheritdoc />
-    [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    public static Bgra5551 FromVector4(Vector4 source) => new() { PackedValue = Pack(source) };
-
-    /// <inheritdoc />
-    [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    public static Bgra5551 FromAbgr32(Abgr32 source) => new(Pack8(source.R, source.G, source.B, source.A));
-
-    /// <inheritdoc />
-    [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    public static Bgra5551 FromArgb32(Argb32 source) => new(Pack8(source.R, source.G, source.B, source.A));
-
-    /// <inheritdoc />
-    [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    public static Bgra5551 FromBgra5551(Bgra5551 source) => source;
-
-    /// <inheritdoc />
-    [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    public static Bgra5551 FromBgr565(Bgr565 source) => FromRgba32(source.ToRgba32());
-
-    /// <inheritdoc />
-    [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    public static Bgra5551 FromBgr24(Bgr24 source) => new(Pack8(source.R, source.G, source.B, byte.MaxValue));
-
-    /// <inheritdoc />
-    [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    public static Bgra5551 FromBgra32(Bgra32 source) => new(Pack8(source.R, source.G, source.B, source.A));
-
-    /// <inheritdoc />
-    [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    public static Bgra5551 FromL8(L8 source) => new(Pack8(source.PackedValue, source.PackedValue, source.PackedValue, byte.MaxValue));
-
-    /// <inheritdoc />
-    [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    public static Bgra5551 FromL16(L16 source) => new(Pack16(source.PackedValue, source.PackedValue, source.PackedValue, ushort.MaxValue));
-
-    /// <inheritdoc />
-    [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    public static Bgra5551 FromLa16(La16 source) => new(Pack8(source.L, source.L, source.L, source.A));
-
-    /// <inheritdoc />
-    [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    public static Bgra5551 FromLa32(La32 source) => new(Pack16(source.L, source.L, source.L, source.A));
-
-    /// <inheritdoc />
-    [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    public static Bgra5551 FromRgb24(Rgb24 source) => new(Pack8(source.R, source.G, source.B, byte.MaxValue));
-
-    /// <inheritdoc />
-    [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    public static Bgra5551 FromRgba32(Rgba32 source) => new(Pack8(source.R, source.G, source.B, source.A));
-
-    /// <inheritdoc />
-    [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    public static Bgra5551 FromRgb48(Rgb48 source) => new(Pack16(source.R, source.G, source.B, ushort.MaxValue));
-
-    /// <inheritdoc />
-    [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    public static Bgra5551 FromRgba64(Rgba64 source) => new(Pack16(source.R, source.G, source.B, source.A));
+    public static PixelOperations<Bgra5551> CreatePixelOperations()
+        => new BitPackedUInt16PixelOperations<Bgra5551>();
 
     /// <inheritdoc />
     public override readonly bool Equals(object? obj) => obj is Bgra5551 other && this.Equals(other);
@@ -225,80 +80,14 @@ public partial struct Bgra5551 : IPixel<Bgra5551>, IPackedVector<ushort>
     /// <inheritdoc />
     public override readonly string ToString()
     {
-        Vector4 vector = this.ToVector4();
+        Vector4 vector = PixelOperations<Bgra5551>.Instance.ToVector4WithoutCompanding(
+            Configuration.Default,
+            this,
+            PixelVectorRepresentation.Native);
+
         return FormattableString.Invariant($"Bgra5551({vector.Z:#0.##}, {vector.Y:#0.##}, {vector.X:#0.##}, {vector.W:#0.##})");
     }
 
     /// <inheritdoc />
     public override readonly int GetHashCode() => this.PackedValue.GetHashCode();
-
-    /// <summary>
-    /// Packs 8-bit channel values to the 5-5-5-1 layout.
-    /// </summary>
-    /// <remarks>
-    /// Each color is <c>round(c * 31 / 255)</c> and alpha is <c>round(a / 255)</c>, the same values as
-    /// <see cref="Pack(Vector4)"/>. <see cref="ColorNumerics.ScaleUnorm(uint, uint, uint)"/> explains the rounding.
-    /// <c>a &gt;&gt; 7</c> is 1 for 128 or more.
-    /// </remarks>
-    /// <param name="r">The red value.</param>
-    /// <param name="g">The green value.</param>
-    /// <param name="b">The blue value.</param>
-    /// <param name="a">The alpha value.</param>
-    /// <returns>The packed value: blue in bits 0..4, green in bits 5..9, red in bits 10..14 and alpha in bit 15.</returns>
-    [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    private static ushort Pack8(uint r, uint g, uint b, uint a)
-        => (ushort)((ColorNumerics.ScaleUnorm(r, 255, 31) << 10)
-            | (ColorNumerics.ScaleUnorm(g, 255, 31) << 5)
-            | ColorNumerics.ScaleUnorm(b, 255, 31)
-            | ((a >> 7) << 15));
-
-    /// <summary>
-    /// Packs 16-bit channel values to the 5-5-5-1 layout.
-    /// </summary>
-    /// <remarks>
-    /// Each color is <c>round(c * 31 / 65535)</c> and alpha is <c>round(a / 65535)</c>, as in
-    /// <see cref="Pack8(uint, uint, uint, uint)"/>. <c>a &gt;&gt; 15</c> is 1 for 32768 or more.
-    /// </remarks>
-    /// <param name="r">The red value.</param>
-    /// <param name="g">The green value.</param>
-    /// <param name="b">The blue value.</param>
-    /// <param name="a">The alpha value.</param>
-    /// <returns>The packed value: blue in bits 0..4, green in bits 5..9, red in bits 10..14 and alpha in bit 15.</returns>
-    [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    private static ushort Pack16(uint r, uint g, uint b, uint a)
-        => (ushort)((ColorNumerics.ScaleUnorm(r, 65535, 31) << 10)
-            | (ColorNumerics.ScaleUnorm(g, 65535, 31) << 5)
-            | ColorNumerics.ScaleUnorm(b, 65535, 31)
-            | ((a >> 15) << 15));
-
-    /// <summary>
-    /// Unpacks the 5-5-5-1 layout to 8-bit channel values.
-    /// </summary>
-    /// <remarks>
-    /// Each color is <c>round(c * 255 / 31)</c> and alpha is 0 or 255, the byte values of <see cref="ToVector4"/>.
-    /// </remarks>
-    /// <param name="packed">The packed value: blue in bits 0..4, green in bits 5..9, red in bits 10..14 and alpha in bit 15.</param>
-    /// <param name="r">The red value.</param>
-    /// <param name="g">The green value.</param>
-    /// <param name="b">The blue value.</param>
-    /// <param name="a">The alpha value.</param>
-    [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    private static void Unpack8(uint packed, out uint r, out uint g, out uint b, out uint a)
-    {
-        r = ColorNumerics.ScaleUnorm((packed >> 10) & 0x1F, 31, 255);
-        g = ColorNumerics.ScaleUnorm((packed >> 5) & 0x1F, 31, 255);
-        b = ColorNumerics.ScaleUnorm(packed & 0x1F, 31, 255);
-        a = ((packed >> 15) & 1) * 255;
-    }
-
-    [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    private static ushort Pack(Vector4 vector)
-    {
-        vector = ColorNumerics.ClampToFinite(vector, Vector4.Zero, Vector4.One);
-        return (ushort)(
-               (((int)Math.Round(vector.X * 31F) & 0x1F) << 10)
-               | (((int)Math.Round(vector.Y * 31F) & 0x1F) << 5)
-               | (((int)Math.Round(vector.Z * 31F) & 0x1F) << 0)
-               | (((int)Math.Round(vector.W) & 0x1) << 15));
-    }
 }

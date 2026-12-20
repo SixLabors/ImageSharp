@@ -1,10 +1,8 @@
 // Copyright (c) Six Labors.
 // Licensed under the Six Labors Split License.
 
-using System;
 using System.Numerics;
 using SixLabors.ImageSharp.PixelFormats;
-using Xunit;
 
 namespace SixLabors.ImageSharp.Tests.PixelFormats.PixelBlenders;
 
@@ -73,17 +71,22 @@ public sealed class ArithmeticPixelBlenderTests
     {
         PixelBlender<RgbaVector> blender = PixelBlenders<RgbaVector>.GetArithmeticPixelBlender(0F, 2F, 2F, 0F);
 
-        RgbaVector background = new(0.8F, 0.4F, 0.2F, 0.75F);
-        RgbaVector source = new(0.9F, 0.6F, 0.3F, 0.75F);
+        RgbaVector background = new() { R = 0.8F, G = 0.4F, B = 0.2F, A = 0.75F };
+        RgbaVector source = new() { R = 0.9F, G = 0.6F, B = 0.3F, A = 0.75F };
 
         RgbaVector actual = blender.Blend(background, source, 1F);
 
         // Premultiplied RGB exceeds 1.0 and alpha sums to 3.0 -> alpha clamps to 1.0 while HDR RGB stays unclamped.
-        Vector4 expectedPremul = (2F * Premultiply(source.ToVector4())) + (2F * Premultiply(background.ToVector4()));
+        Vector4 expectedPremul = (2F * Premultiply(PixelOperations<RgbaVector>.Instance.ToVector4(
+            Configuration.Default, source, PixelVectorRepresentation.Native))) + (2F * Premultiply(PixelOperations<RgbaVector>.Instance.ToVector4(
+                Configuration.Default,
+                background,
+                PixelVectorRepresentation.Native)));
+
         expectedPremul.W = Math.Clamp(expectedPremul.W, 0F, 1F);
         Vector4 expected = Unpremultiply(expectedPremul);
 
-        AssertVector4Equal(expected, actual.ToVector4(), 1E-5F);
+        AssertVector4Equal(expected, PixelOperations<RgbaVector>.Instance.ToVector4(Configuration.Default, actual, PixelVectorRepresentation.Native), 1E-5F);
     }
 
     [Fact]
@@ -91,8 +94,8 @@ public sealed class ArithmeticPixelBlenderTests
     {
         PixelBlender<RgbaVector> blender = PixelBlenders<RgbaVector>.GetArithmeticPixelBlender(0F, -1F, 0F, 0F);
 
-        RgbaVector background = new(0.5F, 0.5F, 0.5F, 0.5F);
-        RgbaVector source = new(0.5F, 0.5F, 0.5F, 0.5F);
+        RgbaVector background = new() { R = 0.5F, G = 0.5F, B = 0.5F, A = 0.5F };
+        RgbaVector source = new() { R = 0.5F, G = 0.5F, B = 0.5F, A = 0.5F };
 
         RgbaVector actual = blender.Blend(background, source, 1F);
 
@@ -124,12 +127,12 @@ public sealed class ArithmeticPixelBlenderTests
         foreach (Vector4 bgStraight in backgrounds)
         {
             TPixel bg = FromStraight<TPixel>(bgStraight, isAssociated);
-            Vector4 bgPremul = bg.ToAssociatedScaledVector4();
+            Vector4 bgPremul = PixelOperations<TPixel>.Instance.ToVector4(Configuration.Default, bg, PixelVectorRepresentation.AssociatedNormalized);
 
             foreach (Vector4 srcStraight in sources)
             {
                 TPixel src = FromStraight<TPixel>(srcStraight, isAssociated);
-                Vector4 srcPremul = src.ToAssociatedScaledVector4();
+                Vector4 srcPremul = PixelOperations<TPixel>.Instance.ToVector4(Configuration.Default, src, PixelVectorRepresentation.AssociatedNormalized);
 
                 foreach (float amount in amounts)
                 {
@@ -137,7 +140,10 @@ public sealed class ArithmeticPixelBlenderTests
                     Vector4 expectedPremul = EvaluateReference(bgPremul, srcPremul, amount, k1, k2, k3, k4);
                     TPixel expected = PackFromPremultiplied<TPixel>(expectedPremul, isAssociated);
 
-                    AssertVector4Equal(expected.ToAssociatedScaledVector4(), actual.ToAssociatedScaledVector4(), tolerance);
+                    AssertVector4Equal(
+                        PixelOperations<TPixel>.Instance.ToVector4(Configuration.Default, expected, PixelVectorRepresentation.AssociatedNormalized),
+                        PixelOperations<TPixel>.Instance.ToVector4(Configuration.Default, actual, PixelVectorRepresentation.AssociatedNormalized),
+                        tolerance);
                 }
             }
         }
@@ -146,13 +152,13 @@ public sealed class ArithmeticPixelBlenderTests
     private static void VerifyAllRowOverloads<TPixel>(int length, float tolerance)
         where TPixel : unmanaged, IPixel<TPixel>
     {
-        const float K1 = 0.5F;
-        const float K2 = 0.6F;
-        const float K3 = 0.4F;
-        const float K4 = 0.05F;
-        const float ScalarAmount = 0.75F;
+        const float k1 = 0.5F;
+        const float k2 = 0.6F;
+        const float k3 = 0.4F;
+        const float k4 = 0.05F;
+        const float scalarAmount = 0.75F;
 
-        PixelBlender<TPixel> blender = PixelBlenders<TPixel>.GetArithmeticPixelBlender(K1, K2, K3, K4);
+        PixelBlender<TPixel> blender = PixelBlenders<TPixel>.GetArithmeticPixelBlender(k1, k2, k3, k4);
         bool isAssociated = TPixel.GetPixelTypeInfo().AlphaRepresentation == PixelAlphaRepresentation.Associated;
 
         TPixel[] background = new TPixel[length];
@@ -173,19 +179,25 @@ public sealed class ArithmeticPixelBlenderTests
         TPixel[] destination = new TPixel[length];
 
         // 1. Span source + scalar amount.
-        blender.Blend(Configuration, destination, background, source, ScalarAmount);
+        blender.Blend(Configuration, destination, background, source, scalarAmount);
         for (int i = 0; i < length; i++)
         {
-            TPixel expected = blender.Blend(background[i], source[i], ScalarAmount);
-            AssertVector4Equal(expected.ToAssociatedScaledVector4(), destination[i].ToAssociatedScaledVector4(), tolerance);
+            TPixel expected = blender.Blend(background[i], source[i], scalarAmount);
+            AssertVector4Equal(
+                PixelOperations<TPixel>.Instance.ToVector4(Configuration.Default, expected, PixelVectorRepresentation.AssociatedNormalized),
+                PixelOperations<TPixel>.Instance.ToVector4(Configuration.Default, destination[i], PixelVectorRepresentation.AssociatedNormalized),
+                tolerance);
         }
 
         // 2. Constant source + scalar amount.
-        blender.Blend(Configuration, destination, background, constantSource, ScalarAmount);
+        blender.Blend(Configuration, destination, background, constantSource, scalarAmount);
         for (int i = 0; i < length; i++)
         {
-            TPixel expected = blender.Blend(background[i], constantSource, ScalarAmount);
-            AssertVector4Equal(expected.ToAssociatedScaledVector4(), destination[i].ToAssociatedScaledVector4(), tolerance);
+            TPixel expected = blender.Blend(background[i], constantSource, scalarAmount);
+            AssertVector4Equal(
+                PixelOperations<TPixel>.Instance.ToVector4(Configuration.Default, expected, PixelVectorRepresentation.AssociatedNormalized),
+                PixelOperations<TPixel>.Instance.ToVector4(Configuration.Default, destination[i], PixelVectorRepresentation.AssociatedNormalized),
+                tolerance);
         }
 
         // 3. Span source + span amount.
@@ -193,7 +205,10 @@ public sealed class ArithmeticPixelBlenderTests
         for (int i = 0; i < length; i++)
         {
             TPixel expected = blender.Blend(background[i], source[i], amounts[i]);
-            AssertVector4Equal(expected.ToAssociatedScaledVector4(), destination[i].ToAssociatedScaledVector4(), tolerance);
+            AssertVector4Equal(
+                PixelOperations<TPixel>.Instance.ToVector4(Configuration.Default, expected, PixelVectorRepresentation.AssociatedNormalized),
+                PixelOperations<TPixel>.Instance.ToVector4(Configuration.Default, destination[i], PixelVectorRepresentation.AssociatedNormalized),
+                tolerance);
         }
 
         // 4. Constant source + span amount.
@@ -201,61 +216,111 @@ public sealed class ArithmeticPixelBlenderTests
         for (int i = 0; i < length; i++)
         {
             TPixel expected = blender.Blend(background[i], constantSource, amounts[i]);
-            AssertVector4Equal(expected.ToAssociatedScaledVector4(), destination[i].ToAssociatedScaledVector4(), tolerance);
+            AssertVector4Equal(
+                PixelOperations<TPixel>.Instance.ToVector4(Configuration.Default, expected, PixelVectorRepresentation.AssociatedNormalized),
+                PixelOperations<TPixel>.Instance.ToVector4(Configuration.Default, destination[i], PixelVectorRepresentation.AssociatedNormalized),
+                tolerance);
         }
 
         // 5. Span source + scalar amount + coverage.
-        blender.BlendWithCoverage(Configuration, destination, background, source, ScalarAmount, coverage);
+        blender.BlendWithCoverage(Configuration, destination, background, source, scalarAmount, coverage);
         for (int i = 0; i < length; i++)
         {
-            Vector4 bgPremul = background[i].ToAssociatedScaledVector4();
-            Vector4 blended = EvaluateReference(bgPremul, source[i].ToAssociatedScaledVector4(), ScalarAmount, K1, K2, K3, K4);
+            Vector4 bgPremul = PixelOperations<TPixel>.Instance.ToVector4(Configuration.Default, background[i], PixelVectorRepresentation.AssociatedNormalized);
+            Vector4 blended = EvaluateReference(
+                bgPremul,
+                PixelOperations<TPixel>.Instance.ToVector4(Configuration.Default, source[i], PixelVectorRepresentation.AssociatedNormalized),
+                scalarAmount,
+                k1,
+                k2,
+                k3,
+                k4);
+
             TPixel expected = PackFromPremultiplied<TPixel>(Vector4.Lerp(bgPremul, blended, coverage[i]), isAssociated);
-            AssertVector4Equal(expected.ToAssociatedScaledVector4(), destination[i].ToAssociatedScaledVector4(), tolerance);
+            AssertVector4Equal(
+                PixelOperations<TPixel>.Instance.ToVector4(Configuration.Default, expected, PixelVectorRepresentation.AssociatedNormalized),
+                PixelOperations<TPixel>.Instance.ToVector4(Configuration.Default, destination[i], PixelVectorRepresentation.AssociatedNormalized),
+                tolerance);
         }
 
         // 6. Constant source + scalar amount + coverage.
-        blender.BlendWithCoverage(Configuration, destination, background, constantSource, ScalarAmount, coverage);
+        blender.BlendWithCoverage(Configuration, destination, background, constantSource, scalarAmount, coverage);
         for (int i = 0; i < length; i++)
         {
-            Vector4 bgPremul = background[i].ToAssociatedScaledVector4();
-            Vector4 blended = EvaluateReference(bgPremul, constantSource.ToAssociatedScaledVector4(), ScalarAmount, K1, K2, K3, K4);
+            Vector4 bgPremul = PixelOperations<TPixel>.Instance.ToVector4(Configuration.Default, background[i], PixelVectorRepresentation.AssociatedNormalized);
+            Vector4 blended = EvaluateReference(
+                bgPremul,
+                PixelOperations<TPixel>.Instance.ToVector4(Configuration.Default, constantSource, PixelVectorRepresentation.AssociatedNormalized),
+                scalarAmount,
+                k1,
+                k2,
+                k3,
+                k4);
+
             TPixel expected = PackFromPremultiplied<TPixel>(Vector4.Lerp(bgPremul, blended, coverage[i]), isAssociated);
-            AssertVector4Equal(expected.ToAssociatedScaledVector4(), destination[i].ToAssociatedScaledVector4(), tolerance);
+            AssertVector4Equal(
+                PixelOperations<TPixel>.Instance.ToVector4(Configuration.Default, expected, PixelVectorRepresentation.AssociatedNormalized),
+                PixelOperations<TPixel>.Instance.ToVector4(Configuration.Default, destination[i], PixelVectorRepresentation.AssociatedNormalized),
+                tolerance);
         }
 
         // 7. Span source + span amount + coverage.
         blender.BlendWithCoverage(Configuration, destination, background, source, amounts, coverage);
         for (int i = 0; i < length; i++)
         {
-            Vector4 bgPremul = background[i].ToAssociatedScaledVector4();
-            Vector4 blended = EvaluateReference(bgPremul, source[i].ToAssociatedScaledVector4(), amounts[i], K1, K2, K3, K4);
+            Vector4 bgPremul = PixelOperations<TPixel>.Instance.ToVector4(Configuration.Default, background[i], PixelVectorRepresentation.AssociatedNormalized);
+            Vector4 blended = EvaluateReference(
+                bgPremul,
+                PixelOperations<TPixel>.Instance.ToVector4(Configuration.Default, source[i], PixelVectorRepresentation.AssociatedNormalized),
+                amounts[i],
+                k1,
+                k2,
+                k3,
+                k4);
+
             TPixel expected = PackFromPremultiplied<TPixel>(Vector4.Lerp(bgPremul, blended, coverage[i]), isAssociated);
-            AssertVector4Equal(expected.ToAssociatedScaledVector4(), destination[i].ToAssociatedScaledVector4(), tolerance);
+            AssertVector4Equal(
+                PixelOperations<TPixel>.Instance.ToVector4(Configuration.Default, expected, PixelVectorRepresentation.AssociatedNormalized),
+                PixelOperations<TPixel>.Instance.ToVector4(Configuration.Default, destination[i], PixelVectorRepresentation.AssociatedNormalized),
+                tolerance);
         }
 
         // 8. Constant source + span amount + coverage.
         blender.BlendWithCoverage(Configuration, destination, background, constantSource, amounts, coverage);
         for (int i = 0; i < length; i++)
         {
-            Vector4 bgPremul = background[i].ToAssociatedScaledVector4();
-            Vector4 blended = EvaluateReference(bgPremul, constantSource.ToAssociatedScaledVector4(), amounts[i], K1, K2, K3, K4);
+            Vector4 bgPremul = PixelOperations<TPixel>.Instance.ToVector4(Configuration.Default, background[i], PixelVectorRepresentation.AssociatedNormalized);
+            Vector4 blended = EvaluateReference(
+                bgPremul,
+                PixelOperations<TPixel>.Instance.ToVector4(Configuration.Default, constantSource, PixelVectorRepresentation.AssociatedNormalized),
+                amounts[i],
+                k1,
+                k2,
+                k3,
+                k4);
+
             TPixel expected = PackFromPremultiplied<TPixel>(Vector4.Lerp(bgPremul, blended, coverage[i]), isAssociated);
-            AssertVector4Equal(expected.ToAssociatedScaledVector4(), destination[i].ToAssociatedScaledVector4(), tolerance);
+            AssertVector4Equal(
+                PixelOperations<TPixel>.Instance.ToVector4(Configuration.Default, expected, PixelVectorRepresentation.AssociatedNormalized),
+                PixelOperations<TPixel>.Instance.ToVector4(Configuration.Default, destination[i], PixelVectorRepresentation.AssociatedNormalized),
+                tolerance);
         }
     }
 
     private static TPixel FromStraight<TPixel>(Vector4 straight, bool isAssociated)
         where TPixel : unmanaged, IPixel<TPixel>
         => isAssociated
-            ? TPixel.FromAssociatedScaledVector4(Premultiply(straight))
-            : TPixel.FromUnassociatedScaledVector4(straight);
+            ? PixelOperations<TPixel>.Instance.FromVector4(Configuration.Default, Premultiply(straight), PixelVectorRepresentation.AssociatedNormalized)
+            : PixelOperations<TPixel>.Instance.FromVector4(Configuration.Default, straight, PixelVectorRepresentation.UnassociatedNormalized);
 
     private static TPixel PackFromPremultiplied<TPixel>(Vector4 premultiplied, bool isAssociated)
         where TPixel : unmanaged, IPixel<TPixel>
         => isAssociated
-            ? TPixel.FromAssociatedScaledVector4(premultiplied)
-            : TPixel.FromUnassociatedScaledVector4(Unpremultiply(premultiplied));
+            ? PixelOperations<TPixel>.Instance.FromVector4(Configuration.Default, premultiplied, PixelVectorRepresentation.AssociatedNormalized)
+            : PixelOperations<TPixel>.Instance.FromVector4(
+                Configuration.Default,
+                Unpremultiply(premultiplied),
+                PixelVectorRepresentation.UnassociatedNormalized);
 
     private static Vector4 EvaluateReference(
         Vector4 backgroundPremul,

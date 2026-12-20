@@ -11,6 +11,8 @@ namespace SixLabors.ImageSharp.Benchmarks.General.PixelConversion;
 [StructLayout(LayoutKind.Sequential)]
 public struct TestRgbaVector : ITestPixel<TestRgbaVector>
 {
+    private static readonly Configuration DefaultConfiguration = Configuration.Default;
+
     private Vector4 v;
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
@@ -32,20 +34,31 @@ public struct TestRgbaVector : ITestPixel<TestRgbaVector>
     public readonly void CopyToVector4(ref Vector4 destination) => destination = this.v;
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    public void FromRgba32(Rgba32 source) => this.v = source.ToScaledVector4();
+    public void FromRgba32(Rgba32 source) => this.v = PixelOperations<Rgba32>.Instance.ToVector4(
+        DefaultConfiguration,
+        source,
+        PixelVectorRepresentation.Normalized);
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    public static TestRgbaVector StaticFromRgba32(Rgba32 source) => new(source.ToScaledVector4());
+    public static TestRgbaVector StaticFromRgba32(Rgba32 source) => new(PixelOperations<Rgba32>.Instance.ToVector4(
+        DefaultConfiguration,
+        source,
+        PixelVectorRepresentation.Normalized));
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    public void FromRgba32(ref Rgba32 source) => this.v = source.ToScaledVector4();
+    public void FromRgba32(ref Rgba32 source) => this.v = PixelOperations<Rgba32>.Instance.ToVector4(
+        DefaultConfiguration,
+        source,
+        PixelVectorRepresentation.Normalized);
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    public void FromBytes(byte r, byte g, byte b, byte a) => this.v = new Rgba32(r, g, b, a).ToScaledVector4();
+    public void FromBytes(byte r, byte g, byte b, byte a) => this.v
+        = PixelOperations<Rgba32>.Instance.ToVector4(DefaultConfiguration, new Rgba32(r, g, b, a), PixelVectorRepresentation.Normalized);
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    public readonly Rgba32 ToRgba32() => Rgba32.FromScaledVector4(this.v);
+    public readonly Rgba32 ToRgba32() => PixelOperations<Rgba32>.Instance.FromVector4(DefaultConfiguration, this.v, PixelVectorRepresentation.Normalized);
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    public readonly void CopyToRgba32(ref Rgba32 destination) => destination = Rgba32.FromScaledVector4(this.v);
+    public readonly void CopyToRgba32(ref Rgba32 destination) => destination
+        = PixelOperations<Rgba32>.Instance.FromVector4(DefaultConfiguration, this.v, PixelVectorRepresentation.Normalized);
 }

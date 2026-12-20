@@ -6,7 +6,7 @@ namespace SixLabors.ImageSharp.Processing.Processors.Filters;
 /// <summary>
 /// Converts the colors of the image recreating an old Lomograph effect.
 /// </summary>
-public sealed class LomographProcessor : FilterProcessor
+public sealed class LomographProcessor : FilterProcessor, IGraphicsOptionsProcessor
 {
     /// <summary>
     /// Initializes a new instance of the <see cref="LomographProcessor" /> class.
@@ -25,6 +25,5 @@ public sealed class LomographProcessor : FilterProcessor
 
     /// <inheritdoc />
     public override IImageProcessor<TPixel> CreatePixelSpecificProcessor<TPixel>(Configuration configuration, Image<TPixel> source, Rectangle sourceRectangle)
-        =>
-        new LomographProcessor<TPixel>(configuration, this, source, sourceRectangle);
+        => new LomographProcessor<TPixel>(configuration.GetCompandingConfiguration(this.GraphicsOptions.Compand), this, source, sourceRectangle);
 }

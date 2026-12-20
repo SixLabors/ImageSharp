@@ -314,7 +314,7 @@ internal class TiffDecoderCore : ImageDecoderCore
                     this.ColorMap,
                     meta.TiffMetadata.BitsPerSample,
                     meta.FrameMetadata.IccProfile,
-                    this.memoryAllocator);
+                    this.configuration);
             }
 
             framesMetadata.Add(meta.FrameMetadata);
@@ -1262,12 +1262,11 @@ internal class TiffDecoderCore : ImageDecoderCore
     /// Determines whether each uncompressed row can be read and decoded separately.
     /// </summary>
     /// <returns><see langword="true"/> if the rows of a strip can be decoded one at a time.</returns>
-    private bool CanReadStripRows()
-    {
+    private bool CanReadStripRows() =>
+
         // Subsampled YCbCr groups can span rows. Read the complete strip before expanding its chroma samples.
-        return this.PhotometricInterpretation != TiffPhotometricInterpretation.YCbCr
+        this.PhotometricInterpretation != TiffPhotometricInterpretation.YCbCr
             || (this.YcbcrSubSampling[0] == 1 && this.YcbcrSubSampling[1] == 1);
-    }
 
     /// <summary>
     /// Converts a bit count to the number of bytes needed to store it.

@@ -32,7 +32,10 @@ internal class Rgb888TiffColor<TPixel> : TiffBaseColorDecoder<TPixel>
 
             if (!this.TryStoreColorPixels(this.configuration, samples, vectors, 0))
             {
-                PixelOperations<TPixel>.Instance.FromRgb24Bytes(this.configuration, data.Slice(offset, byteCount), pixelRow, pixelRow.Length);
+                PixelOperations<TPixel>.Instance.From(
+                    this.configuration,
+                    MemoryMarshal.Cast<byte, Rgb24>(data.Slice(offset, byteCount))[..pixelRow.Length],
+                    pixelRow);
             }
 
             this.CompleteColorRow(this.configuration, vectors, pixelRow, PixelAlphaRepresentation.None);

@@ -48,21 +48,36 @@ public class DetectEdgesTest
             { KnownEdgeDetectorKernels.Robinson, nameof(KnownEdgeDetectorKernels.Robinson) },
         };
 
+    /// <summary>
+    /// Checks that edge detection rounds the straight color once when it removes alpha.
+    /// </summary>
+    [Fact]
+    public void DetectEdges_PreservesAssociatedColorPrecision()
+    {
+        // The exact straight red is 32765 * 65535 / 65534, just below 32765.5.
+        // A float ratio rounds the result up to the midpoint before the pixel is stored.
+        using Image<Rgba64P> image = new(3, 3, new Rgba64P(32765, 0, 0, 65534));
+        image[0, 0] = new Rgba64P(0, 0, 0, ushort.MaxValue);
+
+        image.Mutate(context => context.DetectEdges(KnownEdgeDetectorKernels.Laplacian3x3, grayscale: false));
+
+        // Eight times the center minus seven equal neighbors and one black neighbor leaves one red value.
+        Assert.Equal(new Rgba64P(32765, 0, 0, ushort.MaxValue), image[1, 1]);
+    }
+
     [Theory]
     [WithFileCollection(nameof(TestImages), PixelTypes.Rgba32)]
     public void DetectEdges_WorksOnWrappedMemoryImage<TPixel>(TestImageProvider<TPixel> provider)
         where TPixel : unmanaged, IPixel<TPixel>
-    {
-        provider.RunValidatingProcessorTestOnWrappedMemoryImage(
+        => provider.RunValidatingProcessorTestOnWrappedMemoryImage(
             ctx =>
-                {
-                    Size size = ctx.GetCurrentSize();
-                    Rectangle bounds = new(10, 10, size.Width / 2, size.Height / 2);
-                    ctx.DetectEdges(bounds);
-                },
+            {
+                Size size = ctx.GetCurrentSize();
+                Rectangle bounds = new(10, 10, size.Width / 2, size.Height / 2);
+                ctx.DetectEdges(bounds);
+            },
             comparer: OpaqueComparer,
             useReferenceOutputFrom: nameof(this.DetectEdges_InBox));
-    }
 
     [Theory]
     [WithTestPatternImages(nameof(DetectEdgesFilters), 100, 100, PixelTypes.Rgba32)]
@@ -164,12 +179,10 @@ public class DetectEdgesTest
         EdgeDetectorKernel detector,
         string _)
         where TPixel : unmanaged, IPixel<TPixel>
-    {
-        provider.RunBufferCapacityLimitProcessorTest(
+        => provider.RunBufferCapacityLimitProcessorTest(
             41,
             c => c.DetectEdges(detector),
             detector);
-    }
 
     [Theory]
     [WithFile(Tests.TestImages.Png.Bike, nameof(DetectEdges2DFilters), PixelTypes.Rgba32)]
@@ -178,12 +191,10 @@ public class DetectEdgesTest
         EdgeDetector2DKernel detector,
         string _)
         where TPixel : unmanaged, IPixel<TPixel>
-    {
-        provider.RunBufferCapacityLimitProcessorTest(
+        => provider.RunBufferCapacityLimitProcessorTest(
             41,
             c => c.DetectEdges(detector),
             detector);
-    }
 
     [Theory]
     [WithFile(Tests.TestImages.Png.Bike, nameof(DetectEdgesCompassFilters), PixelTypes.Rgba32)]
@@ -192,10 +203,8 @@ public class DetectEdgesTest
         EdgeDetectorCompassKernel detector,
         string _)
         where TPixel : unmanaged, IPixel<TPixel>
-    {
-        provider.RunBufferCapacityLimitProcessorTest(
+        => provider.RunBufferCapacityLimitProcessorTest(
             41,
             c => c.DetectEdges(detector),
             detector);
-    }
 }

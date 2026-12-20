@@ -2,6 +2,7 @@
 // Licensed under the Six Labors Split License.
 
 using SixLabors.ImageSharp.PixelFormats;
+using SixLabors.ImageSharp.Processing.Processors.Dithering;
 using SixLabors.ImageSharp.Processing.Processors.Quantization;
 
 namespace SixLabors.ImageSharp.Tests;
@@ -9,6 +10,21 @@ namespace SixLabors.ImageSharp.Tests;
 public class QuantizedImageTests
 {
     private static Configuration Configuration => Configuration.Default;
+
+    [Fact]
+    public void QuantizeFrame_DiffusesErrorWithinOffsetBounds()
+    {
+        using Image<Rgba32> image = new(6, 4, new Rgba32(112, 112, 112, 255));
+        PaletteQuantizer quantizer = new(new[] { Color.Black, Color.White }, new QuantizerOptions { Dither = ErrorDither.FloydSteinberg });
+        using IQuantizer<Rgba32> frameQuantizer = quantizer.CreatePixelSpecificQuantizer<Rgba32>(image.Configuration);
+        using IndexedImageFrame<Rgba32> result = frameQuantizer.QuantizeFrame(image.Frames.RootFrame, new Rectangle(3, 2, 2, 1));
+
+        // The first pixel maps to black. Its right neighbor receives 112 * 7/16 = 49,
+        // so its value rises to 161 and maps to white.
+        ReadOnlySpan<byte> row = result.DangerousGetRowSpan(0);
+        Assert.Equal(0, row[0]);
+        Assert.Equal(1, row[1]);
+    }
 
     [Fact]
     public void QuantizersDitherByDefault()
@@ -120,7 +136,7 @@ public class QuantizedImageTests
         ReadOnlySpan<TPixel> paletteSpan = quantized.Palette.Span;
         Span<Rgba32> colorSpan = stackalloc Rgba32[QuantizerConstants.MaxColors].Slice(0, paletteSpan.Length);
 
-        PixelOperations<TPixel>.Instance.ToRgba32(quantized.Configuration, paletteSpan, colorSpan);
+        PixelOperations<TPixel>.Instance.To(quantized.Configuration, paletteSpan, colorSpan);
         for (int i = colorSpan.Length - 1; i >= 0; i--)
         {
             if (colorSpan[i].Equals(default))

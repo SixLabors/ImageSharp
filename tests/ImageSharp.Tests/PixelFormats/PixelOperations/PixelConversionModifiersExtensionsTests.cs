@@ -13,52 +13,20 @@ public class PixelConversionModifiersExtensionsTests
     [InlineData(PixelConversionModifiers.None, PixelConversionModifiers.Premultiply, false)]
     [InlineData(PixelConversionModifiers.SRgbCompand, PixelConversionModifiers.Premultiply, false)]
     [InlineData(
-        PixelConversionModifiers.Premultiply | PixelConversionModifiers.Scale,
+        PixelConversionModifiers.Premultiply | PixelConversionModifiers.Normalize,
         PixelConversionModifiers.Premultiply,
         true)]
     [InlineData(
-        PixelConversionModifiers.Premultiply | PixelConversionModifiers.Scale,
-        PixelConversionModifiers.Premultiply | PixelConversionModifiers.Scale,
+        PixelConversionModifiers.Premultiply | PixelConversionModifiers.Normalize,
+        PixelConversionModifiers.Premultiply | PixelConversionModifiers.Normalize,
         true)]
     [InlineData(
-        PixelConversionModifiers.Premultiply | PixelConversionModifiers.Scale,
-        PixelConversionModifiers.Scale,
+        PixelConversionModifiers.Premultiply | PixelConversionModifiers.Normalize,
+        PixelConversionModifiers.Normalize,
         true)]
     internal void IsDefined(
         PixelConversionModifiers baselineModifiers,
         PixelConversionModifiers checkModifiers,
         bool expected)
-    {
-        Assert.Equal(expected, baselineModifiers.IsDefined(checkModifiers));
-    }
-
-    [Theory]
-    [InlineData(
-        PixelConversionModifiers.Premultiply | PixelConversionModifiers.Scale | PixelConversionModifiers.SRgbCompand,
-        PixelConversionModifiers.Scale,
-        PixelConversionModifiers.Premultiply | PixelConversionModifiers.SRgbCompand)]
-    [InlineData(PixelConversionModifiers.None, PixelConversionModifiers.Premultiply, PixelConversionModifiers.None)]
-    internal void Remove(
-        PixelConversionModifiers baselineModifiers,
-        PixelConversionModifiers toRemove,
-        PixelConversionModifiers expected)
-    {
-        PixelConversionModifiers result = baselineModifiers.Remove(toRemove);
-        Assert.Equal(expected, result);
-    }
-
-    [Theory]
-    [InlineData(PixelConversionModifiers.Premultiply, false, PixelConversionModifiers.Premultiply)]
-    [InlineData(
-        PixelConversionModifiers.Premultiply,
-        true,
-        PixelConversionModifiers.Premultiply | PixelConversionModifiers.SRgbCompand | PixelConversionModifiers.Scale)]
-    internal void ApplyCompanding(
-        PixelConversionModifiers baselineModifiers,
-        bool compand,
-        PixelConversionModifiers expected)
-    {
-        PixelConversionModifiers result = baselineModifiers.ApplyCompanding(compand);
-        Assert.Equal(expected, result);
-    }
+        => Assert.Equal(expected, baselineModifiers.IsDefined(checkModifiers));
 }

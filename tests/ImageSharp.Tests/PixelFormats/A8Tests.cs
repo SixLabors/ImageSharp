@@ -10,20 +10,24 @@ namespace SixLabors.ImageSharp.Tests.PixelFormats;
 [Trait("Category", "PixelFormats")]
 public class A8Tests
 {
-    [Fact]
-    public void A8_Constructor()
+    /// <summary>
+    /// Checks alpha at the storage limits and between byte values.
+    /// </summary>
+    [Theory]
+    [InlineData(0F, byte.MinValue)]
+    [InlineData(1F, byte.MaxValue)]
+    [InlineData(-1234F, byte.MinValue)]
+    [InlineData(1234F, byte.MaxValue)]
+    [InlineData(124F / byte.MaxValue, 124)]
+    [InlineData(0.1F, 26)]
+    public void A8_FromVector4_ClampsAndRoundsAlpha(float alpha, byte expected)
     {
-        // Test the limits.
-        Assert.Equal(byte.MinValue, new A8(0F).PackedValue);
-        Assert.Equal(byte.MaxValue, new A8(1F).PackedValue);
+        A8 pixel = PixelOperations<A8>.Instance.FromVector4WithoutCompanding(
+            Configuration.Default,
+            new Vector4(0F, 0F, 0F, alpha),
+            PixelVectorRepresentation.Normalized);
 
-        // Test clamping.
-        Assert.Equal(byte.MinValue, new A8(-1234F).PackedValue);
-        Assert.Equal(byte.MaxValue, new A8(1234F).PackedValue);
-
-        // Test ordering
-        Assert.Equal(124, new A8(124F / byte.MaxValue).PackedValue);
-        Assert.Equal(26, new A8(0.1F).PackedValue);
+        Assert.Equal(expected, pixel.PackedValue);
     }
 
     [Fact]
@@ -38,14 +42,14 @@ public class A8Tests
     }
 
     [Fact]
-    public void A8_FromScaledVector4()
+    public void A8_FromNormalizedVector4()
     {
         // Arrange
         const int expected = 128;
-        Vector4 scaled = new A8(.5F).ToScaledVector4();
+        Vector4 scaled = PixelOperations<A8>.Instance.ToVector4(Configuration.Default, new A8(128), PixelVectorRepresentation.Normalized);
 
         // Act
-        A8 alpha = A8.FromScaledVector4(scaled);
+        A8 alpha = PixelOperations<A8>.Instance.FromVector4(Configuration.Default, scaled, PixelVectorRepresentation.Normalized);
         byte actual = alpha.PackedValue;
 
         // Assert
@@ -53,13 +57,13 @@ public class A8Tests
     }
 
     [Fact]
-    public void A8_ToScaledVector4()
+    public void A8_ToNormalizedVector4()
     {
         // Arrange
-        A8 alpha = new(.5F);
+        A8 alpha = new(128);
 
         // Act
-        Vector4 actual = alpha.ToScaledVector4();
+        Vector4 actual = PixelOperations<A8>.Instance.ToVector4(Configuration.Default, alpha, PixelVectorRepresentation.Normalized);
 
         // Assert
         Assert.Equal(0, actual.X);
@@ -72,10 +76,10 @@ public class A8Tests
     public void A8_ToVector4()
     {
         // Arrange
-        A8 alpha = new(.5F);
+        A8 alpha = new(128);
 
         // Act
-        Vector4 actual = alpha.ToVector4();
+        Vector4 actual = PixelOperations<A8>.Instance.ToVector4(Configuration.Default, alpha, PixelVectorRepresentation.Native);
 
         // Assert
         Assert.Equal(0, actual.X);
@@ -90,7 +94,7 @@ public class A8Tests
         A8 input = new(128);
         Rgba32 expected = new(0, 0, 0, 128);
 
-        Rgba32 actual = input.ToRgba32();
+        Rgba32 actual = PixelOperations<A8>.Instance.To<Rgba32>(Configuration.Default, input);
         Assert.Equal(expected, actual);
     }
 
@@ -101,7 +105,7 @@ public class A8Tests
         const byte expected = byte.MaxValue;
 
         // act
-        A8 alpha = A8.FromBgra5551(new Bgra5551(0.0f, 0.0f, 0.0f, 1.0f));
+        A8 alpha = PixelOperations<A8>.Instance.From(Configuration.Default, new Bgra5551(0x8000));
 
         // assert
         Assert.Equal(expected, alpha.PackedValue);

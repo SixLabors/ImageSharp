@@ -9,6 +9,7 @@ namespace SixLabors.ImageSharp.Processing;
 /// Defines extensions that allow applying median blur on an <see cref="Image"/>
 /// using Mutate/Clone.
 /// </summary>
+/// <remarks>The median filter limits the radius to 31 pixels.</remarks>
 public static class MedianBlurExtensions
 {
     /// <summary>

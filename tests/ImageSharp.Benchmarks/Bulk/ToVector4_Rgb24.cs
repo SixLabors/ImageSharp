@@ -12,84 +12,40 @@ namespace SixLabors.ImageSharp.Benchmarks.Bulk;
 public class ToVector4_Rgb24 : ToVector4<Rgb24>
 {
     [Benchmark(Baseline = true)]
-    public void PixelOperations_Base()
-    {
-        new PixelOperations<Rgb24>().ToVector4(
+    public void PixelOperations_Base() => BasePixelOperations<Rgb24>.Shared.ToVector4(
             this.Configuration,
             this.Source.GetSpan(),
-            this.Destination.GetSpan());
-    }
+            this.Destination.GetSpan(),
+            PixelVectorRepresentation.Native);
 
-    /* Results 08.12.2026
-BenchmarkDotNet v0.15.8, Windows 11 (10.0.26300.10075)
-AMD RYZEN AI MAX+ 395 w/ Radeon 8060S 3.00GHz, 1 CPU, 32 logical and 16 physical cores
-.NET SDK 11.0.100
-  [Host]     : .NET 10.0.15 (10.0.15, 10.0.1526.53008), X64 RyuJIT x86-64-v4
-  Job-RCQXAA : .NET 10.0.15 (10.0.15, 10.0.1526.53008), X64 RyuJIT x86-64-v4
+    /* Results 17.12.2026
+    BenchmarkDotNet v0.15.8, Windows 11 (10.0.26300.10253)
+    AMD RYZEN AI MAX+ 395 w/ Radeon 8060S 3.00GHz, 1 CPU, 32 logical and 16 physical cores
+    .NET SDK 11.0.101
+      [Host]     : .NET 10.0.16 (10.0.16, 10.0.1626.57010), X64 RyuJIT x86-64-v4
+      Job-QJIJER : .NET 10.0.16 (10.0.16, 10.0.1626.57010), X64 RyuJIT x86-64-v4
 
-Arguments=/p:DebugType=portable  IterationCount=3  LaunchCount=1
-WarmupCount=3
+    Arguments=/p:DebugType=portable  IterationCount=5  IterationTime=150ms
+    LaunchCount=1  WarmupCount=3
 
-| Method                      | Count | Mean        | Error      | StdDev   | Ratio | RatioSD | Gen0   | Allocated | Alloc Ratio |
-|---------------------------- |------ |------------:|-----------:|---------:|------:|--------:|-------:|----------:|------------:|
-| PixelOperations_Base        | 7     |    12.98 ns |   0.186 ns | 0.010 ns |  1.00 |    0.00 | 0.0014 |      24 B |        1.00 |
-| PixelOperations_Specialized | 7     |    18.20 ns |   4.507 ns | 0.247 ns |  1.40 |    0.02 |      - |         - |        0.00 |
-|                             |       |             |            |          |       |         |        |           |             |
-| PixelOperations_Base        | 16    |    18.00 ns |   0.772 ns | 0.042 ns |  1.00 |    0.00 | 0.0014 |      24 B |        1.00 |
-| PixelOperations_Specialized | 16    |    20.62 ns |   0.922 ns | 0.051 ns |  1.15 |    0.00 |      - |         - |        0.00 |
-|                             |       |             |            |          |       |         |        |           |             |
-| PixelOperations_Base        | 64    |    46.14 ns |   1.710 ns | 0.094 ns |  1.00 |    0.00 | 0.0014 |      24 B |        1.00 |
-| PixelOperations_Specialized | 64    |    28.58 ns |   2.056 ns | 0.113 ns |  0.62 |    0.00 |      - |         - |        0.00 |
-|                             |       |             |            |          |       |         |        |           |             |
-| PixelOperations_Base        | 67    |    48.20 ns |   5.660 ns | 0.310 ns |  1.00 |    0.01 | 0.0014 |      24 B |        1.00 |
-| PixelOperations_Specialized | 67    |    26.67 ns |   2.585 ns | 0.142 ns |  0.55 |    0.00 |      - |         - |        0.00 |
-|                             |       |             |            |          |       |         |        |           |             |
-| PixelOperations_Base        | 256   |   173.36 ns |  26.166 ns | 1.434 ns |  1.00 |    0.01 | 0.0014 |      24 B |        1.00 |
-| PixelOperations_Specialized | 256   |    48.59 ns |   7.969 ns | 0.437 ns |  0.28 |    0.00 |      - |         - |        0.00 |
-|                             |       |             |            |          |       |         |        |           |             |
-| PixelOperations_Base        | 2048  | 1,630.04 ns | 111.180 ns | 6.094 ns |  1.00 |    0.00 |      - |      24 B |        1.00 |
-| PixelOperations_Specialized | 2048  |   250.60 ns |   5.386 ns | 0.295 ns |  0.15 |    0.00 |      - |         - |        0.00 |
-*/
+    | Method                      | Count | Mean         | Error      | StdDev    | Ratio | Allocated | Alloc Ratio |
+    |---------------------------- |------ |-------------:|-----------:|----------:|------:|----------:|------------:|
+    | PixelOperations_Base        | 7     |     60.62 ns |   1.006 ns |  0.156 ns |  1.00 |         - |          NA |
+    | PixelOperations_Specialized | 7     |     17.43 ns |   1.356 ns |  0.210 ns |  0.29 |         - |          NA |
+    |                             |       |              |            |           |       |           |             |
+    | PixelOperations_Base        | 16    |    134.91 ns |   3.221 ns |  0.498 ns |  1.00 |         - |          NA |
+    | PixelOperations_Specialized | 16    |     19.58 ns |   2.674 ns |  0.695 ns |  0.15 |         - |          NA |
+    |                             |       |              |            |           |       |           |             |
+    | PixelOperations_Base        | 64    |    536.64 ns |   8.801 ns |  2.286 ns |  1.00 |         - |          NA |
+    | PixelOperations_Specialized | 64    |     30.06 ns |   4.482 ns |  1.164 ns |  0.06 |         - |          NA |
+    |                             |       |              |            |           |       |           |             |
+    | PixelOperations_Base        | 67    |    563.08 ns |  11.015 ns |  2.860 ns |  1.00 |         - |          NA |
+    | PixelOperations_Specialized | 67    |     35.89 ns |   7.738 ns |  2.010 ns |  0.06 |         - |          NA |
+    |                             |       |              |            |           |       |           |             |
+    | PixelOperations_Base        | 256   |  2,133.91 ns |  45.998 ns | 11.946 ns |  1.00 |         - |          NA |
+    | PixelOperations_Specialized | 256   |     75.35 ns |   7.655 ns |  1.988 ns |  0.04 |         - |          NA |
+    |                             |       |              |            |           |       |           |             |
+    | PixelOperations_Base        | 2048  | 17,054.09 ns | 261.851 ns | 68.002 ns |  1.00 |         - |          NA |
+    | PixelOperations_Specialized | 2048  |    547.52 ns |  18.046 ns |  2.793 ns |  0.03 |         - |          NA |
+    */
 }
-
-// 2020-11-02
-// ##########
-//
-// BenchmarkDotNet = v0.12.1, OS = Windows 10.0.19041.572(2004 /?/ 20H1)
-// Intel Core i7-8650U CPU 1.90GHz (Kaby Lake R), 1 CPU, 8 logical and 4 physical cores
-// .NET Core SDK=3.1.403
-//  [Host]     : .NET Core 3.1.9 (CoreCLR 4.700.20.47201, CoreFX 4.700.20.47203), X64 RyuJIT
-//  Job-XYEQXL : .NET Framework 4.8 (4.8.4250.0), X64 RyuJIT
-//  Job-HSXNJV : .NET Core 2.1.23 (CoreCLR 4.6.29321.03, CoreFX 4.6.29321.01), X64 RyuJIT
-//  Job-YUREJO : .NET Core 3.1.9 (CoreCLR 4.700.20.47201, CoreFX 4.700.20.47203), X64 RyuJIT
-//
-// IterationCount=3  LaunchCount=1  WarmupCount=3
-//
-// |                      Method |        Job |       Runtime | Count |       Mean |       Error |    StdDev | Ratio | RatioSD |  Gen 0 | Gen 1 | Gen 2 | Allocated |
-// |---------------------------- |----------- |-------------- |------ |-----------:|------------:|----------:|------:|--------:|-------:|------:|------:|----------:|
-// |        PixelOperations_Base | Job-OIBEDX |    .NET 4.7.2 |    64 |   298.4 ns |    33.63 ns |   1.84 ns |  1.00 |    0.00 | 0.0057 |     - |     - |      24 B |
-// | PixelOperations_Specialized | Job-OIBEDX |    .NET 4.7.2 |    64 |   355.5 ns |   908.51 ns |  49.80 ns |  1.19 |    0.17 |      - |     - |     - |         - |
-// |                             |            |               |       |            |             |           |       |         |        |       |       |           |
-// |        PixelOperations_Base | Job-OPAORC | .NET Core 2.1 |    64 |   220.1 ns |    13.77 ns |   0.75 ns |  1.00 |    0.00 | 0.0055 |     - |     - |      24 B |
-// | PixelOperations_Specialized | Job-OPAORC | .NET Core 2.1 |    64 |   228.5 ns |    41.41 ns |   2.27 ns |  1.04 |    0.01 |      - |     - |     - |         - |
-// |                             |            |               |       |            |             |           |       |         |        |       |       |           |
-// |        PixelOperations_Base | Job-VPSIRL | .NET Core 3.1 |    64 |   213.6 ns |    12.47 ns |   0.68 ns |  1.00 |    0.00 | 0.0057 |     - |     - |      24 B |
-// | PixelOperations_Specialized | Job-VPSIRL | .NET Core 3.1 |    64 |   217.0 ns |     9.95 ns |   0.55 ns |  1.02 |    0.01 |      - |     - |     - |         - |
-// |                             |            |               |       |            |             |           |       |         |        |       |       |           |
-// |        PixelOperations_Base | Job-OIBEDX |    .NET 4.7.2 |   256 |   829.0 ns |   242.93 ns |  13.32 ns |  1.00 |    0.00 | 0.0057 |     - |     - |      24 B |
-// | PixelOperations_Specialized | Job-OIBEDX |    .NET 4.7.2 |   256 |   448.9 ns |     4.04 ns |   0.22 ns |  0.54 |    0.01 |      - |     - |     - |         - |
-// |                             |            |               |       |            |             |           |       |         |        |       |       |           |
-// |        PixelOperations_Base | Job-OPAORC | .NET Core 2.1 |   256 |   863.0 ns | 1,253.26 ns |  68.70 ns |  1.00 |    0.00 | 0.0048 |     - |     - |      24 B |
-// | PixelOperations_Specialized | Job-OPAORC | .NET Core 2.1 |   256 |   309.2 ns |    66.16 ns |   3.63 ns |  0.36 |    0.03 |      - |     - |     - |         - |
-// |                             |            |               |       |            |             |           |       |         |        |       |       |           |
-// |        PixelOperations_Base | Job-VPSIRL | .NET Core 3.1 |   256 |   737.0 ns |   253.90 ns |  13.92 ns |  1.00 |    0.00 | 0.0057 |     - |     - |      24 B |
-// | PixelOperations_Specialized | Job-VPSIRL | .NET Core 3.1 |   256 |   212.3 ns |     1.07 ns |   0.06 ns |  0.29 |    0.01 |      - |     - |     - |         - |
-// |                             |            |               |       |            |             |           |       |         |        |       |       |           |
-// |        PixelOperations_Base | Job-OIBEDX |    .NET 4.7.2 |  2048 | 5,625.6 ns |   404.35 ns |  22.16 ns |  1.00 |    0.00 |      - |     - |     - |      24 B |
-// | PixelOperations_Specialized | Job-OIBEDX |    .NET 4.7.2 |  2048 | 1,974.1 ns |   229.84 ns |  12.60 ns |  0.35 |    0.00 |      - |     - |     - |         - |
-// |                             |            |               |       |            |             |           |       |         |        |       |       |           |
-// |        PixelOperations_Base | Job-OPAORC | .NET Core 2.1 |  2048 | 5,467.2 ns |   537.29 ns |  29.45 ns |  1.00 |    0.00 |      - |     - |     - |      24 B |
-// | PixelOperations_Specialized | Job-OPAORC | .NET Core 2.1 |  2048 | 1,985.5 ns | 4,714.23 ns | 258.40 ns |  0.36 |    0.05 |      - |     - |     - |         - |
-// |                             |            |               |       |            |             |           |       |         |        |       |       |           |
-// |        PixelOperations_Base | Job-VPSIRL | .NET Core 3.1 |  2048 | 5,888.2 ns | 1,622.23 ns |  88.92 ns |  1.00 |    0.00 |      - |     - |     - |      24 B |
-// | PixelOperations_Specialized | Job-VPSIRL | .NET Core 3.1 |  2048 | 1,165.0 ns |   191.71 ns |  10.51 ns |  0.20 |    0.00 |      - |     - |     - |         - |

@@ -4,6 +4,7 @@
 using System.Numerics;
 using System.Runtime.CompilerServices;
 using SixLabors.ImageSharp.PixelFormats;
+using SixLabors.ImageSharp.Tests.TestUtilities;
 
 namespace SixLabors.ImageSharp.Tests.PixelFormats;
 
@@ -30,10 +31,10 @@ public class Bgra4444Tests
     [Fact]
     public void AreEqual()
     {
-        Bgra4444 color1 = new(0.0f, 0.0f, 0.0f, 0.0f);
-        Bgra4444 color2 = new(new Vector4(0.0f));
-        Bgra4444 color3 = new(new Vector4(1.0f, 0.0f, 1.0f, 1.0f));
-        Bgra4444 color4 = new(1.0f, 0.0f, 1.0f, 1.0f);
+        Bgra4444 color1 = default;
+        Bgra4444 color2 = TestPixel<Bgra4444>.FromNative(new Vector4(0.0f));
+        Bgra4444 color3 = TestPixel<Bgra4444>.FromNative(new Vector4(1.0f, 0.0f, 1.0f, 1.0f));
+        Bgra4444 color4 = new(color3.PackedValue);
 
         Assert.Equal(color1, color2);
         Assert.Equal(color3, color4);
@@ -45,10 +46,10 @@ public class Bgra4444Tests
     [Fact]
     public void AreNotEqual()
     {
-        Bgra4444 color1 = new(0.0f, 0.0f, 0.0f, 0.0f);
-        Bgra4444 color2 = new(new Vector4(1.0f));
-        Bgra4444 color3 = new(new Vector4(1.0f, 0.0f, 0.0f, 1.0f));
-        Bgra4444 color4 = new(1.0f, 1.0f, 0.0f, 1.0f);
+        Bgra4444 color1 = TestPixel<Bgra4444>.FromNative(new Vector4(0.0f, 0.0f, 0.0f, 0.0f));
+        Bgra4444 color2 = TestPixel<Bgra4444>.FromNative(new Vector4(1.0f));
+        Bgra4444 color3 = TestPixel<Bgra4444>.FromNative(new Vector4(1.0f, 0.0f, 0.0f, 1.0f));
+        Bgra4444 color4 = TestPixel<Bgra4444>.FromNative(new Vector4(1.0f, 1.0f, 0.0f, 1.0f));
 
         Assert.NotEqual(color1, color2);
         Assert.NotEqual(color3, color4);
@@ -57,34 +58,66 @@ public class Bgra4444Tests
     [Fact]
     public void Bgra4444_PackedValue()
     {
-        Assert.Equal(520, new Bgra4444(0.1f, -0.3f, 0.5f, -0.7f).PackedValue);
-        Assert.Equal(0x0, new Bgra4444(Vector4.Zero).PackedValue);
-        Assert.Equal(0xFFFF, new Bgra4444(Vector4.One).PackedValue);
-        Assert.Equal(0x0F00, new Bgra4444(Vector4.UnitX).PackedValue);
-        Assert.Equal(0x00F0, new Bgra4444(Vector4.UnitY).PackedValue);
-        Assert.Equal(0x000F, new Bgra4444(Vector4.UnitZ).PackedValue);
-        Assert.Equal(0xF000, new Bgra4444(Vector4.UnitW).PackedValue);
+        Assert.Equal(520, TestPixel<Bgra4444>.FromNative(new Vector4(0.1f, -0.3f, 0.5f, -0.7f)).PackedValue);
+        Assert.Equal(0x0, TestPixel<Bgra4444>.FromNative(Vector4.Zero).PackedValue);
+        Assert.Equal(0xFFFF, TestPixel<Bgra4444>.FromNative(Vector4.One).PackedValue);
+        Assert.Equal(0x0F00, TestPixel<Bgra4444>.FromNative(Vector4.UnitX).PackedValue);
+        Assert.Equal(0x00F0, TestPixel<Bgra4444>.FromNative(Vector4.UnitY).PackedValue);
+        Assert.Equal(0x000F, TestPixel<Bgra4444>.FromNative(Vector4.UnitZ).PackedValue);
+        Assert.Equal(0xF000, TestPixel<Bgra4444>.FromNative(Vector4.UnitW).PackedValue);
     }
 
     [Fact]
     public void Bgra4444_ToVector4()
     {
-        Assert.Equal(Vector4.One, new Bgra4444(Vector4.One).ToVector4());
-        Assert.Equal(Vector4.Zero, new Bgra4444(Vector4.Zero).ToVector4());
-        Assert.Equal(Vector4.UnitX, new Bgra4444(Vector4.UnitX).ToVector4());
-        Assert.Equal(Vector4.UnitY, new Bgra4444(Vector4.UnitY).ToVector4());
-        Assert.Equal(Vector4.UnitZ, new Bgra4444(Vector4.UnitZ).ToVector4());
-        Assert.Equal(Vector4.UnitW, new Bgra4444(Vector4.UnitW).ToVector4());
+        Assert.Equal(
+            Vector4.One,
+            PixelOperations<Bgra4444>.Instance.ToVector4(Configuration.Default, TestPixel<Bgra4444>.FromNative(Vector4.One), PixelVectorRepresentation.Native));
+
+        Assert.Equal(
+            Vector4.Zero,
+            PixelOperations<Bgra4444>.Instance.ToVector4(
+                Configuration.Default,
+                TestPixel<Bgra4444>.FromNative(Vector4.Zero),
+                PixelVectorRepresentation.Native));
+
+        Assert.Equal(
+            Vector4.UnitX,
+            PixelOperations<Bgra4444>.Instance.ToVector4(
+                Configuration.Default,
+                TestPixel<Bgra4444>.FromNative(Vector4.UnitX),
+                PixelVectorRepresentation.Native));
+
+        Assert.Equal(
+            Vector4.UnitY,
+            PixelOperations<Bgra4444>.Instance.ToVector4(
+                Configuration.Default,
+                TestPixel<Bgra4444>.FromNative(Vector4.UnitY),
+                PixelVectorRepresentation.Native));
+
+        Assert.Equal(
+            Vector4.UnitZ,
+            PixelOperations<Bgra4444>.Instance.ToVector4(
+                Configuration.Default,
+                TestPixel<Bgra4444>.FromNative(Vector4.UnitZ),
+                PixelVectorRepresentation.Native));
+
+        Assert.Equal(
+            Vector4.UnitW,
+            PixelOperations<Bgra4444>.Instance.ToVector4(
+                Configuration.Default,
+                TestPixel<Bgra4444>.FromNative(Vector4.UnitW),
+                PixelVectorRepresentation.Native));
     }
 
     [Fact]
-    public void Bgra4444_ToScaledVector4()
+    public void Bgra4444_ToNormalizedVector4()
     {
         // arrange
-        Bgra4444 pixel = new(Vector4.One);
+        Bgra4444 pixel = TestPixel<Bgra4444>.FromNative(Vector4.One);
 
         // act
-        Vector4 actual = pixel.ToScaledVector4();
+        Vector4 actual = PixelOperations<Bgra4444>.Instance.ToVector4(Configuration.Default, pixel, PixelVectorRepresentation.Normalized);
 
         // assert
         Assert.Equal(1, actual.X);
@@ -97,24 +130,28 @@ public class Bgra4444Tests
     public void Bgra4444_ToRgba32()
     {
         // arrange
-        Bgra4444 pixel = new(Vector4.One);
-        Rgba32 expected = new(Vector4.One);
+        Bgra4444 pixel = TestPixel<Bgra4444>.FromNative(Vector4.One);
+        Rgba32 expected = new(255, 255, 255, 255);
 
         // act
-        Rgba32 actual = pixel.ToRgba32();
+        Rgba32 actual = PixelOperations<Bgra4444>.Instance.To<Rgba32>(Configuration.Default, pixel);
 
         Assert.Equal(expected, actual);
     }
 
     [Fact]
-    public void Bgra4444_FromScaledVector4()
+    public void Bgra4444_FromNormalizedVector4()
     {
         // arrange
-        Vector4 scaled = new Bgra4444(Vector4.One).ToScaledVector4();
+        Vector4 scaled = PixelOperations<Bgra4444>.Instance.ToVector4(
+            Configuration.Default,
+            TestPixel<Bgra4444>.FromNative(Vector4.One),
+            PixelVectorRepresentation.Normalized);
+
         const int expected = 0xFFFF;
 
         // act
-        Bgra4444 pixel = Bgra4444.FromScaledVector4(scaled);
+        Bgra4444 pixel = PixelOperations<Bgra4444>.Instance.FromVector4(Configuration.Default, scaled, PixelVectorRepresentation.Normalized);
         ushort actual = pixel.PackedValue;
 
         // assert
@@ -128,7 +165,7 @@ public class Bgra4444Tests
         const ushort expected = ushort.MaxValue;
 
         // act
-        Bgra4444 pixel = Bgra4444.FromBgra5551(new Bgra5551(1.0f, 1.0f, 1.0f, 1.0f));
+        Bgra4444 pixel = PixelOperations<Bgra4444>.Instance.From(Configuration.Default, new Bgra5551(ushort.MaxValue));
 
         // assert
         Assert.Equal(expected, pixel.PackedValue);
@@ -141,7 +178,7 @@ public class Bgra4444Tests
         const ushort expectedPackedValue = ushort.MaxValue;
 
         // act
-        Bgra4444 pixel = Bgra4444.FromArgb32(new Argb32(255, 255, 255, 255));
+        Bgra4444 pixel = PixelOperations<Bgra4444>.Instance.From(Configuration.Default, new Argb32(255, 255, 255, 255));
 
         // assert
         Assert.Equal(expectedPackedValue, pixel.PackedValue);
@@ -155,8 +192,8 @@ public class Bgra4444Tests
         const ushort expectedPackedValue2 = 0xFF0F;
 
         // act
-        Bgra4444 bgra1 = Bgra4444.FromRgba32(new Rgba32(255, 255, 255, 255));
-        Bgra4444 bgra2 = Bgra4444.FromRgba32(new Rgba32(255, 0, 255, 255));
+        Bgra4444 bgra1 = PixelOperations<Bgra4444>.Instance.From(Configuration.Default, new Rgba32(255, 255, 255, 255));
+        Bgra4444 bgra2 = PixelOperations<Bgra4444>.Instance.From(Configuration.Default, new Rgba32(255, 0, 255, 255));
 
         // assert
         Assert.Equal(expectedPackedValue1, bgra1.PackedValue);
@@ -170,7 +207,7 @@ public class Bgra4444Tests
         const ushort expectedPackedValue = ushort.MaxValue;
 
         // act
-        Bgra4444 pixel = Bgra4444.FromRgb48(new Rgb48(ushort.MaxValue, ushort.MaxValue, ushort.MaxValue));
+        Bgra4444 pixel = PixelOperations<Bgra4444>.Instance.From(Configuration.Default, new Rgb48(ushort.MaxValue, ushort.MaxValue, ushort.MaxValue));
 
         // assert
         Assert.Equal(expectedPackedValue, pixel.PackedValue);
@@ -183,7 +220,8 @@ public class Bgra4444Tests
         const ushort expectedPackedValue = ushort.MaxValue;
 
         // act
-        Bgra4444 pixel = Bgra4444.FromRgba64(new Rgba64(ushort.MaxValue, ushort.MaxValue, ushort.MaxValue, ushort.MaxValue));
+        Bgra4444 pixel = PixelOperations<Bgra4444>.Instance.From(
+            Configuration.Default, new Rgba64(ushort.MaxValue, ushort.MaxValue, ushort.MaxValue, ushort.MaxValue));
 
         // assert
         Assert.Equal(expectedPackedValue, pixel.PackedValue);
@@ -196,7 +234,7 @@ public class Bgra4444Tests
         const ushort expectedPackedValue = ushort.MaxValue;
 
         // act
-        Bgra4444 pixel = Bgra4444.FromL16(new L16(ushort.MaxValue));
+        Bgra4444 pixel = PixelOperations<Bgra4444>.Instance.From(Configuration.Default, new L16(ushort.MaxValue));
 
         // assert
         Assert.Equal(expectedPackedValue, pixel.PackedValue);
@@ -209,7 +247,7 @@ public class Bgra4444Tests
         const ushort expectedPackedValue = ushort.MaxValue;
 
         // act
-        Bgra4444 pixel = Bgra4444.FromL8(new L8(byte.MaxValue));
+        Bgra4444 pixel = PixelOperations<Bgra4444>.Instance.From(Configuration.Default, new L8(byte.MaxValue));
 
         // assert
         Assert.Equal(expectedPackedValue, pixel.PackedValue);
@@ -222,7 +260,7 @@ public class Bgra4444Tests
         const ushort expectedPackedValue = ushort.MaxValue;
 
         // act
-        Bgra4444 pixel = Bgra4444.FromBgr24(new Bgr24(byte.MaxValue, byte.MaxValue, byte.MaxValue));
+        Bgra4444 pixel = PixelOperations<Bgra4444>.Instance.From(Configuration.Default, new Bgr24(byte.MaxValue, byte.MaxValue, byte.MaxValue));
 
         // assert
         Assert.Equal(expectedPackedValue, pixel.PackedValue);
@@ -235,7 +273,7 @@ public class Bgra4444Tests
         const ushort expectedPackedValue = ushort.MaxValue;
 
         // act
-        Bgra4444 pixel = Bgra4444.FromRgb24(new Rgb24(byte.MaxValue, byte.MaxValue, byte.MaxValue));
+        Bgra4444 pixel = PixelOperations<Bgra4444>.Instance.From(Configuration.Default, new Rgb24(byte.MaxValue, byte.MaxValue, byte.MaxValue));
 
         // assert
         Assert.Equal(expectedPackedValue, pixel.PackedValue);
@@ -244,8 +282,19 @@ public class Bgra4444Tests
     [Fact]
     public void Bgra4444_Clamping()
     {
-        Assert.Equal(Vector4.Zero, new Bgra4444(Vector4.One * -1234.0f).ToVector4());
-        Assert.Equal(Vector4.One, new Bgra4444(Vector4.One * 1234.0f).ToVector4());
+        Assert.Equal(
+            Vector4.Zero,
+            PixelOperations<Bgra4444>.Instance.ToVector4(
+                Configuration.Default,
+                TestPixel<Bgra4444>.FromNative(Vector4.One * -1234.0f),
+                PixelVectorRepresentation.Native));
+
+        Assert.Equal(
+            Vector4.One,
+            PixelOperations<Bgra4444>.Instance.ToVector4(
+                Configuration.Default,
+                TestPixel<Bgra4444>.FromNative(Vector4.One * 1234.0f),
+                PixelVectorRepresentation.Native));
     }
 
     [Fact]

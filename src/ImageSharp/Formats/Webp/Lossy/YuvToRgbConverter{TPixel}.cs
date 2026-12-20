@@ -8,6 +8,7 @@ using SixLabors.ImageSharp.ColorProfiles;
 using SixLabors.ImageSharp.Formats.Webp.ColorConverters;
 using SixLabors.ImageSharp.Memory;
 using SixLabors.ImageSharp.PixelFormats;
+using SixLabors.ImageSharp.PixelFormats.Operations;
 
 namespace SixLabors.ImageSharp.Formats.Webp.Lossy;
 
@@ -31,13 +32,6 @@ internal sealed class YuvToRgbConverter<TPixel> : IDisposable
     /// The destination pixels.
     /// </summary>
     private readonly Buffer2DRegion<TPixel> pixels;
-
-    /// <summary>
-    /// The number of rows from the top that can take the padded pack. The pack writes up to three pixels past the row, into the start of the next
-    /// buffer row. That is safe only when the area has the full width of its buffer, and when the next buffer row is a later row of the area or the
-    /// pack gets no padded row. Thus the last row of an area that ends above the bottom of its buffer uses the proxy row.
-    /// </summary>
-    private readonly int paddedRows;
 
     /// <summary>
     /// The image width.
@@ -65,11 +59,6 @@ internal sealed class YuvToRgbConverter<TPixel> : IDisposable
     private readonly IMemoryOwner<byte> rows;
 
     /// <summary>
-    /// The destination row scratch with 3 pixels of padding, because the plane packing can write up to three pixels past the row.
-    /// </summary>
-    private readonly IMemoryOwner<TPixel> paddedProxyPixelRow;
-
-    /// <summary>
     /// The row scratch of the ICC path, or null when no ICC converter is selected.
     /// </summary>
     private readonly IMemoryOwner<Vector4> vectors;
@@ -95,8 +84,6 @@ internal sealed class YuvToRgbConverter<TPixel> : IDisposable
     {
         this.configuration = configuration;
         this.pixels = pixels;
-        bool fullWidth = pixels.Bounds.X == 0 && pixels.Width == pixels.Buffer.Width;
-        this.paddedRows = !fullWidth ? 0 : pixels.Bounds.Bottom == pixels.Buffer.Height ? pixels.Height : pixels.Height - 1;
         this.width = width;
         this.alpha = alpha;
         this.colorConverter = colorConverter;
@@ -105,8 +92,6 @@ internal sealed class YuvToRgbConverter<TPixel> : IDisposable
         // Three rows of one byte for each pixel: the R, G, B planes, or the full-resolution U and V rows of the ICC path.
         this.rows = memoryAllocator.Allocate<byte>(3 * width);
 
-        // PackFromRgbPlanes can write up to three pixels past the row, as in the JPEG decoder.
-        this.paddedProxyPixelRow = memoryAllocator.Allocate<TPixel>(width + 3);
         if (colorProfileConverter is not null)
         {
             this.vectors = memoryAllocator.Allocate<Vector4>(width);
@@ -174,7 +159,12 @@ internal sealed class YuvToRgbConverter<TPixel> : IDisposable
             ChromaUpsampler.Upsample(nearV, farV, v);
             Span<Vector4> vectorRow = this.vectors.Memory.Span[..w];
             this.colorConverter.ConvertToRgb(luma, u, v, alphaRow, this.colorProfileConverter, vectorRow);
-            PixelOperations<TPixel>.Instance.FromUnassociatedScaledVector4Destructive(this.configuration, vectorRow, this.pixels.DangerousGetRowSpan(y)[..w]);
+            PixelOperations<TPixel>.Instance.FromVector4WithoutCompanding(
+                this.configuration,
+                vectorRow,
+                this.pixels.DangerousGetRowSpan(y)[..w],
+                PixelVectorRepresentation.UnassociatedNormalized);
+
             return;
         }
 
@@ -184,32 +174,13 @@ internal sealed class YuvToRgbConverter<TPixel> : IDisposable
         Span<byte> blue = rowBuffer.Slice(2 * w, w);
         this.colorConverter.ConvertToRgb(luma, nearU, nearV, farU, farV, red, green, blue);
 
-        if (!alphaRow.IsEmpty)
-        {
-            PixelOperations<TPixel>.Instance.PackFromRgbaPlanes(this.configuration, red, green, blue, alphaRow, this.pixels.DangerousGetRowSpan(y)[..w]);
-            return;
-        }
-
-        // PackFromRgbPlanes expects the destination to be padded, so try to get padded span containing extra elements from the next row.
-        // If we can't get such a padded row because we are on a MemoryGroup boundary or at the last row,
-        // pack pixels to a temporary, padded proxy buffer, then copy the relevant values to the destination row.
-        if (y < this.paddedRows && this.pixels.Buffer.DangerousTryGetPaddedRowSpan(this.pixels.Bounds.Y + y, 3, out Span<TPixel> destination))
-        {
-            PixelOperations<TPixel>.Instance.PackFromRgbPlanes(red, green, blue, destination);
-        }
-        else
-        {
-            Span<TPixel> proxyRow = this.paddedProxyPixelRow.Memory.Span;
-            PixelOperations<TPixel>.Instance.PackFromRgbPlanes(red, green, blue, proxyRow);
-            proxyRow[..w].CopyTo(this.pixels.DangerousGetRowSpan(y));
-        }
+        PixelOperations.PackFromRgbPlanes(this.configuration, red, green, blue, this.pixels.DangerousGetRowSpan(y)[..w], alphaRow);
     }
 
     /// <inheritdoc/>
     public void Dispose()
     {
         this.rows.Dispose();
-        this.paddedProxyPixelRow.Dispose();
         this.vectors?.Dispose();
     }
 }

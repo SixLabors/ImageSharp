@@ -126,6 +126,7 @@ internal sealed class HeifPlanarAlphaResizeWorker<TBuffer, TSample, TLoader> : H
         Rectangle destinationRectangle,
         Size outputSize)
     {
+        // The worker also receives alpha planes directly from the AV1 decoder. Their samples are linear.
         this.configuration = configuration;
         this.buffer = buffer;
         this.parameters = parameters;
@@ -355,7 +356,11 @@ internal sealed class HeifPlanarAlphaResizeWorker<TBuffer, TSample, TLoader> : H
         // ResizeKernel is the SIMD convolution primitive of the general image resizer. Alpha copied into Vector4
         // lets that kernel operate on the planar row. The L16 round trip gives the same result as a resize of a full
         // L16 alpha image, but the worker does not allocate that image.
-        HeifSampleConversion.PackL16(normalized, sourceAlpha);
-        PixelOperations<L16>.Instance.ToUnassociatedScaledVector4(this.configuration, sourceAlpha, destination);
+        HeifSampleConversion.PackL16(this.configuration, normalized, sourceAlpha);
+        PixelOperations<L16>.Instance.ToVector4WithoutCompanding(
+            this.configuration,
+            sourceAlpha,
+            destination,
+            PixelVectorRepresentation.UnassociatedNormalized);
     }
 }

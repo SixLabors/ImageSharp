@@ -58,7 +58,7 @@ public sealed class SpecularLightingModel : LightingModel, IEquatable<SpecularLi
         this.SpecularExponent = specularExponent;
         this.power = new TensorPrimitives_.PowOperator(specularExponent);
 
-        Vector4 rgb = lightColor.ToScaledVector4(PixelAlphaRepresentation.Unassociated);
+        Vector4 rgb = lightColor.ToNormalizedVector4(PixelAlphaRepresentation.Unassociated);
         this.colorR = rgb.X;
         this.colorG = rgb.Y;
         this.colorB = rgb.Z;
@@ -256,6 +256,10 @@ public sealed class SpecularLightingModel : LightingModel, IEquatable<SpecularLi
             destination[i] = this.Shade(normals[i], lights[i]);
         }
     }
+
+    /// <inheritdoc />
+    protected internal override LightingModel ToLinearRgb()
+        => new SpecularLightingModel(ExpandLightColor(this.LightColor), this.SpecularConstant, this.SpecularExponent);
 
     /// <inheritdoc />
     public bool Equals(SpecularLightingModel? other)

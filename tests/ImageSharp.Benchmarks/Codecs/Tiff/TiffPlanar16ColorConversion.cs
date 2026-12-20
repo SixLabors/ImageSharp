@@ -34,7 +34,7 @@ public class TiffPlanar16ColorConversion
     private IMemoryOwner<byte>[] rgbaPlanes = [];
 
     /// <summary>
-    /// Gets or sets whether component words use big-endian byte order.
+    /// Gets or sets a value indicating whether component words use big-endian byte order.
     /// </summary>
     [Params(false, true)]
     public bool IsBigEndian { get; set; }
@@ -99,6 +99,7 @@ public class TiffPlanar16ColorConversion
         ReadOnlySpan<ushort> red = MemoryMarshal.Cast<byte, ushort>(this.rgbPlanes[0].GetSpan());
         ReadOnlySpan<ushort> green = MemoryMarshal.Cast<byte, ushort>(this.rgbPlanes[1].GetSpan());
         ReadOnlySpan<ushort> blue = MemoryMarshal.Cast<byte, ushort>(this.rgbPlanes[2].GetSpan());
+        Configuration configuration = this.rgbDestination.Configuration;
         Span<RgbaVector> row = this.rgbDestination.Frames.RootFrame.PixelBuffer.DangerousGetRowSpan(0);
 
         // Select byte order once per row so the scalar baseline measures pixel conversion without a reader call per pixel.
@@ -106,7 +107,8 @@ public class TiffPlanar16ColorConversion
         {
             for (int x = 0; x < Length; x++)
             {
-                row[x] = RgbaVector.FromRgb48(
+                row[x] = PixelOperations<RgbaVector>.Instance.From(
+                    configuration,
                     new Rgb48(
                         BinaryPrimitives.ReverseEndianness(red[x]),
                         BinaryPrimitives.ReverseEndianness(green[x]),
@@ -117,7 +119,7 @@ public class TiffPlanar16ColorConversion
         {
             for (int x = 0; x < Length; x++)
             {
-                row[x] = RgbaVector.FromRgb48(new Rgb48(red[x], green[x], blue[x]));
+                row[x] = PixelOperations<RgbaVector>.Instance.From(configuration, new Rgb48(red[x], green[x], blue[x]));
             }
         }
 
@@ -148,6 +150,7 @@ public class TiffPlanar16ColorConversion
         ReadOnlySpan<ushort> green = MemoryMarshal.Cast<byte, ushort>(this.rgbaPlanes[1].GetSpan());
         ReadOnlySpan<ushort> blue = MemoryMarshal.Cast<byte, ushort>(this.rgbaPlanes[2].GetSpan());
         ReadOnlySpan<ushort> alpha = MemoryMarshal.Cast<byte, ushort>(this.rgbaPlanes[3].GetSpan());
+        Configuration configuration = this.rgbaDestination.Configuration;
         Span<RgbaVector> row = this.rgbaDestination.Frames.RootFrame.PixelBuffer.DangerousGetRowSpan(0);
 
         // Select byte order once per row so the scalar baseline measures pixel conversion without a reader call per pixel.
@@ -155,7 +158,8 @@ public class TiffPlanar16ColorConversion
         {
             for (int x = 0; x < Length; x++)
             {
-                row[x] = RgbaVector.FromRgba64(
+                row[x] = PixelOperations<RgbaVector>.Instance.From(
+                    configuration,
                     new Rgba64(
                         BinaryPrimitives.ReverseEndianness(red[x]),
                         BinaryPrimitives.ReverseEndianness(green[x]),
@@ -167,7 +171,7 @@ public class TiffPlanar16ColorConversion
         {
             for (int x = 0; x < Length; x++)
             {
-                row[x] = RgbaVector.FromRgba64(new Rgba64(red[x], green[x], blue[x], alpha[x]));
+                row[x] = PixelOperations<RgbaVector>.Instance.From(configuration, new Rgba64(red[x], green[x], blue[x], alpha[x]));
             }
         }
 
@@ -198,6 +202,7 @@ public class TiffPlanar16ColorConversion
         ReadOnlySpan<ushort> green = MemoryMarshal.Cast<byte, ushort>(this.rgbaPlanes[1].GetSpan());
         ReadOnlySpan<ushort> blue = MemoryMarshal.Cast<byte, ushort>(this.rgbaPlanes[2].GetSpan());
         ReadOnlySpan<ushort> alpha = MemoryMarshal.Cast<byte, ushort>(this.rgbaPlanes[3].GetSpan());
+        Configuration configuration = this.rgbaDestination.Configuration;
         Span<RgbaVector> row = this.rgbaDestination.Frames.RootFrame.PixelBuffer.DangerousGetRowSpan(0);
         TiffRgba64PlanarOperator colorOperator = default;
 
@@ -211,7 +216,7 @@ public class TiffPlanar16ColorConversion
                 ushort b = BinaryPrimitives.ReverseEndianness(blue[x]);
                 ushort a = BinaryPrimitives.ReverseEndianness(alpha[x]);
                 colorOperator.Convert(ref r, ref g, ref b, ref a);
-                row[x] = RgbaVector.FromAssociatedScaledVector4(new Rgba64(r, g, b, a).ToScaledVector4());
+                row[x] = PixelOperations<RgbaVector>.Instance.From(configuration, new Rgba64P(r, g, b, a));
             }
         }
         else
@@ -223,7 +228,7 @@ public class TiffPlanar16ColorConversion
                 ushort b = blue[x];
                 ushort a = alpha[x];
                 colorOperator.Convert(ref r, ref g, ref b, ref a);
-                row[x] = RgbaVector.FromAssociatedScaledVector4(new Rgba64(r, g, b, a).ToScaledVector4());
+                row[x] = PixelOperations<RgbaVector>.Instance.From(configuration, new Rgba64P(r, g, b, a));
             }
         }
 

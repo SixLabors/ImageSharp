@@ -4,7 +4,6 @@
 using System.Collections.Concurrent;
 using System.Numerics;
 using System.Numerics.Tensors;
-using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using SixLabors.ImageSharp.Common.Helpers;
 
@@ -16,7 +15,7 @@ namespace SixLabors.ImageSharp.Processing.Processors.Convolution.Parameters;
 internal static class BokehBlurKernelDataProvider
 {
     /// <summary>
-    /// The mapping of initialized complex kernels and parameters, to speed up the initialization of new <see cref="BokehBlurProcessor{TPixel}"/> instances
+    /// Reuses kernels up to the default radius. Larger kernels live only as long as the processor.
     /// </summary>
     private static readonly ConcurrentDictionary<BokehBlurParameters, BokehBlurKernelData> Cache = new();
 
@@ -87,17 +86,22 @@ internal static class BokehBlurKernelDataProvider
         int kernelSize,
         int componentsCount)
     {
-        // Reuse the initialized values from the cache, if possible
+        // The total size of all cached kernels grows with the square of the largest radius.
+        // Keep the common sizes and build larger kernels in one pass per component.
+        bool cache = radius <= BokehBlurProcessor.DefaultRadius;
         BokehBlurParameters parameters = new(radius, componentsCount);
-        if (!Cache.TryGetValue(parameters, out BokehBlurKernelData info))
+        if (cache && Cache.TryGetValue(parameters, out BokehBlurKernelData cached))
         {
-            // Initialize the complex kernels and parameters with the current arguments
-            (Vector4[] kernelParameters, float kernelsScale) = GetParameters(componentsCount);
-            Complex64[][] kernels = CreateComplexKernels(kernelParameters, radius, kernelSize, kernelsScale);
-            NormalizeKernels(kernels, kernelParameters);
+            return cached;
+        }
 
-            // Store them in the cache for future use
-            info = new BokehBlurKernelData(kernelParameters, kernels);
+        (Vector4[] kernelParameters, float kernelsScale) = GetParameters(componentsCount);
+        Complex64[][] kernels = CreateComplexKernels(kernelParameters, radius, kernelSize, kernelsScale);
+        NormalizeKernels(kernels, kernelParameters);
+
+        BokehBlurKernelData info = new(kernelParameters, kernels);
+        if (cache)
+        {
             Cache.TryAdd(parameters, info);
         }
 
@@ -129,11 +133,10 @@ internal static class BokehBlurKernelDataProvider
         float kernelsScale)
     {
         Complex64[][] kernels = new Complex64[kernelParameters.Length][];
-        ref Vector4 baseRef = ref MemoryMarshal.GetReference(kernelParameters.AsSpan());
         for (int i = 0; i < kernelParameters.Length; i++)
         {
-            ref Vector4 paramsRef = ref Unsafe.Add(ref baseRef, (uint)i);
-            kernels[i] = CreateComplex1DKernel(radius, kernelSize, kernelsScale, paramsRef.X, paramsRef.Y);
+            Vector4 parameters = kernelParameters[i];
+            kernels[i] = CreateComplex1DKernel(radius, kernelSize, kernelsScale, parameters.X, parameters.Y);
         }
 
         return kernels;
@@ -155,18 +158,19 @@ internal static class BokehBlurKernelDataProvider
         float b)
     {
         Complex64[] kernel = new Complex64[kernelSize];
-        ref Complex64 baseRef = ref MemoryMarshal.GetReference(kernel.AsSpan());
-        int r = radius, n = -r;
+        float inverseRadius = 1F / radius;
 
-        for (int i = 0; i < kernelSize; i++, n++)
+        // The squared distance is the same on both sides of the center.
+        kernel[radius] = new Complex64(1F, 0F);
+        for (int i = 1; i <= radius; i++)
         {
-            // Incrementally compute the range values
-            float value = n * kernelsScale * (1f / r);
+            float value = i * kernelsScale * inverseRadius;
             value *= value;
 
-            // Fill in the complex kernel values. Both parts share the exponential magnitude.
             float magnitude = Numerics.Exp(-a * value);
-            Unsafe.Add(ref baseRef, (uint)i) = new Complex64(magnitude * MathF.Cos(b * value), magnitude * MathF.Sin(b * value));
+            Complex64 weight = new(magnitude * MathF.Cos(b * value), magnitude * MathF.Sin(b * value));
+            kernel[radius - i] = weight;
+            kernel[radius + i] = weight;
         }
 
         return kernel;
@@ -179,41 +183,30 @@ internal static class BokehBlurKernelDataProvider
     /// <param name="kernelParameters">The parameters to use to normalize the kernels</param>
     private static void NormalizeKernels(Complex64[][] kernels, Vector4[] kernelParameters)
     {
-        // Calculate the complex weighted sum
-        float total = 0;
-        Span<Complex64[]> kernelsSpan = kernels.AsSpan();
-        ref Complex64[] baseKernelsRef = ref MemoryMarshal.GetReference(kernelsSpan);
-        ref Vector4 baseParamsRef = ref MemoryMarshal.GetReference(kernelParameters.AsSpan());
-
-        for (int i = 0; i < kernelParameters.Length; i++)
+        // Both passes use the same complex kernel. The sum of all products k[j] * k[m]
+        // equals the square of the sum of k. Accumulate in double precision because
+        // components can have opposite signs and nearly cancel each other.
+        double total = 0;
+        for (int i = 0; i < kernels.Length; i++)
         {
-            ref Complex64[] kernelRef = ref Unsafe.Add(ref baseKernelsRef, (uint)i);
-            int length = kernelRef.Length;
-            ref Complex64 valueRef = ref MemoryMarshal.GetArrayDataReference(kernelRef);
-            ref Vector4 paramsRef = ref Unsafe.Add(ref baseParamsRef, (uint)i);
-
-            for (int j = 0; j < length; j++)
+            Complex sum = Complex.Zero;
+            foreach (Complex64 weight in kernels[i])
             {
-                for (int k = 0; k < length; k++)
-                {
-                    ref Complex64 jRef = ref Unsafe.Add(ref valueRef, (uint)j);
-                    ref Complex64 kRef = ref Unsafe.Add(ref valueRef, (uint)k);
-                    total +=
-                        (paramsRef.Z * ((jRef.Real * kRef.Real) - (jRef.Imaginary * kRef.Imaginary)))
-                        + (paramsRef.W * ((jRef.Real * kRef.Imaginary) + (jRef.Imaginary * kRef.Real)));
-                }
+                sum += new Complex(weight.Real, weight.Imaginary);
             }
+
+            Complex response = sum * sum;
+            Vector4 parameters = kernelParameters[i];
+            total += (parameters.Z * response.Real) + (parameters.W * response.Imaginary);
         }
 
-        // Normalize the kernels
-        float scalar = 1f / MathF.Sqrt(total);
-        for (int i = 0; i < kernelsSpan.Length; i++)
+        // Each pass applies the scale once. Their product must give a unit response.
+        float scalar = (float)(1D / Math.Sqrt(total));
+        foreach (Complex64[] kernel in kernels)
         {
-            ref Complex64[] kernelsRef = ref Unsafe.Add(ref baseKernelsRef, (uint)i);
-
             // Complex64 stores each value as adjacent real and imaginary floats. Multiplying that flattened
             // float span scales both parts independently, which is exactly complex multiplication by a real scalar.
-            Span<float> values = MemoryMarshal.Cast<Complex64, float>(kernelsRef.AsSpan());
+            Span<float> values = MemoryMarshal.Cast<Complex64, float>(kernel.AsSpan());
             TensorPrimitives.Multiply(values, scalar, values);
         }
     }

@@ -34,8 +34,8 @@ internal class AdaptiveThresholdProcessor<TPixel> : ImageProcessor<TPixel>
         Rectangle interest = Rectangle.Intersect(this.SourceRectangle, source.Bounds);
 
         Configuration configuration = this.Configuration;
-        TPixel upper = this.definition.Upper.ToPixel<TPixel>();
-        TPixel lower = this.definition.Lower.ToPixel<TPixel>();
+        TPixel upper = this.definition.Upper.ToPixel<TPixel>(configuration);
+        TPixel lower = this.definition.Lower.ToPixel<TPixel>(configuration);
         float thresholdLimit = this.definition.ThresholdLimit;
 
         // Use a centered window with at least one neighboring pixel on each side, where the bounds allow it.
@@ -107,7 +107,7 @@ internal class AdaptiveThresholdProcessor<TPixel> : ImageProcessor<TPixel>
         public void Invoke(int y, Span<L8> span)
         {
             Span<TPixel> rowSpan = this.source.DangerousGetRowSpan(y).Slice(this.startX, span.Length);
-            PixelOperations<TPixel>.Instance.ToL8(this.configuration, rowSpan, span);
+            PixelOperations<TPixel>.Instance.To(this.configuration, rowSpan, span);
 
             int maxX = this.bounds.Width - 1;
             int windowRadius = this.windowRadius;

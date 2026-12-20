@@ -83,7 +83,7 @@ public class HistogramEqualizationTests
 
         for (int x = 0; x < samples.Length; x++)
         {
-            image[x, 0] = new RgbaVector(samples[x], samples[x], samples[x], 0.625F);
+            image[x, 0] = new RgbaVector { R = samples[x], G = samples[x], B = samples[x], A = 0.625F };
         }
 
         image.Mutate(ctx => ctx.HistogramEqualization(new HistogramEqualizationOptions
@@ -94,7 +94,7 @@ public class HistogramEqualizationTests
 
         for (int x = 0; x < samples.Length; x++)
         {
-            Assert.Equal(new RgbaVector(expected[x], expected[x], expected[x], 0.625F), image[x, 0]);
+            Assert.Equal(new RgbaVector { R = expected[x], G = expected[x], B = expected[x], A = 0.625F }, image[x, 0]);
         }
     }
 
@@ -118,8 +118,8 @@ public class HistogramEqualizationTests
             for (int x = 0; x < actual.Width; x++)
             {
                 int sample = (x + y) % samples.Length;
-                actual[x, y] = new RgbaVector(samples[sample], samples[sample], samples[sample], 0.625F);
-                reference[x, y] = new RgbaVector(samples[sample] * 2F, samples[sample] * 2F, samples[sample] * 2F, 0.625F);
+                actual[x, y] = new RgbaVector { R = samples[sample], G = samples[sample], B = samples[sample], A = 0.625F };
+                reference[x, y] = new RgbaVector { R = samples[sample] * 2F, G = samples[sample] * 2F, B = samples[sample] * 2F, A = 0.625F };
             }
         }
 

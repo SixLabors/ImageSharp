@@ -70,7 +70,7 @@ public partial class PngEncoderTests
     }
 
     /// <summary>
-    /// Checks ICC conversion through normal PNG decoding without changing the source.
+    /// Checks that ICC conversion gives the same PNG samples with either companding setting and leaves the source unchanged.
     /// </summary>
     /// <typeparam name="TPixel">The sample precision.</typeparam>
     /// <param name="provider">The existing RGB or alpha fixture.</param>
@@ -105,6 +105,7 @@ public partial class PngEncoderTests
             false);
 
         decodeConverter.Convert(expected);
+        DecoderOptions options = new(provider.Configuration.GetCompandingConfiguration(true));
 
         foreach (PngInterlaceMode interlace in InterlaceMode)
         {
@@ -130,6 +131,11 @@ public partial class PngEncoderTests
                 Assert.Null(info.Metadata.CicpProfile);
 
                 ImageComparer.Exact.VerifySimilarity(expected, actual);
+
+                // ICC defines the transfer curves. The processing option must not change the decoded colors.
+                using Image<TPixel> companded = Image.Load<TPixel>(options, encoded);
+                ImageComparer.Exact.VerifySimilarity(expected, companded);
+                Assert.Same(options.Configuration, companded.Configuration);
 
                 using MemoryStream repeated = new();
                 source.Save(repeated, encoder);
@@ -207,11 +213,8 @@ public partial class PngEncoderTests
     /// <param name="provider">The existing sixteen-bit PNG fixture.</param>
     [Theory]
     [WithFile(TestImages.Png.Rgb48Bpp, PixelTypes.Rgba64)]
-    public void Encode_APng_PreservesSixteenBitDifferences(TestImageProvider<Rgba64> provider)
-    {
-        FeatureTestRunner.RunWithHwIntrinsicsFeature(
+    public void Encode_APng_PreservesSixteenBitDifferences(TestImageProvider<Rgba64> provider) => FeatureTestRunner.RunWithHwIntrinsicsFeature(
             RunSixteenBitAnimation, HwIntrinsics.AllowAll | HwIntrinsics.DisableAVX | HwIntrinsics.DisableHWIntrinsic, provider);
-    }
 
     /// <summary>
     /// Runs APNG precision checks with the selected hardware features.
@@ -230,7 +233,9 @@ public partial class PngEncoderTests
         pixel.R++;
         second[second.Width / 2, second.Height / 2] = pixel;
 
-        Assert.Equal(source.Frames.RootFrame[second.Width / 2, second.Height / 2].ToRgba32(), pixel.ToRgba32());
+        Assert.Equal(
+            PixelOperations<Rgba64>.Instance.To<Rgba32>(Configuration.Default, source.Frames.RootFrame[second.Width / 2, second.Height / 2]),
+            PixelOperations<Rgba64>.Instance.To<Rgba32>(Configuration.Default, pixel));
 
         second.Metadata.GetPngMetadata().BlendMode = FrameBlendMode.Over;
 

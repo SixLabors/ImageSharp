@@ -104,11 +104,8 @@ public static class TestUtils
                 }
                 else
                 {
-                    Rgba32 rgba = ca.ToRgba32();
-                    Rgb24 rgb1 = rgba.Rgb;
-
-                    rgba = cb.ToRgba32();
-                    Rgb24 rgb2 = rgba.Rgb;
+                    Rgb24 rgb1 = PixelOperations<TPixel>.Instance.To<Rgb24>(a.Configuration, ca);
+                    Rgb24 rgb2 = PixelOperations<TPixel>.Instance.To<Rgb24>(b.Configuration, cb);
 
                     if (!rgb1.Equals(rgb2))
                     {
@@ -381,13 +378,9 @@ public static class TestUtils
         return (IDither)property.GetValue(null);
     }
 
-    public static string[] GetAllResamplerNames(bool includeNearestNeighbour = true)
-    {
-        return
-        [
+    public static string[] GetAllResamplerNames(bool includeNearestNeighbour = true) => [
             .. typeof(KnownResamplers).GetProperties(BindingFlags.Public | BindingFlags.Static)
                 .Select(p => p.Name)
                 .Where(name => includeNearestNeighbour || name != nameof(KnownResamplers.NearestNeighbor))
         ];
-    }
 }

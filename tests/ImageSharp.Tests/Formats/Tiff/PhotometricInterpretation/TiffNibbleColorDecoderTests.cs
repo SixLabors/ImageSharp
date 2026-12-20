@@ -5,7 +5,6 @@ using System.Numerics;
 using SixLabors.ImageSharp.Formats;
 using SixLabors.ImageSharp.Formats.Tiff;
 using SixLabors.ImageSharp.PixelFormats;
-using SixLabors.ImageSharp.Tests.Common;
 using SixLabors.ImageSharp.Tests.TestUtilities;
 using SixLabors.ImageSharp.Tests.TestUtilities.ImageComparison;
 using SixLabors.ImageSharp.Tests.TestUtilities.ReferenceCodecs;
@@ -111,7 +110,12 @@ public class TiffNibbleColorDecoderTests
                 (byte r, byte g, byte b) = RgbSamples[(x + y) % RgbSamples.Length];
 
                 // Unsigned TIFF four-bit codes span 0–15; dividing by 15 makes code 15 full intensity.
-                RgbaVector expected = RgbaVector.FromUnassociatedScaledVector4(new Vector4(r / 15F, g / 15F, b / 15F, 1F));
+                RgbaVector expected
+                    = PixelOperations<RgbaVector>.Instance.FromVector4(
+                        Configuration.Default,
+                        new Vector4(r / 15F, g / 15F, b / 15F, 1F),
+                        PixelVectorRepresentation.UnassociatedNormalized);
+
                 Assert.Equal(expected, image[x, y]);
             }
         }
@@ -156,7 +160,12 @@ public class TiffNibbleColorDecoderTests
                 Vector4 codes = new(r / 15F, g / 15F, b / 15F, a / 15F);
 
                 // The TIFF alpha tag says whether stored RGB is premultiplied; RgbaVector stores straight RGB.
-                RgbaVector expected = associated ? RgbaVector.FromAssociatedScaledVector4(codes) : RgbaVector.FromUnassociatedScaledVector4(codes);
+                RgbaVector expected = associated ? PixelOperations<RgbaVector>.Instance.FromVector4(
+                    Configuration.Default, codes, PixelVectorRepresentation.AssociatedNormalized) : PixelOperations<RgbaVector>.Instance.FromVector4(
+                        Configuration.Default,
+                        codes,
+                        PixelVectorRepresentation.UnassociatedNormalized);
+
                 Assert.Equal(expected, image[x, y]);
             }
         }

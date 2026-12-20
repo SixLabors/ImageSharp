@@ -28,8 +28,8 @@ public class La16Tests
     public static readonly TheoryData<byte> LuminanceData
         =
         [
-            (byte)0, (byte)1, (byte)2, (byte)3, (byte)5, (byte)13, (byte)31, (byte)71, (byte)73, (byte)79, (byte)83,
-            (byte)109, (byte)127, (byte)128, (byte)131, (byte)199, (byte)250, (byte)251, (byte)254, (byte)255
+            0, 1, 2, 3, 5, 13, 31, 71, 73, 79, 83,
+            109, 127, 128, 131, 199, 250, 251, 254, 255
         ];
 
     [Theory]
@@ -59,14 +59,14 @@ public class La16Tests
     }
 
     [Fact]
-    public void La16_FromScaledVector4()
+    public void La16_FromNormalizedVector4()
     {
         // Arrange
         const ushort expected = 32896;
-        Vector4 scaled = new La16(128, 128).ToScaledVector4();
+        Vector4 scaled = PixelOperations<La16>.Instance.ToVector4(Configuration.Default, new La16(128, 128), PixelVectorRepresentation.Normalized);
 
         // Act
-        La16 gray = La16.FromScaledVector4(scaled);
+        La16 gray = PixelOperations<La16>.Instance.FromVector4(Configuration.Default, scaled, PixelVectorRepresentation.Normalized);
         ushort actual = gray.PackedValue;
 
         // Assert
@@ -75,13 +75,13 @@ public class La16Tests
 
     [Theory]
     [MemberData(nameof(LuminanceData))]
-    public void La16_ToScaledVector4(byte input)
+    public void La16_ToNormalizedVector4(byte input)
     {
         // Arrange
         La16 gray = new(input, input);
 
         // Act
-        Vector4 actual = gray.ToScaledVector4();
+        Vector4 actual = PixelOperations<La16>.Instance.ToVector4(Configuration.Default, gray, PixelVectorRepresentation.Normalized);
 
         // Assert
         float scaledInput = input / 255F;
@@ -96,10 +96,10 @@ public class La16Tests
     public void La16_FromVector4(byte luminance)
     {
         // Arrange
-        Vector4 vector = new La16(luminance, luminance).ToVector4();
+        Vector4 vector = PixelOperations<La16>.Instance.ToVector4(Configuration.Default, new La16(luminance, luminance), PixelVectorRepresentation.Native);
 
         // Act
-        La16 gray = La16.FromVector4(vector);
+        La16 gray = PixelOperations<La16>.Instance.FromVector4(Configuration.Default, vector, PixelVectorRepresentation.Native);
         byte actualL = gray.L;
         byte actualA = gray.A;
 
@@ -116,7 +116,7 @@ public class La16Tests
         La16 gray = new(input, input);
 
         // Act
-        Vector4 actual = gray.ToVector4();
+        Vector4 actual = PixelOperations<La16>.Instance.ToVector4(Configuration.Default, gray, PixelVectorRepresentation.Native);
 
         // Assert
         float scaledInput = input / 255F;
@@ -134,7 +134,7 @@ public class La16Tests
         byte expected = ColorNumerics.Get8BitBT709Luminance(rgb, rgb, rgb);
 
         // Act
-        La16 gray = La16.FromRgba32(new Rgba32(rgb, rgb, rgb));
+        La16 gray = PixelOperations<La16>.Instance.From(Configuration.Default, new Rgba32(rgb, rgb, rgb));
         byte actual = gray.L;
 
         // Assert
@@ -150,7 +150,7 @@ public class La16Tests
         La16 gray = new(luminance, luminance);
 
         // Act
-        Rgba32 actual = gray.ToRgba32();
+        Rgba32 actual = PixelOperations<La16>.Instance.To<Rgba32>(Configuration.Default, gray);
 
         // Assert
         Assert.Equal(luminance, actual.R);
@@ -166,7 +166,7 @@ public class La16Tests
         const byte expected = byte.MaxValue;
 
         // act
-        La16 grey = La16.FromBgra5551(new Bgra5551(1.0f, 1.0f, 1.0f, 1.0f));
+        La16 grey = PixelOperations<La16>.Instance.From(Configuration.Default, new Bgra5551(ushort.MaxValue));
 
         // assert
         Assert.Equal(expected, grey.L);
@@ -184,9 +184,9 @@ public class La16Tests
         {
             La16 original = new(luminance, luminance);
 
-            Rgba32 rgba = original.ToRgba32();
+            Rgba32 rgba = PixelOperations<La16>.Instance.To<Rgba32>(Configuration.Default, original);
 
-            La16 mirror = La16.FromRgba32(rgba);
+            La16 mirror = PixelOperations<La16>.Instance.From(Configuration.Default, rgba);
 
             Assert.Equal(original, mirror);
         }
@@ -197,9 +197,9 @@ public class La16Tests
         {
             La16 original = new(luminance, luminance);
 
-            Rgba32 rgba = original.ToRgba32();
+            Rgba32 rgba = PixelOperations<La16>.Instance.To<Rgba32>(Configuration.Default, original);
 
-            La16 mirror = La16.FromRgba32(rgba);
+            La16 mirror = PixelOperations<La16>.Instance.From(Configuration.Default, rgba);
 
             Assert.Equal(original, mirror);
         }
@@ -210,10 +210,10 @@ public class La16Tests
         {
             La16 original = new(luminance, luminance);
 
-            Rgba32 rgba = original.ToRgba32();
+            Rgba32 rgba = PixelOperations<La16>.Instance.To<Rgba32>(Configuration.Default, original);
 
-            Vector4 la16Vector = original.ToVector4();
-            Vector4 rgbaVector = rgba.ToVector4();
+            Vector4 la16Vector = PixelOperations<La16>.Instance.ToVector4(Configuration.Default, original, PixelVectorRepresentation.Native);
+            Vector4 rgbaVector = PixelOperations<Rgba32>.Instance.ToVector4(Configuration.Default, rgba, PixelVectorRepresentation.Native);
 
             Assert.Equal(la16Vector, rgbaVector, new ApproximateFloatComparer(1e-5f));
         }
@@ -224,38 +224,38 @@ public class La16Tests
         {
             La16 original = new(luminance, luminance);
 
-            Rgba32 rgba = original.ToRgba32();
-            Vector4 rgbaVector = rgba.ToVector4();
+            Rgba32 rgba = PixelOperations<La16>.Instance.To<Rgba32>(Configuration.Default, original);
+            Vector4 rgbaVector = PixelOperations<Rgba32>.Instance.ToVector4(Configuration.Default, rgba, PixelVectorRepresentation.Native);
 
-            La16 mirror = La16.FromVector4(rgbaVector);
+            La16 mirror = PixelOperations<La16>.Instance.FromVector4(Configuration.Default, rgbaVector, PixelVectorRepresentation.Native);
 
             Assert.Equal(original, mirror);
         }
 
         [Theory]
         [MemberData(nameof(LuminanceData))]
-        public void ToScaledVector4_IsRgba32Compatible(byte luminance)
+        public void ToNormalizedVector4_IsRgba32Compatible(byte luminance)
         {
             La16 original = new(luminance, luminance);
 
-            Rgba32 rgba = original.ToRgba32();
+            Rgba32 rgba = PixelOperations<La16>.Instance.To<Rgba32>(Configuration.Default, original);
 
-            Vector4 la16Vector = original.ToScaledVector4();
-            Vector4 rgbaVector = rgba.ToScaledVector4();
+            Vector4 la16Vector = PixelOperations<La16>.Instance.ToVector4(Configuration.Default, original, PixelVectorRepresentation.Normalized);
+            Vector4 rgbaVector = PixelOperations<Rgba32>.Instance.ToVector4(Configuration.Default, rgba, PixelVectorRepresentation.Normalized);
 
             Assert.Equal(la16Vector, rgbaVector, new ApproximateFloatComparer(1e-5f));
         }
 
         [Theory]
         [MemberData(nameof(LuminanceData))]
-        public void FromScaledVector4_IsRgba32Compatible(byte luminance)
+        public void FromNormalizedVector4_IsRgba32Compatible(byte luminance)
         {
             La16 original = new(luminance, luminance);
 
-            Rgba32 rgba = original.ToRgba32();
-            Vector4 rgbaVector = rgba.ToScaledVector4();
+            Rgba32 rgba = PixelOperations<La16>.Instance.To<Rgba32>(Configuration.Default, original);
+            Vector4 rgbaVector = PixelOperations<Rgba32>.Instance.ToVector4(Configuration.Default, rgba, PixelVectorRepresentation.Normalized);
 
-            La16 mirror = La16.FromScaledVector4(rgbaVector);
+            La16 mirror = PixelOperations<La16>.Instance.FromVector4(Configuration.Default, rgbaVector, PixelVectorRepresentation.Normalized);
 
             Assert.Equal(original, mirror);
         }

@@ -54,6 +54,7 @@ public class TiffCmykColorConversion
     [Benchmark(Baseline = true)]
     public RgbaVector Scalar()
     {
+        Configuration configuration = this.destination.Configuration;
         Span<RgbaVector> row = this.destination.Frames.RootFrame.PixelBuffer.DangerousGetRowSpan(0);
 
         for (int i = 0; i < Length; i++)
@@ -63,7 +64,10 @@ public class TiffCmykColorConversion
             // TIFF stores four unsigned byte codes; the color converter consumes normalized CMYK components.
             Cmyk cmyk = new(this.packed[offset] / 255F, this.packed[offset + 1] / 255F, this.packed[offset + 2] / 255F, this.packed[offset + 3] / 255F);
             Rgb rgb = this.scalarConverter.Convert<Cmyk, Rgb>(in cmyk);
-            row[i] = RgbaVector.FromUnassociatedScaledVector4(new Vector4(rgb.R, rgb.G, rgb.B, 1F));
+            row[i] = PixelOperations<RgbaVector>.Instance.FromVector4WithoutCompanding(
+                configuration,
+                new Vector4(rgb.R, rgb.G, rgb.B, 1F),
+                PixelVectorRepresentation.UnassociatedNormalized);
         }
 
         return row[^1];

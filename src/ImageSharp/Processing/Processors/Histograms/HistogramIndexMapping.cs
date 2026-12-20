@@ -5,7 +5,6 @@ using System.Numerics;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using System.Runtime.Intrinsics;
-using SixLabors.ImageSharp.Common.Helpers;
 
 namespace SixLabors.ImageSharp.Processing.Processors.Histograms;
 
@@ -159,6 +158,16 @@ internal readonly struct HistogramIndexMapping
     }
 
     /// <summary>
+    /// Maps one straight RGB value to a bin. Keep the addition order of the row calculation.
+    /// </summary>
+    /// <param name="value">The straight pixel.</param>
+    /// <param name="weights">The RGB measurement coefficients.</param>
+    /// <returns>The bin index.</returns>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public int Invoke(Vector4 value, Vector3 weights)
+        => this.Invoke(((value.X * weights.X) + (value.Y * weights.Y)) + (value.Z * weights.Z));
+
+    /// <summary>
     /// Computes measurements and bin indices in one row traversal. Alpha does not enter the measurement.
     /// </summary>
     /// <param name="source">Straight source components from the pixel conversion API.</param>
@@ -211,8 +220,7 @@ internal readonly struct HistogramIndexMapping
         // Each remaining pixel uses the same arithmetic and bin boundaries as the SIMD lanes.
         for (; i < source.Length; i++)
         {
-            Vector4 value = source[i];
-            destination[i] = this.Invoke(((value.X * weights.X) + (value.Y * weights.Y)) + (value.Z * weights.Z));
+            destination[i] = this.Invoke(source[i], weights);
         }
     }
 

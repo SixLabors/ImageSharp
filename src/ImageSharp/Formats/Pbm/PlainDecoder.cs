@@ -207,7 +207,12 @@ internal class PlainDecoder
             }
 
             Span<TPixel> destination = pixels.DangerousGetRowSpan(y)[..count];
-            PixelOperations<TPixel>.Instance.FromUnassociatedScaledVector4Destructive(configuration, vectorRow[..count], destination);
+            PixelOperations<TPixel>.Instance.FromVector4WithoutCompanding(
+                configuration,
+                vectorRow[..count],
+                destination,
+                PixelVectorRepresentation.UnassociatedNormalized);
+
             ClearDamagedPixels(destination, damagedPixels);
 
             // ReadSample reported the end of the data. The rows after it keep the fill value.
@@ -387,7 +392,7 @@ internal class PlainDecoder
             }
 
             Span<TPixel> destination = pixels.DangerousGetRowSpan(y)[..count];
-            PixelOperations<TPixel>.Instance.FromL8(configuration, rowSpan[..count], destination);
+            PixelOperations<TPixel>.Instance.From(configuration, rowSpan[..count], destination);
             ClearDamagedPixels(destination, damagedPixels);
 
             // ReadBit reported the end of the data. The rows after it keep the fill value.

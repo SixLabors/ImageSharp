@@ -37,14 +37,14 @@ public class L16Tests
         => Assert.Equal(input, new L16(input).PackedValue);
 
     [Fact]
-    public void L16_FromScaledVector4()
+    public void L16_FromNormalizedVector4()
     {
         // Arrange
         const ushort expected = 32767;
-        Vector4 scaled = new L16(expected).ToScaledVector4();
+        Vector4 scaled = PixelOperations<L16>.Instance.ToVector4(Configuration.Default, new L16(expected), PixelVectorRepresentation.Normalized);
 
         // Act
-        L16 pixel = L16.FromScaledVector4(scaled);
+        L16 pixel = PixelOperations<L16>.Instance.FromVector4(Configuration.Default, scaled, PixelVectorRepresentation.Normalized);
         ushort actual = pixel.PackedValue;
 
         // Assert
@@ -55,13 +55,13 @@ public class L16Tests
     [InlineData(0)]
     [InlineData(65535)]
     [InlineData(32767)]
-    public void L16_ToScaledVector4(ushort input)
+    public void L16_ToNormalizedVector4(ushort input)
     {
         // Arrange
         L16 pixel = new(input);
 
         // Act
-        Vector4 actual = pixel.ToScaledVector4();
+        Vector4 actual = PixelOperations<L16>.Instance.ToVector4(Configuration.Default, pixel, PixelVectorRepresentation.Normalized);
 
         // Assert
         float vectorInput = input / 65535F;
@@ -76,10 +76,10 @@ public class L16Tests
     {
         // Arrange
         const ushort expected = 32767;
-        Vector4 vector = new L16(expected).ToVector4();
+        Vector4 vector = PixelOperations<L16>.Instance.ToVector4(Configuration.Default, new L16(expected), PixelVectorRepresentation.Native);
 
         // Act
-        L16 pixel = L16.FromVector4(vector);
+        L16 pixel = PixelOperations<L16>.Instance.FromVector4(Configuration.Default, vector, PixelVectorRepresentation.Native);
         ushort actual = pixel.PackedValue;
 
         // Assert
@@ -96,7 +96,7 @@ public class L16Tests
         L16 pixel = new(input);
 
         // Act
-        Vector4 actual = pixel.ToVector4();
+        Vector4 actual = PixelOperations<L16>.Instance.ToVector4(Configuration.Default, pixel, PixelVectorRepresentation.Native);
 
         // Assert
         float vectorInput = input / 65535F;
@@ -115,7 +115,7 @@ public class L16Tests
         ushort expected = ColorNumerics.Get16BitBT709Luminance(scaledRgb, scaledRgb, scaledRgb);
 
         // Act
-        L16 pixel = L16.FromRgba32(new Rgba32(rgb, rgb, rgb));
+        L16 pixel = PixelOperations<L16>.Instance.From(Configuration.Default, new Rgba32(rgb, rgb, rgb));
         ushort actual = pixel.PackedValue;
 
         // Assert
@@ -133,7 +133,7 @@ public class L16Tests
         L16 pixel = new(input);
 
         // Act
-        Rgba32 actual = pixel.ToRgba32();
+        Rgba32 actual = PixelOperations<L16>.Instance.To<Rgba32>(Configuration.Default, pixel);
 
         // Assert
         Assert.Equal(expected, actual.R);
@@ -149,10 +149,28 @@ public class L16Tests
         const ushort expected = ushort.MaxValue;
 
         // act
-        L16 pixel = L16.FromBgra5551(new Bgra5551(1.0f, 1.0f, 1.0f, 1.0f));
+        L16 pixel = PixelOperations<L16>.Instance.From(Configuration.Default, new Bgra5551(ushort.MaxValue));
 
         // assert
         Assert.Equal(expected, pixel.PackedValue);
+    }
+
+    /// <summary>
+    /// Checks exact BT.709 midpoints in a full SIMD group and its last pixel.
+    /// </summary>
+    [Fact]
+    public void L16_FromPackedFields_RoundsWeightedSumOnce()
+    {
+        // R = 30/31, G = 49/63, B = 2/31. The weighted sum is 50243.5 words.
+        Bgr565[] source = new Bgr565[17];
+        Array.Fill(source, new Bgr565(0xF622));
+        L16[] result = new L16[source.Length];
+        PixelOperations<L16>.Instance.From(Configuration.Default, source, result);
+        Assert.All(result, pixel => Assert.Equal(new L16(50244), pixel));
+
+        // R = 0, G = 617/1023, B = 28/1023. The weighted sum is 28398.5 words.
+        Rgba1010102 color = new((617U << 10) | (28U << 20));
+        Assert.Equal(new L16(28398), PixelOperations<L16>.Instance.From(Configuration.Default, color));
     }
 
     [Fact]

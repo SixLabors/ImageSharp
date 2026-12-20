@@ -1,7 +1,6 @@
 // Copyright (c) Six Labors.
 // Licensed under the Six Labors Split License.
 
-using System.Numerics;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using SixLabors.ImageSharp.PixelFormats;
@@ -102,8 +101,20 @@ public abstract partial class PixelConverterTests
                 ref TSourcePixel sp = ref Unsafe.Add(ref sourceRef, i);
                 ref TDestinationPixel dp = ref Unsafe.Add(ref destRef, i);
                 dp = bothAssociated
-                    ? TDestinationPixel.FromAssociatedScaledVector4(sp.ToAssociatedScaledVector4())
-                    : TDestinationPixel.FromUnassociatedScaledVector4(sp.ToUnassociatedScaledVector4());
+                    ? PixelOperations<TDestinationPixel>.Instance.FromVector4(
+                        Configuration.Default,
+                        PixelOperations<TSourcePixel>.Instance.ToVector4(
+                            Configuration.Default,
+                            sp,
+                            PixelVectorRepresentation.AssociatedNormalized),
+                        PixelVectorRepresentation.AssociatedNormalized)
+                    : PixelOperations<TDestinationPixel>.Instance.FromVector4(
+                        Configuration.Default,
+                        PixelOperations<TSourcePixel>.Instance.ToVector4(
+                            Configuration.Default,
+                            sp,
+                            PixelVectorRepresentation.UnassociatedNormalized),
+                        PixelVectorRepresentation.UnassociatedNormalized);
             }
         }
     }

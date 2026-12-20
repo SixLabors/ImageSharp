@@ -17,6 +17,7 @@ using Xunit;
         "Argb32",
         "Abgr32",
         "Bgra32",
+        "Bgra64",
         "Bgra4444",
         "Bgra5551",
         "Byte4",
@@ -26,6 +27,7 @@ using Xunit;
         "NormalizedByte4",
         "NormalizedShort4",
         "Rgba1010102",
+        "Rgba128",
         "Rgba32",
         "Rgba64",
         "RgbaHalf",
@@ -38,11 +40,13 @@ using Xunit;
             "Argb32P",
         "Abgr32P",
         "Bgra32P",
+        "Bgra64P",
         "HalfVector4P",
         "NormalizedByte4P",
         "Rgba32P",
         "Rgba64P",
-        "RgbaHalfP"
+        "RgbaHalfP",
+        "RgbaVectorP"
             ];
 
     private static readonly string[] CommonPixelTypes =
@@ -53,9 +57,12 @@ using Xunit;
         "Abgr32",
         "Abgr32P",
         "Bgr24",
+        "Bgr48",
         "Bgr565",
         "Bgra32",
         "Bgra32P",
+        "Bgra64",
+        "Bgra64P",
         "Bgra4444",
         "Bgra5551",
         "Byte4",
@@ -75,7 +82,9 @@ using Xunit;
         "Rg32",
         "Rgb24",
         "Rgb48",
+        "Rgb96",
         "Rgba1010102",
+        "Rgba128",
         "Rgba32",
         "Rgba32P",
         "Rgba64",
@@ -83,6 +92,7 @@ using Xunit;
         "RgbaHalf",
         "RgbaHalfP",
         "RgbaVector",
+        "RgbaVectorP",
         "Short2",
         "Short4"
             ];
@@ -92,11 +102,18 @@ using Xunit;
 
     public partial class <#=pixelType#>_OperationsTests : PixelOperationsTests<<#=pixelType#>>
     {
+        /// <summary>
+        /// Initializes a new instance of the <see cref="<#=pixelType#>_OperationsTests"/> class.
+        /// </summary>
+        /// <param name="output">The test output.</param>
         public <#=pixelType#>_OperationsTests(ITestOutputHelper output)
             : base(output)
         {
         }
 
+        /// <summary>
+        /// Checks that the format declares the expected alpha representation.
+        /// </summary>
         [Fact]
         public void PixelTypeInfoHasCorrectAlphaRepresentation()
         {

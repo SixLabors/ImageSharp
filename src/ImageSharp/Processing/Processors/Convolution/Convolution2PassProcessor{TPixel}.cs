@@ -3,9 +3,7 @@
 
 using System.Buffers;
 using System.Numerics;
-using System.Numerics.Tensors;
 using System.Runtime.CompilerServices;
-using System.Runtime.InteropServices;
 using SixLabors.ImageSharp.Advanced;
 using SixLabors.ImageSharp.Memory;
 using SixLabors.ImageSharp.PixelFormats;
@@ -125,6 +123,9 @@ internal class Convolution2PassProcessor<TPixel> : ImageProcessor<TPixel>
     /// </summary>
     public bool PreserveAlpha { get; }
 
+    /// <inheritdoc cref="ConvolutionProcessor.ClampOutput"/>
+    public bool ClampOutput { get; init; }
+
     /// <summary>
     /// Gets the <see cref="BorderWrappingMode"/> to use when mapping pixels outside the border in the X direction.
     /// </summary>
@@ -153,7 +154,7 @@ internal class Convolution2PassProcessor<TPixel> : ImageProcessor<TPixel>
         bool isIdentityX = this.KernelX.Length == 1 && this.KernelX[0] == 1F;
         bool isIdentityY = this.KernelY.Length == 1 && this.KernelY[0] == 1F;
 
-        if (isIdentityX && isIdentityY && this.Bias == 0F)
+        if (isIdentityX && isIdentityY && this.Bias == 0F && !this.ClampOutput)
         {
             return;
         }
@@ -170,6 +171,7 @@ internal class Convolution2PassProcessor<TPixel> : ImageProcessor<TPixel>
                 this.AnchorX,
                 this.Bias,
                 this.PreserveAlpha,
+                this.ClampOutput,
                 this.BorderWrapModeX,
                 this.UnsharpAmount,
                 isIdentityX);
@@ -227,6 +229,7 @@ internal class Convolution2PassProcessor<TPixel> : ImageProcessor<TPixel>
             this.AnchorY,
             this.Bias,
             this.PreserveAlpha,
+            this.ClampOutput,
             this.BorderWrapModeY,
             this.UnsharpAmount);
 
@@ -277,13 +280,15 @@ internal class Convolution2PassProcessor<TPixel> : ImageProcessor<TPixel>
             ReadOnlySpan<TPixel> sourceRow = this.sourcePixels.DangerousGetRowSpan(y).Slice(this.bounds.X, width);
             Span<Vector4> dstRow = this.intermediate.DangerousGetRowSpan(y - this.bounds.Y)[..width];
 
+            // With a fixed alpha, the filter operates on straight RGB and restores the original alpha.
+            // Otherwise, associated RGB gives each sample the same opacity weight as its alpha.
             if (this.preserveAlpha)
             {
-                PixelOperations<TPixel>.Instance.ToUnassociatedScaledVector4(this.configuration, sourceRow, dstRow);
+                PixelOperations<TPixel>.Instance.ToVector4(this.configuration, sourceRow, dstRow, PixelVectorRepresentation.UnassociatedNormalized);
             }
             else
             {
-                PixelOperations<TPixel>.Instance.ToAssociatedScaledVector4(this.configuration, sourceRow, dstRow);
+                PixelOperations<TPixel>.Instance.ToVector4(this.configuration, sourceRow, dstRow, PixelVectorRepresentation.AssociatedNormalized);
             }
         }
     }
@@ -361,11 +366,11 @@ internal class Convolution2PassProcessor<TPixel> : ImageProcessor<TPixel>
 
                 if (this.preserveAlpha)
                 {
-                    PixelOperations<TPixel>.Instance.ToUnassociatedScaledVector4(this.configuration, sourceRow, interior);
+                    PixelOperations<TPixel>.Instance.ToVector4(this.configuration, sourceRow, interior, PixelVectorRepresentation.UnassociatedNormalized);
                 }
                 else
                 {
-                    PixelOperations<TPixel>.Instance.ToAssociatedScaledVector4(this.configuration, sourceRow, interior);
+                    PixelOperations<TPixel>.Instance.ToVector4(this.configuration, sourceRow, interior, PixelVectorRepresentation.AssociatedNormalized);
                 }
 
                 ConvolutionBorder.FillHorizontalPadding(paddedRow, width, leftPad, rightPad, this.borderWrapModeX);
@@ -387,6 +392,7 @@ internal class Convolution2PassProcessor<TPixel> : ImageProcessor<TPixel>
         private readonly int rightPad;
         private readonly float bias;
         private readonly bool preserveAlpha;
+        private readonly bool clampOutput;
         private readonly BorderWrappingMode borderWrapModeX;
         private readonly float unsharpAmount;
         private readonly bool isIdentityX;
@@ -401,6 +407,7 @@ internal class Convolution2PassProcessor<TPixel> : ImageProcessor<TPixel>
         /// <param name="anchorX">The zero-based horizontal kernel anchor.</param>
         /// <param name="bias">The scalar bias added before packing.</param>
         /// <param name="preserveAlpha">Whether to preserve the original alpha channel.</param>
+        /// <param name="clampOutput">Whether to limit the output to the standard color range.</param>
         /// <param name="borderWrapModeX">The horizontal border wrapping mode.</param>
         /// <param name="unsharpAmount">The optional unsharp-mask strength multiplier.</param>
         /// <param name="isIdentityX">Whether the horizontal kernel is identity.</param>
@@ -413,6 +420,7 @@ internal class Convolution2PassProcessor<TPixel> : ImageProcessor<TPixel>
             int anchorX,
             float bias,
             bool preserveAlpha,
+            bool clampOutput,
             BorderWrappingMode borderWrapModeX,
             float unsharpAmount,
             bool isIdentityX)
@@ -425,6 +433,7 @@ internal class Convolution2PassProcessor<TPixel> : ImageProcessor<TPixel>
             this.rightPad = kernelX.Length - 1 - anchorX;
             this.bias = bias;
             this.preserveAlpha = preserveAlpha;
+            this.clampOutput = clampOutput;
             this.borderWrapModeX = borderWrapModeX;
             this.unsharpAmount = unsharpAmount;
             this.isIdentityX = isIdentityX;
@@ -457,11 +466,11 @@ internal class Convolution2PassProcessor<TPixel> : ImageProcessor<TPixel>
 
                 if (this.preserveAlpha)
                 {
-                    PixelOperations<TPixel>.Instance.ToUnassociatedScaledVector4(this.configuration, pixelRow, interior);
+                    PixelOperations<TPixel>.Instance.ToVector4(this.configuration, pixelRow, interior, PixelVectorRepresentation.UnassociatedNormalized);
                 }
                 else
                 {
-                    PixelOperations<TPixel>.Instance.ToAssociatedScaledVector4(this.configuration, pixelRow, interior);
+                    PixelOperations<TPixel>.Instance.ToVector4(this.configuration, pixelRow, interior, PixelVectorRepresentation.AssociatedNormalized);
                 }
 
                 if (this.isIdentityX)
@@ -479,28 +488,14 @@ internal class Convolution2PassProcessor<TPixel> : ImageProcessor<TPixel>
                     ConvolutionOperators.InvokeBinary<GaussianSharpenProcessor.UnsharpMaskOperator, float>(interior, targetRow, this.unsharpAmount);
                 }
 
-                if (this.bias != 0F)
-                {
-                    if (this.preserveAlpha)
-                    {
-                        Span<float> targetFloats = MemoryMarshal.Cast<Vector4, float>(targetRow);
-                        TensorPrimitives.Add(targetFloats, this.bias, targetFloats);
-                    }
-                    else
-                    {
-                        ConvolutionOperators.AddBiasAndClampAlpha(targetRow, this.bias);
-                    }
-                }
-
-                if (this.preserveAlpha)
-                {
-                    ConvolutionOperators.RestoreAlpha(targetRow, interior);
-                    PixelOperations<TPixel>.Instance.FromUnassociatedScaledVector4Destructive(this.configuration, targetRow, pixelRow);
-                }
-                else
-                {
-                    PixelOperations<TPixel>.Instance.FromAssociatedScaledVector4Destructive(this.configuration, targetRow, pixelRow);
-                }
+                ConvolutionOperators.StoreRow(
+                    this.configuration,
+                    targetRow,
+                    interior,
+                    pixelRow,
+                    this.bias,
+                    this.preserveAlpha,
+                    this.clampOutput);
             }
         }
     }
@@ -518,6 +513,7 @@ internal class Convolution2PassProcessor<TPixel> : ImageProcessor<TPixel>
         private readonly int anchorY;
         private readonly float bias;
         private readonly bool preserveAlpha;
+        private readonly bool clampOutput;
         private readonly BorderWrappingMode borderWrapModeY;
         private readonly float unsharpAmount;
         private readonly bool useFourRows;
@@ -533,6 +529,7 @@ internal class Convolution2PassProcessor<TPixel> : ImageProcessor<TPixel>
         /// <param name="anchorY">The zero-based vertical kernel anchor.</param>
         /// <param name="bias">The scalar bias added before packing.</param>
         /// <param name="preserveAlpha">Whether to preserve the original alpha channel.</param>
+        /// <param name="clampOutput">Whether to limit the output to the standard color range.</param>
         /// <param name="borderWrapModeY">The vertical border wrapping mode.</param>
         /// <param name="unsharpAmount">The optional unsharp-mask strength multiplier.</param>
         [MethodImpl(InliningOptions.ShortMethod)]
@@ -545,6 +542,7 @@ internal class Convolution2PassProcessor<TPixel> : ImageProcessor<TPixel>
             int anchorY,
             float bias,
             bool preserveAlpha,
+            bool clampOutput,
             BorderWrappingMode borderWrapModeY,
             float unsharpAmount)
         {
@@ -556,6 +554,7 @@ internal class Convolution2PassProcessor<TPixel> : ImageProcessor<TPixel>
             this.anchorY = anchorY;
             this.bias = bias;
             this.preserveAlpha = preserveAlpha;
+            this.clampOutput = clampOutput;
             this.borderWrapModeY = borderWrapModeY;
             this.unsharpAmount = unsharpAmount;
 
@@ -712,11 +711,11 @@ internal class Convolution2PassProcessor<TPixel> : ImageProcessor<TPixel>
             {
                 if (this.preserveAlpha)
                 {
-                    PixelOperations<TPixel>.Instance.ToUnassociatedScaledVector4(this.configuration, pixelRow, originalRow);
+                    PixelOperations<TPixel>.Instance.ToVector4(this.configuration, pixelRow, originalRow, PixelVectorRepresentation.UnassociatedNormalized);
                 }
                 else
                 {
-                    PixelOperations<TPixel>.Instance.ToAssociatedScaledVector4(this.configuration, pixelRow, originalRow);
+                    PixelOperations<TPixel>.Instance.ToVector4(this.configuration, pixelRow, originalRow, PixelVectorRepresentation.AssociatedNormalized);
                 }
 
                 if (this.unsharpAmount != 0F)
@@ -725,28 +724,14 @@ internal class Convolution2PassProcessor<TPixel> : ImageProcessor<TPixel>
                 }
             }
 
-            if (this.bias != 0F)
-            {
-                if (this.preserveAlpha)
-                {
-                    Span<float> targetFloats = MemoryMarshal.Cast<Vector4, float>(targetRow);
-                    TensorPrimitives.Add(targetFloats, this.bias, targetFloats);
-                }
-                else
-                {
-                    ConvolutionOperators.AddBiasAndClampAlpha(targetRow, this.bias);
-                }
-            }
-
-            if (this.preserveAlpha)
-            {
-                ConvolutionOperators.RestoreAlpha(targetRow, originalRow);
-                PixelOperations<TPixel>.Instance.FromUnassociatedScaledVector4Destructive(this.configuration, targetRow, pixelRow);
-            }
-            else
-            {
-                PixelOperations<TPixel>.Instance.FromAssociatedScaledVector4Destructive(this.configuration, targetRow, pixelRow);
-            }
+            ConvolutionOperators.StoreRow(
+                this.configuration,
+                targetRow,
+                originalRow,
+                pixelRow,
+                this.bias,
+                this.preserveAlpha,
+                this.clampOutput);
         }
     }
 }

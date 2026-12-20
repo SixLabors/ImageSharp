@@ -109,7 +109,7 @@ internal struct WuQuantizer<TPixel> : IQuantizer<TPixel>
     public readonly void AddPaletteColors(in Buffer2DRegion<TPixel> pixelRegion)
     {
         PixelRowDelegate pixelRowDelegate = new(ref Unsafe.AsRef(in this));
-        QuantizerUtilities.AddPaletteColors<WuQuantizer<TPixel>, TPixel, Rgba32, PixelRowDelegate>(
+        QuantizerUtilities.AddPaletteColors(
             ref Unsafe.AsRef(in this),
             in pixelRegion,
             in pixelRowDelegate);
@@ -132,6 +132,8 @@ internal struct WuQuantizer<TPixel> : IQuantizer<TPixel>
         ReadOnlySpan<Moment> momentsSpan = this.momentsOwner.GetSpan();
 
         float transparencyThreshold = this.Options.TransparencyThreshold;
+        PixelOperations<TPixel> operations = PixelOperations<TPixel>.Instance;
+
         for (int k = 0; k < paletteSpan.Length; k++)
         {
             this.Mark(ref this.colorCube[k], (byte)k);
@@ -144,8 +146,8 @@ internal struct WuQuantizer<TPixel> : IQuantizer<TPixel>
                     normalized = Vector4.Zero;
                 }
 
-                // Histogram moments are accumulated from straight-alpha Rgba32 values, so the normalized palette color is unassociated.
-                paletteSpan[k] = TPixel.FromUnassociatedScaledVector4(normalized);
+                // The histogram stores straight RGB. Convert the mean back to the output space once per palette entry.
+                paletteSpan[k] = operations.FromVector4(this.Configuration, normalized, PixelVectorRepresentation.UnassociatedNormalized);
             }
         }
 
@@ -175,7 +177,7 @@ internal struct WuQuantizer<TPixel> : IQuantizer<TPixel>
             return (byte)this.pixelMap!.GetClosestColor(color, out match);
         }
 
-        Rgba32 rgba = color.ToRgba32();
+        Rgba32 rgba = PixelOperations<TPixel>.Instance.To<Rgba32>(this.Configuration, color);
 
         const int shift = 8 - IndexBits;
         int r = rgba.R >> shift;
@@ -355,21 +357,27 @@ internal struct WuQuantizer<TPixel> : IQuantizer<TPixel>
         };
 
     /// <summary>
-    /// Builds a 3-D color histogram of <c>counts, r/g/b, c^2</c>.
+    /// Adds sample counts, channel sums and squared magnitudes to the RGBA histogram.
     /// </summary>
-    /// <param name="pixels">The source pixel data.</param>
-    private readonly void Build3DHistogram(ReadOnlySpan<Rgba32> pixels)
+    /// <param name="pixels">The encoded RGBA keys that select the bins.</param>
+    /// <param name="linear">One straight linear color per key, or an empty span to use the encoded colors.</param>
+    private readonly void Build3DHistogram(ReadOnlySpan<Rgba32> pixels, ReadOnlySpan<Vector4> linear)
     {
         Span<Moment> moments = this.momentsOwner.GetSpan();
         for (int x = 0; x < pixels.Length; x++)
         {
+            // The high bits of each encoded component select the bin. Index zero on each axis
+            // holds the empty boundary for the cumulative sums.
             Rgba32 rgba = pixels[x];
             int r = (rgba.R >> (8 - IndexBits)) + 1;
             int g = (rgba.G >> (8 - IndexBits)) + 1;
             int b = (rgba.B >> (8 - IndexBits)) + 1;
             int a = (rgba.A >> (8 - IndexAlphaBits)) + 1;
 
-            moments[GetPaletteIndex(r, g, b, a)] += rgba;
+            // The palette lookup uses the same encoded key in both color spaces. The sums use the
+            // selected color space. RGB and alpha need the same scale for the squared distance.
+            Vector4 sample = QuantizerUtilities.GetPaletteSample(rgba, linear, x);
+            moments[GetPaletteIndex(r, g, b, a)] += sample;
         }
     }
 
@@ -469,7 +477,7 @@ internal struct WuQuantizer<TPixel> : IQuantizer<TPixel>
             - momentSpan[GetPaletteIndex(cube.RMin, cube.GMin, cube.BMin, cube.AMax)]
             + momentSpan[GetPaletteIndex(cube.RMin, cube.GMin, cube.BMin, cube.AMin)];
 
-        Vector4 vector = new(volume.R, volume.G, volume.B, volume.A);
+        Vector4 vector = new((float)volume.R, (float)volume.G, (float)volume.B, (float)volume.A);
         return variance.Moment2 - (Vector4.Dot(vector, vector) / volume.Weight);
     }
 
@@ -504,7 +512,7 @@ internal struct WuQuantizer<TPixel> : IQuantizer<TPixel>
                 continue;
             }
 
-            Vector4 vector = new(half.R, half.G, half.B, half.A);
+            Vector4 vector = new((float)half.R, (float)half.G, (float)half.B, (float)half.A);
             float temp = Vector4.Dot(vector, vector) / half.Weight;
 
             half = whole - half;
@@ -514,7 +522,7 @@ internal struct WuQuantizer<TPixel> : IQuantizer<TPixel>
                 continue;
             }
 
-            vector = new Vector4(half.R, half.G, half.B, half.A);
+            vector = new Vector4((float)half.R, (float)half.G, (float)half.B, (float)half.A);
             temp += Vector4.Dot(vector, vector) / half.Weight;
 
             if (temp > max)
@@ -710,35 +718,38 @@ internal struct WuQuantizer<TPixel> : IQuantizer<TPixel>
         }
     }
 
+    /// <summary>
+    /// Stores exact byte sums or fractional linear sums in the same space as 64-bit integer counters.
+    /// </summary>
     private struct Moment
     {
         /// <summary>
-        /// Moment of <c>r*P(c)</c>.
+        /// The sum of the red samples.
         /// </summary>
-        public long R;
+        public double R;
 
         /// <summary>
-        /// Moment of <c>g*P(c)</c>.
+        /// The sum of the green samples.
         /// </summary>
-        public long G;
+        public double G;
 
         /// <summary>
-        /// Moment of <c>b*P(c)</c>.
+        /// The sum of the blue samples.
         /// </summary>
-        public long B;
+        public double B;
 
         /// <summary>
-        /// Moment of <c>a*P(c)</c>.
+        /// The sum of the alpha samples.
         /// </summary>
-        public long A;
+        public double A;
 
         /// <summary>
-        /// Moment of <c>P(c)</c>.
+        /// The number of samples.
         /// </summary>
         public long Weight;
 
         /// <summary>
-        /// Moment of <c>c^2*P(c)</c>.
+        /// The sum of the squared RGBA magnitudes.
         /// </summary>
         public double Moment2;
 
@@ -778,24 +789,32 @@ internal struct WuQuantizer<TPixel> : IQuantizer<TPixel>
             return x;
         }
 
+        /// <summary>
+        /// Adds one straight color to the channel sums and the sum of squared RGBA magnitudes.
+        /// </summary>
+        /// <param name="x">The accumulated values.</param>
+        /// <param name="sample">The color in the selected working space, in units from 0 to 255.</param>
+        /// <returns>The updated sums.</returns>
         [MethodImpl(InliningOptions.ShortMethod)]
-        public static Moment operator +(Moment x, Rgba32 y)
+        public static Moment operator +(Moment x, Vector4 sample)
         {
-            x.R += y.R;
-            x.G += y.G;
-            x.B += y.B;
-            x.A += y.A;
+            x.R += sample.X;
+            x.G += sample.Y;
+            x.B += sample.Z;
+            x.A += sample.W;
             x.Weight++;
-
-            Vector4 vector = new(y.R, y.G, y.B, y.A);
-            x.Moment2 += Vector4.Dot(vector, vector);
+            x.Moment2 += Vector4.Dot(sample, sample);
 
             return x;
         }
 
+        /// <summary>
+        /// Converts the channel sums of a nonempty box to a mean color in normalized units.
+        /// </summary>
+        /// <returns>The mean RGBA value in the color space of the samples.</returns>
         [MethodImpl(InliningOptions.ShortMethod)]
         public readonly Vector4 Normalize()
-            => new Vector4(this.R, this.G, this.B, this.A) / this.Weight / 255F;
+            => new Vector4((float)this.R, (float)this.G, (float)this.B, (float)this.A) / this.Weight / 255F;
     }
 
     /// <summary>
@@ -888,6 +907,7 @@ internal struct WuQuantizer<TPixel> : IQuantizer<TPixel>
 
         public PixelRowDelegate(ref WuQuantizer<TPixel> quantizer) => this.quantizer = quantizer;
 
-        public void Invoke(ReadOnlySpan<Rgba32> row, int rowIndex) => this.quantizer.Build3DHistogram(row);
+        /// <inheritdoc/>
+        public void Invoke(ReadOnlySpan<Rgba32> row, ReadOnlySpan<Vector4> linear) => this.quantizer.Build3DHistogram(row, linear);
     }
 }

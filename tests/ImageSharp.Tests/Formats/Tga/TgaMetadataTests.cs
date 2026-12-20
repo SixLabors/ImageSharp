@@ -31,6 +31,31 @@ public class TgaMetadataTests
     }
 
     /// <summary>
+    /// A 15-bit true-color file has three five-bit components and no alpha.
+    /// </summary>
+    /// <param name="imagePath">The TGA file to identify.</param>
+    [Theory]
+    [InlineData(TestImages.Tga.Bit15)]
+    [InlineData(TestImages.Tga.Bit15Rle)]
+    public void Identify_15BitTrueColor_ReportsBgr555(string imagePath)
+    {
+        ImageInfo image = Image.Identify(TestFile.Create(imagePath).Bytes);
+        PixelTypeInfo info = image.PixelType;
+        PixelComponentInfo components = info.ComponentInfo.Value;
+
+        TgaMetadata metadata = image.Metadata.GetTgaMetadata();
+        Assert.Equal(TgaBitsPerPixel.Bit15, metadata.BitsPerPixel);
+        Assert.Equal(TgaBitsPerPixel.Bit15, TgaMetadata.FromFormatConnectingMetadata(metadata.ToFormatConnectingMetadata()).BitsPerPixel);
+        Assert.Equal(15, info.BitsPerPixel);
+        Assert.Equal(PixelColorType.BGR, info.ColorType);
+        Assert.Equal(PixelAlphaRepresentation.None, info.AlphaRepresentation);
+        Assert.Equal(3, components.ComponentCount);
+        Assert.Equal(5, components.GetComponentPrecision(0));
+        Assert.Equal(5, components.GetComponentPrecision(1));
+        Assert.Equal(5, components.GetComponentPrecision(2));
+    }
+
+    /// <summary>
     /// A clone of the metadata does not share its values with the source.
     /// </summary>
     [Fact]

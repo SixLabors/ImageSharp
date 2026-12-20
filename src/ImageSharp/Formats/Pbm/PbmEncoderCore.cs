@@ -16,9 +16,9 @@ internal sealed class PbmEncoderCore
     private const byte P = (byte)'P';
 
     /// <summary>
-    /// The global configuration.
+    /// The configuration for stored samples.
     /// </summary>
-    private Configuration configuration;
+    private readonly Configuration configuration;
 
     /// <summary>
     /// The encoder with options.
@@ -76,7 +76,6 @@ internal sealed class PbmEncoderCore
     private void SanitizeAndSetEncoderOptions<TPixel>(Image<TPixel> image)
         where TPixel : unmanaged, IPixel<TPixel>
     {
-        this.configuration = image.Configuration;
         PbmMetadata metadata = image.Metadata.GetPbmMetadata();
         this.encoding = this.encoder.Encoding ?? metadata.Encoding;
         this.colorType = this.encoder.ColorType ?? metadata.ColorType;

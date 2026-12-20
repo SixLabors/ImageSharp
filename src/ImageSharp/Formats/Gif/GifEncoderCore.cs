@@ -140,7 +140,7 @@ internal sealed class GifEncoderCore
             // Is this a gif with color information. If so use that, otherwise use the adaptive hexadecatree quantizer.
             if (gifMetadata.ColorTableMode == FrameColorTableMode.Global && gifMetadata.GlobalColorTable?.Length > 0)
             {
-                int ti = GetTransparentIndex(quantized, frameMetadata);
+                int ti = this.GetTransparentIndex(quantized, frameMetadata);
                 if (ti >= 0 || gifMetadata.GlobalColorTable.Value.Length < 256)
                 {
                     // We avoid dithering and match colors exactly to preserve the original colors. The first frame
@@ -186,7 +186,7 @@ internal sealed class GifEncoderCore
             }
 
             quantized = firstFrameQuantizer.QuantizeFrame(encodingFrame, encodingFrame.Bounds);
-            TPixel backgroundPixel = backgroundColor.ToPixel<TPixel>();
+            TPixel backgroundPixel = backgroundColor.ToPixel<TPixel>(this.configuration);
 
             // Select against the working sRGB palette. The written table retains this index after its RGB colors are transformed.
             backgroundIndex = firstFrameQuantizer.GetQuantizedColor(backgroundPixel, out _);
@@ -212,7 +212,7 @@ internal sealed class GifEncoderCore
         WriteHeader(stream);
 
         // Write the LSD.
-        int transparencyIndex = GetTransparentIndex(quantized, null);
+        int transparencyIndex = this.GetTransparentIndex(quantized, null);
         if (transparencyIndex >= 0)
         {
             frameMetadata.HasTransparency = true;
@@ -547,7 +547,7 @@ internal sealed class GifEncoderCore
 
                         // The transparency index derived by the quantizer will differ from the index
                         // within the metadata. We need to update the metadata to reflect this.
-                        int derivedTransparencyIndex = GetTransparentIndex(quantized, null);
+                        int derivedTransparencyIndex = this.GetTransparentIndex(quantized, null);
                         metadata.TransparencyIndex = ClampIndex(derivedTransparencyIndex);
                     }
                 }
@@ -573,7 +573,7 @@ internal sealed class GifEncoderCore
 
                 // The transparency index derived by the quantizer might differ from the index
                 // within the metadata. We need to update the metadata to reflect this.
-                int derivedTransparencyIndex = GetTransparentIndex(quantized, null);
+                int derivedTransparencyIndex = this.GetTransparentIndex(quantized, null);
                 if (derivedTransparencyIndex < 0)
                 {
                     // If no index is found set to the palette length, this trick allows us to fake transparency without an explicit index.
@@ -610,7 +610,7 @@ internal sealed class GifEncoderCore
                 metadata.TransparencyIndex = ClampIndex(transparencyIndex);
             }
 
-            globalFrameQuantizer.SetTransparencyIndex(transparencyIndex, transparentColor.ToPixel<TPixel>());
+            globalFrameQuantizer.SetTransparencyIndex(transparencyIndex, transparentColor.ToPixel<TPixel>(this.configuration));
             quantized = globalFrameQuantizer.QuantizeFrame(encodingFrame, bounds);
         }
 
@@ -632,7 +632,7 @@ internal sealed class GifEncoderCore
     /// <param name="metadata">The current gif frame metadata.</param>
     /// <typeparam name="TPixel">The pixel format.</typeparam>
     /// <returns>The <see cref="int"/>.</returns>
-    private static int GetTransparentIndex<TPixel>(IndexedImageFrame<TPixel>? quantized, GifFrameMetadata? metadata)
+    private int GetTransparentIndex<TPixel>(IndexedImageFrame<TPixel>? quantized, GifFrameMetadata? metadata)
         where TPixel : unmanaged, IPixel<TPixel>
     {
         if (metadata?.HasTransparency == true)
@@ -643,7 +643,11 @@ internal sealed class GifEncoderCore
         int index = -1;
         if (quantized != null)
         {
-            TPixel transparentPixel = TPixel.FromUnassociatedScaledVector4(Vector4.Zero);
+            TPixel transparentPixel = PixelOperations<TPixel>.Instance.FromVector4WithoutCompanding(
+                this.configuration,
+                Vector4.Zero,
+                PixelVectorRepresentation.UnassociatedNormalized);
+
             ReadOnlySpan<TPixel> palette = quantized.Palette.Span;
 
             // Transparent pixels are much more likely to be found at the end of a palette.
@@ -953,7 +957,7 @@ internal sealed class GifEncoderCore
         ReadOnlySpan<TPixel> palette = image.Palette.Span;
         if (colorProfileConverter is null)
         {
-            PixelOperations<TPixel>.Instance.ToRgb24Bytes(this.configuration, palette, colorTableSpan, palette.Length);
+            PixelOperations<TPixel>.Instance.To(this.configuration, palette, MemoryMarshal.Cast<byte, Rgb24>(colorTableSpan));
         }
         else
         {
@@ -963,7 +967,7 @@ internal sealed class GifEncoderCore
             // The shared converter reads straight RGB from TPixel; GIF transparency remains an index in the graphic control extension.
             colorProfileConverter.Convert(this.configuration, palette, vectors);
             Span<Rgb24> output = MemoryMarshal.Cast<byte, Rgb24>(colorTableSpan)[..palette.Length];
-            PixelOperations<Rgb24>.Instance.FromUnassociatedScaledVector4Destructive(this.configuration, vectors, output);
+            PixelOperations<Rgb24>.Instance.FromVector4WithoutCompanding(this.configuration, vectors, output, PixelVectorRepresentation.UnassociatedNormalized);
         }
 
         stream.Write(colorTableSpan);

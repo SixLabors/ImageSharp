@@ -19,17 +19,17 @@ public class BinaryThresholdTest
         using Image<RgbaVector> image = new(65, 1);
         for (int x = 0; x < image.Width; x++)
         {
-            image[x, 0] = new RgbaVector(minimum, minimum, minimum);
+            image[x, 0] = new RgbaVector { R = minimum, G = minimum, B = minimum, A = 1F };
         }
 
-        image[32, 0] = new RgbaVector(middle, middle, middle);
-        image[64, 0] = new RgbaVector(maximum, maximum, maximum);
+        image[32, 0] = new RgbaVector { R = middle, G = middle, B = middle, A = 1F };
+        image[64, 0] = new RgbaVector { R = maximum, G = maximum, B = maximum, A = 1F };
 
         image.Mutate(x => x.BinaryThreshold(.5F));
 
-        Assert.Equal(RgbaVector.FromRgba32(Color.Black.ToPixel<Rgba32>()), image[0, 0]);
-        Assert.Equal(RgbaVector.FromRgba32(Color.White.ToPixel<Rgba32>()), image[32, 0]);
-        Assert.Equal(RgbaVector.FromRgba32(Color.White.ToPixel<Rgba32>()), image[64, 0]);
+        Assert.Equal(Color.Black.ToPixel<RgbaVector>(image.Configuration), image[0, 0]);
+        Assert.Equal(Color.White.ToPixel<RgbaVector>(image.Configuration), image[32, 0]);
+        Assert.Equal(Color.White.ToPixel<RgbaVector>(image.Configuration), image[64, 0]);
     }
 
     /// <summary>
@@ -41,14 +41,14 @@ public class BinaryThresholdTest
         using Image<RgbaVector> image = new(65, 1);
         for (int x = 0; x < image.Width; x++)
         {
-            image[x, 0] = new RgbaVector(2F, 2F, 2F);
+            image[x, 0] = new RgbaVector { R = 2F, G = 2F, B = 2F, A = 1F };
         }
 
-        image[30, 0] = new RgbaVector(4F, 4F, 4F);
-        image[31, 0] = new RgbaVector(float.NaN, 2F, 2F);
-        image[32, 0] = new RgbaVector(float.PositiveInfinity, 2F, 2F);
-        image[33, 0] = new RgbaVector(float.NegativeInfinity, 2F, 2F);
-        image[34, 0] = new RgbaVector(4F, 4F, 4F, float.NaN);
+        image[30, 0] = new RgbaVector { R = 4F, G = 4F, B = 4F, A = 1F };
+        image[31, 0] = new RgbaVector { R = float.NaN, G = 2F, B = 2F, A = 1F };
+        image[32, 0] = new RgbaVector { R = float.PositiveInfinity, G = 2F, B = 2F, A = 1F };
+        image[33, 0] = new RgbaVector { R = float.NegativeInfinity, G = 2F, B = 2F, A = 1F };
+        image[34, 0] = new RgbaVector { R = 4F, G = 4F, B = 4F, A = float.NaN };
 
         image.Mutate(x => x.BinaryThreshold(.5F));
 
@@ -70,11 +70,11 @@ public class BinaryThresholdTest
         using Image<RgbaVector> image = new(65, 1);
         for (int x = 0; x < image.Width; x++)
         {
-            image[x, 0] = new RgbaVector(2F, 2F, 2F);
+            image[x, 0] = new RgbaVector { R = 2F, G = 2F, B = 2F, A = 1F };
         }
 
-        image[32, 0] = new RgbaVector(4F, 4F, 4F);
-        image[64, 0] = new RgbaVector(100F, 100F, 100F);
+        image[32, 0] = new RgbaVector { R = 4F, G = 4F, B = 4F, A = 1F };
+        image[64, 0] = new RgbaVector { R = 100F, G = 100F, B = 100F, A = 1F };
 
         image.Mutate(x => x.BinaryThreshold(.5F, new Rectangle(0, 0, 64, 1)));
 
@@ -91,11 +91,11 @@ public class BinaryThresholdTest
         using Image<RgbaVector> image = new(65, 1);
         for (int x = 0; x < image.Width; x++)
         {
-            image[x, 0] = new RgbaVector(.5F, .5F, .5F);
+            image[x, 0] = new RgbaVector { R = .5F, G = .5F, B = .5F, A = 1F };
         }
 
-        image[32, 0] = new RgbaVector(.8F, 0F, 0F);
-        image[64, 0] = new RgbaVector(1F, 0F, 0F);
+        image[32, 0] = new RgbaVector { R = .8F, G = 0F, B = 0F, A = 1F };
+        image[64, 0] = new RgbaVector { R = 1F, G = 0F, B = 0F, A = 1F };
 
         image.Mutate(x => x.BinaryThreshold(.5F, mode));
 
@@ -107,7 +107,7 @@ public class BinaryThresholdTest
     [Fact]
     public void LuminanceThreshold_ConstantFiniteRangeSelectsUpper()
     {
-        using Image<RgbaVector> image = new(65, 1, new RgbaVector(2F, 2F, 2F));
+        using Image<RgbaVector> image = new(65, 1, new RgbaVector { R = 2F, G = 2F, B = 2F, A = 1F });
 
         image.Mutate(x => x.BinaryThreshold(.5F));
 
@@ -121,7 +121,7 @@ public class BinaryThresholdTest
     [Fact]
     public void LuminanceThreshold_NonfiniteInputsBecomeConstantFiniteRange()
     {
-        using Image<RgbaVector> image = new(65, 1, new RgbaVector(float.NaN, float.NaN, float.NaN));
+        using Image<RgbaVector> image = new(65, 1, new RgbaVector { R = float.NaN, G = float.NaN, B = float.NaN, A = 1F });
 
         image.Mutate(x => x.BinaryThreshold(.5F));
 
@@ -242,10 +242,11 @@ public class BinaryThresholdTest
         // the range and expected mask independently from the unmodified image.
         for (int y = bounds.Top; y < bounds.Bottom; y++)
         {
-            operations.ToUnassociatedScaledVector4(
+            operations.ToVector4(
                 source.Configuration,
                 source.Frames.RootFrame.PixelBuffer.DangerousGetRowSpan(y),
-                vectors);
+                vectors,
+                PixelVectorRepresentation.UnassociatedNormalized);
 
             for (int x = bounds.Left; x < bounds.Right; x++)
             {
@@ -261,10 +262,11 @@ public class BinaryThresholdTest
 
         for (int y = 0; y < source.Height; y++)
         {
-            operations.ToUnassociatedScaledVector4(
+            operations.ToVector4(
                 source.Configuration,
                 source.Frames.RootFrame.PixelBuffer.DangerousGetRowSpan(y),
-                vectors);
+                vectors,
+                PixelVectorRepresentation.UnassociatedNormalized);
 
             for (int x = 0; x < source.Width; x++)
             {

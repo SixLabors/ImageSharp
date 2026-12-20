@@ -39,7 +39,9 @@ internal sealed class TiffColorDecoder<TPixel, TSource, TOperator> : TiffBaseCol
     /// <inheritdoc />
     public override void Decode(ReadOnlySpan<byte> data, Buffer2D<TPixel> pixels, int left, int top, int width, int height)
     {
-        InlineArray16<Vector4> vectorBuffer = default;
+        // Pack up to four groups of 16 pixels per call. Reuse the same block for all rows.
+        // ICC conversion uses its own full row to preserve the source precision.
+        InlineArray64<Vector4> vectorBuffer = default;
         Span<Vector4> vectors = this.GetColorBuffer(this.configuration, width, vectorBuffer);
         int offset = 0;
 
@@ -52,8 +54,8 @@ internal sealed class TiffColorDecoder<TPixel, TSource, TOperator> : TiffBaseCol
                 int count = Math.Min(vectors.Length, width - x);
                 Span<Vector4> block = this.GetColorBlock(vectors, x, count);
 
-                // The source defines byte stride; a complete pixel block is passed to the
-                // register traversal, then PixelOperations applies the target's own format rules.
+                // Read only the bytes for this block. PixelOperations packs the converted
+                // values in the destination format after the source operator finishes.
                 TiffOperatedColorConverter<TSource, TOperator, TiffVector4Store, float, Vector4>.Convert(
                     data.Slice(offset, count * this.source.BytesPerPixel),
                     [],

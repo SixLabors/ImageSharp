@@ -3,8 +3,6 @@
 
 using System.Numerics;
 using System.Runtime.CompilerServices;
-using System.Runtime.InteropServices;
-using System.Runtime.Intrinsics;
 using SixLabors.ImageSharp.PixelFormats;
 using SixLabors.ImageSharp.Tests.TestUtilities;
 
@@ -30,24 +28,17 @@ public class RgbaHalfTests
         Assert.Equal(packed, pixel.PackedValue);
     }
 
-    // Run the three alpha contracts at both vector ranges, including native-pair methods for each pixel format.
-    private static readonly (bool Scaled, BulkAlphaMode AlphaMode)[] BulkConversionCases =
-    [
-        (false, BulkAlphaMode.Native),
-        (false, BulkAlphaMode.Unassociated),
-        (false, BulkAlphaMode.Associated),
-        (true, BulkAlphaMode.Native),
-        (true, BulkAlphaMode.Unassociated),
-        (true, BulkAlphaMode.Associated)
-    ];
-
     /// <summary>
     /// Verifies that the unassociated format has the native layout required by RGBA half-precision surfaces.
     /// </summary>
     [Fact]
     public void RgbaHalfHasRgbaBinary16Layout()
     {
-        RgbaHalf pixel = new(.25F, .5F, .75F, 1F);
+        RgbaHalf pixel = PixelOperations<RgbaHalf>.Instance.FromVector4WithoutCompanding(
+            Configuration.Default,
+            new Vector4(.25F, .5F, .75F, 1F),
+            PixelVectorRepresentation.Native);
+
         ulong expected = BitConverter.HalfToUInt16Bits((Half).25F)
             | ((ulong)BitConverter.HalfToUInt16Bits((Half).5F) << 16)
             | ((ulong)BitConverter.HalfToUInt16Bits((Half).75F) << 32)
@@ -55,8 +46,13 @@ public class RgbaHalfTests
 
         Assert.Equal(8, Unsafe.SizeOf<RgbaHalf>());
         Assert.Equal(expected, pixel.PackedValue);
-        Assert.Equal(new Vector4(.25F, .5F, .75F, 1F), pixel.ToVector4());
-        Assert.Equal(pixel.ToVector4(), pixel.ToScaledVector4());
+        Assert.Equal(
+            new Vector4(.25F, .5F, .75F, 1F),
+            PixelOperations<RgbaHalf>.Instance.ToVector4(Configuration.Default, pixel, PixelVectorRepresentation.Native));
+
+        Assert.Equal(
+            PixelOperations<RgbaHalf>.Instance.ToVector4(Configuration.Default, pixel, PixelVectorRepresentation.Native),
+            PixelOperations<RgbaHalf>.Instance.ToVector4(Configuration.Default, pixel, PixelVectorRepresentation.Normalized));
     }
 
     /// <summary>
@@ -67,19 +63,24 @@ public class RgbaHalfTests
     {
         RgbaHalf pixel = default;
 
-        Assert.Equal(Vector4.Zero, pixel.ToVector4());
-        Assert.Equal(Vector4.Zero, pixel.ToScaledVector4());
+        Assert.Equal(Vector4.Zero, PixelOperations<RgbaHalf>.Instance.ToVector4(Configuration.Default, pixel, PixelVectorRepresentation.Native));
+        Assert.Equal(Vector4.Zero, PixelOperations<RgbaHalf>.Instance.ToVector4(Configuration.Default, pixel, PixelVectorRepresentation.Normalized));
     }
 
     /// <summary>
     /// Verifies that scaled input retains finite values outside the unit interval.
     /// </summary>
     [Fact]
-    public void RgbaHalfFromScaledVector4PreservesHdrValues()
+    public void RgbaHalfFromNormalizedVector4PreservesHdrValues()
     {
-        RgbaHalf pixel = RgbaHalf.FromScaledVector4(new Vector4(-1F, .5F, 2F, 1F));
+        RgbaHalf pixel = PixelOperations<RgbaHalf>.Instance.FromVector4(
+            Configuration.Default,
+            new Vector4(-1F, .5F, 2F, 1F),
+            PixelVectorRepresentation.Normalized);
 
-        Assert.Equal(new Vector4(-1F, .5F, 2F, 1F), pixel.ToScaledVector4());
+        Assert.Equal(
+            new Vector4(-1F, .5F, 2F, 1F),
+            PixelOperations<RgbaHalf>.Instance.ToVector4(Configuration.Default, pixel, PixelVectorRepresentation.Normalized));
     }
 
     /// <summary>
@@ -88,7 +89,11 @@ public class RgbaHalfTests
     [Fact]
     public void RgbaHalfPHasAssociatedRgbaBinary16Layout()
     {
-        RgbaHalfP pixel = new(.125F, .25F, .375F, .5F);
+        RgbaHalfP pixel = PixelOperations<RgbaHalfP>.Instance.FromVector4WithoutCompanding(
+            Configuration.Default,
+            new Vector4(.125F, .25F, .375F, .5F),
+            PixelVectorRepresentation.Native);
+
         ulong expected = BitConverter.HalfToUInt16Bits((Half).125F)
             | ((ulong)BitConverter.HalfToUInt16Bits((Half).25F) << 16)
             | ((ulong)BitConverter.HalfToUInt16Bits((Half).375F) << 32)
@@ -96,7 +101,9 @@ public class RgbaHalfTests
 
         Assert.Equal(8, Unsafe.SizeOf<RgbaHalfP>());
         Assert.Equal(expected, pixel.PackedValue);
-        Assert.Equal(new Vector4(.125F, .25F, .375F, .5F), pixel.ToAssociatedScaledVector4());
+        Assert.Equal(
+            new Vector4(.125F, .25F, .375F, .5F),
+            PixelOperations<RgbaHalfP>.Instance.ToVector4(Configuration.Default, pixel, PixelVectorRepresentation.AssociatedNormalized));
     }
 
     /// <summary>
@@ -107,9 +114,11 @@ public class RgbaHalfTests
     {
         RgbaHalfP pixel = default;
 
-        Assert.Equal(Vector4.Zero, pixel.ToVector4());
-        Assert.Equal(Vector4.Zero, pixel.ToScaledVector4());
-        Assert.Equal(Vector4.Zero, pixel.ToUnassociatedScaledVector4());
+        Assert.Equal(Vector4.Zero, PixelOperations<RgbaHalfP>.Instance.ToVector4(Configuration.Default, pixel, PixelVectorRepresentation.Native));
+        Assert.Equal(Vector4.Zero, PixelOperations<RgbaHalfP>.Instance.ToVector4(Configuration.Default, pixel, PixelVectorRepresentation.Normalized));
+        Assert.Equal(
+            Vector4.Zero,
+            PixelOperations<RgbaHalfP>.Instance.ToVector4(Configuration.Default, pixel, PixelVectorRepresentation.UnassociatedNormalized));
     }
 
     /// <summary>
@@ -120,7 +129,7 @@ public class RgbaHalfTests
     {
         Vector4 source = new(.75F, .5F, .25F, 1F / 3F);
         float storedAlpha = (float)(Half)source.W;
-        RgbaHalfP pixel = RgbaHalfP.FromUnassociatedScaledVector4(source);
+        RgbaHalfP pixel = PixelOperations<RgbaHalfP>.Instance.FromVector4(Configuration.Default, source, PixelVectorRepresentation.UnassociatedNormalized);
 
         Assert.Equal((Half)(source.X * storedAlpha), pixel.R);
         Assert.Equal((Half)(source.Y * storedAlpha), pixel.G);
@@ -167,6 +176,8 @@ public class RgbaHalfTests
     {
         int[] lengths = [0, 1, 2, 3, 4, 5, 7, 8, 9, 15, 16, 17, 259];
         bool nativeAssociated = TPixel.GetPixelTypeInfo().AlphaRepresentation == PixelAlphaRepresentation.Associated;
+        PixelOperations<TPixel> operations = PixelOperations<TPixel>.Instance;
+        PixelVectorRepresentation[] representations = Enum.GetValues<PixelVectorRepresentation>();
 
         foreach (int length in lengths)
         {
@@ -174,16 +185,24 @@ public class RgbaHalfTests
 
             for (int i = 0; i < length; i++)
             {
-                pixels[i] = TPixel.FromUnassociatedScaledVector4(CreateUnassociatedVector(i));
+                pixels[i] = operations.FromVector4(
+                    Configuration.Default,
+                    CreateUnassociatedVector(i),
+                    PixelVectorRepresentation.UnassociatedNormalized);
             }
 
-            foreach ((bool scaled, BulkAlphaMode alphaMode) in BulkConversionCases)
+            foreach (PixelVectorRepresentation representation in representations)
             {
-                bool associated = alphaMode switch
+                // Check native alpha against the explicit alpha mode of the pixel format.
+                PixelVectorRepresentation expected = representation switch
                 {
-                    BulkAlphaMode.Native => nativeAssociated,
-                    BulkAlphaMode.Associated => true,
-                    _ => false
+                    PixelVectorRepresentation.Native => nativeAssociated
+                        ? PixelVectorRepresentation.Associated
+                        : PixelVectorRepresentation.Unassociated,
+                    PixelVectorRepresentation.Normalized => nativeAssociated
+                        ? PixelVectorRepresentation.AssociatedNormalized
+                        : PixelVectorRepresentation.UnassociatedNormalized,
+                    _ => representation
                 };
 
                 Vector4[] expectedVectors = new Vector4[length];
@@ -194,75 +213,24 @@ public class RgbaHalfTests
 
                 for (int i = 0; i < length; i++)
                 {
-                    expectedVectors[i] = ToScalarVector(pixels[i], associated, scaled);
+                    expectedVectors[i] = operations.ToVector4(Configuration.Default, pixels[i], expected);
                     sourceVectors[i] = CreateUnassociatedVector(i + 19);
 
-                    if (associated)
+                    if (expected is PixelVectorRepresentation.Associated or PixelVectorRepresentation.AssociatedNormalized)
                     {
-                        sourceVectors[i] = Numerics.Premultiply(sourceVectors[i].AsVector128()).AsVector4();
+                        sourceVectors[i] = Numerics.Premultiply(sourceVectors[i]);
                     }
 
-                    expectedPixels[i] = FromScalarVector<TPixel>(sourceVectors[i], associated, scaled);
+                    expectedPixels[i] = operations.FromVector4(Configuration.Default, sourceVectors[i], expected);
                 }
 
-                PixelOperations<TPixel> operations = PixelOperations<TPixel>.Instance;
-
-                if (scaled)
-                {
-                    switch (alphaMode)
-                    {
-                        case BulkAlphaMode.Native:
-                            operations.ToScaledVector4(Configuration.Default, pixels, actualVectors);
-                            operations.FromScaledVector4Destructive(Configuration.Default, sourceVectors, actualPixels);
-                            break;
-                        case BulkAlphaMode.Associated:
-                            operations.ToAssociatedScaledVector4(Configuration.Default, pixels, actualVectors);
-                            operations.FromAssociatedScaledVector4Destructive(Configuration.Default, sourceVectors, actualPixels);
-                            break;
-                        default:
-                            operations.ToUnassociatedScaledVector4(Configuration.Default, pixels, actualVectors);
-                            operations.FromUnassociatedScaledVector4Destructive(Configuration.Default, sourceVectors, actualPixels);
-                            break;
-                    }
-                }
-                else
-                {
-                    switch (alphaMode)
-                    {
-                        case BulkAlphaMode.Native:
-                            operations.ToVector4(Configuration.Default, pixels, actualVectors);
-                            operations.FromVector4Destructive(Configuration.Default, sourceVectors, actualPixels);
-                            break;
-                        case BulkAlphaMode.Associated:
-                            operations.ToAssociatedVector4(Configuration.Default, pixels, actualVectors);
-                            operations.FromAssociatedVector4Destructive(Configuration.Default, sourceVectors, actualPixels);
-                            break;
-                        default:
-                            operations.ToUnassociatedVector4(Configuration.Default, pixels, actualVectors);
-                            operations.FromUnassociatedVector4Destructive(Configuration.Default, sourceVectors, actualPixels);
-                            break;
-                    }
-                }
+                operations.ToVector4(Configuration.Default, pixels, actualVectors, representation);
+                operations.FromVector4(Configuration.Default, sourceVectors, actualPixels, representation);
 
                 Assert.Equal(expectedVectors, actualVectors);
                 Assert.Equal(expectedPixels, actualPixels);
             }
         }
-    }
-
-    /// <summary>
-    /// Names the alpha representation requested by a bulk conversion test case.
-    /// </summary>
-    private enum BulkAlphaMode
-    {
-        /// <summary>The alpha representation declared by the pixel format.</summary>
-        Native,
-
-        /// <summary>Straight RGB components.</summary>
-        Unassociated,
-
-        /// <summary>Premultiplied RGB components.</summary>
-        Associated
     }
 
     /// <summary>
@@ -276,42 +244,6 @@ public class RgbaHalfTests
             ((index * 53) % 101) / 100F,
             ((index * 71) % 101) / 100F,
             ((index * 89) % 101) / 100F);
-
-    /// <summary>
-    /// Converts one pixel through the scalar API selected by the requested representation and range.
-    /// </summary>
-    /// <typeparam name="TPixel">The source pixel format.</typeparam>
-    /// <param name="pixel">The source pixel.</param>
-    /// <param name="associated">Whether the result should use associated alpha.</param>
-    /// <param name="scaled">Whether the result should use the scaled range.</param>
-    /// <returns>The converted vector.</returns>
-    private static Vector4 ToScalarVector<TPixel>(TPixel pixel, bool associated, bool scaled)
-        where TPixel : unmanaged, IPixel<TPixel>
-        => (associated, scaled) switch
-        {
-            (true, true) => pixel.ToAssociatedScaledVector4(),
-            (true, false) => pixel.ToAssociatedVector4(),
-            (false, true) => pixel.ToUnassociatedScaledVector4(),
-            _ => pixel.ToUnassociatedVector4()
-        };
-
-    /// <summary>
-    /// Converts one vector through the scalar API selected by its representation and range.
-    /// </summary>
-    /// <typeparam name="TPixel">The destination pixel format.</typeparam>
-    /// <param name="vector">The source vector.</param>
-    /// <param name="associated">Whether the source uses associated alpha.</param>
-    /// <param name="scaled">Whether the source uses the scaled range.</param>
-    /// <returns>The converted pixel.</returns>
-    private static TPixel FromScalarVector<TPixel>(Vector4 vector, bool associated, bool scaled)
-        where TPixel : unmanaged, IPixel<TPixel>
-        => (associated, scaled) switch
-        {
-            (true, true) => TPixel.FromAssociatedScaledVector4(vector),
-            (true, false) => TPixel.FromAssociatedVector4(vector),
-            (false, true) => TPixel.FromUnassociatedScaledVector4(vector),
-            _ => TPixel.FromUnassociatedVector4(vector)
-        };
 
     /// <summary>
     /// Verifies the component layout and alpha metadata exposed by a half-precision pixel format.

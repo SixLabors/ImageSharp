@@ -9,6 +9,19 @@ namespace SixLabors.ImageSharp.Tests.Processing.Convolution;
 [Trait("Category", "Processors")]
 public class BoxBlurTest : BaseImageOperationsExtensionTest
 {
+    /// <summary>
+    /// Checks the effective radii on two independent axes.
+    /// </summary>
+    [Fact]
+    public void BoxBlur_LimitsTheKernelSize()
+    {
+        this.operations.BoxBlur(int.MaxValue, 7);
+        BoxBlurProcessor processor = this.Verify<BoxBlurProcessor>();
+
+        Assert.Equal(1596, processor.RadiusX);
+        Assert.Equal(7, processor.RadiusY);
+    }
+
     [Fact]
     public void BoxBlur_BoxBlurProcessorDefaultsSet()
     {

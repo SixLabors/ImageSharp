@@ -124,7 +124,7 @@ internal abstract partial class WebpColorConverterBase
     /// <summary>
     /// Converts straight source vectors through the encoded profile to the BGRA pixels that the encoders read.
     /// </summary>
-    /// <param name="configuration">The configuration that the pixel packer uses.</param>
+    /// <param name="configuration">The encoder configuration.</param>
     /// <param name="source">The straight RGBA vectors. The conversion changes them in place.</param>
     /// <param name="converter">The return transform from sRGB to the encoded RGB profile.</param>
     /// <param name="destination">The BGRA pixels, one for each vector.</param>
@@ -133,7 +133,7 @@ internal abstract partial class WebpColorConverterBase
         // The encoder selects only RGB profiles, so the transform gives the R, G and B components that the encoders read.
         // W stays alpha. Thus, no model transform is necessary, and the pixel packer scales and rounds each component to a byte.
         converter.Convert(source);
-        PixelOperations<Bgra32>.Instance.FromUnassociatedScaledVector4Destructive(configuration, source, destination);
+        PixelOperations<Bgra32>.Instance.FromVector4WithoutCompanding(configuration, source, destination, PixelVectorRepresentation.UnassociatedNormalized);
     }
 
     /// <summary>
@@ -145,7 +145,7 @@ internal abstract partial class WebpColorConverterBase
     /// conversion to 8 bits. Thus a source alpha that is not zero keeps its RGB values, also when it rounds to zero in Bgra32.
     /// </remarks>
     /// <typeparam name="TPixel">The type of the source pixels.</typeparam>
-    /// <param name="configuration">The configuration that the pixel operations use.</param>
+    /// <param name="configuration">The encoder configuration.</param>
     /// <param name="source">The source pixels.</param>
     /// <param name="converter">The return transform from sRGB to the encoded RGB profile, or null.</param>
     /// <param name="clearTransparentPixels">Whether pixels with zero alpha get all components set to zero.</param>
@@ -164,12 +164,12 @@ internal abstract partial class WebpColorConverterBase
     {
         if (converter is null && !clearTransparentPixels)
         {
-            PixelOperations<TPixel>.Instance.ToBgra32(configuration, source, destination);
+            PixelOperations<TPixel>.Instance.To(configuration, source, destination);
             return;
         }
 
         Span<Vector4> row = vectors[..source.Length];
-        PixelOperations<TPixel>.Instance.ToUnassociatedScaledVector4(configuration, source, row);
+        PixelOperations<TPixel>.Instance.ToVector4WithoutCompanding(configuration, source, row, PixelVectorRepresentation.UnassociatedNormalized);
         if (clearTransparentPixels)
         {
             EncodingUtilities.ReplaceTransparentPixels(row);
@@ -177,7 +177,7 @@ internal abstract partial class WebpColorConverterBase
 
         if (converter is null)
         {
-            PixelOperations<Bgra32>.Instance.FromUnassociatedScaledVector4Destructive(configuration, row, destination);
+            PixelOperations<Bgra32>.Instance.FromVector4WithoutCompanding(configuration, row, destination, PixelVectorRepresentation.UnassociatedNormalized);
         }
         else
         {

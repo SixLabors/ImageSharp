@@ -4,7 +4,7 @@
 namespace SixLabors.ImageSharp.Formats.Tga;
 
 /// <summary>
-/// Enumerates the available bits per pixel the tga encoder supports.
+/// Specifies the pixel depth in the TGA header.
 /// </summary>
 public enum TgaBitsPerPixel : byte
 {
@@ -12,6 +12,11 @@ public enum TgaBitsPerPixel : byte
     /// 8 bits per pixel. Each pixel consists of 1 byte.
     /// </summary>
     Bit8 = 8,
+
+    /// <summary>
+    /// 15 bits per pixel. Two bytes store five bits per color component. The high bit is unused.
+    /// </summary>
+    Bit15 = 15,
 
     /// <summary>
     /// 16 bits per pixel. Each pixel consists of 2 bytes.

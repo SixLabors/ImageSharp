@@ -2,6 +2,7 @@
 // Licensed under the Six Labors Split License.
 
 using System.Buffers;
+using System.Runtime.InteropServices;
 using SixLabors.ImageSharp.Memory;
 using SixLabors.ImageSharp.PixelFormats;
 
@@ -91,11 +92,10 @@ internal class BinaryEncoder
 
             Span<TPixel> pixelSpan = pixelBuffer.DangerousGetRowSpan(y);
 
-            PixelOperations<TPixel>.Instance.ToL8Bytes(
+            PixelOperations<TPixel>.Instance.To(
                 configuration,
-                pixelSpan,
-                rowSpan,
-                width);
+                pixelSpan[..width],
+                MemoryMarshal.Cast<byte, L8>(rowSpan));
 
             stream.Write(rowSpan);
         }
@@ -131,14 +131,12 @@ internal class BinaryEncoder
 
             Span<TPixel> pixelSpan = pixelBuffer.DangerousGetRowSpan(y);
 
-            PixelOperations<TPixel>.Instance.ToL16Bytes(
+            PixelOperations<TPixel>.Instance.To(
                 configuration,
-                pixelSpan,
-                rowSpan,
-                width);
+                pixelSpan[..width],
+                MemoryMarshal.Cast<byte, L16>(rowSpan));
 
-            // The binary format stores 16-bit samples most significant byte first,
-            // but ToL16Bytes produces native (little-endian) byte order.
+            // PBM stores the most significant byte first. The pixel row uses native byte order.
             BinaryDecoder.SwapSampleBytes(rowSpan);
 
             stream.Write(rowSpan);
@@ -175,11 +173,10 @@ internal class BinaryEncoder
 
             Span<TPixel> pixelSpan = pixelBuffer.DangerousGetRowSpan(y);
 
-            PixelOperations<TPixel>.Instance.ToRgb24Bytes(
+            PixelOperations<TPixel>.Instance.To(
                 configuration,
-                pixelSpan,
-                rowSpan,
-                width);
+                pixelSpan[..width],
+                MemoryMarshal.Cast<byte, Rgb24>(rowSpan));
 
             stream.Write(rowSpan);
         }
@@ -215,14 +212,12 @@ internal class BinaryEncoder
 
             Span<TPixel> pixelSpan = pixelBuffer.DangerousGetRowSpan(y);
 
-            PixelOperations<TPixel>.Instance.ToRgb48Bytes(
+            PixelOperations<TPixel>.Instance.To(
                 configuration,
-                pixelSpan,
-                rowSpan,
-                width);
+                pixelSpan[..width],
+                MemoryMarshal.Cast<byte, Rgb48>(rowSpan));
 
-            // The binary format stores 16-bit samples most significant byte first,
-            // but ToRgb48Bytes produces native (little-endian) byte order.
+            // PBM stores the most significant byte first. The pixel row uses native byte order.
             BinaryDecoder.SwapSampleBytes(rowSpan);
 
             stream.Write(rowSpan);
@@ -261,7 +256,7 @@ internal class BinaryEncoder
 
             Span<TPixel> pixelSpan = pixelBuffer.DangerousGetRowSpan(y);
 
-            PixelOperations<TPixel>.Instance.ToL8(
+            PixelOperations<TPixel>.Instance.To(
                 configuration,
                 pixelSpan,
                 rowSpan);

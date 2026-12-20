@@ -4,6 +4,7 @@
 using System.Buffers.Binary;
 using System.Runtime.InteropServices;
 using System.Runtime.Intrinsics;
+using SixLabors.ImageSharp.Common.Helpers.Shuffle;
 
 namespace SixLabors.ImageSharp.Formats.Tiff.ColorConverters;
 

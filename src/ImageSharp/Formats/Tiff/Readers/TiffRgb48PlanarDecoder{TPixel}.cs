@@ -56,7 +56,7 @@ internal sealed class TiffRgb48PlanarDecoder<TPixel> : TiffBasePlanarColorDecode
                 int byteCount = count * 2;
                 Span<Rgb48> block = samples[..count];
 
-                // Pass the exact 16-bit channel codes to FromRgb48 so each destination format applies its integer conversion.
+                // Keep all 16 bits until the destination converts the channels.
                 TiffNativeColorConverter<TiffPlanar16NativeSource, TiffRgb48Store, ushort>.Convert(
                     red.Slice(byteOffset, byteCount),
                     green.Slice(byteOffset, byteCount),
@@ -66,9 +66,9 @@ internal sealed class TiffRgb48PlanarDecoder<TPixel> : TiffBasePlanarColorDecode
                     source,
                     store);
 
-                if (!this.TryStoreColorPixels(this.configuration, (ReadOnlySpan<Rgb48>)block, vectors, x))
+                if (!this.TryStoreColorPixels(this.configuration, block, vectors, x))
                 {
-                    PixelOperations<TPixel>.Instance.FromRgb48(this.configuration, block, pixelRow.Slice(x, count));
+                    PixelOperations<TPixel>.Instance.From(this.configuration, block, pixelRow.Slice(x, count));
                 }
             }
 

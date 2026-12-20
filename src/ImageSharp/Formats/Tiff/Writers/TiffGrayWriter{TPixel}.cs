@@ -2,6 +2,7 @@
 // Licensed under the Six Labors Split License.
 
 using System.Numerics.Tensors;
+using System.Runtime.InteropServices;
 using SixLabors.ImageSharp.ColorProfiles;
 using SixLabors.ImageSharp.Memory;
 using SixLabors.ImageSharp.PixelFormats;
@@ -46,7 +47,7 @@ internal sealed class TiffGrayWriter<TPixel> : TiffCompositeColorWriter<TPixel>
     /// <inheritdoc />
     protected override void EncodePixels<TPixelSource>(ReadOnlySpan<TPixelSource> source, Span<byte> destination)
     {
-        PixelOperations<TPixelSource>.Instance.ToL8Bytes(this.Configuration, source, destination, source.Length);
+        PixelOperations<TPixelSource>.Instance.To(this.Configuration, source, MemoryMarshal.Cast<byte, L8>(destination));
 
         // WhiteIsZero stores 255 minus the grayscale code. Complement after packing so inversion adds no intermediate rounding.
         if (this.whiteIsZero)

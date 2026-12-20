@@ -98,11 +98,12 @@ public class TiffIntegerColorConversion
     [BenchmarkCategory("White8")]
     public Rgba32 White8Scalar()
     {
+        Configuration configuration = this.destination.Configuration;
         Span<Rgba32> row = this.destination.Frames.RootFrame.PixelBuffer.DangerousGetRowSpan(0);
 
         for (int i = 0; i < Length; i++)
         {
-            row[i] = Rgba32.FromL8(new L8((byte)(255 - this.grayBigInput[i])));
+            row[i] = PixelOperations<Rgba32>.Instance.From(configuration, new L8((byte)(255 - this.grayBigInput[i])));
         }
 
         return row[^1];
@@ -129,13 +130,14 @@ public class TiffIntegerColorConversion
     [BenchmarkCategory("Gray4")]
     public Rgba32 Gray4Scalar()
     {
+        Configuration configuration = this.destination.Configuration;
         Span<Rgba32> row = this.destination.Frames.RootFrame.PixelBuffer.DangerousGetRowSpan(0);
         BitReader reader = new(this.grayBigInput);
 
         for (int i = 0; i < Length; i++)
         {
             // Repeating a four-bit code in both nibbles gives its exact eight-bit gray intensity.
-            row[i] = Rgba32.FromL8(new L8((byte)(reader.ReadBits(4) * 17)));
+            row[i] = PixelOperations<Rgba32>.Instance.From(configuration, new L8((byte)(reader.ReadBits(4) * 17)));
         }
 
         return row[^1];
@@ -161,6 +163,7 @@ public class TiffIntegerColorConversion
     [BenchmarkCategory("Rgb444")]
     public Rgba32 Rgb444Scalar()
     {
+        Configuration configuration = this.destination.Configuration;
         Span<Rgba32> row = this.destination.Frames.RootFrame.PixelBuffer.DangerousGetRowSpan(0);
         BitReader reader = new(this.grayBigInput);
 
@@ -168,7 +171,7 @@ public class TiffIntegerColorConversion
         {
             // TIFF stores R, G, and B nibbles in order. Normalize before the destination pixel packs the result.
             Vector4 value = new(reader.ReadBits(4) / 15F, reader.ReadBits(4) / 15F, reader.ReadBits(4) / 15F, 1F);
-            row[i] = Rgba32.FromUnassociatedScaledVector4(value);
+            row[i] = PixelOperations<Rgba32>.Instance.FromVector4WithoutCompanding(configuration, value, PixelVectorRepresentation.UnassociatedNormalized);
         }
 
         return row[^1];
@@ -194,13 +197,14 @@ public class TiffIntegerColorConversion
     [BenchmarkCategory("Rgba4444")]
     public Rgba32 Rgba4444Scalar()
     {
+        Configuration configuration = this.destination.Configuration;
         Span<Rgba32> row = this.destination.Frames.RootFrame.PixelBuffer.DangerousGetRowSpan(0);
         BitReader reader = new(this.grayBigInput);
 
         for (int i = 0; i < Length; i++)
         {
             Vector4 value = new(reader.ReadBits(4) / 15F, reader.ReadBits(4) / 15F, reader.ReadBits(4) / 15F, reader.ReadBits(4) / 15F);
-            row[i] = Rgba32.FromUnassociatedScaledVector4(value);
+            row[i] = PixelOperations<Rgba32>.Instance.FromVector4WithoutCompanding(configuration, value, PixelVectorRepresentation.UnassociatedNormalized);
         }
 
         return row[^1];
@@ -226,6 +230,7 @@ public class TiffIntegerColorConversion
     [BenchmarkCategory("White16BigEndian")]
     public Rgba32 White16BigEndianScalar()
     {
+        Configuration configuration = this.destination.Configuration;
         Span<Rgba32> row = this.destination.Frames.RootFrame.PixelBuffer.DangerousGetRowSpan(0);
         int offset = 0;
 
@@ -233,7 +238,7 @@ public class TiffIntegerColorConversion
         {
             ushort intensity = (ushort)(ushort.MaxValue - BinaryPrimitives.ReadUInt16BigEndian(this.grayBigInput.AsSpan(offset, 2)));
             offset += 2;
-            row[i] = Rgba32.FromL16(new L16(intensity));
+            row[i] = PixelOperations<Rgba32>.Instance.From(configuration, new L16(intensity));
         }
 
         return row[^1];
@@ -259,6 +264,7 @@ public class TiffIntegerColorConversion
     [BenchmarkCategory("White16LittleEndian")]
     public Rgba32 White16LittleEndianScalar()
     {
+        Configuration configuration = this.destination.Configuration;
         Span<Rgba32> row = this.destination.Frames.RootFrame.PixelBuffer.DangerousGetRowSpan(0);
         int offset = 0;
 
@@ -266,7 +272,7 @@ public class TiffIntegerColorConversion
         {
             ushort intensity = (ushort)(ushort.MaxValue - BinaryPrimitives.ReadUInt16LittleEndian(this.grayLittleInput.AsSpan(offset, 2)));
             offset += 2;
-            row[i] = Rgba32.FromL16(new L16(intensity));
+            row[i] = PixelOperations<Rgba32>.Instance.From(configuration, new L16(intensity));
         }
 
         return row[^1];
@@ -292,6 +298,7 @@ public class TiffIntegerColorConversion
     [BenchmarkCategory("Black16BigEndian")]
     public Rgba32 Black16BigEndianScalar()
     {
+        Configuration configuration = this.destination.Configuration;
         Span<Rgba32> row = this.destination.Frames.RootFrame.PixelBuffer.DangerousGetRowSpan(0);
         int offset = 0;
 
@@ -299,7 +306,7 @@ public class TiffIntegerColorConversion
         {
             ushort intensity = BinaryPrimitives.ReadUInt16BigEndian(this.grayBigInput.AsSpan(offset, 2));
             offset += 2;
-            row[i] = Rgba32.FromL16(new L16(intensity));
+            row[i] = PixelOperations<Rgba32>.Instance.From(configuration, new L16(intensity));
         }
 
         return row[^1];
@@ -325,6 +332,7 @@ public class TiffIntegerColorConversion
     [BenchmarkCategory("Rgba16BigEndianStraight")]
     public Rgba32 Rgba16BigEndianStraightScalar()
     {
+        Configuration configuration = this.destination.Configuration;
         Span<Rgba32> row = this.destination.Frames.RootFrame.PixelBuffer.DangerousGetRowSpan(0);
 
         for (int i = 0; i < Length; i++)
@@ -334,7 +342,7 @@ public class TiffIntegerColorConversion
             ushort g = BinaryPrimitives.ReadUInt16BigEndian(this.rgbaBigInput.AsSpan(offset + 2, 2));
             ushort b = BinaryPrimitives.ReadUInt16BigEndian(this.rgbaBigInput.AsSpan(offset + 4, 2));
             ushort a = BinaryPrimitives.ReadUInt16BigEndian(this.rgbaBigInput.AsSpan(offset + 6, 2));
-            row[i] = Rgba32.FromRgba64(new Rgba64(r, g, b, a));
+            row[i] = PixelOperations<Rgba32>.Instance.From(configuration, new Rgba64(r, g, b, a));
         }
 
         return row[^1];
@@ -360,7 +368,9 @@ public class TiffIntegerColorConversion
     [BenchmarkCategory("Rgba16BigEndianAssociated")]
     public Rgba32 Rgba16BigEndianAssociatedScalar()
     {
+        Configuration configuration = this.destination.Configuration;
         Span<Rgba32> row = this.destination.Frames.RootFrame.PixelBuffer.DangerousGetRowSpan(0);
+        TiffRgba64AssociatedOperator colorOperator = default;
 
         for (int i = 0; i < Length; i++)
         {
@@ -369,7 +379,8 @@ public class TiffIntegerColorConversion
             ushort g = BinaryPrimitives.ReadUInt16BigEndian(this.rgbaBigInput.AsSpan(offset + 2, 2));
             ushort b = BinaryPrimitives.ReadUInt16BigEndian(this.rgbaBigInput.AsSpan(offset + 4, 2));
             ushort a = BinaryPrimitives.ReadUInt16BigEndian(this.rgbaBigInput.AsSpan(offset + 6, 2));
-            row[i] = TiffUtilities.ColorFromRgba64Premultiplied<Rgba32>(r, g, b, a);
+            colorOperator.Convert(ref r, ref g, ref b, ref a);
+            row[i] = PixelOperations<Rgba32>.Instance.From(configuration, new Rgba64P(r, g, b, a));
         }
 
         return row[^1];
@@ -395,7 +406,9 @@ public class TiffIntegerColorConversion
     [BenchmarkCategory("Rgba16LittleEndianAssociated")]
     public Rgba32 Rgba16LittleEndianAssociatedScalar()
     {
+        Configuration configuration = this.destination.Configuration;
         Span<Rgba32> row = this.destination.Frames.RootFrame.PixelBuffer.DangerousGetRowSpan(0);
+        TiffRgba64AssociatedOperator colorOperator = default;
 
         for (int i = 0; i < Length; i++)
         {
@@ -404,9 +417,8 @@ public class TiffIntegerColorConversion
             ushort g = BinaryPrimitives.ReadUInt16LittleEndian(this.rgbaLittleInput.AsSpan(offset + 2, 2));
             ushort b = BinaryPrimitives.ReadUInt16LittleEndian(this.rgbaLittleInput.AsSpan(offset + 4, 2));
             ushort a = BinaryPrimitives.ReadUInt16LittleEndian(this.rgbaLittleInput.AsSpan(offset + 6, 2));
-
-            // The little-endian bulk decoder retains RGB when alpha is zero; the TIFF utility would clear it.
-            row[i] = Rgba32.FromAssociatedScaledVector4(new Rgba64(r, g, b, a).ToScaledVector4());
+            colorOperator.Convert(ref r, ref g, ref b, ref a);
+            row[i] = PixelOperations<Rgba32>.Instance.From(configuration, new Rgba64P(r, g, b, a));
         }
 
         return row[^1];
@@ -425,45 +437,45 @@ public class TiffIntegerColorConversion
     }
 }
 
-/* Results 08.12.2026
-BenchmarkDotNet v0.15.8, Windows 11 (10.0.26300.10075)
+/* Results 17.12.2026
+BenchmarkDotNet v0.15.8, Windows 11 (10.0.26300.10253)
 AMD RYZEN AI MAX+ 395 w/ Radeon 8060S 3.00GHz, 1 CPU, 32 logical and 16 physical cores
-.NET SDK 11.0.100
-  [Host]     : .NET 10.0.15 (10.0.15, 10.0.1526.53008), X64 RyuJIT x86-64-v4
-  Job-RCQXAA : .NET 10.0.15 (10.0.15, 10.0.1526.53008), X64 RyuJIT x86-64-v4
+.NET SDK 11.0.101
+  [Host]     : .NET 10.0.16 (10.0.16, 10.0.1626.57010), X64 RyuJIT x86-64-v4
+  Job-RCQXAA : .NET 10.0.16 (10.0.16, 10.0.1626.57010), X64 RyuJIT x86-64-v4
 
 Arguments=/p:DebugType=portable  IterationCount=3  LaunchCount=1
 WarmupCount=3
 
-| Method                             | Categories                   | Mean       | Error        | StdDev      | Ratio | RatioSD | Code Size | Allocated | Alloc Ratio |
-|----------------------------------- |----------------------------- |-----------:|-------------:|------------:|------:|--------:|----------:|----------:|------------:|
-| Black16BigEndianScalar             | Black16BigEndian             | 1,020.8 ns |    120.13 ns |     6.58 ns |  1.00 |    0.01 |   1,107 B |         - |          NA |
-| Black16BigEndianBulk               | Black16BigEndian             |   293.5 ns |     39.94 ns |     2.19 ns |  0.29 |    0.00 |   8,669 B |         - |          NA |
-|                                    |                              |            |              |             |       |         |           |           |             |
-| Gray4Scalar                        | Gray4                        | 1,945.8 ns |    295.72 ns |    16.21 ns |  1.00 |    0.01 |   1,609 B |         - |          NA |
-| Gray4Bulk                          | Gray4                        | 1,144.7 ns |      8.84 ns |     0.48 ns |  0.59 |    0.00 |  10,413 B |         - |          NA |
-|                                    |                              |            |              |             |       |         |           |           |             |
-| Rgb444Scalar                       | Rgb444                       | 7,856.1 ns | 34,719.52 ns | 1,903.09 ns |  1.04 |    0.30 |   2,803 B |         - |          NA |
-| Rgb444Bulk                         | Rgb444                       | 1,275.2 ns |     14.34 ns |     0.79 ns |  0.17 |    0.03 |   7,403 B |         - |          NA |
-|                                    |                              |            |              |             |       |         |           |           |             |
-| Rgba16BigEndianAssociatedScalar    | Rgba16BigEndianAssociated    | 4,052.9 ns |    328.00 ns |    17.98 ns |  1.00 |    0.01 |   1,626 B |         - |          NA |
-| Rgba16BigEndianAssociatedBulk      | Rgba16BigEndianAssociated    |   576.1 ns |    231.91 ns |    12.71 ns |  0.14 |    0.00 |   9,192 B |         - |          NA |
-|                                    |                              |            |              |             |       |         |           |           |             |
-| Rgba16BigEndianStraightScalar      | Rgba16BigEndianStraight      | 2,474.7 ns |    182.14 ns |     9.98 ns |  1.00 |    0.00 |   1,585 B |         - |          NA |
-| Rgba16BigEndianStraightBulk        | Rgba16BigEndianStraight      |   206.9 ns |     27.07 ns |     1.48 ns |  0.08 |    0.00 |   8,226 B |         - |          NA |
-|                                    |                              |            |              |             |       |         |           |           |             |
-| Rgba16LittleEndianAssociatedScalar | Rgba16LittleEndianAssociated | 3,901.5 ns |    438.04 ns |    24.01 ns |  1.00 |    0.01 |   1,900 B |         - |          NA |
-| Rgba16LittleEndianAssociatedBulk   | Rgba16LittleEndianAssociated |   588.4 ns |     15.03 ns |     0.82 ns |  0.15 |    0.00 |  10,576 B |         - |          NA |
-|                                    |                              |            |              |             |       |         |           |           |             |
-| Rgba4444Scalar                     | Rgba4444                     | 7,376.7 ns |  1,157.87 ns |    63.47 ns |  1.00 |    0.01 |   3,274 B |         - |          NA |
-| Rgba4444Bulk                       | Rgba4444                     |   675.8 ns |     74.10 ns |     4.06 ns |  0.09 |    0.00 |   6,197 B |         - |          NA |
-|                                    |                              |            |              |             |       |         |           |           |             |
-| White16BigEndianScalar             | White16BigEndian             | 1,192.9 ns |    125.43 ns |     6.88 ns |  1.00 |    0.01 |   1,118 B |         - |          NA |
-| White16BigEndianBulk               | White16BigEndian             |   301.4 ns |      9.20 ns |     0.50 ns |  0.25 |    0.00 |   8,673 B |         - |          NA |
-|                                    |                              |            |              |             |       |         |           |           |             |
-| White16LittleEndianScalar          | White16LittleEndian          | 1,013.4 ns |     45.22 ns |     2.48 ns |  1.00 |    0.00 |   1,113 B |         - |          NA |
-| White16LittleEndianBulk            | White16LittleEndian          |   322.4 ns |     16.73 ns |     0.92 ns |  0.32 |    0.00 |   8,995 B |         - |          NA |
-|                                    |                              |            |              |             |       |         |           |           |             |
-| White8Scalar                       | White8                       |   578.5 ns |     28.24 ns |     1.55 ns |  1.00 |    0.00 |   1,129 B |         - |          NA |
-| White8Bulk                         | White8                       |   144.1 ns |     51.98 ns |     2.85 ns |  0.25 |    0.00 |   1,255 B |         - |          NA |
+| Method                             | Categories                   | Mean        | Error       | StdDev    | Ratio | RatioSD | Code Size | Allocated | Alloc Ratio |
+|----------------------------------- |----------------------------- |------------:|------------:|----------:|------:|--------:|----------:|----------:|------------:|
+| Black16BigEndianScalar             | Black16BigEndian             |  1,368.9 ns |   492.92 ns |  27.02 ns |  1.00 |    0.02 |   1,355 B |         - |          NA |
+| Black16BigEndianBulk               | Black16BigEndian             |    216.8 ns |    40.95 ns |   2.24 ns |  0.16 |    0.00 |   7,744 B |         - |          NA |
+|                                    |                              |             |             |           |       |         |           |           |             |
+| Gray4Scalar                        | Gray4                        |  2,318.8 ns |   504.86 ns |  27.67 ns |  1.00 |    0.01 |   1,743 B |         - |          NA |
+| Gray4Bulk                          | Gray4                        |  1,780.4 ns |   259.85 ns |  14.24 ns |  0.77 |    0.01 |   7,924 B |         - |          NA |
+|                                    |                              |             |             |           |       |         |           |           |             |
+| Rgb444Scalar                       | Rgb444                       |  6,049.2 ns | 4,799.18 ns | 263.06 ns |  1.00 |    0.05 |   1,973 B |         - |          NA |
+| Rgb444Bulk                         | Rgb444                       |  1,668.5 ns |   563.65 ns |  30.90 ns |  0.28 |    0.01 |   6,193 B |         - |          NA |
+|                                    |                              |             |             |           |       |         |           |           |             |
+| Rgba16BigEndianAssociatedScalar    | Rgba16BigEndianAssociated    | 20,992.7 ns |   570.84 ns |  31.29 ns |  1.00 |    0.00 |   1,776 B |         - |          NA |
+| Rgba16BigEndianAssociatedBulk      | Rgba16BigEndianAssociated    |  1,082.0 ns |   149.27 ns |   8.18 ns |  0.05 |    0.00 |   5,622 B |         - |          NA |
+|                                    |                              |             |             |           |       |         |           |           |             |
+| Rgba16BigEndianStraightScalar      | Rgba16BigEndianStraight      |  3,420.1 ns | 1,052.09 ns |  57.67 ns |  1.00 |    0.02 |   1,801 B |         - |          NA |
+| Rgba16BigEndianStraightBulk        | Rgba16BigEndianStraight      |    323.5 ns |   502.18 ns |  27.53 ns |  0.09 |    0.01 |   4,840 B |         - |          NA |
+|                                    |                              |             |             |           |       |         |           |           |             |
+| Rgba16LittleEndianAssociatedScalar | Rgba16LittleEndianAssociated | 20,847.0 ns |   864.99 ns |  47.41 ns |  1.00 |    0.00 |   1,754 B |         - |          NA |
+| Rgba16LittleEndianAssociatedBulk   | Rgba16LittleEndianAssociated |  1,063.9 ns |   505.76 ns |  27.72 ns |  0.05 |    0.00 |   7,117 B |         - |          NA |
+|                                    |                              |             |             |           |       |         |           |           |             |
+| Rgba4444Scalar                     | Rgba4444                     |  7,750.1 ns | 5,822.12 ns | 319.13 ns |  1.00 |    0.05 |   2,215 B |         - |          NA |
+| Rgba4444Bulk                       | Rgba4444                     |  1,043.7 ns |   720.63 ns |  39.50 ns |  0.13 |    0.01 |   5,769 B |         - |          NA |
+|                                    |                              |             |             |           |       |         |           |           |             |
+| White16BigEndianScalar             | White16BigEndian             |  1,613.9 ns |   478.48 ns |  26.23 ns |  1.00 |    0.02 |   1,386 B |         - |          NA |
+| White16BigEndianBulk               | White16BigEndian             |    223.2 ns |    47.44 ns |   2.60 ns |  0.14 |    0.00 |   6,806 B |         - |          NA |
+|                                    |                              |             |             |           |       |         |           |           |             |
+| White16LittleEndianScalar          | White16LittleEndian          |  1,491.1 ns | 1,217.80 ns |  66.75 ns |  1.00 |    0.05 |   1,375 B |         - |          NA |
+| White16LittleEndianBulk            | White16LittleEndian          |    214.9 ns |    51.23 ns |   2.81 ns |  0.14 |    0.01 |   7,074 B |         - |          NA |
+|                                    |                              |             |             |           |       |         |           |           |             |
+| White8Scalar                       | White8                       |    819.4 ns |   125.16 ns |   6.86 ns |  1.00 |    0.01 |   1,238 B |         - |          NA |
+| White8Bulk                         | White8                       |    351.6 ns |   183.58 ns |  10.06 ns |  0.43 |    0.01 |   1,267 B |         - |          NA |
 */

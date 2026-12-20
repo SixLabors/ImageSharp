@@ -777,7 +777,10 @@ public class JxlEncoderTests
 
                     for (int x = 0; x < row.Length; x++)
                     {
-                        row[x] = source[x << 1, y << 1].ToUnassociatedScaledVector4().W;
+                        row[x] = PixelOperations<Rgba32>.Instance.ToVector4(
+                            Configuration.Default,
+                            source[x << 1, y << 1],
+                            PixelVectorRepresentation.UnassociatedNormalized).W;
                     }
                 }
 
@@ -1471,8 +1474,8 @@ public class JxlEncoderTests
                 {
                     // The native source supplies every sample value. Select its grid positions without a
                     // reference-side filter; native decoding owns the expected spatial reconstruction.
-                    PixelOperations<Rgb24>.Instance.ToUnassociatedScaledVector4(
-                        provider.Configuration, frame.PixelBuffer.DangerousGetRowSpan(y << shift), row);
+                    PixelOperations<Rgb24>.Instance.ToVector4(
+                        provider.Configuration, frame.PixelBuffer.DangerousGetRowSpan(y << shift), row, PixelVectorRepresentation.UnassociatedNormalized);
 
                     Span<float> samples = plane.DangerousGetRowSpan(y);
                     Span<float> secondSamples = secondPlane is null ? [] : secondPlane.DangerousGetRowSpan(y);

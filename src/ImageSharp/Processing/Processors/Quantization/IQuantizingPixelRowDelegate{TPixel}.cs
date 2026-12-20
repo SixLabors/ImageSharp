@@ -1,21 +1,22 @@
 // Copyright (c) Six Labors.
 // Licensed under the Six Labors Split License.
 
+using System.Numerics;
 using SixLabors.ImageSharp.PixelFormats;
 
 namespace SixLabors.ImageSharp.Processing.Processors.Quantization;
 
 /// <summary>
-/// Defines a delegate for processing a row of pixels in an image for quantization.
+/// Supplies a block of palette keys and the corresponding colors to a quantizer.
 /// </summary>
-/// <typeparam name="TPixel">Represents a pixel type that can be processed in a quantizing operation.</typeparam>
+/// <typeparam name="TPixel">The pixel format of the palette keys.</typeparam>
 internal interface IQuantizingPixelRowDelegate<TPixel>
     where TPixel : unmanaged, IPixel<TPixel>
 {
     /// <summary>
-    /// Processes a row of pixels for quantization.
+    /// Adds the samples to the palette calculation.
     /// </summary>
-    /// <param name="row">The row of pixels to process.</param>
-    /// <param name="rowIndex">The index of the row being processed.</param>
-    public void Invoke(ReadOnlySpan<TPixel> row, int rowIndex);
+    /// <param name="row">The encoded keys for this block of a source row.</param>
+    /// <param name="linear">One straight linear color per key, or an empty span to use the encoded colors.</param>
+    public void Invoke(ReadOnlySpan<TPixel> row, ReadOnlySpan<Vector4> linear);
 }

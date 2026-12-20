@@ -518,18 +518,33 @@ public static class DrawImageExtensions
         GraphicsOptions options,
         int foregroundRepeatCount)
     {
+        Guard.NotNull(foreground, nameof(foreground));
         Guard.NotNull(options, nameof(options));
 
         return options.ArithmeticBlend is ArithmeticBlend blend
-            ? DrawImage(source, foreground, backgroundLocation, blend, options.BlendPercentage, foregroundRepeatCount)
-            : DrawImage(
-                source,
-                foreground,
-                backgroundLocation,
-                options.ColorBlendingMode,
-                options.AlphaCompositionMode,
-                options.BlendPercentage,
-                foregroundRepeatCount);
+            ? source.ApplyProcessor(
+                new DrawImageProcessor(
+                    foreground,
+                    backgroundLocation,
+                    foreground.Bounds,
+                    blend,
+                    options.BlendPercentage,
+                    foregroundRepeatCount)
+                {
+                    Compand = options.Compand
+                })
+            : source.ApplyProcessor(
+                new DrawImageProcessor(
+                    foreground,
+                    backgroundLocation,
+                    foreground.Bounds,
+                    options.ColorBlendingMode,
+                    options.AlphaCompositionMode,
+                    options.BlendPercentage,
+                    foregroundRepeatCount)
+                {
+                    Compand = options.Compand
+                });
     }
 
     /// <summary>
@@ -571,19 +586,34 @@ public static class DrawImageExtensions
         GraphicsOptions options,
         int foregroundRepeatCount)
     {
+        Guard.NotNull(foreground, nameof(foreground));
         Guard.NotNull(options, nameof(options));
 
         return options.ArithmeticBlend is ArithmeticBlend blend
-            ? DrawImage(source, foreground, backgroundLocation, foregroundRectangle, blend, options.BlendPercentage, foregroundRepeatCount)
-            : DrawImage(
-                source,
-                foreground,
-                backgroundLocation,
-                foregroundRectangle,
-                options.ColorBlendingMode,
-                options.AlphaCompositionMode,
-                options.BlendPercentage,
-                foregroundRepeatCount);
+            ? source.ApplyProcessor(
+                new DrawImageProcessor(
+                    foreground,
+                    backgroundLocation,
+                    foregroundRectangle,
+                    blend,
+                    options.BlendPercentage,
+                    foregroundRepeatCount)
+                {
+                    Compand = options.Compand
+                })
+            : source.ApplyProcessor(
+                new DrawImageProcessor(
+                    foreground,
+                    backgroundLocation,
+                    foregroundRectangle,
+                    options.ColorBlendingMode,
+                    options.AlphaCompositionMode,
+                    options.BlendPercentage,
+                    foregroundRepeatCount)
+                {
+                    Compand = options.Compand
+                },
+                foregroundRectangle);
     }
 
     /// <summary>

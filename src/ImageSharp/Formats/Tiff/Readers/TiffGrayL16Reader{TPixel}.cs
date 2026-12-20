@@ -50,7 +50,7 @@ internal sealed class TiffGrayL16Reader<TPixel> : TiffBaseColorDecoder<TPixel>
 
                 if (!this.TryStoreColorPixels(this.configuration, samples, vectors, 0))
                 {
-                    PixelOperations<TPixel>.Instance.FromL16Bytes(this.configuration, data.Slice(offset, bytesPerRow), pixelRow, width);
+                    PixelOperations<TPixel>.Instance.From(this.configuration, samples, pixelRow);
                 }
 
                 this.CompleteColorRow(this.configuration, vectors, pixelRow, PixelAlphaRepresentation.None);
@@ -61,8 +61,9 @@ internal sealed class TiffGrayL16Reader<TPixel> : TiffBaseColorDecoder<TPixel>
         }
 
         // TIFF byte order and WhiteIsZero inversion belong to the stored samples. Combine them before pixel conversion.
-        // Thirty-two ushort samples fill a Vector512 register. Reuse this block across rows and keep source bytes unchanged.
-        InlineArray32<L16> storage = default;
+        // A byte destination takes 64 samples per 512-bit group. Process several groups
+        // per call and reuse the same 512 bytes for every row.
+        InlineArray256<L16> storage = default;
         Span<L16> block = storage;
 
         for (int y = top; y < top + height; y++)
@@ -83,9 +84,9 @@ internal sealed class TiffGrayL16Reader<TPixel> : TiffBaseColorDecoder<TPixel>
                     this.whiteIsZero);
 
                 // L16 now has ordinary black-is-zero values. The existing bulk conversion owns destination precision and alpha.
-                if (!this.TryStoreColorPixels(this.configuration, (ReadOnlySpan<L16>)samples, vectors, x))
+                if (!this.TryStoreColorPixels(this.configuration, samples, vectors, x))
                 {
-                    PixelOperations<TPixel>.Instance.FromL16(this.configuration, samples, pixelRow.Slice(x, count));
+                    PixelOperations<TPixel>.Instance.From(this.configuration, samples, pixelRow.Slice(x, count));
                 }
             }
 

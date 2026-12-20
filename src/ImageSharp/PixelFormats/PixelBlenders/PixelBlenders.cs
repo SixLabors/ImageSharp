@@ -5,6 +5,7 @@ using System.Numerics;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using System.Runtime.Intrinsics;
+using System.Runtime.Intrinsics.X86;
 
 namespace SixLabors.ImageSharp.PixelFormats.PixelBlenders;
 
@@ -13,8 +14,21 @@ namespace SixLabors.ImageSharp.PixelFormats.PixelBlenders;
 /// </summary>
 internal static class PixelBlenders
 {
-    // PixelBlender<TPixel,TOperator> owns pixel conversion. These loops need only the operator,
-    // so codec-owned vectors can use the same SIMD traversal without selecting an unrelated pixel format.
+    // These methods accept vectors from a pixel blender or directly from a codec.
+    // Each Vector4 holds one pixel. The operator specifies whether RGB includes alpha.
+    // The caller supplies matching rows, so each loop can use the destination length.
+
+    /// <summary>
+    /// Gets a value indicating whether the processor accelerates the 512-bit blend operators.
+    /// These operators use AVX-512 comparisons.
+    /// </summary>
+    public static bool UseVector512 => Vector512.IsHardwareAccelerated && Avx512F.IsSupported;
+
+    /// <summary>
+    /// Gets a value indicating whether the processor accelerates the 256-bit blend operators.
+    /// These operators use AVX to select and broadcast alpha.
+    /// </summary>
+    public static bool UseVector256 => Vector256.IsHardwareAccelerated && Avx.IsSupported;
 
     /// <summary>
     /// Applies the selected blend operator to vector rows without pixel storage conversion.
@@ -36,9 +50,12 @@ internal static class PixelBlenders
         ref Vector4 backgroundRef = ref MemoryMarshal.GetReference(background);
         ref Vector4 sourceRef = ref MemoryMarshal.GetReference(source);
 
-        if (Vector512.IsHardwareAccelerated && destination.Length >= 4)
+        if (UseVector512 && destination.Length >= 4)
         {
             // A 512-bit register holds four complete four-component vectors in [X,Y,Z,W] groups.
+            // The first pixel starts the first group. No alignment prefix is necessary.
+            // Integer division counts only complete registers. scalarStart converts the
+            // register count back to a pixel index for the remaining zero to three pixels.
             ref Vector512<float> destinationBase = ref Unsafe.As<Vector4, Vector512<float>>(ref destinationRef);
             ref Vector512<float> backgroundBase = ref Unsafe.As<Vector4, Vector512<float>>(ref backgroundRef);
             ref Vector512<float> sourceBase = ref Unsafe.As<Vector4, Vector512<float>>(ref sourceRef);
@@ -52,7 +69,7 @@ internal static class PixelBlenders
 
             scalarStart = vectorCount * 4;
         }
-        else if (Vector256.IsHardwareAccelerated && destination.Length >= 2)
+        else if (UseVector256 && destination.Length >= 2)
         {
             // A 256-bit register holds two complete four-component vectors in [X,Y,Z,W] groups.
             ref Vector256<float> destinationBase = ref Unsafe.As<Vector4, Vector256<float>>(ref destinationRef);
@@ -95,7 +112,7 @@ internal static class PixelBlenders
         ref Vector4 destinationRef = ref MemoryMarshal.GetReference(destination);
         ref Vector4 backgroundRef = ref MemoryMarshal.GetReference(background);
 
-        if (Vector512.IsHardwareAccelerated && destination.Length >= 4)
+        if (UseVector512 && destination.Length >= 4)
         {
             // Repeat one [X,Y,Z,W] source group four times to match the four background pixels.
             ref Vector512<float> destinationBase = ref Unsafe.As<Vector4, Vector512<float>>(ref destinationRef);
@@ -111,7 +128,7 @@ internal static class PixelBlenders
 
             scalarStart = vectorCount * 4;
         }
-        else if (Vector256.IsHardwareAccelerated && destination.Length >= 2)
+        else if (UseVector256 && destination.Length >= 2)
         {
             // Repeat one [X,Y,Z,W] source group twice to match the two background pixels.
             ref Vector256<float> destinationBase = ref Unsafe.As<Vector4, Vector256<float>>(ref destinationRef);
@@ -159,7 +176,7 @@ internal static class PixelBlenders
         ref Vector4 sourceRef = ref MemoryMarshal.GetReference(source);
         ref float amountRef = ref MemoryMarshal.GetReference(amount);
 
-        if (Vector512.IsHardwareAccelerated && destination.Length >= 4)
+        if (UseVector512 && destination.Length >= 4)
         {
             ref Vector512<float> destinationBase = ref Unsafe.As<Vector4, Vector512<float>>(ref destinationRef);
             ref Vector512<float> backgroundBase = ref Unsafe.As<Vector4, Vector512<float>>(ref backgroundRef);
@@ -177,7 +194,7 @@ internal static class PixelBlenders
 
             scalarStart = vectorCount * 4;
         }
-        else if (Vector256.IsHardwareAccelerated && destination.Length >= 2)
+        else if (UseVector256 && destination.Length >= 2)
         {
             ref Vector256<float> destinationBase = ref Unsafe.As<Vector4, Vector256<float>>(ref destinationRef);
             ref Vector256<float> backgroundBase = ref Unsafe.As<Vector4, Vector256<float>>(ref backgroundRef);
@@ -224,7 +241,7 @@ internal static class PixelBlenders
         ref Vector4 backgroundRef = ref MemoryMarshal.GetReference(background);
         ref float amountRef = ref MemoryMarshal.GetReference(amount);
 
-        if (Vector512.IsHardwareAccelerated && destination.Length >= 4)
+        if (UseVector512 && destination.Length >= 4)
         {
             ref Vector512<float> destinationBase = ref Unsafe.As<Vector4, Vector512<float>>(ref destinationRef);
             ref Vector512<float> backgroundBase = ref Unsafe.As<Vector4, Vector512<float>>(ref backgroundRef);
@@ -241,7 +258,7 @@ internal static class PixelBlenders
 
             scalarStart = vectorCount * 4;
         }
-        else if (Vector256.IsHardwareAccelerated && destination.Length >= 2)
+        else if (UseVector256 && destination.Length >= 2)
         {
             ref Vector256<float> destinationBase = ref Unsafe.As<Vector4, Vector256<float>>(ref destinationRef);
             ref Vector256<float> backgroundBase = ref Unsafe.As<Vector4, Vector256<float>>(ref backgroundRef);
@@ -286,7 +303,9 @@ internal static class PixelBlenders
         ReadOnlySpan<float> coverage)
         where TOperator : struct, IPixelBlenderOperator
     {
-        // Coverage mixes the composed result back toward the original background, so it is fused into this pass.
+        // Keep the original background until the operator has applied both weights.
+        // The amount controls composition. Coverage mixes that result with the background.
+        // Both steps use the same register group and need only one store.
         int scalarStart = 0;
         amount = ColorNumerics.ClampToFinite(amount, 0, 1F);
 
@@ -295,7 +314,7 @@ internal static class PixelBlenders
         ref Vector4 sourceRef = ref MemoryMarshal.GetReference(source);
         ref float coverageRef = ref MemoryMarshal.GetReference(coverage);
 
-        if (Vector512.IsHardwareAccelerated && destination.Length >= 4)
+        if (UseVector512 && destination.Length >= 4)
         {
             ref Vector512<float> destinationBase = ref Unsafe.As<Vector4, Vector512<float>>(ref destinationRef);
             ref Vector512<float> backgroundBase = ref Unsafe.As<Vector4, Vector512<float>>(ref backgroundRef);
@@ -317,7 +336,7 @@ internal static class PixelBlenders
 
             scalarStart = vectorCount * 4;
         }
-        else if (Vector256.IsHardwareAccelerated && destination.Length >= 2)
+        else if (UseVector256 && destination.Length >= 2)
         {
             ref Vector256<float> destinationBase = ref Unsafe.As<Vector4, Vector256<float>>(ref destinationRef);
             ref Vector256<float> backgroundBase = ref Unsafe.As<Vector4, Vector256<float>>(ref backgroundRef);
@@ -378,7 +397,7 @@ internal static class PixelBlenders
         ref Vector4 backgroundRef = ref MemoryMarshal.GetReference(background);
         ref float coverageRef = ref MemoryMarshal.GetReference(coverage);
 
-        if (Vector512.IsHardwareAccelerated && destination.Length >= 4)
+        if (UseVector512 && destination.Length >= 4)
         {
             ref Vector512<float> destinationBase = ref Unsafe.As<Vector4, Vector512<float>>(ref destinationRef);
             ref Vector512<float> backgroundBase = ref Unsafe.As<Vector4, Vector512<float>>(ref backgroundRef);
@@ -400,7 +419,7 @@ internal static class PixelBlenders
 
             scalarStart = vectorCount * 4;
         }
-        else if (Vector256.IsHardwareAccelerated && destination.Length >= 2)
+        else if (UseVector256 && destination.Length >= 2)
         {
             ref Vector256<float> destinationBase = ref Unsafe.As<Vector4, Vector256<float>>(ref destinationRef);
             ref Vector256<float> backgroundBase = ref Unsafe.As<Vector4, Vector256<float>>(ref backgroundRef);
@@ -462,7 +481,7 @@ internal static class PixelBlenders
         ref float amountRef = ref MemoryMarshal.GetReference(amount);
         ref float coverageRef = ref MemoryMarshal.GetReference(coverage);
 
-        if (Vector512.IsHardwareAccelerated && destination.Length >= 4)
+        if (UseVector512 && destination.Length >= 4)
         {
             ref Vector512<float> destinationBase = ref Unsafe.As<Vector4, Vector512<float>>(ref destinationRef);
             ref Vector512<float> backgroundBase = ref Unsafe.As<Vector4, Vector512<float>>(ref backgroundRef);
@@ -485,7 +504,7 @@ internal static class PixelBlenders
 
             scalarStart = vectorCount * 4;
         }
-        else if (Vector256.IsHardwareAccelerated && destination.Length >= 2)
+        else if (UseVector256 && destination.Length >= 2)
         {
             ref Vector256<float> destinationBase = ref Unsafe.As<Vector4, Vector256<float>>(ref destinationRef);
             ref Vector256<float> backgroundBase = ref Unsafe.As<Vector4, Vector256<float>>(ref backgroundRef);
@@ -543,7 +562,8 @@ internal static class PixelBlenders
         ReadOnlySpan<float> coverage)
         where TOperator : struct, IPixelBlenderOperator
     {
-        // The invariant source is expanded once; only amount and coverage are gathered for each vector batch.
+        // All pixels use one source color. Repeat that color across the register once.
+        // Each group still needs its own source weights and coverage values.
         int scalarStart = 0;
 
         ref Vector4 destinationRef = ref MemoryMarshal.GetReference(destination);
@@ -551,7 +571,7 @@ internal static class PixelBlenders
         ref float amountRef = ref MemoryMarshal.GetReference(amount);
         ref float coverageRef = ref MemoryMarshal.GetReference(coverage);
 
-        if (Vector512.IsHardwareAccelerated && destination.Length >= 4)
+        if (UseVector512 && destination.Length >= 4)
         {
             ref Vector512<float> destinationBase = ref Unsafe.As<Vector4, Vector512<float>>(ref destinationRef);
             ref Vector512<float> backgroundBase = ref Unsafe.As<Vector4, Vector512<float>>(ref backgroundRef);
@@ -574,7 +594,7 @@ internal static class PixelBlenders
 
             scalarStart = vectorCount * 4;
         }
-        else if (Vector256.IsHardwareAccelerated && destination.Length >= 2)
+        else if (UseVector256 && destination.Length >= 2)
         {
             ref Vector256<float> destinationBase = ref Unsafe.As<Vector4, Vector256<float>>(ref destinationRef);
             ref Vector256<float> backgroundBase = ref Unsafe.As<Vector4, Vector256<float>>(ref backgroundRef);
@@ -654,7 +674,8 @@ internal static class PixelBlenders
     {
         Vector256<float> result = Vector256.Create(Vector128.Create(values), Vector128.Create(Unsafe.Add(ref values, 1)));
 
-        // Use the scalar tail's rule: NaN becomes zero, and infinities become the corresponding opacity endpoints.
+        // Match the single-pixel calculation. NaN and negative infinity give zero.
+        // Positive infinity gives one.
         return ColorNumerics.ClampToFinite(result, Vector256<float>.Zero, Vector256<float>.One);
     }
 
@@ -684,7 +705,86 @@ internal static class PixelBlenders
             Unsafe.Add(ref values, 3),
             Unsafe.Add(ref values, 3));
 
-        // Use the scalar tail's rule: NaN becomes zero, and infinities become the corresponding opacity endpoints.
+        // Match the single-pixel calculation. NaN and negative infinity give zero.
+        // Positive infinity gives one.
         return ColorNumerics.ClampToFinite(result, Vector512<float>.Zero, Vector512<float>.One);
+    }
+
+    /// <summary>
+    /// Mixes <paramref name="destination"/> with <paramref name="background"/> using per-pixel <paramref name="coverage"/>
+    /// in the alpha representation of the blend equation.
+    /// </summary>
+    /// <param name="destination">The composed row, updated in place.</param>
+    /// <param name="background">The original background row.</param>
+    /// <param name="coverage">Per-pixel coverage values in <c>[0, 1]</c>.</param>
+    /// <param name="associated">Whether both rows already contain RGB multiplied by alpha.</param>
+    public static void ApplyCoverage(
+        Span<Vector4> destination,
+        ReadOnlySpan<Vector4> background,
+        ReadOnlySpan<float> coverage,
+        bool associated)
+    {
+        // A custom blender can call the protected coverage methods directly. Bound both
+        // inputs before using references for the SIMD groups and the scalar remainder.
+        background = background[..destination.Length];
+        coverage = coverage[..destination.Length];
+        int scalarStart = 0;
+
+        ref Vector4 destinationRef = ref MemoryMarshal.GetReference(destination);
+        ref Vector4 backgroundRef = ref MemoryMarshal.GetReference(background);
+        ref float coverageRef = ref MemoryMarshal.GetReference(coverage);
+
+        // A coverage value applies to all four components of one pixel. Each register
+        // holds four pixels at 512 bits or two at 256 bits. Keep the original background
+        // available until the equation has used it for every pixel in the group.
+        if (UseVector512 && destination.Length >= 4)
+        {
+            ref Vector512<float> destinationBase = ref Unsafe.As<Vector4, Vector512<float>>(ref destinationRef);
+            ref Vector512<float> backgroundBase = ref Unsafe.As<Vector4, Vector512<float>>(ref backgroundRef);
+            int vectorCount = destination.Length / 4;
+
+            for (nuint i = 0; i < (uint)vectorCount; i++)
+            {
+                Vector512<float> coverageVector = CreateClampedVector512(ref Unsafe.Add(ref coverageRef, i * 4));
+                ref Vector512<float> backgroundVector = ref Unsafe.Add(ref backgroundBase, i);
+                ref Vector512<float> blendedVector = ref Unsafe.Add(ref destinationBase, i);
+
+                blendedVector = associated
+                    ? AssociatedAlphaPorterDuffFunctions.BlendWithCoverage(backgroundVector, blendedVector, coverageVector)
+                    : PorterDuffFunctions.BlendWithCoverage(backgroundVector, blendedVector, coverageVector);
+            }
+
+            scalarStart = vectorCount * 4;
+        }
+        else if (UseVector256 && destination.Length >= 2)
+        {
+            ref Vector256<float> destinationBase = ref Unsafe.As<Vector4, Vector256<float>>(ref destinationRef);
+            ref Vector256<float> backgroundBase = ref Unsafe.As<Vector4, Vector256<float>>(ref backgroundRef);
+            int vectorCount = destination.Length / 2;
+
+            for (nuint i = 0; i < (uint)vectorCount; i++)
+            {
+                Vector256<float> coverageVector = CreateClampedVector256(ref Unsafe.Add(ref coverageRef, i * 2));
+                ref Vector256<float> backgroundVector = ref Unsafe.Add(ref backgroundBase, i);
+                ref Vector256<float> blendedVector = ref Unsafe.Add(ref destinationBase, i);
+
+                blendedVector = associated
+                    ? AssociatedAlphaPorterDuffFunctions.BlendWithCoverage(backgroundVector, blendedVector, coverageVector)
+                    : PorterDuffFunctions.BlendWithCoverage(backgroundVector, blendedVector, coverageVector);
+            }
+
+            scalarStart = vectorCount * 2;
+        }
+
+        for (int i = scalarStart; i < destination.Length; i++)
+        {
+            float clampedCoverage = ColorNumerics.ClampToFinite(Unsafe.Add(ref coverageRef, (uint)i), 0, 1F);
+            Vector4 backgroundPixel = Unsafe.Add(ref backgroundRef, (uint)i);
+            ref Vector4 blendedPixel = ref Unsafe.Add(ref destinationRef, (uint)i);
+
+            blendedPixel = associated
+                ? AssociatedAlphaPorterDuffFunctions.BlendWithCoverage(backgroundPixel, blendedPixel, clampedCoverage)
+                : PorterDuffFunctions.BlendWithCoverage(backgroundPixel, blendedPixel, clampedCoverage);
+        }
     }
 }

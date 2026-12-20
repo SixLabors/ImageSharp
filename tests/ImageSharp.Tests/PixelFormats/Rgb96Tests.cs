@@ -26,16 +26,27 @@ public class Rgb96Tests
     [Fact]
     public void Rgb96_ToVector4()
     {
-        Assert.Equal(Vector4.UnitW, new Rgb96(0, 0, 0).ToVector4());
-        Assert.Equal(Vector4.One, new Rgb96(uint.MaxValue, uint.MaxValue, uint.MaxValue).ToVector4());
-        Assert.Equal(new Vector4(0.5F, 0.5F, 0.5F, 1.0F), new Rgb96(uint.MaxValue / 2, uint.MaxValue / 2, uint.MaxValue / 2).ToVector4());
+        Assert.Equal(Vector4.UnitW, PixelOperations<Rgb96>.Instance.ToVector4(Configuration.Default, new Rgb96(0, 0, 0), PixelVectorRepresentation.Native));
+        Assert.Equal(
+            Vector4.One,
+            PixelOperations<Rgb96>.Instance.ToVector4(
+                Configuration.Default,
+                new Rgb96(uint.MaxValue, uint.MaxValue, uint.MaxValue),
+                PixelVectorRepresentation.Native));
+
+        Assert.Equal(
+            new Vector4(0.5F, 0.5F, 0.5F, 1.0F),
+            PixelOperations<Rgb96>.Instance.ToVector4(
+                Configuration.Default,
+                new Rgb96(uint.MaxValue / 2, uint.MaxValue / 2, uint.MaxValue / 2),
+                PixelVectorRepresentation.Native));
     }
 
     [Theory]
     [InlineData(uint.MaxValue, uint.MaxValue, uint.MaxValue)]
     [InlineData(0, 0, 0)]
     [InlineData(uint.MaxValue / 2, 100, 2222)]
-    public void Rgb96_ToScaledVector4(uint r, uint g, uint b)
+    public void Rgb96_ToNormalizedVector4(uint r, uint g, uint b)
     {
         // arrange
         Rgb96 rgb = new(r, g, b);
@@ -46,7 +57,7 @@ public class Rgb96Tests
         float bb = b / max;
 
         // act
-        Vector4 actual = rgb.ToScaledVector4();
+        Vector4 actual = PixelOperations<Rgb96>.Instance.ToVector4(Configuration.Default, rgb, PixelVectorRepresentation.Normalized);
 
         // assert
         Assert.Equal(rr, actual.X);
@@ -58,14 +69,14 @@ public class Rgb96Tests
     [Theory]
     [InlineData(0, 0, 0)]
     [InlineData(5000, 100, 2222)]
-    public void Rgb96_FromScaledVector4(uint r, uint g, uint b)
+    public void Rgb96_FromNormalizedVector4(uint r, uint g, uint b)
     {
         // arrange
         Rgb96 source = new(r, g, b);
-        Vector4 scaled = source.ToScaledVector4();
+        Vector4 scaled = PixelOperations<Rgb96>.Instance.ToVector4(Configuration.Default, source, PixelVectorRepresentation.Normalized);
 
         // act
-        Rgb96 actual = Rgb96.FromScaledVector4(scaled);
+        Rgb96 actual = PixelOperations<Rgb96>.Instance.FromVector4(Configuration.Default, scaled, PixelVectorRepresentation.Normalized);
 
         // assert
         Assert.Equal(source, actual);
@@ -79,7 +90,7 @@ public class Rgb96Tests
         Rgba32 expected = new(25, 127, 255, 255);
 
         // act
-        Rgba32 actual = rgb96.ToRgba32();
+        Rgba32 actual = PixelOperations<Rgb96>.Instance.To<Rgba32>(Configuration.Default, rgb96);
 
         // assert
         Assert.Equal(expected, actual);
@@ -115,7 +126,7 @@ public class Rgb96Tests
         Rgb96 expected = new(421075225, 2139062143, uint.MaxValue);
 
         // act
-        Rgb96 actual = Rgb96.FromRgba32(source);
+        Rgb96 actual = PixelOperations<Rgb96>.Instance.From(Configuration.Default, source);
 
         // assert
         Assert.Equal(expected, actual);
@@ -129,7 +140,7 @@ public class Rgb96Tests
         Rgb96 expected = new(421075225, 2139062143, uint.MaxValue);
 
         // act
-        Rgb96 actual = Rgb96.FromRgb24(source);
+        Rgb96 actual = PixelOperations<Rgb96>.Instance.From(Configuration.Default, source);
 
         // assert
         Assert.Equal(expected, actual);
@@ -143,7 +154,7 @@ public class Rgb96Tests
         Rgb96 expected = new(0, 2147450879, uint.MaxValue);
 
         // act
-        Rgb96 actual = Rgb96.FromRgb48(source);
+        Rgb96 actual = PixelOperations<Rgb96>.Instance.From(Configuration.Default, source);
 
         // assert
         Assert.Equal(expected, actual);
@@ -157,7 +168,7 @@ public class Rgb96Tests
         Rgb96 expected = new(0, 2147450879, uint.MaxValue);
 
         // act
-        Rgb96 actual = Rgb96.FromRgba64(source);
+        Rgb96 actual = PixelOperations<Rgb96>.Instance.From(Configuration.Default, source);
 
         // assert
         Assert.Equal(expected, actual);
@@ -171,7 +182,7 @@ public class Rgb96Tests
         Rgb96 expected = new(2147450879, 2147450879, 2147450879);
 
         // act
-        Rgb96 actual = Rgb96.FromLa32(source);
+        Rgb96 actual = PixelOperations<Rgb96>.Instance.From(Configuration.Default, source);
 
         // assert
         Assert.Equal(expected, actual);
@@ -185,7 +196,7 @@ public class Rgb96Tests
         Rgb96 expected = new(2139062143, 2139062143, 2139062143);
 
         // act
-        Rgb96 actual = Rgb96.FromLa16(source);
+        Rgb96 actual = PixelOperations<Rgb96>.Instance.From(Configuration.Default, source);
 
         // assert
         Assert.Equal(expected, actual);
@@ -199,7 +210,7 @@ public class Rgb96Tests
         Rgb96 expected = new(2147450879, 2147450879, 2147450879);
 
         // act
-        Rgb96 actual = Rgb96.FromL16(source);
+        Rgb96 actual = PixelOperations<Rgb96>.Instance.From(Configuration.Default, source);
 
         // assert
         Assert.Equal(expected, actual);
@@ -213,7 +224,7 @@ public class Rgb96Tests
         Rgb96 expected = new(2139062143, 2139062143, 2139062143);
 
         // act
-        Rgb96 actual = Rgb96.FromL8(source);
+        Rgb96 actual = PixelOperations<Rgb96>.Instance.From(Configuration.Default, source);
 
         // assert
         Assert.Equal(expected, actual);
@@ -227,7 +238,7 @@ public class Rgb96Tests
         Rgb96 expected = new(2139062143, 421075225, uint.MaxValue);
 
         // act
-        Rgb96 actual = Rgb96.FromBgra32(source);
+        Rgb96 actual = PixelOperations<Rgb96>.Instance.From(Configuration.Default, source);
 
         // assert
         Assert.Equal(expected, actual);
@@ -241,7 +252,7 @@ public class Rgb96Tests
         Rgb96 expected = new(2139062143, 421075225, uint.MaxValue);
 
         // act
-        Rgb96 actual = Rgb96.FromBgr24(source);
+        Rgb96 actual = PixelOperations<Rgb96>.Instance.From(Configuration.Default, source);
 
         // assert
         Assert.Equal(expected, actual);
@@ -251,11 +262,11 @@ public class Rgb96Tests
     public void Rgb96_FromBgra5551()
     {
         // arrange
-        Bgra5551 source = new(1.0f, 1.0f, 1.0f, 1.0f);
+        Bgra5551 source = new(ushort.MaxValue);
         Rgb96 expected = new(uint.MaxValue, uint.MaxValue, uint.MaxValue);
 
         // act
-        Rgb96 actual = Rgb96.FromBgra5551(source);
+        Rgb96 actual = PixelOperations<Rgb96>.Instance.From(Configuration.Default, source);
 
         // assert
         Assert.Equal(expected, actual);
@@ -269,7 +280,7 @@ public class Rgb96Tests
         Rgb96 expected = new(2139062143, 421075225, uint.MaxValue);
 
         // act
-        Rgb96 actual = Rgb96.FromArgb32(source);
+        Rgb96 actual = PixelOperations<Rgb96>.Instance.From(Configuration.Default, source);
 
         // assert
         Assert.Equal(expected, actual);
@@ -283,7 +294,7 @@ public class Rgb96Tests
         Rgb96 expected = new(2139062143, 421075225, uint.MaxValue);
 
         // act
-        Rgb96 actual = Rgb96.FromAbgr32(source);
+        Rgb96 actual = PixelOperations<Rgb96>.Instance.From(Configuration.Default, source);
 
         // assert
         Assert.Equal(expected, actual);

@@ -1,12 +1,8 @@
 // Copyright (c) Six Labors.
 // Licensed under the Six Labors Split License.
 
-using SixLabors.ImageSharp.Formats;
-using SixLabors.ImageSharp.Formats.Png;
 using SixLabors.ImageSharp.Memory;
-using SixLabors.ImageSharp.Metadata;
 using SixLabors.ImageSharp.PixelFormats;
-using SixLabors.ImageSharp.Tests.TestUtilities.ReferenceCodecs;
 
 // ReSharper disable InconsistentNaming
 namespace SixLabors.ImageSharp.Tests;
@@ -203,7 +199,7 @@ public class TestImageProviderTests
         {
             for (int x = 0; x < pixels.Width; x++)
             {
-                Rgba32 rgba = pixels[x, y].ToRgba32();
+                Rgba32 rgba = PixelOperations<TPixel>.Instance.To<Rgba32>(Configuration.Default, pixels[x, y]);
 
                 Assert.Equal(255, rgba.R);
                 Assert.Equal(100, rgba.G);

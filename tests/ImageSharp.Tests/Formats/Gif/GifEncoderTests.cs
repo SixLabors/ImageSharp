@@ -409,10 +409,7 @@ public partial class GifEncoderTests
                     rgba32.A = 0;
                 }
 
-                for (int x = 0; x < image.Width; x++)
-                {
-                    rowSpan[x] = Rgba32.FromRgba32(rgba32);
-                }
+                rowSpan.Fill(rgba32);
             }
         });
 

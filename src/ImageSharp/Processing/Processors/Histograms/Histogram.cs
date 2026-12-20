@@ -6,7 +6,6 @@ using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using System.Runtime.Intrinsics;
 using SixLabors.ImageSharp.Advanced;
-using SixLabors.ImageSharp.Common.Helpers;
 using SixLabors.ImageSharp.Memory;
 using SixLabors.ImageSharp.PixelFormats;
 
@@ -212,11 +211,10 @@ internal static partial class Histogram
     private static HistogramIndexMapping GetMapping<TPixel>(int levels)
         where TPixel : unmanaged, IPixel<TPixel>
     {
-        // Seven fraction bits retain 128 bins per doubling interval without scanning the image range.
-        // ColorRange supplies the range contract. The pixel's bit depth or vector conversion name
-        // does not establish whether its RGB values stay within [0,1].
-        const int ExtendedFractionBits = 7;
-        return new HistogramIndexMapping(levels, TPixel.GetPixelTypeInfo().ColorRange == PixelColorRange.Extended ? ExtendedFractionBits : -1);
+        // Pixel formats with the same bit depth can have different color ranges. Only ColorRange
+        // determines whether measurements can exceed [0, 1]. Seven fraction bits give 128 bins per doubling interval.
+        const int extendedFractionBits = 7;
+        return new HistogramIndexMapping(levels, TPixel.GetPixelTypeInfo().ColorRange == PixelColorRange.Extended ? extendedFractionBits : -1);
     }
 
     /// <summary>
@@ -390,11 +388,10 @@ internal static partial class Histogram
         public int Count { get; set; }
 
         /// <inheritdoc />
-        public static int SumCounts(ReadOnlySpan<CountBin> bins)
-        {
+        public static int SumCounts(ReadOnlySpan<CountBin> bins) =>
+
             // Each bin contains exactly one integer count. Use the shared SIMD reduction without a conversion buffer.
-            return System.Numerics.Tensors.TensorPrimitives.Sum<int>(MemoryMarshal.Cast<CountBin, int>(bins));
-        }
+            System.Numerics.Tensors.TensorPrimitives.Sum(MemoryMarshal.Cast<CountBin, int>(bins));
 
         /// <inheritdoc />
         public static int GetFirstCount(ReadOnlySpan<CountBin> bins)
@@ -493,7 +490,7 @@ internal static partial class Histogram
         where TOperation : struct, IHistogramOperation<TBin, TData>
     {
         /// <inheritdoc />
-        public int GetRequiredBufferLength(Rectangle rectangle) => Histogram.GetSampleBufferLength(rectangle.Width + radius + 1);
+        public int GetRequiredBufferLength(Rectangle rectangle) => GetSampleBufferLength(rectangle.Width + radius + 1);
 
         /// <inheritdoc />
         public void Invoke(in RowInterval rows, Span<Vector4> buffer)
@@ -531,7 +528,7 @@ internal static partial class Histogram
             int capacity = bounds.Width + sampleCount;
             Span<Vector4> colors = buffer[..bounds.Width];
             Span<Vector4> samples = buffer.Slice(bounds.Width, sampleCount);
-            Span<int> indices = Histogram.GetIndices(buffer, capacity);
+            Span<int> indices = GetIndices(buffer, capacity);
             Span<int> pixelIndices = indices[..bounds.Width];
             Span<int> sampleIndices = indices.Slice(bounds.Width, sampleCount);
             PixelOperations<TPixel> pixels = PixelOperations<TPixel>.Instance;
@@ -542,7 +539,7 @@ internal static partial class Histogram
             for (int y = rows.Min; y < rows.Max; y++)
             {
                 ReadOnlySpan<TPixel> input = source.DangerousGetRowSpan(y).Slice(bounds.X, bounds.Width);
-                pixels.ToUnassociatedScaledVector4(configuration, input, colors);
+                pixels.ToVector4(configuration, input, colors, PixelVectorRepresentation.UnassociatedNormalized);
                 mapping.Invoke(colors, weights, pixelIndices);
                 int buffered = 0;
                 for (int x = 0; x < colors.Length; x++)
@@ -561,15 +558,21 @@ internal static partial class Histogram
                             {
                                 // Most neighborhoods are contiguous. The existing bulk pixel API
                                 // extracts their source colors without a per-pixel conversion loop.
-                                pixels.ToUnassociatedScaledVector4(configuration, row.Slice(left, sampleCount), samples);
+                                pixels.ToVector4(configuration, row.Slice(left, sampleCount), samples, PixelVectorRepresentation.UnassociatedNormalized);
                             }
                             else
                             {
-                                // The left edge repeats the first source pixel, retaining the existing border rule.
-                                for (int fx = 0; fx < sampleCount; fx++)
-                                {
-                                    samples[fx] = row[Math.Max(0, left + fx)].ToUnassociatedScaledVector4();
-                                }
+                                // The left edge repeats row[0], followed by the contiguous prefix row[0..(sampleCount - clamped)].
+                                // Because left = bounds.X + x - radius < 0 and sampleCount = radius + 1, 1 <= -left < sampleCount
+                                // and sampleCount + left = bounds.X + x + 1 <= row.Length.
+                                int clamped = -left;
+                                pixels.ToVector4(
+                                    configuration,
+                                    row[..(sampleCount - clamped)],
+                                    samples[clamped..],
+                                    PixelVectorRepresentation.UnassociatedNormalized);
+
+                                samples[..clamped].Fill(samples[clamped]);
                             }
 
                             mapping.Invoke(samples, weights, sampleIndices);
@@ -589,7 +592,11 @@ internal static partial class Histogram
                     }
                 }
 
-                pixels.FromUnassociatedScaledVector4Destructive(configuration, colors, target.DangerousGetRowSpan(y).Slice(bounds.X, bounds.Width));
+                pixels.FromVector4(
+                    configuration,
+                    colors,
+                    target.DangerousGetRowSpan(y).Slice(bounds.X, bounds.Width),
+                    PixelVectorRepresentation.UnassociatedNormalized);
             }
         }
     }

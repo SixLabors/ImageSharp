@@ -143,7 +143,8 @@ internal sealed class MedianBlurProcessor<TPixel> : ImageProcessor<TPixel>
             Span<float> bChannel = channelStorage.Slice(windowCount * 2, windowCount);
             Span<float> aChannel = this.preserveAlpha ? default : channelStorage.Slice(windowCount * 3, windowCount);
 
-            Span<int> stackSlots = kernelSize <= 128 ? stackalloc int[kernelSize * 2] : default;
+            // The ring uses two indices for each of at most 63 rows.
+            InlineArray128<int> stackSlots = default;
             using ConvolutionRowRingBuffer ring = new(
                 this.configuration.MemoryAllocator,
                 buffer,
@@ -180,10 +181,11 @@ internal sealed class MedianBlurProcessor<TPixel> : ImageProcessor<TPixel>
                     aChannel,
                     targetRow);
 
-                PixelOperations<TPixel>.Instance.FromUnassociatedScaledVector4Destructive(
+                PixelOperations<TPixel>.Instance.FromVector4(
                     this.configuration,
                     targetRow,
-                    this.targetPixels.DangerousGetRowSpan(localY));
+                    this.targetPixels.DangerousGetRowSpan(localY),
+                    PixelVectorRepresentation.UnassociatedNormalized);
             }
         }
     }

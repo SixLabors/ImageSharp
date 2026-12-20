@@ -73,10 +73,9 @@ internal static class Vector128_
     /// <returns>The exponentials in the original lane order.</returns>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public static Vector128<float> Exp(Vector128<float> value)
-    {
-        // e^x = 2^(x / ln(2)). The multiplier is the same as in Numerics.Exp. Thus each lane is equal to the scalar result.
-        return Exp2(value * Vector128.Create(Numerics.InverseLogTwo));
-    }
+
+        // Use the scalar identity e^x = 2^(x / ln(2)) in each lane.
+        => Exp2(value * Vector128.Create(Numerics.InverseLogTwo));
 
     /// <summary>
     /// Computes the normalized sine cardinal function <c>sin(pi * x) / (pi * x)</c> across four single-precision lanes.
@@ -100,20 +99,20 @@ internal static class Vector128_
         // Evaluate the odd Taylor series of sin(u) on [-pi/2, pi/2] in Horner form:
         //   sin(u) = u - u^3/3! + u^5/5! - u^7/7! + u^9/9! - u^11/11!
         // The first omitted term |u^13 / 13!| is below 6e-8 at |u| = pi/2 (< 0.5 ULP of float).
-        const float InvFactorial3 = -1F / 6F;         // -1 / 3!
-        const float InvFactorial5 = 1F / 120F;        // +1 / 5!
-        const float InvFactorial7 = -1F / 5040F;      // -1 / 7!
-        const float InvFactorial9 = 1F / 362880F;     // +1 / 9!
-        const float InvFactorial11 = -1F / 39916800F; // -1 / 11!
+        const float invFactorial3 = -1F / 6F;         // -1 / 3!
+        const float invFactorial5 = 1F / 120F;        // +1 / 5!
+        const float invFactorial7 = -1F / 5040F;      // -1 / 7!
+        const float invFactorial9 = 1F / 362880F;     // +1 / 9!
+        const float invFactorial11 = -1F / 39916800F; // -1 / 11!
 
         Vector128<float> poly = Vector128.MultiplyAddEstimate(
-            Vector128.Create(InvFactorial11),
+            Vector128.Create(invFactorial11),
             u2,
-            Vector128.Create(InvFactorial9));
+            Vector128.Create(invFactorial9));
 
-        poly = Vector128.MultiplyAddEstimate(poly, u2, Vector128.Create(InvFactorial7));
-        poly = Vector128.MultiplyAddEstimate(poly, u2, Vector128.Create(InvFactorial5));
-        poly = Vector128.MultiplyAddEstimate(poly, u2, Vector128.Create(InvFactorial3));
+        poly = Vector128.MultiplyAddEstimate(poly, u2, Vector128.Create(invFactorial7));
+        poly = Vector128.MultiplyAddEstimate(poly, u2, Vector128.Create(invFactorial5));
+        poly = Vector128.MultiplyAddEstimate(poly, u2, Vector128.Create(invFactorial3));
 
         // Flip the sign bit when k is odd to apply (-1)^k without branching.
         Vector128<float> sinU = Vector128.MultiplyAddEstimate(poly * u2, u, u);
@@ -263,8 +262,8 @@ internal static class Vector128_
             return Exp2(Log2(value) * Vector128.Create(exponent));
         }
 
-        const uint SmallestNormalBits = 0x00800000;
-        const float SubnormalScale = 1 << 24;
+        const uint smallestNormalBits = 0x00800000;
+        const float subnormalScale = 1 << 24;
 
         // Exponent zero is handled before this helper. Other powers of zero give zero or positive infinity.
         float zeroResult = exponent < 0F ? float.PositiveInfinity : 0F;
@@ -298,8 +297,8 @@ internal static class Vector128_
         // The exponent bias of a subnormal lane also removes the scale exponent 24. Thus the logarithm adds the mantissa
         // logarithm and the exponent with one rounding, as the AVX-512 path does. For a normal lane, the logarithm is equal to Log2.
         Vector128<float> normalized = Vector128.ConditionalSelect(zero, Vector128<float>.One, value);
-        Vector128<uint> small = Vector128.LessThan(normalized.AsUInt32(), Vector128.Create(SmallestNormalBits));
-        normalized = Vector128.ConditionalSelect(small.AsSingle(), normalized * Vector128.Create(SubnormalScale), normalized);
+        Vector128<uint> small = Vector128.LessThan(normalized.AsUInt32(), Vector128.Create(smallestNormalBits));
+        normalized = Vector128.ConditionalSelect(small.AsSingle(), normalized * Vector128.Create(subnormalScale), normalized);
         Vector128<int> bits = normalized.AsInt32();
         Vector128<int> bias = Vector128.ConditionalSelect(small.AsInt32(), Vector128.Create(151), Vector128.Create(127));
         Vector128<float> mantissa = ((bits & Vector128.Create(0x007FFFFF)) | Vector128.Create(0x3F800000)).AsSingle();
@@ -1324,6 +1323,19 @@ internal static class Vector128_
         (v0, v1) = Vector128.Widen(lower.AsInt16());
         (v2, v3) = Vector128.Widen(upper.AsInt16());
     }
+
+    /// <summary>
+    /// Packs the low byte of each 32-bit lane into the first four bytes of a register.
+    /// </summary>
+    /// <remarks>
+    /// Byte positions 0, 4, 8 and 12 hold the low bytes in input order.
+    /// The shuffle repeats these four bytes in each 32-bit lane. It discards the high bits without saturation.
+    /// </remarks>
+    /// <param name="value">The four lanes. Only the low byte of each lane contributes to the result.</param>
+    /// <returns>Four packed bytes repeated in each 32-bit lane.</returns>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public static Vector128<byte> NarrowUInt32ToByte(Vector128<uint> value)
+        => Vector128.ShuffleNative(value.AsByte(), Vector128.Create((byte)0, 4, 8, 12, 0, 4, 8, 12, 0, 4, 8, 12, 0, 4, 8, 12));
 
     /// <summary>
     /// Narrows four vectors of signed 32-bit integers to one vector of bytes, in source order, with unsigned saturation.

@@ -1,6 +1,7 @@
 // Copyright (c) Six Labors.
 // Licensed under the Six Labors Split License.
 
+using System.Numerics;
 using SixLabors.ImageSharp.Formats.Tiff;
 using SixLabors.ImageSharp.Formats.Tiff.Readers;
 using SixLabors.ImageSharp.Metadata;
@@ -153,7 +154,10 @@ public class PaletteTiffColorTests : PhotometricInterpretationTestBase
             for (int x = 0; x < pixelLookup[y].Length; x++)
             {
                 uint[] sourceColor = colorPalette[pixelLookup[y][x]];
-                result[y][x] = new Rgba32(sourceColor[0] / 65535F, sourceColor[1] / 65535F, sourceColor[2] / 65535F);
+                result[y][x] = PixelOperations<Rgba32>.Instance.FromVector4WithoutCompanding(
+                    Configuration.Default,
+                    new Vector4(sourceColor[0] / 65535F, sourceColor[1] / 65535F, sourceColor[2] / 65535F, 1F),
+                    PixelVectorRepresentation.Native);
             }
         }
 

@@ -16,7 +16,7 @@ internal sealed class PixelBlender<TPixel, TOperator> : PixelBlender<TPixel>
 {
     // This type connects pixel conversion to shared vector blending. The base class manages row buffers.
     // The operator owns composition arithmetic and declares its required alpha representation.
-    // PixelOperations owns format-specific conversion and bulk optimizations. Pixel formats own rounding and storage layout.
+    // Pixel operations convert both inputs and round the result to the destination precision.
 
     /// <summary>
     /// Initializes a new instance of the <see cref="PixelBlender{TPixel, TOperator}"/> class.
@@ -28,69 +28,24 @@ internal sealed class PixelBlender<TPixel, TOperator> : PixelBlender<TPixel>
     /// <summary>
     /// Gets the shared blender instance for this exact pixel and equation combination.
     /// </summary>
-    // Keeping the singleton on the already-required closed blender type preserves per-mode lazy initialization
-    // without introducing another NativeAOT holder type or eagerly allocating every blender for a pixel format.
+    // Each combination of pixel format and operator has its own static field.
+    // Requesting one blend mode does not create instances for the other modes.
     public static PixelBlender<TPixel> Instance { get; } = new PixelBlender<TPixel, TOperator>();
 
     /// <inheritdoc />
-    public override TPixel Blend(TPixel background, TPixel source, float amount)
-    {
-        // The operator type uniquely determines the alpha representation. NativeAOT therefore needs only the
-        // pixel/operator closure, while the JIT can remove this static choice from the generated hot path.
-        Vector4 backgroundVector = TOperator.IsAssociatedAlpha
-            ? background.ToAssociatedScaledVector4()
-            : background.ToUnassociatedScaledVector4();
-        Vector4 sourceVector = TOperator.IsAssociatedAlpha
-            ? source.ToAssociatedScaledVector4()
-            : source.ToUnassociatedScaledVector4();
-
-        Vector4 result = TOperator.Invoke(backgroundVector, sourceVector, ColorNumerics.ClampToFinite(amount, 0, 1F));
-
-        return TOperator.IsAssociatedAlpha
-            ? TPixel.FromAssociatedScaledVector4(result)
-            : TPixel.FromUnassociatedScaledVector4(result);
-    }
+    protected override bool IsAssociatedAlpha => TOperator.IsAssociatedAlpha;
 
     /// <inheritdoc />
-    protected sealed override void ToBlendVector4<TPixelSource>(
-        Configuration configuration,
-        ReadOnlySpan<TPixelSource> source,
-        Span<Vector4> destination)
+    public override TPixel Blend(Configuration configuration, TPixel background, TPixel source, float amount)
     {
-        // The operator selects the required alpha representation. The input format's PixelOperations
-        // owns conversion and its bulk optimizations, including overrides for formats different from TPixel.
-        if (TOperator.IsAssociatedAlpha)
-        {
-            PixelOperations<TPixelSource>.Instance.ToAssociatedScaledVector4(configuration, source, destination);
-        }
-        else
-        {
-            PixelOperations<TPixelSource>.Instance.ToUnassociatedScaledVector4(configuration, source, destination);
-        }
-    }
-
-    /// <inheritdoc />
-    protected sealed override Vector4 ToBlendVector4(TPixel source)
-        => TOperator.IsAssociatedAlpha
-            ? source.ToAssociatedScaledVector4()
-            : source.ToUnassociatedScaledVector4();
-
-    /// <inheritdoc />
-    protected sealed override void FromBlendVector4(
-        Configuration configuration,
-        Span<Vector4> source,
-        Span<TPixel> destination)
-    {
-        // Destination PixelOperations owns conversion and alpha handling. The destination pixel format
-        // owns rounding and storage layout; the composition operator does not pack pixels.
-        if (TOperator.IsAssociatedAlpha)
-        {
-            PixelOperations<TPixel>.Instance.FromAssociatedScaledVector4Destructive(configuration, source, destination);
-        }
-        else
-        {
-            PixelOperations<TPixel>.Instance.FromUnassociatedScaledVector4Destructive(configuration, source, destination);
-        }
+        // Both inputs and the result must use the same transfer curve and alpha representation.
+        bool compand = configuration.Compand;
+        PixelVectorRepresentation representation = this.BlendRepresentation;
+        PixelOperations<TPixel> operations = PixelOperations<TPixel>.Instance;
+        Vector4 back = operations.ToVector4Core(configuration, background, representation, compand);
+        Vector4 front = operations.ToVector4Core(configuration, source, representation, compand);
+        Vector4 result = TOperator.Invoke(back, front, ColorNumerics.ClampToFinite(amount, 0F, 1F));
+        return operations.FromVector4Core(configuration, result, representation, compand);
     }
 
     /// <inheritdoc />

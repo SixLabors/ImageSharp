@@ -308,7 +308,7 @@ internal class Vp8LEncoder : IDisposable
 
         if (hasAnimation)
         {
-            BitWriterBase.WriteAnimationParameter(stream, background, repeatCount);
+            BitWriterBase.WriteAnimationParameter(stream, background.ToPixel<Bgra32>(this.configuration), repeatCount);
         }
 
         return vp8x;

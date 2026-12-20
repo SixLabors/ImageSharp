@@ -21,10 +21,10 @@ public class FloatingPointPixelPreservationTests
         Vector4 components = new(1F, 2F, -0F, -1F);
         const ulong expected = 0xBC00800040003C00UL;
 
-        Assert.Equal(expected, new HalfVector4(components).PackedValue);
-        Assert.Equal(expected, new HalfVector4P(components).PackedValue);
-        Assert.Equal(expected, new RgbaHalf(components).PackedValue);
-        Assert.Equal(expected, new RgbaHalfP(components).PackedValue);
+        Assert.Equal(expected, TestPixel<HalfVector4>.FromNative(components).PackedValue);
+        Assert.Equal(expected, TestPixel<HalfVector4P>.FromNative(components).PackedValue);
+        Assert.Equal(expected, TestPixel<RgbaHalf>.FromNative(components).PackedValue);
+        Assert.Equal(expected, TestPixel<RgbaHalfP>.FromNative(components).PackedValue);
     }
 
     /// <summary>
@@ -33,7 +33,7 @@ public class FloatingPointPixelPreservationTests
     [Fact]
     public void AssociatedFloatPixelsKeepDirectXLayout()
     {
-        RgbaVectorP[] pixels = [new(1F, 2F, -0F, -1F)];
+        RgbaVectorP[] pixels = [new() { R = 1F, G = 2F, B = -0F, A = -1F }];
         ReadOnlySpan<float> components = MemoryMarshal.Cast<RgbaVectorP, float>(pixels);
 
         Assert.Equal(4, components.Length);
@@ -51,14 +51,14 @@ public class FloatingPointPixelPreservationTests
     {
         Vector4 source = new(2F, -1F, .5F, 1F);
 
-        Assert.Equal(new Vector4(2F, 0F, 0F, 1F), HalfSingle.FromUnassociatedScaledVector4(source).ToUnassociatedScaledVector4());
-        Assert.Equal(new Vector4(2F, -1F, 0F, 1F), HalfVector2.FromUnassociatedScaledVector4(source).ToUnassociatedScaledVector4());
-        Assert.Equal(source, HalfVector4.FromUnassociatedScaledVector4(source).ToUnassociatedScaledVector4());
-        Assert.Equal(source, RgbaHalf.FromUnassociatedScaledVector4(source).ToUnassociatedScaledVector4());
-        Assert.Equal(source, RgbaVector.FromUnassociatedScaledVector4(source).ToUnassociatedScaledVector4());
-        Assert.Equal(source, HalfVector4P.FromUnassociatedScaledVector4(source).ToUnassociatedScaledVector4());
-        Assert.Equal(source, RgbaHalfP.FromUnassociatedScaledVector4(source).ToUnassociatedScaledVector4());
-        Assert.Equal(source, RgbaVectorP.FromUnassociatedScaledVector4(source).ToUnassociatedScaledVector4());
+        Assert.Equal(new Vector4(2F, 0F, 0F, 1F), RoundTrip<HalfSingle>(source, PixelVectorRepresentation.UnassociatedNormalized));
+        Assert.Equal(new Vector4(2F, -1F, 0F, 1F), RoundTrip<HalfVector2>(source, PixelVectorRepresentation.UnassociatedNormalized));
+        Assert.Equal(source, RoundTrip<HalfVector4>(source, PixelVectorRepresentation.UnassociatedNormalized));
+        Assert.Equal(source, RoundTrip<RgbaHalf>(source, PixelVectorRepresentation.UnassociatedNormalized));
+        Assert.Equal(source, RoundTrip<RgbaVector>(source, PixelVectorRepresentation.UnassociatedNormalized));
+        Assert.Equal(source, RoundTrip<HalfVector4P>(source, PixelVectorRepresentation.UnassociatedNormalized));
+        Assert.Equal(source, RoundTrip<RgbaHalfP>(source, PixelVectorRepresentation.UnassociatedNormalized));
+        Assert.Equal(source, RoundTrip<RgbaVectorP>(source, PixelVectorRepresentation.UnassociatedNormalized));
     }
 
     /// <summary>
@@ -70,12 +70,12 @@ public class FloatingPointPixelPreservationTests
         Vector4 source = new(2F, -1F, .5F, 2F);
         Vector4 expected = new(2F, -1F, .5F, 1F);
 
-        Assert.Equal(expected, HalfVector4.FromUnassociatedScaledVector4(source).ToUnassociatedScaledVector4());
-        Assert.Equal(expected, RgbaHalf.FromUnassociatedScaledVector4(source).ToUnassociatedScaledVector4());
-        Assert.Equal(expected, RgbaVector.FromUnassociatedScaledVector4(source).ToUnassociatedScaledVector4());
-        Assert.Equal(expected, HalfVector4P.FromAssociatedScaledVector4(source).ToAssociatedScaledVector4());
-        Assert.Equal(expected, RgbaHalfP.FromAssociatedScaledVector4(source).ToAssociatedScaledVector4());
-        Assert.Equal(expected, RgbaVectorP.FromAssociatedScaledVector4(source).ToAssociatedScaledVector4());
+        Assert.Equal(expected, RoundTrip<HalfVector4>(source, PixelVectorRepresentation.UnassociatedNormalized));
+        Assert.Equal(expected, RoundTrip<RgbaHalf>(source, PixelVectorRepresentation.UnassociatedNormalized));
+        Assert.Equal(expected, RoundTrip<RgbaVector>(source, PixelVectorRepresentation.UnassociatedNormalized));
+        Assert.Equal(expected, RoundTrip<HalfVector4P>(source, PixelVectorRepresentation.AssociatedNormalized));
+        Assert.Equal(expected, RoundTrip<RgbaHalfP>(source, PixelVectorRepresentation.AssociatedNormalized));
+        Assert.Equal(expected, RoundTrip<RgbaVectorP>(source, PixelVectorRepresentation.AssociatedNormalized));
     }
 
     /// <summary>
@@ -132,16 +132,16 @@ public class FloatingPointPixelPreservationTests
         {
             source[i] = inputs[i % inputs.Length];
             Vector4 result = source[i];
-            result = global::SixLabors.ImageSharp.PixelFormats.PixelOperations.UnassociateOperator.Apply(result.AsVector128()).AsVector4();
+            result = ImageSharp.PixelFormats.Operations.PixelOperations.UnassociatedAlphaOperator.Apply(result.AsVector128()).AsVector4();
             Assert.Equal(expected[i % expected.Length], result);
             Assert.Equal(BitConverter.SingleToInt32Bits(-0F), BitConverter.SingleToInt32Bits(result.Z));
         }
 
-        PixelOperations<RgbaVector>.Instance.FromAssociatedScaledVector4Destructive(Configuration.Default, source, actual);
+        PixelOperations<RgbaVector>.Instance.FromVector4(Configuration.Default, source, actual, PixelVectorRepresentation.AssociatedNormalized);
 
         for (int i = 0; i < actual.Length; i++)
         {
-            Vector4 result = actual[i].ToVector4();
+            Vector4 result = PixelOperations<RgbaVector>.Instance.ToVector4(Configuration.Default, actual[i], PixelVectorRepresentation.Native);
             Assert.Equal(expected[i % expected.Length], result);
             Assert.Equal(BitConverter.SingleToInt32Bits(-0F), BitConverter.SingleToInt32Bits(result.Z));
         }
@@ -165,15 +165,19 @@ public class FloatingPointPixelPreservationTests
         for (int i = 0; i < source.Length; i++)
         {
             source[i] = inputs[i % inputs.Length];
-            Assert.Equal(expected[i % expected.Length], TPixel.FromAssociatedScaledVector4(source[i]).ToVector4());
+            Assert.Equal(
+                expected[i % expected.Length],
+                RoundTrip<TPixel>(source[i], PixelVectorRepresentation.AssociatedNormalized, PixelVectorRepresentation.Native));
         }
 
         // Mixed SIMD groups and the scalar tail must retain RGB, including when stored alpha rounds to zero.
-        PixelOperations<TPixel>.Instance.FromAssociatedScaledVector4Destructive(Configuration.Default, source, actual);
+        PixelOperations<TPixel>.Instance.FromVector4(Configuration.Default, source, actual, PixelVectorRepresentation.AssociatedNormalized);
 
         for (int i = 0; i < actual.Length; i++)
         {
-            Assert.Equal(expected[i % expected.Length], actual[i].ToVector4());
+            Assert.Equal(
+                expected[i % expected.Length],
+                PixelOperations<TPixel>.Instance.ToVector4(Configuration.Default, actual[i], PixelVectorRepresentation.Native));
         }
     }
 
@@ -188,16 +192,21 @@ public class FloatingPointPixelPreservationTests
         // an already finite alpha at that limit stays unchanged. A divisor of infinity would incorrectly produce black.
         Vector4[] source = new Vector4[65];
         TPixel[] destination = new TPixel[source.Length];
-        TPixel expected = TPixel.FromUnassociatedScaledVector4(new Vector4(1F, .5F, 0F, 1F));
+        TPixel expected = PixelOperations<TPixel>.Instance.FromVector4(
+            Configuration.Default,
+            new Vector4(1F, .5F, 0F, 1F),
+            PixelVectorRepresentation.UnassociatedNormalized);
 
         for (int i = 0; i < source.Length; i++)
         {
             source[i] = new Vector4(float.MaxValue, float.MaxValue / 2F, 0F, i % 2 == 0 ? float.PositiveInfinity : float.MaxValue);
-            Assert.Equal(expected, TPixel.FromAssociatedScaledVector4(source[i]));
+            Assert.Equal(
+                expected,
+                PixelOperations<TPixel>.Instance.FromVector4(Configuration.Default, source[i], PixelVectorRepresentation.AssociatedNormalized));
         }
 
         // Only the expected destination packing uses the unassociated API. The input under test always uses associated conversion.
-        PixelOperations<TPixel>.Instance.FromAssociatedScaledVector4Destructive(Configuration.Default, source, destination);
+        PixelOperations<TPixel>.Instance.FromVector4(Configuration.Default, source, destination, PixelVectorRepresentation.AssociatedNormalized);
         Assert.All(destination, pixel => Assert.Equal(expected, pixel));
     }
 
@@ -244,7 +253,7 @@ public class FloatingPointPixelPreservationTests
     {
         Vector4 input = new(float.NaN, float.PositiveInfinity, float.NegativeInfinity, float.PositiveInfinity);
         RgbaVector[] source = new RgbaVector[65];
-        Array.Fill(source, RgbaVector.FromUnassociatedScaledVector4(input));
+        Array.Fill(source, PixelOperations<RgbaVector>.Instance.FromVector4(Configuration.Default, input, PixelVectorRepresentation.UnassociatedNormalized));
 
         AssertBoundedSaturation<Abgr32>(input, source);
         AssertBoundedSaturation<Abgr32P>(input, source);
@@ -276,7 +285,9 @@ public class FloatingPointPixelPreservationTests
 
         // An all-NaN color input isolates the lower endpoint of luminance and alpha-only storage.
         Vector4 monochromeInput = new(float.NaN, float.NaN, float.NaN, float.PositiveInfinity);
-        Array.Fill(source, RgbaVector.FromUnassociatedScaledVector4(monochromeInput));
+        Array.Fill(
+            source,
+            PixelOperations<RgbaVector>.Instance.FromVector4(Configuration.Default, monochromeInput, PixelVectorRepresentation.UnassociatedNormalized));
 
         AssertBoundedSaturation<A8>(monochromeInput, source, Vector4.UnitW);
         AssertBoundedSaturation<L8>(monochromeInput, source, Vector4.UnitW);
@@ -305,25 +316,31 @@ public class FloatingPointPixelPreservationTests
     private static void AssertBoundedSaturation<TPixel>(Vector4 input, ReadOnlySpan<RgbaVector> source, Vector4 expected)
         where TPixel : unmanaged, IPixel<TPixel>
     {
-        Assert.Equal(expected, TPixel.FromUnassociatedScaledVector4(input).ToUnassociatedScaledVector4());
+        Assert.Equal(expected, RoundTrip<TPixel>(input, PixelVectorRepresentation.UnassociatedNormalized));
 
         TPixel[] destination = new TPixel[source.Length];
 
         // Infinite endpoints have the same meaning in native and scaled units, including signed integer formats.
-        Assert.Equal(expected, TPixel.FromUnassociatedVector4(input).ToUnassociatedScaledVector4());
+        Assert.Equal(expected, RoundTrip<TPixel>(input, PixelVectorRepresentation.Unassociated, PixelVectorRepresentation.UnassociatedNormalized));
 
         Vector4[] vectors = new Vector4[source.Length];
         Array.Fill(vectors, input);
-        PixelOperations<TPixel>.Instance.FromUnassociatedVector4Destructive(Configuration.Default, vectors, destination);
-        Assert.All(destination, pixel => Assert.Equal(expected, pixel.ToUnassociatedScaledVector4()));
+        PixelOperations<TPixel>.Instance.FromVector4(Configuration.Default, vectors, destination, PixelVectorRepresentation.Unassociated);
+        Assert.All(destination, pixel => Assert.Equal(
+            expected,
+            PixelOperations<TPixel>.Instance.ToVector4(Configuration.Default, pixel, PixelVectorRepresentation.UnassociatedNormalized)));
 
         // Destructive conversion can modify its input, so restore it before testing the scaled entry point.
         Array.Fill(vectors, input);
-        PixelOperations<TPixel>.Instance.FromUnassociatedScaledVector4Destructive(Configuration.Default, vectors, destination);
-        Assert.All(destination, pixel => Assert.Equal(expected, pixel.ToUnassociatedScaledVector4()));
+        PixelOperations<TPixel>.Instance.FromVector4(Configuration.Default, vectors, destination, PixelVectorRepresentation.UnassociatedNormalized);
+        Assert.All(destination, pixel => Assert.Equal(
+            expected,
+            PixelOperations<TPixel>.Instance.ToVector4(Configuration.Default, pixel, PixelVectorRepresentation.UnassociatedNormalized)));
 
         PixelOperations<TPixel>.Instance.From(Configuration.Default, source, destination);
-        Assert.All(destination, pixel => Assert.Equal(expected, pixel.ToUnassociatedScaledVector4()));
+        Assert.All(destination, pixel => Assert.Equal(
+            expected,
+            PixelOperations<TPixel>.Instance.ToVector4(Configuration.Default, pixel, PixelVectorRepresentation.UnassociatedNormalized)));
     }
 
     /// <summary>
@@ -332,11 +349,11 @@ public class FloatingPointPixelPreservationTests
     [Fact]
     public void SinglePixelConversionAppliesScaleAtEachPixelFormat()
     {
-        Byte4[] byteSource = [new Byte4(128F, 0F, 255F, 255F)];
+        Byte4[] byteSource = [TestPixel<Byte4>.FromNative(new Vector4(128F, 0F, 255F, 255F))];
         RgbaVector[] floatFromByte = new RgbaVector[1];
-        HalfVector4[] halfSource = [new HalfVector4(0F, 0F, 0F, 1F)];
+        HalfVector4[] halfSource = [TestPixel<HalfVector4>.FromNative(new Vector4(0F, 0F, 0F, 1F))];
         RgbaVector[] floatFromHalf = new RgbaVector[1];
-        RgbaVector[] hdrSource = [RgbaVector.FromUnassociatedScaledVector4(new Vector4(2.5F, .4F, 0F, 1F))];
+        RgbaVector[] hdrSource = [new RgbaVector { R = 2.5F, G = .4F, B = 0F, A = 1F }];
         RgbaHalf[] halfFromFloat = new RgbaHalf[1];
         Rgba32[] boundedFromFloat = new Rgba32[1];
 
@@ -345,9 +362,12 @@ public class FloatingPointPixelPreservationTests
         PixelOperations<RgbaHalf>.Instance.From(Configuration.Default, hdrSource, halfFromFloat);
         PixelOperations<Rgba32>.Instance.From(Configuration.Default, hdrSource, boundedFromFloat);
 
-        Assert.Equal(128F / 255F, floatFromByte[0].ToScaledVector4().X);
-        Assert.Equal(0F, floatFromHalf[0].ToScaledVector4().X);
-        Assert.Equal(2.5F, halfFromFloat[0].ToScaledVector4().X);
+        Assert.Equal(
+            128F / 255F,
+            PixelOperations<RgbaVector>.Instance.ToVector4(Configuration.Default, floatFromByte[0], PixelVectorRepresentation.Normalized).X);
+
+        Assert.Equal(0F, PixelOperations<RgbaVector>.Instance.ToVector4(Configuration.Default, floatFromHalf[0], PixelVectorRepresentation.Normalized).X);
+        Assert.Equal(2.5F, PixelOperations<RgbaHalf>.Instance.ToVector4(Configuration.Default, halfFromFloat[0], PixelVectorRepresentation.Normalized).X);
         Assert.Equal(new Rgba32(255, 102, 0, 255), boundedFromFloat[0]);
     }
 
@@ -389,7 +409,10 @@ public class FloatingPointPixelPreservationTests
 
         for (int i = 0; i < straight.Length; i++)
         {
-            straight[i] = RgbaVector.FromUnassociatedScaledVector4(inputs[i % inputs.Length]);
+            straight[i] = PixelOperations<RgbaVector>.Instance.FromVector4(
+                Configuration.Default,
+                inputs[i % inputs.Length],
+                PixelVectorRepresentation.UnassociatedNormalized);
         }
 
         PixelOperations<RgbaHalfP>.Instance.From(Configuration.Default, straight, associated);
@@ -397,8 +420,13 @@ public class FloatingPointPixelPreservationTests
 
         for (int i = 0; i < straight.Length; i++)
         {
-            Assert.Equal(expectedAssociated[i % expectedAssociated.Length], associated[i].ToAssociatedScaledVector4());
-            Assert.Equal(inputs[i % inputs.Length], restored[i].ToUnassociatedScaledVector4());
+            Assert.Equal(
+                expectedAssociated[i % expectedAssociated.Length],
+                PixelOperations<RgbaHalfP>.Instance.ToVector4(Configuration.Default, associated[i], PixelVectorRepresentation.AssociatedNormalized));
+
+            Assert.Equal(
+                inputs[i % inputs.Length],
+                PixelOperations<RgbaVector>.Instance.ToVector4(Configuration.Default, restored[i], PixelVectorRepresentation.UnassociatedNormalized));
         }
     }
 
@@ -434,8 +462,11 @@ public class FloatingPointPixelPreservationTests
         for (int i = 0; i < associatedSource.Length; i++)
         {
             Vector4 value = inputs[i % inputs.Length];
-            associatedSource[i] = RgbaHalfP.FromAssociatedScaledVector4(value);
-            straightSource[i] = RgbaVector.FromUnassociatedScaledVector4(value);
+            associatedSource[i] = PixelOperations<RgbaHalfP>.Instance.FromVector4(Configuration.Default, value, PixelVectorRepresentation.AssociatedNormalized);
+            straightSource[i] = PixelOperations<RgbaVector>.Instance.FromVector4(
+                Configuration.Default,
+                value,
+                PixelVectorRepresentation.UnassociatedNormalized);
         }
 
         PixelOperations<HalfVector4P>.Instance.From(Configuration.Default, associatedSource, associatedDestination);
@@ -443,8 +474,16 @@ public class FloatingPointPixelPreservationTests
 
         for (int i = 0; i < associatedSource.Length; i++)
         {
-            Assert.Equal(inputs[i % inputs.Length], associatedDestination[i].ToAssociatedScaledVector4());
-            Assert.Equal(Vector4.Zero, multipliedDestination[i].ToAssociatedScaledVector4());
+            Assert.Equal(
+                inputs[i % inputs.Length],
+                PixelOperations<HalfVector4P>.Instance.ToVector4(
+                    Configuration.Default,
+                    associatedDestination[i],
+                    PixelVectorRepresentation.AssociatedNormalized));
+
+            Assert.Equal(
+                Vector4.Zero,
+                PixelOperations<RgbaHalfP>.Instance.ToVector4(Configuration.Default, multipliedDestination[i], PixelVectorRepresentation.AssociatedNormalized));
         }
     }
 
@@ -500,7 +539,10 @@ public class FloatingPointPixelPreservationTests
 
         for (int i = 0; i < source.Length; i++)
         {
-            source[i] = RgbaVector.FromUnassociatedScaledVector4(inputs[i % inputs.Length]);
+            source[i] = PixelOperations<RgbaVector>.Instance.FromVector4(
+                Configuration.Default,
+                inputs[i % inputs.Length],
+                PixelVectorRepresentation.UnassociatedNormalized);
         }
 
         PixelOperations<Rgba32>.Instance.From(Configuration.Default, source, destination32);
@@ -541,7 +583,7 @@ public class FloatingPointPixelPreservationTests
 
         for (int i = 0; i < source.Length; i++)
         {
-            source[i] = RgbaVector.FromVector4(inputs[i % inputs.Length]);
+            source[i] = PixelOperations<RgbaVector>.Instance.FromVector4(Configuration.Default, inputs[i % inputs.Length], PixelVectorRepresentation.Native);
         }
 
         PixelOperations<HalfVector4>.Instance.From(Configuration.Default, source, destination);
@@ -558,7 +600,9 @@ public class FloatingPointPixelPreservationTests
 
         for (int i = 0; i < destination.Length; i++)
         {
-            Assert.Equal(expected[i % expected.Length], destination[i].ToVector4());
+            Assert.Equal(
+                expected[i % expected.Length],
+                PixelOperations<HalfVector4>.Instance.ToVector4(Configuration.Default, destination[i], PixelVectorRepresentation.Native));
         }
     }
 
@@ -577,7 +621,7 @@ public class FloatingPointPixelPreservationTests
     private static void AssertHalfVector4BulkPackingMatchesBinary16BoundaryBits()
     {
         // Binary16's smallest positive subnormal is 2^-24. Half that value rounds to zero with nearest-even rounding.
-        const float MinimumHalfSubnormal = 1F / (1 << 24);
+        const float minimumHalfSubnormal = 1F / (1 << 24);
         Vector4[] inputs =
         [
             new(1.00048828125F, 65504F, 65520F, -0F),
@@ -585,7 +629,7 @@ public class FloatingPointPixelPreservationTests
             new(.5F, -.5F, 2F, -2F),
             new(0F, 1F, -1F, 4F),
             new(.25F, .75F, 1.5F, -4F),
-            new(MinimumHalfSubnormal, MinimumHalfSubnormal / 2F, -MinimumHalfSubnormal, -MinimumHalfSubnormal / 2F)
+            new(minimumHalfSubnormal, minimumHalfSubnormal / 2F, -minimumHalfSubnormal, -minimumHalfSubnormal / 2F)
         ];
 
         ulong[] expectedBits =
@@ -606,7 +650,7 @@ public class FloatingPointPixelPreservationTests
             source[i] = inputs[i % inputs.Length];
         }
 
-        PixelOperations<HalfVector4>.Instance.FromUnassociatedVector4Destructive(Configuration.Default, source, actual);
+        PixelOperations<HalfVector4>.Instance.FromVector4(Configuration.Default, source, actual, PixelVectorRepresentation.Unassociated);
 
         for (int i = 0; i < actual.Length; i++)
         {
@@ -759,22 +803,34 @@ public class FloatingPointPixelPreservationTests
         {
             int sample = i % inputs.Length;
             source[i] = inputs[sample];
-            expected[i] = TPixel.FromUnassociatedVector4(source[i]);
-            expectedColor[i] = TPixel.FromUnassociatedVector4(GetExpectedColorInput(source[i]));
-            Assert.Equal(expectedColor[i], TPixel.FromUnassociatedScaledVector4(source[i]));
-            expectedVectors[i] = expectedColor[i].ToUnassociatedVector4();
+            expected[i] = PixelOperations<TPixel>.Instance.FromVector4(Configuration.Default, source[i], PixelVectorRepresentation.Unassociated);
+            expectedColor[i] = PixelOperations<TPixel>.Instance.FromVector4(
+                Configuration.Default,
+                GetExpectedColorInput(source[i]),
+                PixelVectorRepresentation.Unassociated);
+
+            Assert.Equal(
+                expectedColor[i],
+                PixelOperations<TPixel>.Instance.FromVector4(Configuration.Default, source[i], PixelVectorRepresentation.UnassociatedNormalized));
+
+            expectedVectors[i] = PixelOperations<TPixel>.Instance.ToVector4(Configuration.Default, expectedColor[i], PixelVectorRepresentation.Unassociated);
         }
 
-        PixelOperations<TPixel>.Instance.FromUnassociatedVector4Destructive(Configuration.Default, source.AsSpan().ToArray(), actual);
+        PixelOperations<TPixel>.Instance.FromVector4(Configuration.Default, source.AsSpan().ToArray(), actual, PixelVectorRepresentation.Unassociated);
         Assert.Equal(expected, actual);
 
-        PixelOperations<TPixel>.Instance.FromUnassociatedScaledVector4Destructive(Configuration.Default, source.AsSpan().ToArray(), actual);
+        PixelOperations<TPixel>.Instance.FromVector4(
+            Configuration.Default,
+            source.AsSpan().ToArray(),
+            actual,
+            PixelVectorRepresentation.UnassociatedNormalized);
+
         Assert.Equal(expectedColor, actual);
 
-        PixelOperations<TPixel>.Instance.ToUnassociatedVector4(Configuration.Default, actual, actualVectors);
+        PixelOperations<TPixel>.Instance.ToVector4(Configuration.Default, actual, actualVectors, PixelVectorRepresentation.Unassociated);
         Assert.Equal(expectedVectors, actualVectors);
 
-        PixelOperations<TPixel>.Instance.ToUnassociatedScaledVector4(Configuration.Default, actual, actualVectors);
+        PixelOperations<TPixel>.Instance.ToVector4(Configuration.Default, actual, actualVectors, PixelVectorRepresentation.UnassociatedNormalized);
         Assert.Equal(expectedVectors, actualVectors);
     }
 
@@ -803,7 +859,10 @@ public class FloatingPointPixelPreservationTests
         for (int i = 0; i < source.Length; i++)
         {
             // Five samples shift between four-, eight-, and sixteen-pixel blocks.
-            source[i] = TPixel.FromUnassociatedScaledVector4(inputs[i % inputs.Length]);
+            source[i] = PixelOperations<TPixel>.Instance.FromVector4(
+                Configuration.Default,
+                inputs[i % inputs.Length],
+                PixelVectorRepresentation.UnassociatedNormalized);
         }
 
         PixelOperations<Rgba32>.Instance.From(Configuration.Default, source, destination32);
@@ -847,18 +906,24 @@ public class FloatingPointPixelPreservationTests
         {
             int sample = i % inputs.Length;
             source[i] = inputs[sample];
-            expected[i] = TPixel.FromAssociatedVector4(source[i]);
+            expected[i] = PixelOperations<TPixel>.Instance.FromVector4(Configuration.Default, source[i], PixelVectorRepresentation.Associated);
             Vector4 color = source[i];
 
             // Input and destination both use associated RGB. Only component bounds and storage rounding apply.
-            expectedColor[i] = TPixel.FromAssociatedVector4(GetExpectedColorInput(color));
-            Assert.Equal(expectedColor[i], TPixel.FromAssociatedScaledVector4(source[i]));
+            expectedColor[i] = PixelOperations<TPixel>.Instance.FromVector4(
+                Configuration.Default,
+                GetExpectedColorInput(color),
+                PixelVectorRepresentation.Associated);
+
+            Assert.Equal(
+                expectedColor[i],
+                PixelOperations<TPixel>.Instance.FromVector4(Configuration.Default, source[i], PixelVectorRepresentation.AssociatedNormalized));
         }
 
-        PixelOperations<TPixel>.Instance.FromAssociatedVector4Destructive(Configuration.Default, source.AsSpan().ToArray(), actual);
+        PixelOperations<TPixel>.Instance.FromVector4(Configuration.Default, source.AsSpan().ToArray(), actual, PixelVectorRepresentation.Associated);
         Assert.Equal(expected, actual);
 
-        PixelOperations<TPixel>.Instance.FromAssociatedScaledVector4Destructive(Configuration.Default, source.AsSpan().ToArray(), actual);
+        PixelOperations<TPixel>.Instance.FromVector4(Configuration.Default, source.AsSpan().ToArray(), actual, PixelVectorRepresentation.AssociatedNormalized);
         Assert.Equal(expectedColor, actual);
 
         // Matching alpha representation requires no arithmetic. Compare storage bytes to include signed zero and NaN payloads.
@@ -868,13 +933,13 @@ public class FloatingPointPixelPreservationTests
         Vector4[] actualVectors = new Vector4[source.Length];
         for (int i = 0; i < source.Length; i++)
         {
-            expectedVectors[i] = expectedColor[i].ToAssociatedVector4();
+            expectedVectors[i] = PixelOperations<TPixel>.Instance.ToVector4(Configuration.Default, expectedColor[i], PixelVectorRepresentation.Associated);
         }
 
-        PixelOperations<TPixel>.Instance.ToAssociatedVector4(Configuration.Default, actual, actualVectors);
+        PixelOperations<TPixel>.Instance.ToVector4(Configuration.Default, actual, actualVectors, PixelVectorRepresentation.Associated);
         Assert.Equal(expectedVectors, actualVectors);
 
-        PixelOperations<TPixel>.Instance.ToAssociatedScaledVector4(Configuration.Default, actual, actualVectors);
+        PixelOperations<TPixel>.Instance.ToVector4(Configuration.Default, actual, actualVectors, PixelVectorRepresentation.AssociatedNormalized);
         Assert.Equal(expectedVectors, actualVectors);
     }
 
@@ -901,19 +966,45 @@ public class FloatingPointPixelPreservationTests
     private static void AssertColorOutputBoundsNonfiniteValues()
     {
         Vector4 native = new(float.PositiveInfinity, float.NegativeInfinity, float.NaN, 65504F);
-        HalfVector4 pixel = HalfVector4.FromVector4(native);
-        Assert.True(float.IsPositiveInfinity(pixel.ToVector4().X));
-        Assert.True(float.IsNegativeInfinity(pixel.ToVector4().Y));
-        Assert.True(float.IsNaN(pixel.ToVector4().Z));
+        HalfVector4 pixel = PixelOperations<HalfVector4>.Instance.FromVector4(Configuration.Default, native, PixelVectorRepresentation.Native);
+        Assert.True(float.IsPositiveInfinity(PixelOperations<HalfVector4>.Instance.ToVector4(
+            Configuration.Default,
+            pixel,
+            PixelVectorRepresentation.Native).X));
 
-        Vector4 expected = pixel.ToScaledVector4();
+        Assert.True(float.IsNegativeInfinity(PixelOperations<HalfVector4>.Instance.ToVector4(
+            Configuration.Default,
+            pixel,
+            PixelVectorRepresentation.Native).Y));
+
+        Assert.True(float.IsNaN(PixelOperations<HalfVector4>.Instance.ToVector4(Configuration.Default, pixel, PixelVectorRepresentation.Native).Z));
+
+        Vector4 expected = PixelOperations<HalfVector4>.Instance.ToVector4(Configuration.Default, pixel, PixelVectorRepresentation.Normalized);
         Assert.Equal(65504F, expected.X);
         Assert.Equal(-65504F, expected.Y);
         Assert.Equal(-65504F, expected.Z);
         Assert.Equal(1F, expected.W);
-        Assert.Equal(65504F, new HalfSingle(float.PositiveInfinity).ToScaledVector4().X);
-        Assert.Equal(-65504F, new HalfSingle(float.NaN).ToScaledVector4().X);
-        Vector4 halfVector2 = new HalfVector2(new Vector2(float.PositiveInfinity, float.NaN)).ToScaledVector4();
+
+        Vector4 infinity = PixelOperations<HalfSingle>.Instance.ToVector4(
+            Configuration.Default,
+            TestPixel<HalfSingle>.FromNative(new Vector4(float.PositiveInfinity, 0F, 0F, 1F)),
+            PixelVectorRepresentation.Normalized);
+
+        Assert.Equal(65504F, infinity.X);
+
+        Vector4 nan = PixelOperations<HalfSingle>.Instance.ToVector4(
+            Configuration.Default,
+            TestPixel<HalfSingle>.FromNative(new Vector4(float.NaN, 0F, 0F, 1F)),
+            PixelVectorRepresentation.Normalized);
+
+        Assert.Equal(-65504F, nan.X);
+
+        Vector4 halfVector2
+            = PixelOperations<HalfVector2>.Instance.ToVector4(
+                Configuration.Default,
+                TestPixel<HalfVector2>.FromNative(new Vector4(new Vector2(float.PositiveInfinity, float.NaN), 0F, 1F)),
+                PixelVectorRepresentation.Normalized);
+
         Assert.Equal(65504F, halfVector2.X);
         Assert.Equal(-65504F, halfVector2.Y);
 
@@ -934,8 +1025,10 @@ public class FloatingPointPixelPreservationTests
     private static void AssertBulkColorOutputBoundsNonfiniteValues<TPixel>()
         where TPixel : unmanaged, IPixel<TPixel>
     {
+        // For associated pixels, divide the first input by its alpha of two before limiting alpha to one.
         ReadOnlySpan<Vector4> inputs =
         [
+            new(1F, .5F, 0F, 2F),
             new(float.NaN, float.PositiveInfinity, float.NegativeInfinity, 2F),
             new(-2F, 4F, -0F, float.NaN),
             new(.25F, .5F, 1.5F, -1F),
@@ -954,10 +1047,10 @@ public class FloatingPointPixelPreservationTests
             for (int i = 0; i < pixels.Length; i++)
             {
                 Vector4 input = inputs[i % inputs.Length];
-                pixels[i] = TPixel.FromVector4(input);
+                pixels[i] = PixelOperations<TPixel>.Instance.FromVector4(Configuration.Default, input, PixelVectorRepresentation.Native);
 
                 // Native packing determines stored channels and half rounding. Color output then applies the shared bounds.
-                Vector4 stored = pixels[i].ToVector4();
+                Vector4 stored = PixelOperations<TPixel>.Instance.ToVector4(Configuration.Default, pixels[i], PixelVectorRepresentation.Native);
                 Vector4 associated = stored;
                 if (TPixel.GetPixelTypeInfo().AlphaRepresentation == PixelAlphaRepresentation.Associated)
                 {
@@ -972,18 +1065,36 @@ public class FloatingPointPixelPreservationTests
                 }
 
                 expected[i] = GetExpectedColorInput(associated);
-                Assert.Equal(expected[i], pixels[i].ToScaledVector4());
+                Assert.Equal(expected[i], PixelOperations<TPixel>.Instance.ToVector4(Configuration.Default, pixels[i], PixelVectorRepresentation.Normalized));
                 expectedUnassociated[i] = GetExpectedColorInput(stored);
-                Assert.Equal(expectedUnassociated[i], pixels[i].ToUnassociatedScaledVector4());
+                Assert.Equal(
+                    expectedUnassociated[i],
+                    PixelOperations<TPixel>.Instance.ToVector4(Configuration.Default, pixels[i], PixelVectorRepresentation.UnassociatedNormalized));
             }
 
-            PixelOperations<TPixel>.Instance.ToScaledVector4(Configuration.Default, pixels, actual);
+            PixelOperations<TPixel>.Instance.ToVector4(Configuration.Default, pixels, actual, PixelVectorRepresentation.Normalized);
             Assert.Equal(expected, actual);
             Assert.Equal(MemoryMarshal.AsBytes(expected.AsSpan()).ToArray(), MemoryMarshal.AsBytes(actual.AsSpan()).ToArray());
 
-            PixelOperations<TPixel>.Instance.ToUnassociatedScaledVector4(Configuration.Default, pixels, actual);
+            PixelOperations<TPixel>.Instance.ToVector4(Configuration.Default, pixels, actual, PixelVectorRepresentation.UnassociatedNormalized);
             Assert.Equal(expectedUnassociated, actual);
             Assert.Equal(MemoryMarshal.AsBytes(expectedUnassociated.AsSpan()).ToArray(), MemoryMarshal.AsBytes(actual.AsSpan()).ToArray());
         }
+    }
+
+    /// <summary>
+    /// Stores one vector and reads the pixel back using the requested representation.
+    /// </summary>
+    /// <typeparam name="TPixel">The storage format.</typeparam>
+    /// <param name="source">The input components.</param>
+    /// <param name="input">The input range and alpha representation.</param>
+    /// <param name="output">The output representation. The default keeps the input representation.</param>
+    /// <returns>The components read from the stored pixel.</returns>
+    private static Vector4 RoundTrip<TPixel>(Vector4 source, PixelVectorRepresentation input, PixelVectorRepresentation? output = null)
+        where TPixel : unmanaged, IPixel<TPixel>
+    {
+        PixelOperations<TPixel> operations = PixelOperations<TPixel>.Instance;
+        TPixel pixel = operations.FromVector4(Configuration.Default, source, input);
+        return operations.ToVector4(Configuration.Default, pixel, output ?? input);
     }
 }

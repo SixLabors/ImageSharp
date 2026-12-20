@@ -28,30 +28,51 @@ public class HalfVector2Tests
     [Fact]
     public void HalfVector2_PackedValue()
     {
-        Assert.Equal(0u, new HalfVector2(Vector2.Zero).PackedValue);
-        Assert.Equal(1006648320u, new HalfVector2(Vector2.One).PackedValue);
-        Assert.Equal(3033345638u, new HalfVector2(0.1f, -0.3f).PackedValue);
+        Assert.Equal(0u, TestPixel<HalfVector2>.FromNative(new Vector4(Vector2.Zero, 0F, 1F)).PackedValue);
+        Assert.Equal(1006648320u, TestPixel<HalfVector2>.FromNative(new Vector4(Vector2.One, 0F, 1F)).PackedValue);
+        Assert.Equal(3033345638u, TestPixel<HalfVector2>.FromNative(new Vector4(0.1f, -0.3f, 0F, 1F)).PackedValue);
     }
 
     [Fact]
-    public void HalfVector2_ToVector2()
+    public void HalfVector2_ToVector4_PreservesSignedComponents()
     {
-        Assert.Equal(Vector2.Zero, new HalfVector2(Vector2.Zero).ToVector2());
-        Assert.Equal(Vector2.One, new HalfVector2(Vector2.One).ToVector2());
-        Assert.Equal(Vector2.UnitX, new HalfVector2(Vector2.UnitX).ToVector2());
-        Assert.Equal(Vector2.UnitY, new HalfVector2(Vector2.UnitY).ToVector2());
-        Assert.Equal(new Vector2(-2F, 4F), new HalfVector2(-2F, 4F).ToVector2());
-        Assert.Equal(new Vector2((float)Half.MinValue, (float)Half.MaxValue), new HalfVector2((float)Half.MinValue, (float)Half.MaxValue).ToVector2());
+        PixelOperations<HalfVector2> ops = PixelOperations<HalfVector2>.Instance;
+        Assert.Equal(
+            new Vector4(Vector2.Zero, 0F, 1F),
+            ops.ToVector4(Configuration.Default, TestPixel<HalfVector2>.FromNative(new Vector4(Vector2.Zero, 0F, 1F)), PixelVectorRepresentation.Native));
+
+        Assert.Equal(
+            new Vector4(Vector2.One, 0F, 1F),
+            ops.ToVector4(Configuration.Default, TestPixel<HalfVector2>.FromNative(new Vector4(Vector2.One, 0F, 1F)), PixelVectorRepresentation.Native));
+
+        Assert.Equal(
+            new Vector4(Vector2.UnitX, 0F, 1F),
+            ops.ToVector4(Configuration.Default, TestPixel<HalfVector2>.FromNative(new Vector4(Vector2.UnitX, 0F, 1F)), PixelVectorRepresentation.Native));
+
+        Assert.Equal(
+            new Vector4(Vector2.UnitY, 0F, 1F),
+            ops.ToVector4(Configuration.Default, TestPixel<HalfVector2>.FromNative(new Vector4(Vector2.UnitY, 0F, 1F)), PixelVectorRepresentation.Native));
+
+        Assert.Equal(
+            new Vector4(-2F, 4F, 0F, 1F),
+            ops.ToVector4(Configuration.Default, TestPixel<HalfVector2>.FromNative(new Vector4(-2F, 4F, 0F, 1F)), PixelVectorRepresentation.Native));
+
+        Assert.Equal(
+            new Vector4((float)Half.MinValue, (float)Half.MaxValue, 0F, 1F),
+            ops.ToVector4(
+                Configuration.Default,
+                TestPixel<HalfVector2>.FromNative(new Vector4((float)Half.MinValue, (float)Half.MaxValue, 0F, 1F)),
+                PixelVectorRepresentation.Native));
     }
 
     [Fact]
-    public void HalfVector2_ToScaledVector4()
+    public void HalfVector2_ToNormalizedVector4()
     {
         // arrange
-        HalfVector2 halfVector = new((float)Half.MinValue, (float)Half.MaxValue);
+        HalfVector2 halfVector = TestPixel<HalfVector2>.FromNative(new Vector4((float)Half.MinValue, (float)Half.MaxValue, 0F, 1F));
 
         // act
-        Vector4 actual = halfVector.ToScaledVector4();
+        Vector4 actual = PixelOperations<HalfVector2>.Instance.ToVector4(Configuration.Default, halfVector, PixelVectorRepresentation.Normalized);
 
         // assert
         Assert.Equal((float)Half.MinValue, actual.X);
@@ -61,14 +82,14 @@ public class HalfVector2Tests
     }
 
     [Fact]
-    public void HalfVector2_FromScaledVector4()
+    public void HalfVector2_FromNormalizedVector4()
     {
         // arrange
         Vector4 scaled = new((float)Half.MinValue, (float)Half.MaxValue, 0F, 1F);
         const uint expected = 0x7BFF_FBFF;
 
         // act
-        HalfVector2 halfVector = HalfVector2.FromScaledVector4(scaled);
+        HalfVector2 halfVector = PixelOperations<HalfVector2>.Instance.FromVector4(Configuration.Default, scaled, PixelVectorRepresentation.Normalized);
         uint actual = halfVector.PackedValue;
 
         // assert
@@ -90,12 +111,12 @@ public class HalfVector2Tests
         Array.Fill(expectedVectors, new Vector4((float)Half.MinValue, (float)Half.MaxValue, 0F, 1F));
 
         Vector4[] actualVectors = new Vector4[source.Length];
-        PixelOperations<HalfVector2>.Instance.ToScaledVector4(Configuration.Default, source, actualVectors);
+        PixelOperations<HalfVector2>.Instance.ToVector4(Configuration.Default, source, actualVectors, PixelVectorRepresentation.Normalized);
         Assert.Equal(expectedVectors, actualVectors);
 
         Vector4[] destructiveSource = [.. expectedVectors];
         HalfVector2[] actualPixels = new HalfVector2[source.Length];
-        PixelOperations<HalfVector2>.Instance.FromScaledVector4Destructive(Configuration.Default, destructiveSource, actualPixels);
+        PixelOperations<HalfVector2>.Instance.FromVector4(Configuration.Default, destructiveSource, actualPixels, PixelVectorRepresentation.Normalized);
         Assert.Equal(source, actualPixels);
     }
 
@@ -103,11 +124,11 @@ public class HalfVector2Tests
     public void HalfVector2_ToVector4()
     {
         // arrange
-        HalfVector2 halfVector = new(.5F, .25F);
+        HalfVector2 halfVector = TestPixel<HalfVector2>.FromNative(new Vector4(.5F, .25F, 0F, 1F));
         Vector4 expected = new(0.5f, .25F, 0, 1);
 
         // act
-        Vector4 actual = halfVector.ToVector4();
+        Vector4 actual = PixelOperations<HalfVector2>.Instance.ToVector4(Configuration.Default, halfVector, PixelVectorRepresentation.Native);
 
         // assert
         Assert.Equal(expected, actual);
@@ -117,10 +138,10 @@ public class HalfVector2Tests
     public void HalfVector2_FromBgra5551()
     {
         // act
-        HalfVector2 pixel = HalfVector2.FromBgra5551(new Bgra5551(1f, 1f, 1f, 1f));
+        HalfVector2 pixel = PixelOperations<HalfVector2>.Instance.From(Configuration.Default, new Bgra5551(ushort.MaxValue));
 
         // assert
-        Vector4 actual = pixel.ToScaledVector4();
+        Vector4 actual = PixelOperations<HalfVector2>.Instance.ToVector4(Configuration.Default, pixel, PixelVectorRepresentation.Normalized);
         Assert.Equal(1F, actual.X);
         Assert.Equal(1F, actual.Y);
         Assert.Equal(0, actual.Z);

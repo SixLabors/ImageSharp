@@ -2,7 +2,6 @@
 // Licensed under the Six Labors Split License.
 
 using System.Numerics;
-using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using System.Runtime.Intrinsics;
 using SixLabors.ImageSharp.Common.Helpers;
@@ -38,7 +37,7 @@ internal sealed class TiffBitGrayscaleDecoder<TPixel> : TiffBaseColorDecoder<TPi
         this.bitsPerSample = bitsPerSample;
         this.whiteIsZero = whiteIsZero;
         this.maximumCode = (uint)((1UL << bitsPerSample) - 1UL);
-        this.colorOperator = new TiffGrayBitOperator(bitsPerSample, this.maximumCode);
+        this.colorOperator = new TiffGrayBitOperator(this.maximumCode);
     }
 
     /// <inheritdoc />
@@ -56,88 +55,105 @@ internal sealed class TiffBitGrayscaleDecoder<TPixel> : TiffBaseColorDecoder<TPi
             // TIFF pads each row to a full byte. Start the next row after those padding bits.
             ReadOnlySpan<byte> row = data.Slice(rowOffset, rowByteCount);
             Span<TPixel> pixelRow = pixels.DangerousGetRowSpan(y).Slice(left, width);
-            int x = 0;
 
-            if (Vector128.IsHardwareAccelerated && (this.bitsPerSample == 1 || this.bitsPerSample == 4 || this.bitsPerSample == 8))
+            // The maximum codes 1, 15 and 255 divide 255 exactly. The L8 conversion therefore preserves every sample.
+            if (this.bitsPerSample is 1 or 4 or 8)
             {
-                // Each expansion produces sixteen pixels, regardless of the stored bit depth.
-                // Count groups from the destination so padding bits cannot create an extra group.
-                ReadOnlySpan<byte> pixelBytes = MemoryMarshal.AsBytes(pixelRow);
-                nuint groups = pixelBytes.Vector128Count<byte>() / (uint)Unsafe.SizeOf<TPixel>();
-
-                for (nuint group = 0; group < groups; group++, x += Vector128<byte>.Count)
-                {
-                    Vector128<byte> rawCodes;
-
-                    if (this.bitsPerSample == 1)
-                    {
-                        // MSB-first TIFF bits become sixteen byte lanes, one bit per lane.
-                        Vector128<byte> bytes = Vector128.Create(Vector64.Create(row[x / 8]), Vector64.Create(row[(x / 8) + 1]));
-                        Vector128<byte> masks = Vector128.Create((byte)128, 64, 32, 16, 8, 4, 2, 1, 128, 64, 32, 16, 8, 4, 2, 1);
-                        rawCodes = Vector128.Equals(bytes & masks, masks) & Vector128.Create((byte)1);
-                    }
-                    else if (this.bitsPerSample == 4)
-                    {
-                        // Duplicate each packed byte as [high nibble, low nibble] in pixel order.
-                        Vector128<byte> bytes = Vector128.Create(MemoryMarshal.Read<ulong>(row.Slice(x / 2)), 0UL).AsByte();
-                        Vector128<byte> high = Vector128.ShiftRightLogical(bytes.AsUInt16(), 4).AsByte() & Vector128.Create((byte)15);
-                        Vector128<byte> low = bytes & Vector128.Create((byte)15);
-                        rawCodes = Vector128_.UnpackLow(high, low);
-                    }
-                    else
-                    {
-                        rawCodes = Vector128.LoadUnsafe(ref MemoryMarshal.GetReference(row), (nuint)x);
-                    }
-
-                    if (this.whiteIsZero)
-                    {
-                        // TIFF inversion occurs in the integer code domain, before conversion to float.
-                        rawCodes = Vector128.Create((byte)this.maximumCode) - rawCodes;
-                    }
-
-                    Vector128<ushort> lower = Vector128.WidenLower(rawCodes);
-                    Vector128<ushort> upper = Vector128.WidenUpper(rawCodes);
-                    Vector128.ConvertToSingle(Vector128.WidenLower(lower).AsUInt32()).StoreUnsafe(ref codes[0]);
-                    Vector128.ConvertToSingle(Vector128.WidenUpper(lower).AsUInt32()).StoreUnsafe(ref codes[4]);
-                    Vector128.ConvertToSingle(Vector128.WidenLower(upper).AsUInt32()).StoreUnsafe(ref codes[8]);
-                    Vector128.ConvertToSingle(Vector128.WidenUpper(upper).AsUInt32()).StoreUnsafe(ref codes[12]);
-
-                    // Extraction yields sixteen independent codes. Normalize and interleave them through the same
-                    // wide operator traversal used for other TIFF samples, rather than four 128-bit color conversions.
-                    Span<Vector4> block = this.GetColorBlock(vectors, x, 16);
-                    TiffOperatedColorConverter<TiffGrayFloat32Source, TiffGrayBitOperator, TiffVector4Store, float, Vector4>.Convert(
-                        MemoryMarshal.AsBytes(codes), [], [], [], block, new(!BitConverter.IsLittleEndian), this.colorOperator, default);
-
-                    this.StoreColorVectors(this.configuration, block, pixelRow.Slice(x, 16), PixelAlphaRepresentation.None);
-                }
+                this.DecodeByteRow(row, vectors, pixelRow);
             }
-
-            // Other bit depths need sequential extraction. For accelerated one-, four-, and eight-bit rows,
-            // this path handles only the zero to fifteen pixels left after complete sixteen-pixel groups.
-            BitReader bitReader = new(row.Slice((x * this.bitsPerSample) / 8));
-
-            for (; x < width; x += codes.Length)
+            else
             {
-                int count = Math.Min(codes.Length, width - x);
-                Span<Vector4> block = this.GetColorBlock(vectors, x, count);
-
-                for (int sampleIndex = 0; sampleIndex < count; sampleIndex++)
+                // Other depths can cross byte boundaries. One bit reader keeps its position across all blocks of this row.
+                BitReader bitReader = new(row);
+                for (int x = 0; x < width; x += codes.Length)
                 {
-                    uint value = (uint)bitReader.ReadBits(this.bitsPerSample);
-                    codes[sampleIndex] = this.whiteIsZero ? this.maximumCode - value : value;
+                    int count = Math.Min(codes.Length, width - x);
+                    Span<Vector4> block = this.GetColorBlock(vectors, x, count);
+
+                    for (int sampleIndex = 0; sampleIndex < count; sampleIndex++)
+                    {
+                        uint value = (uint)bitReader.ReadBits(this.bitsPerSample);
+                        codes[sampleIndex] = this.whiteIsZero ? this.maximumCode - value : value;
+                    }
+
+                    // Sequential bit extraction is independent of the SIMD width. Normalize the initialized codes with
+                    // the shared SIMD traversal. The scalar operator handles the remaining pixels.
+                    TiffOperatedColorConverter<TiffGrayFloat32Source, TiffGrayBitOperator, TiffVector4Store, float, Vector4>.Convert(
+                        MemoryMarshal.AsBytes(codes[..count]), [], [], [], block, new(!BitConverter.IsLittleEndian), this.colorOperator, default);
+
+                    this.StoreColorVectors(this.configuration, block, pixelRow.Slice(x, count), PixelAlphaRepresentation.None);
                 }
-
-                // Sequential bit extraction is independent of the SIMD width. Normalize the initialized codes with
-                // the shared 512/256/128 traversal; any remaining pixels use the same scalar operator.
-                TiffOperatedColorConverter<TiffGrayFloat32Source, TiffGrayBitOperator, TiffVector4Store, float, Vector4>.Convert(
-                    MemoryMarshal.AsBytes(codes[..count]), [], [], [], block, new(!BitConverter.IsLittleEndian), this.colorOperator, default);
-
-                this.StoreColorVectors(this.configuration, block, pixelRow.Slice(x, count), PixelAlphaRepresentation.None);
             }
 
             this.CompleteColorRow(this.configuration, vectors, pixelRow, PixelAlphaRepresentation.None);
 
             rowOffset += rowByteCount;
+        }
+    }
+
+    /// <summary>
+    /// Expands one-, four- or eight-bit samples to bytes. A block starts at a byte boundary.
+    /// </summary>
+    /// <param name="row">The packed samples, including any padding bits in the last byte.</param>
+    /// <param name="vectors">The row for color profile conversion, when required.</param>
+    /// <param name="destination">The pixels in the decoded row.</param>
+    private void DecodeByteRow(ReadOnlySpan<byte> row, Span<Vector4> vectors, Span<TPixel> destination)
+    {
+        // Convert several registers per call. The final block contains only the requested pixels.
+        InlineArray256<byte> storage = default;
+        Span<byte> buffer = storage;
+        byte invert = this.whiteIsZero ? byte.MaxValue : (byte)0;
+        int scale = byte.MaxValue / (int)this.maximumCode;
+
+        for (int x = 0; x < destination.Length; x += buffer.Length)
+        {
+            int count = Math.Min(buffer.Length, destination.Length - x);
+            int i = 0;
+            if (Vector128.IsHardwareAccelerated)
+            {
+                for (; i <= count - Vector128<byte>.Count; i += Vector128<byte>.Count)
+                {
+                    int offset = x + i;
+                    Vector128<byte> samples;
+                    if (this.bitsPerSample == 1)
+                    {
+                        // Each half of the register repeats one input byte. The masks select its bits from high to low.
+                        // A match sets all eight bits of the output lane, so the result is either 0 or 255.
+                        Vector128<byte> bytes = Vector128.Create(Vector64.Create(row[offset / 8]), Vector64.Create(row[(offset / 8) + 1]));
+                        Vector128<byte> masks = Vector128.Create(128, 64, 32, 16, 8, 4, 2, 1, 128, 64, 32, 16, 8, 4, 2, 1);
+                        samples = Vector128.Equals(bytes & masks, masks);
+                    }
+                    else if (this.bitsPerSample == 4)
+                    {
+                        // Each byte holds two samples, with the first in the high nibble. The mask removes bits
+                        // from the adjacent byte after the word shift. Each repeated nibble gives 17 times the sample.
+                        Vector128<byte> bytes = Vector128.CreateScalar(MemoryMarshal.Read<ulong>(row[(offset / 2)..])).AsByte();
+                        Vector128<byte> high = Vector128.ShiftRightLogical(bytes.AsUInt16(), 4).AsByte();
+                        Vector128<byte> nibbles = Vector128_.UnpackLow(high, bytes) & Vector128.Create((byte)15);
+                        samples = nibbles | Vector128.ShiftLeft(nibbles.AsUInt16(), 4).AsByte();
+                    }
+                    else
+                    {
+                        samples = Vector128.LoadUnsafe(ref MemoryMarshal.GetReference(row), (nuint)offset);
+                    }
+
+                    (samples ^ Vector128.Create(invert)).StoreUnsafe(ref buffer[i]);
+                }
+            }
+
+            // Each full group of 16 pixels ends at a byte boundary. The last group can end inside a byte.
+            // The sample count excludes the padding bits.
+            BitReader reader = new(row[(((x + i) * this.bitsPerSample) / 8)..]);
+            for (; i < count; i++)
+            {
+                buffer[i] = (byte)((reader.ReadBits(this.bitsPerSample) * scale) ^ invert);
+            }
+
+            ReadOnlySpan<L8> luminance = MemoryMarshal.Cast<byte, L8>(buffer[..count]);
+            if (!this.TryStoreColorPixels(this.configuration, luminance, vectors, x))
+            {
+                PixelOperations<TPixel>.Instance.From(this.configuration, luminance, destination.Slice(x, count));
+            }
         }
     }
 }

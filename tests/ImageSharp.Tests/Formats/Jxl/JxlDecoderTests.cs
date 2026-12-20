@@ -621,8 +621,8 @@ public class JxlDecoderTests
         // Red = 32768 must remain halfway through the sixteen-bit range; a byte intermediate would change that value.
         Assert.Equal(new Rgb48(ushort.MaxValue, 0, 0), integer[0, 0]);
         Assert.Equal(new Rgb48(32768, ushort.MaxValue, 0), integer[1, 0]);
-        Assert.Equal(new RgbaVector(1F, 0F, 0F, 1F), vectors[0, 0]);
-        Assert.Equal(new RgbaVector(32768F / ushort.MaxValue, 1F, 0F, 1F), vectors[1, 0]);
+        Assert.Equal(new RgbaVector { R = 1F, G = 0F, B = 0F, A = 1F }, vectors[0, 0]);
+        Assert.Equal(new RgbaVector { R = 32768F / ushort.MaxValue, G = 1F, B = 0F, A = 1F }, vectors[1, 0]);
         Assert.IsType<Image<Rgb48>>(automatic);
     }
 
@@ -676,7 +676,10 @@ public class JxlDecoderTests
                 // blue, so this also proves that automatic storage retains extended float values.
                 for (int x = 0; x < actual.Width; x++)
                 {
-                    Assert.Equal(reference[x, 0].ToVector4(), actual[x, 0].ToVector4(), comparer);
+                    Assert.Equal(
+                        PixelOperations<RgbaVector>.Instance.ToVector4(Configuration.Default, reference[x, 0], PixelVectorRepresentation.Native),
+                        PixelOperations<RgbaVector>.Instance.ToVector4(Configuration.Default, actual[x, 0], PixelVectorRepresentation.Native),
+                        comparer);
                 }
 
                 break;
@@ -1503,7 +1506,7 @@ public class JxlDecoderTests
         // Libjxl's public decoder produces this float sRGB value in each RGB component. The jbrd
         // recipe is not requested: pixels come from the codestream, regardless of optional box order.
         float expected = BitConverter.UInt32BitsToSingle(0x3F800FD0U);
-        Vector4 actual = image[0, 0].ToVector4();
+        Vector4 actual = PixelOperations<RgbaVector>.Instance.ToVector4(Configuration.Default, image[0, 0], PixelVectorRepresentation.Native);
         Assert.InRange(MathF.Abs(actual.X - expected), 0F, .0005F);
         Assert.InRange(MathF.Abs(actual.Y - expected), 0F, .0005F);
         Assert.InRange(MathF.Abs(actual.Z - expected), 0F, .0005F);
@@ -1713,7 +1716,7 @@ public class JxlDecoderTests
                 third16[i] = shortThird[sample];
             }
 
-            JxlModularColorTransform.Apply<short>(operation, first16, second16, third16);
+            JxlModularColorTransform.Apply(operation, first16, second16, third16);
 
             int offset = operation * 3 * sampleCount;
             for (int i = 0; i < length; i++)
@@ -1831,7 +1834,7 @@ public class JxlDecoderTests
             }
         }
 
-        JxlModularSqueeze.Apply<TSample>(averages.GetRegion(), residualRegion, output.GetRegion(), horizontal, CancellationToken.None);
+        JxlModularSqueeze.Apply(averages.GetRegion(), residualRegion, output.GetRegion(), horizontal, CancellationToken.None);
 
         for (int sequence = 0; sequence < independentCount; sequence++)
         {

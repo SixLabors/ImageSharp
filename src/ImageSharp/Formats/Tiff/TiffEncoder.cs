@@ -37,6 +37,12 @@ public class TiffEncoder : QuantizingImageEncoder
     /// <summary>
     /// Gets the number of bits per pixel.
     /// </summary>
+    /// <remarks>
+    /// For floating-point samples, select 32 bits for grayscale, 96 for RGB or 128 for RGBA.
+    /// If you omit this option, the encoder keeps a supported depth from the floating-point TIFF frame.
+    /// For a frame without floating-point TIFF metadata, the encoder selects RGBA for pixels with alpha.
+    /// For pixels without alpha, it selects grayscale for luminance or red alone and RGB for other layouts.
+    /// </remarks>
     public TiffBitsPerPixel? BitsPerPixel { get; init; }
 
     /// <summary>

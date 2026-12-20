@@ -8,7 +8,7 @@ namespace SixLabors.ImageSharp.Processing.Processors.Overlays;
 /// <summary>
 /// Defines a radial vignette effect applicable to an <see cref="Image"/>.
 /// </summary>
-public sealed class VignetteProcessor : IImageProcessor
+public sealed class VignetteProcessor : IGraphicsOptionsProcessor
 {
     /// <summary>
     /// Initializes a new instance of the <see cref="VignetteProcessor" /> class.
@@ -59,5 +59,5 @@ public sealed class VignetteProcessor : IImageProcessor
     /// <inheritdoc />
     public IImageProcessor<TPixel> CreatePixelSpecificProcessor<TPixel>(Configuration configuration, Image<TPixel> source, Rectangle sourceRectangle)
         where TPixel : unmanaged, IPixel<TPixel>
-        => new VignetteProcessor<TPixel>(configuration, this, source, sourceRectangle);
+        => new VignetteProcessor<TPixel>(configuration.GetCompandingConfiguration(this.GraphicsOptions.Compand), this, source, sourceRectangle);
 }

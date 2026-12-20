@@ -7,6 +7,7 @@ using System.Runtime.InteropServices;
 using System.Runtime.Intrinsics;
 using System.Runtime.Intrinsics.X86;
 using SixLabors.ImageSharp.Common.Helpers;
+using static SixLabors.ImageSharp.PixelFormats.Operations.PixelOperations;
 
 namespace SixLabors.ImageSharp;
 
@@ -479,20 +480,20 @@ internal static partial class SimdUtils
         // Index 128 has the native byte-shuffle zeroing bit set; OR joins the disjoint contributions.
         Vector128<byte> lower = Vector128.LoadUnsafe(ref first, offset);
         Vector128<byte> upper = Vector64.LoadUnsafe(ref first, offset + 16U).ToVector128();
-        x = (Vector128.ShuffleNative(lower, Vector128.Create((byte)0, 1, 6, 7, 12, 13, 128, 128, 128, 128, 128, 128, 128, 128, 128, 128)) |
+        x = (Vector128.ShuffleNative(lower, Vector128.Create(0, 1, 6, 7, 12, 13, 128, 128, 128, 128, 128, 128, 128, 128, 128, 128)) |
             Vector128.ShuffleNative(
                 upper,
-                Vector128.Create((byte)128, 128, 128, 128, 128, 128, 2, 3, 128, 128, 128, 128, 128, 128, 128, 128))).AsUInt16().GetLower();
+                Vector128.Create(128, 128, 128, 128, 128, 128, 2, 3, 128, 128, 128, 128, 128, 128, 128, 128))).AsUInt16().GetLower();
 
-        y = (Vector128.ShuffleNative(lower, Vector128.Create((byte)2, 3, 8, 9, 14, 15, 128, 128, 128, 128, 128, 128, 128, 128, 128, 128)) |
+        y = (Vector128.ShuffleNative(lower, Vector128.Create(2, 3, 8, 9, 14, 15, 128, 128, 128, 128, 128, 128, 128, 128, 128, 128)) |
             Vector128.ShuffleNative(
                 upper,
-                Vector128.Create((byte)128, 128, 128, 128, 128, 128, 4, 5, 128, 128, 128, 128, 128, 128, 128, 128))).AsUInt16().GetLower();
+                Vector128.Create(128, 128, 128, 128, 128, 128, 4, 5, 128, 128, 128, 128, 128, 128, 128, 128))).AsUInt16().GetLower();
 
-        z = (Vector128.ShuffleNative(lower, Vector128.Create((byte)4, 5, 10, 11, 128, 128, 128, 128, 128, 128, 128, 128, 128, 128, 128, 128)) |
+        z = (Vector128.ShuffleNative(lower, Vector128.Create(4, 5, 10, 11, 128, 128, 128, 128, 128, 128, 128, 128, 128, 128, 128, 128)) |
             Vector128.ShuffleNative(
                 upper,
-                Vector128.Create((byte)128, 128, 128, 128, 0, 1, 6, 7, 128, 128, 128, 128, 128, 128, 128, 128))).AsUInt16().GetLower();
+                Vector128.Create(128, 128, 128, 128, 0, 1, 6, 7, 128, 128, 128, 128, 128, 128, 128, 128))).AsUInt16().GetLower();
     }
 
     /// <summary>
@@ -568,14 +569,14 @@ internal static partial class SimdUtils
 
         // The first load supplies components for pixels 0..3; the second supplies pixels 4..7.
         // Index 255 clears the other contribution's slots. Only the eight completed low bytes are returned.
-        x = (Vector128.ShuffleNative(p0, Vector128.Create((byte)0, 3, 6, 9, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255)) |
-            Vector128.ShuffleNative(p1, Vector128.Create((byte)255, 255, 255, 255, 4, 7, 10, 13, 255, 255, 255, 255, 255, 255, 255, 255))).GetLower();
+        x = (Vector128.ShuffleNative(p0, Vector128.Create(0, 3, 6, 9, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255)) |
+            Vector128.ShuffleNative(p1, Vector128.Create(255, 255, 255, 255, 4, 7, 10, 13, 255, 255, 255, 255, 255, 255, 255, 255))).GetLower();
 
-        y = (Vector128.ShuffleNative(p0, Vector128.Create((byte)1, 4, 7, 10, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255)) |
-            Vector128.ShuffleNative(p1, Vector128.Create((byte)255, 255, 255, 255, 5, 8, 11, 14, 255, 255, 255, 255, 255, 255, 255, 255))).GetLower();
+        y = (Vector128.ShuffleNative(p0, Vector128.Create(1, 4, 7, 10, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255)) |
+            Vector128.ShuffleNative(p1, Vector128.Create(255, 255, 255, 255, 5, 8, 11, 14, 255, 255, 255, 255, 255, 255, 255, 255))).GetLower();
 
-        z = (Vector128.ShuffleNative(p0, Vector128.Create((byte)2, 5, 8, 11, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255)) |
-            Vector128.ShuffleNative(p1, Vector128.Create((byte)255, 255, 255, 255, 6, 9, 12, 15, 255, 255, 255, 255, 255, 255, 255, 255))).GetLower();
+        z = (Vector128.ShuffleNative(p0, Vector128.Create(2, 5, 8, 11, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255)) |
+            Vector128.ShuffleNative(p1, Vector128.Create(255, 255, 255, 255, 6, 9, 12, 15, 255, 255, 255, 255, 255, 255, 255, 255))).GetLower();
     }
 
     /// <summary>
@@ -600,17 +601,17 @@ internal static partial class SimdUtils
 
         // Output lane i selects source byte 3*i for X, 3*i+1 for Y, and 3*i+2 for Z.
         // Index 255 clears slots supplied by another register. Their disjoint contributions combine with OR.
-        x = Vector128.ShuffleNative(p0, Vector128.Create((byte)0, 3, 6, 9, 12, 15, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255)) |
-            Vector128.ShuffleNative(p1, Vector128.Create((byte)255, 255, 255, 255, 255, 255, 2, 5, 8, 11, 14, 255, 255, 255, 255, 255)) |
-            Vector128.ShuffleNative(p2, Vector128.Create((byte)255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 1, 4, 7, 10, 13));
+        x = Vector128.ShuffleNative(p0, Vector128.Create(0, 3, 6, 9, 12, 15, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255)) |
+            Vector128.ShuffleNative(p1, Vector128.Create(255, 255, 255, 255, 255, 255, 2, 5, 8, 11, 14, 255, 255, 255, 255, 255)) |
+            Vector128.ShuffleNative(p2, Vector128.Create(255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 1, 4, 7, 10, 13));
 
-        y = Vector128.ShuffleNative(p0, Vector128.Create((byte)1, 4, 7, 10, 13, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255)) |
-            Vector128.ShuffleNative(p1, Vector128.Create((byte)255, 255, 255, 255, 255, 0, 3, 6, 9, 12, 15, 255, 255, 255, 255, 255)) |
-            Vector128.ShuffleNative(p2, Vector128.Create((byte)255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 2, 5, 8, 11, 14));
+        y = Vector128.ShuffleNative(p0, Vector128.Create(1, 4, 7, 10, 13, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255)) |
+            Vector128.ShuffleNative(p1, Vector128.Create(255, 255, 255, 255, 255, 0, 3, 6, 9, 12, 15, 255, 255, 255, 255, 255)) |
+            Vector128.ShuffleNative(p2, Vector128.Create(255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 2, 5, 8, 11, 14));
 
-        z = Vector128.ShuffleNative(p0, Vector128.Create((byte)2, 5, 8, 11, 14, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255)) |
-            Vector128.ShuffleNative(p1, Vector128.Create((byte)255, 255, 255, 255, 255, 1, 4, 7, 10, 13, 255, 255, 255, 255, 255, 255)) |
-            Vector128.ShuffleNative(p2, Vector128.Create((byte)255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 0, 3, 6, 9, 12, 15));
+        z = Vector128.ShuffleNative(p0, Vector128.Create(2, 5, 8, 11, 14, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255)) |
+            Vector128.ShuffleNative(p1, Vector128.Create(255, 255, 255, 255, 255, 1, 4, 7, 10, 13, 255, 255, 255, 255, 255, 255)) |
+            Vector128.ShuffleNative(p2, Vector128.Create(255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 0, 3, 6, 9, 12, 15));
     }
 
     /// <summary>
@@ -943,7 +944,30 @@ internal static partial class SimdUtils
     }
 
     /// <summary>
-    /// Deinterleaves 8 complete quadruples already loaded into four registers.
+    /// Separates 4 consecutive four-component pixels into four component vectors.
+    /// </summary>
+    /// <param name="row0">The first packed register.</param>
+    /// <param name="row1">The second packed register.</param>
+    /// <param name="row2">The third packed register.</param>
+    /// <param name="row3">The final packed register.</param>
+    /// <param name="x">The first components.</param>
+    /// <param name="y">The second components.</param>
+    /// <param name="z">The third components.</param>
+    /// <param name="w">The fourth components.</param>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public static void Deinterleave4(
+        Vector128<float> row0,
+        Vector128<float> row1,
+        Vector128<float> row2,
+        Vector128<float> row3,
+        out Vector128<float> x,
+        out Vector128<float> y,
+        out Vector128<float> z,
+        out Vector128<float> w)
+        => Transpose4(row0, row1, row2, row3, out x, out y, out z, out w);
+
+    /// <summary>
+    /// Separates 8 consecutive four-component pixels into four component vectors.
     /// </summary>
     /// <param name="row0">The first packed register.</param>
     /// <param name="row1">The second packed register.</param>
@@ -966,8 +990,8 @@ internal static partial class SimdUtils
     {
         Transpose4(row0, row1, row2, row3, out x, out y, out z, out w);
 
-        // Each 128-bit group now contains one component from four separated source colors.
-        // This permutation restores increasing color indices within every component register.
+        // The low 128-bit lane holds pixels 0, 2, 4 and 6. The high lane holds pixels 1, 3, 5 and 7.
+        // The shuffle alternates between these lanes to restore pixel order in each plane.
         Vector256<int> order = Vector256.Create(0, 4, 1, 5, 2, 6, 3, 7);
         x = Vector256.ShuffleNative(x, order);
         y = Vector256.ShuffleNative(y, order);
@@ -976,7 +1000,7 @@ internal static partial class SimdUtils
     }
 
     /// <summary>
-    /// Deinterleaves 16 complete quadruples already loaded into four registers.
+    /// Separates 16 consecutive four-component pixels into four component vectors.
     /// </summary>
     /// <param name="row0">The first packed register.</param>
     /// <param name="row1">The second packed register.</param>
@@ -999,9 +1023,9 @@ internal static partial class SimdUtils
     {
         Transpose4(row0, row1, row2, row3, out x, out y, out z, out w);
 
-        // Each 128-bit group now contains one component from four separated source colors.
-        // This permutation restores increasing color indices within every component register.
-        // The four 128-bit lanes start with words 0/1/2/3. Subsequent words advance by four, so output registers stay in pixel order.
+        // After the transpose, lane j holds pixels j, j + 4, j + 8 and j + 12.
+        // The first four indices select positions 0, 4, 8 and 12 to restore pixels 0 to 3.
+        // The next groups follow the same pattern.
         Vector512<int> order = Vector512.Create(0, 4, 8, 12, 1, 5, 9, 13, 2, 6, 10, 14, 3, 7, 11, 15);
         x = Vector512.ShuffleNative(x, order);
         y = Vector512.ShuffleNative(y, order);
@@ -1019,28 +1043,28 @@ internal static partial class SimdUtils
     /// <param name="destination">The first of sixteen destination float words.</param>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public static void Interleave4(Vector128<float> x, Vector128<float> y, Vector128<float> z, Vector128<float> w, ref float destination)
-        => Interleave4<PixelFormats.PixelOperations.NoAlphaOperator>(x, y, z, w, ref destination);
+        => Interleave4<IdentityOperator>(x, y, z, w, ref destination);
 
     /// <summary>
-    /// Interleaves four values from each of four component registers into consecutive RGBA colors, and applies
-    /// <typeparamref name="TAlpha"/> to each color before the store.
+    /// Combines four component planes into 4 RGBA pixels.
+    /// <typeparamref name="TOperator"/> processes each pixel before the store.
     /// </summary>
-    /// <typeparam name="TAlpha">The alpha step for each color.</typeparam>
+    /// <typeparam name="TOperator">The operation on each RGBA pixel.</typeparam>
     /// <param name="x">The four red components.</param>
     /// <param name="y">The four green components.</param>
     /// <param name="z">The four blue components.</param>
     /// <param name="w">The four alpha components.</param>
-    /// <param name="destination">The first of sixteen destination float words.</param>
+    /// <param name="destination">The first of 16 writable floats. The address needs no vector alignment.</param>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    public static void Interleave4<TAlpha>(Vector128<float> x, Vector128<float> y, Vector128<float> z, Vector128<float> w, ref float destination)
-        where TAlpha : struct, PixelFormats.PixelOperations.IAlphaOperator
+    public static void Interleave4<TOperator>(Vector128<float> x, Vector128<float> y, Vector128<float> z, Vector128<float> w, ref float destination)
+        where TOperator : struct, IRgbaOperator
     {
         // Each transposed column is one complete color. Four unaligned stores write exactly the four-color block.
         Transpose4(x, y, z, w, out Vector128<float> pixel0, out Vector128<float> pixel1, out Vector128<float> pixel2, out Vector128<float> pixel3);
-        TAlpha.Apply(pixel0).StoreUnsafe(ref destination);
-        TAlpha.Apply(pixel1).StoreUnsafe(ref destination, 4);
-        TAlpha.Apply(pixel2).StoreUnsafe(ref destination, 8);
-        TAlpha.Apply(pixel3).StoreUnsafe(ref destination, 12);
+        TOperator.Apply(pixel0).StoreUnsafe(ref destination);
+        TOperator.Apply(pixel1).StoreUnsafe(ref destination, 4);
+        TOperator.Apply(pixel2).StoreUnsafe(ref destination, 8);
+        TOperator.Apply(pixel3).StoreUnsafe(ref destination, 12);
     }
 
     /// <summary>
@@ -1053,25 +1077,24 @@ internal static partial class SimdUtils
     /// <param name="destination">The first of thirty-two destination float words.</param>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public static void Interleave4(Vector256<float> x, Vector256<float> y, Vector256<float> z, Vector256<float> w, ref float destination)
-        => Interleave4<PixelFormats.PixelOperations.NoAlphaOperator>(x, y, z, w, ref destination);
+        => Interleave4<IdentityOperator>(x, y, z, w, ref destination);
 
     /// <summary>
-    /// Interleaves eight values from four component registers into consecutive RGBA colors, and applies
-    /// <typeparamref name="TAlpha"/> to each color before the store.
+    /// Combines four component planes into 8 RGBA pixels.
+    /// <typeparamref name="TOperator"/> processes each pixel before the store.
     /// </summary>
-    /// <typeparam name="TAlpha">The alpha step for each color.</typeparam>
+    /// <typeparam name="TOperator">The operation on each RGBA pixel.</typeparam>
     /// <param name="x">The eight red components.</param>
     /// <param name="y">The eight green components.</param>
     /// <param name="z">The eight blue components.</param>
     /// <param name="w">The eight alpha components.</param>
-    /// <param name="destination">The first of thirty-two destination float words.</param>
+    /// <param name="destination">The first of 32 writable floats. The address needs no vector alignment.</param>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    public static void Interleave4<TAlpha>(Vector256<float> x, Vector256<float> y, Vector256<float> z, Vector256<float> w, ref float destination)
-        where TAlpha : struct, PixelFormats.PixelOperations.IAlphaOperator
+    public static void Interleave4<TOperator>(Vector256<float> x, Vector256<float> y, Vector256<float> z, Vector256<float> w, ref float destination)
+        where TOperator : struct, IRgbaOperator
     {
-        // Group the component lanes for independent four-by-four transposes in each 128-bit group.
-        // This reverses Deinterleave4's final permutation; the transpose then produces consecutive complete colors.
-        // Put words 0/2/4/6 in the lower 128-bit lane and 1/3/5/7 in the upper lane. Each zip then joins matching pixel groups.
+        // In each plane, the shuffle puts even pixel indices in the low 128-bit lane and odd indices in the high lane.
+        // The transpose joins matching components. The first register holds pixels 0 and 1. The next holds pixels 2 and 3.
         Vector256<int> order = Vector256.Create(0, 2, 4, 6, 1, 3, 5, 7);
         x = Vector256.ShuffleNative(x, order);
         y = Vector256.ShuffleNative(y, order);
@@ -1079,12 +1102,12 @@ internal static partial class SimdUtils
         w = Vector256.ShuffleNative(w, order);
         Transpose4(x, y, z, w, out Vector256<float> row0, out Vector256<float> row1, out Vector256<float> row2, out Vector256<float> row3);
 
-        // Four stores cover exactly 32 float words. No padding is read or written at the end of a row.
-        // Each row holds two complete colors, so the alpha step applies to the rows in registers.
-        TAlpha.Apply(row0).StoreUnsafe(ref destination);
-        TAlpha.Apply(row1).StoreUnsafe(ref destination, 8U);
-        TAlpha.Apply(row2).StoreUnsafe(ref destination, 16U);
-        TAlpha.Apply(row3).StoreUnsafe(ref destination, 24U);
+        // Each register holds two complete pixels. The operator can read the alpha for each group of four floats.
+        // The four stores write exactly 32 floats. The final store needs no row padding.
+        TOperator.Apply(row0).StoreUnsafe(ref destination);
+        TOperator.Apply(row1).StoreUnsafe(ref destination, 8U);
+        TOperator.Apply(row2).StoreUnsafe(ref destination, 16U);
+        TOperator.Apply(row3).StoreUnsafe(ref destination, 24U);
     }
 
     /// <summary>
@@ -1097,25 +1120,24 @@ internal static partial class SimdUtils
     /// <param name="destination">The first of sixty-four destination float words.</param>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public static void Interleave4(Vector512<float> x, Vector512<float> y, Vector512<float> z, Vector512<float> w, ref float destination)
-        => Interleave4<PixelFormats.PixelOperations.NoAlphaOperator>(x, y, z, w, ref destination);
+        => Interleave4<IdentityOperator>(x, y, z, w, ref destination);
 
     /// <summary>
-    /// Interleaves sixteen values from four component registers into consecutive RGBA colors, and applies
-    /// <typeparamref name="TAlpha"/> to each color before the store.
+    /// Combines four component planes into 16 RGBA pixels.
+    /// <typeparamref name="TOperator"/> processes each pixel before the store.
     /// </summary>
-    /// <typeparam name="TAlpha">The alpha step for each color.</typeparam>
+    /// <typeparam name="TOperator">The operation on each RGBA pixel.</typeparam>
     /// <param name="x">The sixteen red components.</param>
     /// <param name="y">The sixteen green components.</param>
     /// <param name="z">The sixteen blue components.</param>
     /// <param name="w">The sixteen alpha components.</param>
-    /// <param name="destination">The first of sixty-four destination float words.</param>
+    /// <param name="destination">The first of 64 writable floats. The address needs no vector alignment.</param>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    public static void Interleave4<TAlpha>(Vector512<float> x, Vector512<float> y, Vector512<float> z, Vector512<float> w, ref float destination)
-        where TAlpha : struct, PixelFormats.PixelOperations.IAlphaOperator
+    public static void Interleave4<TOperator>(Vector512<float> x, Vector512<float> y, Vector512<float> z, Vector512<float> w, ref float destination)
+        where TOperator : struct, IRgbaOperator
     {
-        // Group the component lanes for independent four-by-four transposes in each 128-bit group.
-        // This reverses Deinterleave4's final permutation; the transpose then produces consecutive complete colors.
-        // The four 128-bit lanes start with words 0/1/2/3. Subsequent words advance by four, so output registers stay in pixel order.
+        // Each 128-bit lane starts with pixel 0, 1, 2 or 3 and advances by four pixels.
+        // The transpose combines the four components of each pixel. Each output register now contains four consecutive pixels.
         Vector512<int> order = Vector512.Create(0, 4, 8, 12, 1, 5, 9, 13, 2, 6, 10, 14, 3, 7, 11, 15);
         x = Vector512.ShuffleNative(x, order);
         y = Vector512.ShuffleNative(y, order);
@@ -1123,12 +1145,12 @@ internal static partial class SimdUtils
         w = Vector512.ShuffleNative(w, order);
         Transpose4(x, y, z, w, out Vector512<float> row0, out Vector512<float> row1, out Vector512<float> row2, out Vector512<float> row3);
 
-        // Four stores cover exactly 64 float words. No padding is read or written at the end of a row.
-        // Each row holds four complete colors, so the alpha step applies to the rows in registers.
-        TAlpha.Apply(row0).StoreUnsafe(ref destination);
-        TAlpha.Apply(row1).StoreUnsafe(ref destination, 16U);
-        TAlpha.Apply(row2).StoreUnsafe(ref destination, 32U);
-        TAlpha.Apply(row3).StoreUnsafe(ref destination, 48U);
+        // Each register holds four complete pixels. The operator can read the alpha for each group of four floats.
+        // The four stores write exactly 64 floats. The final store needs no row padding.
+        TOperator.Apply(row0).StoreUnsafe(ref destination);
+        TOperator.Apply(row1).StoreUnsafe(ref destination, 16U);
+        TOperator.Apply(row2).StoreUnsafe(ref destination, 32U);
+        TOperator.Apply(row3).StoreUnsafe(ref destination, 48U);
     }
 
     /// <summary>
@@ -1300,12 +1322,11 @@ internal static partial class SimdUtils
         Vector128<float> z,
         out Vector128<float> resultX,
         out Vector128<float> resultY,
-        out Vector128<float> resultZ)
-    {
+        out Vector128<float> resultZ) =>
+
         // A fourth input of one adds the translation last. Its exact product preserves the affine
         // addition's rounding, signed zeros and infinities while all widths share the homogeneous core.
         Transform3(in matrix, x, y, z, Vector128.Create(1F), out resultX, out resultY, out resultZ);
-    }
 
     /// <summary>
     /// Transforms four homogeneous component registers to three outputs in argument order.
@@ -1365,12 +1386,11 @@ internal static partial class SimdUtils
         Vector256<float> z,
         out Vector256<float> resultX,
         out Vector256<float> resultY,
-        out Vector256<float> resultZ)
-    {
+        out Vector256<float> resultZ) =>
+
         // A fourth input of one adds the translation last. Its exact product preserves the affine
         // addition's rounding, signed zeros and infinities while all widths share the homogeneous core.
         Transform3(in matrix, x, y, z, Vector256.Create(1F), out resultX, out resultY, out resultZ);
-    }
 
     /// <summary>
     /// Transforms four homogeneous component registers to three outputs in argument order.
@@ -1430,12 +1450,11 @@ internal static partial class SimdUtils
         Vector512<float> z,
         out Vector512<float> resultX,
         out Vector512<float> resultY,
-        out Vector512<float> resultZ)
-    {
+        out Vector512<float> resultZ) =>
+
         // A fourth input of one adds the translation last. Its exact product preserves the affine
         // addition's rounding, signed zeros and infinities while all widths share the homogeneous core.
         Transform3(in matrix, x, y, z, Vector512.Create(1F), out resultX, out resultY, out resultZ);
-    }
 
     /// <summary>
     /// Transforms four homogeneous component registers to three outputs in argument order.

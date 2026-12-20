@@ -7,9 +7,8 @@ using SixLabors.ImageSharp.PixelFormats;
 namespace SixLabors.ImageSharp.Processing.Processors;
 
 /// <summary>
-/// The base class for all pixel specific cloning image processors.
-/// Allows the application of processing algorithms to the image.
-/// The image is cloned before operating upon and the buffers swapped upon completion.
+/// Provides a base class for processors that write the result to a separate image.
+/// The destination can have different dimensions from the source.
 /// </summary>
 /// <typeparam name="TPixel">The pixel format.</typeparam>
 public abstract class CloningImageProcessor<TPixel> : ICloningImageProcessor<TPixel>
@@ -39,54 +38,50 @@ public abstract class CloningImageProcessor<TPixel> : ICloningImageProcessor<TPi
     protected Rectangle SourceRectangle { get; }
 
     /// <summary>
-    /// Gets the <see cref="Configuration"/> instance to use when performing operations.
+    /// Gets the configuration for pixel calculations. It can differ from the configuration of the result image.
     /// </summary>
     protected Configuration Configuration { get; }
 
     /// <inheritdoc/>
-    Image<TPixel> ICloningImageProcessor<TPixel>.CloneAndExecute()
+    public Image<TPixel> CloneAndExecute(Configuration targetConfiguration)
     {
-        Image<TPixel> clone = this.CreateTarget();
-        this.CheckFrameCount(this.Source, clone);
-
-        this.BeforeImageApply(clone);
-
-        for (int i = 0; i < this.Source.Frames.Count; i++)
+        Image<TPixel> clone = this.CreateTarget(targetConfiguration);
+        try
         {
-            ImageFrame<TPixel> sourceFrame = this.Source.Frames[i];
-            ImageFrame<TPixel> clonedFrame = clone.Frames[i];
+            this.CheckFrameCount(this.Source, clone);
 
-            this.BeforeFrameApply(sourceFrame, clonedFrame);
-            this.OnFrameApply(sourceFrame, clonedFrame);
-            this.AfterFrameApply(sourceFrame, clonedFrame);
+            this.BeforeImageApply(clone);
+
+            for (int i = 0; i < this.Source.Frames.Count; i++)
+            {
+                ImageFrame<TPixel> sourceFrame = this.Source.Frames[i];
+                ImageFrame<TPixel> clonedFrame = clone.Frames[i];
+
+                this.BeforeFrameApply(sourceFrame, clonedFrame);
+                this.OnFrameApply(sourceFrame, clonedFrame);
+                this.AfterFrameApply(sourceFrame, clonedFrame);
+            }
+
+            this.AfterImageApply(clone);
+
+            return clone;
         }
-
-        this.AfterImageApply(clone);
-
-        return clone;
+        catch
+        {
+            // Ownership transfers to the caller only after all processor hooks succeed.
+            clone.Dispose();
+            throw;
+        }
     }
 
     /// <inheritdoc/>
     void IImageProcessor<TPixel>.Execute()
     {
-        // Create an interim clone of the source image to operate on.
-        // Doing this allows for the application of transforms that will alter
-        // the dimensions of the image.
-        Image<TPixel>? clone = default;
-        try
-        {
-            clone = ((ICloningImageProcessor<TPixel>)this).CloneAndExecute();
-
-            // We now need to move the pixel data/size data and any metadata from the clone to the source.
-            this.CheckFrameCount(this.Source, clone);
-            this.Source.SwapOrCopyPixelsBuffersFrom(clone);
-            this.Source.CopyMetadataFrom(clone);
-        }
-        finally
-        {
-            // Dispose of the clone now that we have swapped the pixel/size data.
-            clone?.Dispose();
-        }
+        // A transform can change the frame size. Release the temporary frames after the swap.
+        using Image<TPixel> clone = this.CloneAndExecute(this.Configuration);
+        this.CheckFrameCount(this.Source, clone);
+        this.Source.SwapOrCopyPixelsBuffersFrom(clone);
+        this.Source.CopyMetadataFrom(clone);
     }
 
     /// <inheritdoc/>
@@ -150,24 +145,42 @@ public abstract class CloningImageProcessor<TPixel> : ICloningImageProcessor<TPi
     {
     }
 
-    private Image<TPixel> CreateTarget()
+    /// <summary>
+    /// Creates the destination and copies the source metadata.
+    /// </summary>
+    /// <param name="targetConfiguration">The configuration for both the image and its frames.</param>
+    /// <returns>The empty destination image.</returns>
+    private Image<TPixel> CreateTarget(Configuration targetConfiguration)
     {
         Image<TPixel> source = this.Source;
         Size destinationSize = this.GetDestinationSize();
 
-        // We will always be creating the clone even for mutate because we may need to resize the canvas.
+        // If the canvas size changes, even an in-place operation needs new frames.
         ImageFrame<TPixel>[] destinationFrames = new ImageFrame<TPixel>[source.Frames.Count];
-        for (int i = 0; i < destinationFrames.Length; i++)
+        try
         {
-            destinationFrames[i] = new ImageFrame<TPixel>(
-                this.Configuration,
-                destinationSize.Width,
-                destinationSize.Height,
-                source.Frames[i].Metadata.DeepClone());
-        }
+            for (int i = 0; i < destinationFrames.Length; i++)
+            {
+                destinationFrames[i] = new ImageFrame<TPixel>(
+                    targetConfiguration,
+                    destinationSize.Width,
+                    destinationSize.Height,
+                    source.Frames[i].Metadata.DeepClone());
+            }
 
-        // Use the overload to prevent an extra frame being added.
-        return new Image<TPixel>(this.Configuration, source.Metadata.DeepClone(), destinationFrames);
+            // The array already contains the root frame. This constructor takes ownership of all frames.
+            return new Image<TPixel>(targetConfiguration, source.Metadata.DeepClone(), destinationFrames);
+        }
+        catch
+        {
+            // The image takes ownership only when its constructor succeeds.
+            foreach (ImageFrame<TPixel> frame in destinationFrames)
+            {
+                frame?.Dispose();
+            }
+
+            throw;
+        }
     }
 
     private void CheckFrameCount(Image<TPixel> a, Image<TPixel> b)

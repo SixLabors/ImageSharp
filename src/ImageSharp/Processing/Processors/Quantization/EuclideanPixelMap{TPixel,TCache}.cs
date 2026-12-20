@@ -42,7 +42,7 @@ internal sealed class EuclideanPixelMap<TPixel, TCache> : PixelMap<TPixel>
         this.Palette = palette;
         this.rgbaPalette = new Rgba32[palette.Length];
         this.cache = TCache.Create(configuration.MemoryAllocator);
-        PixelOperations<TPixel>.Instance.ToRgba32(configuration, this.Palette.Span, this.rgbaPalette);
+        PixelOperations<TPixel>.Instance.To(configuration, this.Palette.Span, this.rgbaPalette);
     }
 
     /// <inheritdoc/>
@@ -50,7 +50,7 @@ internal sealed class EuclideanPixelMap<TPixel, TCache> : PixelMap<TPixel>
     public override int GetClosestColor(TPixel color, out TPixel match)
     {
         ref TPixel paletteRef = ref MemoryMarshal.GetReference(this.Palette.Span);
-        Rgba32 rgba = color.ToRgba32();
+        Rgba32 rgba = PixelOperations<TPixel>.Instance.To<Rgba32>(this.configuration, color);
 
         if (this.cache.TryGetValue(rgba, out short index))
         {
@@ -66,7 +66,7 @@ internal sealed class EuclideanPixelMap<TPixel, TCache> : PixelMap<TPixel>
     {
         this.Palette = palette;
         this.rgbaPalette = new Rgba32[palette.Length];
-        PixelOperations<TPixel>.Instance.ToRgba32(this.configuration, this.Palette.Span, this.rgbaPalette);
+        PixelOperations<TPixel>.Instance.To(this.configuration, this.Palette.Span, this.rgbaPalette);
         this.cache.Clear();
     }
 

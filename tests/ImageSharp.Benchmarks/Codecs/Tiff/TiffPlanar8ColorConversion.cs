@@ -84,12 +84,14 @@ public class TiffPlanar8ColorConversion
         Span<byte> red = this.rgbPlanes[0].GetSpan();
         Span<byte> green = this.rgbPlanes[1].GetSpan();
         Span<byte> blue = this.rgbPlanes[2].GetSpan();
+        Configuration configuration = this.rgbDestination.Configuration;
         Span<RgbaVector> row = this.rgbDestination.Frames.RootFrame.PixelBuffer.DangerousGetRowSpan(0);
 
         for (int x = 0; x < Length; x++)
         {
             // Each plane contributes one unsigned byte; 255 maps its channel to full intensity.
-            row[x] = RgbaVector.FromUnassociatedScaledVector4(new Vector4(red[x] / 255F, green[x] / 255F, blue[x] / 255F, 1F));
+            row[x] = PixelOperations<RgbaVector>.Instance.FromVector4WithoutCompanding(
+                configuration, new Vector4(red[x] / 255F, green[x] / 255F, blue[x] / 255F, 1F), PixelVectorRepresentation.UnassociatedNormalized);
         }
 
         return row[^1];
@@ -119,12 +121,14 @@ public class TiffPlanar8ColorConversion
         Span<byte> green = this.rgbaPlanes[1].GetSpan();
         Span<byte> blue = this.rgbaPlanes[2].GetSpan();
         Span<byte> alpha = this.rgbaPlanes[3].GetSpan();
+        Configuration configuration = this.rgbaDestination.Configuration;
         Span<RgbaVector> row = this.rgbaDestination.Frames.RootFrame.PixelBuffer.DangerousGetRowSpan(0);
 
         for (int x = 0; x < Length; x++)
         {
             // Divide straight-alpha RGB and alpha codes by 255, as the bulk decoder does.
-            row[x] = RgbaVector.FromUnassociatedScaledVector4(new Vector4(red[x] / 255F, green[x] / 255F, blue[x] / 255F, alpha[x] / 255F));
+            row[x] = PixelOperations<RgbaVector>.Instance.FromVector4WithoutCompanding(
+                configuration, new Vector4(red[x] / 255F, green[x] / 255F, blue[x] / 255F, alpha[x] / 255F), PixelVectorRepresentation.UnassociatedNormalized);
         }
 
         return row[^1];

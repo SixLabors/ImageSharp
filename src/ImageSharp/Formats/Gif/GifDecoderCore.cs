@@ -635,7 +635,7 @@ internal sealed class GifDecoderCore : ImageDecoderCore
         // In that mode, the frame keeps its decoded rows. The LZW decoder stops at the end of the data and leaves
         // a block terminator in the stream. SkipBlock below then reads the remaining sub-blocks and the terminator.
         // Thus, the next block stays readable.
-        this.ReadFrameColors(stream, ref image, ref previousFrame, ref previousDisposalMode, colors, backgroundColor.ToPixel<TPixel>());
+        this.ReadFrameColors(stream, ref image, ref previousFrame, ref previousDisposalMode, colors, backgroundColor.ToPixel<TPixel>(this.configuration));
 
         // Update from newly decoded frame.
         FrameDisposalMode disposalMethod = this.graphicsControlExtension.DisposalMethod;
@@ -670,7 +670,7 @@ internal sealed class GifDecoderCore : ImageDecoderCore
         // The global table was read before the ICC extension; metadata and frames share this converted array.
         if (this.colorProfileConverter is not null && this.globalColorTable is not null)
         {
-            this.colorProfileConverter.Convert<TPixel>(this.globalColorTable);
+            this.colorProfileConverter.Convert<TPixel>(this.configuration, this.globalColorTable);
 
             if (this.backgroundColorIndex < this.globalColorTable.Length)
             {
@@ -712,7 +712,7 @@ internal sealed class GifDecoderCore : ImageDecoderCore
 
         if (this.colorProfileConverter is not null)
         {
-            this.colorProfileConverter.Convert<TPixel>(colorTable);
+            this.colorProfileConverter.Convert<TPixel>(this.configuration, colorTable);
         }
 
         return colorTable;
@@ -830,6 +830,11 @@ internal sealed class GifDecoderCore : ImageDecoderCore
         // Its image data is then left to the caller, which skips the remaining data sub-blocks.
         if (descriptorTop < imageHeight && descriptorLeft < imageWidth)
         {
+            // Convert the palette once. Each decoded index then selects a pixel in the destination format.
+            using IMemoryOwner<TPixel> paletteOwner = this.memoryAllocator.Allocate<TPixel>(colorTable.Length);
+            Span<TPixel> palette = paletteOwner.GetSpan()[..colorTable.Length];
+            Color.ToPixel(colorTable, palette, this.configuration);
+
             using LzwDecoder lzwDecoder = new(this.configuration.MemoryAllocator, stream, minCodeSize, this.Options.SegmentIntegrityHandling);
 
             for (int y = descriptorTop; y < descriptorBottom; y++)
@@ -917,7 +922,7 @@ internal sealed class GifDecoderCore : ImageDecoderCore
                             index = Math.Clamp(index, 0, colorTableMaxIdx);
                         }
 
-                        row[x] = colorTable[index].ToPixel<TPixel>();
+                        row[x] = palette[index];
                     }
                 }
                 else
@@ -934,7 +939,7 @@ internal sealed class GifDecoderCore : ImageDecoderCore
                             continue;
                         }
 
-                        row[x] = colorTable[index].ToPixel<TPixel>();
+                        row[x] = palette[index];
                     }
                 }
             }

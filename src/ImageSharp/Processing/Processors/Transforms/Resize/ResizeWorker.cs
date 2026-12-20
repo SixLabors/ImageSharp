@@ -5,7 +5,6 @@ using System.Buffers;
 using System.Numerics;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
-using SixLabors.ImageSharp.ColorProfiles.Companding;
 using SixLabors.ImageSharp.Memory;
 using SixLabors.ImageSharp.PixelFormats;
 
@@ -32,11 +31,8 @@ internal sealed class ResizeWorker<TPixel> : IDisposable
 
     private readonly Configuration configuration;
 
-    private readonly bool premultiply;
-
+    private readonly PixelVectorRepresentation representation;
     private readonly bool compand;
-
-    private readonly PixelColorRange colorRange;
 
     private readonly ResizeKernelMap horizontalKernelMap;
 
@@ -76,10 +72,10 @@ internal sealed class ResizeWorker<TPixel> : IDisposable
     /// <summary>
     /// Initializes a new instance of the <see cref="ResizeWorker{TPixel}"/> class.
     /// </summary>
-    /// <param name="configuration">The configuration used for memory allocation.</param>
+    /// <param name="configuration">The configuration for pixel conversion and memory allocation.</param>
     /// <param name="source">The source pixel region.</param>
-    /// <param name="compand">Whether to interpolate RGB in linear light by expanding and recompressing the sRGB transfer function.</param>
     /// <param name="premultiplyAlpha">Whether to interpolate color components with associated alpha.</param>
+    /// <param name="compand">Whether to interpolate in linear RGB.</param>
     /// <param name="horizontalKernelMap">The horizontal resampling kernels.</param>
     /// <param name="verticalKernelMap">The vertical resampling kernels.</param>
     /// <param name="targetWorkingRect">The target rectangle processed by this worker.</param>
@@ -87,8 +83,8 @@ internal sealed class ResizeWorker<TPixel> : IDisposable
     public ResizeWorker(
         Configuration configuration,
         Buffer2DRegion<TPixel> source,
-        bool compand,
         bool premultiplyAlpha,
+        bool compand,
         ResizeKernelMap horizontalKernelMap,
         ResizeKernelMap verticalKernelMap,
         Rectangle targetWorkingRect,
@@ -99,8 +95,12 @@ internal sealed class ResizeWorker<TPixel> : IDisposable
         this.sourceRectangle = source.Bounds;
         this.compand = compand;
 
-        this.colorRange = compand ? TPixel.GetPixelTypeInfo().ColorRange : default;
-        this.premultiply = premultiplyAlpha;
+        // Both filter passes use the same alpha representation. With associated RGB, transparent samples
+        // contribute no color to neighboring pixels. The final conversion restores the destination representation.
+        this.representation = premultiplyAlpha
+            ? PixelVectorRepresentation.AssociatedNormalized
+            : PixelVectorRepresentation.UnassociatedNormalized;
+
         this.horizontalKernelMap = horizontalKernelMap;
         this.verticalKernelMap = verticalKernelMap;
         this.targetWorkingRect = targetWorkingRect;
@@ -176,8 +176,8 @@ internal sealed class ResizeWorker<TPixel> : IDisposable
     /// <param name="verticalKernelMap">The vertical kernels.</param>
     /// <param name="targetWorkingRect">The target rectangle after clipping.</param>
     /// <param name="targetOrigin">The target origin before clipping.</param>
-    /// <param name="compand">Whether to interpolate in linear light.</param>
     /// <param name="premultiplyAlpha">Whether to interpolate in associated alpha.</param>
+    /// <param name="compand">Whether to interpolate in linear RGB.</param>
     /// <param name="optional">Whether the caller can sample without the worker if its allocation fails.</param>
     /// <returns>True if the worker resamples the destination. False if the optional worker cannot allocate its buffers.</returns>
     /// <remarks>
@@ -192,8 +192,8 @@ internal sealed class ResizeWorker<TPixel> : IDisposable
         ResizeKernelMap verticalKernelMap,
         Rectangle targetWorkingRect,
         Point targetOrigin,
-        bool compand,
         bool premultiplyAlpha,
+        bool compand,
         bool optional = false)
     {
         // The worker converts source rows once and keeps their horizontal pass in a
@@ -204,8 +204,8 @@ internal sealed class ResizeWorker<TPixel> : IDisposable
             worker = new(
                 configuration,
                 source,
-                compand,
                 premultiplyAlpha,
+                compand,
                 horizontalKernelMap,
                 verticalKernelMap,
                 targetWorkingRect,
@@ -298,25 +298,7 @@ internal sealed class ResizeWorker<TPixel> : IDisposable
                 ref tempRowBase);
 
             Span<TPixel> targetRowSpan = destination.DangerousGetRowSpan(y).Slice(left, width);
-            if (this.compand)
-            {
-                // The resampler stores associated vectors only when requested; companding needs straight color first.
-                if (this.premultiply)
-                {
-                    Numerics.UnPremultiply(tempColSpan);
-                }
-
-                SRgbCompanding.Compress(tempColSpan, this.colorRange);
-                PixelOperations<TPixel>.Instance.FromUnassociatedScaledVector4Destructive(this.configuration, tempColSpan, targetRowSpan);
-            }
-            else if (this.premultiply)
-            {
-                PixelOperations<TPixel>.Instance.FromAssociatedScaledVector4Destructive(this.configuration, tempColSpan, targetRowSpan);
-            }
-            else
-            {
-                PixelOperations<TPixel>.Instance.FromUnassociatedScaledVector4Destructive(this.configuration, tempColSpan, targetRowSpan);
-            }
+            PixelOperations<TPixel>.Instance.FromVector4Core(this.configuration, tempColSpan, targetRowSpan, this.representation, this.compand);
         }
     }
 
@@ -397,32 +379,13 @@ internal sealed class ResizeWorker<TPixel> : IDisposable
     }
 
     /// <summary>
-    /// Converts one source row to scaled vectors in the representation of the resize: straight or associated alpha,
-    /// and companded to linear light if requested.
+    /// Converts one source row to the normalized vectors selected for the resize.
     /// </summary>
     /// <param name="y">The source row, relative to the source region.</param>
     /// <param name="destination">The vectors, one for each source pixel.</param>
     private void ConvertSourceRow(int y, Span<Vector4> destination)
     {
         Span<TPixel> sourceRow = this.source.DangerousGetRowSpan(y);
-        if (this.compand)
-        {
-            PixelOperations<TPixel>.Instance.ToUnassociatedScaledVector4(this.configuration, sourceRow, destination);
-            SRgbCompanding.Expand(destination, this.colorRange);
-
-            // Interpolate in associated alpha only after expanding the straight color values.
-            if (this.premultiply)
-            {
-                Numerics.Premultiply(destination);
-            }
-        }
-        else if (this.premultiply)
-        {
-            PixelOperations<TPixel>.Instance.ToAssociatedScaledVector4(this.configuration, sourceRow, destination);
-        }
-        else
-        {
-            PixelOperations<TPixel>.Instance.ToUnassociatedScaledVector4(this.configuration, sourceRow, destination);
-        }
+        PixelOperations<TPixel>.Instance.ToVector4Core(this.configuration, sourceRow, destination, this.representation, this.compand);
     }
 }

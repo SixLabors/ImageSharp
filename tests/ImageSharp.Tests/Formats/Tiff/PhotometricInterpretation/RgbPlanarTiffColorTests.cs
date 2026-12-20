@@ -341,7 +341,7 @@ public class RgbPlanarTiffColorTests : PhotometricInterpretationTestBase
         for (int i = 0; i < length; i++)
         {
             Vector4 expected = new(redSamples[i] / 255F, greenSamples[i] / 255F, blueSamples[i] / 255F, 1F);
-            Assert.Equal(expected, image[i, 0].ToScaledVector4());
+            Assert.Equal(expected, PixelOperations<RgbaVector>.Instance.ToVector4(Configuration.Default, image[i, 0], PixelVectorRepresentation.Normalized));
         }
     }
 }

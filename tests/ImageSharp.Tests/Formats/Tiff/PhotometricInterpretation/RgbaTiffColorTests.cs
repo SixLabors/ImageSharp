@@ -3,6 +3,7 @@
 
 using System.Buffers.Binary;
 using SixLabors.ImageSharp.Formats.Tiff;
+using SixLabors.ImageSharp.Formats.Tiff.ColorConverters;
 using SixLabors.ImageSharp.Formats.Tiff.Readers;
 using SixLabors.ImageSharp.PixelFormats;
 using SixLabors.ImageSharp.Tests.Common;
@@ -52,6 +53,83 @@ public class RgbaTiffColorTests : PhotometricInterpretationTestBase
 
         // The decoder receives straight TIFF channels, while Rgba32P stores RGB multiplied by its quantized alpha byte.
         Assert.Equal(new Rgba32P(64, 32, 16, 128), image[0, 0]);
+    }
+
+    /// <summary>
+    /// Checks straight color recovery for transparent, translucent and opaque TIFF samples.
+    /// </summary>
+    [Theory]
+    [InlineData(0, 0, 0, 0, 0, 0, 0, 0)]
+    [InlineData(42, 84, 128, 0, 0, 0, 0, 0)]
+    [InlineData(65535, 65535, 65535, 0, 0, 0, 0, 0)]
+    [InlineData(65535, 65535, 65535, 65535, 65535, 65535, 65535, 65535)]
+    [InlineData(32767, 0, 0, 65535, 32767, 0, 0, 65535)]
+    [InlineData(0, 32767, 0, 65535, 0, 32767, 0, 65535)]
+    [InlineData(0, 0, 32767, 65535, 0, 0, 32767, 65535)]
+    [InlineData(32766, 0, 0, 32766, 65535, 0, 0, 32766)] // Red, 50% Alpha
+    [InlineData(0, 32766, 0, 32766, 0, 65535, 0, 32766)] // Green, 50% Alpha
+    [InlineData(0, 0, 32766, 32766, 0, 0, 65535, 32766)] // Blue, 50% Alpha
+
+    // 8191 * 65535 / 16383 is just below 32765.5. Round once to the nearest 16-bit code.
+    [InlineData(8191, 0, 0, 16383, 32765, 0, 0, 16383)] // Red, 25% Alpha
+    [InlineData(0, 8191, 0, 16383, 0, 32765, 0, 16383)] // Green, 25% Alpha
+    [InlineData(0, 0, 8191, 16383, 0, 0, 32765, 16383)] // Blue, 25% Alpha
+    [InlineData(8191, 0, 0, 0, 0, 0, 0, 0)] // Red, 0% Alpha
+    [InlineData(0, 8191, 0, 0, 0, 0, 0, 0)] // Green, 0% Alpha
+    [InlineData(0, 0, 8191, 0, 0, 0, 0, 0)] // Blue, 0% Alpha
+    public void DecodeAssociatedRgba16_ReturnsStraightComponents(
+        ushort r,
+        ushort g,
+        ushort b,
+        ushort a,
+        ushort expectedR,
+        ushort expectedG,
+        ushort expectedB,
+        ushort expectedA)
+    {
+        byte[] data = new byte[8];
+        BinaryPrimitives.WriteUInt16LittleEndian(data, r);
+        BinaryPrimitives.WriteUInt16LittleEndian(data.AsSpan(2), g);
+        BinaryPrimitives.WriteUInt16LittleEndian(data.AsSpan(4), b);
+        BinaryPrimitives.WriteUInt16LittleEndian(data.AsSpan(6), a);
+
+        using Image<Rgba64> image = new(1, 1);
+        using TiffRgba64LittleEndianDecoder<Rgba64> decoder = new(Configuration.Default, true);
+        decoder.Decode(data, image.Frames.RootFrame.PixelBuffer, 0, 0, 1, 1);
+
+        Assert.Equal(new Rgba64(expectedR, expectedG, expectedB, expectedA), image[0, 0]);
+    }
+
+    /// <summary>
+    /// Checks that zero alpha clears stored RGB for both straight and associated output.
+    /// </summary>
+    [Theory]
+    [InlineData(24)]
+    [InlineData(32)]
+    public void DecodeAssociatedWideRgba_WithZeroAlpha_ClearsColor(int bits)
+    {
+        // Each big-endian input contains nonzero RGB followed by a zero alpha sample.
+        byte[] data = bits == 24
+            ? [0x12, 0x34, 0x56, 0x65, 0x43, 0x21, 0xAB, 0xCD, 0xEF, 0, 0, 0]
+            : [0x12, 0x34, 0x56, 0x78, 0x65, 0x43, 0x21, 0xAB, 0xAB, 0xCD, 0xEF, 0x12, 0, 0, 0, 0];
+
+        Assert.Equal(default, Decode<Rgba64>(bits, data));
+        Assert.Equal(default, Decode<Rgba32P>(bits, data));
+
+        static TPixel Decode<TPixel>(int bits, byte[] data)
+            where TPixel : unmanaged, IPixel<TPixel>
+        {
+            using Image<TPixel> image = new(1, 1);
+            using TiffBaseColorDecoder<TPixel> decoder = bits == 24
+                ? new TiffColorDecoder<TPixel, TiffRgba24Source, TiffRgbaOperator>(
+                    Configuration.Default,
+                    new TiffRgba24Source(isBigEndian: true, planar: false),
+                    new TiffRgbaOperator(1F / 0xFFFFFF, associated: true))
+                : new TiffRgba32PackedDecoder<TPixel>(Configuration.Default, isBigEndian: true, associated: true);
+
+            decoder.Decode(data, image.Frames.RootFrame.PixelBuffer, 0, 0, 1, 1);
+            return image[0, 0];
+        }
     }
 
     [Theory]

@@ -86,7 +86,7 @@ public struct HexadecatreeQuantizer<TPixel> : IQuantizer<TPixel>
     public readonly void AddPaletteColors(in Buffer2DRegion<TPixel> pixelRegion)
     {
         PixelRowDelegate pixelRowDelegate = new(this.tree);
-        QuantizerUtilities.AddPaletteColors<HexadecatreeQuantizer<TPixel>, TPixel, Rgba32, PixelRowDelegate>(
+        QuantizerUtilities.AddPaletteColors(
             ref Unsafe.AsRef(in this),
             in pixelRegion,
             in pixelRowDelegate);
@@ -162,7 +162,7 @@ public struct HexadecatreeQuantizer<TPixel> : IQuantizer<TPixel>
         public PixelRowDelegate(Hexadecatree tree) => this.tree = tree;
 
         /// <inheritdoc/>
-        public void Invoke(ReadOnlySpan<Rgba32> row, int rowIndex) => this.tree.AddColors(row);
+        public void Invoke(ReadOnlySpan<Rgba32> row, ReadOnlySpan<Vector4> linear) => this.tree.AddColors(row, linear);
     }
 
     /// <summary>
@@ -207,6 +207,11 @@ public struct HexadecatreeQuantizer<TPixel> : IQuantizer<TPixel>
         private readonly Stack<short> freeIndices = new();
 
         /// <summary>
+        /// The caller's configuration for palette conversion and lookup.
+        /// </summary>
+        private readonly Configuration configuration;
+
+        /// <summary>
         /// Initializes a new instance of the <see cref="Hexadecatree"/> class.
         /// </summary>
         /// <param name="configuration">The configuration that provides the backing memory allocator.</param>
@@ -219,6 +224,7 @@ public struct HexadecatreeQuantizer<TPixel> : IQuantizer<TPixel>
             int maxColors,
             float transparencyThreshold)
         {
+            this.configuration = configuration;
             this.maxColorBits = maxColorBits;
             this.maxColors = maxColors;
             this.transparencyThreshold255 = transparencyThreshold * 255F;
@@ -251,14 +257,18 @@ public struct HexadecatreeQuantizer<TPixel> : IQuantizer<TPixel>
         internal Span<Node> Nodes => this.nodesOwner.Memory.Span;
 
         /// <summary>
-        /// Adds a row of colors to the tree.
+        /// Adds a block of palette samples to the tree.
         /// </summary>
-        /// <param name="row">The colors to accumulate.</param>
-        public void AddColors(ReadOnlySpan<Rgba32> row)
+        /// <param name="row">The encoded RGBA keys that select the leaves.</param>
+        /// <param name="linear">One straight linear color per key, or an empty span to use the encoded colors.</param>
+        public void AddColors(ReadOnlySpan<Rgba32> row, ReadOnlySpan<Vector4> linear)
         {
             for (int x = 0; x < row.Length; x++)
             {
-                this.AddColor(row[x]);
+                // Use the stored color to find the leaf. Keep fractional linear samples until the leaf is averaged.
+                Rgba32 color = row[x];
+                Vector4 sample = QuantizerUtilities.GetPaletteSample(color, linear, x);
+                this.AddColor(color, sample);
             }
         }
 
@@ -266,7 +276,8 @@ public struct HexadecatreeQuantizer<TPixel> : IQuantizer<TPixel>
         /// Adds a single color sample to the tree.
         /// </summary>
         /// <param name="color">The color to accumulate.</param>
-        private void AddColor(Rgba32 color)
+        /// <param name="sample">The components to add to the leaf, in the range 0 to 255.</param>
+        private void AddColor(Rgba32 color, Vector4 sample)
         {
             // Once the node arena is full and there are no recycled slots available, keep collapsing
             // reducible leaves until the tree is small enough to make forward progress again.
@@ -285,17 +296,17 @@ public struct HexadecatreeQuantizer<TPixel> : IQuantizer<TPixel>
                 if (this.previousNode == -1)
                 {
                     this.previousColor = color;
-                    Node.AddColor(this.rootIndex, color, this.maxColorBits, 0, this);
+                    Node.AddColor(this.rootIndex, color, sample, this.maxColorBits, 0, this);
                 }
                 else
                 {
-                    Node.Increment(this.previousNode, color, this);
+                    Node.Increment(this.previousNode, sample, this);
                 }
             }
             else
             {
                 this.previousColor = color;
-                Node.AddColor(this.rootIndex, color, this.maxColorBits, 0, this);
+                Node.AddColor(this.rootIndex, color, sample, this.maxColorBits, 0, this);
             }
         }
 
@@ -322,7 +333,7 @@ public struct HexadecatreeQuantizer<TPixel> : IQuantizer<TPixel>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public int GetPaletteIndex(TPixel color)
         {
-            Rgba32 rgba = color.ToRgba32();
+            Rgba32 rgba = PixelOperations<TPixel>.Instance.To<Rgba32>(this.configuration, color);
             int luminance = ColorNumerics.Get8BitBT709Luminance(rgba.R, rgba.G, rgba.B);
             ReadOnlySpan<Node> nodes = this.Nodes;
             return nodes[this.rootIndex].GetPaletteIndex(rgba, luminance, 0, nodes);
@@ -398,10 +409,12 @@ public struct HexadecatreeQuantizer<TPixel> : IQuantizer<TPixel>
         {
             public bool Leaf;
             public long PixelCount;
-            public long Red;
-            public long Green;
-            public long Blue;
-            public long Alpha;
+
+            // Double preserves fractional linear values and exact byte sums in the same storage as long.
+            public double Red;
+            public double Green;
+            public double Blue;
+            public double Alpha;
             public short PaletteIndex;
             public short NextReducibleIndex;
             private InlineArray16<short> children;
@@ -448,11 +461,12 @@ public struct HexadecatreeQuantizer<TPixel> : IQuantizer<TPixel>
             /// Descends the tree for the supplied color, allocating nodes as needed until a leaf is reached.
             /// </summary>
             /// <param name="nodeIndex">The current node index.</param>
-            /// <param name="color">The color being accumulated.</param>
+            /// <param name="color">The key used to select the leaf.</param>
+            /// <param name="sample">The components to add to the leaf.</param>
             /// <param name="colorBits">The maximum tree depth.</param>
             /// <param name="level">The current depth.</param>
             /// <param name="tree">The owning tree.</param>
-            public static void AddColor(int nodeIndex, Rgba32 color, int colorBits, int level, Hexadecatree tree)
+            public static void AddColor(int nodeIndex, Rgba32 color, Vector4 sample, int colorBits, int level, Hexadecatree tree)
             {
                 // The arena never grows and the brightness estimate does not depend on the level,
                 // so both are resolved once for the whole descent.
@@ -465,7 +479,7 @@ public struct HexadecatreeQuantizer<TPixel> : IQuantizer<TPixel>
                     ref Node node = ref nodes[nodeIndex];
                     if (node.Leaf)
                     {
-                        Increment(nodeIndex, color, tree);
+                        Increment(nodeIndex, sample, tree);
                         tree.TrackPrevious(nodeIndex);
                         return;
                     }
@@ -481,7 +495,7 @@ public struct HexadecatreeQuantizer<TPixel> : IQuantizer<TPixel>
                         {
                             // If the arena is exhausted and no node can be reclaimed yet, fall back to
                             // accumulating into the current node instead of failing the insert outright.
-                            Increment(nodeIndex, color, tree);
+                            Increment(nodeIndex, sample, tree);
                             tree.TrackPrevious(nodeIndex);
                             return;
                         }
@@ -500,16 +514,16 @@ public struct HexadecatreeQuantizer<TPixel> : IQuantizer<TPixel>
             /// Adds the supplied color sample to an existing node's running sums.
             /// </summary>
             /// <param name="nodeIndex">The node index to update.</param>
-            /// <param name="color">The color sample being accumulated.</param>
+            /// <param name="sample">The color sample being accumulated.</param>
             /// <param name="tree">The owning tree.</param>
-            public static void Increment(int nodeIndex, Rgba32 color, Hexadecatree tree)
+            public static void Increment(int nodeIndex, Vector4 sample, Hexadecatree tree)
             {
                 ref Node node = ref tree.Nodes[nodeIndex];
                 node.PixelCount++;
-                node.Red += color.R;
-                node.Green += color.G;
-                node.Blue += color.B;
-                node.Alpha += color.A;
+                node.Red += sample.X;
+                node.Green += sample.Y;
+                node.Blue += sample.Z;
+                node.Alpha += sample.W;
             }
 
             /// <summary>
@@ -527,10 +541,10 @@ public struct HexadecatreeQuantizer<TPixel> : IQuantizer<TPixel>
                 // Allocation fallback can accumulate samples on an interior node. Seed the merge
                 // with this node's own sums so reduction preserves those samples with its children.
                 long pixelCount = this.PixelCount;
-                long sumRed = this.Red;
-                long sumGreen = this.Green;
-                long sumBlue = this.Blue;
-                long sumAlpha = this.Alpha;
+                double sumRed = this.Red;
+                double sumGreen = this.Green;
+                double sumBlue = this.Blue;
+                double sumAlpha = this.Alpha;
                 Span<short> children = this.Children;
 
                 for (int i = 0; i < children.Length; i++)
@@ -579,19 +593,30 @@ public struct HexadecatreeQuantizer<TPixel> : IQuantizer<TPixel>
             {
                 if (this.Leaf)
                 {
-                    Vector4 sum = new(this.Red, this.Green, this.Blue, this.Alpha);
-                    Vector4 offset = new(this.PixelCount >> 1);
-                    Vector4 vector = Vector4.Clamp(
-                        (sum + offset) / this.PixelCount,
-                        Vector4.Zero,
-                        new Vector4(255));
+                    Vector4 sum = new((float)this.Red, (float)this.Green, (float)this.Blue, (float)this.Alpha);
 
-                    if (vector.W < tree.transparencyThreshold255)
+                    // The half-count offset rounds byte averages before the cast discards the fraction.
+                    // Alpha always uses this rule. Linear RGB keeps its fraction until the conversion to sRGB.
+                    bool compand = tree.configuration.Compand;
+                    float halfCount = this.PixelCount >> 1;
+                    Vector4 offset = compand ? new Vector4(0F, 0F, 0F, halfCount) : new Vector4(halfCount);
+                    Vector4 mean = Vector4.Clamp((sum + offset) / this.PixelCount, Vector4.Zero, new Vector4(byte.MaxValue));
+                    if (mean.W < tree.transparencyThreshold255)
                     {
-                        vector = Vector4.Zero;
+                        mean = Vector4.Zero;
                     }
 
-                    palette[paletteIndex] = TPixel.FromRgba32(new Rgba32((byte)vector.X, (byte)vector.Y, (byte)vector.Z, (byte)vector.W));
+                    // The palette uses byte alpha in both color spaces. The conversion from Rgba32 to a wider
+                    // integer format can then repeat the alpha byte without a second floating-point conversion.
+                    mean.W = (byte)mean.W;
+                    Rgba32 color = compand
+                        ? PixelOperations<Rgba32>.Instance.FromVector4(
+                            tree.configuration,
+                            mean / byte.MaxValue,
+                            PixelVectorRepresentation.UnassociatedNormalized)
+                        : new Rgba32((byte)mean.X, (byte)mean.Y, (byte)mean.Z, (byte)mean.W);
+
+                    palette[paletteIndex] = PixelOperations<TPixel>.Instance.From(tree.configuration, color);
                     this.PaletteIndex = paletteIndex++;
                 }
                 else

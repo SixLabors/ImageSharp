@@ -5,6 +5,7 @@ using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using System.Runtime.Intrinsics;
 using System.Runtime.Intrinsics.X86;
+using SixLabors.ImageSharp.Common.Helpers.Shuffle;
 using SixLabors.ImageSharp.PixelFormats;
 
 namespace SixLabors.ImageSharp.Formats.Png;
@@ -61,7 +62,7 @@ internal static class PngCgbiProcessor
         {
             // No alpha channel, so just swap R and B using built in SIMD-optimized pixel operations.
             Span<Rgb24> target = MemoryMarshal.Cast<byte, Rgb24>(scanline);
-            PixelOperations<Rgb24>.Instance.FromBgr24Bytes(configuration, scanline, target, target.Length);
+            PixelOperations<Rgb24>.Instance.From(configuration, MemoryMarshal.Cast<byte, Bgr24>(scanline)[..target.Length], target);
         }
     }
 

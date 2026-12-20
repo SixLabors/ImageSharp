@@ -210,7 +210,12 @@ public class MagickReferenceDecoder : ImageDecoder
                     }
 
                     // Magick supplies straight RGB. This packer applies TPixel's alpha representation, numeric range and precision.
-                    pixelOperations.FromUnassociatedScaledVector4Destructive(configuration, row, buffer.DangerousGetRowSpan(y));
+                    pixelOperations.FromVector4WithoutCompanding(
+                        configuration,
+                        row,
+                        buffer.DangerousGetRowSpan(y),
+                        PixelVectorRepresentation.UnassociatedNormalized);
+
                     samples = samples[rowLength..];
                 }
             }
@@ -273,7 +278,7 @@ public class MagickReferenceDecoder : ImageDecoder
         for (int y = 0; y < destinationGroup.Height; y++)
         {
             Span<TPixel> destBuffer = destinationGroup.DangerousGetRowSpan(y);
-            PixelOperations<TPixel>.Instance.FromRgba32(
+            PixelOperations<TPixel>.Instance.From(
                 configuration,
                 sourcePixels[..destBuffer.Length],
                 destBuffer);
@@ -291,11 +296,10 @@ public class MagickReferenceDecoder : ImageDecoder
         for (int y = 0; y < destinationGroup.Height; y++)
         {
             Span<TPixel> destBuffer = destinationGroup.DangerousGetRowSpan(y);
-            PixelOperations<TPixel>.Instance.FromRgba64Bytes(
+            PixelOperations<TPixel>.Instance.From(
                 configuration,
-                rgbaBytes,
-                destBuffer,
-                destBuffer.Length);
+                MemoryMarshal.Cast<byte, Rgba64>(rgbaBytes)[..destBuffer.Length],
+                destBuffer);
 
             rgbaBytes = rgbaBytes[(destBuffer.Length * 8)..];
         }

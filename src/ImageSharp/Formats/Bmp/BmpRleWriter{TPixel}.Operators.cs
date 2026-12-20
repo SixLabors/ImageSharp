@@ -30,14 +30,14 @@ internal ref partial struct BmpRleWriter<TPixel>
         /// <returns>
         /// <see langword="true"/> if the data has the color of the run. <see langword="false"/> if the data ends before the color.
         /// </returns>
-        bool WriteEncoded(ref BmpRleReader reader, ref BmpRleWriter<TPixel> writer, int count, int value);
+        public bool WriteEncoded(ref BmpRleReader reader, ref BmpRleWriter<TPixel> writer, int count, int value);
 
         /// <summary>
         /// Gets the byte count of an absolute run, without the padding byte.
         /// </summary>
         /// <param name="count">The pixel count, 3 to 255.</param>
         /// <returns>The byte count.</returns>
-        int GetAbsoluteByteCount(int count);
+        public int GetAbsoluteByteCount(int count);
 
         /// <summary>
         /// Writes an absolute run.
@@ -45,7 +45,7 @@ internal ref partial struct BmpRleWriter<TPixel>
         /// <param name="writer">The writer.</param>
         /// <param name="data">The run data. It has <see cref="GetAbsoluteByteCount(int)"/> bytes.</param>
         /// <param name="count">The pixel count, 3 to 255.</param>
-        void WriteAbsolute(ref BmpRleWriter<TPixel> writer, scoped ReadOnlySpan<byte> data, int count);
+        public void WriteAbsolute(ref BmpRleWriter<TPixel> writer, scoped ReadOnlySpan<byte> data, int count);
     }
 
     /// <summary>
@@ -138,7 +138,10 @@ internal ref partial struct BmpRleWriter<TPixel>
                 return false;
             }
 
-            writer.Fill(TPixel.FromBgr24(new Bgr24(greenRed[1], greenRed[0], (byte)value)), count);
+            writer.Fill(
+                PixelOperations<TPixel>.Instance.From(this.configuration, new Bgr24(greenRed[1], greenRed[0], (byte)value)),
+                count);
+
             return true;
         }
 

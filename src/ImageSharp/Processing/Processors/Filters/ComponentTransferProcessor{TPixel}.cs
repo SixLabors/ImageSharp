@@ -124,7 +124,7 @@ internal sealed class ComponentTransferProcessor<TPixel> : ImageProcessor<TPixel
             PixelOperations<TPixel> pixelOperations = PixelOperations<TPixel>.Instance;
 
             // Component transfer operates on straight RGBA channels, so associated storage is unassociated first.
-            pixelOperations.ToUnassociatedScaledVector4(this.configuration, rowSpan, pixels);
+            pixelOperations.ToVector4(this.configuration, rowSpan, pixels, PixelVectorRepresentation.UnassociatedNormalized);
 
             // Reuse the tail of ParallelRowIterator's pooled buffer as four contiguous planar channel spans
             // (one Vector4 holds 4 floats, so blockSize Vector4s supply 4 * blockSize channel floats with zero stackalloc).
@@ -154,7 +154,7 @@ internal sealed class ComponentTransferProcessor<TPixel> : ImageProcessor<TPixel
                 SimdUtils.InterleaveFloatPlanes(r, g, b, a, block);
             }
 
-            pixelOperations.FromUnassociatedScaledVector4Destructive(this.configuration, pixels, rowSpan);
+            pixelOperations.FromVector4(this.configuration, pixels, rowSpan, PixelVectorRepresentation.UnassociatedNormalized);
         }
     }
 }

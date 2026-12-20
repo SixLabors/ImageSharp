@@ -169,30 +169,31 @@ public class NearestNeighborResampling
         return bitmap;
     }
 
-    /* Results 10.12.2026
+    /* Results 17.12.2026
     ImageSharp uses one worker. SkiaSharp 3.119.4 uses a CPU bitmap.
     Each operation produces identical pixels in both libraries.
     Allocated is managed memory. It excludes Skia's native bitmap memory.
 
-    BenchmarkDotNet v0.15.8, Windows 11 (10.0.26300.10075)
+    BenchmarkDotNet v0.15.8, Windows 11 (10.0.26300.10253)
     AMD RYZEN AI MAX+ 395 w/ Radeon 8060S 3.00GHz, 1 CPU, 32 logical and 16 physical cores
-    .NET SDK 11.0.100
-      [Host] : .NET 10.0.15 (10.0.15, 10.0.1526.53008), X64 RyuJIT x86-64-v4
+    .NET SDK 11.0.101
+      [Host] : .NET 10.0.16 (10.0.16, 10.0.1626.57010), X64 RyuJIT x86-64-v4
 
-    Arguments=/p:DebugType=portable  Toolchain=InProcessEmitToolchain
+    Arguments=/p:DebugType=portable  Toolchain=InProcessEmitToolchain  IterationCount=10
+    LaunchCount=1  WarmupCount=4
 
-    | Method     | Operation        | Mean     | Error    | StdDev   | Median   | Ratio | RatioSD | Gen0   | Gen1   | Allocated | Alloc Ratio |
-    |----------- |----------------- |---------:|---------:|---------:|---------:|------:|--------:|-------:|-------:|----------:|------------:|
-    | ImageSharp | IntegerResize    | 33.57 μs | 0.650 μs | 0.821 μs | 33.49 μs |  0.46 |    0.01 | 1.7700 | 0.1221 |   30280 B |       99.28 |
-    | SkiaSharp  | IntegerResize    | 73.13 μs | 0.292 μs | 0.259 μs | 73.08 μs |  1.00 |    0.00 |      - |      - |     305 B |        1.00 |
-    |            |                  |          |          |          |          |       |         |        |        |           |             |
-    | ImageSharp | FractionalResize | 34.94 μs | 0.150 μs | 0.125 μs | 34.92 μs |  0.46 |    0.00 | 1.7700 | 0.1221 |   30280 B |       99.28 |
-    | SkiaSharp  | FractionalResize | 75.15 μs | 0.817 μs | 0.638 μs | 74.90 μs |  1.00 |    0.01 |      - |      - |     305 B |        1.00 |
-    |            |                  |          |          |          |          |       |         |        |        |           |             |
-    | ImageSharp | Affine           | 62.75 μs | 1.226 μs | 1.363 μs | 62.89 μs |  0.73 |    0.05 | 1.7090 | 0.1221 |   29801 B |      161.09 |
-    | SkiaSharp  | Affine           | 86.17 μs | 2.006 μs | 5.914 μs | 82.25 μs |  1.00 |    0.10 |      - |      - |     185 B |        1.00 |
-    |            |                  |          |          |          |          |       |         |        |        |           |             |
-    | ImageSharp | Projective       | 57.46 μs | 1.003 μs | 0.889 μs | 57.02 μs |  0.59 |    0.01 | 1.7700 | 0.1221 |   29800 B |      161.08 |
-    | SkiaSharp  | Projective       | 98.17 μs | 0.252 μs | 0.197 μs | 98.11 μs |  1.00 |    0.00 |      - |      - |     185 B |        1.00 |
+    | Method     | Operation        | Mean      | Error    | StdDev   | Ratio | RatioSD | Gen0   | Gen1   | Allocated | Alloc Ratio |
+    |----------- |----------------- |----------:|---------:|---------:|------:|--------:|-------:|-------:|----------:|------------:|
+    | ImageSharp | IntegerResize    |  27.36 μs | 0.982 μs | 0.649 μs |  0.36 |    0.01 | 1.8005 | 0.1526 |   30384 B |       99.95 |
+    | SkiaSharp  | IntegerResize    |  75.69 μs | 2.455 μs | 1.624 μs |  1.00 |    0.03 |      - |      - |     304 B |        1.00 |
+    |            |                  |           |          |          |       |         |        |        |           |             |
+    | ImageSharp | FractionalResize |  38.78 μs | 2.180 μs | 1.442 μs |  0.50 |    0.02 | 1.7700 | 0.1221 |   30400 B |      100.00 |
+    | SkiaSharp  | FractionalResize |  77.76 μs | 2.395 μs | 1.425 μs |  1.00 |    0.02 |      - |      - |     304 B |        1.00 |
+    |            |                  |           |          |          |       |         |        |        |           |             |
+    | ImageSharp | Affine           |  85.60 μs | 4.330 μs | 2.864 μs |  1.01 |    0.04 | 1.7090 | 0.1221 |   29928 B |      161.77 |
+    | SkiaSharp  | Affine           |  84.92 μs | 2.727 μs | 1.623 μs |  1.00 |    0.03 |      - |      - |     185 B |        1.00 |
+    |            |                  |           |          |          |       |         |        |        |           |             |
+    | ImageSharp | Projective       |  91.01 μs | 2.953 μs | 1.758 μs |  0.90 |    0.02 | 1.7090 | 0.1221 |   29945 B |      162.74 |
+    | SkiaSharp  | Projective       | 101.11 μs | 2.492 μs | 1.483 μs |  1.00 |    0.02 |      - |      - |     184 B |        1.00 |
     */
 }

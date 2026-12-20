@@ -147,6 +147,11 @@ public class DrawImageProcessor : IImageProcessor
     /// </summary>
     public int ForegroundRepeatCount { get; }
 
+    /// <summary>
+    /// Gets the companding option for this draw operation. A null value selects the option from the processing context.
+    /// </summary>
+    internal bool? Compand { get; init; }
+
     /// <inheritdoc />
     public IImageProcessor<TPixelTarget> CreatePixelSpecificProcessor<TPixelTarget>(
         Configuration configuration,
@@ -184,7 +189,9 @@ public class DrawImageProcessor : IImageProcessor
         {
             PixelBlender<TPixelTarget> blender = this.definition.ArithmeticBlend is ArithmeticBlend arithmeticBlend
                 ? PixelBlenders<TPixelTarget>.GetPixelBlender(arithmeticBlend)
-                : PixelBlenders<TPixelTarget>.GetPixelBlender(this.definition.ColorBlendingMode, this.definition.AlphaCompositionMode);
+                : PixelBlenders<TPixelTarget>.GetPixelBlender(
+                    this.definition.ColorBlendingMode,
+                    this.definition.AlphaCompositionMode);
 
             this.Result = new DrawImageProcessor<TPixelTarget, TPixelSource>(
                 this.configuration,
@@ -194,7 +201,8 @@ public class DrawImageProcessor : IImageProcessor
                 this.definition.ForegroundRectangle,
                 blender,
                 this.definition.Opacity,
-                this.definition.ForegroundRepeatCount);
+                this.definition.ForegroundRepeatCount,
+                this.definition.Compand ?? this.configuration.Compand);
         }
     }
 }

@@ -4,38 +4,37 @@
 using System.Buffers;
 using System.Numerics;
 using System.Runtime.InteropServices;
+using SixLabors.ImageSharp.ColorProfiles.Companding;
 using SixLabors.ImageSharp.PixelFormats;
 using SixLabors.ImageSharp.Processing;
+using static SixLabors.ImageSharp.PixelFormats.Operations.PixelOperations;
 
 namespace SixLabors.ImageSharp.ColorProfiles;
 
+/// <summary>
+/// Converts pixels and colors using the transfer curves of the selected profiles or RGB working spaces.
+/// </summary>
+/// <remarks>
+/// Pixel operations must leave RGB encoded because the converter applies the transfer curves.
+/// The caller supplies the configuration for pixel operations. The converter supplies the allocator for temporary rows.
+/// </remarks>
 internal static class ColorProfileConverterExtensionsPixelCompatible
 {
     /// <summary>
-    /// Converts the pixel data of the specified image from the source color profile to the target color profile using
-    /// the provided color profile converter.
+    /// Converts the image in place from the source ICC profile to the target ICC profile.
     /// </summary>
     /// <remarks>
-    /// This method modifies the source image in place by converting its pixel data according to the
-    /// color profiles specified in the converter. The method does not verify whether the profiles are RGB compatible;
-    /// if they are not, the conversion may produce incorrect results. Ensure that both the source and target ICC
-    /// profiles are set on the converter before calling this method.
+    /// Both profiles must support RGB. The caller must select compatible profiles.
+    /// The conversion preserves the alpha channel.
     /// </remarks>
     /// <typeparam name="TPixel">The pixel format.</typeparam>
-    /// <param name="converter">The color profile converter configured with source and target ICC profiles.</param>
-    /// <param name="source">
-    /// The image whose pixel data will be converted. The conversion is performed in place, modifying the original
-    /// image.
-    /// </param>
-    /// <exception cref="InvalidOperationException">
-    /// Thrown if the converter's source or target ICC profile is not specified.
-    /// </exception>
+    /// <param name="converter">The converter with both ICC profiles.</param>
+    /// <param name="source">The image to convert.</param>
+    /// <exception cref="InvalidOperationException">The source or target ICC profile is missing.</exception>
     public static void Convert<TPixel>(this ColorProfileConverter converter, Image<TPixel> source)
         where TPixel : unmanaged, IPixel<TPixel>
     {
-        // These checks actually take place within the converter, but we want to fail fast here.
-        // Note. we do not check to see whether the profiles themselves are RGB compatible,
-        // if they are not, then the converter will simply produce incorrect results.
+        // Report missing profiles before the first worker writes pixels to the image.
         if (converter.Options.SourceIccProfile is null)
         {
             throw new InvalidOperationException("Source ICC profile is missing.");
@@ -46,20 +45,19 @@ internal static class ColorProfileConverterExtensionsPixelCompatible
             throw new InvalidOperationException("Target ICC profile is missing.");
         }
 
-        // Process the rows in parallel chunks, the converter itself is thread safe.
-        // Request straight scaled vectors on both sides of ICC. The processor uses the destination pixel's rules to restore association.
-        // The converter converts RGB in the vector row of the processor and keeps its alpha. Thus, no other row storage is necessary.
+        // The ICC profiles define both transfer curves. Pass straight, encoded RGB to the converter.
+        // Each worker converts one row at a time. Pixel operations restore the stored alpha representation on write.
         source.Mutate(o => o.ProcessPixelRowsAsVector4(
             row => converter.Convert(row),
-            PixelConversionModifiers.Scale | PixelConversionModifiers.UnPremultiply));
+            PixelConversionModifiers.Normalize | PixelConversionModifiers.UnPremultiply | PixelConversionModifiers.SkipCompanding));
     }
 
     /// <summary>
-    /// Converts source pixels from the converter's source profile to its target profile as straight, scaled vectors.
+    /// Converts source pixels from the converter's source profile to its target profile as straight, normalized vectors.
     /// </summary>
     /// <typeparam name="TPixel">The source pixel format.</typeparam>
     /// <param name="converter">The color profile converter configured with source and target ICC profiles.</param>
-    /// <param name="configuration">The configuration used for pixel conversion.</param>
+    /// <param name="configuration">The pixel configuration. The profiles or working spaces supply the transfer curves.</param>
     /// <param name="source">The source pixels, which remain unchanged.</param>
     /// <param name="destination">The destination vectors.</param>
     /// <param name="rgb">Caller-owned storage that gets a copy of the converted RGB components.</param>
@@ -67,22 +65,20 @@ internal static class ColorProfileConverterExtensionsPixelCompatible
         this ColorProfileConverter converter, Configuration configuration, ReadOnlySpan<TPixel> source, Span<Vector4> destination, Span<Rgb> rgb)
         where TPixel : unmanaged, IPixel<TPixel>
     {
-        // ICC consumes straight RGB. Extract associated pixels as straight vectors without changing the source pixels.
-        PixelOperations<TPixel>.Instance.ToUnassociatedScaledVector4(configuration, source, destination);
-
+        // Both output buffers can contain space for more than one row.
         Span<Vector4> row = destination[..source.Length];
+        Span<Rgb> colors = rgb[..source.Length];
+        PixelOperations<TPixel>.Instance.ToVector4WithoutCompanding(configuration, source, row, PixelVectorRepresentation.UnassociatedNormalized);
         converter.Convert(row);
-
-        // Planar encoders read the converted RGB from this copy.
-        Rgb.FromScaledVector4(row, rgb[..source.Length]);
+        Rgb.FromScaledVector4(row, colors);
     }
 
     /// <summary>
-    /// Converts source pixels between the configured ICC profiles or RGB working spaces as straight, scaled vectors.
+    /// Converts source pixels between the configured ICC profiles or RGB working spaces as straight, normalized vectors.
     /// </summary>
     /// <typeparam name="TPixel">The source pixel format.</typeparam>
     /// <param name="converter">The converter configured with source and target profiles or working spaces.</param>
-    /// <param name="configuration">The configuration used for pixel conversion.</param>
+    /// <param name="configuration">The pixel configuration. The profiles or working spaces supply the transfer curves.</param>
     /// <param name="source">The source pixels, which remain unchanged.</param>
     /// <param name="destination">The destination vectors.</param>
     public static void Convert<TPixel>(
@@ -95,7 +91,7 @@ internal static class ColorProfileConverterExtensionsPixelCompatible
     /// </summary>
     /// <typeparam name="TPixel">The source pixel format.</typeparam>
     /// <param name="converter">The converter configured with source and target profiles or working spaces.</param>
-    /// <param name="configuration">The configuration used for pixel conversion.</param>
+    /// <param name="configuration">The pixel configuration. The profiles or working spaces supply the transfer curves.</param>
     /// <param name="source">The source pixels, which remain unchanged.</param>
     /// <param name="destination">The converted floating-point components.</param>
     /// <param name="alphaRepresentation">The alpha representation required by the destination components.</param>
@@ -107,18 +103,16 @@ internal static class ColorProfileConverterExtensionsPixelCompatible
         PixelAlphaRepresentation alphaRepresentation)
         where TPixel : unmanaged, IPixel<TPixel>
     {
-        // Extract the complete pixel row through its bulk implementation before changing RGB.
-        // PixelOperations validates the destination and selects the source alpha conversion.
-        PixelOperations<TPixel> pixelOperations = PixelOperations<TPixel>.Instance;
-        pixelOperations.ToUnassociatedScaledVector4(configuration, source, destination);
+        // Pixel cores process matching spans. Restrict a pooled buffer to the active row before conversion.
         destination = destination[..source.Length];
+        PixelOperations<TPixel>.Instance.ToVector4WithoutCompanding(configuration, source, destination, PixelVectorRepresentation.UnassociatedNormalized);
         converter.ConvertRgb(destination);
 
-        // Transfer curves require straight color. Associate only the converted result, through
-        // the shared pixel arithmetic, without rounding that result back into the source pixel format.
+        // The transfer curves require straight RGB. Apply alpha to the converted vectors
+        // before the caller uses them. A round trip through the source format can lose precision.
         if (alphaRepresentation == PixelAlphaRepresentation.Associated)
         {
-            PixelOperations.ClampToPixelRange<PixelOperations.AssociateOperator>(destination, destination);
+            Apply<ReadOperator<ClampOperator, CompandingUtilities.IdentityCurve, AssociatedAlphaOperator>>(destination, destination);
         }
     }
 
@@ -127,7 +121,7 @@ internal static class ColorProfileConverterExtensionsPixelCompatible
     /// </summary>
     /// <typeparam name="TPixel">The destination pixel format.</typeparam>
     /// <param name="converter">The converter configured with source and target profiles or working spaces.</param>
-    /// <param name="configuration">The configuration used for pixel conversion.</param>
+    /// <param name="configuration">The pixel configuration. The profiles or working spaces supply the transfer curves.</param>
     /// <param name="source">The encoded components. Conversion modifies these samples in place.</param>
     /// <param name="destination">The destination pixels.</param>
     /// <param name="alphaRepresentation">The alpha representation of the source components.</param>
@@ -139,18 +133,20 @@ internal static class ColorProfileConverterExtensionsPixelCompatible
         PixelAlphaRepresentation alphaRepresentation)
         where TPixel : unmanaged, IPixel<TPixel>
     {
-        // Restore straight RGB before applying a transfer curve or profile. The shared operation
-        // owns finite component bounds and zero-alpha behavior; the color transform does not redefine them.
+        destination = destination[..source.Length];
+
+        // The profile needs straight RGB. The alpha operator also handles zero alpha,
+        // so the profile conversion never needs to divide by the opacity.
         if (alphaRepresentation == PixelAlphaRepresentation.Associated)
         {
-            PixelOperations.Apply<PixelOperations.UnassociateOperator>(source, source);
+            Apply<UnassociatedAlphaOperator>(source, source);
         }
 
         converter.ConvertRgb(source);
 
-        // TPixel applies its range, alpha representation and rounding once, after color conversion.
-        // Packing before the transform would quantize linear samples at the destination's stored precision.
-        PixelOperations<TPixel>.Instance.FromUnassociatedScaledVector4Destructive(configuration, source, destination);
+        // Keep the converted RGB values at vector precision until the last step.
+        // Pixel operations then apply the destination range, alpha representation and rounding.
+        PixelOperations<TPixel>.Instance.FromVector4WithoutCompanding(configuration, source, destination, PixelVectorRepresentation.UnassociatedNormalized);
     }
 
     /// <summary>
@@ -169,8 +165,9 @@ internal static class ColorProfileConverterExtensionsPixelCompatible
         InlineArray64<Rgb> storage = default;
         Span<Rgb> rgb = storage;
 
-        // Separate RGB staging keeps conversion from overwriting unread vector components.
-        // Reuse this fixed storage for every block; alpha remains in the vector row.
+        // Each Rgb value has three components. Each source vector also has alpha.
+        // Copy RGB into a separate block so writes cannot overwrite unread components.
+        // WithXYZ replaces only the color components in the original row.
         while (!row.IsEmpty)
         {
             int count = Math.Min(row.Length, rgb.Length);
@@ -188,53 +185,70 @@ internal static class ColorProfileConverterExtensionsPixelCompatible
     /// </summary>
     /// <typeparam name="TPixel">The destination pixel format.</typeparam>
     /// <param name="converter">The converter configured with source and target ICC profiles.</param>
+    /// <param name="configuration">The pixel configuration. The profiles or working spaces supply the transfer curves.</param>
     /// <param name="colors">The encoded colors to convert.</param>
-    public static void Convert<TPixel>(this ColorProfileConverter converter, Span<Color> colors)
+    public static void Convert<TPixel>(this ColorProfileConverter converter, Configuration configuration, Span<Color> colors)
         where TPixel : unmanaged, IPixel<TPixel>
     {
         using IMemoryOwner<Vector4> vectorBuffer = converter.Options.MemoryAllocator.Allocate<Vector4>(colors.Length);
         Span<Vector4> vectors = vectorBuffer.Memory.Span;
 
-        // Color preserves the encoded sample precision and alpha until the ICC result reaches the destination pixel format.
+        // The colors can come from different pixel formats. Read each as straight RGB
+        // so the converter can use one profile for the entire row.
         for (int i = 0; i < colors.Length; i++)
         {
-            vectors[i] = colors[i].ToScaledVector4(PixelAlphaRepresentation.Unassociated);
+            vectors[i] = colors[i].ToNormalizedVector4(PixelAlphaRepresentation.Unassociated, configuration);
         }
 
         converter.Convert(vectors[..colors.Length]);
 
-        for (int i = 0; i < colors.Length; i++)
+        // Bound the stack storage independently of the pixel size. All built-in formats fit.
+        // If a custom pixel exceeds the whole block, use the allocator for that format.
+        InlineArray64<Vector4> storage = default;
+        Span<TPixel> buffer = MemoryMarshal.Cast<Vector4, TPixel>(storage[..]);
+        using IMemoryOwner<TPixel>? owner = buffer.IsEmpty ? converter.Options.MemoryAllocator.Allocate<TPixel>(1) : null;
+        Span<TPixel> pixels = owner is null ? buffer : owner.Memory.Span;
+
+        PixelOperations<TPixel> operations = PixelOperations<TPixel>.Instance;
+        while (!colors.IsEmpty)
         {
-            colors[i] = Color.FromPixel(TPixel.FromUnassociatedScaledVector4(vectors[i]));
+            int count = Math.Min(colors.Length, pixels.Length);
+            operations.FromVector4WithoutCompanding(configuration, vectors[..count], pixels[..count], PixelVectorRepresentation.UnassociatedNormalized);
+            Color.FromPixel(pixels[..count], colors[..count]);
+            vectors = vectors[count..];
+            colors = colors[count..];
         }
     }
 
     /// <summary>
-    /// Converts a color through the configured ICC profiles and returns it with the destination pixel format's precision and alpha representation.
+    /// Converts a color through the configured ICC profiles at the destination pixel precision.
+    /// A destination without alpha gives an opaque color with straight RGB.
     /// </summary>
     /// <typeparam name="TPixel">The destination pixel format.</typeparam>
     /// <param name="converter">The converter configured with source and target ICC profiles.</param>
+    /// <param name="configuration">The pixel configuration. The profiles or working spaces supply the transfer curves.</param>
     /// <param name="color">The encoded color to convert.</param>
     /// <returns>The converted color.</returns>
-    public static Color Convert<TPixel>(this ColorProfileConverter converter, Color color)
+    public static Color Convert<TPixel>(this ColorProfileConverter converter, Configuration configuration, Color color)
         where TPixel : unmanaged, IPixel<TPixel>
     {
-        Vector4 source = color.ToScaledVector4(PixelAlphaRepresentation.Unassociated);
+        Vector4 source = color.ToNormalizedVector4(PixelAlphaRepresentation.Unassociated, configuration);
         Rgb converted = converter.ConvertUsingIccProfile<Rgb, Rgb>(Rgb.FromScaledVector4(source));
 
-        // ICC transforms straight RGB; the original alpha is packed by the destination pixel's own rules.
+        // ICC transforms straight RGB. The destination pixel format sets the precision of the original alpha.
         Vector4 result = new(converted.ToScaledVector3(), source.W);
-        return Color.FromPixel(TPixel.FromUnassociatedScaledVector4(result));
+        TPixel pixel = PixelOperations<TPixel>.Instance.FromVector4WithoutCompanding(configuration, result, PixelVectorRepresentation.UnassociatedNormalized);
+        return Color.FromPixel(pixel);
     }
 
     /// <summary>
-    /// Converts scaled vector RGB components in place while preserving their alpha components.
+    /// Converts normalized vector RGB components in place while preserving their alpha components.
     /// </summary>
     /// <remarks>
-    /// RGB remains unclipped. Destination pixel conversion applies integer bounds; floating-point pixels retain extended values.
+    /// This step preserves extended RGB values. The destination format sets the limits during pixel conversion.
     /// </remarks>
     /// <param name="converter">The color profile converter configured with source and target ICC profiles.</param>
-    /// <param name="row">The scaled vectors whose RGB components are converted.</param>
+    /// <param name="row">The normalized vectors whose RGB components are converted.</param>
     public static void Convert(this ColorProfileConverter converter, Span<Vector4> row)
     {
         if (converter.Options.SourceIccProfile is null)
@@ -247,9 +261,9 @@ internal static class ColorProfileConverterExtensionsPixelCompatible
             throw new InvalidOperationException("Target ICC profile is missing.");
         }
 
-        // The row holds RGB colors. Thus, W is alpha and not color data, also when a profile has four channels.
-        // The operator gets W = 1, and the row keeps its alpha.
-        // The result is the same as a conversion through Rgb storage, which has W = 1. But this method does not copy the row.
+        // The fourth component of an RGBA pixel is opacity. A four-channel profile
+        // instead treats that position as color data. Supply 1 for the fourth profile
+        // input and retain the original opacity in the row.
         ColorProfileConverterExtensionsIcc.IccTransform transform = converter.GetIccTransform();
         transform.Converter.Convert(row, row, false);
     }

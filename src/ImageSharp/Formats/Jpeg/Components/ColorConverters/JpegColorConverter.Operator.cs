@@ -4,7 +4,6 @@
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using System.Runtime.Intrinsics;
-using SixLabors.ImageSharp.Common.Helpers;
 using SixLabors.ImageSharp.Metadata.Profiles.Icc;
 
 namespace SixLabors.ImageSharp.Formats.Jpeg.Components;
@@ -739,11 +738,17 @@ internal abstract partial class JpegColorConverterBase
             LoadRgb(in planes, offset + 32, max, half, scale, out Vector512<float> r2, out Vector512<float> g2, out Vector512<float> b2);
             LoadRgb(in planes, offset + 48, max, half, scale, out Vector512<float> r3, out Vector512<float> g3, out Vector512<float> b3);
 
-            // One byte vector holds the bytes of the four float vectors of one plane, in source order.
+            // LoadRgb returns normalized colors. The byte packer takes values in [0, 255].
+            // Four consecutive vectors of one channel fill one byte vector in source order.
             Vector512<float> byteScale = Vector512.Create((float)byte.MaxValue);
-            SimdUtils.HwIntrinsics.FloatToByteSaturate(r0, r1, r2, r3, byteScale).StoreUnsafe(ref planes.Red, offset);
-            SimdUtils.HwIntrinsics.FloatToByteSaturate(g0, g1, g2, g3, byteScale).StoreUnsafe(ref planes.Green, offset);
-            SimdUtils.HwIntrinsics.FloatToByteSaturate(b0, b1, b2, b3, byteScale).StoreUnsafe(ref planes.Blue, offset);
+            SimdUtils.HwIntrinsics.PackByteMagnitudes(r0 * byteScale, r1 * byteScale, r2 * byteScale, r3 * byteScale)
+                .StoreUnsafe(ref planes.Red, offset);
+
+            SimdUtils.HwIntrinsics.PackByteMagnitudes(g0 * byteScale, g1 * byteScale, g2 * byteScale, g3 * byteScale)
+                .StoreUnsafe(ref planes.Green, offset);
+
+            SimdUtils.HwIntrinsics.PackByteMagnitudes(b0 * byteScale, b1 * byteScale, b2 * byteScale, b3 * byteScale)
+                .StoreUnsafe(ref planes.Blue, offset);
         }
 
         /// <summary>
@@ -768,11 +773,17 @@ internal abstract partial class JpegColorConverterBase
             LoadRgb(in planes, offset + 16, max, half, scale, out Vector256<float> r2, out Vector256<float> g2, out Vector256<float> b2);
             LoadRgb(in planes, offset + 24, max, half, scale, out Vector256<float> r3, out Vector256<float> g3, out Vector256<float> b3);
 
-            // One byte vector holds the bytes of the four float vectors of one plane, in source order.
+            // LoadRgb returns normalized colors. The byte packer takes values in [0, 255].
+            // Four consecutive vectors of one channel fill one byte vector in source order.
             Vector256<float> byteScale = Vector256.Create((float)byte.MaxValue);
-            SimdUtils.HwIntrinsics.FloatToByteSaturate(r0, r1, r2, r3, byteScale).StoreUnsafe(ref planes.Red, offset);
-            SimdUtils.HwIntrinsics.FloatToByteSaturate(g0, g1, g2, g3, byteScale).StoreUnsafe(ref planes.Green, offset);
-            SimdUtils.HwIntrinsics.FloatToByteSaturate(b0, b1, b2, b3, byteScale).StoreUnsafe(ref planes.Blue, offset);
+            SimdUtils.HwIntrinsics.PackByteMagnitudes(r0 * byteScale, r1 * byteScale, r2 * byteScale, r3 * byteScale)
+                .StoreUnsafe(ref planes.Red, offset);
+
+            SimdUtils.HwIntrinsics.PackByteMagnitudes(g0 * byteScale, g1 * byteScale, g2 * byteScale, g3 * byteScale)
+                .StoreUnsafe(ref planes.Green, offset);
+
+            SimdUtils.HwIntrinsics.PackByteMagnitudes(b0 * byteScale, b1 * byteScale, b2 * byteScale, b3 * byteScale)
+                .StoreUnsafe(ref planes.Blue, offset);
         }
 
         /// <summary>
@@ -797,11 +808,17 @@ internal abstract partial class JpegColorConverterBase
             LoadRgb(in planes, offset + 8, max, half, scale, out Vector128<float> r2, out Vector128<float> g2, out Vector128<float> b2);
             LoadRgb(in planes, offset + 12, max, half, scale, out Vector128<float> r3, out Vector128<float> g3, out Vector128<float> b3);
 
-            // One byte vector holds the bytes of the four float vectors of one plane, in source order.
+            // LoadRgb returns normalized colors. The byte packer takes values in [0, 255].
+            // Four consecutive vectors of one channel fill one byte vector in source order.
             Vector128<float> byteScale = Vector128.Create((float)byte.MaxValue);
-            SimdUtils.HwIntrinsics.FloatToByteSaturate(r0, r1, r2, r3, byteScale).StoreUnsafe(ref planes.Red, offset);
-            SimdUtils.HwIntrinsics.FloatToByteSaturate(g0, g1, g2, g3, byteScale).StoreUnsafe(ref planes.Green, offset);
-            SimdUtils.HwIntrinsics.FloatToByteSaturate(b0, b1, b2, b3, byteScale).StoreUnsafe(ref planes.Blue, offset);
+            SimdUtils.HwIntrinsics.PackByteMagnitudes(r0 * byteScale, r1 * byteScale, r2 * byteScale, r3 * byteScale)
+                .StoreUnsafe(ref planes.Red, offset);
+
+            SimdUtils.HwIntrinsics.PackByteMagnitudes(g0 * byteScale, g1 * byteScale, g2 * byteScale, g3 * byteScale)
+                .StoreUnsafe(ref planes.Green, offset);
+
+            SimdUtils.HwIntrinsics.PackByteMagnitudes(b0 * byteScale, b1 * byteScale, b2 * byteScale, b3 * byteScale)
+                .StoreUnsafe(ref planes.Blue, offset);
         }
 
         /// <summary>

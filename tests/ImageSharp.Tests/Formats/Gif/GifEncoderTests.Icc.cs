@@ -215,8 +215,8 @@ public partial class GifEncoderTests
         if (colorTableMode == FrameColorTableMode.Global)
         {
             Assert.NotNull(background);
-            Color encodedBackground = encodeConverter.Convert<Rgb24>(background.Value);
-            Color expectedBackground = decodeConverter.Convert<TPixel>(encodedBackground);
+            Color encodedBackground = encodeConverter.Convert<Rgb24>(Configuration.Default, background.Value);
+            Color expectedBackground = decodeConverter.Convert<TPixel>(Configuration.Default, encodedBackground);
             Assert.Equal(expectedBackground, actual.Metadata.GetGifMetadata().BackgroundColor);
         }
         else

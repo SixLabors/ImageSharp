@@ -9,8 +9,15 @@ namespace SixLabors.ImageSharp.Processing.Processors.Effects;
 /// <summary>
 /// Defines an oil painting effect.
 /// </summary>
+/// <remarks>The processor limits the brush size to 127 pixels and to the shorter image dimension.</remarks>
 public sealed class OilPaintingProcessor : IImageProcessor
 {
+    /// <summary>
+    /// The brush samples half its size plus one pixel on each axis.
+    /// A size of 127 limits each histogram to 64 by 64 samples.
+    /// </summary>
+    private const int MaximumBrushSize = 127;
+
     /// <summary>
     /// Initializes a new instance of the <see cref="OilPaintingProcessor"/> class.
     /// </summary>
@@ -30,7 +37,7 @@ public sealed class OilPaintingProcessor : IImageProcessor
         Guard.MustBeGreaterThan(brushSize, 0, nameof(brushSize));
 
         this.Levels = levels;
-        this.BrushSize = brushSize;
+        this.BrushSize = Math.Min(brushSize, MaximumBrushSize);
     }
 
     /// <summary>

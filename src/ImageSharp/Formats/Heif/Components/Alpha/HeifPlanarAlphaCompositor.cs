@@ -4,7 +4,6 @@
 using System.Buffers;
 using System.Numerics;
 using System.Numerics.Tensors;
-using SixLabors.ImageSharp.Formats.Heif.Components;
 using SixLabors.ImageSharp.Memory;
 using SixLabors.ImageSharp.PixelFormats;
 
@@ -46,6 +45,7 @@ internal static class HeifPlanarAlphaCompositor
         where TSample : unmanaged
         where TLoader : struct, IHeifSampleConverter<TSample>
     {
+        // The auxiliary plane holds alpha samples. Apply no RGB transfer curve to the samples or the stored color rows.
         int sourceWidth = sourceRectangle.Width;
         int sourceHeight = sourceRectangle.Height;
         int outputWidth = outputSize.Width;
@@ -98,12 +98,12 @@ internal static class HeifPlanarAlphaCompositor
     }
 
     /// <summary>
-    /// Widens and normalizes one native luma row to unbounded alpha values before packing or resampling.
+    /// Converts a row of luma samples to alpha values in [0, 1] before the resize or pixel conversion.
     /// </summary>
     /// <typeparam name="TSample">The native unsigned sample storage type.</typeparam>
     /// <typeparam name="TLoader">The SIMD widening operations for the sample type.</typeparam>
     /// <param name="source">The native luma samples.</param>
-    /// <param name="destination">The normalized alpha samples.</param>
+    /// <param name="destination">The alpha values in [0, 1].</param>
     /// <param name="parameters">The resolved H.273 component-range parameters.</param>
     public static void NormalizeAlphaRow<TSample, TLoader>(
         ReadOnlySpan<TSample> source,
@@ -147,10 +147,10 @@ internal static class HeifPlanarAlphaCompositor
         Size rowStep = new((int)matrix.M11, (int)matrix.M12);
         PixelOperations<TPixel> pixelOperations = PixelOperations<TPixel>.Instance;
 
-        HeifSampleConversion.PackL16(alpha, packedAlpha);
+        HeifSampleConversion.PackL16(configuration, alpha, packedAlpha);
         if (matrix.IsIdentity)
         {
-            pixelOperations.ToRgba64(configuration, destination.DangerousGetRowSpan(destinationY), packedColor);
+            pixelOperations.To(configuration, destination.DangerousGetRowSpan(destinationY), packedColor);
         }
         else
         {
@@ -158,23 +158,23 @@ internal static class HeifPlanarAlphaCompositor
             Point point = rowStart;
             for (int x = 0; x < width; x++)
             {
-                packedColor[x] = Rgba64.FromScaledVector4(destination.DangerousGetRowSpan(point.Y)[point.X].ToScaledVector4());
+                packedColor[x] = pixelOperations.To<Rgba64>(configuration, destination.DangerousGetRowSpan(point.Y)[point.X]);
                 point += rowStep;
             }
         }
 
         if (premultiplied)
         {
+            // The color plane already contains RGB multiplied by the separate alpha sample.
+            // Rgba64P describes that relationship so the conversion to Rgba64 divides RGB by alpha only once.
+            PixelOperations<Rgba64> rgba64Operations = PixelOperations<Rgba64>.Instance;
             for (int x = 0; x < width; x++)
             {
                 Rgba64 pixel = packedColor[x];
-                pixel.A = packedAlpha[x].PackedValue;
+                Rgba64P associated = new(pixel.R, pixel.G, pixel.B, packedAlpha[x].PackedValue);
 
-                // Transparent associated samples have no recoverable color. Nonzero samples use the pixel type's
-                // established conversion so unassociation retains ImageSharp's clamping and rounding behavior.
-                packedColor[x] = pixel.A == 0
-                    ? new Rgba64(0, 0, 0, 0)
-                    : Rgba64.FromAssociatedScaledVector4(pixel.ToScaledVector4());
+                // At zero alpha, division cannot recover the original color. Use transparent black.
+                packedColor[x] = associated.A == 0 ? default : rgba64Operations.From(configuration, associated);
             }
         }
         else
@@ -187,14 +187,14 @@ internal static class HeifPlanarAlphaCompositor
 
         if (matrix.IsIdentity)
         {
-            pixelOperations.FromRgba64(configuration, packedColor, destination.DangerousGetRowSpan(destinationY));
+            pixelOperations.From(configuration, packedColor, destination.DangerousGetRowSpan(destinationY));
         }
         else
         {
             Point point = rowStart;
             for (int x = 0; x < width; x++)
             {
-                destination.DangerousGetRowSpan(point.Y)[point.X] = TPixel.FromRgba64(packedColor[x]);
+                destination.DangerousGetRowSpan(point.Y)[point.X] = pixelOperations.From(configuration, packedColor[x]);
                 point += rowStep;
             }
         }

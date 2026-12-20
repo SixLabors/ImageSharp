@@ -37,7 +37,7 @@ internal class OilPaintingProcessor<TPixel> : ImageProcessor<TPixel>
     /// <inheritdoc />
     protected override void OnFrameApply(ImageFrame<TPixel> source)
     {
-        int brushSize = Math.Clamp(this.definition.BrushSize, 1, Math.Min(source.Width, source.Height));
+        int brushSize = Math.Min(this.definition.BrushSize, Math.Min(source.Width, source.Height));
 
         OilPaintingOperation operation = default;
 

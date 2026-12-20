@@ -8,7 +8,7 @@ namespace SixLabors.ImageSharp.Processing.Processors.Overlays;
 /// <summary>
 /// Defines a radial glow effect applicable to an <see cref="Image"/>.
 /// </summary>
-public sealed class GlowProcessor : IImageProcessor
+public sealed class GlowProcessor : IGraphicsOptionsProcessor
 {
     /// <summary>
     /// Initializes a new instance of the <see cref="GlowProcessor" /> class.
@@ -51,5 +51,5 @@ public sealed class GlowProcessor : IImageProcessor
     /// <inheritdoc />
     public IImageProcessor<TPixel> CreatePixelSpecificProcessor<TPixel>(Configuration configuration, Image<TPixel> source, Rectangle sourceRectangle)
         where TPixel : unmanaged, IPixel<TPixel>
-        => new GlowProcessor<TPixel>(configuration, this, source, sourceRectangle);
+        => new GlowProcessor<TPixel>(configuration.GetCompandingConfiguration(this.GraphicsOptions.Compand), this, source, sourceRectangle);
 }

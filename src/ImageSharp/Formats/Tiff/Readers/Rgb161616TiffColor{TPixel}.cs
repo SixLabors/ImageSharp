@@ -56,9 +56,9 @@ internal class Rgb161616TiffColor<TPixel> : TiffBaseColorDecoder<TPixel>
                         bigEndian: true,
                         invert: false);
 
-                    if (!this.TryStoreColorPixels(this.configuration, (ReadOnlySpan<Rgb48>)samples, vectors, x))
+                    if (!this.TryStoreColorPixels(this.configuration, samples, vectors, x))
                     {
-                        PixelOperations<TPixel>.Instance.FromRgb48(this.configuration, samples, pixelRow.Slice(x, count));
+                        PixelOperations<TPixel>.Instance.From(this.configuration, samples, pixelRow.Slice(x, count));
                     }
                 }
 
@@ -71,7 +71,10 @@ internal class Rgb161616TiffColor<TPixel> : TiffBaseColorDecoder<TPixel>
 
                 if (!this.TryStoreColorPixels(this.configuration, samples, vectors, 0))
                 {
-                    PixelOperations<TPixel>.Instance.FromRgb48Bytes(this.configuration, data.Slice(offset, byteCount), pixelRow, pixelRow.Length);
+                    PixelOperations<TPixel>.Instance.From(
+                        this.configuration,
+                        MemoryMarshal.Cast<byte, Rgb48>(data.Slice(offset, byteCount))[..pixelRow.Length],
+                        pixelRow);
                 }
 
                 offset += byteCount;

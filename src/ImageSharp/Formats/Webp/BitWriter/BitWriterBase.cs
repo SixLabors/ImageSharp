@@ -230,9 +230,9 @@ internal abstract class BitWriterBase : IDisposable
     /// The background color is also used when the Disposal method is 1.
     /// </param>
     /// <param name="loopCount">The number of times to loop the animation. If it is 0, this means infinitely.</param>
-    public static void WriteAnimationParameter(Stream stream, Color background, ushort loopCount)
+    public static void WriteAnimationParameter(Stream stream, Bgra32 background, ushort loopCount)
     {
-        WebpAnimationParameter chunk = new(background.ToPixel<Bgra32>().PackedValue, loopCount);
+        WebpAnimationParameter chunk = new(background.PackedValue, loopCount);
         chunk.WriteTo(stream);
     }
 

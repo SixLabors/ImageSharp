@@ -1,6 +1,7 @@
 // Copyright (c) Six Labors.
 // Licensed under the Six Labors Split License.
 
+using System.Runtime.InteropServices;
 using SixLabors.ImageSharp.ColorProfiles;
 using SixLabors.ImageSharp.Memory;
 using SixLabors.ImageSharp.PixelFormats;
@@ -41,5 +42,5 @@ internal sealed class TiffRgbWriter<TPixel> : TiffCompositeColorWriter<TPixel>
 
     /// <inheritdoc />
     protected override void EncodePixels<TPixelSource>(ReadOnlySpan<TPixelSource> source, Span<byte> destination)
-        => PixelOperations<TPixelSource>.Instance.ToRgb24Bytes(this.Configuration, source, destination, source.Length);
+        => PixelOperations<TPixelSource>.Instance.To(this.Configuration, source, MemoryMarshal.Cast<byte, Rgb24>(destination));
 }

@@ -76,18 +76,19 @@ internal sealed class TiffRgba64PlanarDecoder<TPixel> : TiffBasePlanarColorDecod
                         colorOperator,
                         store);
 
-                    // The words are associated RGBA in Rgba64P layout. Each destination format converts them in one bulk call.
-                    // ICC stages them as straight vectors instead, so the completed row is unassociated in both branches.
+                    // Rgba64P identifies the stored RGB values as associated. Without ICC conversion, the destination
+                    // reads these words directly. With ICC conversion, TryStoreColorPixels writes straight RGB to the row.
+                    // CompleteColorRow must then treat that row as straight to avoid a second division by alpha.
                     ReadOnlySpan<Rgba64P> associatedBlock = MemoryMarshal.Cast<ushort, Rgba64P>(nativeBlock);
 
                     if (!this.TryStoreColorPixels(this.configuration, associatedBlock, vectors, x))
                     {
-                        PixelOperations<TPixel>.Instance.FromRgba64P(this.configuration, associatedBlock, pixelRow.Slice(x, count));
+                        PixelOperations<TPixel>.Instance.From(this.configuration, associatedBlock, pixelRow.Slice(x, count));
                     }
                 }
                 else
                 {
-                    // Pass exact 16-bit channel values to FromRgba64 so each destination format applies its integer conversion.
+                    // Keep all 16 bits until the destination converts the channels.
                     TiffNativeColorConverter<TiffPlanar16NativeSource, TiffRgba64Store, ushort>.Convert(
                         red.Slice(byteOffset, byteCount),
                         green.Slice(byteOffset, byteCount),
@@ -97,9 +98,9 @@ internal sealed class TiffRgba64PlanarDecoder<TPixel> : TiffBasePlanarColorDecod
                         source,
                         store);
 
-                    if (!this.TryStoreColorPixels(this.configuration, (ReadOnlySpan<Rgba64>)sampleBlock, vectors, x))
+                    if (!this.TryStoreColorPixels(this.configuration, sampleBlock, vectors, x))
                     {
-                        PixelOperations<TPixel>.Instance.FromRgba64(this.configuration, sampleBlock, pixelRow.Slice(x, count));
+                        PixelOperations<TPixel>.Instance.From(this.configuration, sampleBlock, pixelRow.Slice(x, count));
                     }
                 }
             }

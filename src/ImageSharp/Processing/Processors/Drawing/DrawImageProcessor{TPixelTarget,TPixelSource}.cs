@@ -18,6 +18,8 @@ internal class DrawImageProcessor<TPixelTarget, TPixelSource> : ImageProcessor<T
     where TPixelTarget : unmanaged, IPixel<TPixelTarget>
     where TPixelSource : unmanaged, IPixel<TPixelSource>
 {
+    private readonly bool compand;
+
     /// <summary>
     /// Counts how many times <see cref="OnFrameApply"/> has been called for this processor instance.
     /// Used to select the current foreground frame.
@@ -38,6 +40,7 @@ internal class DrawImageProcessor<TPixelTarget, TPixelSource> : ImageProcessor<T
     /// The number of times the foreground frames are allowed to loop while applying this processor across successive frames.
     /// A value of 0 means loop indefinitely.
     /// </param>
+    /// <param name="compand">Whether to blend in linear RGB.</param>
     /// <exception cref="ArgumentOutOfRangeException">
     /// <paramref name="opacity"/> is outside the range 0 to 1, or <paramref name="foregroundRepeatCount"/> is negative.
     /// </exception>
@@ -49,7 +52,8 @@ internal class DrawImageProcessor<TPixelTarget, TPixelSource> : ImageProcessor<T
         Rectangle foregroundRectangle,
         PixelBlender<TPixelTarget> blender,
         float opacity,
-        int foregroundRepeatCount)
+        int foregroundRepeatCount,
+        bool compand)
         : base(configuration, backgroundImage, backgroundImage.Bounds)
     {
         Guard.MustBeGreaterThanOrEqualTo(foregroundRepeatCount, 0, nameof(foregroundRepeatCount));
@@ -58,6 +62,7 @@ internal class DrawImageProcessor<TPixelTarget, TPixelSource> : ImageProcessor<T
         this.ForegroundImage = foregroundImage;
         this.ForegroundRectangle = foregroundRectangle;
         this.Opacity = opacity;
+        this.compand = compand;
         this.Blender = blender;
         this.BackgroundLocation = backgroundLocation;
         this.ForegroundRepeatCount = foregroundRepeatCount;
@@ -145,7 +150,8 @@ internal class DrawImageProcessor<TPixelTarget, TPixelSource> : ImageProcessor<T
                 backgroundRectangle,
                 foregroundRectangle,
                 this.Blender,
-                this.Opacity);
+                this.Opacity,
+                this.compand);
 
         ParallelRowIterator.IterateRows<RowOperation, Vector4>(
             configuration,
@@ -172,7 +178,19 @@ internal class DrawImageProcessor<TPixelTarget, TPixelSource> : ImageProcessor<T
         private readonly Rectangle foregroundRectangle;
         private readonly Rectangle backgroundRectangle;
         private readonly float opacity;
+        private readonly bool compand;
 
+        /// <summary>
+        /// Initializes a new instance of the <see cref="RowOperation"/> struct.
+        /// </summary>
+        /// <param name="configuration">The processor configuration.</param>
+        /// <param name="background">The destination pixels.</param>
+        /// <param name="foreground">The source pixels.</param>
+        /// <param name="backgroundRectangle">The destination area.</param>
+        /// <param name="foregroundRectangle">The source area.</param>
+        /// <param name="blender">The blend equation.</param>
+        /// <param name="opacity">The foreground opacity.</param>
+        /// <param name="compand">Whether to blend in linear RGB.</param>
         [MethodImpl(InliningOptions.ShortMethod)]
         public RowOperation(
             Configuration configuration,
@@ -181,7 +199,8 @@ internal class DrawImageProcessor<TPixelTarget, TPixelSource> : ImageProcessor<T
             Rectangle backgroundRectangle,
             Rectangle foregroundRectangle,
             PixelBlender<TPixelTarget> blender,
-            float opacity)
+            float opacity,
+            bool compand)
         {
             this.configuration = configuration;
             this.background = background;
@@ -190,6 +209,7 @@ internal class DrawImageProcessor<TPixelTarget, TPixelSource> : ImageProcessor<T
             this.foregroundRectangle = foregroundRectangle;
             this.blender = blender;
             this.opacity = opacity;
+            this.compand = compand;
         }
 
         /// <inheritdoc/>
@@ -209,7 +229,7 @@ internal class DrawImageProcessor<TPixelTarget, TPixelSource> : ImageProcessor<T
             Span<TPixelSource> foreground = this.foreground.DangerousGetRowSpan(y + this.foregroundRectangle.Top)
                 .Slice(this.foregroundRectangle.Left, this.foregroundRectangle.Width);
 
-            this.blender.Blend<TPixelSource>(this.configuration, background, background, foreground, this.opacity, span);
+            this.blender.BlendCore(this.configuration, background, background, foreground, this.opacity, span, this.compand);
         }
     }
 }

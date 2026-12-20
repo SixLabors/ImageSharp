@@ -129,7 +129,11 @@ internal class BinaryDecoder
                     vectorRow[x] = PbmSampleScaler.Scale(red, green, blue, maxPixelValue);
                 }
 
-                PixelOperations<TPixel>.Instance.FromUnassociatedScaledVector4Destructive(configuration, vectorRow[..count], destination);
+                PixelOperations<TPixel>.Instance.FromVector4WithoutCompanding(
+                    configuration,
+                    vectorRow[..count],
+                    destination,
+                    PixelVectorRepresentation.UnassociatedNormalized);
             }
 
             // ReadRow reported the short row. The rows after it keep the fill value.
@@ -221,7 +225,7 @@ internal class BinaryDecoder
                 rowSpan[x] = (packedSpan[x >> 3] & (0x80 >> (x & 7))) != 0 ? Black : White;
             }
 
-            PixelOperations<TPixel>.Instance.FromL8(configuration, rowSpan[..count], pixels.DangerousGetRowSpan(y)[..count]);
+            PixelOperations<TPixel>.Instance.From(configuration, rowSpan[..count], pixels.DangerousGetRowSpan(y)[..count]);
 
             // ReadRow reported the short row. The rows after it keep the fill value.
             if (byteCount < packedLength)

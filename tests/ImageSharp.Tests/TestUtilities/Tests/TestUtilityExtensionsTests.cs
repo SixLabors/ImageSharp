@@ -10,13 +10,6 @@ namespace SixLabors.ImageSharp.Tests;
 
 public class TestUtilityExtensionsTests
 {
-    public TestUtilityExtensionsTests(ITestOutputHelper output)
-    {
-        this.Output = output;
-    }
-
-    private ITestOutputHelper Output { get; }
-
     public static Image<TPixel> CreateTestImage<TPixel>()
         where TPixel : unmanaged, IPixel<TPixel>
     {
@@ -30,7 +23,7 @@ public class TestUtilityExtensionsTests
                 Vector4 v = new(i, j, 0, 1);
                 v /= 10;
 
-                pixels[i, j] = TPixel.FromUnassociatedVector4(v);
+                pixels[i, j] = PixelOperations<TPixel>.Instance.FromVector4(Configuration.Default, v, PixelVectorRepresentation.Unassociated);
             }
         }
 
@@ -65,25 +58,16 @@ public class TestUtilityExtensionsTests
     [InlineData(PixelTypes.Rgba32, typeof(Rgba32))]
     [InlineData(PixelTypes.Argb32, typeof(Argb32))]
     [InlineData(PixelTypes.HalfVector4, typeof(HalfVector4))]
-    public void ToType(PixelTypes pt, Type expectedType)
-    {
-        Assert.Equal(pt.GetClrType(), expectedType);
-    }
+    public void ToType(PixelTypes pt, Type expectedType) => Assert.Equal(pt.GetClrType(), expectedType);
 
     [Theory]
     [InlineData(typeof(Rgba32), PixelTypes.Rgba32)]
     [InlineData(typeof(Argb32), PixelTypes.Argb32)]
-    public void GetPixelType(Type clrType, PixelTypes expectedPixelType)
-    {
-        Assert.Equal(expectedPixelType, clrType.GetPixelType());
-    }
+    public void GetPixelType(Type clrType, PixelTypes expectedPixelType) => Assert.Equal(expectedPixelType, clrType.GetPixelType());
 
     private static void AssertContainsPixelType<T>(
         PixelTypes pt,
-        IEnumerable<KeyValuePair<PixelTypes, Type>> pixelTypesExp)
-    {
-        Assert.Contains(new KeyValuePair<PixelTypes, Type>(pt, typeof(T)), pixelTypesExp);
-    }
+        IEnumerable<KeyValuePair<PixelTypes, Type>> pixelTypesExp) => Assert.Contains(new KeyValuePair<PixelTypes, Type>(pt, typeof(T)), pixelTypesExp);
 
     [Fact]
     public void ExpandAllTypes_1()

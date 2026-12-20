@@ -78,7 +78,7 @@ public class BoxBlurTest : Basic1ParameterConvolutionTests
         for (int y = 0; y < Height; y++)
         {
             float v = (y + 1) * 0.125F;
-            source[y] = new RgbaVector(v, v * 0.5F, 1F - v, 1F);
+            source[y] = new RgbaVector { R = v, G = v * 0.5F, B = 1F - v, A = 1F };
             for (int x = 0; x < 3; x++)
             {
                 image[x, y] = source[y];

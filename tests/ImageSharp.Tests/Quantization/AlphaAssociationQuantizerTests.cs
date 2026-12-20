@@ -95,7 +95,7 @@ public class AlphaAssociationQuantizerTests
 
         for (int x = 0; x < source.Length; x++)
         {
-            image[x, 0] = TPixel.FromRgba32(source[x]);
+            image[x, 0] = PixelOperations<TPixel>.Instance.From(Configuration.Default, source[x]);
         }
 
         WuQuantizer quantizer = new(options);
@@ -110,7 +110,7 @@ public class AlphaAssociationQuantizerTests
 
         for (int x = 0; x < colors.Length; x++)
         {
-            colors[x] = palette[indices[x]].ToRgba32();
+            colors[x] = PixelOperations<TPixel>.Instance.To<Rgba32>(Configuration.Default, palette[indices[x]]);
         }
 
         return colors;

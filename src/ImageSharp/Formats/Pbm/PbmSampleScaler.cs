@@ -3,6 +3,7 @@
 
 using System.Buffers;
 using System.Numerics;
+using System.Runtime.InteropServices;
 using SixLabors.ImageSharp.Memory;
 using SixLabors.ImageSharp.PixelFormats;
 
@@ -50,20 +51,20 @@ internal static class PbmSampleScaler
         {
             if (isWide)
             {
-                PixelOperations<TPixel>.Instance.FromRgb48Bytes(configuration, samples, destination, count);
+                PixelOperations<TPixel>.Instance.From(configuration, MemoryMarshal.Cast<byte, Rgb48>(samples)[..count], destination);
             }
             else
             {
-                PixelOperations<TPixel>.Instance.FromRgb24Bytes(configuration, samples, destination, count);
+                PixelOperations<TPixel>.Instance.From(configuration, MemoryMarshal.Cast<byte, Rgb24>(samples)[..count], destination);
             }
         }
         else if (isWide)
         {
-            PixelOperations<TPixel>.Instance.FromL16Bytes(configuration, samples, destination, count);
+            PixelOperations<TPixel>.Instance.From(configuration, MemoryMarshal.Cast<byte, L16>(samples)[..count], destination);
         }
         else
         {
-            PixelOperations<TPixel>.Instance.FromL8Bytes(configuration, samples, destination, count);
+            PixelOperations<TPixel>.Instance.From(configuration, MemoryMarshal.Cast<byte, L8>(samples)[..count], destination);
         }
     }
 

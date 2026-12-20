@@ -138,7 +138,7 @@ internal static partial class LibJpegTools
                     float val = this.GetBlockValue(block, x, y);
 
                     Vector4 v = new(val, val, val, 1);
-                    Rgba32 color = Rgba32.FromVector4(v);
+                    Rgba32 color = PixelOperations<Rgba32>.Instance.FromVector4(Configuration.Default, v, PixelVectorRepresentation.Native);
 
                     int yy = (by * 8) + y;
                     int xx = (bx * 8) + x;

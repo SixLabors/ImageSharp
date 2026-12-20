@@ -1,6 +1,7 @@
 // Copyright (c) Six Labors.
 // Licensed under the Six Labors Split License.
 
+using System.Numerics;
 using SixLabors.ImageSharp.Formats.Tiff;
 using SixLabors.ImageSharp.Formats.Tiff.Constants;
 using SixLabors.ImageSharp.PixelFormats;
@@ -27,7 +28,10 @@ public partial class TiffEncoderTests : TiffEncoderBaseTester
 
         for (int x = 0; x < input.Width; x++)
         {
-            input[x, 0] = new HalfSingle(x % 2 == 0 ? 2.5F : -.5F);
+            input[x, 0] = PixelOperations<HalfSingle>.Instance.FromVector4WithoutCompanding(
+                input.Configuration,
+                new Vector4(x % 2 == 0 ? 2.5F : -.5F, 0F, 0F, 1F),
+                PixelVectorRepresentation.Native);
         }
 
         using MemoryStream stream = new();
@@ -51,7 +55,9 @@ public partial class TiffEncoderTests : TiffEncoderBaseTester
         // The row crosses the writer's 64-pixel block boundary, so both blocks must retain the samples.
         for (int x = 0; x < input.Width; x++)
         {
-            Assert.Equal(input[x, 0].ToSingle(), output[x, 0].ToSingle());
+            Assert.Equal(
+                PixelOperations<HalfSingle>.Instance.ToVector4(Configuration.Default, input[x, 0], PixelVectorRepresentation.Native).X,
+                PixelOperations<HalfSingle>.Instance.ToVector4(Configuration.Default, output[x, 0], PixelVectorRepresentation.Native).X);
         }
 
         stream.Position = 0;
@@ -185,7 +191,7 @@ public partial class TiffEncoderTests : TiffEncoderBaseTester
 
         for (int x = 0; x < input.Width; x++)
         {
-            input[x, 0] = new RgbaVector(2.500123F + (x * .25F), -.50001F, .250001F, .5F);
+            input[x, 0] = new RgbaVector { R = 2.500123F + (x * .25F), G = -.50001F, B = .250001F, A = .5F };
         }
 
         using MemoryStream stream = new();
@@ -225,7 +231,7 @@ public partial class TiffEncoderTests : TiffEncoderBaseTester
     public void FloatAssociatedColor_RetainsStoredColorAtZeroAlpha(TiffCompression compression)
     {
         using Image<RgbaVectorP> input = new(65, 1);
-        RgbaVectorP pixel = new(2.500123F, -.50001F, .250001F, 0F);
+        RgbaVectorP pixel = new() { R = 2.500123F, G = -.50001F, B = .250001F, A = 0F };
 
         for (int x = 0; x < input.Width; x++)
         {
@@ -246,13 +252,17 @@ public partial class TiffEncoderTests : TiffEncoderBaseTester
 
         for (int x = 0; x < input.Width; x++)
         {
-            Assert.Equal(pixel.ToVector4(), output[x, 0].ToVector4());
+            Assert.Equal(
+                PixelOperations<RgbaVectorP>.Instance.ToVector4(Configuration.Default, pixel, PixelVectorRepresentation.Native),
+                PixelOperations<RgbaVectorP>.Instance.ToVector4(Configuration.Default, output[x, 0], PixelVectorRepresentation.Native));
         }
 
         stream.Position = 0;
         using Image defaultOutput = Image.Load(stream);
         Image<RgbaVectorP> defaultPixels = Assert.IsType<Image<RgbaVectorP>>(defaultOutput);
-        Assert.Equal(pixel.ToVector4(), defaultPixels[0, 0].ToVector4());
+        Assert.Equal(
+            PixelOperations<RgbaVectorP>.Instance.ToVector4(Configuration.Default, pixel, PixelVectorRepresentation.Native),
+            PixelOperations<RgbaVectorP>.Instance.ToVector4(Configuration.Default, defaultPixels[0, 0], PixelVectorRepresentation.Native));
     }
 
     [Fact]
@@ -262,7 +272,7 @@ public partial class TiffEncoderTests : TiffEncoderBaseTester
 
         for (int x = 0; x < input.Width; x++)
         {
-            input[x, 0] = new RgbaVector(2.5F + (x * .25F), -.5F, .25F, 1F);
+            input[x, 0] = new RgbaVector { R = 2.5F + (x * .25F), G = -.5F, B = .25F, A = 1F };
         }
 
         using Image decoded = input.RoundTripThroughEncoder(new TiffEncoder { SampleFormat = TiffSampleFormat.Float });
@@ -287,7 +297,7 @@ public partial class TiffEncoderTests : TiffEncoderBaseTester
     public void FloatTiff_DefaultLoadBoundsNonfiniteSamplesAndPreservesSignedZero()
     {
         using Image<RgbaVectorP> input = new(65, 1);
-        RgbaVectorP pixel = new(float.NaN, float.PositiveInfinity, float.NegativeInfinity, -0F);
+        RgbaVectorP pixel = new() { R = float.NaN, G = float.PositiveInfinity, B = float.NegativeInfinity, A = -0F };
 
         for (int x = 0; x < input.Width; x++)
         {
@@ -298,7 +308,7 @@ public partial class TiffEncoderTests : TiffEncoderBaseTester
         Image<RgbaVectorP> output = Assert.IsType<Image<RgbaVectorP>>(decoded);
 
         // Color conversion bounds RGB to [-65504,65504]. Zero alpha retains the associated RGB after applying these bounds.
-        RgbaVectorP expected = new(-65504F, 65504F, -65504F, -0F);
+        RgbaVectorP expected = new() { R = -65504F, G = 65504F, B = -65504F, A = -0F };
 
         for (int x = 0; x < output.Width; x++)
         {
@@ -419,8 +429,8 @@ public partial class TiffEncoderTests : TiffEncoderBaseTester
     {
         // 2^24 + 1 is the first integer a float cannot represent exactly.
         // The second value sets the unsigned high bit and keeps its low bit set.
-        const uint FirstInexactFloatSample = 0x01000001U;
-        const uint HighUnsignedSample = 0x80000001U;
+        const uint firstInexactFloatSample = 0x01000001U;
+        const uint highUnsignedSample = 0x80000001U;
 
         // The 65-pixel rows cross SIMD block boundaries and check that the predictor
         // restarts on the second row. Decreasing from uint.MaxValue also checks the
@@ -430,7 +440,7 @@ public partial class TiffEncoderTests : TiffEncoderBaseTester
         {
             for (int x = 0; x < input.Width; x++)
             {
-                input[x, y] = new Rgb96(FirstInexactFloatSample + (uint)x, HighUnsignedSample + (uint)y, uint.MaxValue - (uint)x);
+                input[x, y] = new Rgb96(firstInexactFloatSample + (uint)x, highUnsignedSample + (uint)y, uint.MaxValue - (uint)x);
             }
         }
 
@@ -465,9 +475,9 @@ public partial class TiffEncoderTests : TiffEncoderBaseTester
     {
         // These values exercise the first integer a float cannot represent,
         // the unsigned high bit, and a non-opaque alpha with a significant low bit.
-        const uint FirstInexactFloatSample = 0x01000001U;
-        const uint HighUnsignedSample = 0x80000001U;
-        const uint NonOpaqueAlphaSample = 0x40000001U;
+        const uint firstInexactFloatSample = 0x01000001U;
+        const uint highUnsignedSample = 0x80000001U;
+        const uint nonOpaqueAlphaSample = 0x40000001U;
 
         // Cross SIMD block and row boundaries and decrease from uint.MaxValue.
         // The first pixel in each row has nonzero color with zero alpha, which
@@ -478,10 +488,10 @@ public partial class TiffEncoderTests : TiffEncoderBaseTester
             for (int x = 0; x < input.Width; x++)
             {
                 input[x, y] = new Rgba128(
-                    FirstInexactFloatSample + (uint)x,
-                    HighUnsignedSample + (uint)y,
+                    firstInexactFloatSample + (uint)x,
+                    highUnsignedSample + (uint)y,
                     uint.MaxValue - (uint)x,
-                    x == 0 ? 0U : NonOpaqueAlphaSample + (uint)x);
+                    x == 0 ? 0U : nonOpaqueAlphaSample + (uint)x);
             }
         }
 

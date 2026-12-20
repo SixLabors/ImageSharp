@@ -141,7 +141,7 @@ public class MorphologyTest
 
         for (int i = 0; i < 5; i++)
         {
-            RgbaVector p = new(input[i], input[i], input[i], 1F);
+            RgbaVector p = new() { R = input[i], G = input[i], B = input[i], A = 1F };
             horiz[i, 0] = p;
             vert[0, i] = p;
         }
@@ -171,7 +171,7 @@ public class MorphologyTest
 
         for (int i = 0; i < 5; i++)
         {
-            RgbaVector p = new(input[i], input[i], input[i], 1F);
+            RgbaVector p = new() { R = input[i], G = input[i], B = input[i], A = 1F };
             horiz[i, 0] = p;
             vert[0, i] = p;
         }
@@ -192,8 +192,8 @@ public class MorphologyTest
         // Regression test: extent = 6, radius = 1 (window = 3 divides 6 evenly) on all-ones under BorderWrappingMode.None.
         // Pixels 1..4 are completely in bounds and must stay 1; only boundary pixels 0 and 5 erode to 0.
         float[] expected = [0F, 1F, 1F, 1F, 1F, 0F];
-        using Image<RgbaVector> horiz = new(6, 1, new RgbaVector(1F, 1F, 1F, 1F));
-        using Image<RgbaVector> vert = new(1, 6, new RgbaVector(1F, 1F, 1F, 1F));
+        using Image<RgbaVector> horiz = new(6, 1, new RgbaVector { R = 1F, G = 1F, B = 1F, A = 1F });
+        using Image<RgbaVector> vert = new(1, 6, new RgbaVector { R = 1F, G = 1F, B = 1F, A = 1F });
 
         horiz.Mutate(ctx => ctx.Erode(1, 0, BorderWrappingMode.None, BorderWrappingMode.None));
         vert.Mutate(ctx => ctx.Erode(0, 1, BorderWrappingMode.None, BorderWrappingMode.None));
@@ -211,8 +211,8 @@ public class MorphologyTest
         // extent = 5, radius = 2 => window = 5 == extent. Center pixel (index 2) covers [0..4] in bounds and stays 1;
         // outer pixels [0, 1, 3, 4] touch out-of-bounds zero and erode to 0.
         float[] expected = [0F, 0F, 1F, 0F, 0F];
-        using Image<RgbaVector> horiz = new(5, 1, new RgbaVector(1F, 1F, 1F, 1F));
-        using Image<RgbaVector> vert = new(1, 5, new RgbaVector(1F, 1F, 1F, 1F));
+        using Image<RgbaVector> horiz = new(5, 1, new RgbaVector { R = 1F, G = 1F, B = 1F, A = 1F });
+        using Image<RgbaVector> vert = new(1, 5, new RgbaVector { R = 1F, G = 1F, B = 1F, A = 1F });
 
         horiz.Mutate(ctx => ctx.Erode(2, 0, BorderWrappingMode.None, BorderWrappingMode.None));
         vert.Mutate(ctx => ctx.Erode(0, 2, BorderWrappingMode.None, BorderWrappingMode.None));
@@ -244,7 +244,7 @@ public class MorphologyTest
         using Image<RgbaVector> vert = new(1, 6);
         for (int i = 0; i < 6; i++)
         {
-            RgbaVector p = new(input[i], input[i], input[i], 1F);
+            RgbaVector p = new() { R = input[i], G = input[i], B = input[i], A = 1F };
             horiz[i, 0] = p;
             vert[0, i] = p;
         }
@@ -276,7 +276,7 @@ public class MorphologyTest
 
         for (int i = 0; i < 4; i++)
         {
-            RgbaVector p = new(input[i], input[i], input[i], 1F);
+            RgbaVector p = new() { R = input[i], G = input[i], B = input[i], A = 1F };
             erodedH[i, 0] = p;
             dilatedH[i, 0] = p;
             erodedV[0, i] = p;
@@ -349,7 +349,7 @@ public class MorphologyTest
 
         for (int i = 0; i < 6; i++)
         {
-            RgbaVector p = new(input[i], input[i], input[i], 1F);
+            RgbaVector p = new() { R = input[i], G = input[i], B = input[i], A = 1F };
             erodeH[i, 0] = p;
             erodeV[0, i] = p;
             dilateH[i, 0] = p;
@@ -382,7 +382,7 @@ public class MorphologyTest
         for (int y = 0; y < height; y++)
         {
             float v = (y + 1) * 0.1F;
-            image[0, y] = new RgbaVector(v, v, v, 1F);
+            image[0, y] = new RgbaVector { R = v, G = v, B = v, A = 1F };
         }
 
         image.Mutate(ctx => ctx.Dilate(0, 1, BorderWrappingMode.Wrap, BorderWrappingMode.Wrap));
@@ -399,7 +399,7 @@ public class MorphologyTest
     [Fact]
     public void FullCoverage_ParallelNonUniformImage_FindsGlobalExtremum()
     {
-        // 260 x 140 image with radius == extent verifying global extremum reduction across parallel rows and SIMD lanes.
+        // Each radius covers the entire axis, including the two end pixels.
         Configuration configuration = new() { MaxDegreeOfParallelism = -1 };
         Rgba32 dark = new(10, 20, 30, 255);
         Rgba32 bright = new(240, 220, 200, 255);
@@ -415,11 +415,11 @@ public class MorphologyTest
             Assert.Equal(dark, vertical[174, y]);
         }
 
-        using Image<Rgba32> horizontal = new(configuration, 260, 140, dark);
+        using Image<Rgba32> horizontal = new(configuration, 256, 140, dark);
         horizontal[173, 97] = bright;
-        horizontal.Mutate(ctx => ctx.Dilate(260, 0, BorderWrappingMode.Repeat, BorderWrappingMode.Repeat));
+        horizontal.Mutate(ctx => ctx.Dilate(256, 0, BorderWrappingMode.Repeat, BorderWrappingMode.Repeat));
 
-        for (int x = 0; x < 260; x++)
+        for (int x = 0; x < horizontal.Width; x++)
         {
             Assert.Equal(bright, horizontal[x, 97]);
             Assert.Equal(dark, horizontal[x, 96]);
@@ -427,17 +427,33 @@ public class MorphologyTest
         }
     }
 
+    /// <summary>
+    /// Checks that dilation reaches the last supported column and leaves the next column unchanged.
+    /// </summary>
+    [Fact]
+    public void Dilate_LimitsTheRadiusTo256Pixels()
+    {
+        Rgba32 red = new(255, 0, 0);
+        using Image<Rgba32> image = new(258, 2);
+        image[0, 0] = red;
+        image.Mutate(ctx => ctx.Dilate(int.MaxValue, 0));
+
+        Assert.Equal(red, image[256, 0]);
+        Assert.Equal(default, image[257, 0]);
+        Assert.Equal(default, image[256, 1]);
+    }
+
     [Fact]
     public void ZeroRadiusAndExtremeRadius_HandleBoundaryCasesCleanly()
     {
-        RgbaVector sample = new(0.5F, 0.25F, 0.75F, 1F);
+        RgbaVector sample = new() { R = 0.5F, G = 0.25F, B = 0.75F, A = 1F };
         using Image<RgbaVector> noop = new(7, 5, sample);
         noop.Mutate(ctx => ctx.Erode(0, 0, BorderWrappingMode.None, BorderWrappingMode.None));
         Assert.Equal(sample, noop[3, 2]);
 
         using Image<RgbaVector> single = new(1, 1, sample);
         single.Mutate(ctx => ctx.Erode(int.MaxValue, int.MaxValue, BorderWrappingMode.None, BorderWrappingMode.None));
-        Assert.Equal(new RgbaVector(0F, 0F, 0F, 0F), single[0, 0]);
+        Assert.Equal(new RgbaVector { R = 0F, G = 0F, B = 0F, A = 0F }, single[0, 0]);
     }
 
     [Fact]

@@ -135,7 +135,7 @@ internal static class HeifPlanarAlphaEncoder
                 .DangerousGetRowSpan(sourceRectangle.Y + y)
                 .Slice(sourceRectangle.X, sourceRectangle.Width);
 
-            PixelOperations<TPixel>.Instance.ToRgba64(configuration, source, packed);
+            PixelOperations<TPixel>.Instance.To(configuration, source, packed);
             ExtractAlpha(packed, alpha);
             HeifSampleConversion.WriteSamples<TSample, TStorer>(
                 alpha,

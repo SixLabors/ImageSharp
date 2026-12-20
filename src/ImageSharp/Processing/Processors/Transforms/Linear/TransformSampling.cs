@@ -1128,6 +1128,9 @@ internal static partial class TransformSampling
             ? vectorScratch.Length
             : Math.Min(vectorScratch.Length, pixelScratch.Length);
 
+        // A complete row of consecutive samples must use the same addition order as the
+        // converted region. A different order can change the last bit before pixel rounding.
+        bool convolveRow = horizontalInBounds && hasHorizontal && width <= blockSize;
         Vector4 sum = Vector4.Zero;
 
         for (int y = 0; y < height; y++)
@@ -1140,8 +1143,7 @@ internal static partial class TransformSampling
                 ? sourceSpan.Slice(sy * sourceStride, sourceStride)
                 : source.DangerousGetRowSpan(sy);
 
-            // The row sum spans every block. The block size controls conversion only, so a partial
-            // block or a larger pixel format keeps the same order of the weighted additions.
+            // Wrapped samples and filters that span several blocks accumulate in source sample order.
             Vector4 rowSum = Vector4.Zero;
             for (int offset = 0; offset < width; offset += blockSize)
             {
@@ -1179,7 +1181,11 @@ internal static partial class TransformSampling
                     }
                 }
 
-                if (hasHorizontal)
+                if (convolveRow)
+                {
+                    rowSum = ConvolveVector4Row(chunk, horizontalWeights).AsVector4();
+                }
+                else if (hasHorizontal)
                 {
                     for (int i = 0; i < count; i++)
                     {

@@ -7,10 +7,10 @@ using System.Runtime.CompilerServices;
 namespace SixLabors.ImageSharp.IO;
 
 /// <summary>
-/// A readonly stream that add a secondary level buffer in addition to native stream
+/// A read-only stream that adds a secondary-level buffer in addition to native stream
 /// buffered reading to reduce the overhead of small incremental reads.
 /// </summary>
-internal sealed class BufferedReadStream : Stream
+public sealed class BufferedReadStream : Stream
 {
     private readonly CancellationToken cancellationToken;
 
@@ -39,6 +39,7 @@ internal sealed class BufferedReadStream : Stream
     public BufferedReadStream(Configuration configuration, Stream stream, CancellationToken cancellationToken = default)
     {
         Guard.NotNull(configuration, nameof(configuration));
+        Guard.NotNull(stream, nameof(stream));
         Guard.IsTrue(stream.CanRead, nameof(stream), "Stream must be readable.");
         Guard.IsTrue(stream.CanSeek, nameof(stream), "Stream must be seekable.");
 
@@ -71,7 +72,7 @@ internal sealed class BufferedReadStream : Stream
     /// <summary>
     /// Gets the number indicating the EOF hits occurred while reading from this instance.
     /// </summary>
-    public int EofHitCount { get; private set; }
+    internal int EofHitCount { get; private set; }
 
     /// <summary>
     /// Gets the size, in bytes, of the underlying buffer.

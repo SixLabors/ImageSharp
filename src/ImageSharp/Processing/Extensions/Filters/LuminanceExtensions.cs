@@ -12,6 +12,40 @@ namespace SixLabors.ImageSharp.Processing;
 /// </summary>
 public static class LuminanceExtensions
 {
+    // CSS Masking Level 1, section 7.10.1, requires the luminanceToAlpha weights from SVG 1.1,
+    // section 15.10. These differ from BT.709. Reading associated RGB includes the source
+    // alpha in the weighted sum. The other columns are zero so the mask is black.
+    private static readonly FilterProcessor Mask = new(new ColorMatrix { M14 = 0.2125F, M24 = 0.7154F, M34 = 0.0721F }, true);
+
+    /// <summary>
+    /// Creates a black mask. Each pixel's alpha is its luminance multiplied by its original alpha.
+    /// </summary>
+    /// <remarks>
+    /// <see href="https://www.w3.org/TR/css-masking-1/#MaskProcessing">CSS Masking Level 1, section 7.10.1</see>
+    /// uses the <c>luminanceToAlpha</c> weights from
+    /// <see href="https://www.w3.org/TR/SVG11/filters.html#feColorMatrixElement">SVG 1.1, section 15.10</see>.
+    /// For straight RGB, the mask alpha is <c>(0.2125 R + 0.7154 G + 0.0721 B) × A</c>.
+    /// </remarks>
+    /// <param name="source">The current image processing context.</param>
+    /// <returns>The same context for further operations.</returns>
+    public static IImageProcessingContext LuminanceMask(this IImageProcessingContext source)
+        => source.ApplyProcessor(Mask);
+
+    /// <summary>
+    /// Converts the selected area to a black mask. Each pixel's alpha is its luminance multiplied by its original alpha.
+    /// </summary>
+    /// <remarks>
+    /// <see href="https://www.w3.org/TR/css-masking-1/#MaskProcessing">CSS Masking Level 1, section 7.10.1</see>
+    /// uses the <c>luminanceToAlpha</c> weights from
+    /// <see href="https://www.w3.org/TR/SVG11/filters.html#feColorMatrixElement">SVG 1.1, section 15.10</see>.
+    /// For straight RGB, the mask alpha is <c>(0.2125 R + 0.7154 G + 0.0721 B) × A</c>.
+    /// </remarks>
+    /// <param name="source">The current image processing context.</param>
+    /// <param name="rectangle">The area to convert.</param>
+    /// <returns>The same context for further operations.</returns>
+    public static IImageProcessingContext LuminanceMask(this IImageProcessingContext source, Rectangle rectangle)
+        => source.ApplyProcessor(Mask, rectangle);
+
     /// <summary>
     /// Applies <see cref="LuminanceMode.Bt709"/> luminance toning to the image.
     /// </summary>

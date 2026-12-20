@@ -22,7 +22,7 @@ internal class FilterProcessor<TPixel> : ImageProcessor<TPixel>
     /// Initializes a new instance of the <see cref="FilterProcessor{TPixel}"/> class.
     /// </summary>
     /// <param name="configuration">The configuration which allows altering default behaviour or extending the library.</param>
-    /// <param name="definition">The <see cref="FilterProcessor"/>.</param>
+    /// <param name="definition">The matrix and its input representation.</param>
     /// <param name="source">The source <see cref="Image{TPixel}"/> for the current processor instance.</param>
     /// <param name="sourceRectangle">The source area to process for the current processor instance.</param>
     public FilterProcessor(Configuration configuration, FilterProcessor definition, Image<TPixel> source, Rectangle sourceRectangle)
@@ -33,7 +33,7 @@ internal class FilterProcessor<TPixel> : ImageProcessor<TPixel>
     protected override void OnFrameApply(ImageFrame<TPixel> source)
     {
         Rectangle interest = Rectangle.Intersect(this.SourceRectangle, source.Bounds);
-        RowOperation operation = new(interest.X, source.PixelBuffer, this.definition.Matrix, this.Configuration);
+        RowOperation operation = new(interest.X, source.PixelBuffer, this.definition, this.Configuration);
 
         ParallelRowIterator.IterateRows<RowOperation, Vector4>(
             this.Configuration,
@@ -42,26 +42,39 @@ internal class FilterProcessor<TPixel> : ImageProcessor<TPixel>
     }
 
     /// <summary>
-    /// Applies the color matrix to straight source colors and packs each output row.
+    /// Applies the matrix to a row in the selected alpha representation.
     /// </summary>
     private readonly struct RowOperation : IRowOperation<Vector4>
     {
         private readonly int startX;
         private readonly Buffer2D<TPixel> source;
-        private readonly ColorMatrix matrix;
+        private readonly FilterProcessor definition;
         private readonly Configuration configuration;
+        private readonly PixelVectorRepresentation representation;
 
+        /// <summary>
+        /// Initializes a new instance of the <see cref="RowOperation"/> struct.
+        /// </summary>
+        /// <param name="startX">The first column to process.</param>
+        /// <param name="source">The pixel buffer to update.</param>
+        /// <param name="definition">The matrix and its input representation.</param>
+        /// <param name="configuration">The configuration that controls RGB companding.</param>
         [MethodImpl(InliningOptions.ShortMethod)]
         public RowOperation(
             int startX,
             Buffer2D<TPixel> source,
-            ColorMatrix matrix,
+            FilterProcessor definition,
             Configuration configuration)
         {
             this.startX = startX;
             this.source = source;
-            this.matrix = matrix;
+            this.definition = definition;
             this.configuration = configuration;
+
+            // Select the representation once for the frame. A matrix reads and writes the same units.
+            this.representation = definition.PremultiplyAlpha
+                ? PixelVectorRepresentation.AssociatedNormalized
+                : PixelVectorRepresentation.UnassociatedNormalized;
         }
 
         /// <inheritdoc/>
@@ -76,12 +89,13 @@ internal class FilterProcessor<TPixel> : ImageProcessor<TPixel>
             Span<TPixel> rowSpan = this.source.DangerousGetRowSpan(y).Slice(this.startX, span.Length);
             PixelOperations<TPixel> pixelOperations = PixelOperations<TPixel>.Instance;
 
-            // Color matrices transform logical color components, so associated storage must be unassociated before applying the matrix.
-            pixelOperations.ToVector4(this.configuration, rowSpan, span, PixelVectorRepresentation.UnassociatedNormalized);
+            // Pixel operations apply the transfer curve before they associate the components.
+            pixelOperations.ToVector4(this.configuration, rowSpan, span, this.representation);
 
-            ColorNumerics.Transform(span, this.matrix);
+            ColorNumerics.Transform(span, this.definition.Matrix);
 
-            pixelOperations.FromVector4(this.configuration, span, rowSpan, PixelVectorRepresentation.UnassociatedNormalized);
+            // Convert the result back to the alpha representation of the destination pixel.
+            pixelOperations.FromVector4(this.configuration, span, rowSpan, this.representation);
         }
     }
 }

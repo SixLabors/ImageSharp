@@ -160,7 +160,22 @@ public enum PixelColorType
     HLS = Hue | Luminance | Saturation | (1 << 24),
 
     /// <summary>
+    /// Represents the depth component in depth and depth-stencil buffers.
+    /// </summary>
+    Depth = 1 << 25,
+
+    /// <summary>
+    /// Represents the stencil component in stencil and depth-stencil buffers.
+    /// </summary>
+    Stencil = 1 << 26,
+
+    /// <summary>
+    /// Indicates that the pixel stores combined depth and stencil components.
+    /// </summary>
+    DepthStencil = Depth | Stencil,
+
+    /// <summary>
     /// Indicates that the color is of a type not specified in this enum.
     /// </summary>
-    Other = 1 << 25
+    Other = 1 << 27
 }

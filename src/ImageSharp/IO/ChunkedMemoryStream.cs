@@ -9,11 +9,11 @@ using SixLabors.ImageSharp.Memory;
 namespace SixLabors.ImageSharp.IO;
 
 /// <summary>
-/// Provides an in-memory stream composed of non-contiguous chunks that doesn't need to be resized.
+/// Provides an in-memory stream composed of non-contiguous chunks that does not need to be resized.
 /// Chunks are allocated by the <see cref="MemoryAllocator"/> assigned via the constructor
-/// and is designed to take advantage of buffer pooling when available.
+/// to take advantage of buffer pooling when available.
 /// </summary>
-internal sealed class ChunkedMemoryStream : Stream
+public sealed class ChunkedMemoryStream : Stream
 {
     private readonly MemoryChunkBuffer memoryChunkBuffer;
     private long length;
@@ -37,7 +37,12 @@ internal sealed class ChunkedMemoryStream : Stream
     /// <param name="allocator">The memory allocator.</param>
     /// <param name="minimumChunkSize">The nonnegative size hint in bytes, capped at 4 MiB and the allocator's buffer capacity.</param>
     public ChunkedMemoryStream(MemoryAllocator allocator, int minimumChunkSize)
-        => this.memoryChunkBuffer = new MemoryChunkBuffer(allocator, minimumChunkSize);
+    {
+        Guard.NotNull(allocator, nameof(allocator));
+        Guard.MustBeGreaterThanOrEqualTo(minimumChunkSize, 0, nameof(minimumChunkSize));
+
+        this.memoryChunkBuffer = new MemoryChunkBuffer(allocator, minimumChunkSize);
+    }
 
     /// <inheritdoc/>
     public override bool CanRead => !this.isDisposed;
@@ -291,7 +296,7 @@ internal sealed class ChunkedMemoryStream : Stream
     /// <param name="cancellationToken">The token checked before each chunk is written.</param>
     /// <exception cref="ArgumentNullException"><paramref name="stream"/> is <see langword="null"/>.</exception>
     /// <exception cref="ObjectDisposedException">The current or target stream is closed.</exception>
-    public void WriteTo(Stream stream, long count, CancellationToken cancellationToken)
+    internal void WriteTo(Stream stream, long count, CancellationToken cancellationToken)
     {
         Guard.NotNull(stream, nameof(stream));
         this.EnsureNotDisposed();

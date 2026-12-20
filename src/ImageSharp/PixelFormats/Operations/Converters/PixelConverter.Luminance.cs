@@ -17,15 +17,21 @@ namespace SixLabors.ImageSharp.PixelFormats.Operations.Converters;
 internal static partial class PixelConverter
 {
     /// <summary>
-    /// Writes BT.709 luminance and optional alpha at word precision.
+    /// Writes BT.709 luminance and optional alpha at 16-bit or 32-bit unsigned precision.
     /// </summary>
-    /// <typeparam name="TPixel">The destination format with one or two unsigned words.</typeparam>
+    /// <typeparam name="TPixel">The destination format with one or two unsigned components.</typeparam>
+    /// <typeparam name="TComponent">The stored component type (<see cref="ushort"/> or <see cref="uint"/>).</typeparam>
     /// <param name="source">The RGBA components in their original alpha representation.</param>
-    /// <param name="destination">The luminance words with optional interleaved alpha.</param>
+    /// <param name="destination">The luminance components with optional interleaved alpha.</param>
     /// <param name="associated">Whether RGB includes alpha.</param>
     /// <param name="maximum">The common denominator of the original RGB codes.</param>
-    public static void WriteLuminance16<TPixel>(ReadOnlySpan<InlineArray4<uint>> source, Span<TPixel> destination, bool associated, uint maximum)
+    public static void WriteLuminance<TPixel, TComponent>(
+        ReadOnlySpan<InlineArray4<uint>> source,
+        Span<TPixel> destination,
+        bool associated,
+        uint maximum)
         where TPixel : unmanaged, IPixel<TPixel>
+        where TComponent : unmanaged, IBinaryInteger<TComponent>, IUnsignedNumber<TComponent>, IMinMaxValue<TComponent>
     {
         // If the source denominator divides uint.MaxValue, expansion preserves each color fraction exactly.
         // The weighted sum can use the expanded codes and uint.MaxValue as the common denominator.
@@ -35,11 +41,11 @@ internal static partial class PixelConverter
         }
 
         // ScaleWide multiplies two 16-bit halves by the common denominator.
-        // Larger denominators need the full-width multiply in GetLuminance16.
+        // Larger denominators need the full-width multiply in GetLuminance.
         bool canScale = maximum is uint.MaxValue or <= ushort.MaxValue;
-        bool hasAlpha = LuminancePixelOperations<TPixel, ushort>.HasAlpha;
+        bool hasAlpha = LuminancePixelOperations<TPixel, TComponent>.HasAlpha;
         ReadOnlySpan<Vector4> input = MemoryMarshal.Cast<InlineArray4<uint>, Vector4>(source);
-        ref ushort output = ref Unsafe.As<TPixel, ushort>(ref MemoryMarshal.GetReference(destination));
+        ref TComponent output = ref Unsafe.As<TPixel, TComponent>(ref MemoryMarshal.GetReference(destination));
         int i = 0;
 
         // Each associated code repeats in both halves of its lane. The high word restores the color or alpha code.
@@ -66,16 +72,27 @@ internal static partial class PixelConverter
                     b = ScaleWide(b, range);
                 }
 
-                // Each lane has room for a luminance word and an alpha word.
-                Vector512<uint> luminance = Bt709LuminanceOperator.ToUInt16(r, g, b, range);
+                Vector512<uint> luminance = Bt709LuminanceOperator.ToUnsigned<TComponent>(r, g, b, range);
                 if (hasAlpha)
                 {
-                    Vector512<uint> alpha = Scale32To16(a);
-                    LuminancePixelOperations<TPixel, ushort>.OrderPair(ref luminance, ref alpha);
-                    (luminance | (alpha << 16)).StoreUnsafe(ref Unsafe.As<ushort, uint>(ref output), (nuint)i);
+                    // 16-bit pairs pack luminance and alpha into one uint lane; 32-bit pairs interleave two full vectors.
+                    Vector512<uint> alpha = Unsafe.SizeOf<TComponent>() == sizeof(ushort) ? Scale32To16(a) : a;
+                    LuminancePixelOperations<TPixel, TComponent>.OrderPair(ref luminance, ref alpha);
+                    if (Unsafe.SizeOf<TComponent>() == sizeof(ushort))
+                    {
+                        (luminance | (alpha << 16)).StoreUnsafe(ref Unsafe.As<TComponent, uint>(ref output), (nuint)i);
+                    }
+                    else
+                    {
+                        SimdUtils.Interleave2(
+                            luminance.AsInt32(),
+                            alpha.AsInt32(),
+                            ref Unsafe.As<TComponent, int>(ref Unsafe.Add(ref output, i * 2)));
+                    }
                 }
                 else
                 {
+                    // StorePacked narrows 16-bit luminance codes or stores 32-bit codes directly in lane order.
                     StorePacked(luminance, ref output, (nuint)i);
                 }
             }
@@ -102,13 +119,23 @@ internal static partial class PixelConverter
                     b = ScaleWide(b, range);
                 }
 
-                // Each lane has room for a luminance word and an alpha word.
-                Vector256<uint> luminance = Bt709LuminanceOperator.ToUInt16(r, g, b, range);
+                Vector256<uint> luminance = Bt709LuminanceOperator.ToUnsigned<TComponent>(r, g, b, range);
                 if (hasAlpha)
                 {
-                    Vector256<uint> alpha = Scale32To16(a);
-                    LuminancePixelOperations<TPixel, ushort>.OrderPair(ref luminance, ref alpha);
-                    (luminance | (alpha << 16)).StoreUnsafe(ref Unsafe.As<ushort, uint>(ref output), (nuint)i);
+                    // Match the 512-bit pairing layout for 8-pixel groups.
+                    Vector256<uint> alpha = Unsafe.SizeOf<TComponent>() == sizeof(ushort) ? Scale32To16(a) : a;
+                    LuminancePixelOperations<TPixel, TComponent>.OrderPair(ref luminance, ref alpha);
+                    if (Unsafe.SizeOf<TComponent>() == sizeof(ushort))
+                    {
+                        (luminance | (alpha << 16)).StoreUnsafe(ref Unsafe.As<TComponent, uint>(ref output), (nuint)i);
+                    }
+                    else
+                    {
+                        SimdUtils.Interleave2(
+                            luminance.AsInt32(),
+                            alpha.AsInt32(),
+                            ref Unsafe.As<TComponent, int>(ref Unsafe.Add(ref output, i * 2)));
+                    }
                 }
                 else
                 {
@@ -138,13 +165,23 @@ internal static partial class PixelConverter
                     b = ScaleWide(b, range);
                 }
 
-                // Each lane has room for a luminance word and an alpha word.
-                Vector128<uint> luminance = Bt709LuminanceOperator.ToUInt16(r, g, b, range);
+                Vector128<uint> luminance = Bt709LuminanceOperator.ToUnsigned<TComponent>(r, g, b, range);
                 if (hasAlpha)
                 {
-                    Vector128<uint> alpha = Scale32To16(a);
-                    LuminancePixelOperations<TPixel, ushort>.OrderPair(ref luminance, ref alpha);
-                    (luminance | (alpha << 16)).StoreUnsafe(ref Unsafe.As<ushort, uint>(ref output), (nuint)i);
+                    // Match the wider pairing layout for 4-pixel groups before draining the scalar tail.
+                    Vector128<uint> alpha = Unsafe.SizeOf<TComponent>() == sizeof(ushort) ? Scale32To16(a) : a;
+                    LuminancePixelOperations<TPixel, TComponent>.OrderPair(ref luminance, ref alpha);
+                    if (Unsafe.SizeOf<TComponent>() == sizeof(ushort))
+                    {
+                        (luminance | (alpha << 16)).StoreUnsafe(ref Unsafe.As<TComponent, uint>(ref output), (nuint)i);
+                    }
+                    else
+                    {
+                        SimdUtils.Interleave2(
+                            luminance.AsInt32(),
+                            alpha.AsInt32(),
+                            ref Unsafe.As<TComponent, int>(ref Unsafe.Add(ref output, i * 2)));
+                    }
                 }
                 else
                 {
@@ -156,28 +193,34 @@ internal static partial class PixelConverter
         // One pixel or the remainder uses the same range as each SIMD lane.
         for (; i < source.Length; i++)
         {
-            destination[i] = LuminancePixelOperations<TPixel, ushort>.CreatePixel(
-                GetLuminance16(source[i], associated, maximum),
-                ColorNumerics.From32BitTo16Bit(source[i][3]));
+            TComponent alpha = Unsafe.SizeOf<TComponent>() == sizeof(ushort)
+                ? TComponent.CreateTruncating(ColorNumerics.From32BitTo16Bit(source[i][3]))
+                : TComponent.CreateTruncating(source[i][3]);
+
+            destination[i] = LuminancePixelOperations<TPixel, TComponent>.CreatePixel(
+                GetLuminance<TComponent>(source[i], associated, maximum),
+                alpha);
         }
     }
 
     /// <summary>
-    /// Gets the luminance word for one pixel or a row remainder.
+    /// Gets the 16-bit or 32-bit luminance code for one pixel or a row remainder.
     /// </summary>
+    /// <typeparam name="TComponent">The stored component type (<see cref="ushort"/> or <see cref="uint"/>).</typeparam>
     /// <param name="pixel">The expanded RGBA codes.</param>
     /// <param name="associated">Whether RGB includes alpha.</param>
     /// <param name="maximum">The common denominator of the source RGB codes.</param>
-    /// <returns>The luminance rounded once to 16 bits.</returns>
+    /// <returns>The luminance rounded once to the destination width.</returns>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    public static ushort GetLuminance16(InlineArray4<uint> pixel, bool associated, uint maximum)
+    public static TComponent GetLuminance<TComponent>(InlineArray4<uint> pixel, bool associated, uint maximum)
+        where TComponent : unmanaged, IBinaryInteger<TComponent>, IUnsignedNumber<TComponent>, IMinMaxValue<TComponent>
     {
         // Keep the original ratio until after weighting. Associated components
         // repeat the same word twice. Alpha zero leaves the stored RGB unchanged.
         if (associated)
         {
             uint alpha = pixel[3] >> 16;
-            return Bt709LuminanceOperator.ToUInt16(pixel[0] >> 16, pixel[1] >> 16, pixel[2] >> 16, alpha == 0 ? ushort.MaxValue : alpha);
+            return Bt709LuminanceOperator.ToUnsigned<TComponent>(pixel[0] >> 16, pixel[1] >> 16, pixel[2] >> 16, alpha == 0 ? ushort.MaxValue : alpha);
         }
 
         if (maximum != uint.MaxValue)
@@ -188,7 +231,7 @@ internal static partial class PixelConverter
             pixel[2] = ColorNumerics.ScaleUnorm(pixel[2], uint.MaxValue, maximum);
         }
 
-        return Bt709LuminanceOperator.ToUInt16(pixel[0], pixel[1], pixel[2], maximum);
+        return Bt709LuminanceOperator.ToUnsigned<TComponent>(pixel[0], pixel[1], pixel[2], maximum);
     }
 
     /// <summary>

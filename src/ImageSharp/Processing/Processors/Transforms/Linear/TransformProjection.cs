@@ -268,47 +268,61 @@ internal readonly struct TransformProjection
     }
 
     /// <summary>
-    /// Gets an upper bound on the filter scale for source positions that can contribute to the destination.
+    /// Gets an upper bound on the filter scale before the source coordinates wrap.
     /// </summary>
-    /// <param name="bounds">The source rectangle.</param>
     /// <param name="destination">The destination size.</param>
-    /// <param name="radius">The filter radius at unit scale.</param>
     /// <returns>The upper bound on each source axis.</returns>
-    public Vector2 GetMaximumScale(Rectangle bounds, Size destination, float radius)
+    public Vector2 GetMaximumScale(Size destination)
     {
-        // W is linear across the destination plane. Its minimum lies at the corner opposite
-        // the positive gradient direction of (c14, c24).
+        // W is linear. Its minimum is at the corner opposite its gradient.
         int x = this.c14 < 0D ? destination.Width - 1 : 0;
         int y = this.c24 < 0D ? destination.Height - 1 : 0;
         this.GetRow(y).Invoke(x, out _, out _, out double w);
 
-        // A filter at unit scale can reach beyond the source rectangle by up to ceil(radius).
-        // Because the derivative numerator is linear in (edgeX, edgeY), it reaches its largest
-        // magnitude at one of the outer interval endpoints.
-        double reach = MathF.Ceiling(radius);
-        double firstX = bounds.Left - reach;
-        double firstY = bounds.Top - reach;
-        double lastX = bounds.Right + reach;
-        double lastY = bounds.Bottom + reach;
-
-        double acrossX = Math.Max(Math.Abs(this.c11 - (firstX * this.c14)), Math.Abs(this.c11 - (lastX * this.c14)));
-        double acrossY = Math.Max(Math.Abs(this.c12 - (firstY * this.c14)), Math.Abs(this.c12 - (lastY * this.c14)));
-        double downX = Math.Max(Math.Abs(this.c21 - (firstX * this.c24)), Math.Abs(this.c21 - (lastX * this.c24)));
-        double downY = Math.Max(Math.Abs(this.c22 - (firstY * this.c24)), Math.Abs(this.c22 - (lastY * this.c24)));
-
-        if (w == this.minimumW)
-        {
-            acrossX = Math.Max(acrossX, Math.Abs(this.c11));
-            acrossY = Math.Max(acrossY, Math.Abs(this.c12));
-            downX = Math.Max(downX, Math.Abs(this.c21));
-            downY = Math.Max(downY, Math.Abs(this.c22));
-        }
-
-        double invW = 1D / w;
+        // The filter width depends on the change in the projected position.
+        // A repeated image can be many tiles away from the first source pixel.
+        // Use the destination limits so a whole tile shift does not change the scale.
+        double acrossX = this.GetMaximumStep(this.c11, this.c21, this.c41, this.c14, this.c24, destination.Height, w);
+        double acrossY = this.GetMaximumStep(this.c12, this.c22, this.c42, this.c14, this.c24, destination.Height, w);
+        double downX = this.GetMaximumStep(this.c21, this.c11, this.c41, this.c24, this.c14, destination.Width, w);
+        double downY = this.GetMaximumStep(this.c22, this.c12, this.c42, this.c24, this.c14, destination.Width, w);
 
         return TransformSampling.GetSamplingScale(
-            new Vector2((float)(acrossX * invW), (float)(acrossY * invW)),
-            new Vector2((float)(downX * invW), (float)(downY * invW)));
+            new Vector2((float)acrossX, (float)acrossY),
+            new Vector2((float)downX, (float)downY));
+    }
+
+    /// <summary>
+    /// Bounds the change in one source coordinate for a step along one destination axis.
+    /// </summary>
+    /// <param name="step">The numerator step along this axis.</param>
+    /// <param name="cross">The numerator step along the other axis.</param>
+    /// <param name="offset">The constant part of the numerator.</param>
+    /// <param name="wStep">The divisor step along this axis.</param>
+    /// <param name="wCross">The divisor step along the other axis.</param>
+    /// <param name="length">The number of pixels on the other axis.</param>
+    /// <param name="w">The smallest divisor in the destination.</param>
+    /// <returns>The largest possible step in source pixels.</returns>
+    private double GetMaximumStep(double step, double cross, double offset, double wStep, double wCross, int length, double w)
+    {
+        // A constant divisor on this axis cancels one factor of W. Keep this
+        // bound tight so magnification can use the fixed-width SIMD filter.
+        if (wStep == 0)
+        {
+            return Math.Abs(step) / w;
+        }
+
+        // For the projection N / W the derivative is (N' W - N W') / W².
+        // The terms on the step axis cancel. The remaining numerator is linear
+        // on the other axis, so its largest magnitude is at one of the two ends.
+        double slope = (step * wCross) - (cross * wStep);
+        double intercept = (step * this.c44) - (offset * wStep);
+        double first = intercept + (0.5D * slope);
+        double last = intercept + ((length - 0.5D) * slope);
+        double maximum = Math.Max(Math.Abs(first), Math.Abs(last)) / w;
+
+        // Where W is clamped, only the numerator changes.
+        return (w == this.minimumW ? Math.Max(maximum, Math.Abs(step)) : maximum) / w;
     }
 
     /// <summary>

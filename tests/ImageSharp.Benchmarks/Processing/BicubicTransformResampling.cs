@@ -22,7 +22,6 @@ public class BicubicTransformResampling
     private Image<Rgba32> source;
     private SKBitmap skiaBitmap;
     private SKImage skiaSource;
-    private Configuration configuration;
     private Matrix3x2 affine;
     private Matrix4x4 projective;
     private SKMatrix skiaMatrix;
@@ -42,8 +41,6 @@ public class BicubicTransformResampling
         string path = Path.Combine(TestEnvironment.InputImagesDirectoryFullPath, TestImages.Jpeg.Baseline.Snake);
         this.source = Image.Load<Rgba32>(path);
         this.source.Mutate(x => x.Crop(765, 507));
-        this.configuration = this.source.Configuration.Clone();
-        this.configuration.MaxDegreeOfParallelism = 1;
 
         SKImageInfo sourceInfo = new(this.source.Width, this.source.Height, SKColorType.Rgba8888, SKAlphaType.Opaque);
         this.skiaBitmap = new SKBitmap(sourceInfo);
@@ -129,7 +126,7 @@ public class BicubicTransformResampling
     /// </summary>
     /// <returns>The transformed image.</returns>
     private Image<Rgba32> ResampleImageSharp()
-        => this.source.Clone(this.configuration, context => _ = this.Perspective
+        => this.source.Clone(context => _ = this.Perspective
             ? context.Transform(this.source.Bounds, this.projective, DestinationSize, KnownResamplers.Bicubic)
             : context.Transform(this.source.Bounds, this.affine, DestinationSize, KnownResamplers.Bicubic));
 
@@ -147,8 +144,8 @@ public class BicubicTransformResampling
         return bitmap;
     }
 
-    /* Results 17.12.2026
-    ImageSharp uses one worker. SkiaSharp 3.119.4 uses a CPU bitmap.
+    /* Results 20.12.2026
+    ImageSharp uses the default parallel settings. SkiaSharp 3.119.4 uses a CPU bitmap.
     Both outputs match within one 8-bit code per channel.
     Allocated is managed memory. It excludes Skia's native bitmap memory.
 
@@ -157,15 +154,15 @@ public class BicubicTransformResampling
     .NET SDK 11.0.101
       [Host] : .NET 10.0.16 (10.0.16, 10.0.1626.57010), X64 RyuJIT x86-64-v4
 
-    Arguments=/p:DebugType=portable  Toolchain=InProcessEmitToolchain  IterationCount=10
-    LaunchCount=1  WarmupCount=4
+    Arguments=/p:DebugType=portable  Toolchain=InProcessEmitToolchain  IterationCount=12
+    IterationTime=350ms  LaunchCount=1  WarmupCount=6
 
     | Method     | Perspective | Mean       | Error    | StdDev   | Ratio | Gen0   | Allocated | Alloc Ratio |
     |----------- |------------ |-----------:|---------:|---------:|------:|-------:|----------:|------------:|
-    | ImageSharp | False       |   924.1 μs | 52.40 μs | 34.66 μs |  0.27 | 0.9766 |   30040 B |      163.26 |
-    | SkiaSharp  | False       | 3,477.0 μs | 48.76 μs | 32.25 μs |  1.00 |      - |     184 B |        1.00 |
+    | ImageSharp | False       |   144.9 μs |  3.33 μs |  2.60 μs |  0.04 | 2.1115 |   38821 B |      207.60 |
+    | SkiaSharp  | False       | 3,471.1 μs | 37.06 μs | 28.94 μs |  1.00 |      - |     187 B |        1.00 |
     |            |             |            |          |          |       |        |           |             |
-    | ImageSharp | True        |   972.3 μs | 64.78 μs | 42.85 μs |  0.27 | 0.9766 |   30057 B |      143.81 |
-    | SkiaSharp  | True        | 3,576.3 μs | 34.93 μs | 23.10 μs |  1.00 |      - |     209 B |        1.00 |
+    | ImageSharp | True        |   145.8 μs |  1.64 μs |  1.09 μs |  0.04 | 2.0425 |   38869 B |      211.24 |
+    | SkiaSharp  | True        | 3,501.1 μs |  9.85 μs |  7.12 μs |  1.00 |      - |     184 B |        1.00 |
     */
 }

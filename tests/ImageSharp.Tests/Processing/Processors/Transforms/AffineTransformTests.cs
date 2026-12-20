@@ -723,6 +723,79 @@ public class AffineTransformTests
     }
 
     /// <summary>
+    /// Checks that two repeats of a 2.5-pixel region move a sample by exactly five columns.
+    /// </summary>
+    [Fact]
+    public void Transform_FractionalRepeatPreservesPeriod()
+    {
+        using Image<Rgba32> source = new(3, 1);
+        source[1, 0] = new Rgba32(255, 0, 0);
+
+        // The first and sixth centers map to x = 1 and x = 6.
+        // Both positions lie on the left edge of the second source pixel.
+        RectangleF region = new(0.2F, 0, 2.5F, 1);
+        Matrix3x2 shift = Matrix3x2.CreateTranslation(-0.5F, 0);
+        using Image<Rgba32> actual = source.Clone(c => c.Transform(
+            region,
+            shift,
+            new Size(6, 1),
+            KnownResamplers.NearestNeighbor,
+            BorderWrappingMode.Wrap,
+            BorderWrappingMode.Repeat));
+
+        Assert.Equal(source[1, 0], actual[0, 0]);
+        Assert.Equal(source[1, 0], actual[5, 0]);
+    }
+
+    /// <summary>
+    /// Checks that a reflected coordinate just below zero still selects the first pixel.
+    /// </summary>
+    [Fact]
+    public void Transform_MirrorAtLeftEdgeSelectsFirstPixel()
+    {
+        using Image<Rgba32> source = new(2, 1);
+        source[0, 0] = new Rgba32(255, 0, 0);
+
+        // The destination center maps to x = -5e-17. Adding a full mirror
+        // period to this value rounds the result to the end of the period.
+        Matrix3x2 scale = Matrix3x2.CreateScale(-1E16F, 1F);
+        using Image<Rgba32> actual = source.Clone(c => c.Transform(
+            source.Bounds,
+            scale,
+            new Size(1, 1),
+            KnownResamplers.NearestNeighbor,
+            BorderWrappingMode.Mirror,
+            BorderWrappingMode.Repeat));
+
+        Assert.Equal(source[0, 0], actual[0, 0]);
+    }
+
+    /// <summary>
+    /// Checks that a filter can read both ends of a cropped row when only the join is visible.
+    /// </summary>
+    [Fact]
+    public void Transform_FractionalRepeatFiltersBothEndsOfTheRow()
+    {
+        using Image<Rgba32> source = new(11, 1);
+        source[0, 0] = new Rgba32(240, 0, 0);
+        source[10, 0] = new Rgba32(0, 0, 240);
+
+        // The two end pixels each contribute a quarter pixel to the tile.
+        // The destination center lies exactly where these equal parts meet.
+        RectangleF region = new(0.75F, 0, 9.5F, 1);
+        Matrix3x2 shift = Matrix3x2.CreateTranslation(-0.25F, 0);
+        using Image<Rgba32> actual = source.Clone(c => c.Transform(
+            region,
+            shift,
+            new Size(1, 1),
+            KnownResamplers.Triangle,
+            BorderWrappingMode.Wrap,
+            BorderWrappingMode.Repeat));
+
+        Assert.Equal(new Rgba32(120, 0, 120), actual[0, 0]);
+    }
+
+    /// <summary>
     /// Checks that filtered Wrap blends opposite edges across the seam and Repeat holds the border pixel value.
     /// </summary>
     [Fact]
@@ -801,6 +874,93 @@ public class AffineTransformTests
         // Repeat clamps tap -1 to pixel 0 (black) -> (0.75 + 0.25) / 2.0 white = 128.
         Assert.InRange(none[0, 0].R, 145, 147);
         Assert.InRange(repeat[0, 0].R, 127, 128);
+    }
+
+    /// <summary>
+    /// Checks that a translation larger than the precision of the projected
+    /// coordinate still uses the correct position inside a repeated tile.
+    /// </summary>
+    [Fact]
+    public void Transform_LargeTranslationPreservesRepeatRemainder()
+    {
+        using Image<Rgba32> source = new(3, 1, new Rgba32(0, 0, 0));
+        source[1, 0] = new Rgba32(240, 0, 0);
+
+        // Two to the sixtieth has remainder one when divided by three.
+        // At this magnitude a double cannot retain the half-pixel offset.
+        Matrix3x2 translation = Matrix3x2.CreateTranslation(-MathF.ScaleB(1F, 60), 0);
+        using Image<Rgba32> actual = source.Clone(c => c.Transform(
+            source.Bounds,
+            translation,
+            new Size(1, 1),
+            KnownResamplers.Triangle,
+            BorderWrappingMode.Wrap,
+            BorderWrappingMode.Repeat));
+
+        Assert.Equal(new Rgba32(120, 0, 0), actual[0, 0]);
+    }
+
+    /// <summary>
+    /// Checks that a filter can read its last tap when its radius rounds
+    /// the right endpoint up to a whole pixel.
+    /// </summary>
+    [Fact]
+    public void Transform_FractionalCropIncludesLastBicubicSample()
+    {
+        Rgba32 red = new(255, 0, 0);
+        using Image<Rgba32> source = new(4, 1, red);
+        using Image<Rgba32> result = source.Clone(c => c.Transform(
+            new RectangleF(0.25F, 0, 3.75F, 1),
+            Matrix3x2.CreateTranslation(-0.9999998807907104F, 0),
+            new Size(1, 1),
+            KnownResamplers.Bicubic,
+            BorderWrappingMode.None,
+            BorderWrappingMode.Repeat));
+
+        Assert.Equal(red, result[0, 0]);
+    }
+
+    /// <summary>
+    /// Checks that filtering both sides of a fractional repeat gives the same
+    /// pixels with and without space for a converted source region.
+    /// </summary>
+    /// <typeparam name="TPixel">The source pixel format.</typeparam>
+    /// <param name="provider">The source image provider.</param>
+    /// <param name="samplerName">The filter to apply.</param>
+    [Theory]
+    [WithTestPatternImages(765, 507, PixelTypes.Rgba32, nameof(KnownResamplers.Triangle))]
+    [WithTestPatternImages(765, 507, PixelTypes.Rgba32, nameof(KnownResamplers.Bicubic))]
+    [WithTestPatternImages(765, 507, PixelTypes.Rgba32, nameof(KnownResamplers.Lanczos3))]
+    public void Transform_FractionalRepeatMatchesDirectSampling<TPixel>(TestImageProvider<TPixel> provider, string samplerName)
+        where TPixel : unmanaged, IPixel<TPixel>
+    {
+        using Image<TPixel> source = provider.GetImage();
+        Configuration direct = source.Configuration.Clone();
+        direct.WorkingBufferSizeHintInBytes = 256;
+        IResampler sampler = GetResampler(samplerName);
+        RectangleF region = new(0.25F, 0, 764.5F, 507);
+        Size size = new(512, 128);
+
+        // The join moves across the first strip. The next strips lie entirely
+        // in the second tile. Both sides must keep their original filter weights.
+        Matrix3x2 inverse = new(0.7F, 0.04F, -0.08F, 0.72F, 718.1875F, 100.375F);
+        Matrix3x2.Invert(inverse, out Matrix3x2 affine);
+        Matrix4x4 inversePerspective = new(inverse) { M14 = 1F / 4096F };
+        Matrix4x4.Invert(inversePerspective, out Matrix4x4 perspective);
+
+        void ApplyAffine(IImageProcessingContext c)
+            => c.Transform(region, affine, size, sampler, BorderWrappingMode.Wrap, BorderWrappingMode.Repeat);
+
+        void ApplyPerspective(IImageProcessingContext c)
+            => c.Transform(region, perspective, size, sampler, BorderWrappingMode.Wrap, BorderWrappingMode.Repeat);
+
+        using Image<TPixel> affineExpected = source.Clone(direct, ApplyAffine);
+        using Image<TPixel> affineActual = source.Clone(ApplyAffine);
+        ImageComparer.Exact.VerifySimilarity(affineExpected, affineActual);
+
+        using Image<TPixel> perspectiveExpected = source.Clone(direct, ApplyPerspective);
+        using Image<TPixel> perspectiveActual = source.Clone(ApplyPerspective);
+        ImageComparer.Exact.VerifySimilarity(perspectiveExpected, perspectiveActual);
     }
 
     /// <summary>

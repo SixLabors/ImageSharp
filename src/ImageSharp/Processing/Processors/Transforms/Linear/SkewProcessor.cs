@@ -42,6 +42,7 @@ public sealed class SkewProcessor : AffineTransformProcessor
     // Helper constructor:
     private SkewProcessor(Matrix3x2 skewMatrix, IResampler sampler, Size sourceSize)
         : base(
+            new Rectangle(Point.Empty, sourceSize),
             skewMatrix,
             sampler,
             TransformUtilities.GetTransformedCanvasSize(skewMatrix, sourceSize),

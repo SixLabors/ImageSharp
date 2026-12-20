@@ -16,6 +16,7 @@ namespace SixLabors.ImageSharp.Processing.Processors.Transforms;
 internal class ProjectiveTransformProcessor<TPixel> : TransformProcessor<TPixel>, IResamplingTransformImageProcessor<TPixel>
     where TPixel : unmanaged, IPixel<TPixel>
 {
+    private readonly TransformBounds bounds;
     private readonly Size destinationSize;
     private readonly IResampler resampler;
     private readonly Matrix4x4 transformMatrix;
@@ -31,9 +32,14 @@ internal class ProjectiveTransformProcessor<TPixel> : TransformProcessor<TPixel>
     /// <param name="definition">The <see cref="ProjectiveTransformProcessor"/> defining the processor parameters.</param>
     /// <param name="source">The source <see cref="Image{TPixel}"/> for the current processor instance.</param>
     /// <param name="sourceRectangle">The source area to process for the current processor instance.</param>
-    public ProjectiveTransformProcessor(Configuration configuration, ProjectiveTransformProcessor definition, Image<TPixel> source, Rectangle sourceRectangle)
-        : base(configuration, source, sourceRectangle)
+    public ProjectiveTransformProcessor(
+        Configuration configuration,
+        ProjectiveTransformProcessor definition,
+        Image<TPixel> source,
+        TransformBounds sourceRectangle)
+        : base(configuration, source, sourceRectangle.Pixels)
     {
+        this.bounds = sourceRectangle;
         this.destinationSize = definition.DestinationSize;
         this.transformMatrix = definition.TransformMatrix;
         this.resampler = definition.Sampler;
@@ -83,7 +89,7 @@ internal class ProjectiveTransformProcessor<TPixel> : TransformProcessor<TPixel>
         BorderWrappingMode wrapY = this.borderWrapModeY;
         bool noWrap = wrapX == BorderWrappingMode.None && wrapY == BorderWrappingMode.None;
 
-        Rectangle bounds = Rectangle.Intersect(this.SourceRectangle, source.Bounds);
+        Rectangle bounds = this.SourceRectangle;
         if (bounds.Width <= 0 || bounds.Height <= 0)
         {
             return;
@@ -91,7 +97,7 @@ internal class ProjectiveTransformProcessor<TPixel> : TransformProcessor<TPixel>
 
         // Handle transforms that result in output identical to the original.
         // Degenerate matrices are already handled in the upstream definition.
-        if (matrix.Equals(Matrix4x4.Identity) && (noWrap || bounds.Contains(destination.Bounds)))
+        if (this.bounds.IsAligned && matrix.Equals(Matrix4x4.Identity) && (noWrap || bounds.Contains(destination.Bounds)))
         {
             // The clone will be blank here copy all the pixel data over
             Rectangle interest = Rectangle.Intersect(this.SourceRectangle, destination.Bounds);
@@ -108,7 +114,7 @@ internal class ProjectiveTransformProcessor<TPixel> : TransformProcessor<TPixel>
                 AffineTransformProcessor<TPixel>.ApplyNearestNeighbor(
                     configuration,
                     source.PixelBuffer,
-                    bounds,
+                    this.bounds,
                     destination.PixelBuffer,
                     affine,
                     wrapX,
@@ -119,7 +125,7 @@ internal class ProjectiveTransformProcessor<TPixel> : TransformProcessor<TPixel>
 
             NearestNeighborOperation<TPixel> nnOperation = new(
                 source.PixelBuffer,
-                bounds,
+                this.bounds,
                 destination.PixelBuffer,
                 new TransformProjection(matrix),
                 wrapX,
@@ -133,7 +139,7 @@ internal class ProjectiveTransformProcessor<TPixel> : TransformProcessor<TPixel>
             return;
         }
 
-        if (noWrap
+        if (noWrap && this.bounds.IsAligned
             && isAffine
             && TransformSampling.TrySampleResizeGrid<TPixel, TResampler, TWeights>(
                 configuration,
@@ -150,7 +156,7 @@ internal class ProjectiveTransformProcessor<TPixel> : TransformProcessor<TPixel>
         FilteredTransformOperation<TPixel, TResampler, TWeights> operation = new(
             configuration,
             source.PixelBuffer,
-            bounds,
+            this.bounds,
             destination.PixelBuffer,
             in sampler,
             projection,

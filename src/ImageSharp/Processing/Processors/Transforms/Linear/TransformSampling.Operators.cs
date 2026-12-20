@@ -2,6 +2,7 @@
 // Licensed under the Six Labors Split License.
 
 using System.Numerics;
+using System.Numerics.Tensors;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using System.Runtime.Intrinsics;
@@ -103,6 +104,7 @@ internal static partial class TransformSampling
     /// <param name="sampler">The resampler.</param>
     /// <param name="edgeX">Projected source X edge coordinates for the row slice.</param>
     /// <param name="edgeY">Projected source Y edge coordinates for the row slice.</param>
+    /// <param name="offset">The distance from the source to the repeated tile.</param>
     /// <param name="filter">The fixed filter scale and radius for the row.</param>
     /// <param name="borderWrapModeX">The horizontal border wrapping mode.</param>
     /// <param name="borderWrapModeY">The vertical border wrapping mode.</param>
@@ -111,10 +113,11 @@ internal static partial class TransformSampling
     public static void SampleRegionRow<TResampler, TWeights>(
         ReadOnlySpan<Vector4> region,
         Rectangle regionBounds,
-        Rectangle bounds,
+        in TransformBounds bounds,
         in TResampler sampler,
-        ReadOnlySpan<double> edgeX,
-        ReadOnlySpan<double> edgeY,
+        Span<double> edgeX,
+        Span<double> edgeY,
+        (double X, double Y) offset,
         in SamplingFilter filter,
         BorderWrappingMode borderWrapModeX,
         BorderWrappingMode borderWrapModeY,
@@ -123,6 +126,19 @@ internal static partial class TransformSampling
         where TResampler : struct, IResampler
         where TWeights : struct, IWeightOperator<TResampler>
     {
+        // These coordinates belong to this row only. Move each repeated axis
+        // back to the source tile in place. Every lane and the tail use the
+        // same offset. The first tile needs no translation.
+        if (offset.X != 0)
+        {
+            TensorPrimitives.Subtract(edgeX, offset.X, edgeX);
+        }
+
+        if (offset.Y != 0)
+        {
+            TensorPrimitives.Subtract(edgeY, offset.Y, edgeY);
+        }
+
         // Use the batched SIMD row operators for unscaled radius-2 (4x4: Bicubic, CatmullRom, Hermite,
         // MitchellNetravali, Robidoux, RobidouxSharp, Spline, Lanczos2) and radius-1 (2x2: Triangle) filters.
         // Border pixels and exact-integer centers fall back to SampleRegion.
@@ -200,7 +216,7 @@ internal static partial class TransformSampling
     private static void SampleRegionRow4x4<TResampler, TWeights>(
         ReadOnlySpan<Vector4> region,
         Rectangle regionBounds,
-        Rectangle bounds,
+        in TransformBounds bounds,
         in TResampler sampler,
         ReadOnlySpan<double> edgeX,
         ReadOnlySpan<double> edgeY,
@@ -223,10 +239,10 @@ internal static partial class TransformSampling
         int regionOriginY = regionBounds.Top;
         int regionStride = regionBounds.Width;
         nuint rowFloatStride = (nuint)(uint)regionStride * 4;
-        float boundsLeft = bounds.Left;
-        float boundsTop = bounds.Top;
-        float lastX = bounds.Right - 1;
-        float lastY = bounds.Bottom - 1;
+        float boundsLeft = bounds.Pixels.Left;
+        float boundsTop = bounds.Pixels.Top;
+        float lastX = bounds.Pixels.Right - 1;
+        float lastY = bounds.Pixels.Bottom - 1;
 
         if (Vector512.IsHardwareAccelerated && count >= 16)
         {
@@ -618,7 +634,7 @@ internal static partial class TransformSampling
     private static void SampleRegionRow2x2<TResampler, TWeights>(
         ReadOnlySpan<Vector4> region,
         Rectangle regionBounds,
-        Rectangle bounds,
+        in TransformBounds bounds,
         in TResampler sampler,
         ReadOnlySpan<double> edgeX,
         ReadOnlySpan<double> edgeY,
@@ -641,10 +657,13 @@ internal static partial class TransformSampling
         int regionOriginY = regionBounds.Top;
         int regionStride = regionBounds.Width;
         nuint rowFloatStride = (nuint)(uint)regionStride * 4;
-        float boundsLeft = bounds.Left;
-        float boundsTop = bounds.Top;
-        float lastX = bounds.Right - 1;
-        float lastY = bounds.Bottom - 1;
+
+        // A pair of taps can fit in the image but still touch a partial edge
+        // pixel. Let SampleRegion apply the wrap rule to those pairs.
+        float boundsLeft = (float)bounds.Horizontal.Start;
+        float boundsTop = (float)bounds.Vertical.Start;
+        float lastX = (float)(bounds.Horizontal.End - 1);
+        float lastY = (float)(bounds.Vertical.End - 1);
 
         if (Vector512.IsHardwareAccelerated && count >= 16)
         {

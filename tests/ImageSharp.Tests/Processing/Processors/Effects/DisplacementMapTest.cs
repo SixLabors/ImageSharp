@@ -1015,7 +1015,7 @@ public class DisplacementMapTest
         where TPixelMap : unmanaged, IPixel<TPixelMap>
     {
         Image<TPixel> expected = new(source.Width, source.Height);
-        Rectangle bounds = source.Bounds;
+        TransformBounds bounds = new(source.Bounds, source.Bounds);
 
         for (int y = 0; y < source.Height; y++)
         {

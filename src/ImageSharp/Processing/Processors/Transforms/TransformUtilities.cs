@@ -33,13 +33,14 @@ internal static class TransformUtilities
     public static bool TryGetNearestNeighborIndices(
         double sourceX,
         double sourceY,
-        Rectangle bounds,
+        in TransformBounds bounds,
         BorderWrappingMode borderWrapModeX,
         BorderWrappingMode borderWrapModeY,
         out int x,
         out int y)
     {
-        if (sourceX >= bounds.Left && sourceX < bounds.Right && sourceY >= bounds.Top && sourceY < bounds.Bottom)
+        if (sourceX >= bounds.Horizontal.Start && sourceX < bounds.Horizontal.End
+            && sourceY >= bounds.Vertical.Start && sourceY < bounds.Vertical.End)
         {
             // Truncation selects the containing pixel because source coordinates inside the image are nonnegative.
             x = double.ConvertToIntegerNative<int>(sourceX);
@@ -48,8 +49,8 @@ internal static class TransformUtilities
         }
 
         if ((borderWrapModeX != BorderWrappingMode.None || borderWrapModeY != BorderWrappingMode.None)
-            && TryWrapNearestNeighborIndex(sourceX, bounds.Left, bounds.Right - 1, bounds.Width, borderWrapModeX, out x)
-            && TryWrapNearestNeighborIndex(sourceY, bounds.Top, bounds.Bottom - 1, bounds.Height, borderWrapModeY, out y))
+            && TryWrapNearestNeighborIndex(sourceX, in bounds.Horizontal, borderWrapModeX, out x)
+            && TryWrapNearestNeighborIndex(sourceY, in bounds.Vertical, borderWrapModeY, out y))
         {
             return true;
         }
@@ -63,24 +64,20 @@ internal static class TransformUtilities
     /// Maps one continuous source edge coordinate to a pixel index using the specified border wrapping mode.
     /// </summary>
     /// <param name="edge">The source coordinate measured from the image edge.</param>
-    /// <param name="min">The first valid pixel index along the axis.</param>
-    /// <param name="max">The last valid pixel index along the axis.</param>
-    /// <param name="extent">The number of valid pixels along the axis.</param>
+    /// <param name="axis">The limits on this axis.</param>
     /// <param name="mode">The border wrapping mode.</param>
     /// <param name="index">The resolved source pixel index.</param>
     /// <returns>True if the coordinate maps to a source pixel. Otherwise, false.</returns>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     private static bool TryWrapNearestNeighborIndex(
         double edge,
-        int min,
-        int max,
-        int extent,
+        in TransformBounds.Axis axis,
         BorderWrappingMode mode,
         out int index)
     {
-        if (edge >= min && edge < min + extent)
+        double start = axis.Start;
+        if (edge >= start && edge < axis.End)
         {
-            // Truncation matches floor because in-bounds coordinates are nonnegative.
             index = double.ConvertToIntegerNative<int>(edge);
             return true;
         }
@@ -91,65 +88,60 @@ internal static class TransformUtilities
             return false;
         }
 
+        // Wrap before selecting a pixel. Rounding the period first moves
+        // the start of each successive tile farther from the requested edge.
+        double length = axis.Length;
         switch (mode)
         {
             case BorderWrappingMode.Repeat:
-                index = edge < min ? min : max;
+                index = edge < start ? axis.First : axis.Last;
                 return true;
 
             case BorderWrappingMode.Wrap:
-            {
-                double delta = Math.Floor(edge) - min;
-                double offset = delta % extent;
-                if (offset < 0D)
-                {
-                    offset += extent;
-                }
-
-                index = min + Math.Clamp((int)offset, 0, extent - 1);
-                return true;
-            }
+                index = (int)(start + WrapCoordinate(edge - start, length));
+                break;
 
             case BorderWrappingMode.Mirror:
-            {
-                int period = 2 * extent;
-                double delta = Math.Floor(edge) - min;
-                double offset = delta % period;
-                if (offset < 0D)
-                {
-                    offset += period;
-                }
-
-                int folded = Math.Clamp((int)offset, 0, period - 1);
-                index = min + (folded < extent ? folded : period - 1 - folded);
-                return true;
-            }
-
             case BorderWrappingMode.Bounce:
             {
-                if (extent == 1)
+                // Bounce omits the repeated end pixels. A reflected interval
+                // includes its right edge, so an exact tie selects the pixel on the left.
+                double period = mode == BorderWrappingMode.Mirror ? 2 * length : (2 * length) - 2;
+                if (period <= 0)
                 {
-                    index = min;
+                    index = axis.First;
                     return true;
                 }
 
-                int period = (2 * extent) - 2;
-                double delta = Math.Floor(edge) - min;
-                double offset = delta % period;
-                if (offset < 0D)
-                {
-                    offset += period;
-                }
-
-                int folded = Math.Clamp((int)offset, 0, period - 1);
-                index = min + (folded < extent ? folded : period - folded);
-                return true;
+                double offset = WrapCoordinate(edge - start, period);
+                index = offset < length
+                    ? (int)(start + offset)
+                    : (int)Math.Ceiling(start + period - offset + (mode == BorderWrappingMode.Bounce ? 1 : 0)) - 1;
+                break;
             }
 
             default:
                 index = 0;
                 return false;
         }
+
+        // A small negative remainder can round up to the full period.
+        // A repeat then reaches the right edge and a reflection reaches the left.
+        index = Math.Clamp(index, axis.First, axis.Last);
+        return true;
+    }
+
+    /// <summary>
+    /// Reduces a coordinate relative to the start of a tile to one period.
+    /// </summary>
+    /// <param name="offset">The signed distance from the start.</param>
+    /// <param name="period">The length of one repeat.</param>
+    /// <returns>The nonnegative distance within the repeat.</returns>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public static double WrapCoordinate(double offset, double period)
+    {
+        double remainder = offset % period;
+        return remainder < 0 ? remainder + period : remainder;
     }
 
     /// <summary>

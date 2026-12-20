@@ -31,7 +31,7 @@ internal readonly struct FilteredTransformOperation<TPixel, TResampler, TWeights
     private readonly Memory<TPixel> sourceMemory;
     private readonly int sourceStride;
     private readonly bool isContiguous;
-    private readonly Rectangle bounds;
+    private readonly TransformBounds bounds;
     private readonly Buffer2D<TPixel> destination;
     private readonly TResampler sampler;
     private readonly TransformProjection projection;
@@ -63,7 +63,7 @@ internal readonly struct FilteredTransformOperation<TPixel, TResampler, TWeights
     public FilteredTransformOperation(
         Configuration configuration,
         Buffer2D<TPixel> source,
-        Rectangle bounds,
+        in TransformBounds bounds,
         Buffer2D<TPixel> destination,
         in TResampler sampler,
         TransformProjection projection,
@@ -89,14 +89,14 @@ internal readonly struct FilteredTransformOperation<TPixel, TResampler, TWeights
         int weightLength;
         if (resizeGrid.Width > 0)
         {
-            this.gridFilter = new(bounds.Size, resizeGrid.Size, sampler.Radius);
-            weightLength = this.gridFilter.GetWeightBufferLength(bounds.Size);
+            this.gridFilter = new(bounds.Pixels.Size, resizeGrid.Size, sampler.Radius);
+            weightLength = this.gridFilter.GetWeightBufferLength(bounds.Pixels.Size);
         }
         else
         {
             if (projection.HasVariableW)
             {
-                this.filter = new(projection.GetMaximumScale(bounds, destination.Bounds.Size, sampler.Radius), sampler.Radius);
+                this.filter = new(projection.GetMaximumScale(destination.Bounds.Size), sampler.Radius);
 
                 // Perspective changes the source position even when the filter keeps its original width.
                 this.variableFilter = this.filter.Downsampling;
@@ -107,7 +107,7 @@ internal readonly struct FilteredTransformOperation<TPixel, TResampler, TWeights
                 this.filter = new(projection.GetScale(edgeX, edgeY, divisor), sampler.Radius);
             }
 
-            weightLength = this.filter.GetWeightBufferLength(bounds, borderWrapModeX, borderWrapModeY);
+            weightLength = this.filter.GetWeightBufferLength(bounds.Pixels, borderWrapModeX, borderWrapModeY);
         }
 
         // Partition the single Vector4 scratch buffer into [output | weights | region].
@@ -154,7 +154,8 @@ internal readonly struct FilteredTransformOperation<TPixel, TResampler, TWeights
     /// <remarks>
     /// Each strip uses a rectangle of source pixels. If the rectangle fits in the buffer,
     /// the worker converts it once to <see cref="PixelVectorRepresentation.AssociatedNormalized"/> vectors.
-    /// Otherwise, the worker converts the source pixels for each filter in the same color space.
+    /// If a repeat needs two distant parts of the source, the worker prepares
+    /// the continuous parts of each row separately.
     /// </remarks>
     /// <param name="rows">The destination row interval.</param>
     /// <param name="sourceSpan">The contiguous source buffer span, or empty when segmented.</param>
@@ -183,7 +184,7 @@ internal readonly struct FilteredTransformOperation<TPixel, TResampler, TWeights
         int stripWidth = Math.Min(StripWidth, output.Length);
         int targetX = this.target.X;
         int targetWidth = this.target.Width;
-        Rectangle bounds = this.bounds;
+        ref readonly TransformBounds bounds = ref this.bounds;
         bool variableFilter = this.variableFilter;
         float radius = sampler.Radius;
 
@@ -207,6 +208,8 @@ internal readonly struct FilteredTransformOperation<TPixel, TResampler, TWeights
                     pixelOperations,
                     regionBuffer,
                     out Rectangle regionBounds,
+                    out (double X, double Y) offset,
+                    out bool split,
                     out bool emptySource);
 
                 if (emptySource)
@@ -254,8 +257,8 @@ internal readonly struct FilteredTransformOperation<TPixel, TResampler, TWeights
                                     regionBounds,
                                     bounds,
                                     in sampler,
-                                    ex,
-                                    ey,
+                                    ex - offset.X,
+                                    ey - offset.Y,
                                     in localFilter,
                                     this.borderWrapModeX,
                                     this.borderWrapModeY,
@@ -300,6 +303,7 @@ internal readonly struct FilteredTransformOperation<TPixel, TResampler, TWeights
                                 in sampler,
                                 rowX,
                                 rowY,
+                                offset,
                                 in this.filter,
                                 this.borderWrapModeX,
                                 this.borderWrapModeY,
@@ -308,24 +312,7 @@ internal readonly struct FilteredTransformOperation<TPixel, TResampler, TWeights
                         }
                         else
                         {
-                            for (int rx = 0; rx < stripCols; rx++)
-                            {
-                                rowOutput[rx] = TransformSampling.SampleDirect<TPixel, TResampler, TWeights>(
-                                    this.source,
-                                    this.isContiguous,
-                                    sourceSpan,
-                                    this.sourceStride,
-                                    bounds,
-                                    in sampler,
-                                    rowX[rx],
-                                    rowY[rx],
-                                    in this.filter,
-                                    this.borderWrapModeX,
-                                    this.borderWrapModeY,
-                                    this.configuration,
-                                    this.compand,
-                                    ref buffer);
-                            }
+                            this.SampleRow(sourceSpan, pixelOperations, split ? regionBuffer : default, rowX, rowY, rowOutput, ref buffer);
                         }
                     }
 
@@ -342,6 +329,108 @@ internal readonly struct FilteredTransformOperation<TPixel, TResampler, TWeights
     }
 
     /// <summary>
+    /// Samples a row when the source rectangle for the strip does not fit in the worker buffer.
+    /// </summary>
+    /// <param name="sourceSpan">The contiguous source pixels, or an empty span for a segmented source.</param>
+    /// <param name="pixelOperations">The operations that convert source pixels.</param>
+    /// <param name="regionBuffer">The space for converted source pixels.</param>
+    /// <param name="rowX">The projected horizontal coordinates.</param>
+    /// <param name="rowY">The projected vertical coordinates.</param>
+    /// <param name="output">The destination row.</param>
+    /// <param name="buffer">The worker scratch space for filter weights and direct reads.</param>
+    private void SampleRow(
+        ReadOnlySpan<TPixel> sourceSpan,
+        PixelOperations<TPixel> pixelOperations,
+        Span<Vector4> regionBuffer,
+        scoped Span<double> rowX,
+        scoped Span<double> rowY,
+        Span<Vector4> output,
+        ref TransformSampling.DirectBuffer buffer)
+    {
+        int start = 0;
+        int count = output.Length;
+        while (start < output.Length)
+        {
+            // Within a strip above the projective horizon each axis changes
+            // monotonically along the row. Its endpoints bound all the samples.
+            if (!regionBuffer.IsEmpty)
+            {
+                int last = start + count - 1;
+                bool hasRegion = this.TryGetSourceRegion(
+                    Math.Min(rowX[start], rowX[last]),
+                    Math.Max(rowX[start], rowX[last]),
+                    Math.Min(rowY[start], rowY[last]),
+                    Math.Max(rowY[start], rowY[last]),
+                    regionBuffer.Length,
+                    out Rectangle region,
+                    out (double X, double Y) offset,
+                    out bool emptySource);
+
+                if (emptySource)
+                {
+                    // One axis can miss the source while the other axis wraps.
+                    // The entire run then has zero coverage.
+                    output.Slice(start, count).Clear();
+                }
+                else if (hasRegion)
+                {
+                    this.ConvertRegion(sourceSpan, pixelOperations, regionBuffer, region);
+                    TransformSampling.SampleRegionRow<TResampler, TWeights>(
+                        regionBuffer,
+                        region,
+                        this.bounds,
+                        in this.sampler,
+                        rowX.Slice(start, count),
+                        rowY.Slice(start, count),
+                        offset,
+                        in this.filter,
+                        this.borderWrapModeX,
+                        this.borderWrapModeY,
+                        buffer.Weights,
+                        output.Slice(start, count));
+                }
+
+                if (hasRegion || emptySource)
+                {
+                    start += count;
+
+                    // Most joins leave one continuous run on the other side.
+                    // Give the SIMD operators the entire run, including its tail.
+                    count = output.Length - start;
+                    continue;
+                }
+
+                // Narrow the range until the samples fit on one side of the join.
+                if (count > 1)
+                {
+                    count /= 2;
+                    continue;
+                }
+            }
+
+            // This filter needs pixels on opposite edges or exceeds the buffer.
+            // Use the original coordinates so the filter wraps the sample once.
+            output[start] = TransformSampling.SampleDirect<TPixel, TResampler, TWeights>(
+                this.source,
+                this.isContiguous,
+                sourceSpan,
+                this.sourceStride,
+                this.bounds,
+                in this.sampler,
+                rowX[start],
+                rowY[start],
+                in this.filter,
+                this.borderWrapModeX,
+                this.borderWrapModeY,
+                this.configuration,
+                this.compand,
+                ref buffer);
+
+            start++;
+        }
+    }
+
+    /// <summary>
     /// Computes the clipped source rectangle for one destination strip and converts it into <paramref name="regionBuffer"/>.
     /// </summary>
     /// <param name="startColumn">The first destination column of the strip.</param>
@@ -352,6 +441,8 @@ internal readonly struct FilteredTransformOperation<TPixel, TResampler, TWeights
     /// <param name="pixelOperations">The pixel operations for <typeparamref name="TPixel"/>.</param>
     /// <param name="regionBuffer">The available buffer for pre-converted source pixels.</param>
     /// <param name="regionBounds">The converted source rectangle on success.</param>
+    /// <param name="offset">The source offset of the repeated tile.</param>
+    /// <param name="split">Whether a row can use smaller source regions.</param>
     /// <param name="emptySource">True when the entire strip maps outside the source rectangle.</param>
     /// <returns>True when the source region fits and fills <paramref name="regionBuffer"/>.</returns>
     private bool TryPrepareSourceRegion(
@@ -363,9 +454,13 @@ internal readonly struct FilteredTransformOperation<TPixel, TResampler, TWeights
         PixelOperations<TPixel> pixelOperations,
         Span<Vector4> regionBuffer,
         out Rectangle regionBounds,
+        out (double X, double Y) offset,
+        out bool split,
         out bool emptySource)
     {
         regionBounds = default;
+        offset = default;
+        split = false;
         emptySource = false;
 
         if (regionBuffer.IsEmpty)
@@ -401,130 +496,92 @@ internal readonly struct FilteredTransformOperation<TPixel, TResampler, TWeights
             return false;
         }
 
-        // Match the single-precision pixel-center conversion used by TryGetKernels and SampleRegionRow.
-        // Step each endpoint out by one float ULP so interior rounding cannot miss a border tap at any image size.
-        float minCenterX = MathF.BitDecrement((float)(minEdgeX - 0.5D));
-        float maxCenterX = MathF.BitIncrement((float)(maxEdgeX - 0.5D));
-        float minCenterY = MathF.BitDecrement((float)(minEdgeY - 0.5D));
-        float maxCenterY = MathF.BitIncrement((float)(maxEdgeY - 0.5D));
+        if (!this.TryGetSourceRegion(minEdgeX, maxEdgeX, minEdgeY, maxEdgeY, regionBuffer.Length, out regionBounds, out offset, out emptySource))
+        {
+            split = this.borderWrapModeX is BorderWrappingMode.Wrap or BorderWrappingMode.Mirror or BorderWrappingMode.Bounce
+                || this.borderWrapModeY is BorderWrappingMode.Wrap or BorderWrappingMode.Mirror or BorderWrappingMode.Bounce;
+            return false;
+        }
 
-        if (!float.IsFinite(minCenterX) || !float.IsFinite(maxCenterX) || !float.IsFinite(minCenterY) || !float.IsFinite(maxCenterY))
+        this.ConvertRegion(sourceSpan, pixelOperations, regionBuffer, regionBounds);
+        return true;
+    }
+
+    /// <summary>
+    /// Finds the source pixels required for a strip or part of a row.
+    /// </summary>
+    /// <param name="minEdgeX">The first projected column.</param>
+    /// <param name="maxEdgeX">The last projected column.</param>
+    /// <param name="minEdgeY">The first projected row.</param>
+    /// <param name="maxEdgeY">The last projected row.</param>
+    /// <param name="capacity">The number of source pixels the worker can store.</param>
+    /// <param name="regionBounds">The rectangle to convert.</param>
+    /// <param name="offset">The source offset of the repeated tile.</param>
+    /// <param name="emptySource">Whether the filter misses the source.</param>
+    /// <returns>True if one source rectangle fits in the worker buffer.</returns>
+    private bool TryGetSourceRegion(
+        double minEdgeX,
+        double maxEdgeX,
+        double minEdgeY,
+        double maxEdgeY,
+        int capacity,
+        out Rectangle regionBounds,
+        out (double X, double Y) offset,
+        out bool emptySource)
+    {
+        regionBounds = default;
+        emptySource = false;
+        offset = default;
+        Vector2 radius = this.filter.Radius;
+        ref readonly TransformBounds bounds = ref this.bounds;
+        if (!bounds.Horizontal.TryGetRange(minEdgeX, maxEdgeX, radius.X, this.borderWrapModeX, StripWidth, out int left, out int right, out offset.X)
+            || !bounds.Vertical.TryGetRange(minEdgeY, maxEdgeY, radius.Y, this.borderWrapModeY, StripHeight, out int top, out int bottom, out offset.Y))
         {
             return false;
         }
 
-        Rectangle bounds = this.bounds;
-        double rawMinX = Math.Ceiling((double)minCenterX - this.filter.Radius.X);
-        double rawMaxX = Math.Floor((double)maxCenterX + this.filter.Radius.X);
-        double rawMinY = Math.Ceiling((double)minCenterY - this.filter.Radius.Y);
-        double rawMaxY = Math.Floor((double)maxCenterY + this.filter.Radius.Y);
-
-        if (!TryGetAxisRegionRange(rawMinX, rawMaxX, bounds.Left, bounds.Right - 1, this.borderWrapModeX, out int srcMinX, out int srcMaxX)
-            || !TryGetAxisRegionRange(rawMinY, rawMaxY, bounds.Top, bounds.Bottom - 1, this.borderWrapModeY, out int srcMinY, out int srcMaxY))
+        int srcWidth = right - left + 1;
+        int srcHeight = bottom - top + 1;
+        if (srcWidth <= 0 || srcHeight <= 0)
         {
             emptySource = true;
             return false;
         }
 
-        int srcWidth = srcMaxX - srcMinX + 1;
-        int srcHeight = srcMaxY - srcMinY + 1;
-
-        if ((long)srcWidth * srcHeight > regionBuffer.Length)
+        if ((long)srcWidth * srcHeight > capacity)
         {
             return false;
         }
 
-        regionBounds = new(srcMinX, srcMinY, srcWidth, srcHeight);
-
-        for (int sy = 0; sy < srcHeight; sy++)
-        {
-            ReadOnlySpan<TPixel> sourceRow = this.isContiguous
-                ? sourceSpan.Slice(((srcMinY + sy) * this.sourceStride) + srcMinX, srcWidth)
-                : this.source.DangerousGetRowSpan(srcMinY + sy).Slice(srcMinX, srcWidth);
-
-            pixelOperations.ToVector4Core(
-                this.configuration,
-                sourceRow,
-                regionBuffer.Slice(sy * srcWidth, srcWidth),
-                PixelVectorRepresentation.AssociatedNormalized,
-                this.compand);
-        }
-
+        regionBounds = new(left, top, srcWidth, srcHeight);
         return true;
     }
 
     /// <summary>
-    /// Computes the source index range to pre-convert along one axis for the active border wrapping mode.
+    /// Converts a source rectangle to associated color vectors in the worker buffer.
     /// </summary>
-    /// <param name="rawMin">The lowest unclipped tap coordinate for the strip.</param>
-    /// <param name="rawMax">The highest unclipped tap coordinate for the strip.</param>
-    /// <param name="first">The first valid source index along the axis.</param>
-    /// <param name="last">The last valid source index along the axis.</param>
-    /// <param name="mode">The border wrapping mode along the axis.</param>
-    /// <param name="min">The first source index to pre-convert.</param>
-    /// <param name="max">The last source index to pre-convert.</param>
-    /// <returns>True when at least one source tap contributes to the strip. Otherwise, false.</returns>
-    [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    private static bool TryGetAxisRegionRange(
-        double rawMin,
-        double rawMax,
-        int first,
-        int last,
-        BorderWrappingMode mode,
-        out int min,
-        out int max)
+    /// <param name="sourceSpan">The source pixels when the image is contiguous.</param>
+    /// <param name="pixelOperations">The operations for the source format.</param>
+    /// <param name="regionBuffer">The space for the converted pixels.</param>
+    /// <param name="region">The rectangle to read in source coordinates.</param>
+    private void ConvertRegion(
+        ReadOnlySpan<TPixel> sourceSpan,
+        PixelOperations<TPixel> pixelOperations,
+        Span<Vector4> regionBuffer,
+        Rectangle region)
     {
-        if (rawMin > rawMax)
+        for (int y = 0; y < region.Height; y++)
         {
-            min = 0;
-            max = 0;
-            return false;
-        }
+            ReadOnlySpan<TPixel> sourceRow = this.isContiguous
+                ? sourceSpan.Slice(((region.Y + y) * this.sourceStride) + region.X, region.Width)
+                : this.source.DangerousGetRowSpan(region.Y + y).Slice(region.X, region.Width);
 
-        switch (mode)
-        {
-            case BorderWrappingMode.None:
-            {
-                double clampedMin = Math.Max(first, rawMin);
-                double clampedMax = Math.Min(last, rawMax);
-                if (clampedMin > clampedMax)
-                {
-                    min = 0;
-                    max = 0;
-                    return false;
-                }
-
-                min = (int)clampedMin;
-                max = (int)clampedMax;
-                return true;
-            }
-
-            case BorderWrappingMode.Repeat:
-            {
-                // Clamping is monotonic, so the clamped image of [rawMin, rawMax] is the contiguous
-                // range [Clamp(rawMin), Clamp(rawMax)].
-                min = (int)Math.Clamp(rawMin, first, last);
-                max = (int)Math.Clamp(rawMax, first, last);
-                return true;
-            }
-
-            default:
-            {
-                // Wrap, Mirror, and Bounce keep the tight range when the strip stays inside bounds.
-                // If any tap crosses a border, expand to the full axis so wrapped taps stay inside regionBounds.
-                if (rawMin >= first && rawMax <= last)
-                {
-                    min = (int)rawMin;
-                    max = (int)rawMax;
-                }
-                else
-                {
-                    min = first;
-                    max = last;
-                }
-
-                return true;
-            }
+            pixelOperations.ToVector4Core(
+                this.configuration,
+                sourceRow,
+                regionBuffer.Slice(y * region.Width, region.Width),
+                PixelVectorRepresentation.AssociatedNormalized,
+                this.compand);
         }
     }
 
@@ -564,7 +621,7 @@ internal readonly struct FilteredTransformOperation<TPixel, TResampler, TWeights
                         this.isContiguous,
                         sourceSpan,
                         this.sourceStride,
-                        this.bounds,
+                        this.bounds.Pixels,
                         in sampler,
                         gridX + i,
                         gridY,

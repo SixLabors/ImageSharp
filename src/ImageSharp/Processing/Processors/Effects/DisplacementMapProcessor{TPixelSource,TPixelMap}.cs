@@ -523,6 +523,7 @@ internal sealed class DisplacementMapProcessor<TPixelSource, TPixelMap>
         private readonly Buffer2D<TPixelSource> target;
         private readonly Buffer2D<TPixelMap> map;
         private readonly Rectangle interest;
+        private readonly TransformBounds bounds;
         private readonly Point mapLocation;
         private readonly bool compandMap;
         private readonly float scaleX;
@@ -568,6 +569,7 @@ internal sealed class DisplacementMapProcessor<TPixelSource, TPixelMap>
             this.target = target;
             this.map = map;
             this.interest = interest;
+            this.bounds = new TransformBounds(interest, source.Bounds);
             this.mapLocation = mapLocation;
             this.compandMap = compandMap;
             this.scaleX = scaleX;
@@ -647,7 +649,7 @@ internal sealed class DisplacementMapProcessor<TPixelSource, TPixelMap>
                 ? planes.Slice(blockSize * 3, blockSize)
                 : [];
 
-            Rectangle bounds = this.interest;
+            ref readonly TransformBounds bounds = ref this.bounds;
             BorderWrappingMode wrapX = this.borderWrapModeX;
             BorderWrappingMode wrapY = this.borderWrapModeY;
 
@@ -708,6 +710,7 @@ internal sealed class DisplacementMapProcessor<TPixelSource, TPixelMap>
         private readonly Buffer2D<TPixelSource> target;
         private readonly Buffer2D<TPixelMap> map;
         private readonly Rectangle interest;
+        private readonly TransformBounds bounds;
         private readonly Point mapLocation;
         private readonly bool compandMap;
         private readonly float scaleX;
@@ -759,6 +762,7 @@ internal sealed class DisplacementMapProcessor<TPixelSource, TPixelMap>
             this.target = target;
             this.map = map;
             this.interest = interest;
+            this.bounds = new TransformBounds(interest, source.Bounds);
             this.mapLocation = mapLocation;
             this.compandMap = compandMap;
             this.scaleX = scaleX;
@@ -857,7 +861,7 @@ internal sealed class DisplacementMapProcessor<TPixelSource, TPixelMap>
                 ? planes.Slice(blockSize * 3, blockSize)
                 : [];
 
-            Rectangle bounds = this.interest;
+            ref readonly TransformBounds bounds = ref this.bounds;
             BorderWrappingMode wrapX = this.borderWrapModeX;
             BorderWrappingMode wrapY = this.borderWrapModeY;
             TResampler sampler = this.sampler;

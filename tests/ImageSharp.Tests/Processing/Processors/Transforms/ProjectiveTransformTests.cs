@@ -266,6 +266,45 @@ public class ProjectiveTransformTests
     }
 
     /// <summary>
+    /// Checks that moving a perspective transform by whole tiles preserves the filter width.
+    /// </summary>
+    [Fact]
+    public void Transform_RepeatedPerspectiveKeepsTheSameScale()
+    {
+        using Image<Rgba32> source = new(16, 4);
+        for (int y = 0; y < source.Height; y++)
+        {
+            source[4, y] = new Rgba32(255, 0, 0);
+        }
+
+        // A narrow line shows whether the downsampling filter reads enough columns.
+        // Moving the source by sixteen repeats changes neither its color nor its scale.
+        Matrix4x4 distant = Matrix4x4.Identity;
+        distant.M11 = 2;
+        distant.M14 = -1F / 16;
+        distant.M41 = 512;
+        distant.M22 = 17;
+        Matrix4x4 local = Matrix4x4.CreateTranslation(-256, 0, 0) * distant;
+        Size size = new(2, 1);
+        using Image<Rgba32> expected = source.Clone(c => c.Transform(
+            source.Bounds,
+            local,
+            size,
+            KnownResamplers.Triangle,
+            BorderWrappingMode.Wrap,
+            BorderWrappingMode.Repeat));
+        using Image<Rgba32> actual = source.Clone(c => c.Transform(
+            source.Bounds,
+            distant,
+            size,
+            KnownResamplers.Triangle,
+            BorderWrappingMode.Wrap,
+            BorderWrappingMode.Repeat));
+
+        ImageComparer.Exact.VerifySimilarity(expected, actual);
+    }
+
+    /// <summary>
     /// Checks that a nearest-neighbor tie selects the right pixel under perspective projection.
     /// </summary>
     [Fact]

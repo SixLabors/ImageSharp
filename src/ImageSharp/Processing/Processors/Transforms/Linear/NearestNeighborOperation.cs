@@ -21,7 +21,7 @@ internal readonly struct NearestNeighborOperation<TPixel> : IRowOperation
     private readonly Memory<TPixel> sourceMemory;
     private readonly int sourceStride;
     private readonly bool isContiguous;
-    private readonly Rectangle bounds;
+    private readonly TransformBounds bounds;
     private readonly Buffer2D<TPixel> destination;
     private readonly TransformProjection projection;
     private readonly BorderWrappingMode borderWrapModeX;
@@ -38,7 +38,7 @@ internal readonly struct NearestNeighborOperation<TPixel> : IRowOperation
     /// <param name="borderWrapModeY">The vertical border wrapping mode.</param>
     public NearestNeighborOperation(
         Buffer2D<TPixel> source,
-        Rectangle bounds,
+        in TransformBounds bounds,
         Buffer2D<TPixel> destination,
         TransformProjection projection,
         BorderWrappingMode borderWrapModeX,
@@ -92,7 +92,7 @@ internal readonly struct NearestNeighborOperation<TPixel> : IRowOperation
         ReadOnlySpan<TPixel> sourceSpan = this.sourceMemory.Span;
         int width = destinationRow.Length;
         int stride = this.sourceStride;
-        Rectangle bounds = this.bounds;
+        ref readonly TransformBounds bounds = ref this.bounds;
         BorderWrappingMode wrapX = this.borderWrapModeX;
         BorderWrappingMode wrapY = this.borderWrapModeY;
 
@@ -129,7 +129,7 @@ internal readonly struct NearestNeighborOperation<TPixel> : IRowOperation
         Span<double> edgeX,
         Span<double> edgeY)
     {
-        Rectangle bounds = this.bounds;
+        ref readonly TransformBounds bounds = ref this.bounds;
         int width = destinationRow.Length;
         BorderWrappingMode wrapX = this.borderWrapModeX;
         BorderWrappingMode wrapY = this.borderWrapModeY;

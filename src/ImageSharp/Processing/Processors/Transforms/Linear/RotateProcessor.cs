@@ -37,6 +37,7 @@ public sealed class RotateProcessor : AffineTransformProcessor
     // Helper constructor
     private RotateProcessor(Matrix3x2 rotationMatrix, IResampler sampler, Size sourceSize)
         : base(
+            new Rectangle(Point.Empty, sourceSize),
             rotationMatrix,
             sampler,
             TransformUtilities.GetTransformedCanvasSize(rotationMatrix, sourceSize),

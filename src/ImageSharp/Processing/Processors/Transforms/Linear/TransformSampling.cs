@@ -70,7 +70,7 @@ internal static partial class TransformSampling
             FilteredTransformOperation<TPixel, TResampler, TWeights> operation = new(
                 configuration,
                 source,
-                bounds,
+                new TransformBounds(bounds, source.Bounds),
                 destination,
                 in sampler,
                 default,
@@ -207,7 +207,7 @@ internal static partial class TransformSampling
     public static Vector4 SampleRegion<TResampler, TWeights>(
         ReadOnlySpan<Vector4> region,
         Rectangle regionBounds,
-        Rectangle bounds,
+        in TransformBounds bounds,
         in TResampler sampler,
         double edgeX,
         double edgeY,
@@ -229,7 +229,7 @@ internal static partial class TransformSampling
             ? ConvolveRegion<TResampler, TWeights>(
                 region,
                 regionBounds,
-                bounds,
+                bounds.Pixels,
                 in sampler,
                 horizontal,
                 vertical,
@@ -262,7 +262,7 @@ internal static partial class TransformSampling
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public static Vector4 SampleDirect<TPixel, TResampler, TWeights>(
         Buffer2D<TPixel> source,
-        Rectangle bounds,
+        in TransformBounds bounds,
         in TResampler sampler,
         double edgeX,
         double edgeY,
@@ -318,7 +318,7 @@ internal static partial class TransformSampling
         bool isContiguous,
         ReadOnlySpan<TPixel> sourceSpan,
         int sourceStride,
-        Rectangle bounds,
+        in TransformBounds bounds,
         in TResampler sampler,
         double edgeX,
         double edgeY,
@@ -347,7 +347,7 @@ internal static partial class TransformSampling
                 sourceSpan,
                 sourceStride,
                 Point.Empty,
-                bounds,
+                bounds.Pixels,
                 in sampler,
                 horizontal,
                 vertical,
@@ -376,7 +376,7 @@ internal static partial class TransformSampling
     /// <returns>True if the filter can sample the source at this point.</returns>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     private static bool TryGetKernels(
-        Rectangle bounds,
+        in TransformBounds bounds,
         double edgeX,
         double edgeY,
         in SamplingFilter filter,
@@ -391,16 +391,14 @@ internal static partial class TransformSampling
 
         // Normalize on downsampling, or when a non-wrapped one-pixel axis keeps only one sample.
         normalize = filter.Downsampling
-            || (bounds.Width == 1 && borderWrapModeX == BorderWrappingMode.None)
-            || (bounds.Height == 1 && borderWrapModeY == BorderWrappingMode.None);
+            || (bounds.Pixels.Width == 1 && borderWrapModeX == BorderWrappingMode.None)
+            || (bounds.Pixels.Height == 1 && borderWrapModeY == BorderWrappingMode.None);
 
         return TryBuildAxisKernel(
                 edgeX,
                 filter.Radius.X,
                 filter.RoundedRadius.X,
-                bounds.Left,
-                bounds.Right - 1,
-                bounds.Width,
+                in bounds.Horizontal,
                 borderWrapModeX,
                 normalize,
                 out horizontalKernel)
@@ -408,9 +406,7 @@ internal static partial class TransformSampling
                 edgeY,
                 filter.Radius.Y,
                 filter.RoundedRadius.Y,
-                bounds.Top,
-                bounds.Bottom - 1,
-                bounds.Height,
+                in bounds.Vertical,
                 borderWrapModeY,
                 normalize,
                 out verticalKernel);
@@ -422,9 +418,7 @@ internal static partial class TransformSampling
     /// <param name="edge">The source edge coordinate along the axis.</param>
     /// <param name="radius">The filter radius along the axis.</param>
     /// <param name="roundedRadius">The filter radius rounded up to a whole sample.</param>
-    /// <param name="first">The first valid source index along the axis.</param>
-    /// <param name="last">The last valid source index along the axis.</param>
-    /// <param name="extent">The source length along the axis.</param>
+    /// <param name="axis">The source edges and pixel indices on this axis.</param>
     /// <param name="mode">The border wrapping mode along the axis.</param>
     /// <param name="normalize">Whether filter weights are normalized.</param>
     /// <param name="kernel">The resulting kernel on success.</param>
@@ -434,29 +428,27 @@ internal static partial class TransformSampling
         double edge,
         float radius,
         float roundedRadius,
-        int first,
-        int last,
-        int extent,
+        in TransformBounds.Axis axis,
         BorderWrappingMode mode,
         bool normalize,
         out ResamplingKernel kernel)
     {
         if (mode == BorderWrappingMode.None)
         {
-            if (normalize && !(edge >= first && edge < first + extent))
+            if (normalize && !(edge >= axis.Start && edge < axis.End))
             {
                 kernel = default;
                 return false;
             }
 
             float center = (float)(edge - 0.5D);
-            if (!normalize && !HasMultipleSamples(center, roundedRadius, first, last))
+            if (!normalize && !HasMultipleSamples(center, roundedRadius, axis.First, axis.Last))
             {
                 kernel = default;
                 return false;
             }
 
-            kernel = new(center, radius, first, last);
+            kernel = new(center, radius, axis.First, axis.Last);
             return true;
         }
 
@@ -468,8 +460,8 @@ internal static partial class TransformSampling
 
         // Bound wrapped kernel support so extreme projective scales near the vanishing line
         // cannot overflow integer tap indices or stall on millions of taps.
-        float effectiveRadius = GetEffectiveWrappedRadius(radius, extent);
-        double reducedEdge = ReduceEdgeCoordinate(edge, first, extent, effectiveRadius, mode);
+        float effectiveRadius = GetEffectiveWrappedRadius(radius, axis.Last - axis.First + 1);
+        double reducedEdge = ReduceEdgeCoordinate(edge, in axis, effectiveRadius, mode);
         kernel = new((float)(reducedEdge - 0.5D), effectiveRadius);
         return true;
     }
@@ -485,81 +477,76 @@ internal static partial class TransformSampling
         => MathF.Min(radius, Math.Max(extent, 512));
 
     /// <summary>
-    /// Reduces a source edge coordinate along a wrapped axis into a small equivalent range before narrowing to float.
+    /// Reduces the magnitude of a wrapped coordinate before conversion to float.
     /// </summary>
+    /// <remarks>
+    /// Let the JIT decide whether to inline this method. Forcing all the border rules
+    /// into the SIMD row loop increases the stack space it clears, even for interior pixels.
+    /// </remarks>
     /// <param name="edge">The source edge coordinate.</param>
-    /// <param name="first">The first valid source index along the axis.</param>
-    /// <param name="extent">The source length along the axis.</param>
+    /// <param name="axis">The source edges and pixel indices on this axis.</param>
     /// <param name="radius">The effective wrapped filter radius.</param>
-    /// <param name="mode">The non-None border wrapping mode.</param>
-    /// <returns>An equivalent edge coordinate with the same wrapped taps and fractional phase.</returns>
-    [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    private static double ReduceEdgeCoordinate(double edge, int first, int extent, float radius, BorderWrappingMode mode)
+    /// <param name="mode">The border wrapping mode.</param>
+    /// <returns>The coordinate to use for the filter weights.</returns>
+    private static double ReduceEdgeCoordinate(double edge, in TransformBounds.Axis axis, float radius, BorderWrappingMode mode)
     {
-        if (edge >= first && edge < first + extent)
+        if (edge >= axis.Minimum && edge <= axis.Maximum && (axis.IsAligned || mode != BorderWrappingMode.Bounce))
         {
             return edge;
         }
 
+        double start = axis.Start;
+        double length = axis.Length;
         switch (mode)
         {
             case BorderWrappingMode.Repeat:
             {
-                // Keep coordinates within one tap beyond the clamped boundary so every tap still clamps
-                // to the border pixel while preserving the exact fractional phase and avoiding int overflow.
-                double low = first - radius - 1D;
+                // Keep the fractional position when all filter samples clamp to
+                // the same pixel. Limit the index before converting to an integer.
+                double low = axis.First - radius - 1D;
                 if (edge < low)
                 {
                     return Math.Floor(low - 1D) + (edge - Math.Floor(edge));
                 }
 
-                double high = first + extent + radius + 1D;
-                if (edge > high)
-                {
-                    return Math.Ceiling(high + 1D) + (edge - Math.Floor(edge));
-                }
-
-                return edge;
+                double high = axis.Last + radius + 2D;
+                return edge > high ? Math.Ceiling(high + 1D) + (edge - Math.Floor(edge)) : edge;
             }
 
             case BorderWrappingMode.Wrap:
             {
-                double rem = (edge - first) % extent;
-                if (rem < 0D)
-                {
-                    rem += extent;
-                }
-
-                return first + rem;
+                // Measure from the first fixed position. A single interval then
+                // covers both sides of the join, including a partial edge pixel.
+                double position = axis.Minimum + TransformUtilities.WrapCoordinate(edge - axis.Minimum, length);
+                return position <= axis.Maximum
+                    ? position
+                    : axis.Maximum + ((position - axis.Maximum) * axis.RepeatScale);
             }
 
             case BorderWrappingMode.Mirror:
             {
-                double period = 2D * extent;
-                double rem = (edge - first) % period;
-                if (rem < 0D)
-                {
-                    rem += period;
-                }
-
-                return first + rem;
+                double offset = TransformUtilities.WrapCoordinate(edge - start, 2 * length);
+                return offset <= length ? start + offset : axis.End - (offset - length);
             }
 
             case BorderWrappingMode.Bounce:
             {
-                if (extent == 1)
+                // Bounce turns at the end pixel centers. Unlike Mirror it
+                // does not repeat either end pixel.
+                double span = length - 1;
+                if (span <= 0)
                 {
-                    return first + (edge - Math.Floor(edge));
+                    return axis.First + 0.5D;
                 }
 
-                double period = (2D * extent) - 2D;
-                double rem = (edge - first) % period;
-                if (rem < 0D)
+                double first = start + 0.5D;
+                if (edge >= first && edge <= first + span)
                 {
-                    rem += period;
+                    return edge;
                 }
 
-                return first + rem;
+                double offset = TransformUtilities.WrapCoordinate(edge - first, 2 * span);
+                return first + Math.Min(offset, (2 * span) - offset);
             }
 
             default:

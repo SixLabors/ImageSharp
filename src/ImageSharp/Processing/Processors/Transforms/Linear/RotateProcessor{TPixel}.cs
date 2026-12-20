@@ -26,7 +26,7 @@ internal class RotateProcessor<TPixel> : AffineTransformProcessor<TPixel>
     /// <param name="source">The source <see cref="Image{TPixel}"/> for the current processor instance.</param>
     /// <param name="sourceRectangle">The source area to process for the current processor instance.</param>
     public RotateProcessor(Configuration configuration, RotateProcessor definition, Image<TPixel> source, Rectangle sourceRectangle)
-        : base(configuration, definition, source, sourceRectangle)
+        : base(configuration, definition, source, new TransformBounds(sourceRectangle, source.Bounds))
         => this.degrees = definition.Degrees;
 
     /// <inheritdoc/>

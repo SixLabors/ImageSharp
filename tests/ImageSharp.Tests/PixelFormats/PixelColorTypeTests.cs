@@ -229,6 +229,8 @@ public class PixelColorTypeTests
         Assert.False(colorType.HasFlag(PixelColorType.Magenta));
         Assert.False(colorType.HasFlag(PixelColorType.Yellow));
         Assert.False(colorType.HasFlag(PixelColorType.Key));
+        Assert.False(colorType.HasFlag(PixelColorType.Depth));
+        Assert.False(colorType.HasFlag(PixelColorType.Stencil));
         Assert.False(colorType.HasFlag(PixelColorType.Other));
     }
 
@@ -247,6 +249,8 @@ public class PixelColorTypeTests
         Assert.False(colorType.HasFlag(PixelColorType.Magenta));
         Assert.False(colorType.HasFlag(PixelColorType.Yellow));
         Assert.False(colorType.HasFlag(PixelColorType.Key));
+        Assert.False(colorType.HasFlag(PixelColorType.Depth));
+        Assert.False(colorType.HasFlag(PixelColorType.Stencil));
         Assert.False(colorType.HasFlag(PixelColorType.Other));
     }
 
@@ -265,6 +269,8 @@ public class PixelColorTypeTests
         Assert.False(colorType.HasFlag(PixelColorType.Magenta));
         Assert.False(colorType.HasFlag(PixelColorType.Yellow));
         Assert.False(colorType.HasFlag(PixelColorType.Key));
+        Assert.False(colorType.HasFlag(PixelColorType.Depth));
+        Assert.False(colorType.HasFlag(PixelColorType.Stencil));
         Assert.False(colorType.HasFlag(PixelColorType.Other));
     }
 
@@ -282,6 +288,8 @@ public class PixelColorTypeTests
         Assert.False(colorType.HasFlag(PixelColorType.Indexed));
         Assert.False(colorType.HasFlag(PixelColorType.ChrominanceBlue));
         Assert.False(colorType.HasFlag(PixelColorType.ChrominanceRed));
+        Assert.False(colorType.HasFlag(PixelColorType.Depth));
+        Assert.False(colorType.HasFlag(PixelColorType.Stencil));
         Assert.False(colorType.HasFlag(PixelColorType.Other));
     }
 
@@ -299,6 +307,8 @@ public class PixelColorTypeTests
         Assert.False(colorType.HasFlag(PixelColorType.Cyan));
         Assert.False(colorType.HasFlag(PixelColorType.Magenta));
         Assert.False(colorType.HasFlag(PixelColorType.Yellow));
+        Assert.False(colorType.HasFlag(PixelColorType.Depth));
+        Assert.False(colorType.HasFlag(PixelColorType.Stencil));
         Assert.False(colorType.HasFlag(PixelColorType.Other));
     }
 
@@ -324,6 +334,8 @@ public class PixelColorTypeTests
         Assert.False(colorType.HasFlag(PixelColorType.Key));
         Assert.False(colorType.HasFlag(PixelColorType.CMYK));
         Assert.False(colorType.HasFlag(PixelColorType.YCCK));
+        Assert.False(colorType.HasFlag(PixelColorType.Depth));
+        Assert.False(colorType.HasFlag(PixelColorType.Stencil));
         Assert.False(colorType.HasFlag(PixelColorType.Other));
     }
 
@@ -349,6 +361,8 @@ public class PixelColorTypeTests
         Assert.False(colorType.HasFlag(PixelColorType.Key));
         Assert.False(colorType.HasFlag(PixelColorType.CMYK));
         Assert.False(colorType.HasFlag(PixelColorType.YCCK));
+        Assert.False(colorType.HasFlag(PixelColorType.Depth));
+        Assert.False(colorType.HasFlag(PixelColorType.Stencil));
         Assert.False(colorType.HasFlag(PixelColorType.Other));
     }
 
@@ -375,5 +389,38 @@ public class PixelColorTypeTests
         Assert.False(colorType.HasFlag(PixelColorType.Key));
         Assert.False(colorType.HasFlag(PixelColorType.CMYK));
         Assert.False(colorType.HasFlag(PixelColorType.YCCK));
+        Assert.False(colorType.HasFlag(PixelColorType.Depth));
+        Assert.False(colorType.HasFlag(PixelColorType.Stencil));
+        Assert.False(colorType.HasFlag(PixelColorType.DepthStencil));
+    }
+
+    [Fact]
+    public void PixelColorType_DepthAndStencil_AreDistinctSingleBitFlags()
+    {
+        Assert.True(PixelColorType.Depth.HasFlag(PixelColorType.Depth));
+        Assert.False(PixelColorType.Depth.HasFlag(PixelColorType.Stencil));
+        Assert.False(PixelColorType.Depth.HasFlag(PixelColorType.Other));
+
+        Assert.True(PixelColorType.Stencil.HasFlag(PixelColorType.Stencil));
+        Assert.False(PixelColorType.Stencil.HasFlag(PixelColorType.Depth));
+        Assert.False(PixelColorType.Stencil.HasFlag(PixelColorType.Other));
+
+        Assert.Equal(PixelColorType.Depth | PixelColorType.Stencil, PixelColorType.DepthStencil);
+        Assert.True(PixelColorType.DepthStencil.HasFlag(PixelColorType.Depth));
+        Assert.True(PixelColorType.DepthStencil.HasFlag(PixelColorType.Stencil));
+        Assert.False(PixelColorType.DepthStencil.HasFlag(PixelColorType.Other));
+        Assert.False(PixelColorTypeIccMapping.TryGetDataSpace(PixelColorType.Depth, out _));
+        Assert.False(PixelColorTypeIccMapping.TryGetDataSpace(PixelColorType.Stencil, out _));
+        Assert.False(PixelColorTypeIccMapping.TryGetDataSpace(PixelColorType.DepthStencil, out _));
+
+        PixelComponentInfo depthStencil = PixelComponentInfo.Create<Rgba32>(
+            (PixelColorType.Depth, 24),
+            (PixelColorType.Stencil, 8));
+
+        Assert.Equal(2, depthStencil.ComponentCount);
+        Assert.Equal(PixelColorType.Depth, depthStencil.GetComponentType(0));
+        Assert.Equal(24, depthStencil.GetComponentPrecision(0));
+        Assert.Equal(PixelColorType.Stencil, depthStencil.GetComponentType(1));
+        Assert.Equal(8, depthStencil.GetComponentPrecision(1));
     }
 }

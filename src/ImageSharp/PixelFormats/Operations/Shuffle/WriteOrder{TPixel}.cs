@@ -22,6 +22,17 @@ internal readonly struct WriteOrder<TPixel> : IComponentOrder
         uint used = 0;
         Vector4 mask = default;
 
+        // Detect whether depth is present so standalone stencil maps to slot 0 (Red) while paired depth+stencil maps stencil to slot 1 (Green).
+        bool hasDepth = false;
+        for (int i = 0; i < components.ComponentCount; i++)
+        {
+            if (components.GetComponentType(i) == PixelColorType.Depth)
+            {
+                hasDepth = true;
+                break;
+            }
+        }
+
         // Assign the stored components first. Fill unused slots in RGBA order so the read order can invert all four indices.
         // For BA, the full order is B, A, R, G. For RGB, slot 3 supplies opaque alpha on reads.
         for (int i = 0; i < 4; i++)
@@ -29,7 +40,8 @@ internal readonly struct WriteOrder<TPixel> : IComponentOrder
             int component = i < components.ComponentCount
                 ? components.GetComponentType(i) switch
                 {
-                    PixelColorType.Red or PixelColorType.Luminance => (int)PixelComponent.Red,
+                    PixelColorType.Red or PixelColorType.Luminance or PixelColorType.Depth => (int)PixelComponent.Red,
+                    PixelColorType.Stencil => hasDepth ? (int)PixelComponent.Green : (int)PixelComponent.Red,
                     PixelColorType.Green => (int)PixelComponent.Green,
                     PixelColorType.Blue => (int)PixelComponent.Blue,
                     PixelColorType.Alpha => (int)PixelComponent.Alpha,

@@ -176,6 +176,83 @@ internal static partial class PixelOperations
     }
 
     /// <summary>
+    /// Describes one unsigned bit-packed floating-point field (5-bit exponent with bias 15 and 1 to 11 mantissa bits).
+    /// </summary>
+    public readonly struct PackedFloatChannel
+    {
+        /// <summary>Whether the channel is declared by the pixel format.</summary>
+        public readonly bool Present;
+
+        /// <summary>Bit offset of the field from bit 0 of the packed word.</summary>
+        public readonly int Shift;
+
+        /// <summary>Bitmask isolating the full exponent and mantissa field.</summary>
+        public readonly uint FieldMask;
+
+        /// <summary>Number of mantissa bits (total field width minus 5 exponent bits).</summary>
+        public readonly int MantissaBits;
+
+        /// <summary>Bitmask isolating the mantissa bits.</summary>
+        public readonly uint MantissaMask;
+
+        /// <summary>Left shift aligning the field mantissa to the top of a binary32 significand (23 - MantissaBits).</summary>
+        public readonly int ShiftToF32;
+
+        /// <summary>Low half-ULP rounding bias for ties-to-even conversion.</summary>
+        public readonly uint RoundBiasLow;
+
+        /// <summary>Scale factor 2^-(14 + MantissaBits) converting subnormal mantissa integers to float.</summary>
+        public readonly float SubnormalScale;
+
+        /// <summary>Inverse scale factor 2^(14 + MantissaBits) converting subnormal floats to mantissa integers.</summary>
+        public readonly float SubnormalInvScale;
+
+        /// <summary>Maximum representable finite value for this field width.</summary>
+        public readonly float MaxFinite;
+
+        /// <summary>Encoded bit pattern of <see cref="MaxFinite"/>.</summary>
+        public readonly uint MaxFiniteCode;
+
+        /// <summary>Encoded bit pattern of positive infinity (exponent 31, mantissa 0).</summary>
+        public readonly uint InfCode;
+
+        /// <summary>Encoded bit pattern of quiet NaN (exponent 31, MSB of mantissa set).</summary>
+        public readonly uint NanCode;
+
+        /// <summary>
+        /// Initializes a new instance of the <see cref="PackedFloatChannel"/> struct from bit offset and width.
+        /// </summary>
+        /// <param name="shift">The least-significant bit offset in the 32-bit word.</param>
+        /// <param name="bits">The total field width in bits (6 to 16).</param>
+        public PackedFloatChannel(int shift, int bits)
+        {
+            // Every unsigned mini-float field reserves its top 5 bits for an exponent with bias 15.
+            // The remaining bits hold the fractional mantissa with no sign bit.
+            this.Present = true;
+            this.Shift = shift;
+            this.FieldMask = (1U << bits) - 1U;
+            this.MantissaBits = bits - 5;
+            this.MantissaMask = (1U << this.MantissaBits) - 1U;
+
+            // Align the field mantissa to the high bits of a binary32 23-bit significand.
+            // Adding RoundBiasLow + lsb before right-shifting implements IEEE round-to-nearest-even.
+            this.ShiftToF32 = 23 - this.MantissaBits;
+            this.RoundBiasLow = (1U << (this.ShiftToF32 - 1)) - 1U;
+
+            // Subnormal exponent is fixed at 2^-14. Each mantissa step equals 2^-(14 + MantissaBits).
+            this.SubnormalScale = MathF.Pow(2F, -(14 + this.MantissaBits));
+            this.SubnormalInvScale = MathF.Pow(2F, 14 + this.MantissaBits);
+
+            // Exponent 30 is the largest finite exponent (2^(30 - 15) = 32768).
+            // Exponent 31 encodes positive infinity (mantissa 0) or NaN (nonzero mantissa).
+            this.MaxFinite = (1F + (this.MantissaMask / (float)(1 << this.MantissaBits))) * 32768F;
+            this.MaxFiniteCode = (30U << this.MantissaBits) | this.MantissaMask;
+            this.InfCode = 31U << this.MantissaBits;
+            this.NanCode = this.InfCode | (1U << (this.MantissaBits - 1));
+        }
+    }
+
+    /// <summary>
     /// Gets the bit positions and unsigned maxima for a packed RGB or BGR pixel.
     /// </summary>
     /// <typeparam name="TPixel">The pixel that selected the packed operations.</typeparam>
@@ -248,6 +325,62 @@ internal static partial class PixelOperations
             HasAlpha = AlphaMask != 0;
             ChannelMaxima = new Vector4(RedMask, GreenMask, BlueMask, HasAlpha ? AlphaMask : 1U);
             ChannelDivisors = Vector4.Max(ChannelMaxima, Vector4.One);
+        }
+    }
+
+    /// <summary>
+    /// Gets the bit positions and IEEE conversion constants for a bit-packed unsigned floating-point RGB pixel.
+    /// </summary>
+    /// <typeparam name="TPixel">The pixel that selected the packed floating-point operations.</typeparam>
+    public static class PackedFloatFields<TPixel>
+        where TPixel : unmanaged, IPixel<TPixel>
+    {
+        /// <summary>Red channel bitfield descriptor.</summary>
+        public static readonly PackedFloatChannel Red;
+
+        /// <summary>Green channel bitfield descriptor.</summary>
+        public static readonly PackedFloatChannel Green;
+
+        /// <summary>Blue channel bitfield descriptor.</summary>
+        public static readonly PackedFloatChannel Blue;
+
+        /// <summary>
+        /// Initializes static members of the <see cref="PackedFloatFields{TPixel}"/> class.
+        /// </summary>
+        static PackedFloatFields()
+        {
+            PixelComponentInfo components = PixelOperations<TPixel>.PixelInfo.ComponentInfo!.Value;
+
+            // Fields are declared from bit 0 upward. Accumulate the bit offset so any RGB or BGR order works identically.
+            int shift = 0;
+            for (int i = 0; i < components.ComponentCount; i++)
+            {
+                // A 5-bit exponent plus at least 1 mantissa bit requires 6 bits; at most 16 bits fits within half-float width.
+                int bits = components.GetComponentPrecision(i);
+                if (bits is < 6 or > 16 || shift + bits > 32)
+                {
+                    throw new InvalidOperationException(
+                        "Each unsigned floating-point bitfield must use 6 to 16 bits and fit within 32 bits.");
+                }
+
+                PackedFloatChannel spec = new(shift, bits);
+                switch (components.GetComponentType(i))
+                {
+                    case PixelColorType.Red when !Red.Present:
+                        Red = spec;
+                        break;
+                    case PixelColorType.Green when !Green.Present:
+                        Green = spec;
+                        break;
+                    case PixelColorType.Blue when !Blue.Present:
+                        Blue = spec;
+                        break;
+                    default:
+                        throw new InvalidOperationException("Bit-packed unsigned floating-point fields must be unique Red, Green, or Blue components.");
+                }
+
+                shift += bits;
+            }
         }
     }
 }

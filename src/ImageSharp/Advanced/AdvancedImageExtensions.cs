@@ -155,4 +155,32 @@ public static class AdvancedImageExtensions
 
         return source.Frames.RootFrame.PixelBuffer.GetSafeRowMemory(rowIndex);
     }
+
+    /// <summary>
+    /// Executes an action with row-level pixel access over a <see cref="Buffer2D{T}"/>.
+    /// </summary>
+    /// <typeparam name="TPixel">The pixel format.</typeparam>
+    /// <param name="buffer">The pixel buffer.</param>
+    /// <param name="processPixels">The delegate that processes rows of <paramref name="buffer"/>.</param>
+    /// <exception cref="ArgumentNullException">
+    /// <paramref name="buffer"/> or <paramref name="processPixels"/> is <see langword="null"/>.
+    /// </exception>
+    public static void ProcessPixelRows<TPixel>(this Buffer2D<TPixel> buffer, PixelAccessorAction<TPixel> processPixels)
+        where TPixel : unmanaged, IPixel<TPixel>
+    {
+        Guard.NotNull(buffer, nameof(buffer));
+        Guard.NotNull(processPixels, nameof(processPixels));
+
+        buffer.FastMemoryGroup.IncreaseRefCounts();
+
+        try
+        {
+            PixelAccessor<TPixel> accessor = new(buffer);
+            processPixels(accessor);
+        }
+        finally
+        {
+            buffer.FastMemoryGroup.DecreaseRefCounts();
+        }
+    }
 }

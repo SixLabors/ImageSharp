@@ -93,8 +93,8 @@ public abstract class LuminancePixelOperations<TPixel, TComponent>
     /// <inheritdoc/>
     internal override void CopyTo<TDestination>(ReadOnlySpan<TPixel> source, Span<TDestination> destination, UnsignedPixelOperations<TDestination> writer)
     {
-        // Opaque luminance needs no multiplication. If both formats store alpha, associated output needs the conversion below.
-        if (HasAlpha && PixelOperations<TDestination>.IsAssociated)
+        // Opaque luminance needs no multiplication. 32-bit luminance and associated alpha outputs use the wide path below.
+        if (Unsafe.SizeOf<TComponent>() == sizeof(uint) || (HasAlpha && PixelOperations<TDestination>.IsAssociated))
         {
             base.CopyTo(source, destination, writer);
             return;
@@ -163,32 +163,44 @@ public abstract class LuminancePixelOperations<TPixel, TComponent>
         Span<TPixel> destination,
         PixelVectorRepresentation representation,
         bool compand)
+        => this.WriteRow<WriteUnassociatedUnormOperator<TComponent>>(source, destination, representation, compand);
+
+    /// <summary>
+    /// Selects the conversion to straight RGB before the final luminance packing operation.
+    /// </summary>
+    /// <typeparam name="TOutput">The operation on straight RGB before packing.</typeparam>
+    /// <param name="source">The working vectors.</param>
+    /// <param name="destination">The stored pixels.</param>
+    /// <param name="representation">The input representation.</param>
+    /// <param name="compand">Whether to compress RGB.</param>
+    private protected void WriteRow<TOutput>(ReadOnlySpan<Vector4> source, Span<TPixel> destination, PixelVectorRepresentation representation, bool compand)
+        where TOutput : struct, IRgbaOperator
     {
         // Recover straight RGB before compression. The luminance weights apply to the encoded RGB values.
         if (representation is PixelVectorRepresentation.Associated or PixelVectorRepresentation.AssociatedNormalized)
         {
             if (compand)
             {
-                this.Pack<WriteOperator<UnassociatedAlphaOperator, SRgbCompanding.SdrCurve, WriteUnassociatedUnormOperator<TComponent>>>(
+                this.Pack<WriteOperator<UnassociatedAlphaOperator, SRgbCompanding.SdrCurve, TOutput>>(
                     source,
                     destination);
             }
             else
             {
-                this.Pack<WriteOperator<UnassociatedAlphaOperator, CompandingUtilities.IdentityCurve, WriteUnassociatedUnormOperator<TComponent>>>(
+                this.Pack<WriteOperator<UnassociatedAlphaOperator, CompandingUtilities.IdentityCurve, TOutput>>(
                     source,
                     destination);
             }
         }
         else if (compand)
         {
-            this.Pack<WriteOperator<IdentityOperator, SRgbCompanding.SdrCurve, WriteUnassociatedUnormOperator<TComponent>>>(
+            this.Pack<WriteOperator<IdentityOperator, SRgbCompanding.SdrCurve, TOutput>>(
                 source,
                 destination);
         }
         else
         {
-            this.Pack<WriteUnassociatedUnormOperator<TComponent>>(source, destination);
+            this.Pack<TOutput>(source, destination);
         }
     }
 
@@ -300,6 +312,11 @@ public abstract class LuminancePixelOperations<TPixel, TComponent>
                     intensity = ColorNumerics.From16BitTo8Bit((ushort)intensity);
                     alpha = ColorNumerics.From16BitTo8Bit((ushort)alpha);
                 }
+                else if (Unsafe.SizeOf<TComponent>() == sizeof(uint))
+                {
+                    intensity = ColorNumerics.From32BitTo8Bit(intensity);
+                    alpha = ColorNumerics.From32BitTo8Bit(alpha);
+                }
 
                 // Repeat one byte in the low three bytes. The high byte holds alpha.
                 return (intensity * 0x010101U) | (alpha << 24);
@@ -309,6 +326,11 @@ public abstract class LuminancePixelOperations<TPixel, TComponent>
             {
                 intensity = ColorNumerics.From8BitTo16Bit((byte)intensity);
                 alpha = ColorNumerics.From8BitTo16Bit((byte)alpha);
+            }
+            else if (Unsafe.SizeOf<TComponent>() == sizeof(uint))
+            {
+                intensity = ColorNumerics.From32BitTo16Bit(intensity);
+                alpha = ColorNumerics.From32BitTo16Bit(alpha);
             }
 
             // Repeat one word in the low three words. The high word holds alpha.

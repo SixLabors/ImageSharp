@@ -38,12 +38,12 @@ public class LuminanceUInt16PixelOperations<TPixel> : LuminancePixelOperations<T
     /// <remarks>Round the luminance after the weighted sum.</remarks>
     internal override TPixel Write(InlineArray4<uint> source, bool associated, uint rgbDenominator)
         => CreatePixel(
-            PixelConverter.GetLuminance16(source, associated, rgbDenominator),
+            PixelConverter.GetLuminance<ushort>(source, associated, rgbDenominator),
             ColorNumerics.From32BitTo16Bit(source[3]));
 
     /// <inheritdoc/>
     internal override void Write(Span<InlineArray4<uint>> source, Span<TPixel> destination, bool associated, uint rgbDenominator)
-        => PixelConverter.WriteLuminance16(source, destination, associated, rgbDenominator);
+        => PixelConverter.WriteLuminance<TPixel, ushort>(source, destination, associated, rgbDenominator);
 
     /// <inheritdoc/>
     protected override TPixel Pack(Vector4 source)

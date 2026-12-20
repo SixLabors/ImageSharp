@@ -6,6 +6,7 @@ using SixLabors.ImageSharp.Advanced;
 using SixLabors.ImageSharp.Memory;
 using SixLabors.ImageSharp.PixelFormats;
 using SixLabors.ImageSharp.Processing;
+using SixLabors.ImageSharp.Tests.Memory;
 using SixLabors.ImageSharp.Tests.Memory.DiscontiguousBuffers;
 
 // ReSharper disable InconsistentNaming
@@ -143,5 +144,45 @@ public class AdvancedImageExtensionsTests
 
         Assert.ThrowsAny<InvalidMemoryOperationException>(() => _ = memory3.Span);
         Assert.ThrowsAny<InvalidMemoryOperationException>(() => _ = memory10.Span);
+    }
+
+    /// <summary>
+    /// Verifies that <see cref="AdvancedImageExtensions.ProcessPixelRows{TPixel}(Buffer2D{TPixel}, PixelAccessorAction{TPixel})"/>
+    /// reads and writes every row across a discontiguous buffer and validates null arguments.
+    /// </summary>
+    [Fact]
+    public void Buffer2D_ProcessPixelRows_ReadsAndWritesSegmentedBuffer()
+    {
+        // Cap allocator buffer capacity to 128 bytes (2 rows of 16 Rgba32 pixels) so the buffer spans multiple memory segments.
+        TestMemoryAllocator allocator = new() { BufferCapacityInBytes = 128 };
+        using Buffer2D<Rgba32> buffer = allocator.Allocate2D<Rgba32>(16, 8);
+
+        buffer.ProcessPixelRows(accessor =>
+        {
+            Assert.Equal(16, accessor.Width);
+            Assert.Equal(8, accessor.Height);
+
+            for (int y = 0; y < accessor.Height; y++)
+            {
+                Span<Rgba32> row = accessor.GetRowSpan(y);
+                for (int x = 0; x < row.Length; x++)
+                {
+                    row[x] = new Rgba32((byte)(x * 16), (byte)(y * 32), (byte)(x + y), 255);
+                }
+            }
+        });
+
+        // Verify every pixel written through the accessor matches the underlying buffer rows.
+        for (int y = 0; y < buffer.Height; y++)
+        {
+            Span<Rgba32> row = buffer.DangerousGetRowSpan(y);
+            for (int x = 0; x < buffer.Width; x++)
+            {
+                Assert.Equal(new Rgba32((byte)(x * 16), (byte)(y * 32), (byte)(x + y), 255), row[x]);
+            }
+        }
+
+        Assert.Throws<ArgumentNullException>(() => ((Buffer2D<Rgba32>)null!).ProcessPixelRows(_ => { }));
+        Assert.Throws<ArgumentNullException>(() => buffer.ProcessPixelRows(null!));
     }
 }

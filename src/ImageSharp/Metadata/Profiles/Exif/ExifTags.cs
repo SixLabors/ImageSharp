@@ -262,6 +262,7 @@ internal static class ExifTags
             case ExifTagValue.GPSAreaInformation:
             case ExifTagValue.GPSDateStamp:
             case ExifTagValue.GPSDifferential:
+            case ExifTagValue.GPSHPositioningError:
                 return ExifParts.GpsTags;
 
             case ExifTagValue.Unknown:

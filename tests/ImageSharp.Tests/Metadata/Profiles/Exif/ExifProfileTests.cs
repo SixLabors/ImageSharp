@@ -535,6 +535,21 @@ public class ExifProfileTests
         }
     }
 
+    /// <summary>
+    /// The horizontal positioning error is written to the GPS section.
+    /// </summary>
+    [Fact]
+    public void ProfileToByteArray_WritesGpsHPositioningError()
+    {
+        ExifProfile source = new() { Parts = ExifParts.GpsTags };
+        source.SetValue(ExifTag.GPSHPositioningError, new Rational(5, 2));
+
+        ExifProfile result = new(source.ToByteArray());
+
+        Assert.True(result.TryGetValue(ExifTag.GPSHPositioningError, out IExifValue<Rational> error));
+        Assert.Equal(new Rational(5, 2), error.Value);
+    }
+
     private static ExifProfile CreateExifProfile()
     {
         ExifProfile profile = new();

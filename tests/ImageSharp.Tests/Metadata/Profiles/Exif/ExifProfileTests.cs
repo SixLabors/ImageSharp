@@ -563,6 +563,71 @@ public class ExifProfileTests
         Assert.Equal(0U, BinaryPrimitives.ReadUInt32LittleEndian(actualBytes.Slice(nextIfdPointerOffset, 4)));
     }
 
+    /// <summary>
+    /// TIFF 6.0 requires the entries in each directory to be sorted in ascending order by tag.
+    /// </summary>
+    [Fact]
+    public void ProfileToByteArray_SortsDirectoryEntriesByTag()
+    {
+        // XPTitle has a higher tag than both sub-directory offsets, so the offsets must be sorted too.
+        ExifProfile source = new();
+        source.SetValue(ExifTag.XPTitle, "Title");
+        source.SetValue(ExifTag.Orientation, (ushort)1);
+        source.SetValue(ExifTag.ImageWidth, 100U);
+        source.SetValue(ExifTag.DateTimeOriginal, "2026:01:02 03:04:05");
+        source.SetValue(ExifTag.ExposureTime, new Rational(1, 60));
+        source.SetValue(ExifTag.GPSLatitude, [new Rational(1, 1), new Rational(2, 1), new Rational(3, 1)]);
+        source.SetValue(ExifTag.GPSLatitudeRef, "N");
+
+        byte[] data = source.ToByteArray();
+
+        List<(ushort Tag, uint Value)> ifd = ReadDirectory(data, 8);
+        List<(ushort Tag, uint Value)> exif = ReadDirectory(data, ifd.Single(x => x.Tag == (ushort)ExifTag.SubIFDOffset).Value);
+        List<(ushort Tag, uint Value)> gps = ReadDirectory(data, ifd.Single(x => x.Tag == (ushort)ExifTag.GPSIFDOffset).Value);
+
+        Assert.Equal(new ushort[] { 0x0100, 0x0112, 0x8769, 0x8825, 0x9C9B }, ifd.Select(x => x.Tag));
+        Assert.Equal(new ushort[] { 0x829A, 0x9003 }, exif.Select(x => x.Tag));
+        Assert.Equal(new ushort[] { 0x0001, 0x0002 }, gps.Select(x => x.Tag));
+    }
+
+    /// <summary>
+    /// A loaded profile can contain duplicate tags. TryGetValue returns the first one, so sorting must keep their order.
+    /// </summary>
+    [Fact]
+    public void ExifWriter_KeepsOrderOfDuplicateTags()
+    {
+        List<IExifValue> values = [];
+        for (uint i = 0; i < 20; i++)
+        {
+            values.Add(new ExifLong(ExifTagValue.ImageWidth) { Value = i });
+        }
+
+        byte[] data = new ExifWriter(values, ExifParts.All).GetData();
+
+        Assert.Equal(Enumerable.Range(0, 20).Select(x => (uint)x), ReadDirectory(data, 8).Select(x => x.Value));
+    }
+
+    /// <summary>
+    /// Reads the tags and the raw value fields of a little-endian directory in file order.
+    /// </summary>
+    /// <param name="data">The EXIF data.</param>
+    /// <param name="offset">The offset of the directory.</param>
+    /// <returns>The tag and the value field of each entry.</returns>
+    private static List<(ushort Tag, uint Value)> ReadDirectory(ReadOnlySpan<byte> data, uint offset)
+    {
+        ReadOnlySpan<byte> directory = data[(int)offset..];
+        int count = BinaryPrimitives.ReadUInt16LittleEndian(directory);
+        List<(ushort Tag, uint Value)> entries = [];
+
+        for (int i = 0; i < count; i++)
+        {
+            ReadOnlySpan<byte> entry = directory.Slice(2 + (i * 12), 12);
+            entries.Add((BinaryPrimitives.ReadUInt16LittleEndian(entry), BinaryPrimitives.ReadUInt32LittleEndian(entry[8..])));
+        }
+
+        return entries;
+    }
+
     internal static ExifProfile GetExifProfile()
     {
         using Image<Rgba32> image = TestFile.Create(TestImages.Jpeg.Baseline.Floorplan).CreateRgba32Image();

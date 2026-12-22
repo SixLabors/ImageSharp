@@ -21,9 +21,9 @@ internal sealed class ExifWriter
     private readonly ExifParts allowedParts;
     private readonly IList<IExifValue> values;
     private List<int>? dataOffsets;
-    private readonly List<IExifValue> ifdValues;
-    private readonly List<IExifValue> exifValues;
-    private readonly List<IExifValue> gpsValues;
+    private List<IExifValue> ifdValues;
+    private List<IExifValue> exifValues;
+    private List<IExifValue> gpsValues;
 
     /// <summary>
     /// Initializes a new instance of the <see cref="ExifWriter"/> class.
@@ -51,6 +51,11 @@ internal sealed class ExifWriter
 
         IExifValue? exifOffset = GetOffsetValue(this.ifdValues, this.exifValues, ExifTag.SubIFDOffset);
         IExifValue? gpsOffset = GetOffsetValue(this.ifdValues, this.gpsValues, ExifTag.GPSIFDOffset);
+
+        // Sort after the offset entries are added because they belong to the first directory.
+        this.ifdValues = SortByTag(this.ifdValues);
+        this.exifValues = SortByTag(this.exifValues);
+        this.gpsValues = SortByTag(this.gpsValues);
 
         ulong ifdLength = GetLength(this.ifdValues);
         ulong exifLength = GetLength(this.exifValues);
@@ -229,6 +234,17 @@ internal sealed class ExifWriter
         }
 
         return result;
+    }
+
+    /// <summary>
+    /// Sorts directory entries in ascending order by tag, as TIFF 6.0 requires.
+    /// </summary>
+    /// <param name="values">The directory entries.</param>
+    /// <returns>The sorted entries.</returns>
+    private static List<IExifValue> SortByTag(List<IExifValue> values)
+    {
+        // A loaded profile can contain duplicate tags. OrderBy is stable, so duplicates keep their original order.
+        return [.. values.OrderBy(static value => (ushort)value.Tag)];
     }
 
     private static bool HasValue(IExifValue exifValue)

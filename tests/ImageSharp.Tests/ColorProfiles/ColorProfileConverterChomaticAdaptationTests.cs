@@ -136,6 +136,30 @@ public class ColorProfileConverterChomaticAdaptationTests
 
     [Theory]
     [InlineData(0, 0, 0, 0, 0, 0)]
+    [InlineData(0.4124564, 0.2126729, 0.0193339, 0.433228, 0.219738, 0.013256)]
+    public void Adapt_Xyz_D65_To_D50_CmcCat2000(float x1, float y1, float z1, float x2, float y2, float z2)
+    {
+        // Arrange
+        CieXyz input = new(x1, y1, z1);
+        CieXyz expected = new(x2, y2, z2);
+        ColorConversionOptions options = new()
+        {
+            SourceWhitePoint = KnownIlluminants.D65,
+            TargetWhitePoint = KnownIlluminants.D50,
+            AdaptationMatrix = KnownChromaticAdaptationMatrices.CMCCAT2000
+        };
+
+        ColorProfileConverter converter = new(options);
+
+        // Action
+        CieXyz actual = converter.Convert<CieXyz, CieXyz>(input);
+
+        // Assert
+        Assert.Equal(expected, actual, Comparer);
+    }
+
+    [Theory]
+    [InlineData(0, 0, 0, 0, 0, 0)]
     [InlineData(22, 33, 1, 22.28086, 33.0681534, 1.30099022)]
     public void Adapt_HunterLab_D65_To_D50(float l1, float a1, float b1, float l2, float a2, float b2)
     {

@@ -32,15 +32,21 @@ internal static class HorizontalPredictor
             case TiffColorType.WhiteIsZero8:
             case TiffColorType.PaletteColor:
             case TiffColorType.CieLabPlanar:
+            case TiffColorType.Rgb888Planar:
+            case TiffColorType.Rgba8888Planar:
                 UndoGray8Bit(pixelBytes, width);
                 break;
             case TiffColorType.BlackIsZero16:
             case TiffColorType.WhiteIsZero16:
             case TiffColorType.CieLab161616Planar:
+            case TiffColorType.Rgb161616Planar:
+            case TiffColorType.Rgba16161616Planar:
                 UndoGray16Bit(pixelBytes, width, isBigEndian);
                 break;
             case TiffColorType.BlackIsZero32:
             case TiffColorType.WhiteIsZero32:
+            case TiffColorType.Rgb323232Planar:
+            case TiffColorType.Rgba32323232Planar:
                 UndoGray32Bit(pixelBytes, width, isBigEndian);
                 break;
             case TiffColorType.Rgb888:
@@ -102,12 +108,16 @@ internal static class HorizontalPredictor
             case TiffColorType.WhiteIsZero8:
             case TiffColorType.PaletteColor:
             case TiffColorType.CieLabPlanar:
+            case TiffColorType.Rgb888Planar:
+            case TiffColorType.Rgba8888Planar:
                 UndoGray8BitRow(pixelBytes, width, y);
                 break;
 
             case TiffColorType.BlackIsZero16:
             case TiffColorType.WhiteIsZero16:
             case TiffColorType.CieLab161616Planar:
+            case TiffColorType.Rgb161616Planar:
+            case TiffColorType.Rgba16161616Planar:
                 if (isBigEndian)
                 {
                     UndoGray16BitBigEndianRow(pixelBytes, width, y);
@@ -121,6 +131,8 @@ internal static class HorizontalPredictor
 
             case TiffColorType.BlackIsZero32:
             case TiffColorType.WhiteIsZero32:
+            case TiffColorType.Rgb323232Planar:
+            case TiffColorType.Rgba32323232Planar:
                 if (isBigEndian)
                 {
                     UndoGray32BitBigEndianRow(pixelBytes, width, y);

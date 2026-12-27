@@ -495,6 +495,12 @@ internal static class TiffDecoderOptionsParser
                             options.ColorType = options.BitsPerSample.Channels is 3 ? TiffColorType.Rgb161616Planar : TiffColorType.Rgba16161616Planar;
                             break;
                         default:
+                            if (bitsPerChannel != 8)
+                            {
+                                // The 8-bit color type also reads the planes of the other depths. The predictor cannot read their packed samples.
+                                options.Predictor = TiffPredictor.None;
+                            }
+
                             options.ColorType = options.BitsPerSample.Channels is 3 ? TiffColorType.Rgb888Planar : TiffColorType.Rgba8888Planar;
                             break;
                     }

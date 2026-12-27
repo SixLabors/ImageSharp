@@ -725,6 +725,41 @@ public partial class TiffEncoderTests : TiffEncoderBaseTester
         Assert.Equal(expectedPredictor, frameMetadata.Predictor);
     }
 
+    [Theory]
+    [InlineData(TiffBitsPerPixel.Bit1, TiffCompression.Deflate)]
+    [InlineData(TiffBitsPerPixel.Bit1, TiffCompression.Lzw)]
+    [InlineData(TiffBitsPerPixel.Bit4, TiffCompression.Deflate)]
+    [InlineData(TiffBitsPerPixel.Bit4, TiffCompression.Lzw)]
+    public void EncoderOptions_HorizontalPredictorWithPackedSamples_WritesNoPredictor(TiffBitsPerPixel bitsPerPixel, TiffCompression compression)
+    {
+        // arrange
+        using Image<Rgb24> input = new(16, 4);
+        for (int y = 0; y < input.Height; y++)
+        {
+            for (int x = 0; x < input.Width; x++)
+            {
+                input[x, y] = ((x / 3) + y) % 2 == 0 ? new Rgb24(0, 0, 0) : new Rgb24(255, 255, 255);
+            }
+        }
+
+        TiffEncoder tiffEncoder = new()
+        {
+            BitsPerPixel = bitsPerPixel,
+            Compression = compression,
+            HorizontalPredictor = TiffPredictor.Horizontal
+        };
+
+        // act
+        using Image<Rgb24> output = input.RoundTripThroughEncoder<Rgb24>(tiffEncoder);
+
+        // assert
+        TiffFrameMetadata frameMetadata = output.Frames.RootFrame.Metadata.GetTiffMetadata();
+        Assert.Equal(bitsPerPixel, frameMetadata.BitsPerPixel);
+        Assert.Equal(compression, frameMetadata.Compression);
+        Assert.Equal(TiffPredictor.None, frameMetadata.Predictor);
+        ImageComparer.Exact.VerifySimilarity(input, output);
+    }
+
     // https://github.com/SixLabors/ImageSharp/issues/2297
     [Fact]
     public void TiffEncoder_WritesIfdOffsetAtWordBoundary()

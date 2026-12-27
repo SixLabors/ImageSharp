@@ -622,7 +622,10 @@ internal sealed class TiffEncoderCore
         }
 
         // Ensure predictor is only used with compression that supports it.
-        predictor = HasPredictor(compression) ? predictor : TiffPredictor.None;
+        // It is not applied to 1 bit and 4 bit samples, which are packed into bytes.
+        predictor = HasPredictor(compression) && bitsPerPixel is not (TiffBitsPerPixel.Bit1 or TiffBitsPerPixel.Bit4)
+            ? predictor
+            : TiffPredictor.None;
 
         // JPEG supports one 8-bit gray sample or four 8-bit CMYK samples in these TIFF layouts.
         // Keep these combinations before the general integer fallback, which would select palette or RGB instead.

@@ -60,6 +60,25 @@ public class GeneralFormatTests
         Assert.NotEqual(i[5, 5], j[5, 5]);
     }
 
+    /// <summary>
+    /// Verifies that automatic PNG pixel type selection preserves the start of the second image.
+    /// </summary>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task ChainedReadOriginIsRespectedWhenDetectingPngPixelType(bool useAsync)
+    {
+        using MemoryStream stream = new(TestFile.Create(TestImages.Png.Issue2259).Bytes);
+        using Image<Rgb24> first = Image.Load<Rgb24>(stream);
+
+        using Image second = useAsync
+            ? await Image.LoadAsync(stream)
+            : Image.Load(stream);
+
+        Assert.Equal(stream.Length, stream.Position);
+        Assert.NotEqual(first[5, 5], Assert.IsType<Image<Rgb24>>(second)[5, 5]);
+    }
+
     [Fact]
     public void ChainedReadOnLoadNonSeekable_ThrowsUnknownImageFormatException()
     {

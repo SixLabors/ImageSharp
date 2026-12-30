@@ -48,9 +48,11 @@ public sealed class PngDecoder : SpecializedImageDecoder<PngDecoderOptions>
         Guard.NotNull(options, nameof(options));
         Guard.NotNull(stream, nameof(stream));
 
+        // Identification reads the header. The PNG can start after another image in the stream.
+        long startPosition = stream.Position;
         PngDecoderCore decoder = new(options, true);
         ImageInfo info = decoder.Identify(options.GeneralOptions.Configuration, stream, cancellationToken);
-        stream.Position = 0;
+        stream.Position = startPosition;
 
         PngMetadata meta = info.Metadata.GetPngMetadata();
         PngColorType color = meta.ColorType;

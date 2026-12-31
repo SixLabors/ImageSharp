@@ -21,6 +21,27 @@ public class BufferedReadStreamTests
             8096, 64768
         };
 
+    /// <summary>
+    /// Verifies image-relative seeks and the absolute position left on the containing stream.
+    /// </summary>
+    [Fact]
+    public void SeeksFromImageOriginPreserveContainingStreamPosition()
+    {
+        using MemoryStream stream = new([10, 20, 30, 40, 50]);
+        stream.Position = 2;
+        using (BufferedReadStream reader = new(this.configuration, stream, useCurrentPositionAsOrigin: true))
+        {
+            Assert.Equal(3, reader.Length);
+            Assert.Equal(2, reader.Seek(-1, SeekOrigin.End));
+            Assert.Equal(50, reader.ReadByte());
+            Assert.Equal(-1, reader.ReadByte());
+            Assert.Equal(0, reader.Seek(0, SeekOrigin.Begin));
+            Assert.Equal(30, reader.ReadByte());
+        }
+
+        Assert.Equal(3, stream.Position);
+    }
+
     [Theory]
     [MemberData(nameof(BufferSizes))]
     public void BufferedStreamCanReadSingleByteFromOrigin(int bufferSize)

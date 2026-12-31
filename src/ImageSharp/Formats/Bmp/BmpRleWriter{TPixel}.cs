@@ -18,9 +18,14 @@ namespace SixLabors.ImageSharp.Formats.Bmp;
 /// each run at the row ends. Thus the decoder needs no buffer for the full image.
 /// </para>
 /// <para>
-/// The position only moves forward. Each pixel is written one time. A run writes it, or an end of line, a delta or an
-/// end of bitmap writes it with the skipped pixel color. When the last pixel is written, the image is complete. A run or a skip
-/// that continues past the last pixel has nothing more to change, so the writer discards the rest of it.
+/// An end of line ends the row in which the line started, also when the runs of the line hold more pixels than that row.
+/// Some encoders write such lines. ImageMagick, for example, also compresses the padding of each row. Thus the position moves
+/// back to the start of the next row, and the next line replaces the extra pixels.
+/// </para>
+/// <para>
+/// A run writes each pixel, or an end of line, a delta or an end of bitmap writes it with the skipped pixel color. When the
+/// last line writes the last pixel, the image is complete. A run or a skip that continues past the last pixel has nothing more
+/// to change, so the writer discards the rest of it.
 /// </para>
 /// <para>
 /// The writer keeps the span of the current image row, so a run inside a row writes with no row lookup.
@@ -40,7 +45,10 @@ internal ref partial struct BmpRleWriter<TPixel>
     private int x;
     private int y;
 
-    // The image row of stored row y. It is empty when the image is complete.
+    // The stored row in which the current line started. A run past the end of that row moves y, but not lineY.
+    private int lineY;
+
+    // The image row of stored row y. It is empty when the position is past the last pixel.
     private Span<TPixel> row;
 
     /// <summary>
@@ -60,9 +68,17 @@ internal ref partial struct BmpRleWriter<TPixel>
     }
 
     /// <summary>
-    /// Gets a value indicating whether each pixel of the image is written.
+    /// Gets a value indicating whether each pixel of the image has its final color.
     /// </summary>
-    public readonly bool IsComplete => this.y >= this.height;
+    /// <remarks>
+    /// Before the last line, an end of line can still move the position back into the image.
+    /// </remarks>
+    public readonly bool IsComplete => this.IsPastEnd && this.lineY >= this.height - 1;
+
+    /// <summary>
+    /// Gets a value indicating whether the position is past the last pixel.
+    /// </summary>
+    private readonly bool IsPastEnd => this.y >= this.height;
 
     /// <summary>
     /// Writes <paramref name="count"/> pixels of one color.
@@ -71,7 +87,7 @@ internal ref partial struct BmpRleWriter<TPixel>
     /// <param name="count">The pixel count.</param>
     public void Fill(TPixel value, long count)
     {
-        while (count > 0 && !this.IsComplete)
+        while (count > 0 && !this.IsPastEnd)
         {
             Span<TPixel> span = this.Take(count);
             span.Fill(value);
@@ -92,7 +108,7 @@ internal ref partial struct BmpRleWriter<TPixel>
     /// <param name="count">The pixel count.</param>
     public void FillPair(TPixel first, TPixel second, int count)
     {
-        while (count > 0 && !this.IsComplete)
+        while (count > 0 && !this.IsPastEnd)
         {
             Span<TPixel> span = this.Take(count);
             ref TPixel destination = ref MemoryMarshal.GetReference(span);
@@ -123,7 +139,7 @@ internal ref partial struct BmpRleWriter<TPixel>
     /// <param name="palette">The palette, converted to <typeparamref name="TPixel"/>, with 256 entries.</param>
     public void Write(scoped ReadOnlySpan<byte> indices, scoped ReadOnlySpan<TPixel> palette)
     {
-        while (indices.Length > 0 && !this.IsComplete)
+        while (indices.Length > 0 && !this.IsPastEnd)
         {
             Span<TPixel> span = this.Take(indices.Length);
             PaletteExpander.Expand<TPixel, PaletteExpander.Index8Operator>(indices[..span.Length], palette, span);
@@ -147,7 +163,7 @@ internal ref partial struct BmpRleWriter<TPixel>
     {
         // 'first' is the run index of the next pixel to write.
         int first = 0;
-        while (first < count && !this.IsComplete)
+        while (first < count && !this.IsPastEnd)
         {
             Span<TPixel> span = this.Take(count - first);
             int i = 0;
@@ -173,7 +189,7 @@ internal ref partial struct BmpRleWriter<TPixel>
     public void WriteBgr24(Configuration configuration, scoped ReadOnlySpan<byte> bgr)
     {
         int count = bgr.Length / 3;
-        while (count > 0 && !this.IsComplete)
+        while (count > 0 && !this.IsPastEnd)
         {
             Span<TPixel> span = this.Take(count);
             PixelOperations<TPixel>.Instance.From(configuration, MemoryMarshal.Cast<byte, Bgr24>(bgr)[..span.Length], span);
@@ -189,14 +205,33 @@ internal ref partial struct BmpRleWriter<TPixel>
     public void Skip(long count) => this.Fill(this.skipped, count);
 
     /// <summary>
-    /// Skips the rest of the current row. At the start of a row, it skips no pixels.
+    /// Moves the position <paramref name="rows"/> rows down and <paramref name="columns"/> pixels right, and skips the pixels
+    /// between the two positions.
+    /// </summary>
+    /// <param name="columns">The column count.</param>
+    /// <param name="rows">The row count.</param>
+    public void Delta(int columns, int rows)
+    {
+        // In the pixel sequence, the move is rows * width + columns pixels. The current line continues in the new row.
+        this.Skip(((long)rows * this.width) + columns);
+        this.lineY += rows;
+    }
+
+    /// <summary>
+    /// Ends the current line. The position moves to the start of the row after the row in which the line started.
     /// </summary>
     public void EndOfLine()
     {
-        if (this.x > 0)
+        // When y is not lineY, the line has filled its row, and there is nothing to skip.
+        if (this.y == this.lineY)
         {
             this.Skip(this.width - this.x);
         }
+
+        this.lineY++;
+        this.x = 0;
+        this.y = this.lineY;
+        this.row = this.RowOf(this.y);
     }
 
     /// <summary>
@@ -204,17 +239,20 @@ internal ref partial struct BmpRleWriter<TPixel>
     /// </summary>
     public void EndOfBitmap()
     {
-        while (!this.IsComplete)
+        while (!this.IsPastEnd)
         {
             this.Skip(this.width - this.x);
         }
+
+        // No line follows.
+        this.lineY = this.height;
     }
 
     /// <summary>
     /// Takes the next pixels of the current row, at most <paramref name="count"/>, and moves the position past them.
     /// </summary>
     /// <remarks>
-    /// The callers take pixels only while <see cref="IsComplete"/> is false, so the position is inside the image.
+    /// The callers take pixels only while <see cref="IsPastEnd"/> is false, so the position is inside the image.
     /// </remarks>
     /// <param name="count">The pixel count that the caller has to write. It is more than 0.</param>
     /// <returns>The pixels to write. The span has at least one pixel.</returns>

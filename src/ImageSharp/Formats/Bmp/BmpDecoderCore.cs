@@ -584,7 +584,7 @@ internal sealed class BmpDecoderCore : ImageDecoderCore
     /// <para>The data is a sequence of commands. Each command starts with two bytes, [a, b]:</para>
     /// <list type="bullet">
     /// <item><description>a &gt; 0: an encoded run of a pixels. b starts the color of the run. See the operator.</description></item>
-    /// <item><description>a = 0, b = 0: end of line. The decoder skips the rest of the row.</description></item>
+    /// <item><description>a = 0, b = 0: end of line. The decoder skips the rest of the row. The data continues in the next row.</description></item>
     /// <item><description>a = 0, b = 1: end of bitmap. The decoder skips the rest of the image.</description></item>
     /// <item><description>a = 0, b = 2: delta. Two bytes dx and dy follow. The data skips dy rows and dx pixels.</description></item>
     /// <item><description>a = 0, b &gt; 2: an absolute run of b pixels. The operator gives the byte count of the run. Padding extends the run data to a
@@ -606,7 +606,6 @@ internal sealed class BmpDecoderCore : ImageDecoderCore
         where TPixel : unmanaged, IPixel<TPixel>
         where TRun : struct, BmpRleWriter<TPixel>.IRunOperator, allows ref struct
     {
-        int width = pixels.Width;
         BmpRleWriter<TPixel> writer = new(pixels, inverted, skipped);
 
         // The reader parses the commands from a chunk of memory. See BmpRleReader.
@@ -644,14 +643,13 @@ internal sealed class BmpDecoderCore : ImageDecoderCore
                         break;
 
                     case RleDelta:
-                        // The delta moves dy rows down and dx pixels right. In the pixel sequence that is
-                        // dy * width + dx pixels. The delta bytes are [dx, dy].
+                        // The delta moves dy rows down and dx pixels right. The delta bytes are [dx, dy].
                         if (!reader.TryRead(2, out ReadOnlySpan<byte> delta))
                         {
                             return;
                         }
 
-                        writer.Skip(((long)delta[1] * width) + delta[0]);
+                        writer.Delta(delta[0], delta[1]);
                         break;
 
                     default:

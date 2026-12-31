@@ -209,6 +209,107 @@ public class BmpDecoderTests
     }
 
     /// <summary>
+    /// ImageMagick also compresses the padding of each RLE8 row, so the runs of a line hold more pixels than the image width.
+    /// The end of line starts the next row, and the next line replaces the extra pixels.
+    /// </summary>
+    [Fact]
+    public void Decode_Rle8LineWithRowPadding_DiscardsPadding()
+    {
+        // ImageMagick 6.9.12 wrote this data for a 5 x 3 image. The runs of each line have 8 pixels.
+        byte[] payload = CreateRle8Bitmap(
+            5,
+            3,
+            [
+                3, 1, 5, 0, 0, 0,
+                1, 1, 2, 0, 1, 1, 4, 0, 0, 0,
+                1, 0, 2, 1, 1, 0, 1, 1, 3, 0, 0, 0,
+                0, 1
+            ]);
+
+        using Image<Rgba32> image = Image.Load<Rgba32>(payload);
+
+        Rgba32[] expectedPixels =
+        [
+            OpaqueBlack, Red, Red, OpaqueBlack, Red,
+            Red, OpaqueBlack, OpaqueBlack, Red, OpaqueBlack,
+            Red, Red, Red, OpaqueBlack, OpaqueBlack
+        ];
+
+        using Image<Rgba32> expected = Image.LoadPixelData<Rgba32>(expectedPixels, 5, 3);
+        ImageComparer.Exact.VerifySimilarity(expected, image);
+    }
+
+    /// <summary>
+    /// In a narrow image, the padding of a line can continue past the last pixel before the last line starts.
+    /// </summary>
+    [Fact]
+    public void Decode_Rle8PaddingPastLastPixel_ReadsRemainingLines()
+    {
+        // ImageMagick 6.9.12 wrote this data for a 1 x 3 image. The runs of each line have 4 pixels.
+        byte[] payload = CreateRle8Bitmap(1, 3, [1, 1, 3, 0, 0, 0, 4, 0, 0, 0, 1, 1, 3, 0, 0, 0, 0, 1]);
+
+        using Image<Rgba32> image = Image.Load<Rgba32>(payload);
+
+        Assert.Equal(Red, image[0, 0]);
+        Assert.Equal(OpaqueBlack, image[0, 1]);
+        Assert.Equal(Red, image[0, 2]);
+    }
+
+    /// <summary>
+    /// An end of line after a delta ends the row that the delta moved to.
+    /// </summary>
+    [Fact]
+    public void Decode_Rle8EndOfLineAfterDelta_EndsRowOfDelta()
+    {
+        // A 2 x 3 image. The first line has one red pixel, a delta of one row, and one more red pixel. The second line is the
+        // last stored row (the top image row) and is red.
+        byte[] payload = CreateRle8Bitmap(2, 3, [1, 1, 0, 2, 0, 1, 1, 1, 0, 0, 2, 1, 0, 1]);
+
+        using Image<Rgba32> image = Image.Load<Rgba32>(payload);
+
+        Rgba32[] expectedPixels = [Red, Red, OpaqueBlack, Red, Red, OpaqueBlack];
+        using Image<Rgba32> expected = Image.LoadPixelData<Rgba32>(expectedPixels, 2, 3);
+        ImageComparer.Exact.VerifySimilarity(expected, image);
+    }
+
+    /// <summary>
+    /// A line without pixels skips a full row.
+    /// </summary>
+    [Fact]
+    public void Decode_Rle8EmptyLine_SkipsRow()
+    {
+        // A 2 x 3 image. The first line (the bottom image row) and the last line are red. The line between them has only an
+        // end of line.
+        byte[] payload = CreateRle8Bitmap(2, 3, [2, 1, 0, 0, 0, 0, 2, 1, 0, 1]);
+
+        using Image<Rgba32> image = Image.Load<Rgba32>(payload);
+
+        Rgba32[] expectedPixels = [Red, Red, OpaqueBlack, OpaqueBlack, Red, Red];
+        using Image<Rgba32> expected = Image.LoadPixelData<Rgba32>(expectedPixels, 2, 3);
+        ImageComparer.Exact.VerifySimilarity(expected, image);
+    }
+
+    /// <summary>
+    /// An end of line discards the pixels of an RLE4 run that are past the end of the row.
+    /// </summary>
+    /// <param name="run">The run of the first line. It starts with the indices 1, 2 and 1, and has 5 pixels.</param>
+    [Theory]
+    [InlineData(new byte[] { 0, 5, 0x12, 0x13, 0x20, 0 })]
+    [InlineData(new byte[] { 5, 0x12 })]
+    public void Decode_Rle4RunPastRowEndBeforeEndOfLine_DiscardsExtraPixels(byte[] run)
+    {
+        // A 3 x 2 image. An end of line follows the run. The second line (the top image row) has one pixel with index 3.
+        // End of bitmap skips the last two pixels.
+        byte[] payload = CreateBitmap(3, 2, 4, Rle4Compression, [], Rle4Palette, [.. run, 0, 0, 1, 0x33, 0, 1]);
+
+        using Image<Rgba32> image = Image.Load<Rgba32>(payload);
+
+        Rgba32[] expectedPixels = [Blue, OpaqueBlack, OpaqueBlack, Red, Green, Red];
+        using Image<Rgba32> expected = Image.LoadPixelData<Rgba32>(expectedPixels, 3, 2);
+        ImageComparer.Exact.VerifySimilarity(expected, image);
+    }
+
+    /// <summary>
     /// BI_RGB does not use the fourth byte of a 32-bit pixel. Thus a bitmap with a version 3 header is opaque, also when
     /// that byte is not 0. Identify and Decode both give the color type without alpha.
     /// </summary>

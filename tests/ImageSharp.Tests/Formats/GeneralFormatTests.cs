@@ -7,6 +7,7 @@ using SixLabors.ImageSharp.Formats.Png;
 using SixLabors.ImageSharp.PixelFormats;
 using SixLabors.ImageSharp.Processing;
 using SixLabors.ImageSharp.Processing.Processors.Quantization;
+using SixLabors.ImageSharp.Tests.TestUtilities.ImageComparison;
 
 namespace SixLabors.ImageSharp.Tests.Formats;
 
@@ -58,6 +59,39 @@ public partial class GeneralFormatTests
         Assert.True(position2 > position1);
 
         Assert.NotEqual(i[5, 5], j[5, 5]);
+    }
+
+    /// <summary>
+    /// Verifies that offsets in the file start at the image header even when other data precedes it.
+    /// </summary>
+    [Theory]
+    [InlineData(TestImages.Bmp.Car)]
+    [InlineData(TestImages.Tiff.Calliphora_GrayscaleUncompressed)]
+    [InlineData(TestImages.Exr.Uncompressed)]
+    public void LoadWithFileOffsetsRespectsCurrentPosition(string path)
+    {
+        byte[] data = TestFile.Create(path).Bytes;
+        using Image<Rgba32> expected = Image.Load<Rgba32>(data);
+
+        using MemoryStream stream = CreatePrefixedStream(data);
+        using Image<Rgba32> actual = Image.Load<Rgba32>(stream);
+        ImageComparer.Exact.VerifySimilarity(expected, actual);
+    }
+
+    /// <summary>
+    /// Verifies that identification reads the image directory and pixel offsets relative to the image header.
+    /// </summary>
+    [Theory]
+    [InlineData(TestImages.Bmp.Car)]
+    [InlineData(TestImages.Tiff.Calliphora_GrayscaleUncompressed)]
+    public void IdentifyWithFileOffsetsRespectsCurrentPosition(string path)
+    {
+        byte[] data = TestFile.Create(path).Bytes;
+        ImageInfo expected = Image.Identify(data);
+
+        using MemoryStream stream = CreatePrefixedStream(data);
+
+        Assert.Equal(expected.Size, Image.Identify(stream).Size);
     }
 
     /// <summary>
@@ -297,4 +331,17 @@ public partial class GeneralFormatTests
     private static IImageFormat GetFormat(string format)
         => Configuration.Default.ImageFormats
         .FirstOrDefault(x => x.FileExtensions.Contains(format));
+
+    /// <summary>
+    /// Places an image after a prefix so that its file offsets differ from stream positions.
+    /// </summary>
+    private static MemoryStream CreatePrefixedStream(byte[] data)
+    {
+        const int prefixLength = 128;
+        MemoryStream stream = new(data.Length + prefixLength);
+        stream.Position = prefixLength;
+        stream.Write(data);
+        stream.Position = prefixLength;
+        return stream;
+    }
 }

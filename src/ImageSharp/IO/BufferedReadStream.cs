@@ -25,7 +25,11 @@ internal sealed class BufferedReadStream : Stream
     // Index within our buffer, not reader position.
     private int readBufferIndex;
 
-    // Matches what the stream position would be without buffering
+    // Keep buffer indices, reads and flushes in the coordinate system of the underlying stream.
+    // Only Length and Position expose offsets relative to the image header.
+    private readonly long origin;
+    private readonly long end;
+
     private long readerPosition;
 
     private bool isDisposed;
@@ -53,7 +57,7 @@ internal sealed class BufferedReadStream : Stream
         }
 
         this.BaseStream = stream;
-        this.Length = stream.Length;
+        this.end = stream.Length;
         this.readerPosition = stream.Position;
         this.BufferSize = configuration.StreamProcessingBufferSize;
         this.maxBufferIndex = this.BufferSize - 1;
@@ -66,6 +70,23 @@ internal sealed class BufferedReadStream : Stream
 
         // This triggers a full read on first attempt.
         this.readBufferIndex = int.MinValue;
+    }
+
+    /// <summary>
+    /// Initializes a new instance of the <see cref="BufferedReadStream"/> class with a configurable origin.
+    /// </summary>
+    /// <param name="configuration">The decoder configuration.</param>
+    /// <param name="stream">The input stream positioned at the image header.</param>
+    /// <param name="useCurrentPositionAsOrigin">Whether to measure positions and length from the current stream position.</param>
+    /// <param name="cancellationToken">The cancellation token for synchronous reads.</param>
+    internal BufferedReadStream(
+        Configuration configuration,
+        Stream stream,
+        bool useCurrentPositionAsOrigin,
+        CancellationToken cancellationToken = default)
+        : this(configuration, stream, cancellationToken)
+    {
+        this.origin = useCurrentPositionAsOrigin ? this.readerPosition : 0;
     }
 
     /// <summary>
@@ -83,19 +104,21 @@ internal sealed class BufferedReadStream : Stream
     }
 
     /// <inheritdoc/>
-    public override long Length { get; }
+    public override long Length => this.end - this.origin;
 
     /// <inheritdoc/>
     public override long Position
     {
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        get => this.readerPosition;
+        get => this.readerPosition - this.origin;
 
         [MethodImpl(MethodImplOptions.NoInlining)]
         set
         {
             Guard.MustBeGreaterThanOrEqualTo(value, 0, nameof(this.Position));
             this.cancellationToken.ThrowIfCancellationRequested();
+
+            value = checked(this.origin + value);
 
             // Only reset readBufferIndex if we are out of bounds of our working buffer
             // otherwise we should simply move the value by the diff.
@@ -145,7 +168,7 @@ internal sealed class BufferedReadStream : Stream
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public override int ReadByte()
     {
-        if (this.readerPosition >= this.Length)
+        if (this.readerPosition >= this.end)
         {
             this.EofHitCount++;
             return -1;
@@ -221,7 +244,7 @@ internal sealed class BufferedReadStream : Stream
             _ => throw new ArgumentOutOfRangeException(nameof(offset)),
         };
 
-        return this.readerPosition;
+        return this.Position;
     }
 
     /// <inheritdoc/>
@@ -384,7 +407,7 @@ internal sealed class BufferedReadStream : Stream
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     private int GetCopyCount(int count)
     {
-        long n = this.Length - this.readerPosition;
+        long n = this.end - this.readerPosition;
         if (n > count)
         {
             return count;

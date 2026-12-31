@@ -113,7 +113,7 @@ internal abstract class ImageDecoderCore
         Stream stream,
         CancellationToken cancellationToken)
     {
-        using BufferedReadStream bufferedReadStream = new(configuration, stream, cancellationToken);
+        using BufferedReadStream bufferedReadStream = new(configuration, stream, useCurrentPositionAsOrigin: true, cancellationToken);
 
         try
         {
@@ -144,9 +144,10 @@ internal abstract class ImageDecoderCore
         CancellationToken cancellationToken)
         where TPixel : unmanaged, IPixel<TPixel>
     {
-        // Test may pass a BufferedReadStream in order to monitor EOF hits, if so, use the existing instance.
-        BufferedReadStream bufferedReadStream =
-            stream as BufferedReadStream ?? new BufferedReadStream(configuration, stream, cancellationToken);
+        // Reuse a buffered stream only when its origin already matches the image header.
+        BufferedReadStream bufferedReadStream = stream is BufferedReadStream { Position: 0 } buffered
+            ? buffered
+            : new BufferedReadStream(configuration, stream, useCurrentPositionAsOrigin: true, cancellationToken);
 
         try
         {

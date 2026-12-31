@@ -7,6 +7,7 @@ using SixLabors.ImageSharp.Formats.Png;
 using SixLabors.ImageSharp.PixelFormats;
 using SixLabors.ImageSharp.Processing;
 using SixLabors.ImageSharp.Processing.Processors.Quantization;
+using SixLabors.ImageSharp.Tests.TestUtilities.ImageComparison;
 
 namespace SixLabors.ImageSharp.Tests.Formats;
 
@@ -58,6 +59,58 @@ public class GeneralFormatTests
         Assert.True(position2 > position1);
 
         Assert.NotEqual(i[5, 5], j[5, 5]);
+    }
+
+    /// <summary>
+    /// Verifies that offsets in the file start at the image header even when other data precedes it.
+    /// </summary>
+    [Theory]
+    [InlineData(TestImages.Bmp.Car)]
+    [InlineData(TestImages.Tiff.Calliphora_GrayscaleUncompressed)]
+    [InlineData(TestImages.Exr.Uncompressed)]
+    public void LoadWithFileOffsetsRespectsCurrentPosition(string path)
+    {
+        byte[] data = TestFile.Create(path).Bytes;
+        using Image<Rgba32> expected = Image.Load<Rgba32>(data);
+
+        using MemoryStream stream = CreatePrefixedStream(data);
+        using Image<Rgba32> actual = Image.Load<Rgba32>(stream);
+        ImageComparer.Exact.VerifySimilarity(expected, actual);
+    }
+
+    /// <summary>
+    /// Verifies that identification reads the image directory and pixel offsets relative to the image header.
+    /// </summary>
+    [Theory]
+    [InlineData(TestImages.Bmp.Car)]
+    [InlineData(TestImages.Tiff.Calliphora_GrayscaleUncompressed)]
+    public void IdentifyWithFileOffsetsRespectsCurrentPosition(string path)
+    {
+        byte[] data = TestFile.Create(path).Bytes;
+        ImageInfo expected = Image.Identify(data);
+
+        using MemoryStream stream = CreatePrefixedStream(data);
+
+        Assert.Equal(expected.Size, Image.Identify(stream).Size);
+    }
+
+    /// <summary>
+    /// Verifies that automatic PNG pixel type selection preserves the start of the second image.
+    /// </summary>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task ChainedReadOriginIsRespectedWhenDetectingPngPixelType(bool useAsync)
+    {
+        using MemoryStream stream = new(TestFile.Create(TestImages.Png.Issue2259).Bytes);
+        using Image<Rgb24> first = Image.Load<Rgb24>(stream);
+
+        using Image second = useAsync
+            ? await Image.LoadAsync(stream)
+            : Image.Load(stream);
+
+        Assert.Equal(stream.Length, stream.Position);
+        Assert.NotEqual(first[5, 5], Assert.IsType<Image<Rgb24>>(second)[5, 5]);
     }
 
     [Fact]
@@ -275,4 +328,17 @@ public class GeneralFormatTests
     private static IImageFormat GetFormat(string format)
         => Configuration.Default.ImageFormats
         .FirstOrDefault(x => x.FileExtensions.Contains(format));
+
+    /// <summary>
+    /// Places an image after a prefix so that its file offsets differ from stream positions.
+    /// </summary>
+    private static MemoryStream CreatePrefixedStream(byte[] data)
+    {
+        const int prefixLength = 128;
+        MemoryStream stream = new(data.Length + prefixLength);
+        stream.Position = prefixLength;
+        stream.Write(data);
+        stream.Position = prefixLength;
+        return stream;
+    }
 }
